@@ -154,6 +154,7 @@ string Dispatch(string text){
  // ordinary acknowledgement and remains governed by the existing update path.
  try{
   if(req["op"]?.ToString()!="invoke"||req["completion"]?.GetValue<bool>()!=true||!completionEndpoints.Contains(req["endpoint"]!.GetValue<string>()))return acknowledgement;
+  if(req["endpoint"]?.ToString()=="blueprint"&&req["input"]?["action"]?.ToString()!="readOwnerEdits")return acknowledgement;
   if(readCompletion&&req["endpoint"]?.ToString()=="browserDrafts"&&req["input"]?["action"]?.ToString()!="status")return acknowledgement;
   if(inventoryCompletion&&req["endpoint"]?.ToString()=="localInventory"&&req["input"]?["relations"]?.GetValue<bool>()==true)return acknowledgement;
   var ack=System.Text.Json.Nodes.JsonNode.Parse(acknowledgement)!.AsObject();if(ack["ok"]?.GetValue<bool>()!=true)return acknowledgement;
