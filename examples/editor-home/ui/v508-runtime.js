@@ -704,7 +704,7 @@ async function directPropertySave(id,proof,alive){
  if(proof.length===2&&proof[0].combined===true){
   let result;
   for(let attempt=0;attempt<3;attempt++){
-   await view.update();if(!guard()||current.draft?.id!==id||(targetChoices.get(scope)||current.runTarget)!==target)return false;
+   if(attempt)await view.update();if(!guard()||current.draft?.id!==id||(targetChoices.get(scope)||current.runTarget)!==target)return false;
    try{result=await view.call('directPropertyConfirm',{proof,target});break;}catch(error){if(error.message!=='stale_revision'||attempt===2)throw error;}
   }
   if(!result?.sourceConfirmed){showReview();throw Error('최종 소스에 저장하지 못했습니다. 초안은 유지됩니다.');}
