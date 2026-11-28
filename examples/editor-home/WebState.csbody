@@ -15,6 +15,9 @@ if(canPublishPoll&&model["selected"]?["context"] is System.Text.Json.Nodes.JsonN
 var selected=model["selected"];string project=selected?["projectId"]?.ToString()??"";
  var helper=model["helperSelections"]?[project];
  var scope=new System.Text.Json.Nodes.JsonObject{["projectId"]=project,["projectActivation"]=selected?["activation"]?.ToString()??"",["helperId"]=helper?["helper"]?.ToString()??"",["allowCommon"]=helper?["allowCommon"]?.GetValue<bool>()??false};
+ // Verified search needs the same authoritative scope after the usual poll boundary.
+ if(AppDomain.CurrentDomain.GetData("Confectory.WebUI.ScopeProjection."+context+"."+Environment.CurrentManagedThreadId) is true)
+  return new System.Text.Json.Nodes.JsonObject{["revision"]=model["revision"]!.DeepClone(),["scope"]=scope,["state"]=new System.Text.Json.Nodes.JsonObject()}.ToJsonString();
  // A scoped transport hint affects only the exact public projection.
  var known=AppDomain.CurrentDomain.GetData("Confectory.WebUI.StateProjection."+context+"."+Environment.CurrentManagedThreadId) as System.Text.Json.Nodes.JsonObject;
  var referenceHashes=new System.Text.Json.Nodes.JsonObject();var omitted=new System.Text.Json.Nodes.JsonObject();

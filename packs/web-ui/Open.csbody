@@ -137,10 +137,18 @@ string Immediate(System.Text.Json.Nodes.JsonObject req,bool transient){
   try{
    string scope;System.Threading.CancellationToken lifetime;lock(gate){if(closing)return Error("owner_closed").ToJsonString();if(!views.TryGetValue(v,out var mounted))return Error("view_closed").ToJsonString();scope=mounted.Scope;lifetime=mounted.Lifetime.Token;observationsInFlight++;admitted=true;}
    if(!System.Text.Json.Nodes.JsonNode.DeepEquals(req["scope"],System.Text.Json.Nodes.JsonNode.Parse(scope)))return Error("scope_mismatch").ToJsonString();
-   if(!System.Text.Json.Nodes.JsonNode.DeepEquals(State("observe-before")["scope"],req["scope"]))return Error("scope_changed").ToJsonString();
+   System.Text.Json.Nodes.JsonNode? ObservationScope(string stage){
+    if(!projectionHints||transient||endpoint!="verifiedConceptSearch")return State(stage)["scope"];
+    string key="Confectory.WebUI.ScopeProjection."+context+"."+Environment.CurrentManagedThreadId;
+    object? previous=AppDomain.CurrentDomain.GetData(key);
+    AppDomain.CurrentDomain.SetData(key,true);
+    try{return State(stage)["scope"];}
+    finally{AppDomain.CurrentDomain.SetData(key,previous);}
+   }
+   if(!System.Text.Json.Nodes.JsonNode.DeepEquals(ObservationScope("observe-before"),req["scope"]))return Error("scope_changed").ToJsonString();
    string cancellation=Guid.NewGuid().ToString("N");AppDomain.CurrentDomain.SetData("Confectory.WebUI.Cancel."+cancellation,(Func<bool>)(()=>{lock(gate)return closing||!views.ContainsKey(v);}));
    if(transient)AppDomain.CurrentDomain.SetData("Confectory.WebUI.Transient."+cancellation,(v,lifetime,scope));
-   try{string result=calls.Invoke.Invoke(context,endpoint,payload,cancellation);if(result.Length>2097152)throw new InvalidOperationException("Observation result budget");lock(gate){if(closing||!views.ContainsKey(v))return Error("view_closed").ToJsonString();}if(!System.Text.Json.Nodes.JsonNode.DeepEquals(State("observe-after")["scope"],req["scope"]))return Error("scope_changed").ToJsonString();return new System.Text.Json.Nodes.JsonObject{["ok"]=true,["result"]=System.Text.Json.Nodes.JsonNode.Parse(result)}.ToJsonString();}
+   try{string result=calls.Invoke.Invoke(context,endpoint,payload,cancellation);if(result.Length>2097152)throw new InvalidOperationException("Observation result budget");lock(gate){if(closing||!views.ContainsKey(v))return Error("view_closed").ToJsonString();}if(!System.Text.Json.Nodes.JsonNode.DeepEquals(ObservationScope("observe-after"),req["scope"]))return Error("scope_changed").ToJsonString();return new System.Text.Json.Nodes.JsonObject{["ok"]=true,["result"]=System.Text.Json.Nodes.JsonNode.Parse(result)}.ToJsonString();}
    finally{AppDomain.CurrentDomain.SetData("Confectory.WebUI.Cancel."+cancellation,null);if(transient)AppDomain.CurrentDomain.SetData("Confectory.WebUI.Transient."+cancellation,null);}
   }finally{if(admitted)lock(gate)observationsInFlight--;System.Threading.Monitor.Exit(execution);}
  }catch{return Error("observation_failed").ToJsonString();}
