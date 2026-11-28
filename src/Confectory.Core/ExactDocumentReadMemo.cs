@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Confectory.Core;
 
-/// <summary>A bounded parse memo for one exact read transaction. Bytes are supplied by the
+/// <summary>A bounded parse memo for exact, independently observed source bytes. Bytes are supplied by the
 /// caller's observation pass; no file stamp, ownership or validation result is reused.</summary>
 public sealed class ExactDocumentReadMemo
 {

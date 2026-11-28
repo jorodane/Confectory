@@ -8,6 +8,7 @@ if(args.Length==1&&args[0]=="--inspect-stream")
     Console.WriteLine("CONFECTORY_INSPECT_STREAM_14");Console.Out.Flush();
     string? owner=null, projectionTransaction=null;
     OwnedGraphReadModel? projectionModel=null;
+    ExactDocumentReadMemo? scalarParses=null;
     for(int count=0;count<128;count++)
     {
         var pending=Task.Run(()=>Console.ReadLine());
@@ -72,13 +73,17 @@ if(args.Length==1&&args[0]=="--inspect-stream")
             if(projectionTransaction!=token){projectionTransaction=token;projectionModel=new OwnedGraphReadModel(project);}
             model=projectionModel;
         }else if(operation=="blueprintDescribeOwned"){projectionTransaction=null;projectionModel=null;}
-        Console.WriteLine(Dispatch(request.ToJsonString(),model,settingsData));Console.Out.Flush();
+        // The stream is already bound to one project. Each scalar request
+        // still reads its own sources and compares the bytes before a hit.
+        var parses=operation=="mixedOwnerCopyEdits"&&(preparation||stringPreparation)
+            ?scalarParses??=new ExactDocumentReadMemo():null;
+        Console.WriteLine(Dispatch(request.ToJsonString(),model,settingsData,parses));Console.Out.Flush();
     }
     return 0;
 }
 Console.Write(Dispatch(Console.In.ReadToEnd()));return 0;
 
-static string Dispatch(string message, OwnedGraphReadModel? model=null, bool settingsData=false)
+static string Dispatch(string message, OwnedGraphReadModel? model=null, bool settingsData=false,ExactDocumentReadMemo? scalarParses=null)
 {
 try
 {
@@ -134,7 +139,7 @@ try
         case "functionPresentation":reply=FunctionPresentation.Prepare(request,Format,FormatManifest);break;
         case "functionPinPresentation":reply=FunctionPinPresentation.Query(request);break;
         case "functionSignature":reply=JsonValue.Create(FunctionArgumentNames.EditSignature(S("text"),request["signature"]!.AsObject(),Format));break;
-        case "mixedOwnerCopyEdits":reply=MixedOwnerCopyEdits.Prepare(request,Format,FormatManifest);break;
+        case "mixedOwnerCopyEdits":reply=MixedOwnerCopyEdits.Prepare(request,Format,FormatManifest,scalarParses);break;
         case "informationTypes":reply=InformationTypes.Query(request,FormatManifest);break;
         case "informationFunctionInputUses":reply=InformationFunctionInputUses.Read(request);break;
         case "informationFunctionDependencies":reply=InformationFunctionDependencies.Query(request);break;

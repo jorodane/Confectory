@@ -5,7 +5,7 @@ using System.Text;
 // exact bytes already observed in the same authoring request. Full before
 // validation indexes the affected roots; the after projection has a fresh
 // effective cache and must recheck every original and candidate source.
-internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,string>? format=null)
+internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,string>? format=null,ExactDocumentReadMemo? parsed=null)
 {
     // Only one before/after call owns this index. It cannot escape the
     // request or survive a manifest, overlay or source version change.
@@ -76,7 +76,11 @@ internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,
 
     private readonly Dictionary<string,string> captured=new(StringComparer.Ordinal);
     private long bytes;
-    internal ExactDocumentReadMemo Parsed {get;}=new();
+    internal ExactDocumentReadMemo Parsed {get;}=parsed??new();
+    private readonly int initiallyParsed=parsed?.Parsed??0;
+    private readonly int initiallyReused=parsed?.Reused??0;
+    internal int ParsedCount=>Parsed.Parsed-initiallyParsed;
+    internal int ReusedParseCount=>Parsed.Reused-initiallyReused;
     internal int Captured=>captured.Count;
     internal int Reused {get;private set;}
     internal string Read(string path,Func<string,string> physical,bool after)

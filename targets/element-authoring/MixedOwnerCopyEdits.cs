@@ -22,7 +22,7 @@ internal static class MixedOwnerCopyEdits
   }
   if(shape["kind"]!.ToString() is not ("general" or "compound" or "reference" or "function" or "enum"))throw new ArgumentException("Supported typed value required");return shape;
  }
- public static JsonObject Prepare(JsonObject request,Func<Element,string> format,Func<Manifest,string> formatManifest)
+ public static JsonObject Prepare(JsonObject request,Func<Element,string> format,Func<Manifest,string> formatManifest,ExactDocumentReadMemo? scalarParses=null)
  {
   if(OwnedInformationDefinitions.Has(request["changes"]!.AsArray()))return OwnedInformationDefinitions.Prepare(request,format,formatManifest,r=>Prepare(r,format,formatManifest));
   string project=request["project"]!.GetValue<string>(),manifest=request["manifest"]!.GetValue<string>(),id=request["id"]!.GetValue<string>(),text=request["text"]!.GetValue<string>();var changes=request["changes"]!.AsArray();var element=new Parser(text,"<mixed-copy-owner>").ParseElement();var registration=new Parser(manifest,"<mixed-copy-registration>").ParseManifest();string ns=registration.Namespace;
@@ -51,7 +51,9 @@ internal static class MixedOwnerCopyEdits
   // this call; the exact index may avoid unrelated repeat validation, but
   // all original and candidate source/ownership checks still execute.
   bool narrow=request["reuseLongPreparation"]?.GetValue<bool>()==true&&request["rawText"] is null&&single is JsonObject singleRow&&singleRow.Count==4&&single["type"]?.ToString()=="data"&&single["path"] is JsonArray rootPath&&rootPath.Count==1&&single["contract"]?["cardinality"]?.ToString()=="single"&&(single["contract"]?["kind"]?.ToString()=="general"&&single["contract"]?["type"]?.ToString() is ("long" or "string")||single["contract"]?["kind"]?.ToString()=="reference");
-  var readPass=narrow?new ExactMetadataReadPass(repeat&&drafts.Count==0&&request["units"]?[id]?["draft"]?.ToString()==text&&request["units"]?[id]?["original"]?.ToString()==text?single!["path"]![0]!.ToString():null,format):null;
+  bool exactData=repeat&&drafts.Count==0&&request["units"]?[id]?["draft"]?.ToString()==text&&request["units"]?[id]?["original"]?.ToString()==text;
+  var readPass=narrow?new ExactMetadataReadPass(exactData?single!["path"]![0]!.ToString():null,format,
+      exactData&&!referenceRepeat?scalarParses:null):null;
   JsonObject Inspect(string source,string currentManifest,JsonArray overlays,bool types=false,bool after=false){
    JsonObject Query(bool proof)=>EffectiveMetadata.Query(project,currentManifest,id,source,formatManifest,Read,overlays,schemaView:true,validateObjects:true,observeSources:true,definitionTypes:types,schemaReuseProof:proof,readPass:readPass,reuseCaptured:after);
    var result=Query(repeat);
@@ -113,7 +115,7 @@ internal static class MixedOwnerCopyEdits
   // Even a full fallback must recheck every source privately observed by
   // the before projection before any proposal or repeat proof can leave.
   originalReadPass?.VerifyDeferred(Read);
-  if(readPass is not null&&Environment.GetEnvironmentVariable("CONFECTORY_METADATA_REUSE_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_METADATA_REUSE "+JsonSerializer.Serialize(new{captured=readPass.Captured,reused=readPass.Reused,parsed=readPass.Parsed.Parsed,parsedReused=readPass.Parsed.Reused,indexed=readPass.Indexed,revalidated=readPass.Revalidated,deferred=readPass.Deferred,rechecked=readPass.Rechecked,registrationReused=readPass.RegistrationReused}));
+  if(readPass is not null&&Environment.GetEnvironmentVariable("CONFECTORY_METADATA_REUSE_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_METADATA_REUSE "+JsonSerializer.Serialize(new{captured=readPass.Captured,reused=readPass.Reused,parsed=readPass.ParsedCount,parsedReused=readPass.ReusedParseCount,indexed=readPass.Indexed,revalidated=readPass.Revalidated,deferred=readPass.Deferred,rechecked=readPass.Rechecked,registrationReused=readPass.RegistrationReused}));
   var result=new JsonObject{["text"]=formatted,["manifest"]=finalManifest,["additions"]=additions,["updates"]=updates,["observations"]=before["observations"]!.DeepClone(),["sourceWritten"]=false,["compiled"]=false};
   if(repeat&&additions.Count==0&&updates.Count==0&&finalManifest==manifest&&
      before["observations"] is JsonArray observations&&after["observations"] is JsonArray afterObservations&&JsonNode.DeepEquals(observations,afterObservations)&&

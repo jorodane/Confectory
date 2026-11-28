@@ -128,6 +128,30 @@ with tempfile.TemporaryDirectory(prefix="cf-reference-prepare-") as tmp:
         if proc.poll() is None:proc.kill()
         proc.wait()
 
+    # A warm scalar parse must track the current bytes, even when an
+    # unrelated declaration changes without changing length or mtime.
+    proc=start()
+    unrelated=project/"Wrong.celem"
+    original=unrelated.read_bytes()
+    try:
+        valid=b'object Alpha::Wrong { use schema Alpha::TargetInfo; data Count = 1234; }'
+        unrelated.write_bytes(valid)
+        stamp=unrelated.stat()
+        request=dict(next(string_requests("warm")),reuseStringPreparation=True)
+        expected=ordinary(request)
+        assert expected["ok"] and send(proc,request)==expected
+        assert send(proc,request)==expected
+        unrelated.write_bytes(valid.replace(b"1234",b"true"))
+        os.utime(unrelated,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+        changed=ordinary(request)
+        assert not changed["ok"] and send(proc,request)==changed
+        unrelated.write_bytes(valid)
+        assert send(proc,request)==expected
+    finally:
+        unrelated.write_bytes(original)
+        if proc.poll() is None:proc.kill()
+        proc.wait()
+
     # Coalescing is transport only: compare all original per-operation results
     # and error paths over the exact same source and draft snapshot.
     proc=start()
