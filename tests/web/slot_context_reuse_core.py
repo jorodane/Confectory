@@ -23,15 +23,15 @@ class Program {
  static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
  static void Check(bool value,string message){if(!value)throw new Exception(message);}
  static int Main(){
-  foreach(bool compact in new[]{false,true})foreach(var mode in new[]{"success","staged-resource","original-peer","checkpoint","external-hash","ordinary-fallback","retained-reference","detached-compact","string-fallback","string-proof","string-external","string-detached","string-detached-external","string-dirty","non-direct","trusted","untrusted","wrong-stage","trusted-external","legacy-proof","reference-detached","reference-fallback","reference-external","reference-dirty","reference-candidate","reference-candidate-external","reference-candidate-hash","reference-candidate-ownership","reference-candidate-primary","reference-legacy-primary","physical-overlap","physical-overlap-mismatch","physical-overlap-external"}){
-   if((mode is "retained-reference" or "detached-compact" or "string-detached" or "string-detached-external" or "trusted" or "untrusted" or "wrong-stage" or "trusted-external" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-external" or "reference-dirty" or "reference-candidate" or "reference-candidate-external" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary" or "physical-overlap" or "physical-overlap-mismatch" or "physical-overlap-external")&&!compact||mode=="non-direct"&&compact)continue;
+  foreach(bool compact in new[]{false,true})foreach(var mode in new[]{"success","staged-resource","original-peer","checkpoint","external-hash","ordinary-fallback","retained-reference","detached-compact","string-fallback","string-proof","string-external","string-detached","string-detached-external","string-dirty","non-direct","trusted","untrusted","wrong-stage","trusted-external","legacy-proof","reference-detached","reference-fallback","reference-external","reference-dirty","reference-candidate","reference-candidate-external","reference-candidate-hash","reference-candidate-ownership","reference-candidate-primary","reference-legacy-primary","physical-overlap","physical-overlap-mismatch","physical-overlap-external","long-candidate","long-candidate-external","long-candidate-hash","long-candidate-ownership","long-candidate-dirty","long-candidate-old-tool"}){
+   if((mode is "retained-reference" or "detached-compact" or "string-detached" or "string-detached-external" or "trusted" or "untrusted" or "wrong-stage" or "trusted-external" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-external" or "reference-dirty" or "reference-candidate" or "reference-candidate-external" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary" or "physical-overlap" or "physical-overlap-mismatch" or "physical-overlap-external")&&!compact||mode.StartsWith("long-candidate",StringComparison.Ordinal)&&!compact||mode=="non-direct"&&compact)continue;
    string handle=Guid.NewGuid().ToString("N"),key="Confectory.EditWorkspace."+handle,root=Path.Combine(Path.GetTempPath(),"cf-context-"+handle);
    Directory.CreateDirectory(root);string project=Path.Combine(root,"project.cpack"),dep=Path.Combine(root,"dependency.cpack"),owner="Owned::Owner",manifest="Owned::ProjectManifest";
    File.WriteAllText(dep,"registered context");
    var units=new JsonObject();
    foreach(var id in new[]{owner,manifest,"Owned::Schema","Owned::Peer"})units[id]=new JsonObject{["kind"]=id==manifest?"project":id.EndsWith("Schema")?"schema":"object",["path"]=id.Split("::")[1]+".celem",["draft"]=id,["original"]=id,["revision"]=1L,["baseline"]=Hash(id)};
    if(mode.StartsWith("physical-overlap",StringComparison.Ordinal))units["Owned::Shared"]=new JsonObject{["kind"]="object",["path"]="dependency.cpack",["draft"]="registered context",["original"]="registered context",["revision"]=1L,["baseline"]=Hash("registered context")};
-   if(mode is "retained-reference" or "string-dirty" or "reference-dirty")units["Owned::Peer"]!["draft"]="retained prior draft";
+   if(mode is "retained-reference" or "string-dirty" or "reference-dirty" or "long-candidate-dirty")units["Owned::Peer"]!["draft"]="retained prior draft";
    var state=new JsonObject{["root"]=root,["project"]=project,["namespace"]="Owned",["units"]=units};AppDomain.CurrentDomain.SetData(key,state);
    var original=units.DeepClone();
    var observations=new JsonArray(new JsonObject{["path"]=dep,["hash"]=Hash(mode=="physical-overlap-mismatch"?"different":"registered context")});
@@ -42,6 +42,9 @@ class Program {
    if(mode is "string-fallback" or "string-proof" or "string-external" or "string-detached" or "string-detached-external" or "string-dirty"){declaration["changes"]![0]!["contract"]!["type"]="string";declaration["changes"]![0]!["valueJson"]="\"hello\"";}
    if(mode.StartsWith("reference-",StringComparison.Ordinal)){
     plans[0]!["uiSurface"]="view:1";declaration["changes"]![0]!["contract"]!["type"]="Owned::Schema";declaration["changes"]![0]!["contract"]!["kind"]="reference";declaration["changes"]![0]!["valueJson"]="\"Owned::Peer\"";
+   }
+   if(mode.StartsWith("long-candidate",StringComparison.Ordinal)){
+    plans[0]!["uiSurface"]="view:1";context["ownershipPaths"]=new JsonArray(dep);plans[0]!["context"]=context.DeepClone();
    }
    if(mode.StartsWith("reference-candidate",StringComparison.Ordinal)){
     context["ownershipPaths"]=new JsonArray(dep);plans[0]!["context"]=context.DeepClone();if(mode=="reference-candidate-primary")plans[0]!.AsObject().Remove("uiSurface");
@@ -69,7 +72,7 @@ class Program {
      captures++;var captured=((JsonObject)AppDomain.CurrentDomain.GetData("Confectory.EditWorkspace."+h)!)["units"]!.DeepClone();
      if(mode=="staged-resource"&&h!=handle)captured["Owned::Owner/body:linux"]=new JsonObject{["kind"]="body",["path"]="new-resource.csbody",["draft"]="changed"};
      if(mode=="original-peer"&&h==handle)captured["Owned::Peer"]!["draft"]="changed";
-     if(mode is ("external-hash" or "string-external" or "string-detached-external" or "reference-candidate-external")&&h==handle)File.WriteAllText(dep,"changed reference");
+     if(mode is ("external-hash" or "string-external" or "string-detached-external" or "reference-candidate-external" or "long-candidate-external")&&h==handle)File.WriteAllText(dep,"changed reference");
      bool physical=mode.StartsWith("physical-overlap",StringComparison.Ordinal);
      if(physical){
       if(mode=="physical-overlap-external"&&h==handle)File.WriteAllText(dep,"changed after candidate");
@@ -91,6 +94,13 @@ class Program {
      var result=new JsonObject{["text"]="new owner",["manifest"]=manifest,["additions"]=new JsonArray(),["updates"]=new JsonArray()};
      if(mode=="string-dirty")Check(JsonNode.Parse(input)?["reuseStringPreparation"] is null,"dirty peer must not ask for proof");
      if(mode is not ("ordinary-fallback" or "string-fallback" or "string-dirty" or "non-direct" or "reference-fallback" or "reference-dirty"))result["repeatProof"]=new JsonObject{["observations"]=observations.DeepClone(),["ownershipPaths"]=new JsonArray(dep)};
+     if(mode.StartsWith("long-candidate",StringComparison.Ordinal)){
+      Check((JsonNode.Parse(input)?["reuseDetachedLongCandidate"]?.GetValue<bool>()==true)==(mode!="long-candidate-dirty"),"exact detached long request gate");
+      if(mode is not ("long-candidate-dirty" or "long-candidate-old-tool")){
+       var proof=result["repeatProof"]!;proof["detachedLong"]=true;proof["beforeHash"]=Hash(owner);proof["afterHash"]=mode=="long-candidate-hash"?"changed":Hash("new owner");
+       if(mode=="long-candidate-ownership")proof["ownershipPaths"]=new JsonArray(dep,root);
+      }
+     }
      if(mode.StartsWith("reference-candidate",StringComparison.Ordinal)){
       var proof=result["repeatProof"]!;proof["reference"]=true;proof["beforeHash"]=Hash(owner);proof["afterHash"]=mode=="reference-candidate-hash"?"changed":Hash("new owner");
       if(mode=="reference-candidate-ownership")proof["ownershipPaths"]=new JsonArray(dep,root);
@@ -102,7 +112,7 @@ class Program {
     Exception? failure=null;var priorError=Console.Error;var trace=new StringWriter();string? priorTrace=Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE");
     try{if(mode.StartsWith("physical-overlap",StringComparison.Ordinal)){Console.SetError(trace);Environment.SetEnvironmentVariable("CONFECTORY_UI_TRACE","1");}Batch(handle,plans.ToJsonString(),calls);}catch(Exception ex){failure=ex;}finally{Console.SetError(priorError);Environment.SetEnvironmentVariable("CONFECTORY_UI_TRACE",priorTrace);}
     if(mode=="physical-overlap")Check(trace.ToString().Contains("CONFECTORY_SLOT_PHYSICAL_OBSERVATIONS_REUSED candidate-final 1"),"actual final compact capture was not reused");
-    bool success=mode is "string-proof" or "string-detached" or "string-dirty" or "success" or "ordinary-fallback" or "retained-reference" or "detached-compact" or "string-fallback" or "non-direct" or "trusted" or "untrusted" or "wrong-stage" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-dirty" or "reference-candidate" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary" or "physical-overlap";
+    bool success=mode is "string-proof" or "string-detached" or "string-dirty" or "success" or "ordinary-fallback" or "retained-reference" or "detached-compact" or "string-fallback" or "non-direct" or "trusted" or "untrusted" or "wrong-stage" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-dirty" or "reference-candidate" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary" or "physical-overlap" or "long-candidate" or "long-candidate-hash" or "long-candidate-ownership" or "long-candidate-dirty" or "long-candidate-old-tool";
     Check(success?failure is null:failure is InvalidOperationException,mode+": "+failure);
     if(success)Check(state["units"]![owner]!["draft"]!.ToString()=="new owner","missing candidate");
     else Check(JsonNode.DeepEquals(original,state["units"]),"partial mutation");
@@ -115,6 +125,9 @@ class Program {
     else if(mode is "reference-detached" or "reference-legacy-primary")Check(callsContext==3&&effective==0&&inspect==1&&mixed==1&&captures==0,"reference repeat must keep full final semantic checks");
     else if(mode is "reference-fallback" or "reference-dirty")Check(callsContext==3&&effective==0&&inspect==1&&mixed==2&&captures==0,"unsupported reference proof must repeat the proposal");
     else if(mode=="reference-external")Check(callsContext==2&&effective==0&&inspect==1&&mixed==1&&captures==0,"reference sources changed after proposal must be rejected");
+    else if(mode is "long-candidate" or "long-candidate-external")Check(callsContext==1&&effective==0&&inspect==0&&mixed==1&&captures==2,"exact detached long uses both physical captures");
+    else if(mode is "long-candidate-hash" or "long-candidate-ownership" or "long-candidate-old-tool")Check(callsContext==3&&effective==0&&inspect==1&&mixed==1&&captures==0,"invalid/legacy detached long retains full validation");
+    else if(mode=="long-candidate-dirty")Check(callsContext==3&&effective==1&&inspect==0&&mixed==1&&captures==0,"dirty long retains full validation");
     else if(mode=="detached-compact")Check(callsContext==3&&effective==0&&inspect==1&&mixed==1&&captures==0,"compact detached proof must keep all semantic checks on the warm route");
     else if(mode=="trusted")Check(callsContext==0&&effective==0&&inspect==0&&mixed==1&&captures>=2,"trusted basis must reuse only the original context and keep physical captures");
     else if(mode=="trusted-external")Check(callsContext==1&&mixed==0,"changed external proof must fall back to full context and reject");

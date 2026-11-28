@@ -125,6 +125,15 @@ internal static class MixedOwnerCopyEdits
    if(referenceRepeat&&element.Data.TryGetValue(single!["path"]![0]!.ToString(),out var newReference)&&newReference.Kind=="reference"&&newReference.Reference?.StartsWith(ns+"::",StringComparison.Ordinal)==true){
     proof["reference"]=true;proof["beforeHash"]=Hash(text);proof["afterHash"]=Hash(formatted);
    }
+   // Detached long candidates require a newer exact proof. The caller may
+   // omit the third semantic inspection only for these actual validated
+   // original/candidate bytes and the complete unchanged ownership set.
+   if(request["reuseDetachedLongCandidate"]?.GetValue<bool>()==true&&request["rawText"] is null&&
+      single is JsonObject longRow&&longRow.Count==4&&single["type"]?.ToString()=="data"&&single["path"] is JsonArray{Count:1}&&
+      JsonNode.DeepEquals(single["contract"],new JsonObject{["kind"]="general",["cardinality"]="single",["type"]="long"})&&drafts.Count==0&&
+      request["units"]?[id]?["draft"]?.ToString()==text&&request["units"]?[id]?["original"]?.ToString()==text){
+    proof["detachedLong"]=true;proof["beforeHash"]=Hash(text);proof["afterHash"]=Hash(formatted);
+   }
    result["repeatProof"]=proof;
   }
   return result;

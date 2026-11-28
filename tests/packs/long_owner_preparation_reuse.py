@@ -20,5 +20,16 @@ with tempfile.TemporaryDirectory(prefix='cf-long-prepare-') as folder:
     assert 'repeatProof' not in call([{'type':'description','text':'not a value'}])['result']
     assert 'repeatProof' not in call([change,{'type':'description','text':'mixed'}])['result']
     assert not call([{**change,'contract':{'kind':'general','cardinality':'single','type':'int'}}])['ok']
+    def detached(**overrides):
+        args=dict(operation='mixedOwnerCopyEdits',project=str(project),manifest=manifest,id='Alpha::Rules',text=old,changes=[change],drafts=[],units={'Alpha::Rules':{'draft':old,'original':old}},reuseLongPreparation=True,reuseDetachedLongCandidate=True)
+        args.update(overrides)
+        return json.loads(subprocess.check_output(host,input=json.dumps(args),text=True))
+    exact=detached();assert exact['ok'],exact
+    proof=exact['result'].pop('repeatProof');assert proof['detachedLong'] is True
+    assert proof['beforeHash']==hashlib.sha256(old.encode()).hexdigest()
+    assert proof['afterHash']==hashlib.sha256(exact['result']['text'].encode()).hexdigest()
+    baseline=detached(reuseDetachedLongCandidate=False);assert baseline['ok'];assert 'detachedLong' not in baseline['result'].pop('repeatProof');assert exact==baseline
+    for invalid in (dict(units={}),dict(units={'Alpha::Rules':{'draft':old,'original':'different'}}),dict(drafts=[{'id':'Alpha::Fields','text':schema}])):
+        reply=detached(**invalid);assert reply['ok'],reply;assert 'detachedLong' not in reply['result'].get('repeatProof',{}),reply
     assert (root/'rules.celem').read_text()==old
 print('PASS same validated candidate, exact observed dependency and ownership proof, mixed/invalid requests retain ordinary handling')

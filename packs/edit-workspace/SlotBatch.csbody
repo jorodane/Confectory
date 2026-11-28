@@ -42,12 +42,12 @@ string key="Confectory.EditWorkspace."+handle;var state=AppDomain.CurrentDomain.
   // capture still materializes and physically checks every compact source.
   foreach(string field in new[]{"project","participant","context","root","namespace"})if(!System.Text.Json.Nodes.JsonNode.DeepEquals(original[field],state[field]))return null;
   // Only routes that can use the existing exact candidate check request
-  // the native inventory proof. Detached long saves retain full discovery
-  // and do not spend time constructing an unused proof.
+  // the native inventory proof. Exact detached long candidates now request
+  // a byte-bound proof; older tools or other surfaces keep full discovery.
   var changes=rows[0]?["declaration"]?["changes"] as System.Text.Json.Nodes.JsonArray;
   var change=changes?.Count==1?changes[0]:null;
   bool offer=phase=="admission"&&rows[0]?["directPropertySave"]?.GetValue<bool>()==true&&change?["type"]?.ToString()=="data"&&change["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&change["contract"]?["cardinality"]?.ToString()=="single"&&
-     (change["contract"]?["kind"]?.ToString()=="reference"||change["contract"]?["kind"]?.ToString()=="general"&&(change["contract"]?["type"]?.ToString()=="string"||change["contract"]?["type"]?.ToString()=="long"&&string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())));
+     (change["contract"]?["kind"]?.ToString()=="reference"||change["contract"]?["kind"]?.ToString()=="general"&&(change["contract"]?["type"]?.ToString()=="string"||change["contract"]?["type"]?.ToString()=="long"&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())||rows[0]?["uiSurface"]?.ToString() is ("view:1" or "view:2" or "view:3"))));
   var captured=CaptureSnapshot(handle,false,offer);
   if(captured["compactClean"]?.GetValue<bool>()!=true||captured["checkpointHash"]?.ToString()!=trusted.Item3["checkpointHash"]?.ToString()||captured["units"] is not System.Text.Json.Nodes.JsonObject units||trusted.Item3["guards"] is not System.Text.Json.Nodes.JsonObject guards)return null;
   int materialized=0;foreach(var row in units){if(row.Value?["draft"] is null)continue;materialized++;if(!System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value,guards[row.Key]))return null;}if(materialized!=guards.Count)return null;
@@ -110,6 +110,10 @@ try{
    if(declaration["changes"] is System.Text.Json.Nodes.JsonArray stringChanges&&stringChanges.Count==1&&stringChanges[0]?["type"]?.ToString()=="data"&&stringChanges[0]?["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&
       System.Text.Json.Nodes.JsonNode.DeepEquals(stringChanges[0]?["contract"],new System.Text.Json.Nodes.JsonObject{["kind"]="general",["cardinality"]="single",["type"]="string"})&&
       System.Linq.Enumerable.All(before,row=>row.Key==owner||System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"])))declarationRequest["reuseStringPreparation"]=true;
+   // Request a newer exact long proof only for the clean, supported
+   // independent property surface. This is internal, not a client proof.
+   if(compactClean&&rows[0]?["uiSurface"]?.ToString() is ("view:1" or "view:2" or "view:3")&&declaration["changes"] is System.Text.Json.Nodes.JsonArray longChanges&&longChanges.Count==1&&longChanges[0]?["type"]?.ToString()=="data"&&longChanges[0]?["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&
+      System.Text.Json.Nodes.JsonNode.DeepEquals(longChanges[0]?["contract"],new System.Text.Json.Nodes.JsonObject{["kind"]="general",["cardinality"]="single",["type"]="long"})&&System.Linq.Enumerable.All(before,row=>System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"])))declarationRequest["reuseDetachedLongCandidate"]=true;
    // A clean, direct local reference edit may request an exact repeat
    // proof. Both semantic passes still run in the tool; only a complete
    // candidate proof can replace the duplicate Context queries below.
@@ -167,8 +171,8 @@ try{
   else foreach(var row in retained)if(!System.Linq.Enumerable.Any(supplied,d=>d?["id"]?.ToString()==row.Key&&System.Text.Json.Nodes.JsonNode.DeepEquals(d["text"],row.Value!["draft"])))sameOverlays=false;
   bool observed=System.Linq.Enumerable.All(context["observations"]!.AsArray(),read=>System.Linq.Enumerable.Any(repeatProof["observations"]!.AsArray(),proof=>System.Text.Json.Nodes.JsonNode.DeepEquals(read,proof)));
   // The newly proved clean single-string route can also use the exact
-  // compact detached snapshot. Detached long edits keep their existing
-  // route; no other draft or unsupported surface is admitted.
+  // compact detached snapshot. A detached long additionally requires the
+  // newer exact candidate proof, with old-tool and dirty fallback.
   bool compactDetachedString=declarationRequest?["reuseStringPreparation"]?.GetValue<bool>()==true&&rows[0]?["uiSurface"]?.ToString() is ("view:1" or "view:2" or "view:3")&&
       System.Linq.Enumerable.All(before,row=>row.Key==owner||System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]));
   // The tool's new reference proof binds BOTH complete semantic passes to
@@ -180,7 +184,12 @@ try{
       repeatProof["beforeHash"]?.ToString()==Hash(before[owner]!["draft"]!.ToString())&&repeatProof["afterHash"]?.ToString()==Hash(declarationPrepared["text"]!.ToString())&&
       context["ownershipPaths"] is System.Text.Json.Nodes.JsonArray&&System.Text.Json.Nodes.JsonNode.DeepEquals(context["ownershipPaths"],repeatProof["ownershipPaths"])&&
       System.Linq.Enumerable.All(before,row=>System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]));
-  reuseContext=sameOverlays&&observed&&(!compactClean||retained.Length==0&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())&&!requestedReference||compactDetachedString||compactReference))&&System.Text.Json.Nodes.JsonNode.DeepEquals(expected,candidate["units"]);
+  bool compactDetachedLong=compactClean&&declarationRequest?["reuseDetachedLongCandidate"]?.GetValue<bool>()==true&&repeatProof["detachedLong"]?.GetValue<bool>()==true&&
+      repeatProof["beforeHash"]?.ToString()==Hash(before[owner]!["draft"]!.ToString())&&repeatProof["afterHash"]?.ToString()==Hash(declarationPrepared["text"]!.ToString())&&
+      context["ownershipPaths"] is System.Text.Json.Nodes.JsonArray&&System.Text.Json.Nodes.JsonNode.DeepEquals(context["ownershipPaths"],repeatProof["ownershipPaths"])&&
+      System.Linq.Enumerable.All(before,row=>System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]));
+  reuseContext=sameOverlays&&observed&&(!compactClean||retained.Length==0&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())&&!requestedReference||compactDetachedString||compactDetachedLong||compactReference))&&System.Text.Json.Nodes.JsonNode.DeepEquals(expected,candidate["units"]);
+  if(reuseContext&&compactDetachedLong&&Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_LONG_CANDIDATE_REUSED");
   if(reuseContext&&compactReference&&Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_REFERENCE_CANDIDATE_REUSED");
  }
  void VerifyRepeatSources(System.Text.Json.Nodes.JsonNode? finalCapture=null){

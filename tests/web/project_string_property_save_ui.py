@@ -9,6 +9,13 @@ keeps the same primary property window after ordinary commands are ready.
 --continuous-detached measures five additional saves in the same independent
 window and verifies an ordinary primary integer save.
 --continuous-integers measures five actual integer saves on both surfaces.
+--detached-integer-only skips repeat basic and detached string saves, while
+performing the initial basic string/integer and detached string saves.
+--verify-detached-long-candidate checks exact candidate reuse after real long saves.
+--verify-detached-long-fallback checks the old authoring tool path.
+--verify-detached-long-external verifies an intervening external write before final confirmation.
+--verify-detached-long-stage-external changes an unrelated source before apply.
+--verify-detached-long-lost-owner / -lost-final mask one actual completion.
 --verify-card-reuse checks unchanged catalogue DOM identities after Save.
 --profile-ui-stages logs the actual browser calls/renders after the new success.
 --verify-wire-delta compares actual delta replies with a separate legacy full read.
@@ -37,12 +44,15 @@ count = int(sys.argv[3]) if len(sys.argv) > 3 else 40
 assert count in (40, 400)
 flags = set(sys.argv[4:])
 post_confirm_reuses = []
-assert flags <= {"--trace-files", "--guards", "--continuous", "--verify-relation-delta", "--continuous-in-place", "--continuous-detached", "--continuous-integers", "--verify-card-reuse", "--observe-card-reuse", "--profile-ui-stages", "--verify-primary-status-reuse", "--verify-wire-delta", "--verify-detached-confirm", "--verify-detached-binding", "--verify-context-reuse", "--verify-post-confirm-reuse"}
+assert flags <= {"--trace-files", "--guards", "--continuous", "--verify-relation-delta", "--continuous-in-place", "--continuous-detached", "--continuous-integers", "--verify-card-reuse", "--observe-card-reuse", "--profile-ui-stages", "--verify-primary-status-reuse", "--verify-wire-delta", "--verify-detached-confirm", "--verify-detached-binding", "--verify-context-reuse", "--verify-post-confirm-reuse", "--detached-integer-only", "--verify-detached-long-candidate", "--verify-detached-long-fallback", "--verify-detached-long-external", "--verify-detached-long-stage-external", "--verify-detached-long-lost-owner", "--verify-detached-long-lost-final"}
 assert "--verify-relation-delta" not in flags or (count == 400 and "--continuous" in flags)
 assert "--continuous-in-place" not in flags or "--continuous" in flags
 assert "--continuous-detached" not in flags or ("--continuous" in flags and "--continuous-in-place" not in flags)
 assert "--continuous-integers" not in flags or "--continuous" in flags
 assert "--profile-ui-stages" not in flags or "--continuous" in flags
+assert "--detached-integer-only" not in flags or {"--continuous-detached", "--continuous-integers"} <= flags
+assert not ({"--verify-detached-long-candidate", "--verify-detached-long-fallback"} <= flags)
+assert not ({"--verify-detached-long-candidate", "--verify-detached-long-fallback", "--verify-detached-long-external", "--verify-detached-long-stage-external", "--verify-detached-long-lost-owner", "--verify-detached-long-lost-final"} & flags) or count==400 and "--continuous-integers" in flags
 assert "--verify-wire-delta" not in flags or "--continuous" in flags
 assert "--verify-context-reuse" not in flags or (count == 400 and "--continuous-in-place" in flags)
 assert not ({"--verify-detached-confirm", "--verify-detached-binding"} <= flags)
@@ -264,7 +274,7 @@ try:
                 replace_input(page, primary.get_by_label("Note 기본값", exact=True), value)
                 save(page, primary, lambda: note("D") == value)
 
-        if "--continuous-integers" in flags:
+        if "--continuous-integers" in flags and "--detached-integer-only" not in flags:
             print("primary-integer-begin",flush=True)
             for value in (91,92,93,94,77):
                 replace_input(page,primary.get_by_label("Count 기본값",exact=True),str(value))
@@ -273,7 +283,7 @@ try:
         detached = open_owner(page, "A")
         replace_input(page, detached.get_by_label("Note 기본값", exact=True), "")
         save(page, detached, lambda: note("A") == "")
-        if "--continuous-detached" in flags:
+        if "--continuous-detached" in flags and "--detached-integer-only" not in flags:
             print("detached-repeated-begin", flush=True)
             for value in ("Detached 1", "Detached 2", "Detached 3", "Detached 4", ""):
                 replace_input(page, detached.get_by_label("Note 기본값", exact=True), value)
@@ -285,6 +295,16 @@ try:
                 replace_input(page,detached.get_by_label("Count 기본값",exact=True),str(value))
                 save(page,detached,lambda: f'data Count = {value}' in (sample/"SampleA.celem").read_text())
             print("detached-integer-end",flush=True)
+            if {"--verify-detached-long-candidate", "--verify-detached-long-fallback"} & flags:
+                traces=(f.root / "host-0.log").read_text().splitlines()
+                reuse=traces.count("CONFECTORY_SLOT_LONG_CANDIDATE_REUSED")
+                if "--verify-detached-long-candidate" in flags:
+                    assert reuse==5, ("expected five actual detached long candidate proofs", reuse)
+                    print("PASS five exact detached long candidate proofs",flush=True)
+                else:
+                    assert reuse==0, ("legacy authoring tool must retain full validation", reuse)
+                    print("PASS older authoring tool retains full detached long validation",flush=True)
+
         if "--verify-relation-delta" in flags:
             expect(page.locator("#project-menu")).to_be_enabled()
             deltas = [json.loads(line.split(' ', 1)[1]) for line in (f.root / 'host-0.log').read_text().splitlines() if line.startswith('CONFECTORY_RELATION_ROWS ')]
@@ -386,7 +406,7 @@ try:
             page.unroute_all(behavior="wait")
             unrelated.write_bytes(old)
             print("PASS intervening unrelated physical change rejects staged reuse and retains input", flush=True)
-        if {"--verify-detached-confirm", "--verify-detached-binding"} & flags:
+        if {"--verify-detached-confirm", "--verify-detached-binding", "--verify-detached-long-external"} & flags:
             guard_peer = page.locator(f'.window[data-element-owner="{ns}::SampleB"]')
             if guard_peer.is_visible():
                 guard_peer.locator("[data-close]").click()
@@ -395,8 +415,10 @@ try:
             target = sample / "SampleA.celem"
             old = target.read_bytes()
             external = old + b"\n// externally changed after staged checkpoint\n"
-            field = a.get_by_label("Note 기본값", exact=True)
-            replace_input(page, field, "Pending external conflict")
+            long_conflict = "--verify-detached-long-external" in flags
+            field = a.get_by_label("Count 기본값" if long_conflict else "Note 기본값", exact=True)
+            pending = "81" if long_conflict else "Pending external conflict"
+            replace_input(page, field, pending)
             hits = []
             slot = a.get_attribute("data-key").removeprefix("editor-")
             def conflict(route):
@@ -422,9 +444,61 @@ try:
                 print("PASS retired detached binding rejects exact receipt without final write; draft retained", flush=True)
             else:
                 assert target.read_bytes() == external
-                expect(field).to_have_value("Pending external conflict")
+                expect(field).to_have_value(pending)
                 print("PASS detached combined confirmation refuses intervening external write and retains draft", flush=True)
             page.unroute_all(behavior="wait")
+        long_modes={"--verify-detached-long-stage-external", "--verify-detached-long-lost-owner", "--verify-detached-long-lost-final"} & flags
+        if long_modes:
+            assert len(long_modes)==1
+            mode=next(iter(long_modes))
+            guard_peer=page.locator(f'.window[data-element-owner="{ns}::SampleB"]')
+            if guard_peer.is_visible():
+                guard_peer.locator("[data-close]").click()
+                expect(guard_peer).to_be_hidden()
+                expect(page.locator("#project-menu")).to_be_enabled()
+            target=sample/"SampleA.celem"; original=target.read_bytes()
+            unrelated=sample/"ModelExtra00.celem"; old=unrelated.read_bytes()
+            external=old+b"\n// external long staging conflict\n"
+            field=a.get_by_label("Count 기본값",exact=True)
+            replace_input(page,field,"81")
+            applies=[];confirms=[];masked=[]
+            def intervene(route):
+                body=route.request.post_data_json
+                if body.get("endpoint")=="blueprint" and body.get("input",{}).get("action")=="applySlots":
+                    applies.append(body["requestId"])
+                    if mode=="--verify-detached-long-stage-external" and len(applies)==1:unrelated.write_bytes(external)
+                if body.get("endpoint")=="directPropertyConfirm":confirms.append(body["requestId"])
+                if mode=="--verify-detached-long-stage-external":route.fallback();return
+                response=route.fetch();payload=response.json()
+                for row in payload.get("results",[]):
+                    rid=row.get("requestId")
+                    if rid not in masked and rid in (applies if mode.endswith("lost-owner") else confirms):
+                        assert row.get("ok"),row
+                        if mode.endswith("lost-final"):
+                            assert row.get("result",{}).get("sourceConfirmed") is True,row
+                            assert b"data Count = 81;" in target.read_bytes()
+                        masked.append(rid);row.clear();row.update(requestId=rid,ok=False,error={"code":"transport_lost"})
+                route.fulfill(response=response,json=payload)
+            page.route("**/api/request",intervene)
+            a.locator('[data-element-action="confirm"]').click()
+            expect(page.locator("#project-menu")).to_be_enabled()
+            page.unroute_all(behavior="wait")
+            if mode=="--verify-detached-long-stage-external":
+                assert len(applies)==1 and not confirms and target.read_bytes()==original and unrelated.read_bytes()==external,(applies,confirms)
+                expect(field).to_have_value("81")
+                unrelated.write_bytes(old)
+                print("PASS detached long staging rejects changed physical source and keeps input",flush=True)
+            elif mode.endswith("lost-owner"):
+                assert len(applies)==len(masked)==1 and not confirms and target.read_bytes()==original,(applies,masked,confirms)
+                assert any(row["id"]==ns+"::SampleA" and "data Count = 81;" in row["draft"] for saved in sample.glob(".confectory/edit-workspaces/*/draft.json") for row in json.loads(saved.read_text())["changes"])
+                print("PASS lost detached long staging response retains unconfirmed draft",flush=True)
+            else:
+                assert len(applies)==len(confirms)==len(masked)==1 and b"data Count = 81;" in target.read_bytes(),(applies,confirms,masked)
+                final=target.read_bytes();page.close();f.stop();page=page_for(browser,2)
+                a=page.locator(f'.window[data-element-owner="{ns}::SampleA"]')
+                expect(a.get_by_label("Count 기본값",exact=True)).to_have_value("81")
+                assert target.read_bytes()==final
+                print("PASS lost detached long final response persists once; restart exact",flush=True)
         if "--verify-post-confirm-reuse" in flags:
             assert post_confirm_reuses.count("relationsMap")>=5,post_confirm_reuses
             print("PASS actual fresh post-confirm reads reuse accepted revision",post_confirm_reuses,flush=True)
