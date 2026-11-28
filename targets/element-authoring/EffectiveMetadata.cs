@@ -13,6 +13,16 @@ internal static class EffectiveMetadata
    string local=id[(manifest.Namespace.Length+2)..];if(!manifest.Elements.TryGetValue(local,out var locator))throw new ArgumentException("Selected declaration has no owned locator.");
    string path=Confectory.Core.PackPaths.Owned(root,locator.Path);var selected=new Confectory.Core.Parser(text,path).ParseElement();
    if(selected.Id!=id||selected.Kind!=locator.Kind)throw new ArgumentException("Selected draft identity/kind mismatch.");
+   // The complete proof includes every lexical path from this manifest.
+   // A lower bound that already exceeds the publication budget makes the
+   // optional model unavailable before constructing the registry.
+   const int propertyProofBudget=128;
+   if(modelIds is not null&&manifest.Elements.Count>propertyProofBudget){
+    var localPaths=new System.Collections.Generic.HashSet<string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
+    foreach(var entry in manifest.Elements.Values)
+     if(localPaths.Add(System.IO.Path.GetFullPath(System.IO.Path.Combine(root,entry.Path)))&&localPaths.Count>propertyProofBudget)
+      throw new ArgumentException("Prepared ownership proof exceeds workspace budget");
+   }
    long observationBytes=0;var observed=new System.Collections.Generic.Dictionary<string,string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
    bool indexValidation=readPass?.IndexValidation==true&&schemaView&&validateObjects&&observeSources&&schemaReuseProof&&modelIds is null&&!definitionTypes&&!nativeTypes&&installation is null&&(drafts?.Count??0)==0;
    var exactCandidate=indexValidation&&reuseCaptured?readPass!.Candidate(project,manifestText,id,selected):null;
@@ -183,7 +193,7 @@ var module=effective.Kind=="module"?planner.Module(id):planner.ModulesFor(id);
    // the optional per-owner projections, after Registry has validated the scope.
    // An oversized proof never produces a model; ordinary opening still uses
    // the existing full schema path, and no authorization result is cached.
-   if(registry.Packs.Values.Sum(pack=>(long)pack.Elements.Count+1)>128&&OwnershipPaths().AsArray().Count>128)throw new ArgumentException("Prepared ownership proof exceeds workspace budget");
+   if(registry.Packs.Values.Sum(pack=>(long)pack.Elements.Count+1)>propertyProofBudget&&OwnershipPaths().AsArray().Count>propertyProofBudget)throw new ArgumentException("Prepared ownership proof exceeds workspace budget");
    var output=new System.Text.Json.Nodes.JsonArray();var ids=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
 
    var commonPaths=observed.Keys.ToArray();
