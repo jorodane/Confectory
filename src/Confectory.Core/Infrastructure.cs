@@ -153,6 +153,11 @@ public sealed class Documents(string cache, BuildStatistics statistics, Func<str
     public Documents(string cache, BuildStatistics statistics) : this(cache, statistics, null, null) { }
     public Documents(string cache, BuildStatistics statistics, Func<string, byte[]>? sourceReader) : this(cache,statistics,sourceReader,null) { }
     internal bool ExactMemo=>exactMemo is not null;
+    private Dictionary<string,string>? exactSourceComponents;
+    // An explicitly indexed read transaction is followed by its complete
+    // physical ownership/byte proof. Share only path components in this pass.
+    internal void EnableExactSourceComponents(){if(sourceReader is not null&&exactMemo is not null)exactSourceComponents??=new(StringComparer.Ordinal);}
+
     private const string Format = "csharp-declarations-v4-utf8-bom";
     private static string Decode(byte[] bytes)
     {
@@ -161,7 +166,7 @@ public sealed class Documents(string cache, BuildStatistics statistics, Func<str
     }
     private T Read<T>(string input, string role, Func<string, string, T> parse)
     {
-        string path = PackPaths.Resolve(input);
+        string path = PackPaths.Resolve(input,exactSourceComponents);
         // Read-only projections can impose an exact byte/read budget and retain
         // those snapshots. They must not reuse stamp-based persistent caches.
         if (sourceReader is not null)

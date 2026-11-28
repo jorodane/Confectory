@@ -62,6 +62,32 @@ public sealed class Registry
                 Elements.Add(id, element);
         ValidateDependencies();
     }
+    // Only the caller's exact one-request source observation transaction can
+    // reuse this registration. An independent effective cache is mandatory;
+    // every locator is still re-resolved by ValidateExactRegistration.
+    public Registry? ExactReadCandidate(string candidatePath,Documents documents,BuildStatistics statistics)
+    {
+        if(!Documents.ExactMemo||!documents.ExactMemo||exactRegistrations is null||
+           exactRegistrations.Count!=Packs.Values.Sum(pack=>pack.Elements.Count))return null;
+        return new Registry(this,candidatePath,documents,statistics);
+    }
+    private Registry(Registry original,string candidatePath,Documents documents,BuildStatistics statistics)
+    {
+        Documents=documents;Statistics=statistics;ProjectPath=PackPaths.Resolve(candidatePath);Project=original.Project;
+        foreach(var pair in original.Packs)Packs.Add(pair.Key,pair.Value);
+        foreach(var pair in original.Paths)Paths.Add(pair.Key,pair.Value);
+        foreach(var pair in original.ManifestDigests)ManifestDigests.Add(pair.Key==original.ProjectPath?ProjectPath:pair.Key,pair.Value);
+        Warnings.AddRange(original.Warnings);
+        string oldRoot=Path.GetDirectoryName(original.ProjectPath)!,newRoot=Path.GetDirectoryName(ProjectPath)!;
+        exactRegistrations=[];
+        foreach(var row in original.exactRegistrations!){
+            // The temporary root manifest has a new private path. All actual
+            // registered pack roots remain exactly the original roots.
+            if(row.Root==oldRoot)
+                exactRegistrations.Add((newRoot,row.Path,row.Loc,Path.GetFullPath(Path.Combine(newRoot,Path.GetRelativePath(oldRoot,row.Resolved)))));
+            else exactRegistrations.Add(row);
+        }
+    }
     private Dictionary<string,string>? exactRegistrationComponents;
     private List<(string Root,string Path,SourceLocation Loc,string Resolved)>? exactRegistrations;
     // An opt-in read transaction may share common path components within one
@@ -91,6 +117,15 @@ public sealed class Registry
             }else PackPaths.Owned(root,locator.Path,locator.Loc);
         }
     }
+    private Action<string>? validationRead;
+    // Record dependencies for one validation root without invalidating the
+    // effective cache. Cached inherited values still observe their ancestry.
+    private Dictionary<string,string>? exactValidationComponents;
+    public void TrackValidationReads(Action<string>? observe)
+    {
+        validationRead=observe;
+        if(observe is not null&&Documents.ExactMemo){exactValidationComponents??=new(StringComparer.Ordinal);Documents.EnableExactSourceComponents();}
+    }
     private Action<string>? projectionRead;
     // Keep parsed declarations, but traverse each projection’s effective dependencies.
     public void BeginReadProjection(Action<string> observe) { effectiveCache.Clear(); projectionRead = observe; }
@@ -108,9 +143,10 @@ public sealed class Registry
         if (!pack.Elements.TryGetValue(local, out var locator)) throw new BuildError("MISSING_ELEMENT", $"No declaration for {id}", loc);
         if (expected is not null && locator.Kind != expected) throw new BuildError("ELEMENT_KIND", $"{id} is {locator.Kind}, expected {expected}", loc ?? locator.Loc);
         projectionRead?.Invoke(id);
+        validationRead?.Invoke(id);
         if (!Elements.TryGetValue(id, out var element))
         {
-            string path = PackPaths.Owned(Path.GetDirectoryName(Paths[ns])!, locator.Path, locator.Loc);
+            string path = PackPaths.Owned(Path.GetDirectoryName(Paths[ns])!, locator.Path, locator.Loc,validationRead is not null?exactValidationComponents:null);
             element = Documents.Element(path);
             if (element.Id != id || element.Kind != locator.Kind) throw new BuildError("LOCATOR_MISMATCH", $"Locator {id} {locator.Kind} points to {element.Id} {element.Kind}", element.Loc);
             if (element.Kind == "function") {
@@ -133,7 +169,14 @@ public sealed class Registry
     {
         stack ??= [];
         if (stack.Contains(id)) throw new BuildError("INHERITANCE_CYCLE", "Inheritance cycle: " + string.Join(" -> ", stack.Append(id)), Get(id).Loc);
-        if (effectiveCache.TryGetValue(id, out var cached)) return cached;
+        if (effectiveCache.TryGetValue(id, out var cached))
+        {
+            if(validationRead is not null){
+                string? current=id;
+                while(current is not null){validationRead(current);current=Elements[current].Parent;}
+            }
+            return cached;
+        }
         var e = Documents.ExactMemo?ExactDocumentReadMemo.Copy(Get(id)):JsonData.Clone(Get(id));
         if (e.Parent is not null)
         {

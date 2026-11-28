@@ -14,10 +14,15 @@ internal static class EffectiveMetadata
    string path=Confectory.Core.PackPaths.Owned(root,locator.Path);var selected=new Confectory.Core.Parser(text,path).ParseElement();
    if(selected.Id!=id||selected.Kind!=locator.Kind)throw new ArgumentException("Selected draft identity/kind mismatch.");
    long observationBytes=0;var observed=new System.Collections.Generic.Dictionary<string,string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
+   bool indexValidation=readPass?.IndexValidation==true&&schemaView&&validateObjects&&observeSources&&schemaReuseProof&&modelIds is null&&!definitionTypes&&!nativeTypes&&installation is null&&(drafts?.Count??0)==0;
+   var exactCandidate=indexValidation&&reuseCaptured?readPass!.Candidate(project,manifestText,id,selected):null;
+   if(exactCandidate is not null)foreach(var pair in exactCandidate.Observed){observed.Add(pair.Key,pair.Value);observationBytes+=System.Text.Encoding.UTF8.GetByteCount(pair.Value);}
+
    System.Collections.Generic.HashSet<string>? rowPaths=null;
+   var initialCheckedPaths=indexValidation?new System.Collections.Generic.HashSet<string>(observed.Comparer):null;
    void NoLinks(string path,System.Collections.Generic.HashSet<string>? checkedPaths=null){if(observeSources)for(System.IO.FileSystemInfo? entry=new System.IO.FileInfo(path);entry is not null;entry=entry is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)entry).Parent){if(checkedPaths is not null&&!checkedPaths.Add(entry.FullName))break;if(entry.LinkTarget is not null)throw new System.ArgumentException("Slot context cannot traverse links");}}
    string Observe(string path){
-    path=System.IO.Path.GetFullPath(path);rowPaths?.Add(path);NoLinks(path);
+    path=System.IO.Path.GetFullPath(path);rowPaths?.Add(path);NoLinks(path,initialCheckedPaths);
     string value=readPass is null?read(path):readPass.Read(path,read,reuseCaptured);if(observeSources){if(observed.TryGetValue(path,out string? previous)&&previous!=value)throw new System.InvalidOperationException("Slot context changed during reading");if(!observed.ContainsKey(path)){observationBytes+=System.Text.Encoding.UTF8.GetByteCount(value);if(observed.Count>=2048||observationBytes>16777216)throw new System.ArgumentException("Slot context observation budget");}observed[path]=value;}return value;
    }
    foreach(var ns in manifest.Registry.Keys.ToArray())
@@ -27,13 +32,18 @@ internal static class EffectiveMetadata
    }
    string sourceKind=manifest.Kind;manifest.Kind="project";
    string candidate=System.IO.Path.Combine(temporary,"project.cpack");if(installation is null){System.IO.Directory.CreateDirectory(temporary);System.IO.File.WriteAllText(candidate,format(manifest));}
-   // Metadata projections have a fresh registry and bounded byte reader per query;
-   // no persistent document cache or project/permission result survives the request.
+   // Each projection has its own effective registry and bounded byte reader;
+   // only an exact before/after transaction may reuse registration metadata.
+   // No persistent document, project or permission result survives the request.
    long bytesRead=0;int filesRead=0;
    byte[] Read(string path){byte[] bytes=System.Text.Encoding.UTF8.GetBytes(path==candidate?read(path):Observe(path));bytesRead+=bytes.Length;if(bytes.Length>1048576||bytesRead>16777216||++filesRead>2048)throw new ArgumentException("Effective metadata read budget");return bytes;}
-   var statistics=new Confectory.Core.BuildStatistics();var registry=installation is null?new Confectory.Core.Registry(candidate,new Confectory.Core.Documents("",statistics,Read,readPass?.Parsed),statistics):installation.ProjectOverlay(project,manifest);
+   var statistics=new Confectory.Core.BuildStatistics();var documents=new Confectory.Core.Documents("",statistics,Read,readPass?.Parsed);
+   var exactRegistry=exactCandidate?.Registration.ExactReadCandidate(candidate,documents,statistics);
+   if(exactRegistry is not null)readPass!.RegistrationReused=true;
+   var registry=installation is null?(exactRegistry??new Confectory.Core.Registry(candidate,documents,statistics)):installation.ProjectOverlay(project,manifest);
    registry.Paths[manifest.Namespace]=System.IO.Path.GetFullPath(project);
    // Public per-query declaration cache overlays only this explicitly owned draft.
+   if(exactCandidate is not null)foreach(var pair in exactCandidate.Elements)if(pair.Key!=id)registry.Elements.Add(pair.Key,pair.Value);
    registry.Elements[id]=selected;var overlayIds=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal){id};int budget=text.Length;
    foreach(var item in drafts??new System.Text.Json.Nodes.JsonArray()){
     string ownedId=item!["id"]!.GetValue<string>(),source=item["text"]!.GetValue<string>();budget+=source.Length;
@@ -44,10 +54,36 @@ internal static class EffectiveMetadata
    var planner=new Confectory.Core.Planner(registry,"metadata");
    // A signature edit must preserve contracts of unselected owned modules too.
    // Module validates requirements/defaults without selecting providers or executing bodies.
-   if(validateObjects)foreach(var declaration in manifest.Elements){string owned=manifest.Namespace+"::"+declaration.Key;if(declaration.Value.Kind is "object" or "schema"){Confectory.Core.SchemaContracts.Validate(registry,owned);if(declaration.Value.Kind=="schema")InformationDefaults.Stored(registry,owned);}else if(declaration.Value.Kind=="module")planner.Module(owned);else if(declaration.Value.Kind=="implementation"){var implementation=registry.Get(owned,"implementation");if(implementation.Function is not null)registry.Implementation(implementation.Function,owned,owned,implementation.Loc);}}
+   var dependents=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);int validated=0;
+   if(validateObjects)foreach(var declaration in manifest.Elements){
+    string owned=manifest.Namespace+"::"+declaration.Key;
+    if(declaration.Value.Kind is not ("object" or "schema" or "module" or "implementation")||exactCandidate is not null&&!exactCandidate.Dependents.Contains(owned))continue;
+    if(indexValidation&&!reuseCaptured)registry.TrackValidationReads(dependency=>{if(dependency==id)dependents.Add(owned);});
+    try{
+     if(declaration.Value.Kind is "object" or "schema"){Confectory.Core.SchemaContracts.Validate(registry,owned);if(declaration.Value.Kind=="schema")InformationDefaults.Stored(registry,owned);}
+     else if(declaration.Value.Kind=="module"){
+      // Each tracked root gets a fresh planner so cached module/structural
+      // results cannot hide any dependency from the inverse index.
+      (indexValidation&&!reuseCaptured?new Confectory.Core.Planner(registry,"metadata"):planner).Module(owned);
+     }else{var implementation=registry.Get(owned,"implementation");if(implementation.Function is not null)registry.Implementation(implementation.Function,owned,owned,implementation.Loc);}
+     validated++;
+    }finally{if(indexValidation&&!reuseCaptured)registry.TrackValidationReads(null);}
+   }
+   if(exactCandidate is not null)readPass!.Revalidated=validated;
 
    System.Text.Json.Nodes.JsonArray Observations(){
-    var observations=new System.Text.Json.Nodes.JsonArray();var checkedPaths=reuseCaptured?new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal):null;foreach(var input in observed.OrderBy(p=>p.Key,StringComparer.Ordinal)){if(reuseCaptured)NoLinks(input.Key,checkedPaths);if(read(input.Key)!=input.Value)throw new System.InvalidOperationException("Slot context changed after validation");observations.Add(new System.Text.Json.Nodes.JsonObject{["path"]=input.Key,["hash"]=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input.Value))).ToLowerInvariant()});}return observations;
+    var observations=new System.Text.Json.Nodes.JsonArray();bool defer=indexValidation&&!reuseCaptured;
+    if(defer)readPass!.Defer(observed);
+    var checkedPaths=reuseCaptured||indexValidation?new System.Collections.Generic.HashSet<string>(observed.Comparer):null;
+    foreach(var input in observed.OrderBy(p=>p.Key,StringComparer.Ordinal)){
+     if(!defer){
+      if(reuseCaptured||indexValidation)NoLinks(input.Key,checkedPaths);
+      string actual=read(input.Key);if(actual!=input.Value)throw new System.InvalidOperationException("Slot context changed after validation");
+      if(reuseCaptured)readPass?.Checked(input.Key,actual);
+     }
+     observations.Add(new System.Text.Json.Nodes.JsonObject{["path"]=input.Key,["hash"]=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input.Value))).ToLowerInvariant()});
+    }
+    return observations;
    }
    System.Text.Json.Nodes.JsonNode OwnershipPaths(){
     // Registry.Register checks ownership even for declarations not loaded by
@@ -138,7 +174,9 @@ var module=effective.Kind=="module"?planner.Module(id):planner.ModulesFor(id);
    if(modelIds is null&&schemaReuseProof)result["ownershipPaths"]=OwnershipPaths();
    return result;
    }
-   if(modelIds is null){var projection=Project(id,text,selected);registry.ValidateExactRegistration();return projection;}
+   if(modelIds is null){var projection=Project(id,text,selected);registry.ValidateExactRegistration();
+    if(indexValidation&&!reuseCaptured&&projection["schemaModel"]?["validation"]?["status"]?.ToString()=="valid")readPass!.Remember(project,manifestText,id,selected,registry,observed,dependents,validated);
+    return projection;}
    if(modelIds.Count is <1 or >32||drafts?.Count>0||!schemaView||!schemaReuseProof||!observeSources||validateObjects||definitionTypes||nativeTypes)throw new ArgumentException("Bounded clean property model required");
    // The workspace only accepts a prepared model with the complete bounded
    // ownership proof (128 paths). Construct that exact canonical proof before

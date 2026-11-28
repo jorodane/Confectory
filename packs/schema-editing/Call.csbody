@@ -121,7 +121,7 @@ string? ReadWarm(){
    if((inventory||viewCatalog||relations)&&!activeInventory&&(warm is null||warm.HasExited||!object.Equals(pool[1],key)||exhausted))return null;
    if(warm is not null&&(warm.HasExited||!object.Equals(pool[1],key)||exhausted))Retire(exhausted);
    if(object.Equals(pool[2],hostKey))return null;
-   if(warm is null){starting=true;var spec=new System.Diagnostics.ProcessStartInfo(dotnet){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};spec.ArgumentList.Add(file.FullName);spec.ArgumentList.Add("--inspect-stream");warm=new System.Diagnostics.Process{StartInfo=spec};warm.Start();pool[0]=warm;pool[1]=key;if(System.Threading.Volatile.Read(ref pool[5]) is true){Retire();throw new OperationCanceledException("Authoring process is exiting.");}warm.BeginErrorReadLine();}
+   if(warm is null){starting=true;var spec=new System.Diagnostics.ProcessStartInfo(dotnet){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};spec.ArgumentList.Add(file.FullName);spec.ArgumentList.Add("--inspect-stream");warm=new System.Diagnostics.Process{StartInfo=spec};if(Environment.GetEnvironmentVariable("CONFECTORY_METADATA_REUSE_TRACE")=="1")warm.ErrorDataReceived+=(_,line)=>{if(line.Data?.StartsWith("CONFECTORY_METADATA_REUSE ",StringComparison.Ordinal)==true)Console.Error.WriteLine(line.Data);};warm.Start();pool[0]=warm;pool[1]=key;if(System.Threading.Volatile.Read(ref pool[5]) is true){Retire();throw new OperationCanceledException("Authoring process is exiting.");}warm.BeginErrorReadLine();}
    var active=warm;
    lock(registry){CheckedOwner();if(!jobs.TryGetValue(owner,out var set)){set=new();jobs.Add(owner,set);}set.Add(active);}
    try{

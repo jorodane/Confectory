@@ -30,7 +30,8 @@ internal static class MixedOwnerCopyEdits
   var drafts=request["drafts"]!.AsArray();if(drafts.Count>255)throw new ArgumentException("Mixed source graph budget");
   string Read(string path){var file=new FileInfo(path);if(!file.Exists||file.Length>1048576)throw new IOException("Mixed declaration source budget");return File.ReadAllText(path);}
   // Exact existing direct single-long, or explicitly requested single-string, can carry a repeat proof.
-  // Both full metadata validations still run; no model is shared across edits.
+  // Full semantic coverage remains; an exact within-call dependency index
+  // may replace unrelated after validations, never a cross-edit cache.
   var single=changes.Count==1?changes[0]:null;
   bool repeat=request["reuseLongPreparation"]?.GetValue<bool>()==true&&single?["type"]?.ToString()=="data"&&
    single["path"] is JsonArray singlePath&&singlePath.Count==1&&singlePath[0] is JsonValue fieldName&&fieldName.TryGetValue<string>(out var repeatField)&&
@@ -47,9 +48,10 @@ internal static class MixedOwnerCopyEdits
   repeat|=referenceRepeat;
   // Single root data edits have identical registration/peer overlays before
   // and after. Reuse only exact observed text and parsed declarations inside
-  // this call; all full semantic checks and physical rechecks still execute.
+  // this call; the exact index may avoid unrelated repeat validation, but
+  // all original and candidate source/ownership checks still execute.
   bool narrow=request["reuseLongPreparation"]?.GetValue<bool>()==true&&request["rawText"] is null&&single is JsonObject singleRow&&singleRow.Count==4&&single["type"]?.ToString()=="data"&&single["path"] is JsonArray rootPath&&rootPath.Count==1&&single["contract"]?["cardinality"]?.ToString()=="single"&&(single["contract"]?["kind"]?.ToString()=="general"&&single["contract"]?["type"]?.ToString() is ("long" or "string")||single["contract"]?["kind"]?.ToString()=="reference");
-  var readPass=narrow?new ExactMetadataReadPass():null;
+  var readPass=narrow?new ExactMetadataReadPass(repeat&&drafts.Count==0&&request["units"]?[id]?["draft"]?.ToString()==text&&request["units"]?[id]?["original"]?.ToString()==text?single!["path"]![0]!.ToString():null,format):null;
   JsonObject Inspect(string source,string currentManifest,JsonArray overlays,bool types=false,bool after=false){
    JsonObject Query(bool proof)=>EffectiveMetadata.Query(project,currentManifest,id,source,formatManifest,Read,overlays,schemaView:true,validateObjects:true,observeSources:true,definitionTypes:types,schemaReuseProof:proof,readPass:readPass,reuseCaptured:after);
    var result=Query(repeat);
@@ -107,8 +109,11 @@ internal static class MixedOwnerCopyEdits
    foreach(var row in definitions){string field=row!["name"]!.GetValue<string>(),value=row["valueJson"]!.GetValue<string>();if(value.Length>65536)throw new ArgumentException("New property default budget");var contract=row["type"]!.ToString()=="typed-definition"?row["contract"]!.DeepClone():JsonSerializer.SerializeToNode(new{cardinality="single",kind=row["type"]!.ToString()=="information-definition"?"compound":"general",type=(row["nativeType"]??row["schema"])!.GetValue<string>()});SchemaContracts.SetField(schema,field,JsonSerializer.SerializeToElement(contract));if(row["icon"] is JsonValue glyph&&glyph.GetValue<string>() is {Length:>0} icon)schema.Values["editorFieldIcon_"+field]=new(JsonSerializer.SerializeToElement(icon),schema.Id,new());using var parsed=JsonDocument.Parse(value);SchemaContracts.SetData(element,field,parsed.RootElement);}
    element.Uses.Add(new(schemaId,new(),id,"schema"));registration.Elements.Add(name,new("schema",relative,new()));finalManifest=DeclarationTextMerge.MergeManifest(manifest,formatManifest(registration),formatManifest);string schemaText=format(schema);additions.Add(new JsonObject{["id"]=schemaId,["kind"]="schema",["path"]=relative,["text"]=schemaText});finalDrafts.Add(new JsonObject{["id"]=schemaId,["text"]=schemaText});
   }
-  string formatted=DeclarationTextMerge.Merge(text,format(element),text,format);if(formatted.Length>1048576)throw new ArgumentException("Mixed owner budget");if(finalManifest!=manifest||!JsonNode.DeepEquals(drafts,finalDrafts))readPass=null;var after=Inspect(formatted,finalManifest,finalDrafts,after:readPass is not null);Valid(after);
-  if(readPass is not null&&Environment.GetEnvironmentVariable("CONFECTORY_METADATA_REUSE_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_METADATA_REUSE "+JsonSerializer.Serialize(new{captured=readPass.Captured,reused=readPass.Reused,parsed=readPass.Parsed.Parsed,parsedReused=readPass.Parsed.Reused}));
+  string formatted=DeclarationTextMerge.Merge(text,format(element),text,format);if(formatted.Length>1048576)throw new ArgumentException("Mixed owner budget");var originalReadPass=readPass;if(finalManifest!=manifest||!JsonNode.DeepEquals(drafts,finalDrafts))readPass=null;var after=Inspect(formatted,finalManifest,finalDrafts,after:readPass is not null);Valid(after);
+  // Even a full fallback must recheck every source privately observed by
+  // the before projection before any proposal or repeat proof can leave.
+  originalReadPass?.VerifyDeferred(Read);
+  if(readPass is not null&&Environment.GetEnvironmentVariable("CONFECTORY_METADATA_REUSE_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_METADATA_REUSE "+JsonSerializer.Serialize(new{captured=readPass.Captured,reused=readPass.Reused,parsed=readPass.Parsed.Parsed,parsedReused=readPass.Parsed.Reused,indexed=readPass.Indexed,revalidated=readPass.Revalidated,deferred=readPass.Deferred,rechecked=readPass.Rechecked,registrationReused=readPass.RegistrationReused}));
   var result=new JsonObject{["text"]=formatted,["manifest"]=finalManifest,["additions"]=additions,["updates"]=updates,["observations"]=before["observations"]!.DeepClone(),["sourceWritten"]=false,["compiled"]=false};
   if(repeat&&additions.Count==0&&updates.Count==0&&finalManifest==manifest&&
      before["observations"] is JsonArray observations&&after["observations"] is JsonArray afterObservations&&JsonNode.DeepEquals(observations,afterObservations)&&
@@ -116,7 +121,7 @@ internal static class MixedOwnerCopyEdits
   {
    var proof=new JsonObject{["observations"]=observations.DeepClone(),["ownershipPaths"]=ownership.DeepClone()};
    // This is an exact candidate proof, not a semantic cache. Both complete
-   // metadata passes just succeeded on these same source observations.
+   // metadata coverage checks just succeeded on these same source observations.
    if(referenceRepeat&&element.Data.TryGetValue(single!["path"]![0]!.ToString(),out var newReference)&&newReference.Kind=="reference"&&newReference.Reference?.StartsWith(ns+"::",StringComparison.Ordinal)==true){
     proof["reference"]=true;proof["beforeHash"]=Hash(text);proof["afterHash"]=Hash(formatted);
    }
