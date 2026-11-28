@@ -113,7 +113,15 @@ internal static class MixedOwnerCopyEdits
   if(repeat&&additions.Count==0&&updates.Count==0&&finalManifest==manifest&&
      before["observations"] is JsonArray observations&&after["observations"] is JsonArray afterObservations&&JsonNode.DeepEquals(observations,afterObservations)&&
      before["ownershipPaths"] is JsonArray ownership&&after["ownershipPaths"] is JsonArray afterOwnership&&JsonNode.DeepEquals(ownership,afterOwnership))
-   result["repeatProof"]=new JsonObject{["observations"]=observations.DeepClone(),["ownershipPaths"]=ownership.DeepClone()};
+  {
+   var proof=new JsonObject{["observations"]=observations.DeepClone(),["ownershipPaths"]=ownership.DeepClone()};
+   // This is an exact candidate proof, not a semantic cache. Both complete
+   // metadata passes just succeeded on these same source observations.
+   if(referenceRepeat&&element.Data.TryGetValue(single!["path"]![0]!.ToString(),out var newReference)&&newReference.Kind=="reference"&&newReference.Reference?.StartsWith(ns+"::",StringComparison.Ordinal)==true){
+    proof["reference"]=true;proof["beforeHash"]=Hash(text);proof["afterHash"]=Hash(formatted);
+   }
+   result["repeatProof"]=proof;
+  }
   return result;
  }
 }

@@ -1,5 +1,5 @@
 """Actual direct reference save without build, followed by explicit Run consuming new data.
-Usage: REPO BUILD_REPORT 40|400 [--detached] [--continuous] [--profile] [--verify-repeat-proof] [--verify-reference-settlement]. Requires SDK and strace (except --profile).
+Usage: REPO BUILD_REPORT 40|400 [--detached] [--continuous] [--profile] [--verify-repeat-proof] [--verify-reference-settlement] [--verify-candidate-reuse]. Requires SDK and strace (except --profile).
 Synthetic FrameLoop copies only.
 """
 import json,sys,time
@@ -126,6 +126,10 @@ try:
    assert len(settlements)==6 and not settle_requests,(settlements,settle_requests)
    page.unroute_all(behavior="wait")
    print("PASS six server-bound reference settlements; no client reconciliation round trip",flush=True)
+  if "--verify-candidate-reuse" in sys.argv:
+   assert count==400 and continuous
+   assert (f.root/"host-0.log").read_text().count("CONFECTORY_SLOT_REFERENCE_CANDIDATE_REUSED")==6
+   print("PASS six exact reference candidate snapshots; no repeated semantic candidate query",flush=True)
   if "--verify-repeat-proof" in sys.argv:
    assert count==400 and continuous and "--detached" in sys.argv
    # Every clean independent direct reference Save consumes one exact

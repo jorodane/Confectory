@@ -70,10 +70,11 @@ try{
    if(declaration["changes"] is System.Text.Json.Nodes.JsonArray stringChanges&&stringChanges.Count==1&&stringChanges[0]?["type"]?.ToString()=="data"&&stringChanges[0]?["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&
       System.Text.Json.Nodes.JsonNode.DeepEquals(stringChanges[0]?["contract"],new System.Text.Json.Nodes.JsonObject{["kind"]="general",["cardinality"]="single",["type"]="string"})&&
       System.Linq.Enumerable.All(before,row=>row.Key==owner||System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"])))declarationRequest["reuseStringPreparation"]=true;
-   // A clean, direct independent reference edit may request an exact repeat
-   // proof. Both semantic passes still run in the tool. The existing final
-   // Context and data-overlay validation are deliberately retained.
-   if(compactClean&&rows[0]?["uiSurface"]?.ToString() is ("view:1" or "view:2" or "view:3")&&declaration["changes"] is System.Text.Json.Nodes.JsonArray refChanges&&refChanges.Count==1&&refChanges[0]?["type"]?.ToString()=="data"&&refChanges[0]?["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&refChanges[0]?["contract"]?["kind"]?.ToString()=="reference"&&refChanges[0]?["contract"]?["cardinality"]?.ToString()=="single"&&System.Linq.Enumerable.All(before,row=>System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"])))declarationRequest["reuseReferencePreparation"]=true;
+   // A clean, direct local reference edit may request an exact repeat
+   // proof. Both semantic passes still run in the tool; only a complete
+   // candidate proof can replace the duplicate Context queries below.
+   // Physical and final data-overlay validation remain unchanged.
+   if(compactClean&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())||rows[0]?["uiSurface"]?.ToString() is ("view:1" or "view:2" or "view:3"))&&declaration["changes"] is System.Text.Json.Nodes.JsonArray refChanges&&refChanges.Count==1&&refChanges[0]?["type"]?.ToString()=="data"&&refChanges[0]?["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&refChanges[0]?["contract"]?["kind"]?.ToString()=="reference"&&refChanges[0]?["contract"]?["cardinality"]?.ToString()=="single"&&System.Linq.Enumerable.All(before,row=>System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"])))declarationRequest["reuseReferencePreparation"]=true;
 
   }declarationPrepared=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke(declaration["raw"] is not null?"rawOwnerEdits":before[owner]!["kind"]!.ToString()=="schema"?"informationDefinitions":before[owner]!["kind"]!.ToString()is ("function" or "category" or "concept" or "module" or "enum")?"functionPresentation":"mixedOwnerCopyEdits",declarationRequest.ToJsonString()))!;
   var schemaPaths=new System.Collections.Generic.HashSet<string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);foreach(var addition in declarationPrepared["additions"]!.AsArray()){string schema=addition!["id"]!.ToString(),kind=addition["kind"]!.ToString(),path=addition["path"]!.ToString(),full=System.IO.Path.GetFullPath(System.IO.Path.Combine(root,path));bool property=kind=="schema"&&schema.StartsWith(owner+"_Properties_",StringComparison.Ordinal),method=before[owner]!["kind"]!.ToString()=="schema"&&kind=="function"&&schema.StartsWith(owner+"_Function_",StringComparison.Ordinal)&&System.Text.RegularExpressions.Regex.IsMatch(schema[(owner.Length+10)..],"^[a-f0-9]{32}$");if((!property&&!method)||path!="elements/"+schema[(ns.Length+2)..]+".celem"||!full.StartsWith(root+System.IO.Path.DirectorySeparatorChar,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)||!schemaPaths.Add(full)||candidate["units"]?[schema] is not null||System.IO.File.Exists(full)||System.IO.Directory.Exists(full))throw new InvalidOperationException("Owned property/function destination changed; all input retained");candidate["units"]![schema]=new System.Text.Json.Nodes.JsonObject{["id"]=schema,["kind"]=kind,["path"]=path,["baseline"]="missing",["original"]="",["draft"]=addition["text"]!.DeepClone(),["revision"]=1L,["creationOwner"]=owner};}
@@ -120,18 +121,27 @@ try{
   // context the omitted clean declarations are still in expected/captured
   // units, and Capture rechecks their original path and bytes. A retained
   // dirty reference overlay deliberately keeps the full validation path.
-  // Independent large-window end-to-end timings did not show a robust gain;
-  // retain their existing path rather than extending this primary-window cut.
+  // Only explicitly proved root data routes can reuse this complete snapshot.
   var retained=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(candidate["units"]!.AsObject(),row=>(!compactClean||!System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value!["draft"],row.Value["original"]))&&row.Key!=owner&&row.Key.StartsWith(ns+"::",StringComparison.Ordinal)&&row.Value!["kind"]!.ToString() is ("object" or "schema" or "module" or "function" or "implementation" or "category" or "concept" or "enum")));
   if(supplied.Count!=retained.Length)sameOverlays=false;
   else foreach(var row in retained)if(!System.Linq.Enumerable.Any(supplied,d=>d?["id"]?.ToString()==row.Key&&System.Text.Json.Nodes.JsonNode.DeepEquals(d["text"],row.Value!["draft"])))sameOverlays=false;
   bool observed=System.Linq.Enumerable.All(context["observations"]!.AsArray(),read=>System.Linq.Enumerable.Any(repeatProof["observations"]!.AsArray(),proof=>System.Text.Json.Nodes.JsonNode.DeepEquals(read,proof)));
   // The newly proved clean single-string route can also use the exact
-  // compact detached snapshot. Keep the measured detached long/reference
-  // routes unchanged; no other draft or unsupported surface is admitted.
+  // compact detached snapshot. Detached long edits keep their existing
+  // route; no other draft or unsupported surface is admitted.
   bool compactDetachedString=declarationRequest?["reuseStringPreparation"]?.GetValue<bool>()==true&&rows[0]?["uiSurface"]?.ToString() is ("view:1" or "view:2" or "view:3")&&
       System.Linq.Enumerable.All(before,row=>row.Key==owner||System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]));
-  reuseContext=sameOverlays&&observed&&(!compactClean||retained.Length==0&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())||compactDetachedString))&&System.Text.Json.Nodes.JsonNode.DeepEquals(expected,candidate["units"]);
+  // The tool's new reference proof binds BOTH complete semantic passes to
+  // the exact candidate bytes and the original complete ownership set.
+  // Keep full physical Capture on the original and candidate; older tools,
+  // changed source sets or any dirty draft keep the full Context route.
+  bool requestedReference=declarationRequest?["reuseReferencePreparation"]?.GetValue<bool>()==true;
+  bool compactReference=compactClean&&requestedReference&&repeatProof["reference"]?.GetValue<bool>()==true&&
+      repeatProof["beforeHash"]?.ToString()==Hash(before[owner]!["draft"]!.ToString())&&repeatProof["afterHash"]?.ToString()==Hash(declarationPrepared["text"]!.ToString())&&
+      context["ownershipPaths"] is System.Text.Json.Nodes.JsonArray&&System.Text.Json.Nodes.JsonNode.DeepEquals(context["ownershipPaths"],repeatProof["ownershipPaths"])&&
+      System.Linq.Enumerable.All(before,row=>System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]));
+  reuseContext=sameOverlays&&observed&&(!compactClean||retained.Length==0&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())&&!requestedReference||compactDetachedString||compactReference))&&System.Text.Json.Nodes.JsonNode.DeepEquals(expected,candidate["units"]);
+  if(reuseContext&&compactReference&&Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_REFERENCE_CANDIDATE_REUSED");
  }
  void VerifyRepeatSources(){
    var checkedPaths=new System.Collections.Generic.HashSet<string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
