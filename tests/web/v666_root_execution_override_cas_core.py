@@ -22,6 +22,7 @@ class Calls {
  public Func<string,string,string[]> Activity=(project,action)=>new[]{".confectory/activity.json","missing","fixture activity"},CommitPlan=null!;
  public Func<string,string[],string[],string[],string[]> Commit=(root,paths,hashes,texts)=>throw new Exception("Read guards must participate in CommitPlan");
  public Func<string,string> LeasePath=root=>Path.Combine(root,".confectory/source-transaction.lock");
+ public Func<string,string> CheckpointLocation=handle=>throw new Exception("Unexpected cell-removal checkpoint in this fixture");
 }
 class Program {
  static void Review(string handle,string[] selected,Calls calls){ REVIEW }
@@ -42,10 +43,10 @@ class Program {
     var calls=new Calls{Changes=(h,ids)=>changes,Identity=h=>new[]{Path.Combine(root,"project.cproj"),"actor","context",root},Snapshot=Snapshot,WriteAtomic=(path,text)=>{Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,text);},CopySources=(from,to)=>Directory.CreateDirectory(to)};
     // Semantic receipt/registry verification is exercised by the real engine API
     // tests. Here this controlled dependency isolates the production final lease.
-    calls.Metadata=(op,input)=>{Check(op=="blueprintOverrideContracts","Unexpected semantic boundary");var request=JsonNode.Parse(input)!;if(request["action"]!.ToString()=="verifyGroup")verified++;var guard=new JsonObject{["path"]=external?dependency:"Parent.celem",["hash"]=Hash("observed parent")};return new JsonObject{["checks"]=external?new JsonArray():new JsonArray(guard),["reads"]=external?new JsonArray(guard):new JsonArray(),["readOnly"]=true}.ToJsonString();};
+    calls.Metadata=(op,input)=>{if(op=="validateLongDataOnly")return "{\"eligible\":false}";if(op=="blueprintPropertyObservations")return "{\"checks\":[]}";if(op is "informationPropertyGroupGuards" or "informationTypeGuards" or "informationBodyGroupGuards")return "{\"ids\":[],\"reads\":[]}";Check(op=="blueprintOverrideContracts","Unexpected semantic boundary");var request=JsonNode.Parse(input)!;if(request["action"]!.ToString()=="verifyGroup")verified++;var guard=new JsonObject{["path"]=external?dependency:"Parent.celem",["hash"]=Hash("observed parent")};return new JsonObject{["checks"]=external?new JsonArray():new JsonArray(guard),["reads"]=external?new JsonArray(guard):new JsonArray(),["readOnly"]=true}.ToJsonString();};
     calls.ValidateSelection=(h,ids)=>Review(h,ids,calls);calls.Accept=(h,ids)=>accepted++;calls.Acknowledge=(h,ids)=>{};
     calls.CommitPlan=(r,input)=>{commits++;var plan=JsonNode.Parse(input)!;var guards=plan[external?"reads":"checks"]!.AsArray();Check(guards.Single()!["path"]!.ToString()==(external?dependency:"Parent.celem"),"Final public return source observation omitted");Check(!plan["writes"]!.AsArray().Any(row=>row!["path"]!.ToString().Contains("Parent",StringComparison.Ordinal)),"Parent became a write");if(race)File.WriteAllText(dependency,"peer parent");return Plan(r,input,calls);};
-    var result=Confirm(handle,new[]{owner},"fixture",changes,calls);Check(verified>=2&&commits==1,"Review or final verification was skipped");
+    var result=Confirm(handle,new[]{owner},"fixture",changes,calls);Console.WriteLine(mode+" result: "+System.Text.Json.JsonSerializer.Serialize(result));Check(verified>=2&&commits==1,"Review or final verification was skipped");
     if(!race)Check(result[0]=="confirmed"&&accepted==1&&File.ReadAllText(Path.Combine(root,"Child.graph.json"))==draft&&File.ReadAllText(dependency)=="observed parent","Successful return CAS changed parent or lost body");
     else {Check(result[0]=="conflict"&&accepted==0,"Late parent race accepted");Check(File.ReadAllText(Path.Combine(root,"Child.graph.json"))==original&&!File.Exists(Path.Combine(root,".confectory/activity.json")),"Partial graph/activity write");Check(JsonNode.DeepEquals(state,before)&&File.ReadAllText(dependency)=="peer parent","Retained input or peer parent lost");}
     Console.WriteLine("PASS actual public return Review/Confirm/CommitPlan "+mode);

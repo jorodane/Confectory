@@ -22,6 +22,7 @@ class Calls {
  public Func<string,string,string[]> Activity=(project,action)=>new[]{".confectory/activity.json","missing","fixture activity"},CommitPlan=null!;
  public Func<string,string[],string[],string[],string[]> Commit=(root,paths,hashes,texts)=>throw new Exception("Read guards must participate in CommitPlan");
  public Func<string,string> LeasePath=root=>Path.Combine(root,".confectory/source-transaction.lock");
+ public Func<string,string> CheckpointLocation=handle=>throw new Exception("Unexpected cell-removal checkpoint in this fixture");
 }
 class Program {
  static void Review(string handle,string[] selected,Calls calls){ REVIEW }
@@ -40,8 +41,8 @@ class Program {
     var receipt=new JsonObject{["declaration"]=new JsonObject{["changes"]=new JsonArray(new JsonObject{["mapping"]=new JsonObject{["copies"]=new JsonObject{["selected graph"]=new JsonObject()}}})},["readGuards"]=guards};if(mode=="missing-proof")receipt.Remove("readGuards");
     var state=new JsonObject{["namespace"]="Owned",["root"]=root,["project"]=Path.Combine(root,"project.cproj"),["units"]=new JsonObject{[owner]=new JsonObject{["id"]=owner,["kind"]="schema",["path"]="Owner.celem",["baseline"]=Hash("old owner"),["draft"]="explicit new owner",["original"]="old owner",["atomicEditGroup"]=new JsonArray(owner),["slotSaveReceipt"]=receipt}}};
     AppDomain.CurrentDomain.SetData("Confectory.EditWorkspace."+handle,state);var before=state.DeepClone();var changes=new[]{owner,"Owner.celem",Hash("old owner"),"explicit new owner"};int validated=0,accepted=0,commits=0;
-    // This schema-only probe has no property observations; all other unexpected metadata still fails.
-    var calls=new Calls{Changes=(h,ids)=>changes,Identity=h=>new[]{Path.Combine(root,"project.cproj"),"actor","context",root},Snapshot=Snapshot,Metadata=(op,input)=>op=="blueprintPropertyObservations"?"{\"checks\":[]}":throw new Exception("Unexpected metadata dependency: "+op),WriteAtomic=(path,text)=>{Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,text);},CopySources=(from,to)=>Directory.CreateDirectory(to)};
+    // This controlled schema-only probe has no typed/native/property scope. Other unexpected metadata still fails.
+    var calls=new Calls{Changes=(h,ids)=>changes,Identity=h=>new[]{Path.Combine(root,"project.cproj"),"actor","context",root},Snapshot=Snapshot,Metadata=(op,input)=>op=="blueprintPropertyObservations"?"{\"checks\":[]}":op is "informationPropertyGroupGuards" or "informationTypeGuards" or "informationBodyGroupGuards"?"{\"ids\":[],\"reads\":[]}":op=="validateLongDataOnly"?"{\"eligible\":false}":throw new Exception("Unexpected metadata dependency: "+op),WriteAtomic=(path,text)=>{Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,text);},CopySources=(from,to)=>Directory.CreateDirectory(to)};
     calls.ValidateSelection=(h,ids)=>{Review(h,ids,calls);if(++validated==2&&mode=="after-review-race")File.WriteAllText(Path.Combine(root,"Host.celem"),"peer assignment");};
     calls.Accept=(h,ids)=>accepted++;calls.Acknowledge=(h,ids)=>{};
     calls.CommitPlan=(r,input)=>{commits++;var plan=JsonNode.Parse(input)!;Check(plan["checks"]!.AsArray().Single()!["path"]!.ToString()=="Host.celem","Read guard omitted from final CAS");Check(!plan["writes"]!.AsArray().Any(row=>row!["path"]!.ToString()=="Host.celem"),"Read-only dependency became a write");return Plan(r,input,calls);};

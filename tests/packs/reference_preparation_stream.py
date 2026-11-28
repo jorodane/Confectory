@@ -1,4 +1,5 @@
 """Exact data preparation and final graph validation over the scoped read-only stream."""
+import copy
 import hashlib
 import json
 import os
@@ -150,10 +151,24 @@ with tempfile.TemporaryDirectory(prefix="cf-reference-prepare-") as tmp:
                         reads+=ordinary(dict(validation,operation=op,action="validate"))["result"]["reads"]
                     assert result["result"]==dict(reads=reads)
                 else:assert result["result"]==dict(complete=True)
+            combined=dict(validation,action="selection",combineObservations=True)
+            assert send(proc,combined)==ordinary(combined)==dict(ok=True,result=dict(complete=True,observationsComplete=True))
             broken=dict(validation,action="observations",units=dict(validation["units"]))
             broken["units"]["Alpha::Broken/body:common"]={"kind":"blueprint","draft":"{}","propertyObservations":{}}
             old_error=ordinary(dict(broken,operation="blueprintPropertyObservations"))
             assert not old_error["ok"] and send(proc,broken)==old_error
+        # Only the exact two-unit scalar receipt can advertise pure reuse.
+        pure=dict(validation,action="selection",combineObservations=True,allowTransactionReuse=True,units=copy.deepcopy(validation["units"]),selected=["Alpha::Text","Alpha::ProjectManifest"])
+        owner=pure["units"]["Alpha::Text"]
+        owner["slotSaveReceipt"]=dict(version=3,owner="Alpha::Text",uiSurface="view:1",declaration=list(string_requests("batch"))[1]["declaration"],priorOwner=None,intents=[],sources={k:dict(kind=pure["units"][k]["kind"]) for k in pure["selected"]},readGuards={})
+        for k in pure["selected"]:pure["units"][k]["atomicEditGroup"]=pure["selected"]
+        assert send(proc,pure)==ordinary(pure)==dict(ok=True,result=dict(complete=True,observationsComplete=True,pureDataSnapshot=True))
+        clean_peer=copy.deepcopy(pure);peer_receipt=copy.deepcopy(owner["slotSaveReceipt"]);peer_receipt["owner"]="Alpha::One";peer_receipt["declaration"]=dict(id="Alpha::One",hash=clean_peer["units"]["Alpha::One"]["baseline"],changes=[dict(type="data",path=["Count"],contract=dict(kind="general",cardinality="single",type="long"),valueJson="7")]);peer_receipt["sources"]={"Alpha::One":dict(kind="object"),"Alpha::ProjectManifest":dict(kind="project")};clean_peer["units"]["Alpha::One"]["slotSaveReceipt"]=peer_receipt
+        assert send(proc,clean_peer)==ordinary(clean_peer)==dict(ok=True,result=dict(complete=True,observationsComplete=True,pureDataSnapshot=True))
+        non_scalar=copy.deepcopy(clean_peer);non_scalar["units"]["Alpha::One"]["slotSaveReceipt"]["declaration"]["changes"][0]["contract"]["type"]="bool"
+        assert send(proc,non_scalar)==ordinary(non_scalar)==dict(ok=True,result=dict(complete=True,observationsComplete=True))
+        dirty=copy.deepcopy(pure);dirty["units"]["Alpha::One"]["draft"]+=" // dirty"
+        assert send(proc,dirty)==ordinary(dirty)==dict(ok=True,result=dict(complete=True,observationsComplete=True))
         # An observation with actual required host file checks must not be
         # collapsed into a no-intermediate-read result.
         function="Alpha::Observed"
@@ -175,6 +190,8 @@ with tempfile.TemporaryDirectory(prefix="cf-reference-prepare-") as tmp:
         old=ordinary(dict(observed,operation="blueprintPropertyObservations"))
         assert old["ok"] and len(old["result"]["checks"])==4,old
         assert send(proc,observed)==dict(ok=True,result=dict(complete=False))
+        combined=dict(observed,action="selection",combineObservations=True)
+        assert send(proc,combined)==ordinary(combined)==dict(ok=True,result=dict(complete=True,observationsComplete=False))
         foreign=list(requests(folder=peer))[1]
         assert send(proc,dict(foreign,operation="informationGuardBatch")) is None and proc.wait(timeout=5)==2
     finally:

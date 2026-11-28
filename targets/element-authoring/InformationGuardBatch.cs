@@ -20,22 +20,61 @@ internal static class InformationGuardBatch
   JsonObject Property()=>InformationFunctionPropertyGuards.Execute(request);
   JsonObject Type()=>FunctionNativeTypes.Guards(request,formatManifest);
   JsonObject Body()=>InformationFunctionBodyGuards.Execute(request,formatElement,formatManifest);
+  bool Observations(bool noReads=false){
+   // Only a snapshot with no host materialization may combine the sequence.
+   if(BlueprintPropertyObservations.Query(request)["checks"]!.AsArray().Count!=0)return false;
+   var project=request["project"]!.DeepClone();request.Remove("project");
+   try{
+    request["action"]="headers";if(Body()["ids"]!.AsArray().Count!=0)return false;
+    request["action"]="graphs";if(Body()["ids"]!.AsArray().Count!=0)return false;
+   }finally{request["project"]=project;request["action"]="validate";}
+   var body=Body();return !noReads||body["reads"] is JsonArray{Count:0};
+  }
+  // A reusable transaction proof is only issued for the explicit ordinary
+  // two-unit scalar receipt. These guards cannot enter native/assignment,
+  // property graph or registered type read paths for this exact shape.
+  bool PureScalarSnapshot(){
+   if(request["selected"] is not JsonArray{Count:2} selected)return false;
+   var ids=selected.Select(id=>id!.ToString()).ToHashSet(StringComparer.Ordinal);var units=request["units"]!.AsObject();
+   string manifest=request["namespace"]!.ToString()+"::ProjectManifest";
+   if(ids.Count!=2||!ids.Contains(manifest)||units[manifest]?["kind"]?.ToString()!="project")return false;
+   string owner=ids.Single(id=>id!=manifest);
+   // A previously confirmed clean peer may retain an ordinary scalar
+   // receipt. It is still part of the exact supplied snapshot and has no
+   // native/assignment/property read scope, even if it mentions the manifest.
+   bool ScalarReceipt(string id,JsonNode? unit){
+    if(unit is not JsonObject||unit["kind"]?.ToString()!="object"||unit["slotSaveReceipt"] is not JsonObject receipt||receipt.Count!=8||
+       receipt.Any(p=>p.Key is not ("version" or "owner" or "uiSurface" or "declaration" or "priorOwner" or "intents" or "sources" or "readGuards")))return false;
+    return receipt["version"]?.GetValue<int>()==3&&receipt["owner"]?.ToString()==id&&receipt["priorOwner"] is null&&receipt["intents"] is JsonArray{Count:0}&&receipt["readGuards"] is JsonObject{Count:0}&&
+       receipt["sources"] is JsonObject{Count:2} sources&&sources[id]?["kind"]?.ToString()=="object"&&sources[manifest]?["kind"]?.ToString()=="project"&&
+       receipt["declaration"] is JsonObject declaration&&declaration.Count==3&&declaration["id"]?.ToString()==id&&declaration["hash"] is JsonValue&&declaration["changes"] is JsonArray{Count:1} changes&&changes[0] is JsonObject change&&change.Count==4&&change["type"]?.ToString()=="data"&&change["path"] is JsonArray{Count:1}&&change["valueJson"] is JsonValue&&change["contract"] is JsonObject{Count:3} contract&&contract["kind"]?.ToString()=="general"&&contract["cardinality"]?.ToString()=="single"&&contract["type"]?.ToString() is ("string" or "long");
+   }
+   if(!ScalarReceipt(owner,units[owner]))return false;
+   foreach(var row in units){var value=row.Value!;if(value["kind"]?.ToString() is "blueprint" or "blueprint-node"||value["asyncTransition"] is not null||value["cellRemovalPending"] is not null||value["propertyObservations"] is not null)return false;
+    if(!ids.Contains(row.Key)&&!JsonNode.DeepEquals(value["draft"],value["original"]))return false;
+    if(row.Key!=owner&&value["slotSaveReceipt"] is not null&&(value["atomicEditGroup"] is not null||!ScalarReceipt(row.Key,value)))return false;
+    if(value["atomicEditGroup"] is JsonArray group&&(!ids.Contains(row.Key)||group.Count!=2||!ids.SetEquals(group.Select(id=>id!.ToString()))))return false;
+   }
+   return true;
+  }
   switch(action){
-   case "selection": Property();Type();return new(){["complete"]=true};
+   case "selection":{
+    var property=Property();var type=Type();
+    var result=new JsonObject{["complete"]=true};
+    // Caller explicitly requests this for a clean direct data-only selection.
+    // Neither selection guard may contribute physical reads; observations
+    // must also complete without intermediate host reads. Old tools simply
+    // omit the optional observationsComplete field.
+    if(request["combineObservations"]?.GetValue<bool>()==true&&property["reads"] is JsonArray{Count:0}&&type["reads"] is JsonArray{Count:0})
+     result["observationsComplete"]=Observations(noReads:true);
+    if(result["observationsComplete"]?.GetValue<bool>()==true&&request["allowTransactionReuse"]?.GetValue<bool>()==true&&PureScalarSnapshot())result["pureDataSnapshot"]=true;
+    return result;
+   }
    case "final":{
     var reads=new JsonArray();foreach(var result in new[]{Type(),Property(),Body()})foreach(var read in result["reads"]!.AsArray())reads.Add(read!.DeepClone());
     return new(){["reads"]=reads};
    }
-   case "observations":{
-    // Only if there are no host-side reads between these operations may the
-    // entire chain share a request. Otherwise the original path runs unchanged.
-    if(BlueprintPropertyObservations.Query(request)["checks"]!.AsArray().Count!=0)return new(){["complete"]=false};
-    var project=request["project"]!.DeepClone();request.Remove("project");request["action"]="headers";
-    if(Body()["ids"]!.AsArray().Count!=0)return new(){["complete"]=false};
-    request["action"]="graphs";
-    if(Body()["ids"]!.AsArray().Count!=0)return new(){["complete"]=false};
-    request["project"]=project;request["action"]="validate";Body();return new(){["complete"]=true};
-   }
+   case "observations":return new(){["complete"]=Observations()};
    case "prepare":{
     var body=Body();
     if(body["required"]?.GetValue<bool>()==true||body["contexts"] is not null||body["reads"] is JsonArray bodyReads&&bodyReads.Count!=0)return new(){["complete"]=false};

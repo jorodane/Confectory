@@ -16,6 +16,8 @@ performing the initial basic string/integer and detached string saves.
 --verify-detached-long-external verifies an intervening external write before final confirmation.
 --verify-detached-long-stage-external changes an unrelated source before apply.
 --verify-detached-long-lost-owner / -lost-final mask one actual completion.
+--verify-review-coalescing and --verify-review-coalescing-fallback check
+actual independent integer confirmation guard request counts.
 --verify-card-reuse checks unchanged catalogue DOM identities after Save.
 --profile-ui-stages logs the actual browser calls/renders after the new success.
 --verify-wire-delta compares actual delta replies with a separate legacy full read.
@@ -44,12 +46,14 @@ count = int(sys.argv[3]) if len(sys.argv) > 3 else 40
 assert count in (40, 400)
 flags = set(sys.argv[4:])
 post_confirm_reuses = []
-assert flags <= {"--trace-files", "--guards", "--continuous", "--verify-relation-delta", "--continuous-in-place", "--continuous-detached", "--continuous-integers", "--verify-card-reuse", "--observe-card-reuse", "--profile-ui-stages", "--verify-primary-status-reuse", "--verify-wire-delta", "--verify-detached-confirm", "--verify-detached-binding", "--verify-context-reuse", "--verify-post-confirm-reuse", "--detached-integer-only", "--verify-detached-long-candidate", "--verify-detached-long-fallback", "--verify-detached-long-external", "--verify-detached-long-stage-external", "--verify-detached-long-lost-owner", "--verify-detached-long-lost-final"}
+assert flags <= {"--trace-files", "--guards", "--continuous", "--verify-relation-delta", "--continuous-in-place", "--continuous-detached", "--continuous-integers", "--verify-card-reuse", "--observe-card-reuse", "--profile-ui-stages", "--verify-primary-status-reuse", "--verify-wire-delta", "--verify-detached-confirm", "--verify-detached-binding", "--verify-context-reuse", "--verify-post-confirm-reuse", "--detached-integer-only", "--verify-detached-long-candidate", "--verify-detached-long-fallback", "--verify-detached-long-external", "--verify-detached-long-stage-external", "--verify-detached-long-lost-owner", "--verify-detached-long-lost-final", "--verify-review-coalescing", "--verify-review-coalescing-fallback"}
 assert "--verify-relation-delta" not in flags or (count == 400 and "--continuous" in flags)
 assert "--continuous-in-place" not in flags or "--continuous" in flags
 assert "--continuous-detached" not in flags or ("--continuous" in flags and "--continuous-in-place" not in flags)
 assert "--continuous-integers" not in flags or "--continuous" in flags
 assert "--profile-ui-stages" not in flags or "--continuous" in flags
+assert not ({"--verify-review-coalescing", "--verify-review-coalescing-fallback"} <= flags)
+assert not ({"--verify-review-coalescing", "--verify-review-coalescing-fallback"} & flags) or count==400 and "--continuous-integers" in flags
 assert "--detached-integer-only" not in flags or {"--continuous-detached", "--continuous-integers"} <= flags
 assert not ({"--verify-detached-long-candidate", "--verify-detached-long-fallback"} <= flags)
 assert not ({"--verify-detached-long-candidate", "--verify-detached-long-fallback", "--verify-detached-long-external", "--verify-detached-long-stage-external", "--verify-detached-long-lost-owner", "--verify-detached-long-lost-final"} & flags) or count==400 and "--continuous-integers" in flags
@@ -295,6 +299,22 @@ try:
                 replace_input(page,detached.get_by_label("Count 기본값",exact=True),str(value))
                 save(page,detached,lambda: f'data Count = {value}' in (sample/"SampleA.celem").read_text())
             print("detached-integer-end",flush=True)
+            if {"--verify-review-coalescing", "--verify-review-coalescing-fallback"} & flags:
+                traces=(f.root / "host-0.log").read_text().splitlines()
+                guards=0;confirms=[]
+                for line in traces:
+                    if not line.startswith("CONFECTORY_UI_TRACE "):continue
+                    row=json.loads(line.split(" ",1)[1])
+                    if row["stage"]=="authoring-process" and row.get("operation")=="informationGuardBatch":guards+=1
+                    if row["stage"]=="consumer":
+                        if row.get("endpoint")=="directPropertyConfirm":confirms.append(guards)
+                        guards=0
+                expected=2 if "--verify-review-coalescing" in flags else 7
+                assert confirms[-5:]==[expected]*5,confirms
+                assert (traces.count("CONFECTORY_REVIEW_GUARDS_COALESCED")>=15)==(expected==2),expected
+                assert (traces.count("CONFECTORY_REVIEW_GUARDS_TRANSACTION_REUSED")>=10)==(expected==2),expected
+                print("PASS actual independent integer confirmation guard requests",expected,flush=True)
+
             if {"--verify-detached-long-candidate", "--verify-detached-long-fallback"} & flags:
                 traces=(f.root / "host-0.log").read_text().splitlines()
                 reuse=traces.count("CONFECTORY_SLOT_LONG_CANDIDATE_REUSED")

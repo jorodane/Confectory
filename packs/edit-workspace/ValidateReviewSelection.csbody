@@ -6,9 +6,27 @@ lock(state){
    ["units"]=state["units"]!.DeepClone(),["selected"]=System.Text.Json.JsonSerializer.SerializeToNode(selected)
   }.ToJsonString());
  // Both guards read exactly the same locked draft snapshot.
- string GuardBatch(string action)=>calls.Metadata.Invoke("informationGuardBatch",new System.Text.Json.Nodes.JsonObject{["action"]=action,["project"]=state["project"]!.DeepClone(),["namespace"]=state["namespace"]!.DeepClone(),["units"]=state["units"]!.DeepClone(),["selected"]=System.Text.Json.JsonSerializer.SerializeToNode(selected)}.ToJsonString());
+ System.Text.Json.Nodes.JsonObject GuardRequest(string action)=>new System.Text.Json.Nodes.JsonObject{["action"]=action,["project"]=state["project"]!.DeepClone(),["namespace"]=state["namespace"]!.DeepClone(),["units"]=state["units"]!.DeepClone(),["selected"]=System.Text.Json.JsonSerializer.SerializeToNode(selected)};
+ string GuardBatch(string action)=>calls.Metadata.Invoke("informationGuardBatch",GuardRequest(action).ToJsonString());
  bool ordinaryBatch=selected.Length is >=1 and <=2&&System.Linq.Enumerable.Any(selected,id=>state["units"]?[id]?["kind"]?.ToString()=="object"&&state["units"]?[id]?["slotSaveReceipt"]?["declaration"] is System.Text.Json.Nodes.JsonObject declaration&&declaration["raw"] is null&&declaration["changes"] is System.Text.Json.Nodes.JsonArray changes&&changes.Count==1&&changes[0]?["type"]?.ToString()=="data"&&changes[0]?["path"] is System.Text.Json.Nodes.JsonArray path&&path.Count==1&&changes[0]?["contract"]?["cardinality"]?.ToString()=="single"&&(changes[0]?["contract"]?["kind"]?.ToString()=="general"&&changes[0]?["contract"]?["type"]?.ToString() is ("long" or "string")||changes[0]?["contract"]?["kind"]?.ToString()=="reference"));
- if(!ordinaryBatch||System.Text.Json.Nodes.JsonNode.Parse(GuardBatch("selection"))?["complete"]?.GetValue<bool>()!=true){
+ // Coalesce only a materialized, clean-peer, exact two-unit ordinary data
+ // selection with no blueprint/async/other group materialization. All host
+ // checks below still run; if they change the snapshot, use the old route.
+ bool combine=ordinaryBatch&&selected.Length==2&&System.Linq.Enumerable.Count(selected,id=>state["units"]?[id]?["kind"]?.ToString()=="object")==1&&
+  System.Linq.Enumerable.Count(selected,id=>state["units"]?[id]?["kind"]?.ToString()=="project")==1&&System.Linq.Enumerable.All(state["units"]!.AsObject(),row=>row.Value?["kind"]?.ToString() is not ("blueprint" or "blueprint-node")&&row.Value?["asyncTransition"] is null&&row.Value?["cellRemovalPending"] is null&&
+   (Array.IndexOf(selected,row.Key)>=0||System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]))&&
+   (row.Value?["atomicEditGroup"] is not System.Text.Json.Nodes.JsonArray group||!System.Linq.Enumerable.Any(group,id=>Array.IndexOf(selected,id!.ToString())>=0)||Array.IndexOf(selected,row.Key)>=0&&group.Count==2&&System.Linq.Enumerable.All(group,id=>Array.IndexOf(selected,id!.ToString())>=0)));
+ System.Text.Json.Nodes.JsonObject? combinedRequest=null;System.Text.Json.Nodes.JsonNode? selectionResult=null;
+ System.Text.Json.Nodes.JsonObject? transactionScope=null;
+ if(combine&&AppDomain.CurrentDomain.GetData("Confectory.EditWorkspace.ConfirmGuards."+handle) is ValueTuple<int,System.Text.Json.Nodes.JsonObject,System.Text.Json.Nodes.JsonObject> scope&&scope.Item1==Environment.CurrentManagedThreadId&&ReferenceEquals(scope.Item2,state)&&System.Text.Json.Nodes.JsonNode.DeepEquals(scope.Item3["selected"],System.Text.Json.JsonSerializer.SerializeToNode(selected)))transactionScope=scope.Item3;
+ bool ExactGuardRequest(System.Text.Json.Nodes.JsonNode? request)=>request is not null&&System.Text.Json.Nodes.JsonNode.DeepEquals(request["project"],state["project"])&&System.Text.Json.Nodes.JsonNode.DeepEquals(request["namespace"],state["namespace"])&&System.Text.Json.Nodes.JsonNode.DeepEquals(request["units"],state["units"])&&System.Text.Json.Nodes.JsonNode.DeepEquals(request["selected"],System.Text.Json.JsonSerializer.SerializeToNode(selected));
+ if(transactionScope?["request"] is System.Text.Json.Nodes.JsonObject memo&&ExactGuardRequest(memo)){
+  combinedRequest=memo;selectionResult=new System.Text.Json.Nodes.JsonObject{["complete"]=true,["observationsComplete"]=true,["pureDataSnapshot"]=true};
+  if(Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_REVIEW_GUARDS_TRANSACTION_REUSED");
+ }else if(ordinaryBatch){
+  transactionScope?.Remove("request");var request=GuardRequest("selection");if(combine){request["combineObservations"]=true;combinedRequest=request;if(transactionScope is not null)request["allowTransactionReuse"]=true;}selectionResult=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("informationGuardBatch",request.ToJsonString()));
+ }
+ if(!ordinaryBatch||selectionResult?["complete"]?.GetValue<bool>()!=true){
  calls.Metadata.Invoke("informationPropertyGroupGuards",new System.Text.Json.Nodes.JsonObject{["action"]="validate",["project"]=state["project"]!.DeepClone(),["namespace"]=state["namespace"]!.DeepClone(),["units"]=state["units"]!.DeepClone(),["selected"]=System.Text.Json.JsonSerializer.SerializeToNode(selected)}.ToJsonString());
  calls.Metadata.Invoke("informationTypeGuards",new System.Text.Json.Nodes.JsonObject{["action"]="validate",["project"]=state["project"]!.DeepClone(),["namespace"]=state["namespace"]!.DeepClone(),["units"]=state["units"]!.DeepClone(),["selected"]=System.Text.Json.JsonSerializer.SerializeToNode(selected)}.ToJsonString());
  }
@@ -25,7 +43,13 @@ lock(state){
  }
  // Saved property reads remain exact through Review and final compiler validation.
  // The coalesced read is accepted only when no intermediate host read is required.
- if(!ordinaryBatch||System.Text.Json.Nodes.JsonNode.Parse(GuardBatch("observations"))?["complete"]?.GetValue<bool>()!=true){
+ bool combinedObservations=selectionResult?["complete"]?.GetValue<bool>()==true&&selectionResult["observationsComplete"]?.GetValue<bool>()==true&&ExactGuardRequest(combinedRequest);
+ if(transactionScope is not null){
+  if(combinedObservations&&selectionResult?["pureDataSnapshot"]?.GetValue<bool>()==true){if(!ReferenceEquals(transactionScope["request"],combinedRequest))transactionScope["request"]=combinedRequest!.DeepClone();}
+  else transactionScope.Remove("request");
+ }
+ if(combinedObservations&&Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_REVIEW_GUARDS_COALESCED");
+ if(!combinedObservations&&(!ordinaryBatch||System.Text.Json.Nodes.JsonNode.Parse(GuardBatch("observations"))?["complete"]?.GetValue<bool>()!=true)){
  foreach(var guard in System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("blueprintPropertyObservations",new System.Text.Json.Nodes.JsonObject{["_streamProject"]=state["project"]!.DeepClone(),["namespace"]=state["namespace"]!.DeepClone(),["units"]=state["units"]!.DeepClone(),["selected"]=System.Text.Json.JsonSerializer.SerializeToNode(selected)}.ToJsonString()))!["checks"]!.AsArray()){
   string root=System.IO.Path.GetFullPath(state["root"]!.ToString()),path=System.IO.Path.GetFullPath(System.IO.Path.Combine(root,guard!["path"]!.ToString()));for(System.IO.FileSystemInfo? entry=new System.IO.FileInfo(path);entry is not null;entry=entry is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)entry).Parent){if(entry.LinkTarget is not null)throw new UnauthorizedAccessException("Property source cannot traverse links");if(entry.FullName==root)break;}
   if(calls.Snapshot.Invoke(path)[2]!=guard["hash"]!.ToString())throw new InvalidOperationException("Property source changed after Save; retain the complete candidate");
