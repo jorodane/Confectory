@@ -80,7 +80,7 @@ function backgroundRuntimeRead(action){if(runtimeStatusRead)return runtimeStatus
 function whenIdle(){return busy?new Promise(resolve=>idleWaiters.add(resolve)):Promise.resolve();}
 // work() deliberately declines a second concurrent action. A queued read must
 // wait for admission rather than cache an undefined result as a failed status.
-async function readElementStatus(fn,detachedAlive=null){const scope=current.projectId;for(let attempt=0;attempt<6;attempt++){await whenIdle();if(current.projectId!==scope)throw Error('변경 상태를 읽을 프로젝트가 바뀌었습니다. 입력은 유지됩니다.');let started=false,failure,result;await work(async()=>{started=true;try{result=await fn();}catch(error){failure=error;}},'',{flushWorkspace:false,progress:'객체 변경 상태를 확인하는 중…',independentBodyAlive:detachedAlive});if(started){if(failure)throw failure;return result;}}throw Error('변경 상태 조회를 시작하지 못했어요. 창을 다시 열어 확인해 주세요. 입력은 유지됩니다.');}
+async function readElementStatus(fn,reuseRevision,detachedAlive=null){const scope=current.projectId;for(let attempt=0;attempt<6;attempt++){await whenIdle();if(current.projectId!==scope)throw Error('변경 상태를 읽을 프로젝트가 바뀌었습니다. 입력은 유지됩니다.');let started=false,failure,result;await work(async()=>{started=true;try{result=await fn();}catch(error){failure=error;}},'',{flushWorkspace:false,progress:'객체 변경 상태를 확인하는 중…',independentBodyAlive:detachedAlive,useCurrentRevision:reuseRevision?.()===true});if(started){if(failure)throw failure;return result;}}throw Error('변경 상태 조회를 시작하지 못했어요. 창을 다시 열어 확인해 주세요. 입력은 유지됩니다.');}
 
 let independentBodyInput=null;
 function allowIndependentBodyInput(alive){
@@ -549,7 +549,7 @@ function ensureBrowserInventory(){
  // needs this short inventory-only completion. Cold/multi-window reads retain
  // their original scheduling, and the host still admits the exact revision.
  const shortRestore=view.inventoryCompletion===true&&typeof validated==='string'&&browserProjection.snapshot().relationVersion===validated&&visible.length===1&&!!visible[0].elementSchema;
- await readCurrentView('localInventory',{},live,shortRestore?{completion:true}:{});}if(projectionDemand()&&browserProjection.needsRead())await readBrowserRelations();}}catch(error){browserProjection.failed();throw error;}},null).finally(()=>{inventoryLoadScheduled=false;controls();renderObjects();});};setTimeout(load,0);
+ await readCurrentView('localInventory',{},live,shortRestore?{completion:true}:{});}if(projectionDemand()&&browserProjection.needsRead())await readBrowserRelations();}}catch(error){browserProjection.failed();throw error;}},null,{useCurrentRevision:!!current.inventory&&projectionDemand()&&browserProjection.needsRead()&&view.canReusePostConfirmState('relationsMap')}).finally(()=>{inventoryLoadScheduled=false;controls();renderObjects();});};setTimeout(load,0);
 }
 
 function packWindow(){const w=openWindow('packs','팩 관리',480,360);renderPacks(w);return w;}
