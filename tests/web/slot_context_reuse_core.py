@@ -23,17 +23,18 @@ class Program {
  static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
  static void Check(bool value,string message){if(!value)throw new Exception(message);}
  static int Main(){
-  foreach(bool compact in new[]{false,true})foreach(var mode in new[]{"success","staged-resource","original-peer","checkpoint","external-hash","ordinary-fallback","retained-reference","detached-compact","string-fallback","string-proof","string-external","string-detached","string-detached-external","string-dirty","non-direct","trusted","untrusted","wrong-stage","trusted-external","legacy-proof","reference-detached","reference-fallback","reference-external","reference-dirty","reference-candidate","reference-candidate-external","reference-candidate-hash","reference-candidate-ownership","reference-candidate-primary","reference-legacy-primary"}){
-   if((mode is "retained-reference" or "detached-compact" or "string-detached" or "string-detached-external" or "trusted" or "untrusted" or "wrong-stage" or "trusted-external" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-external" or "reference-dirty" or "reference-candidate" or "reference-candidate-external" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary")&&!compact||mode=="non-direct"&&compact)continue;
+  foreach(bool compact in new[]{false,true})foreach(var mode in new[]{"success","staged-resource","original-peer","checkpoint","external-hash","ordinary-fallback","retained-reference","detached-compact","string-fallback","string-proof","string-external","string-detached","string-detached-external","string-dirty","non-direct","trusted","untrusted","wrong-stage","trusted-external","legacy-proof","reference-detached","reference-fallback","reference-external","reference-dirty","reference-candidate","reference-candidate-external","reference-candidate-hash","reference-candidate-ownership","reference-candidate-primary","reference-legacy-primary","physical-overlap","physical-overlap-mismatch","physical-overlap-external"}){
+   if((mode is "retained-reference" or "detached-compact" or "string-detached" or "string-detached-external" or "trusted" or "untrusted" or "wrong-stage" or "trusted-external" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-external" or "reference-dirty" or "reference-candidate" or "reference-candidate-external" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary" or "physical-overlap" or "physical-overlap-mismatch" or "physical-overlap-external")&&!compact||mode=="non-direct"&&compact)continue;
    string handle=Guid.NewGuid().ToString("N"),key="Confectory.EditWorkspace."+handle,root=Path.Combine(Path.GetTempPath(),"cf-context-"+handle);
    Directory.CreateDirectory(root);string project=Path.Combine(root,"project.cpack"),dep=Path.Combine(root,"dependency.cpack"),owner="Owned::Owner",manifest="Owned::ProjectManifest";
    File.WriteAllText(dep,"registered context");
    var units=new JsonObject();
    foreach(var id in new[]{owner,manifest,"Owned::Schema","Owned::Peer"})units[id]=new JsonObject{["kind"]=id==manifest?"project":id.EndsWith("Schema")?"schema":"object",["path"]=id.Split("::")[1]+".celem",["draft"]=id,["original"]=id,["revision"]=1L,["baseline"]=Hash(id)};
+   if(mode.StartsWith("physical-overlap",StringComparison.Ordinal))units["Owned::Shared"]=new JsonObject{["kind"]="object",["path"]="dependency.cpack",["draft"]="registered context",["original"]="registered context",["revision"]=1L,["baseline"]=Hash("registered context")};
    if(mode is "retained-reference" or "string-dirty" or "reference-dirty")units["Owned::Peer"]!["draft"]="retained prior draft";
    var state=new JsonObject{["root"]=root,["project"]=project,["namespace"]="Owned",["units"]=units};AppDomain.CurrentDomain.SetData(key,state);
    var original=units.DeepClone();
-   var observations=new JsonArray(new JsonObject{["path"]=dep,["hash"]=Hash("registered context")});
+   var observations=new JsonArray(new JsonObject{["path"]=dep,["hash"]=Hash(mode=="physical-overlap-mismatch"?"different":"registered context")});
    var context=new JsonObject{["compactClean"]=compact,["owner"]=owner,["guards"]=units.DeepClone(),["checkpointHash"]="checkpoint",["observations"]=observations.DeepClone(),["requirements"]=new JsonArray(),["providers"]=new JsonArray(),["ownFunctions"]=new JsonArray()};
    var declaration=new JsonObject{["id"]=owner,["hash"]=Hash(owner),["changes"]=new JsonArray(new JsonObject{["type"]="data",["path"]=new JsonArray("Phase"),["contract"]=new JsonObject{["kind"]="general",["cardinality"]="single",["type"]="long"},["valueJson"]="6000"})};
    var plans=new JsonArray(new JsonObject{["kind"]="owner-edit",["id"]=owner,["function"]=owner,["context"]=context.DeepClone(),["declaration"]=declaration,["directPropertySave"]=true});
@@ -69,7 +70,12 @@ class Program {
      if(mode=="staged-resource"&&h!=handle)captured["Owned::Owner/body:linux"]=new JsonObject{["kind"]="body",["path"]="new-resource.csbody",["draft"]="changed"};
      if(mode=="original-peer"&&h==handle)captured["Owned::Peer"]!["draft"]="changed";
      if(mode is ("external-hash" or "string-external" or "string-detached-external" or "reference-candidate-external")&&h==handle)File.WriteAllText(dep,"changed reference");
-     return new JsonObject{["units"]=captured,["compactClean"]=compact,["project"]=project,["namespace"]="Owned",["manifest"]=manifest,["checkpointHash"]=mode=="checkpoint"?"changed":"checkpoint"}.ToJsonString();
+     bool physical=mode.StartsWith("physical-overlap",StringComparison.Ordinal);
+     if(physical){
+      if(mode=="physical-overlap-external"&&h==handle)File.WriteAllText(dep,"changed after candidate");
+      if(File.ReadAllText(dep)!=captured["Owned::Shared"]!["original"]!.ToString())throw new InvalidOperationException("physical source changed");
+     }
+     return new JsonObject{["physicalCompact"]=physical,["units"]=captured,["compactClean"]=compact,["project"]=project,["namespace"]="Owned",["manifest"]=manifest,["checkpointHash"]=mode=="checkpoint"?"changed":"checkpoint"}.ToJsonString();
     },
     Metadata=(op,input)=>{
      if(op is "effective" or "inspectEffective"){
@@ -93,8 +99,10 @@ class Program {
     }
    };
    try{
-    Exception? failure=null;try{Batch(handle,plans.ToJsonString(),calls);}catch(Exception ex){failure=ex;}
-    bool success=mode is "string-proof" or "string-detached" or "string-dirty" or "success" or "ordinary-fallback" or "retained-reference" or "detached-compact" or "string-fallback" or "non-direct" or "trusted" or "untrusted" or "wrong-stage" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-dirty" or "reference-candidate" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary";
+    Exception? failure=null;var priorError=Console.Error;var trace=new StringWriter();string? priorTrace=Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE");
+    try{if(mode.StartsWith("physical-overlap",StringComparison.Ordinal)){Console.SetError(trace);Environment.SetEnvironmentVariable("CONFECTORY_UI_TRACE","1");}Batch(handle,plans.ToJsonString(),calls);}catch(Exception ex){failure=ex;}finally{Console.SetError(priorError);Environment.SetEnvironmentVariable("CONFECTORY_UI_TRACE",priorTrace);}
+    if(mode=="physical-overlap")Check(trace.ToString().Contains("CONFECTORY_SLOT_PHYSICAL_OBSERVATIONS_REUSED candidate-final 1"),"actual final compact capture was not reused");
+    bool success=mode is "string-proof" or "string-detached" or "string-dirty" or "success" or "ordinary-fallback" or "retained-reference" or "detached-compact" or "string-fallback" or "non-direct" or "trusted" or "untrusted" or "wrong-stage" or "legacy-proof" or "reference-detached" or "reference-fallback" or "reference-dirty" or "reference-candidate" or "reference-candidate-hash" or "reference-candidate-ownership" or "reference-candidate-primary" or "reference-legacy-primary" or "physical-overlap";
     Check(success?failure is null:failure is InvalidOperationException,mode+": "+failure);
     if(success)Check(state["units"]![owner]!["draft"]!.ToString()=="new owner","missing candidate");
     else Check(JsonNode.DeepEquals(original,state["units"]),"partial mutation");

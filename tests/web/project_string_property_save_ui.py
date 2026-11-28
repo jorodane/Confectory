@@ -36,7 +36,8 @@ import v666_workspace_finder_fixture as f
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 40
 assert count in (40, 400)
 flags = set(sys.argv[4:])
-assert flags <= {"--trace-files", "--guards", "--continuous", "--verify-relation-delta", "--continuous-in-place", "--continuous-detached", "--continuous-integers", "--verify-card-reuse", "--observe-card-reuse", "--profile-ui-stages", "--verify-primary-status-reuse", "--verify-wire-delta", "--verify-detached-confirm", "--verify-detached-binding", "--verify-context-reuse"}
+post_confirm_reuses = []
+assert flags <= {"--trace-files", "--guards", "--continuous", "--verify-relation-delta", "--continuous-in-place", "--continuous-detached", "--continuous-integers", "--verify-card-reuse", "--observe-card-reuse", "--profile-ui-stages", "--verify-primary-status-reuse", "--verify-wire-delta", "--verify-detached-confirm", "--verify-detached-binding", "--verify-context-reuse", "--verify-post-confirm-reuse"}
 assert "--verify-relation-delta" not in flags or (count == 400 and "--continuous" in flags)
 assert "--continuous-in-place" not in flags or "--continuous" in flags
 assert "--continuous-detached" not in flags or ("--continuous" in flags and "--continuous-in-place" not in flags)
@@ -213,6 +214,7 @@ def save(page, window, persisted):
             trace=page.evaluate("globalThis.confectoryWebUITrace")
             after=[dict(stage=row["stage"],endpoint=row.get("endpoint"),ms=round(row["elapsedMs"],1)) for row in trace if timing["start"]+timing["success"]<=row["observedAt"]<=timing["start"]+timing["ready"]]
             print("save-post-success-trace",json.dumps(after),flush=True)
+            post_confirm_reuses.extend(row["endpoint"] for row in after if row["stage"]=="post-confirm-reuse")
             wire = page.evaluate("""timing => {
               const rows = performance.getEntriesByType('resource').filter(r => r.name.endsWith('/api/request') && r.startTime >= timing.start && r.responseEnd <= timing.start+timing.ready);
               const post = rows.filter(r => r.startTime >= timing.start+timing.success);
@@ -423,6 +425,9 @@ try:
                 expect(field).to_have_value("Pending external conflict")
                 print("PASS detached combined confirmation refuses intervening external write and retains draft", flush=True)
             page.unroute_all(behavior="wait")
+        if "--verify-post-confirm-reuse" in flags:
+            assert post_confirm_reuses.count("relationsMap")>=5,post_confirm_reuses
+            print("PASS actual fresh post-confirm reads reuse accepted revision",post_confirm_reuses,flush=True)
         page.close()
         f.stop()
         if "--trace-files" in flags:

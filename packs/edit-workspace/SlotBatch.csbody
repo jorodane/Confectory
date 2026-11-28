@@ -1,5 +1,35 @@
 if(plans.Length>2097152)throw new ArgumentException("Slot plan budget");var rows=System.Text.Json.Nodes.JsonNode.Parse(plans)!.AsArray();if(rows.Count is <1 or >8)throw new ArgumentException("One to eight explicit slot changes required");
-string key="Confectory.EditWorkspace."+handle;var state=AppDomain.CurrentDomain.GetData(key) as System.Text.Json.Nodes.JsonObject??throw new ObjectDisposedException("EditWorkspace");string owner=rows[0]!["id"]!.ToString();bool declarationOnly=rows.Count==1&&rows[0]?["kind"]?.ToString()=="owner-edit";System.Text.Json.Nodes.JsonNode? ReuseContext(string phase){
+string key="Confectory.EditWorkspace."+handle;var state=AppDomain.CurrentDomain.GetData(key) as System.Text.Json.Nodes.JsonObject??throw new ObjectDisposedException("EditWorkspace");string owner=rows[0]!["id"]!.ToString();bool declarationOnly=rows.Count==1&&rows[0]?["kind"]?.ToString()=="owner-edit";
+ // A fresh compact Capture has already read every materialized source and
+ // compared its exact physical bytes and baseline to the original unit.
+ // Use that same evidence for overlapping metadata observations only; no
+ // evidence is retained between captures or accepted from the plan/client.
+ System.Collections.Generic.Dictionary<string,string>? CapturedPhysicalText(System.Text.Json.Nodes.JsonNode? captured){
+  if(captured?["physicalCompact"]?.GetValue<bool>()!=true||captured["compactClean"]?.GetValue<bool>()!=true||captured["units"] is not System.Text.Json.Nodes.JsonObject entries)return null;
+  string ownedRoot=System.IO.Path.GetFullPath(state["root"]!.ToString());var comparison=OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
+  var result=new System.Collections.Generic.Dictionary<string,string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
+  foreach(var row in entries){if(row.Value?["draft"] is null)continue;
+   if(row.Value["original"] is not System.Text.Json.Nodes.JsonValue original||!original.TryGetValue<string>(out var source))return null;
+   string path=System.IO.Path.GetFullPath(System.IO.Path.Combine(ownedRoot,row.Value["path"]!.ToString()));
+   if(!path.StartsWith(ownedRoot+System.IO.Path.DirectorySeparatorChar,comparison)||!result.TryAdd(path,source))return null;
+  }
+  return result;
+ }
+ System.Text.Json.Nodes.JsonNode? authoritativeInventory=null;
+ System.Text.Json.Nodes.JsonNode CaptureSnapshot(string workspace,bool allowInventory,bool offerInventory=false){
+  string marker="Confectory.EditWorkspace.NativeInventory."+workspace;
+  string offerMarker="Confectory.EditWorkspace.NativeInventoryOffer."+workspace;
+  bool offer=offerInventory&&AppDomain.CurrentDomain.GetData(offerMarker) is null;
+  if(offer)AppDomain.CurrentDomain.SetData(offerMarker,(owner,Environment.CurrentManagedThreadId));
+  bool bind=allowInventory&&authoritativeInventory?["nativeInventory"]?.GetValue<bool>()==true&&authoritativeInventory["physicalCompact"]?.GetValue<bool>()==true&&AppDomain.CurrentDomain.GetData(marker) is null;
+  if(bind){
+   var identity=new System.Text.Json.Nodes.JsonArray(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(new[]{"project","participant","context","root","namespace"},field=>state[field]?.DeepClone())));
+   AppDomain.CurrentDomain.SetData(marker,(owner,Environment.CurrentManagedThreadId,authoritativeInventory!["units"]!,(System.Text.Json.Nodes.JsonNode)identity));
+  }
+  try{return System.Text.Json.Nodes.JsonNode.Parse(calls.Capture.Invoke(workspace,owner))!;}
+  finally{if(bind)AppDomain.CurrentDomain.SetData(marker,null);if(offer)AppDomain.CurrentDomain.SetData(offerMarker,null);}
+ }
+ System.Text.Json.Nodes.JsonNode? ReuseContext(string phase){
  try{
   if(!declarationOnly||rows[0]?["contextReuse"]?.ToString() is not string proofKey||!proofKey.StartsWith("Confectory.EditWorkspace.SlotContextReuse.",StringComparison.Ordinal)||
      AppDomain.CurrentDomain.GetData(proofKey) is not ValueTuple<string,string,System.Text.Json.Nodes.JsonNode,int> trusted||
@@ -11,14 +41,24 @@ string key="Confectory.EditWorkspace."+handle;var state=AppDomain.CurrentDomain.
   // This is the save-owned staged clone, not an arbitrary workspace. The
   // capture still materializes and physically checks every compact source.
   foreach(string field in new[]{"project","participant","context","root","namespace"})if(!System.Text.Json.Nodes.JsonNode.DeepEquals(original[field],state[field]))return null;
-  var captured=System.Text.Json.Nodes.JsonNode.Parse(calls.Capture.Invoke(handle,owner))!;
+  // Only routes that can use the existing exact candidate check request
+  // the native inventory proof. Detached long saves retain full discovery
+  // and do not spend time constructing an unused proof.
+  var changes=rows[0]?["declaration"]?["changes"] as System.Text.Json.Nodes.JsonArray;
+  var change=changes?.Count==1?changes[0]:null;
+  bool offer=phase=="admission"&&rows[0]?["directPropertySave"]?.GetValue<bool>()==true&&change?["type"]?.ToString()=="data"&&change["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&change["contract"]?["cardinality"]?.ToString()=="single"&&
+     (change["contract"]?["kind"]?.ToString()=="reference"||change["contract"]?["kind"]?.ToString()=="general"&&(change["contract"]?["type"]?.ToString()=="string"||change["contract"]?["type"]?.ToString()=="long"&&string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())));
+  var captured=CaptureSnapshot(handle,false,offer);
   if(captured["compactClean"]?.GetValue<bool>()!=true||captured["checkpointHash"]?.ToString()!=trusted.Item3["checkpointHash"]?.ToString()||captured["units"] is not System.Text.Json.Nodes.JsonObject units||trusted.Item3["guards"] is not System.Text.Json.Nodes.JsonObject guards)return null;
   int materialized=0;foreach(var row in units){if(row.Value?["draft"] is null)continue;materialized++;if(!System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value,guards[row.Key]))return null;}if(materialized!=guards.Count)return null;
   var checkedPaths=new System.Collections.Generic.HashSet<string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
   void NoLinks(string full){if(!System.IO.Path.IsPathFullyQualified(full)||System.IO.Path.GetFullPath(full)!=full)throw new InvalidOperationException("Invalid exact context path");for(System.IO.FileSystemInfo? node=new System.IO.FileInfo(full);node is not null;node=node is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)node).Parent){if(!checkedPaths.Add(node.FullName))break;if(node.LinkTarget is not null)throw new InvalidOperationException("Context ownership changed");}}
   foreach(var path in paths)NoLinks(path!.GetValue<string>());
+  // Small original-context observations retain their independent physical
+  // read. Coalescing is reserved for the complete final candidate capture.
   long bytes=0;foreach(var observation in observations){string full=observation!["path"]!.GetValue<string>();NoLinks(full);if(!System.IO.File.Exists(full)||new System.IO.FileInfo(full).Length>1048576)return null;var read=calls.Snapshot.Invoke(full);bytes+=System.Text.Encoding.UTF8.GetByteCount(read[1]);if(bytes>16777216||read[0]!="exists"||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(read[1]))).ToLowerInvariant()!=observation["hash"]?.ToString())return null;}
   lock(state){if(!ReferenceEquals(AppDomain.CurrentDomain.GetData(key),state)||!System.Text.Json.Nodes.JsonNode.DeepEquals(units,state["units"]))return null;}
+  if(phase=="admission"&&captured["nativeInventory"]?.GetValue<bool>()==true&&captured["physicalCompact"]?.GetValue<bool>()==true)authoritativeInventory=captured;
   if(Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_CONTEXT_REUSED "+phase);
   return trusted.Item3.DeepClone();
  }catch{return null;}
@@ -143,7 +183,8 @@ try{
   reuseContext=sameOverlays&&observed&&(!compactClean||retained.Length==0&&(string.IsNullOrEmpty(rows[0]?["uiSurface"]?.ToString())&&!requestedReference||compactDetachedString||compactReference))&&System.Text.Json.Nodes.JsonNode.DeepEquals(expected,candidate["units"]);
   if(reuseContext&&compactReference&&Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_REFERENCE_CANDIDATE_REUSED");
  }
- void VerifyRepeatSources(){
+ void VerifyRepeatSources(System.Text.Json.Nodes.JsonNode? finalCapture=null){
+   var capturedSources=CapturedPhysicalText(finalCapture);int reusedSources=0;
    var checkedPaths=new System.Collections.Generic.HashSet<string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
    foreach(var path in repeatProof!["ownershipPaths"]!.AsArray()){
     string full=path!.GetValue<string>();if(!System.IO.Path.IsPathFullyQualified(full)||System.IO.Path.GetFullPath(full)!=full)throw new InvalidOperationException("Invalid mixed ownership proof");
@@ -152,14 +193,19 @@ try{
    foreach(var observation in repeatProof!["observations"]!.AsArray()){
     string full=observation!["path"]!.GetValue<string>();if(!System.IO.Path.IsPathFullyQualified(full)||System.IO.Path.GetFullPath(full)!=full)throw new InvalidOperationException("Invalid mixed source proof");
     for(System.IO.FileSystemInfo? node=new System.IO.FileInfo(full);node is not null;node=node is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)node).Parent){if(!checkedPaths.Add(node.FullName))break;if(node.LinkTarget is not null)throw new InvalidOperationException("Mixed source ownership changed; no changes applied");}
-    var fileInfo=new System.IO.FileInfo(full);if(!fileInfo.Exists||fileInfo.Length>1048576||Hash(System.IO.File.ReadAllText(full))!=observation["hash"]!.ToString())throw new InvalidOperationException("Mixed schema/source dependencies changed; no changes applied");
+    var fileInfo=new System.IO.FileInfo(full);if(!fileInfo.Exists||fileInfo.Length>1048576)throw new InvalidOperationException("Mixed schema/source dependencies changed; no changes applied");
+    string content;if(capturedSources is not null&&capturedSources.TryGetValue(full,out var physical)){content=physical;reusedSources++;}
+    else content=System.IO.File.ReadAllText(full);
+    if(Hash(content)!=observation["hash"]!.ToString())throw new InvalidOperationException("Mixed schema/source dependencies changed; no changes applied");
    }
+   if(reusedSources>0&&Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_PHYSICAL_OBSERVATIONS_REUSED candidate-final "+reusedSources);
  }
- void VerifySnapshot(string workspace,System.Text.Json.Nodes.JsonNode units){
-  var snapshot=System.Text.Json.Nodes.JsonNode.Parse(calls.Capture.Invoke(workspace,owner))!;
+ System.Text.Json.Nodes.JsonNode VerifySnapshot(string workspace,System.Text.Json.Nodes.JsonNode units){
+  var snapshot=CaptureSnapshot(workspace,true);
   if(snapshot["project"]?.ToString()!=project||snapshot["namespace"]?.ToString()!=ns||snapshot["manifest"]?.ToString()!=manifestMember||
      snapshot["checkpointHash"]?.ToString()!=context["checkpointHash"]?.ToString()||!System.Text.Json.Nodes.JsonNode.DeepEquals(snapshot["units"],units))
    throw new InvalidOperationException("Slot context changed during staging; no changes applied");
+  return snapshot;
  }
  if(reuseContext){
   // Read/discover all resources as in Context, but do not reparse the already
@@ -190,7 +236,7 @@ try{
  }
  if(System.Text.Encoding.UTF8.GetByteCount(candidate["units"]!.ToJsonString())>16777216)throw new ArgumentException("Slot result budget");
  // Revalidate the ORIGINAL context, never the staged registration or arbitrary refreshed donor data.
- if(reuseContext){VerifySnapshot(handle,before);VerifyRepeatSources();}
+ if(reuseContext){var finalCapture=VerifySnapshot(handle,before);VerifyRepeatSources(finalCapture);}
  else if(!System.Text.Json.Nodes.JsonNode.DeepEquals(context,ReuseContext("final")??FullContext()))throw new InvalidOperationException("Slot dependencies changed during staging; no changes applied");
  lock(state){
   if(!ReferenceEquals(AppDomain.CurrentDomain.GetData(key),state)||!System.Text.Json.Nodes.JsonNode.DeepEquals(before,state["units"]))throw new InvalidOperationException("Concurrent draft edit; no slot changes applied");

@@ -78,9 +78,18 @@ export class WebView {
   })().finally(()=>{this.trace('update',start);if(this.updating?.promise===promise)this.updating=null;});this.updating={generation,promise};return promise;
  }
  consumeUpdate(reply,basis){this.receive(reply,basis);for(const row of reply.results||[]){if(this.receivedResultSelection&&typeof row.requestId==="string")this.receivedResults.add(row.requestId);const pending=this.pending.get(row.requestId);if(pending){
-   if(row.ok&&row.result?.sourceConfirmed===true&&['directPropertyConfirm','confirmGroup','confirmDraft'].includes(pending.endpoint))this.postConfirmRead={status:false,map:false};
-   if(row.ok&&pending.postConfirm&&pending.postConfirm===this.postConfirmRead){pending.postConfirm[pending.endpoint==='relationsMap'?'map':'status']=true;if(pending.postConfirm.map&&pending.postConfirm.status)this.postConfirmRead=null;}
+   if(row.ok&&row.result?.sourceConfirmed===true&&['directPropertyConfirm','confirmGroup','confirmDraft'].includes(pending.endpoint))this.postConfirmRead={status:false,map:false,generation:this.generation,view:this.view,scope:this.scope,projectId:this.state?.projectId,revision:reply.revision===this.revision?this.revision:null};
+   if(row.ok&&pending.postConfirm&&pending.postConfirm===this.postConfirmRead){pending.postConfirm[pending.endpoint==='relationsMap'?'map':'status']=true;pending.postConfirm.revision=reply.revision===this.revision?this.revision:null;if(pending.postConfirm.map&&pending.postConfirm.status)this.postConfirmRead=null;}
    this.pending.delete(row.requestId);this.trace('call',pending.start,{endpoint:pending.endpoint,code:row.error?.code||'completed'});row.ok?pending.resolve(row.result):pending.reject(new Error(row.error?.code||'request_failed'));}}}
+ // These two post-confirm projections may send the exact accepted state
+ // revision directly. Stale admission still retries via a real update;
+ // no state or source proof is inferred from a success toast.
+ canReusePostConfirmState(endpoint,input={}){
+  const proof=this.postConfirmRead,key=endpoint==='relationsMap'?'map':endpoint==='browserDrafts'&&input.action==='status'?'status':null;
+  const valid=!!(this.active&&this.readCompletion&&key&&proof&&!proof[key]&&proof.generation===this.generation&&proof.view===this.view&&proof.scope===this.scope&&proof.projectId===this.state?.projectId&&proof.revision!==null&&proof.revision===this.revision&&![...this.pending.values()].some(p=>p.postConfirm===proof&&p.endpoint===endpoint));
+  if(valid)this.trace('post-confirm-reuse',performance.now(),{endpoint});
+  return valid;
+ }
  // Wake the coalesced result read after acknowledgement; the regular poll owns recovery.
  // This sends no second invoke and avoids a polling interval for already completed work.
  call(endpoint,input={},options={}){if(!this.active)return Promise.reject(new Error('view_closed'));const requestId=crypto.randomUUID(),generation=this.generation,basis=this.stateReuseBasis(),postConfirm=this.readCompletion&&this.postConfirmRead&&(endpoint==="relationsMap"||endpoint==="browserDrafts"&&input.action==="status")?this.postConfirmRead:null,completion=options.completion===true||!!postConfirm;

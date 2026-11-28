@@ -1,12 +1,53 @@
 string key="Confectory.EditWorkspace."+handle;var state=AppDomain.CurrentDomain.GetData(key) as System.Text.Json.Nodes.JsonObject??throw new ObjectDisposedException("EditWorkspace");
 string Hash(string text)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
-System.Text.Json.Nodes.JsonObject before;string ns,project,manifestId;bool compactClean=false;
+System.Text.Json.Nodes.JsonObject before;string ns,project,manifestId;bool compactClean=false,nativeInventory=false;
 lock(state){ns=state["namespace"]!.ToString();var declarations=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(state["units"]!.AsObject(),row=>row.Key.StartsWith(ns+"::",StringComparison.Ordinal)&&row.Value!["kind"]!.ToString() is ("object" or "schema" or "module" or "function" or "implementation" or "category" or "concept" or "enum")));compactClean=declarations.Length>255;
-if(compactClean&&(declarations.Length>1024||state["units"]?[owner]?["kind"]?.ToString()!="object"))throw new ArgumentException("Slot context declaration budget");foreach(var row in declarations){calls.Read.Invoke(handle,row.Key);if(row.Value!["kind"]!.ToString()=="implementation")calls.DiscoverBodies.Invoke(handle,row.Key);}foreach(var row in state["units"]!.AsObject())if(row.Value!["kind"]!.ToString() is "body" or "blueprint" or "blueprint-node")calls.Read.Invoke(handle,row.Key);if(System.Text.Encoding.UTF8.GetByteCount(state["units"]!.ToJsonString())>16777216)throw new ArgumentException("Slot context byte budget");if(compactClean){
+if(compactClean&&(declarations.Length>1024||state["units"]?[owner]?["kind"]?.ToString()!="object"))throw new ArgumentException("Slot context declaration budget");
+ // Only the current SlotBatch may bind an inventory from its own successful
+ // compact capture. Native headers/manifest/units must be exactly unchanged;
+ // blueprint discovery is deliberately never reused by this narrow route.
+ bool ReuseNativeInventory(){
+  if(!compactClean||AppDomain.CurrentDomain.GetData("Confectory.EditWorkspace.NativeInventory."+handle) is not ValueTuple<string,int,System.Text.Json.Nodes.JsonNode,System.Text.Json.Nodes.JsonNode> proof||
+     proof.Item1!=owner||proof.Item2!=Environment.CurrentManagedThreadId||proof.Item3 is not System.Text.Json.Nodes.JsonObject original||
+     state["units"] is not System.Text.Json.Nodes.JsonObject current||original.Count!=current.Count)return false;
+  var identity=new System.Text.Json.Nodes.JsonArray(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(new[]{"project","participant","context","root","namespace"},field=>state[field]?.DeepClone())));
+  if(!System.Text.Json.Nodes.JsonNode.DeepEquals(identity,proof.Item4))return false;
+  // Only these sources can change native body discovery. The caller
+  // independently compares the complete candidate unit set after the
+  // physical capture; unrelated object fields are not inventory inputs.
+  bool InventorySource(System.Text.Json.Nodes.JsonNode? row)=>row?["kind"]?.ToString() is "project" or "pack" or "implementation" or "body";
+  int originalSources=0,currentSources=0;
+  foreach(var row in original)if(InventorySource(row.Value)){
+   originalSources++;if(!System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value,current[row.Key]))return false;
+  }
+  foreach(var row in current){
+   if(row.Value?["draft"] is null||row.Value["kind"]?.ToString() is ("blueprint" or "blueprint-node")||row.Key!=owner&&!System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value["draft"],row.Value["original"]))return false;
+   if(InventorySource(row.Value))currentSources++;
+  }
+  return originalSources==currentSources;
+ }
+ bool reusedInventory=ReuseNativeInventory();
+ if(reusedInventory){nativeInventory=true;if(Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_NATIVE_INVENTORY_REUSED");}
+ else{
+  bool onlyNative=compactClean&&AppDomain.CurrentDomain.GetData("Confectory.EditWorkspace.NativeInventoryOffer."+handle) is ValueTuple<string,int> offer&&offer.Item1==owner&&offer.Item2==Environment.CurrentManagedThreadId;var activeBodies=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+  foreach(var row in declarations){
+   calls.Read.Invoke(handle,row.Key);
+   if(row.Value!["kind"]!.ToString()=="implementation"){
+    string discovered=calls.DiscoverBodies.Invoke(handle,row.Key);
+    if(onlyNative){
+     var reply=System.Text.Json.Nodes.JsonNode.Parse(discovered);
+     if(reply?["implementation"]?.ToString()!=row.Key||reply["units"] is not System.Text.Json.Nodes.JsonArray bodies||reply["retained"] is not System.Text.Json.Nodes.JsonArray{Count:0})onlyNative=false;
+     else foreach(var body in bodies)if(body?["kind"]?.ToString()!="body"||body["id"] is null||!activeBodies.Add(body["id"]!.ToString()))onlyNative=false;
+    }
+   }
+  }
+  foreach(var row in state["units"]!.AsObject())if(row.Value!["kind"]!.ToString() is "body" or "blueprint" or "blueprint-node")calls.Read.Invoke(handle,row.Key);
+  nativeInventory=onlyNative&&System.Linq.Enumerable.All(state["units"]!.AsObject(),row=>row.Value?["draft"] is not null&&System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value["draft"],row.Value["original"])&&row.Value["kind"]?.ToString() is not ("blueprint" or "blueprint-node")&&(row.Value["kind"]?.ToString()!="body"||activeBodies.Contains(row.Key)))&&System.Linq.Enumerable.All(activeBodies,id=>state["units"]?[id]?["kind"]?.ToString()=="body");
+ }if(System.Text.Encoding.UTF8.GetByteCount(state["units"]!.ToJsonString())>16777216)throw new ArgumentException("Slot context byte budget");if(compactClean){
  // Keep all original guard rows. Omit only unchanged declarations from the
  // bounded semantic overlay, after checking their actual owned source bytes.
  string root=state["root"]!.ToString();var cmp=OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
- int retainedOverlays=0;foreach(var row in state["units"]!.AsObject()){
+ int retainedOverlays=0;var checkedPaths=new System.Collections.Generic.HashSet<string>(cmp==StringComparison.OrdinalIgnoreCase?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);foreach(var row in state["units"]!.AsObject()){
   var unit=row.Value!;if(unit["draft"] is null)continue;
   if(row.Key!=owner&&(unit["baseline"]?.ToString()=="missing"||!System.Text.Json.Nodes.JsonNode.DeepEquals(unit["draft"],unit["original"]))){
    // A previously staged, existing reference-only value may be retained as
@@ -24,7 +65,7 @@ if(compactClean&&(declarations.Length>1024||state["units"]?[owner]?["kind"]?.ToS
   }
   string path=System.IO.Path.GetFullPath(System.IO.Path.Combine(root,unit["path"]!.ToString()));
   if(!path.StartsWith(root+System.IO.Path.DirectorySeparatorChar,cmp))throw new UnauthorizedAccessException("Large owner source outside project");
-  for(System.IO.FileSystemInfo? node=new System.IO.FileInfo(path);node is not null;node=node is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)node).Parent){if(node.LinkTarget is not null)throw new UnauthorizedAccessException("Large owner source cannot traverse links");if(node.FullName.Equals(root,cmp))break;}
+  for(System.IO.FileSystemInfo? node=new System.IO.FileInfo(path);node is not null;node=node is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)node).Parent){if(!checkedPaths.Add(node.FullName))break;if(node.LinkTarget is not null)throw new UnauthorizedAccessException("Large owner source cannot traverse links");if(node.FullName.Equals(root,cmp))break;}
   var observed=calls.Snapshot.Invoke(path);
   if(observed[0]!="exists"||observed[2]!=unit["baseline"]?.ToString()||observed[1]!=unit["original"]?.ToString())throw new InvalidOperationException("Large owner source changed; retain input");
  }
@@ -33,4 +74,4 @@ before=state["units"]!.DeepClone().AsObject();project=state["project"]!.ToString
 string checkpointPath=System.IO.Path.Combine(state["root"]!.ToString(),".confectory","edit-workspaces",Hash(System.Text.Json.JsonSerializer.Serialize(new[]{project,state["participant"]!.ToString(),state["context"]!.ToString()})),"draft.json");for(System.IO.FileSystemInfo? entry=new System.IO.FileInfo(checkpointPath);entry is not null;entry=entry is System.IO.FileInfo file?file.Directory:((System.IO.DirectoryInfo)entry).Parent){if(entry.LinkTarget is not null)throw new System.IO.IOException("Slot checkpoint must remain in owned storage");if(entry.FullName==state["root"]!.ToString())break;}var checkpoint=calls.Snapshot.Invoke(checkpointPath);string checkpointHash=checkpoint[2];
 var source=before[owner];if(source?["kind"]?.ToString() is not ("object" or "schema" or "function" or "category" or "concept" or "module" or "enum")||!owner.StartsWith(ns+"::",StringComparison.Ordinal))throw new ArgumentException("Owned slot object required");
 lock(state){if(!ReferenceEquals(AppDomain.CurrentDomain.GetData(key),state)||!System.Text.Json.Nodes.JsonNode.DeepEquals(before,state["units"]))throw new InvalidOperationException("Slot context changed while reading; retain choices");}
-return new System.Text.Json.Nodes.JsonObject{["units"]=before,["namespace"]=ns,["project"]=project,["manifest"]=manifestId,["checkpointHash"]=checkpointHash,["compactClean"]=compactClean}.ToJsonString();
+return new System.Text.Json.Nodes.JsonObject{["units"]=before,["namespace"]=ns,["project"]=project,["manifest"]=manifestId,["checkpointHash"]=checkpointHash,["compactClean"]=compactClean,["physicalCompact"]=compactClean,["nativeInventory"]=nativeInventory}.ToJsonString();

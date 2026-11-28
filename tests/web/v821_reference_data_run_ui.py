@@ -107,7 +107,27 @@ try:
   picker.locator(f'[data-reference-choice="{NS}::TargetNonzero"]').click()
   expect(ref).to_have_text("Nonzero label");expect(editor.get_by_label("Note 기본값",exact=True)).to_have_value("Keep note")
   ordinary_counts("PICKER PASS")
+  if "--verify-post-confirm-stale" in sys.argv:
+   stale_reads=[];retried_reads=[]
+   def stale_post_read(route):
+    try:body=route.request.post_data_json
+    except Exception:body=None
+    if isinstance(body,dict) and body.get("op")=="invoke" and body.get("endpoint") in ("browserDrafts","relationsMap") and (body.get("endpoint")=="relationsMap" or body.get("input",{}).get("action")=="status") and f"data Target = {NS}::TargetNonzero;" in source.read_text():
+     if not stale_reads:
+      stale_reads.append(body["endpoint"]);body["expectedRevision"]=max(0,int(body["expectedRevision"])-1)
+      response=route.fetch(post_data=json.dumps(body));payload=response.json()
+      error=payload.get("error") if not payload.get("ok") else next((row.get("error") for row in payload.get("completion",{}).get("results",[]) if row.get("requestId")==body["requestId"] and not row.get("ok")),None)
+      assert error and error.get("code")=="stale_revision",error
+      route.fulfill(response=response);return
+     elif body["endpoint"]==stale_reads[0]:retried_reads.append(body["requestId"])
+    route.fallback()
+   page.route("**/api/request",stale_post_read)
   save_reference(page,editor,"TargetNonzero")
+  if "--verify-post-confirm-stale" in sys.argv:
+   page.unroute("**/api/request",stale_post_read)
+   assert len(stale_reads)==1 and retried_reads,(stale_reads,retried_reads)
+   assert f"data Target = {NS}::TargetNonzero;" in source.read_text()
+   print("PASS actual stale post-confirm read retried after accepted revision refresh; source unchanged",flush=True)
   if "--verify-card-reference" in sys.argv:
    assert card.evaluate("el=>el===globalThis.__referenceCard")
    browser_window(page);card.hover();tip=page.locator(".floating-object-ref")
@@ -132,6 +152,16 @@ try:
    indexed=[json.loads(line.split(" ",1)[1]) for line in (f.root/"host-0.log").read_text().splitlines() if line.startswith("CONFECTORY_METADATA_REUSE ")]
    assert len(indexed)==6 and all(row["indexed"]>=400 and 1<=row["revalidated"]<10 and row["deferred"]==row["rechecked"]>=400 and row["registrationReused"] is True for row in indexed),indexed
    print("PASS six dependency-indexed candidates with complete physical source rechecks",indexed,flush=True)
+  if "--verify-native-inventory" in sys.argv:
+   assert count==400 and continuous
+   trace=(f.root/"host-0.log").read_text()
+   assert trace.count("CONFECTORY_SLOT_NATIVE_INVENTORY_REUSED")==12
+   print("PASS twelve same-transaction native body inventories reused with physical captures",flush=True)
+  if "--verify-physical-overlap" in sys.argv:
+   assert count==400 and continuous
+   overlaps=[int(line.rsplit(" ",1)[1]) for line in (f.root/"host-0.log").read_text().splitlines() if line.startswith("CONFECTORY_SLOT_PHYSICAL_OBSERVATIONS_REUSED candidate-final ")]
+   assert len(overlaps)==6 and min(overlaps)>=400,overlaps
+   print("PASS six exact physical observation overlaps",overlaps,flush=True)
   if "--verify-candidate-reuse" in sys.argv:
    assert count==400 and continuous
    assert (f.root/"host-0.log").read_text().count("CONFECTORY_SLOT_REFERENCE_CANDIDATE_REUSED")==6
