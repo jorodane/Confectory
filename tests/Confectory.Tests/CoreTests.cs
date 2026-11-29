@@ -20,6 +20,17 @@ public sealed class CoreTests : TestCase
         File.WriteAllText(invalid, " \ufeffobject X::Invalid {}"); Error("SYNTAX", () => documents.Element(invalid));
     }
 
+    public void test_declaration_lexer_preserves_quoted_trivia_and_error_location()
+    {
+        const string path = "trivia.celem";
+        const string source = "// comment /\r\n\tobject X::O { value label = \"https://x/y\\n\\\"z\\\"\"; }\r\n\u2007  ";
+        var element = new Parser(source, path).ParseElement();
+        Equal("https://x/y\n\"z\"", element.Values["label"].Value.GetString());
+
+        var diagnostic = Error("SYNTAX", () => new Parser(source + "@ object X::Ignored {}", path).ParseElement()).Diagnostic;
+        Equal(new SourceLocation(path, 3, 4), diagnostic.Location);
+    }
+
     public void test_exact_document_memo_detaches_mutable_parses_and_rechecks_bytes()
     {
         string root=Path.Combine(f.Root,"exact-memo");Directory.CreateDirectory(root);

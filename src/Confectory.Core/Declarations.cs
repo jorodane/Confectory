@@ -102,25 +102,28 @@ public sealed class Parser
     public Parser(string text, string path)
     {
         int position = 0, line = 1, column = 1;
-        while (position < text.Length)
+        var matches = Tokens.EnumerateMatches(text);
+        while (matches.MoveNext())
         {
-            var match = Tokens.Match(text, position);
-            var loc = new SourceLocation(path, line, column);
-            if (!match.Success) throw new BuildError("SYNTAX", $"Unexpected character {text[position]}", loc);
-            string raw = match.Value;
-            if (!match.Groups["space"].Success && !match.Groups["comment"].Success)
+            var match = matches.Current;
+            if (match.Index != position) break;
+            var raw = text.AsSpan(position, match.Length);
+            if (!char.IsWhiteSpace(raw[0]) && raw[0] != '/')
             {
-                bool quoted = match.Groups["string"].Success;
+                var loc = new SourceLocation(path, line, column);
+                bool quoted = raw[0] == '"';
                 string value;
-                try { value = quoted ? JsonSerializer.Deserialize<string>(raw)! : raw; }
+                try { value = quoted ? JsonSerializer.Deserialize<string>(raw)! : raw.ToString(); }
                 catch (JsonException ex) { throw new BuildError("SYNTAX", $"Invalid quoted string: {ex.Message}", loc); }
                 tokens.Add(new(value, loc, quoted));
             }
-            int newlines = raw.Count(c => c == '\n');
+            int newlines = raw.Count('\n');
             column = newlines > 0 ? raw.Length - raw.LastIndexOf('\n') : column + raw.Length;
             line += newlines;
             position += raw.Length;
         }
+        if (position != text.Length)
+            throw new BuildError("SYNTAX", $"Unexpected character {text[position]}", new(path, line, column));
         tokens.Add(new("<eof>", new(path, line, column)));
     }
 
