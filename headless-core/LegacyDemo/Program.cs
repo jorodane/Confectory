@@ -26,6 +26,21 @@ try
         FinalBuildSmoke.Run(args[1], args[2]);
         return 0;
     }
+    if (args.Length == 3 && args[0] == "direct-schema-smoke")
+    {
+        DirectSchemaSmoke.Run(args[1], args[2]);
+        return 0;
+    }
+    if (args.Length == 6 && args[0] == "direct-schema-add")
+    {
+        Print(DirectSchemaSave.AddField(args[1], args[2], args[3], args[4], args[5]));
+        return 0;
+    }
+    if (args.Length == 5 && args[0] == "direct-schema-remove")
+    {
+        DirectSchemaSave.RemoveField(args[1], args[2], args[3], args[4]);
+        return 0;
+    }
     if (args.Length == 6 && args[0] == "direct-data-save")
     {
         using var value = JsonDocument.Parse(args[4]);

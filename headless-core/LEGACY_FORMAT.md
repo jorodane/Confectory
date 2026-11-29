@@ -524,3 +524,50 @@ remain unsupported. The smoke covers exact UTF-8 BOM/CRLF/comment/inline
 bytes, derived and foreign targets, inherited and unset fields, unrelated
 source and pending overlay preservation, wrong/missing/undeclared targets,
 ambiguity, foreign ownership and stale/lease refusal.
+
+## Explicit named-schema primitive field addition
+
+`DirectSchemaSave.AddField(source, schema, field, primitiveType,
+expectedRevision)` adds one declaration to an existing project-owned
+named schema. It uses the same Linux direct single-file transaction,
+cooperative lease, exact source revision, ownership/mode checks, atomic
+replacement and reopen as direct data Save. The scalar-only persisted
+overlay remains unchanged; the schema candidate is ephemeral and restricted
+to one registered schema file.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-schema-add PROJECT.cproj Schema.App::Stats Bonus long REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-schema-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack
+```
+
+The author explicitly names the schema, new field and primitive type
+(bool, int, long, float, double or string), and supplies the current saved
+source revision. This operation adds only `field NAME single general TYPE;`
+using the existing parser and field-authoring grammar, with the existing
+InformationStructs member-name boundary. It refuses existing effective
+fields, descendant same-name declarations or CLR type-name collision,
+foreign ownership, unsupported types and any new global consumer ambiguity.
+Both baseline and candidate declaration metadata must validate. It does not
+invent a schema, default value, object data, new registration or migration.
+The new statement alone is inserted; original BOM, line endings, comments
+and bytes outside the insertion remain unchanged. Inherited consumers keep
+their original declarations and effective previous values; the added field
+can be saved explicitly via DirectDataSave when wanted.
+
+Removal is deliberately unsupported, including a field with no currently
+serialized object value. Metadata cannot prove the absent use of a public
+field in opaque authored C#, reflection, external consumers or runtime
+contracts, and this operation cannot delete values or rewrite consumers.
+`direct-schema-remove` rejects rather than pretending an absence of
+serialized values is sufficient proof.
+
+The smoke builds a synthetic schema used by a generated Information struct
+and two inherited consumers, then edits only the named schema and saves one
+new local value. It checks source bytes, separate pending draft preservation,
+stale revision/lease, duplicate/inherited/descendant/ambiguity rejection,
+and no automatic build or execution. The real original final Build is
+invoked separately and its entry observes the new field in the generated
+CLR contract; the old successful packaged executable still observes the
+old shape. No compiler or project DLL access occurs during the edits.
+Windows native direct writes, removals, schema/object creation, multi-file
+transactions and consumer migration remain outside this slice.

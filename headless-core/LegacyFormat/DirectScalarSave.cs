@@ -17,10 +17,30 @@ public static class DirectScalarSave
         SaveCore(source, owner, field, value, expectedRevision, extended: false);
 
     internal static DirectScalarSaveResult SaveCore(string source, string owner, string field, JsonElement value,
-        string expectedRevision, bool extended)
+        string expectedRevision, bool extended) =>
+        SaveTransaction(source, owner, field, expectedRevision, "object",
+            read => extended ? LegacyDirectDataEdit.Prepare(read, owner, field, value) : LegacyScalarEdit.Prepare(read, owner, field, value),
+            (read, candidate, path, bytes) =>
+            {
+                if (extended)
+                    LegacyDirectDataEdit.Verify(read, candidate, owner, field, value, path, bytes);
+                else
+                {
+                    LegacyScalarEdit.VerifyEdits(candidate, new(StringComparer.Ordinal) { [path] = bytes });
+                    var changed = candidate.Registry!.Get(owner, "object").Data[field];
+                    if (changed.Scalar is null || !JsonElement.DeepEquals(changed.Scalar.Value, value))
+                        throw new InvalidDataException("Candidate value differs from requested scalar");
+                }
+            });
+
+    // Internal transaction seam, not a public arbitrary file writer. Each
+    // command owns its exact candidate construction and semantic proof.
+    internal static DirectScalarSaveResult SaveTransaction(string source, string owner, string field,
+        string expectedRevision, string kind, Func<LegacyRead, (string Path, byte[] Bytes)> prepare,
+        Action<LegacyRead, LegacyRead, string, byte[]> verify)
     {
         if (!OperatingSystem.IsLinux())
-            throw new PlatformNotSupportedException("Direct scalar source Save is currently Linux-only; use the overlay/export path");
+            throw new PlatformNotSupportedException("Direct source Save is currently Linux-only; use the overlay/export path");
         string manifest = Path.GetFullPath(source);
         if (!StringComparer.Ordinal.Equals(PackPaths.Resolve(manifest), manifest))
             throw new IOException("Project manifest may not be linked");
@@ -37,27 +57,19 @@ public static class DirectScalarSave
         using var lease = LinuxSourceFiles.AcquireLease(leasePath);
 
         var read = new LegacyRead(manifest, null, LinuxSourceFiles.ReadSnapshot);
-        if (read.Registry is null) throw new InvalidOperationException("ProjectPack required for direct scalar Save");
+        if (read.Registry is null) throw new InvalidOperationException("ProjectPack required for direct source Save");
         if (read.Snapshot.Revision != expectedRevision)
             throw new InvalidOperationException("Stale source revision; input retained");
-        var (path, bytes) = extended ? LegacyDirectDataEdit.Prepare(read, owner, field, value) : LegacyScalarEdit.Prepare(read, owner, field, value);
-        VerifyDestination(read, owner, path);
+        var (path, bytes) = prepare(read);
+        VerifyDestination(read, owner, path, kind);
         var original = LinuxSourceFiles.Capture(path);
         if (!original.Bytes.AsSpan().SequenceEqual(read.Original(path)))
             throw new IOException("Source changed while reading direct save input");
 
         var edits = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [path] = bytes };
-        var candidate = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot);
+        var candidate = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot, candidateKind: kind);
         if (candidate.Snapshot.SourceDigest != read.Snapshot.SourceDigest) throw new IOException("Source changed while validating direct Save");
-        if (extended)
-            LegacyDirectDataEdit.Verify(read, candidate, owner, field, value, path, bytes);
-        else
-        {
-            LegacyScalarEdit.VerifyEdits(candidate, edits);
-            var changed = candidate.Registry!.Get(owner, "object").Data[field];
-            if (changed.Scalar is null || !JsonElement.DeepEquals(changed.Scalar.Value, value))
-                throw new InvalidDataException("Candidate value differs from requested scalar");
-        }
+        verify(read, candidate, path, bytes);
         string beforeHash = JsonData.HashBytes(original.Bytes), afterHash = JsonData.HashBytes(bytes);
 
         // Independently re-resolve registration paths and observe all current
@@ -67,7 +79,7 @@ public static class DirectScalarSave
             LinuxSourceFiles.VerifyLease(leasePath, lease);
             var fresh = new LegacyRead(manifest, null, LinuxSourceFiles.ReadSnapshot);
             if (fresh.Snapshot.Revision != expectedRevision) throw new IOException("Source changed before direct Save; input retained");
-            VerifyDestination(fresh, owner, path);
+            VerifyDestination(fresh, owner, path, kind);
             if (!LinuxSourceFiles.Same(original, LinuxSourceFiles.Capture(path)))
                 throw new IOException("Source identity or bytes changed before direct Save; input retained");
         }
@@ -114,7 +126,7 @@ public static class DirectScalarSave
                 !actual.Bytes.AsSpan().SequenceEqual(bytes))
                 throw new IOException("Replaced source no longer matches the admitted candidate");
             var reopened = new LegacyRead(manifest, null, LinuxSourceFiles.ReadSnapshot);
-            VerifyDestination(reopened, owner, path);
+            VerifyDestination(reopened, owner, path, kind);
             if (!SameProjection(candidate.Snapshot, reopened.Snapshot))
                 throw new IOException("Registration or source changed before Save acknowledgement");
             return new(owner, field, true, beforeHash, afterHash, reopened.Snapshot.Revision);
@@ -130,7 +142,7 @@ public static class DirectScalarSave
         }
     }
 
-    private static void VerifyDestination(LegacyRead read, string owner, string path)
+    private static void VerifyDestination(LegacyRead read, string owner, string path, string kind)
     {
         var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required");
         if (PackPaths.Namespace(owner) != registry.Project.Namespace) throw new InvalidOperationException("Registered pack is read-only");
@@ -139,7 +151,7 @@ public static class DirectScalarSave
         string root = Path.GetDirectoryName(read.Source)!;
         string lexical = Path.GetFullPath(Path.Combine(root, locator.Path));
         string relative = Path.GetRelativePath(root, lexical);
-        if (locator.Kind != "object" || Path.IsPathRooted(locator.Path) || Path.IsPathRooted(relative) ||
+        if (locator.Kind != kind || Path.IsPathRooted(locator.Path) || Path.IsPathRooted(relative) ||
             relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
             relative.StartsWith(".confectory" + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
             !lexical.EndsWith(".celem", StringComparison.Ordinal) ||

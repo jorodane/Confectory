@@ -23,7 +23,7 @@ internal sealed class LegacyRead
     internal LegacySnapshot Snapshot { get; }
     internal Documents Documents { get; }
 
-    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null)
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object")
     {
         this.rawReader = rawReader ?? File.ReadAllBytes;
         Source = PackPaths.Resolve(source);
@@ -78,12 +78,17 @@ internal sealed class LegacyRead
             elements.Add(new(path, JsonData.HashBytes(bytes), Decode(bytes), element));
         }
 
+        // Schema candidates are ephemeral and only admitted by the internal
+        // explicit single-schema transaction. Persisted overlays retain the
+        // object-only default, and their existing scalar proof is unchanged.
+        if (candidateKind is not ("object" or "schema") || candidateKind == "schema" && overlay.Count != 1)
+            throw new InvalidDataException("Invalid candidate declaration scope");
         if (overlay.Keys.Any(path => !locations.Values.Contains(path, StringComparer.Ordinal)))
             throw new InvalidDataException("Overlay addresses an unregistered declaration");
         foreach (var path in overlay.Keys)
-            if (!elements.Any(row => PathComparer.Equals(row.Path, path) && row.Declaration.Kind == "object" &&
+            if (!elements.Any(row => PathComparer.Equals(row.Path, path) && row.Declaration.Kind == candidateKind &&
                                     PackPaths.Namespace(row.Declaration.Id) == Manifest.Namespace))
-                throw new InvalidDataException("Overlay addresses a non-owned object declaration");
+                throw new InvalidDataException("Candidate addresses a non-owned or wrong-kind declaration");
         VerifySources();
         string digest = Digest(original);
         string revision = JsonData.Digest(new { source = digest, overlays = Digest(overlay) });

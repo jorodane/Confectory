@@ -61,9 +61,7 @@ internal static class LegacyDirectDataEdit
         {
             // Only insert the expressly requested local declaration. Existing
             // inherited values and schema defaults are never copied implicitly.
-            int closing = ClosingBrace(text);
-            (int offset, string insertion) = Insertion(text, closing, $"data {field} = {literal};");
-            edited = text[..offset] + insertion + text[offset..];
+            edited = InsertStatement(text, $"data {field} = {literal};");
         }
         return (path, LegacyRead.Encode(edited, LegacyRead.HasBom(bytes)));
     }
@@ -92,6 +90,13 @@ internal static class LegacyDirectDataEdit
     private static bool SameValue(SchemaDatum expected, SchemaDatum actual) =>
         expected.Kind == actual.Kind && (expected.Kind == "reference" ? expected.Reference == actual.Reference :
         expected.Scalar is not null && actual.Scalar is not null && JsonElement.DeepEquals(expected.Scalar.Value, actual.Scalar.Value));
+
+    internal static string InsertStatement(string text, string statement)
+    {
+        int closing = ClosingBrace(text);
+        var (offset, insertion) = Insertion(text, closing, statement);
+        return text[..offset] + insertion + text[offset..];
+    }
 
     // The original declaration has already been parsed successfully by the
     // legacy reader. Locate the outer closing brace without treating strings
