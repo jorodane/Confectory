@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="cf-reference-prepare-") as tmp:
     def start():
         process = subprocess.Popen(host + ["--inspect-stream"], stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        assert process.stdout.readline().strip() == "CONFECTORY_INSPECT_STREAM_14"
+        assert process.stdout.readline().strip() == "CONFECTORY_INSPECT_STREAM_15"
         return process
 
     def send(process, request):
@@ -339,4 +339,42 @@ with tempfile.TemporaryDirectory(prefix="cf-reference-prepare-") as tmp:
             proc.wait()
     assert (project / "Link.celem").read_text() == contents["Link"][1]
     assert (peer / "Link.celem").read_text() == contents["Link"][1]
+
+    schema = project / "TargetInfo.celem"
+    add = dict(type="typed-definition", name="Spare", displayName="Spare",
+               contract=dict(kind="general", cardinality="single", type="long"),
+               sources=None, valueJson="0")
+    proposal = dict(operation="informationDefinitions", project=str(manifest),
+                    manifest=manifest.read_text(), id="Alpha::TargetInfo",
+                    text=schema.read_text(), changes=[add], drafts=[], repeatPrimitiveSchema=True)
+    expected = ordinary(proposal)
+    assert expected["ok"] and expected["result"]["sourceWritten"] is False
+    with start() as process:
+        assert send(process, proposal) == expected
+        dependent = project / "One.celem"
+        original = dependent.read_bytes()
+        stamp = dependent.stat()
+        try:
+            dependent.write_bytes(original.replace(b"Count = 0", b'Count = "bad"'))
+            os.utime(dependent, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            invalid = send(process, proposal)
+            assert invalid == ordinary(proposal) and invalid["ok"] is False
+        finally:
+            dependent.write_bytes(original)
+        assert send(process, proposal) == expected
+        remove = dict(type="schema-remove", path=["Count"], schema=proposal["id"],
+                      schemaHash=hashlib.sha256(schema.read_bytes()).hexdigest(),
+                      contract=add["contract"])
+        removal = dict(proposal, changes=[remove])
+        rejected = send(process, removal)
+        assert rejected == ordinary(removal) and rejected["ok"] is False
+        assert schema.read_text() == proposal["text"] and dependent.read_bytes() == original
+        assert send(process, dict(proposal, project=str(peer / manifest.name))) is None
+        assert process.wait(timeout=5) == 2
+    with start() as process:
+        mixed = dict(proposal, changes=[add, dict(type="description", text="mixed")])
+        assert send(process, mixed) is None
+        assert process.wait(timeout=5) == 2
+    print("PASS primitive draft parity, fresh dependent validation, used-field protection and stream isolation")
+
 print("PASS scalar/string/reference final graph, preparation/guard batch one-shot equivalence, nonempty host-read fallback, fresh retype/rename, invalid targets, project scope and unsupported-shape refusal")
