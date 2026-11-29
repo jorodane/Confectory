@@ -6,7 +6,7 @@ Each repository-owned pack/project now declares `standalone true;` or `standalon
 
 The target-owned inspector reports declaration, effective capability, entry, declared targets, current host and conservative host eligibility separately:
 ```sh
-dotnet targets/desktop-entry/bin/Release/net8.0/Confectory.DesktopEntry.dll inspect /absolute/project.cproj linux
+dotnet targets/desktop-entry/bin/Release/net10.0/Confectory.DesktopEntry.dll inspect /absolute/project.cproj linux
 ```
 A metadata-eligible result is `requires-explicit-build-and-runtime-verification`, not a claim of tool/native/runtime readiness. Unknown/custom targets need their own host validation. Explicit build and execution remain the final checks.
 
@@ -14,13 +14,26 @@ A metadata-eligible result is `requires-explicit-build-and-runtime-verification`
 
 Build the installed checkout with `dotnet build Confectory.sln -c Release`, then:
 ```sh
-dotnet targets/desktop-entry/bin/Release/net8.0/Confectory.DesktopEntry.dll open "/absolute/한글 공백/project.cproj" --repository /absolute/trusted/Confectory
+dotnet targets/desktop-entry/bin/Release/net10.0/Confectory.DesktopEntry.dll open "/absolute/한글 공백/project.cproj" --repository /absolute/trusted/Confectory
 ```
-Windows shortcut/command route is `scripts/windows/internal/open-project-windows.bat "C:\folder\project.cproj"`. Before invoking the DLL, the launcher verifies the default Release/net8.0 tool outputs. If missing, it builds only the trusted installed solution with the existing .NET8 SDK, rechecks outputs and stops on failure. `scripts/windows/internal/build-windows.bat` also checks the required outputs after a successful build; Debug/custom-output builds do not satisfy this installation path. The trusted installed Entry/Home ProjectPack is the cold-start composition. The incoming file is read as bounded metadata only; its registry/build tools/scripts/bodies are not loaded or executed. File open does not request Play/Run.
+For a Windows source checkout, use the root `Confectory.bat "C:\folder\project.cproj"` command from the [Windows launcher guide](WINDOWS_LAUNCHER.md). The root launcher calls `scripts/windows/launcher.ps1 -Action editor`, builds the trusted checkout with the .NET 10 SDK, checks the Release tool outputs and passes the project path to DesktopEntry as a separate argument. The embedded editor also requires .NET Desktop Runtime 10.0 and Microsoft Edge WebView2 Runtime. The internal `open-project-windows.bat` remains a compatibility route with missing-output repair. The trusted installed Entry/Home ProjectPack is the cold-start composition. The incoming file is read as bounded metadata only; its registry/build tools/scripts/bodies are not loaded or executed. File open does not request Play/Run.
 
 An existing engine using ProjectEntry under the same installation scope consumes the request. Entry/Home acknowledges same-file requests without replacing its native text buffer/focus. Another active project, pending job/picker or creation form causes refusal; explicitly Leave first. Existing Leave stores its local draft and stops only its owned execution. The two-window engine similarly protects view0/current authoring work and treats a closed, clean context as available. View1 remains independent. Opening a plain library exposes its metadata/owned source to existing SchemaEditing/EditWorkspace contracts; Run is unavailable. Library validation is owned syntax/identity validation, not complete provider linking or C# compilation.
 
 Cold starts serialize under a launch lease. A supervisor drains trusted engine output into the private inbox `engine.log`, permitting the file-open client to exit while the engine remains running. A PID/start-time marker prevents duplicate startup after a timeout; engine startup failure is surfaced with the log path. Connection timeout, unreachable existing owner, lost acknowledgment and project refusal have distinct failures. A request caller must not interpret uncertain delivery as permission to replace current work. Startup waits at most240seconds; one IPC connection waits30seconds, client acknowledgment15seconds. No process replacement or tool installation is attempted.
+
+## Windows acceptance for an existing file outside Recent
+
+Use a disposable synthetic project with a known saved property value and a working Run entry. Copy the entire project to a new local directory named `한글 공백`. Keep its relative dependencies intact. Close the test editor and use a fresh, isolated profile so the copied project has never appeared in Recent. From Windows CMD, substitute the actual disposable directory in these commands.
+
+```bat
+set "CONFECTORY_HOME_STORAGE=C:\Confectory Acceptance\profile"
+set "CONFECTORY_ENTRY_STORAGE=%CONFECTORY_HOME_STORAGE%"
+set "CONFECTORY_MCP_DIRECTORY=C:\Confectory Acceptance\instances"
+"C:\Confectory\Confectory.bat" "C:\Confectory Acceptance\한글 공백\project.cproj"
+```
+
+Verify that the embedded editor opens the copied project directly without selecting a Recent card. Open the object's properties and compare the displayed value with the known saved value before clicking Run. Confirm that opening the project left its sources unchanged and did not start project execution. Then click Run explicitly and record the expected result and exit code separately. Record the exact step and launcher diagnostic if the path, load, or value check fails. This acceptance requires native Windows execution.
 
 ## Windows association installation
 
@@ -38,15 +51,10 @@ Registration follows [Microsoft file type/ProgID and per-user registration guida
 
 ## Recover a missing DesktopEntry DLL
 
-The .NET message naming `dotnet-C:\Confectory\targets\desktop-entry\bin\Release\net8.0\Confectory.DesktopEntry.dll` can be the normal missing-DLL/command diagnostic. It does not establish that a space was omitted. A source checkout contains no committed DLLs. The solution includes DesktopEntry in both configurations; the launchers require the Release/net8.0 output selected by Directory.Build.props. The earlier launcher invoked that path without checking/building it, which allowed this failure.
+The .NET message naming `dotnet-C:\Confectory\targets\desktop-entry\bin\Release\net10.0\Confectory.DesktopEntry.dll` can be the normal missing-DLL/command diagnostic. It does not establish that a space was omitted. A source checkout contains no committed DLLs. The solution includes DesktopEntry in both configurations; the launchers require the Release/net10.0 output selected by Directory.Build.props. The earlier launcher invoked that path without checking/building it, which allowed this failure.
 
-Use the complete current integration/checkpoint-18-native-ui checkout, then run in Windows CMD:
-```bat
-cd /d C:\Confectory
-scripts/windows/internal/build-windows.bat
-scripts/windows/verification/verify-desktop-entry-windows.bat
-scripts/windows/internal/open-project-windows.bat "C:\your folder\project.cproj"
-```
-The updated open/registration scripts perform the missing-output repair themselves. A failed build, absent source, wrong framework/custom output directory or missing SDK stops before invoking the requested project. Check the original build diagnostics; no SDK or runtime is installed automatically. The verifier checks five executable tool DLL/deps/runtimeconfig triplets, Core copies for the four Core consumers (the independent compiler has no Core reference), and the authoring Roslyn library pair.
+Use the complete current checkout. The root launcher builds the trusted solution before invoking DesktopEntry. A failed build, missing source or SDK, or custom output/framework override can prevent the default installed outputs from being available. Check the original build diagnostics. The launcher does not install an SDK or runtime.
+
+To diagnose the default outputs separately, build the solution in Release and run `scripts\windows\verification\verify-desktop-entry-windows.bat`. It checks six executable tool DLL/deps/runtimeconfig triplets, Core copies for five consumers, and the authoring Roslyn library pair.
 
 Previously imported registration files still point directly at the DLL; this task does not alter them. Rebuilding restores that existing path. To opt into the new repairable launcher route, generate/review a new registration file with scripts/windows/internal/register-project-files-windows.bat and import/select it yourself. Registry import, Windows Shell execution/refresh, actual CMD parsing and native Windows execution remain explicit Windows acceptance checks. The source launcher CMD quoting follows [Microsoft cmd documentation](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd).
