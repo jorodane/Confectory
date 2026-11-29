@@ -264,3 +264,64 @@ closures. Run explicitly selects a receipt and validates every binary hash.
 The scope is the existing overlay workspace: declaration drift is rejected,
 not silently rebased. No source text is rewritten or automatically executed,
 and no hot swap or persistence across a live invocation is claimed.
+
+## Bound Module interface execution
+
+The additional `CompileModule(owner, module, target)` and
+`RunModule(closureId, function, arguments)` API materializes a concrete
+generated C# class implementing the selected legacy Module interface.
+The owner must be an existing declared, non-inherited object with a direct
+attachment to the selected module. The original Planner resolves each
+required function using that exact owner scope. Explicit owner providers,
+function providers, unique module defaults, and ambiguity/missing-provider
+errors therefore retain the existing implementation-selection rules.
+Other directly attached module requirements visited by the Planner remain
+part of the selected dependency closure.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll compile-module PROJECT.cproj WORKSPACE Mod.App::Default Mod.Lib::Rules portable
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll run-module PROJECT.cproj WORKSPACE CLOSURE_ID Mod.Lib::Adjust '[{"Count":10,"Text":"keep"},"ready"]'
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll module-smoke NEW_EMPTY_DIRECTORY
+```
+
+The persisted closure identifies the owner, module, target, exact slot
+function/provider IDs and argument/return contracts, and the verified
+binary identities. Each invocation creates a concrete bound module instance
+inside the explicit collectible load context, invokes the generated CLR
+interface method and dispatches to the selected implementation through
+the existing function contract. JSON conversion occurs only at the outer
+slot boundary. Ordinary function-closure and module-closure execution APIs
+cannot be interchanged. Returned receipt objects are detached from the
+persisted in-memory state.
+
+The module smoke covers actual flat Information/Kind input/output, two
+slots and an authored import from one slot to another. It compares the
+resolved provider IDs and failure codes to the existing Planner, verifies
+that owner/function explicit providers win over defaults, unique defaults
+run, conflicting/missing defaults and unavailable targets are rejected,
+and a selected invalid target body does not fall back to common.
+A body-only edit compiles the changed implementation and link, retaining
+the shared contract and other implementation; unchanged closures reuse
+all assemblies. Source body edits and failed compilation leave previously
+successful closures runnable, including on restart.
+
+For an additional compiler/runtime oracle, after producing a synthetic
+module-smoke directory and building the repository's existing Release
+legacy CLI and dotnet target, run:
+
+```text
+python LegacyDemo/module_legacy_oracle.py REPO_PATH MODULE_SMOKE_DIRECTORY NEW_ORACLE_DIRECTORY
+```
+
+This copies the synthetic fixture, invokes the unchanged legacy compiler
+and executable using the real portable and Linux targets, and checks
+the default/explicit results (27,110 and 27,210 respectively).
+
+Current boundary: direct object attachment, synchronous by-value supported
+slot contracts, no inherited object scope, no headless scoped-import
+transport, no arbitrary live Module argument/return across JSON, and no
+persistent object instance state. Existing Planner may resolve included
+module requirements, but inherited/included-module combinations are not
+covered by this smoke. This is an explicit invocation adapter, not a
+whole-project build, live swap or a general object-runtime implementation.
+Native Windows is unverified.

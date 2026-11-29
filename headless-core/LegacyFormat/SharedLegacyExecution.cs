@@ -9,7 +9,9 @@ namespace Confectory.Headless.Legacy;
 
 public sealed record SharedLegacyBinary(string Id, string Name, string Role, string Owner, string Hash);
 public sealed record SharedLegacyClosure(string Id, string Function, string Target, string Entry,
-    string[] Parameters, string ReturnType, SharedLegacyBinary[] Binaries);
+    string[] Parameters, string ReturnType, SharedLegacyBinary[] Binaries,
+    string? Module = null, string? Owner = null, SharedModuleSlot[]? Slots = null);
+public sealed record SharedModuleSlot(string Function, string Implementation, string[] Parameters, string ReturnType);
 public sealed record SharedLegacyCompilation(bool Success, string Diagnostics, SharedLegacyClosure? Closure,
     int CompilerInvocations, string[] BuiltOwners);
 
@@ -17,7 +19,15 @@ public sealed partial class LegacyWorkspace
 {
     // The selected closure is explicit; the legacy planner supplies the binding
     // semantics, not a new provider fallback. The older typed ABI is unchanged.
-    public SharedLegacyCompilation CompileShared(string function, string target)
+    public SharedLegacyCompilation CompileShared(string function, string target) =>
+        CompileSharedCore(function, target, null);
+
+    // The consumer is an existing declared object, not an invented runtime
+    // scope. The selected Module must actually be attached to that object.
+    public SharedLegacyCompilation CompileModule(string owner, string module, string target) =>
+        CompileSharedCore(owner, target, module);
+
+    private SharedLegacyCompilation CompileSharedCore(string function, string target, string? module)
     {
         lock (gate)
         {
@@ -27,9 +37,32 @@ public sealed partial class LegacyWorkspace
             if (!registry.Project.Targets.TryGetValue(target, out var targetRef))
                 throw new InvalidOperationException("Target is not declared");
             _ = registry.Get(targetRef.Id, "buildtarget", project, targetRef.Loc);
-            var entry = registry.Get(function, "function", project);
             var planner = new Planner(registry, target);
-            planner.Bind(function, function);
+            Element? entry = null;
+            SharedModuleSlot[]? slots = null;
+            if (module is null)
+            {
+                entry = registry.Get(function, "function", project);
+                planner.Bind(function, function);
+            }
+            else
+            {
+                var owner = registry.Get(function, "object", project);
+                _ = registry.Get(module, "module", owner.Id, owner.Loc);
+                if (owner.Parent is not null || owner.Uses.Count != 0 || owner.Contains.Count != 0 ||
+                    owner.Includes.Count != 0 || !owner.Modules.Any(m => m.Id == module))
+                    throw new InvalidOperationException("Directly attached module on a non-inherited object scope required");
+                var required = planner.Module(module).Required.Keys.Order(StringComparer.Ordinal).ToArray();
+                if (required.Length == 0 || required.Length > 32)
+                    throw new InvalidOperationException("Module requires one to 32 function slots");
+                foreach (string slot in required) planner.Bind(owner.Id, slot);
+                slots = required.Select(slot =>
+                {
+                    var fn = registry.Get(slot, "function");
+                    return new SharedModuleSlot(slot, planner.Bindings[new(owner.Id, slot)].Implementation,
+                        fn.Signature!.Args.Select(p => p.Type).ToArray(), fn.Signature.Return);
+                }).ToArray();
+            }
             if (planner.Bindings.Count > 32) throw new InvalidOperationException("Selected binding count exceeds shared execution scope");
             var nodes = planner.Bindings.OrderBy(p => p.Key.Owner, StringComparer.Ordinal).ThenBy(p => p.Key.Function, StringComparer.Ordinal).ToArray();
             var functions = new Dictionary<string, Element>(StringComparer.Ordinal);
@@ -39,9 +72,9 @@ public sealed partial class LegacyWorkspace
                 var fn = registry.Get(binding.Function, "function");
                 var impl = registry.Get(binding.Implementation, "implementation");
                 if (!Direct(fn) || !DirectImplementation(impl) || fn.Provides.Keys.Any(id => id != fn.Id) ||
-                    !fn.Provides.TryGetValue(fn.Id, out var declared) || declared.Id != impl.Id ||
+                    (module is null && (!fn.Provides.TryGetValue(fn.Id, out var declared) || declared.Id != impl.Id)) ||
                     impl.Provides.Count != 0 || impl.Imports.Values.Any(i => i.Scope is not null))
-                    throw new InvalidOperationException("Shared execution supports direct self-provided synchronous functions and unscoped declared imports only");
+                    throw new InvalidOperationException("Unsupported shared function or implementation shape; inheritance, scoped imports and structural function bindings remain outside this slice");
                 CheckSignature(fn.Signature!);
                 functions[fn.Id] = fn;
                 implementations[impl.Id] = impl;
@@ -57,7 +90,11 @@ public sealed partial class LegacyWorkspace
                     Visit(new(imported[0], imported[1]));
                 visiting.Remove(key); done.Add(key);
             }
-            Visit(new(function, function));
+            if (slots is null) Visit(new(function, function));
+            else foreach (var slot in slots) Visit(new(function, slot.Function));
+            // Planner may visit other attached module requirements. Validate
+            // all selected bindings, including those not exposed as slots.
+            foreach (var node in nodes) Visit(node.Key);
 
             var definitions = new Dictionary<string, InformationStructs.Definition>(StringComparer.Ordinal);
             void ObserveSignature(FunctionSignature sig, string origin)
@@ -71,6 +108,16 @@ public sealed partial class LegacyWorkspace
                         definitions[def.ClrType] = def;
                     }
             }
+            if (module is not null)
+            {
+                foreach (var definition in InformationStructs.Closure(registry, module, function))
+                {
+                    if (definition.Kind is not ("schema" or "enum" or "module") ||
+                        definition.Fields.Any(f => !Primitive(f.Type)) || definition.PublicContracts?.Count > 0)
+                        throw new InvalidOperationException("Unsupported module nominal layout");
+                    definitions[definition.ClrType] = definition;
+                }
+            }
             foreach (var fn in functions.Values) ObserveSignature(fn.Signature!, fn.Id);
             foreach (var impl in implementations.Values)
             {
@@ -79,8 +126,10 @@ public sealed partial class LegacyWorkspace
             }
             // Module interface contracts may be generated, but live module
             // instance transport is deliberately not an entry JSON contract.
-            if (entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return)
-                .Any(t => definitions.TryGetValue(t, out var d) && d.Kind == "module"))
+            var outerTypes = entry is not null
+                ? entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return)
+                : slots!.SelectMany(s => s.Parameters.Append(s.ReturnType));
+            if (outerTypes.Any(t => definitions.TryGetValue(t, out var d) && d.Kind == "module"))
                 throw new InvalidOperationException("Module interface values cannot cross the JSON entry boundary");
 
             var groups = new Dictionary<string, Dictionary<string,string>>(StringComparer.Ordinal);
@@ -179,7 +228,7 @@ public sealed partial class LegacyWorkspace
                     foreach (var imported in impl.Imports.Values) Reach(PackPaths.Namespace(imported.Id));
                     implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner])));
                 }
-                var link = Build("link", function, new() { ["Link.cs"] = SharedLink(nodes, entry) }, packBinaries.Values.Concat(implBinaries));
+                var link = Build("link", function, new() { ["Link.cs"] = SharedLink(nodes, entry, module, function, slots, registry) }, packBinaries.Values.Concat(implBinaries));
                 read.VerifySources();
                 var closureBinaries = binaries.Values.OrderBy(b => b.Id, StringComparer.Ordinal).ToArray();
                 foreach (var binary in closureBinaries)
@@ -188,14 +237,20 @@ public sealed partial class LegacyWorkspace
                     if (JsonData.HashBytes(File.ReadAllBytes(PathFor(binary))) != binary.Hash)
                         throw new IOException("Shared binary changed before publication");
                 }
-                string closureId = JsonData.Digest(new { function, target, entry = link.Id, binaries = closureBinaries });
+                string closureId = module is null
+                    ? JsonData.Digest(new { function, target, entry = link.Id, binaries = closureBinaries })
+                    : JsonData.Digest(new { owner = function, module, target, entry = link.Id, slots, binaries = closureBinaries });
                 var closure = new SharedLegacyClosure(closureId, function, target, link.Name,
-                    entry.Signature.Args.Select(p => p.Type).ToArray(), entry.Signature.Return, closureBinaries);
+                    entry?.Signature!.Args.Select(p => p.Type).ToArray() ?? [], entry?.Signature!.Return ?? "void",
+                    closureBinaries, module, module is null ? null : function, slots);
                 var next = Clone();
                 foreach (var binary in closureBinaries) next.SharedBinaries[binary.Id] = binary;
                 next.SharedClosures[closure.Id] = closure;
                 Persist(next);
-                return new(true, "", closure, compiler.Invocations, built.ToArray());
+                // A receipt exposed to caller code must not alias the in-memory
+                // persisted arrays used for future explicit execution.
+                var detached = JsonSerializer.Deserialize<SharedLegacyClosure>(JsonSerializer.SerializeToUtf8Bytes(closure))!;
+                return new(true, "", detached, compiler.Invocations, built.ToArray());
             }
             catch (SharedBuildFailure error) { return new(false, error.Message, null, compiler.Invocations, built.ToArray()); }
         }
@@ -215,7 +270,8 @@ public sealed partial class LegacyWorkspace
                 throw new InvalidOperationException("Unsupported shared signature type: " + type);
     }
 
-    private static string SharedLink(KeyValuePair<BindingKey, Binding>[] nodes, Element entry)
+    private static string SharedLink(KeyValuePair<BindingKey, Binding>[] nodes, Element? entry,
+        string? module, string owner, SharedModuleSlot[]? slots, Registry registry)
     {
         var text = new StringBuilder();
         foreach (var (key, node) in nodes)
@@ -231,21 +287,60 @@ public sealed partial class LegacyWorkspace
             text.AppendLine("}");
             text.AppendLine($"internal static class {name} {{ public static {Generation.Interface(node.Function)} Create() => new {impl}(new {name}Imports()); }}");
         }
-        string parameters = string.Join(", ", entry.Signature!.Args.Select(p => p.Declaration()));
+        if (module is not null)
+        {
+            string type = InformationStructs.Type(module);
+            text.AppendLine($"internal sealed class BoundModule : {type} {{");
+            foreach (var slot in slots!)
+            {
+                var signature = registry.Get(slot.Function, "function").Signature!;
+                string args = string.Join(", ", signature.Args.Select(p => p.Name));
+                string pars = string.Join(", ", signature.Args.Select(p => p.Declaration()));
+                string binding = Generation.BindingSymbol(new(owner, slot.Function));
+                text.AppendLine($"public {signature.Return} {ModuleInterfaces.Member(slot.Function)}({pars}) => {binding}.Create().Invoke({args});");
+            }
+            text.AppendLine("}");
+            text.AppendLine("public static class SharedLegacyEntry {");
+            foreach (var slot in slots!)
+            {
+                var signature = registry.Get(slot.Function, "function").Signature!;
+                string args = string.Join(", ", signature.Args.Select(p => p.Name));
+                string pars = string.Join(", ", signature.Args.Select(p => p.Declaration()));
+                string method = ModuleInterfaces.Member(slot.Function);
+                // Dispatch through the generated interface, not an unrelated
+                // reflection shortcut to the chosen implementation.
+                text.AppendLine($"public static {signature.Return} {method}({pars}) => (({type})new BoundModule()).{method}({args});");
+            }
+            text.AppendLine("}");
+            return text.ToString();
+        }
+        string parameters = string.Join(", ", entry!.Signature!.Args.Select(p => p.Declaration()));
         string arguments = string.Join(", ", entry.Signature.Args.Select(p => p.Name));
         string root = Generation.BindingSymbol(new(entry.Id, entry.Id));
         text.AppendLine($"public static class SharedLegacyEntry {{ public static {entry.Signature.Return} Invoke({parameters}) => {root}.Create().Invoke({arguments}); }}");
         return text.ToString();
     }
 
-    public TypedLegacyResult RunShared(string closureId, JsonElement arguments)
+    public TypedLegacyResult RunShared(string closureId, JsonElement arguments) =>
+        RunSharedCore(closureId, arguments, null);
+
+    public TypedLegacyResult RunModule(string closureId, string function, JsonElement arguments) =>
+        RunSharedCore(closureId, arguments, function);
+
+    private TypedLegacyResult RunSharedCore(string closureId, JsonElement arguments, string? slot)
     {
         lock (gate)
         {
             _ = Read();
             if (!state.SharedClosures.TryGetValue(closureId, out var closure))
                 throw new InvalidOperationException("Explicit successful shared closure required");
-            if (arguments.ValueKind != JsonValueKind.Array || arguments.GetArrayLength() != closure.Parameters.Length)
+            if ((slot is null) != (closure.Module is null))
+                throw new InvalidOperationException("Use the execution API matching the selected closure");
+            var selected = slot is null ? null : (closure.Slots?.SingleOrDefault(s => s.Function == slot)
+                ?? throw new InvalidOperationException("Function is not a slot in this module closure"));
+            string[] parameters = selected?.Parameters ?? closure.Parameters;
+            string returnType = selected?.ReturnType ?? closure.ReturnType;
+            if (arguments.ValueKind != JsonValueKind.Array || arguments.GetArrayLength() != parameters.Length)
                 throw new ArgumentException("Exact positional JSON argument array required");
             string directory = Path.Combine(root, "shared-execution");
             RequireUnlinked(directory);
@@ -264,9 +359,9 @@ public sealed partial class LegacyWorkspace
             try
             {
                 var method = context.LoadFromAssemblyName(new AssemblyName(closure.Entry))
-                    .GetType("SharedLegacyEntry", true)!.GetMethod("Invoke", BindingFlags.Public | BindingFlags.Static)!;
+                    .GetType("SharedLegacyEntry", true)!.GetMethod(slot is null ? "Invoke" : ModuleInterfaces.Member(slot), BindingFlags.Public | BindingFlags.Static)!;
                 var types = method.GetParameters().Select(p => p.ParameterType).ToArray();
-                if (!types.Select(TypeName).SequenceEqual(closure.Parameters) || TypeName(method.ReturnType) != closure.ReturnType)
+                if (!types.Select(TypeName).SequenceEqual(parameters) || TypeName(method.ReturnType) != returnType)
                     throw new InvalidDataException("Shared entry signature mismatch");
                 var values = types.Select((t, i) => DecodeArgument(t, arguments[i])).ToArray();
                 return new(closure.Id, EncodeResult(method.ReturnType, method.Invoke(null, values)));
