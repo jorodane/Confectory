@@ -1120,6 +1120,23 @@ if((action is "description" or "value" or "data" or "data-path" or "field" or "d
  if(action=="confirm"&&view.Length==0&&model["workspace"]?["confirmation"]?[0]?.ToString() is ("confirmed" or "confirmed-with-warning")&&args["ids"] is System.Text.Json.Nodes.JsonArray confirmedRows&&System.Linq.Enumerable.Any(confirmedRows,row=>row?.ToString()==model["selected"]!["namespace"]!.ToString()+"::ProjectManifest")){
   try{var fresh=calls.RefreshProject.Invoke(manager,context);model["selected"]!["entry"]=fresh[3];model["selected"]!["targets"]=System.Text.Json.JsonSerializer.SerializeToNode(fresh[4].Split(',',StringSplitOptions.RemoveEmptyEntries));model["selected"]!["standalone"]=fresh[7]=="true";}catch{/* Source is already confirmed; ordinary Run refresh checks the current manifest. */}
  }
+ // Accept advances the selected draft revision. Publish its new inspection
+ // with the confirmation so an open function does not keep pre-Confirm handlers.
+ if(action=="confirm"&&view.Length==0&&model["workspace"] is System.Text.Json.Nodes.JsonObject confirmedWorkspace&&
+    confirmedWorkspace["confirmation"]?[0]?.ToString() is ("confirmed" or "confirmed-with-warning")&&
+    confirmedWorkspace["unit"] is System.Text.Json.Nodes.JsonObject confirmedUnit&&confirmedUnit["kind"]?.ToString()=="function"&&
+    previousWorkspace?["review"]?["units"] is System.Text.Json.Nodes.JsonArray acceptedUnits&&
+    System.Linq.Enumerable.Any(acceptedUnits,row=>row?["id"]?.ToString()==confirmedUnit["id"]?.ToString())){
+  try{
+   var inspected=System.Text.Json.Nodes.JsonNode.Parse(calls.PackCommand.Invoke(handle,"inspect","{}"))!;
+   if(System.Text.Json.Nodes.JsonNode.DeepEquals(inspected["unit"],confirmedUnit)&&
+      inspected["inspection"]?["id"]?.ToString()==confirmedUnit["id"]?.ToString()&&
+      inspected["inspectionRevision"]?.ToString()==confirmedUnit["revision"]?.ToString()){
+    confirmedWorkspace["inspection"]=inspected["inspection"]!.DeepClone();
+    confirmedWorkspace["inspectionRevision"]=inspected["inspectionRevision"]!.DeepClone();
+   }
+  }catch{/* The durable confirmation already succeeded. A failed inspection must not change its receipt. */}
+ }
  if(projectWindowEdit)model["status"]=Value("placement")=="main"?"View setting staged. Review and Confirm to publish it.":"Project window setting staged. Use Review and Confirm to update the menu.";}
  }catch{if(viewRow is not null)model["workspace"]=System.Text.Json.Nodes.JsonNode.Parse(calls.PackSnapshot.Invoke(handle));throw;}finally{if(viewRow is not null){viewRow["workspace"]=model["workspace"]?.DeepClone();model["workspace"]=primary;}}}
  if(action!="prepare-property-models"&&model["tableViews"]?[context]?.AsObject().Count>0)calls.Tables.Invoke(session,context,Workspace(context),"{\"action\":\"refresh-all\"}");

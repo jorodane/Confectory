@@ -79,6 +79,22 @@ try:
    review.locator('[data-review-advanced]').click();ack=review.locator('[data-advanced-reviewed]')
    if ack.count():expect(ack).not_to_be_checked();ack.check()
   expect(review.locator('#confirm')).to_be_enabled(timeout=30000);review.locator('#confirm').click();expect(review).to_have_count(0,timeout=60000);assert (project/'elements/Spell.celem').exists();assert all((project/k).read_bytes()==v for k,v in original.items() if k!='project.cproj');assert 'Spell' in (project/'project.cproj').read_text();assert not list((project/'elements').glob('*Blueprint*'));page.screenshot(path=str(case/'new-feature-confirmed.png'));checked('explicit creation-group Review/compiler Confirm writes only new function and registration; does not claim or create a completed implementation')
+  confirmed=state()
+  assert confirmed['declaration']['id']==n+'Spell'
+  assert confirmed['declaration']['revision']==confirmed['draft']['revision']
+  spell_source=project/'elements/Spell.celem'
+  confirmed_bytes=spell_source.read_bytes()
+  w.locator('[data-inline-description]').fill('Second description in the same window')
+  w.locator('[data-feature-action=save]').click()
+  for _ in range(600):
+   staged=state()
+   if (staged.get('declaration') or {}).get('description')=='Second description in the same window':break
+   error=w.locator('[data-feature-error]').text_content()
+   assert not error,error
+   page.wait_for_timeout(20)
+  assert staged['declaration']['description']=='Second description in the same window'
+  assert spell_source.read_bytes()==confirmed_bytes
+  checked('a second description saves in the same open function window after Confirm')
   w.locator('[data-close]').click()
   b.locator('[data-browser-control=object-query]').fill('Attack')
   b.locator('[data-browser-control=object-search]').click()
