@@ -52,6 +52,17 @@ lock(state){
  bool referenceRequest=operation=="applySlots"&&input["directPropertySave"]?.GetValue<bool>()==true&&input["declaration"]?["changes"] is System.Text.Json.Nodes.JsonArray requestedReference&&requestedReference.Count==1&&requestedReference[0]?["type"]?.ToString()=="data"&&requestedReference[0]?["contract"]?["kind"]?.ToString()=="reference";
  bool localDirectScope=selected["kind"]?.ToString()=="project"&&selected["namespace"]?.ToString()!="Confectory.AISettings"&&state[17] is null&&!((System.Collections.Generic.Dictionary<string,string>)state[11]).ContainsKey(context)&&(model["aiRuns"]?[context]?["workers"]?.AsObject().Count is null or 0)&&model["aiPreview"]?["context"]?.ToString()!=context;
  if(referenceRequest&&!localDirectScope){input.Remove("directPropertySave");input.Remove("settleDirectOwner");}
+ // A primary schema save can reconcile against the state already refreshed
+ // below. Only the host can request a revision-bound settlement projection.
+ bool schemaSettlementRequested=input["schemaSettlement"]?.GetValue<bool>()==true;
+ input.Remove("schemaSettlement");input.Remove("includeSchemaSettlement");
+ bool schemaSettlement=schemaSettlementRequested&&operation=="settledSlots"&&slot.Length==0&&localDirectScope&&
+  model["workspace"]?["unit"]?["id"]?.ToString()==input["id"]?.ToString()&&model["workspace"]?["unit"]?["kind"]?.ToString()=="schema"&&
+  input["rows"] is System.Text.Json.Nodes.JsonArray{Count:0}&&input["declaration"]?["raw"] is null&&
+  input["declaration"]?["changes"] is System.Text.Json.Nodes.JsonArray{Count:1} schemaChanges&&
+  schemaChanges[0]?["type"]?.ToString() is ("typed-definition" or "schema-remove")&&
+  schemaChanges[0]?["contract"]?["kind"]?.ToString()=="general"&&schemaChanges[0]?["contract"]?["cardinality"]?.ToString()=="single";
+ if(schemaSettlement)input["includeSchemaSettlement"]=true;
  bool settleDirect=input["settleDirectOwner"]?.GetValue<bool>()==true;
  input.Remove("settleDirectOwner");
  // The detached fast return is only a receipt reconciliation, not a new
@@ -92,6 +103,23 @@ lock(state){
  // second complete metadata projection. Dirty/external changes fall back.
  if(operation=="readOwnerEdits"&&directWorkspace?["unit"]?["kind"]?.ToString()=="object"&&System.Linq.Enumerable.All(input,p=>p.Key is "context" or "id" or "hash" or "uiSurface"))request["reuseVerifiedSchema"]=true;
  if(slot.Length>0){request["view"]=slot;request["id"]=detachedOwner is null?input["id"]!.DeepClone():System.Text.Json.Nodes.JsonValue.Create(detachedOwner);}calls.Command.Invoke(session,"workspace",request.ToJsonString());}
+ if(schemaSettlement){
+  var response=System.Text.Json.Nodes.JsonNode.Parse(result)!.AsObject();
+  var proof=response["schemaSettlement"]?.DeepClone();
+  response.Remove("schemaSettlement");
+  var workspace=model["workspace"];
+  if(proof is not null&&workspace is not null&&workspace["unit"]?["id"]?.ToString()==proof["id"]?.ToString()&&
+     workspace["unit"]?["kind"]?.ToString()=="schema"&&workspace["schemaView"]?["id"]?.ToString()==proof["id"]?.ToString()&&
+     workspace["effective"]?["schemaModel"]?["validation"]?["status"]?.ToString()=="valid"&&
+     workspace["inspectionRevision"]?.ToString()==proof["revision"]?.ToString()&&workspace["unit"]?["revision"]?.ToString()==proof["revision"]?.ToString()&&
+     workspace["unit"]?["text"]?.ToString() is string text&&
+     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant()==proof["hash"]?.ToString()){
+   var checkedResult=System.Text.Json.Nodes.JsonNode.Parse(calls.Blueprint.Invoke(view,"settledSlots",input.ToJsonString()));
+   if(checkedResult?["settled"]?.GetValue<bool>()==true&&System.Text.Json.Nodes.JsonNode.DeepEquals(proof,checkedResult["schemaSettlement"]))
+    response["schemaSettlement"]=proof;
+  }
+  result=response.ToJsonString();
+ }
  var refreshedDirectRow=slot.Length==0?null:model["workspaceViews"]?[context]?[slot];
  var refreshedDirectWorkspace=slot.Length==0?model["workspace"]:refreshedDirectRow?["workspace"];
  if(directSettlement is not null&&(slot.Length==0||detachedDirectBinding is not null&&refreshedDirectRow?["authorBinding"]?.ToString()==detachedDirectBinding&&refreshedDirectRow?["projectId"]?.ToString()==selected["projectId"]?.ToString()&&refreshedDirectRow?["context"]?.ToString()==context)&&refreshedDirectWorkspace?["unit"]?["id"]?.ToString()==input["id"]?.ToString()&&refreshedDirectWorkspace?["schemaView"]?["id"]?.ToString()==input["id"]?.ToString()&&refreshedDirectWorkspace?["inspectionRevision"]?.ToString()==refreshedDirectWorkspace?["unit"]?["revision"]?.ToString()&&DirectSettled()){
