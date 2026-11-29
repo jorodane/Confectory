@@ -476,3 +476,51 @@ original target/compiler. The independent incremental typed/shared/module
 compile adapters do not lower graph bodies. Explicit graph/node source
 editing and independent per-node compilation remain outside this headless
 adapter; final Build does not run the entry automatically.
+
+## Scoped direct reference replacement and explicit local data insertion
+
+`DirectDataSave.Save(source, owner, field, value, expectedRevision)` extends
+the direct single-file transaction without changing the existing
+`DirectScalarSave` API or the scalar-only overlay. Its result carries the
+same owner/field, changed flag, byte hashes and new source revision.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-data-save PROJECT.cproj Data.App::Child Link '{"$ref":"Data.App::LocalChild"}' REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-data-save PROJECT.cproj Data.App::Child Count 9 REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-data-smoke NEW_EMPTY_DIRECTORY
+```
+
+The target must be one project-owned, registered object declaration. The
+field must already exist unambiguously in its effective schema and be a
+single primitive (bool, int, long, float, double, string) or single typed
+object reference. The existing SchemaContracts transport and validator
+define the reference ID, direct dependency origin, required schema and
+derived-schema compatibility. A reference is stored as the existing
+qualified identifier syntax, not as JSON or a string literal.
+
+When a local value exists the exact primitive/reference literal alone is
+replaced. When absent, exactly one explicit local data declaration is
+inserted before the outer object closing brace (using the adjacent line
+ending and indentation or inline spacing). Strings, line comments and
+nested compound braces are distinguished; all original bytes outside the
+insertion or replacement, including BOM and formatting, remain unchanged.
+The parser reopens the candidate, checks the selected local value and all
+other direct values, and the existing full RegistryValidation proves
+effective schema/inheritance/reference semantics without compilation.
+
+An explicitly requested inherited override or previously unset/default
+field is allowed; inheritance, schema defaults and other pending values
+are never silently materialized. The request uses the saved source revision,
+not an overlay revision. A separate overlay remains byte-identical and
+becomes stale after the direct source change; it is not consolidated or
+discarded. There is no automatic schema creation, implicit element
+registration, deletion/unset operation, enum/array/compound/function field
+edit or reference runtime lifecycle change.
+
+This uses the unchanged Linux direct-write lease, ownership/permissions,
+stale-source recheck, atomic replacement, reopen and post-replacement
+uncertainty behavior described above. Windows and non-cooperating writers
+remain unsupported. The smoke covers exact UTF-8 BOM/CRLF/comment/inline
+bytes, derived and foreign targets, inherited and unset fields, unrelated
+source and pending overlay preservation, wrong/missing/undeclared targets,
+ambiguity, foreign ownership and stale/lease refusal.

@@ -13,7 +13,11 @@ public sealed class DirectSaveOutcomeException(string message, Exception inner) 
 // Save has one destination, no implicit registration and no compiler entry.
 public static class DirectScalarSave
 {
-    public static DirectScalarSaveResult Save(string source, string owner, string field, JsonElement value, string expectedRevision)
+    public static DirectScalarSaveResult Save(string source, string owner, string field, JsonElement value, string expectedRevision) =>
+        SaveCore(source, owner, field, value, expectedRevision, extended: false);
+
+    internal static DirectScalarSaveResult SaveCore(string source, string owner, string field, JsonElement value,
+        string expectedRevision, bool extended)
     {
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("Direct scalar source Save is currently Linux-only; use the overlay/export path");
@@ -36,7 +40,7 @@ public static class DirectScalarSave
         if (read.Registry is null) throw new InvalidOperationException("ProjectPack required for direct scalar Save");
         if (read.Snapshot.Revision != expectedRevision)
             throw new InvalidOperationException("Stale source revision; input retained");
-        var (path, bytes) = LegacyScalarEdit.Prepare(read, owner, field, value);
+        var (path, bytes) = extended ? LegacyDirectDataEdit.Prepare(read, owner, field, value) : LegacyScalarEdit.Prepare(read, owner, field, value);
         VerifyDestination(read, owner, path);
         var original = LinuxSourceFiles.Capture(path);
         if (!original.Bytes.AsSpan().SequenceEqual(read.Original(path)))
@@ -45,10 +49,15 @@ public static class DirectScalarSave
         var edits = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [path] = bytes };
         var candidate = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot);
         if (candidate.Snapshot.SourceDigest != read.Snapshot.SourceDigest) throw new IOException("Source changed while validating direct Save");
-        LegacyScalarEdit.VerifyEdits(candidate, edits);
-        var changed = candidate.Registry!.Get(owner, "object").Data[field];
-        if (changed.Scalar is null || !JsonElement.DeepEquals(changed.Scalar.Value, value))
-            throw new InvalidDataException("Candidate value differs from requested scalar");
+        if (extended)
+            LegacyDirectDataEdit.Verify(read, candidate, owner, field, value, path, bytes);
+        else
+        {
+            LegacyScalarEdit.VerifyEdits(candidate, edits);
+            var changed = candidate.Registry!.Get(owner, "object").Data[field];
+            if (changed.Scalar is null || !JsonElement.DeepEquals(changed.Scalar.Value, value))
+                throw new InvalidDataException("Candidate value differs from requested scalar");
+        }
         string beforeHash = JsonData.HashBytes(original.Bytes), afterHash = JsonData.HashBytes(bytes);
 
         // Independently re-resolve registration paths and observe all current

@@ -26,6 +26,12 @@ try
         FinalBuildSmoke.Run(args[1], args[2]);
         return 0;
     }
+    if (args.Length == 6 && args[0] == "direct-data-save")
+    {
+        using var value = JsonDocument.Parse(args[4]);
+        Print(DirectDataSave.Save(args[1], args[2], args[3], value.RootElement, args[5]));
+        return 0;
+    }
     if (args.Length == 6 && args[0] == "direct-save")
     {
         using var value = JsonDocument.Parse(args[4]);
@@ -45,6 +51,11 @@ try
     if (args.Length == 2 && args[0] == "typed-smoke")
     {
         TypedSmoke.Run(args[1]);
+        return 0;
+    }
+    if (args.Length == 2 && args[0] == "direct-data-smoke")
+    {
+        DirectDataSmoke.Run(args[1]);
         return 0;
     }
     if (args.Length == 2 && args[0] == "direct-smoke")

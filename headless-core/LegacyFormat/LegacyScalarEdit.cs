@@ -67,9 +67,9 @@ internal static class LegacyScalarEdit
         read.VerifySources();
     }
 
-    private static readonly Regex ScalarToken = new(@"\G(?:""(?:[^""\\]|\\.)*""|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)", RegexOptions.CultureInvariant);
+    internal static readonly Regex ScalarToken = new(@"\G(?:""(?:[^""\\]|\\.)*""|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)", RegexOptions.CultureInvariant);
 
-    private static int Offset(string text, SourceLocation location)
+    internal static int Offset(string text, SourceLocation location)
     {
         int offset = 0;
         for (int line = 1; line < location.Line; line++)
