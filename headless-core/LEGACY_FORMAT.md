@@ -676,3 +676,49 @@ BOM/trivia, schema and bare creation, reopened field editing, collisions,
 stale source, permissions and preservation of an unrelated abandoned
 stage. No compile, DLL load, automatic schema creation, destructive deletion,
 or in-place registration is introduced. Windows remains unverified.
+
+## Why in-place creation remains deferred
+
+The manifest is the logical registration boundary: the existing Registry
+and LegacyWorkspace inspection enumerate registered declarations, not every
+.celem file found on disk. A manifest-last protocol can therefore leave an
+unregistered payload without exposing it as a registered object.
+
+That fact alone is insufficient for a crash-recoverable shared-project
+writer. The existing FileStream CommitPlan acquires the same
+`.confectory/source-transaction.lock` as the new headless direct writers.
+It performs optimistic byte checks and rollback during its own process
+lifetime, but it has no startup pending-creation journal check. The existing
+DurableLocalDataExchange guards one already-existing .celem exchange, not
+a new payload plus a project manifest. A headless-only pending-marker check
+could block newly updated headless writers, but would not block the existing
+lease-participating FileStream writers. No change to those legacy writers is
+authorized in this slice.
+
+A reproducible synthetic boundary probe builds the unchanged FileStream
+CommitPlan with the original .NET target. A separate child acquires the
+shared lease, fsyncs simulated pending evidence and an unregistered payload,
+then is terminated with SIGKILL before any registration. The headless reader
+does not include the payload. While the lease is held, the existing writer
+does not change the manifest; after SIGKILL it acquires the lease and commits
+an unrelated manifest edit, leaving the simulated pending evidence and
+payload unchanged. This demonstrates the missing cross-process recovery
+obligation, not a bug in an existing creation journal (none is implemented).
+It is not evidence that a separately isolated fully recovery-aware headless
+protocol would be impossible. It shows why the existing shared-project
+writer boundary cannot presently be claimed as such a protocol.
+
+```text
+CONFECTORY_DOTNET=/absolute/path/to/dotnet python probes/creation_recovery_boundary.py REPO_PATH NEW_EVIDENCE_DIRECTORY
+```
+
+The probe requires built LegacyDemo and the original .NET target in REPO_PATH
+and a trusted synthetic Linux environment. Its simulated marker is only test
+evidence, not a production format or new recovery contract.
+
+No partial in-place creator, automatic orphan deletion, journal recovery,
+or power-loss guarantee is shipped. The independently published source-copy
+creation API remains the supported path until all relevant shared-project
+writers can enforce an agreed recovery/blocking protocol. The process-kill
+probe does not simulate OS power loss or guarantee noncooperating writer
+isolation.

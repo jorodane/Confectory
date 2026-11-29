@@ -111,3 +111,17 @@ The old build/link/package process, Editor Save/Review and native hosts are
 not used by the new core or compatibility adapter. The optional adapter
 references the existing GUI-independent `src/Confectory.Core` assembly to use
 its actual parser, registry and metadata validator.
+
+For the complete legacy-plus-independent acceptance paths on a separate
+clean checkout, with an existing .NET 10 SDK:
+
+```text
+CONFECTORY_DOTNET=/absolute/path/to/dotnet python probes/headless_acceptance.py REPO_PATH NEW_EVIDENCE_DIRECTORY
+```
+
+This builds LegacyDemo, ConsoleDemo and the original .NET target, then
+runs all synthetic headless smoke paths (including staged object creation,
+direct source saves and explicit final/Blueprint Build). It requires a
+clean tracked checkout and leaves tracked source unchanged. The separate
+[creation recovery boundary](LEGACY_FORMAT.md#why-in-place-creation-remains-deferred)
+probe explains why in-place creation is not yet supported.
