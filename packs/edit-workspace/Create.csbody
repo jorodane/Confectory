@@ -6,8 +6,18 @@ lock(state)
  manifestID=state["namespace"]!.GetValue<string>()+(state["units"]![state["namespace"]!.GetValue<string>()+"::ProjectManifest"] is null?"::PackManifest":"::ProjectManifest");previous=state["units"]![manifestID]!["draft"]!.GetValue<string>();
 }
 // Tool startup and formatting happen outside the draft lock so Views can read coherent snapshots.
-string text=calls.Create.Invoke(kind,id);string name=id[(id.IndexOf("::",StringComparison.Ordinal)+2)..],path="elements/"+name+".celem";
-string registered=calls.Register.Invoke(previous,id,kind,path);
+string name=id[(id.IndexOf("::",StringComparison.Ordinal)+2)..],path="elements/"+name+".celem";
+System.Text.Json.Nodes.JsonObject? proposal=null;
+if(kind=="function"){
+ try{
+  string payload=System.Text.Json.JsonSerializer.Serialize(new{id,manifest=previous,path});
+  proposal=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("prepareFunctionDeclaration",payload))!.AsObject();
+ }catch(InvalidOperationException error) when(error.Message=="AUTHORING: Unknown authoring operation."){
+  // Older authoring tools retain the existing proposal sequence.
+ }
+}
+string text=proposal is null?calls.Create.Invoke(kind,id):proposal["text"]!.GetValue<string>();
+string registered=proposal is null?calls.Register.Invoke(previous,id,kind,path):proposal["registered"]!.GetValue<string>();
 lock(state)
 {
  if(state["units"]![id] is not null)throw new ArgumentException("Element already exists.");var manifest=state["units"]![manifestID]!;

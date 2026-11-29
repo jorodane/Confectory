@@ -314,6 +314,15 @@ try
         }
         case "create":reply=JsonValue.Create(CreateDeclaration(S("kind"),S("id")));break;
         case "register":reply=JsonValue.Create(RegisterDeclaration(S("text"),S("id"),S("kind"),S("path")));break;
+        case "prepareFunctionDeclaration":
+        {
+            // Only propose text. The workspace performs collision and manifest checks before installing either draft.
+            string id=S("id");
+            string text=CreateDeclaration("function",id);
+            string registered=RegisterDeclaration(S("manifest"),id,"function",S("path"));
+            reply=new JsonObject{["text"]=text,["registered"]=registered};
+            break;
+        }
         case "prepareExistingSchemaObjectVariation":
         {
             // This proposal has no file or workspace write authority.
