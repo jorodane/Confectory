@@ -11,6 +11,16 @@ try
         Console.WriteLine("PROJECT " + Path.GetFullPath(directory));
         return 0;
     }
+    if (args.Length == 4 && args[0] == "build-final")
+    {
+        Print(LegacyFinalBuild.Build(args[1], args[2], args[3]));
+        return 0;
+    }
+    if (args.Length == 3 && args[0] == "final-smoke")
+    {
+        FinalBuildSmoke.Run(args[1], args[2]);
+        return 0;
+    }
     if (args.Length == 6 && args[0] == "direct-save")
     {
         using var value = JsonDocument.Parse(args[4]);

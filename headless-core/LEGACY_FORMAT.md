@@ -361,3 +361,71 @@ overlay workspace's declaration-drift refusal is unchanged; the copied fixture
 uses a fresh workspace after direct Save. No reference-write API, implicit
 inherited-value materialization, persistent runtime object lifecycle or
 cross-invocation reference identity has been introduced.
+
+## Explicit final pack Build (original .NET ABI)
+
+`LegacyFinalBuild.Build(source, target, expectedRevision)` is a separate
+operation from `CompileTyped`, `CompileShared`, `CompileModule` and Save.
+It accepts a saved ProjectPack on disk, not an overlay revision. Use a
+disposable trusted project copy for experimentation. The selected target
+must be the existing Confectory.Build.DotNet Portable or Linux declaration.
+The current adapter supports selected C# bodies and Linux execution only.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll inspect-source PROJECT.cproj
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll build-final PROJECT.cproj portable REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll final-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack
+```
+
+The adapter pre-observes declared source and selected bodies with the original
+Planner, holds the same cooperative source lease used by direct scalar Save,
+then calls the original `Confectory.Core.Builder.Build` with desktop preview
+generation disabled. The original Builder owns target fingerprinting,
+content-addressed caches, reference assemblies, grouping, public linkage,
+final link and packaging. The returned JSON report is the original report,
+including `run`, `output`, `publicCatalog`, physical artifact mappings
+and target invocation statistics. Build does not run the packaged entry.
+An explicit caller may execute the reported command separately.
+
+The original Builder puts generated files under the selected project's
+`.confectory` directory. Saved declaration and body bytes are not rewritten.
+This operation does not publish an overlay or flatten source: an overlay
+revision is not a valid source revision. Declaration revision identifies
+the saved metadata snapshot; explicit Build reads current selected body
+bytes and checks them again after the legacy build. It is not a protection
+against uncooperative source writers: a concurrent edit during compilation
+can leave generated output/report files even when the adapter refuses the
+result afterward. The original build's generated cache/workspace and tool
+are trusted; this is not a filesystem transaction or sandbox.
+
+The smoke uses two functions in one library pack and one consumer entry in
+a separate project pack. The produced application contains precisely two
+contract DLLs, two implementation pack DLLs and Confectory.App.dll for
+this fixture, no deployed reference DLLs. Both selected library functions
+share their physical owner pack DLL; an unselected missing body is not
+compiled. The emitted catalog keeps the original ABI and actual physical
+mapping. The entry is run through the real target command.
+
+The measured invalidation layers are distinct:
+
+| Action | Incremental typed compilations | Final contract / pack / link target calls |
+| --- | ---: | ---: |
+| Cold two-function compile, then explicit final Build | 2 | 2 / 2 / 1 |
+| Unchanged repeat | 0 | 0 / 0 / 0 |
+| One selected library body edit, explicit compile and Build | 1 | 0 / 1 / 1 |
+| Ordinary direct data Save | 0 | 0 / 0 / 0 |
+| Explicit final Build after that data edit | not requested | 0 / 0 / 1 |
+| Selected public parameter rename, explicit final Build | not requested | 1 / 2 / 1 |
+
+The zero-link warm result is the existing final-link reuse on this fixture,
+not a guarantee that every target or every warm project can skip linking.
+A failed final compilation leaves the previous successful report and outputs
+runnable. Incremental artifacts are intentionally a separate cache and are
+not promoted into the final pack build's ABI or cache.
+
+MOD_EXTENSION_BOUNDARY.md records the eventual mod-enabled/disabled build
+mode and per-object external-mod-inheritance opt-in as requirements whose
+serialized policy is not yet defined. The existing final public catalog's
+`coreProvidesRuntimeModLoader: false` is retained and verified. No new mode,
+object-policy flag, loader, patch or external inheritance semantics are
+introduced.
