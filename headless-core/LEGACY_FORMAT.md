@@ -248,7 +248,7 @@ The tested scope is direct synchronous self-provided functions, unscoped
 declared imports without cycles, by-value primitive/flat Information/Kind
 entry arguments and results. Scoped imports, inherited providers,
 module-based provider selection, structural bindings, live module/object
-handles, arrays, ref/out, Blueprint and flow metadata are outside this
+handles, arrays, ref/out, general Blueprint profiles and flow metadata are outside this
 slice. The selected contract subset is specific to a closure; a different
 selection from the same pack may produce a different contract artifact.
 There is no claim of global CLR identity across closures, full production
@@ -472,8 +472,8 @@ declared C# function call. Other original Blueprint profiles and advanced
 async, switch, ref/out, public execution-exit, native conversion and
 property-set/ref combinations are delegated unchanged but not newly verified
 by this slice. Unsupported original profiles/graphs are rejected by the
-original target/compiler. The independent incremental typed/shared/module
-compile adapters do not lower graph bodies. Explicit graph/node source
+original target/compiler. The independent typed/module adapters do not lower graph bodies; the
+shared function adapter supports the explicitly bounded call-only slice below. Explicit graph/node source
 editing and independent per-node compilation remain outside this headless
 adapter; final Build does not run the entry automatically.
 
@@ -504,10 +504,51 @@ and its public CompilePack path does not export an independent lowered
 source/observation/compiler-validation bundle. Combining pack singleton
 DLLs or inserting them into a shared closure would not establish correct
 CLR binding; the full Build continues to be the execution oracle.
-A production independent Blueprint closure requires an explicit lowering
+General independent Blueprint closures require an explicit lowering
 and proof boundary plus consistent contract/implementation identity and
-linkage, not a copied graph assembler or renamed DLL. No node-by-node
+linkage, not a copied graph assembler or renamed DLL. The bounded public
+call-only lowering seam described next does not need node file observations. No node-by-node
 compile or new runtime is introduced here.
+
+## Independently runnable synchronous call-only Blueprint closure
+
+The public pure `FeatureBlueprint.Execute(featureBlueprintAssemble)` seam
+returns generated C# before emission. For the original `sync-acyclic-v1`
+profile with **call nodes only**, direct implementation and declared typed
+unscoped imports, `CompileShared` now reuses that lowering and the existing
+`Generation.ImplementationSource` wrapper. The adapter accepts no code
+node records, node helpers, property nodes, private composites, async,
+public execution branches or advanced profiles. These exclusions mean
+the internal Builder's node-file ownership and target-only node source
+syntax checks are not bypassed. Those cases still require final Build.
+
+The selected original .NET target is verified and its identity is checked
+again before publication. Graph bytes, generator/body hash, target identity
+and qualified feature ID augment the existing content-addressed Roslyn
+implementation key (which already includes compiler, sources and contract
+references). Each implementation is emitted under its own deterministic
+CLR assembly name, not renamed afterward. All implementations in a selected
+pack share the same contract assembly. The old pack-level final ABI is not
+modified. Graph and imported declaration sources participate in LegacyRead's
+existing before-publication byte verification; cooperative/noncooperative
+writer limits remain unchanged. Linux trusted sources only.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll shared-blueprint-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack
+```
+
+This separate test constructs a same-pack Blueprint with two explicitly
+ordered calls to a typed C# function. Cold compile invokes Roslyn four times
+(one selected pack contract, two implementations and one link), repeated
+compile zero, changing a graph call argument two (Blueprint and link),
+and changing the C# dependency two (dependency and link). Both independent
+implementation identities are read from emitted DLL metadata. The unrelated
+final entry implementation is excluded from the shared closure. Explicit
+Run produces the same ordered trace and typed result as the original final
+Build; malformed graph and invalid dependency C# leave old closures usable,
+including after reopen. An external code node is explicitly refused.
+No live replacement, graph authoring, generalized node-source proof or
+promotion of shared incremental binaries into the final pack cache is claimed.
 
 ## Scoped direct reference replacement and explicit local data insertion
 

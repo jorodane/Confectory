@@ -163,11 +163,12 @@ public sealed partial class LegacyWorkspace
             var binaries = new Dictionary<string, SharedLegacyBinary>(StringComparer.Ordinal);
             var built = new List<string>();
             string PathFor(SharedLegacyBinary item) => Path.Combine(directory, item.Name + ".dll");
-            SharedLegacyBinary Build(string role, string owner, Dictionary<string,string> sources, IEnumerable<SharedLegacyBinary> refs)
+            SharedLegacyBinary Build(string role, string owner, Dictionary<string,string> sources, IEnumerable<SharedLegacyBinary> refs, string? evidence = null)
             {
                 var references = refs.DistinctBy(r => r.Id).OrderBy(r => r.Id, StringComparer.Ordinal).ToArray();
                 string id = JsonData.Digest(new { profile = "legacy-shared-v1", role, owner, fingerprint,
                     sources = sources.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray(), refs = references.Select(r => new { r.Id, r.Hash }) });
+                if (evidence is not null) id = JsonData.Digest(new { id, evidence });
                 if (binaries.TryGetValue(id, out var present)) return present;
                 string name = "HC_" + id;
                 string path = Path.Combine(directory, name + ".dll");
@@ -215,13 +216,24 @@ public sealed partial class LegacyWorkspace
                 }
                 foreach (var owner in groups.Keys.Order(StringComparer.Ordinal)) _ = Pack(owner);
                 var implBinaries = new List<SharedLegacyBinary>();
+                TargetTool? blueprintTool = null;
                 foreach (var impl in implementations.Values.OrderBy(e => e.Id, StringComparer.Ordinal))
                 {
                     string selected = impl.Bodies.ContainsKey(target) ? target : "common";
-                    if (!impl.Bodies.TryGetValue(selected, out var body) || body.SourceKind != "csharp")
-                        throw new InvalidOperationException("Selected C# body required");
+                    if (!impl.Bodies.TryGetValue(selected, out var body) || body.SourceKind is not ("csharp" or "blueprint"))
+                        throw new InvalidOperationException("Selected C# or bounded Blueprint body required");
                     string path = PackPaths.Owned(Path.GetDirectoryName(registry.Paths[PackPaths.Namespace(body.Origin)])!, body.Path, body.Loc);
-                    string code = Generation.ImplementationSource(impl, LegacyRead.Decode(read.Read(path)), path);
+                    string code;
+                    string? evidence = null;
+                    if (body.SourceKind == "blueprint")
+                    {
+                        if (module is not null || !OperatingSystem.IsLinux())
+                            throw new InvalidOperationException("Independent Blueprint compilation is verified only for Linux function closures");
+                        var lowered = SharedBlueprint.Lower(read, impl, body, path, target,
+                            blueprintTool ??= new TargetTool(registry, target));
+                        code = lowered.Code; evidence = lowered.Evidence;
+                    }
+                    else code = Generation.ImplementationSource(impl, LegacyRead.Decode(read.Read(path)), path);
                     var refs = new HashSet<string>(StringComparer.Ordinal);
                     void Reach(string owner)
                     {
@@ -231,9 +243,11 @@ public sealed partial class LegacyWorkspace
                     Reach(PackPaths.Namespace(impl.Id));
                     Reach(PackPaths.Namespace(impl.Function!));
                     foreach (var imported in impl.Imports.Values) Reach(PackPaths.Namespace(imported.Id));
-                    implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner])));
+                    implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner]), evidence));
                 }
                 var link = Build("link", function, new() { ["Link.cs"] = SharedLink(nodes, entry, module, function, slots, registry) }, packBinaries.Values.Concat(implBinaries));
+                if (blueprintTool is not null && new TargetTool(registry, target).Identity != blueprintTool.Identity)
+                    throw new IOException("Blueprint target identity changed before publication");
                 read.VerifySources();
                 var closureBinaries = binaries.Values.OrderBy(b => b.Id, StringComparer.Ordinal).ToArray();
                 foreach (var binary in closureBinaries)
