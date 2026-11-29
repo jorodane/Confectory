@@ -28,12 +28,18 @@ sig = f"({payload}, {kind}) -> {payload}"
     "implementation Mod.App::OracleBody for Mod.App::Oracle () -> int { "
     f"import Mod.Lib::Adjust as Default {sig} in Mod.App::Default; "
     f"import Mod.Lib::Adjust as Explicit {sig} in Mod.App::Explicit; "
+    f"import Mod.Lib::Adjust as InheritedDefault {sig} in Mod.App::InheritedDefault; "
+    f"import Mod.Lib::Adjust as InheritedExplicit {sig} in Mod.App::InheritedExplicit; "
+    f"import Mod.Lib::Adjust as ChildChoice {sig} in Mod.App::ChildChoice; "
+    f"import Mod.Lib::Adjust as ForeignChild {sig} in Mod.App::ForeignChild; "
     "body common \"oracle.csbody\"; }")
 (app / "oracle.csbody").write_text(
     f'var item = new {payload} {{ Count = 10, Text = "keep" }}; '
     f'var mood = {kind}Ids.FromId("ready"); '
     'var a = calls.Default.Invoke(item, mood); var b = calls.Explicit.Invoke(item, mood); '
-    'Console.WriteLine(a.Count + "," + b.Count); return 0;')
+    'var c = calls.InheritedDefault.Invoke(item, mood); var d = calls.InheritedExplicit.Invoke(item, mood); '
+    'var e = calls.ChildChoice.Invoke(item, mood); var f = calls.ForeignChild.Invoke(item, mood); '
+    'Console.WriteLine(a.Count + "," + b.Count + "," + c.Count + "," + d.Count + "," + e.Count + "," + f.Count); return 0;')
 manifest = app / "project.cproj"
 text = manifest.read_text().replace(
     "target portable Mod.App::Tool; target linux Mod.App::Tool;",
@@ -44,7 +50,7 @@ text = manifest.read_text().replace(
 manifest.write_text(text)
 dotnet = os.environ.get("CONFECTORY_DOTNET", "dotnet")
 cli = repo / "src/Confectory.Cli/bin/Release/net10.0/Confectory.Cli.dll"
-for target, expected in (("portable", "27,110"), ("linux", "27,210")):
+for target, expected in (("portable", "27,110,27,110,27,27"), ("linux", "27,210,27,210,27,27")):
     result = subprocess.run([dotnet, str(cli), "build", str(manifest), target], text=True, capture_output=True, timeout=180)
     (destination / f"{target}-build.log").write_text(result.stdout + result.stderr)
     if result.returncode:

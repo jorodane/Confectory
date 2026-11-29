@@ -59,6 +59,8 @@ try
             Print(compiled);
             if (!compiled.Success) return 2;
             break;
+        case "read-reference" when args.Length == 5:
+            Print(workspace.ReadReference(args[3], args[4])); break;
         case "compile-module" when args.Length == 6:
             var module = workspace.CompileModule(args[3], args[4], args[5]);
             Print(module);

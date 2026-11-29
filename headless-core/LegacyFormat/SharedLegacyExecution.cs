@@ -23,7 +23,7 @@ public sealed partial class LegacyWorkspace
         CompileSharedCore(function, target, null);
 
     // The consumer is an existing declared object, not an invented runtime
-    // scope. The selected Module must actually be attached to that object.
+    // scope. The selected Module must actually be attached to its effective object.
     public SharedLegacyCompilation CompileModule(string owner, string module, string target) =>
         CompileSharedCore(owner, target, module);
 
@@ -40,6 +40,7 @@ public sealed partial class LegacyWorkspace
             var planner = new Planner(registry, target);
             Element? entry = null;
             SharedModuleSlot[]? slots = null;
+            string? moduleOrigin = null;
             if (module is null)
             {
                 entry = registry.Get(function, "function", project);
@@ -47,11 +48,15 @@ public sealed partial class LegacyWorkspace
             }
             else
             {
-                var owner = registry.Get(function, "object", project);
-                _ = registry.Get(module, "module", owner.Id, owner.Loc);
-                if (owner.Parent is not null || owner.Uses.Count != 0 || owner.Contains.Count != 0 ||
-                    owner.Includes.Count != 0 || !owner.Modules.Any(m => m.Id == module))
-                    throw new InvalidOperationException("Directly attached module on a non-inherited object scope required");
+                var owner = registry.Effective(registry.Get(function, "object", project).Id);
+                // Effective() preserves origins through the original inheritance
+                // rules; a child need not redeclare the parent's attachment.
+                var attachment = owner.Modules.FirstOrDefault(m => m.Id == module);
+                if (attachment is null || owner.Uses.Any(u => u.Kind != "schema") ||
+                    owner.Contains.Count != 0 || owner.Includes.Count != 0)
+                    throw new InvalidOperationException("Effective module attachment required; non-schema structural object uses remain unsupported");
+                moduleOrigin = attachment.Origin ?? owner.Id;
+                _ = registry.Get(module, "module", moduleOrigin, attachment.Loc);
                 var required = planner.Module(module).Required.Keys.Order(StringComparer.Ordinal).ToArray();
                 if (required.Length == 0 || required.Length > 32)
                     throw new InvalidOperationException("Module requires one to 32 function slots");
@@ -110,7 +115,7 @@ public sealed partial class LegacyWorkspace
             }
             if (module is not null)
             {
-                foreach (var definition in InformationStructs.Closure(registry, module, function))
+                foreach (var definition in InformationStructs.Closure(registry, module, moduleOrigin))
                 {
                     if (definition.Kind is not ("schema" or "enum" or "module") ||
                         definition.Fields.Any(f => !Primitive(f.Type)) || definition.PublicContracts?.Count > 0)

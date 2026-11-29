@@ -40,14 +40,34 @@ internal static class ModuleSmoke
         Body("other","return n + 3;");
         L("UnusedBody","implementation",$"implementation {l}UnusedBody for {other} (int n) -> int {{ body common \"unused.csbody\"; }}");
         Body("unused","return -999;");
+        L("ForeignHolder","schema",$"schema {l}ForeignHolder {{ field Link single reference {l}Payload; }}");
+        L("ForeignTarget","object",$"object {l}ForeignTarget {{ use schema {l}Payload; data Count = 60; data Text = \"foreign\"; }}");
+        L("ForeignParent","object",$"object {l}ForeignParent {{ module {rules}; use schema {l}ForeignHolder; data Link = {l}ForeignTarget; }}");
         File.WriteAllText(Path.Combine(lib,"pack.cpack"),"pack Mod.Lib version \"1\" { "+string.Join(" ",libRows)+" }");
-        A("Default","object",$"object {a}Default {{ module {rules}; }}");
+        A("TargetSchema","schema",$"schema {a}TargetSchema {{ field Count single general long; }}");
+        A("DerivedSchema","schema",$"schema {a}DerivedSchema extends {a}TargetSchema {{ }}");
+        A("HolderSchema","schema",$"schema {a}HolderSchema {{ field Link single reference {a}TargetSchema; field Local single general long; }}");
+        A("TargetBase","object",$"object {a}TargetBase {{ use schema {a}DerivedSchema; data Count = 44; }}");
+        A("TargetChild","object",$"object {a}TargetChild extends {a}TargetBase {{ data Count = 45; }}");
+        A("WrongTarget","object",$"object {a}WrongTarget {{ }}");
+        A("Default","object",$"object {a}Default {{ module {rules}; use schema {a}HolderSchema; data Link = {a}TargetChild; data Local = 7; }}");
         A("Explicit","object",$"object {a}Explicit {{ module {rules}; provide {adjust} with {l}OverrideBody; }}");
         A("Resolved","object",$"object {a}Resolved {{ module {rules}; module {l}Conflict; provide {adjust} with {l}OverrideBody; }}");
         A("TargetOnly","object",$"object {a}TargetOnly {{ module {rules}; provide {adjust} with {l}TargetOnlyBody; }}");
         A("Ambiguous","object",$"object {a}Ambiguous {{ module {rules}; module {l}Conflict; }}");
         A("Missing","object",$"object {a}Missing {{ module {l}MissingRules; }}");
         A("Unattached","object",$"object {a}Unattached {{ }}");
+        A("ForeignChild","object",$"object {a}ForeignChild extends {l}ForeignParent {{ }}");
+        A("InheritedDefault","object",$"object {a}InheritedDefault extends {a}Default {{ }}");
+        A("InheritedExplicit","object",$"object {a}InheritedExplicit extends {a}Explicit {{ }}");
+        A("ChildChoice","object",$"object {a}ChildChoice extends {a}Explicit {{ provide {adjust} with {l}DefaultBody; }}");
+        A("ChildRef","object",$"object {a}ChildRef extends {a}Default {{ data Link = {a}TargetBase; }}");
+        A("MissingParent","object",$"object {a}MissingParent extends {a}Absent {{ }}");
+        A("CycleA","object",$"object {a}CycleA extends {a}CycleB {{ }}");
+        A("CycleB","object",$"object {a}CycleB extends {a}CycleA {{ }}");
+        A("WrongReference","object",$"object {a}WrongReference extends {a}Default {{ data Link = {a}WrongTarget; }}");
+        A("MissingReference","object",$"object {a}MissingReference extends {a}Default {{ data Link = {a}Absent; }}");
+        A("WrongKind","object",$"object {a}WrongKind extends {a}Default {{ data Link = {a}TargetSchema; }}");
         A("Tool","buildtarget",$"buildtarget {a}Tool {{ tool \"not-executed.dll\"; }}");
         string manifest=Path.Combine(app,"project.cproj");
         File.WriteAllText(manifest,"project Mod.App version \"1\" { registry Mod.Lib \"../lib/pack.cpack\"; dependency Mod.Lib version \"1\"; target portable Mod.App::Tool; target linux Mod.App::Tool; "+string.Join(" ",appRows)+" }");
@@ -55,10 +75,14 @@ internal static class ModuleSmoke
         using var ws=new LegacyWorkspace(manifest,work);
         using var input=JsonDocument.Parse("[{\"Count\":10,\"Text\":\"keep\"},\"ready\"]");
         using var integer=JsonDocument.Parse("[2]");
-        Planner Oracle(string owner,string module,string target)
+        Registry OracleRegistry()
         {
             var statistics=new BuildStatistics();
-            var registry=new Registry(manifest,new Documents("",statistics,File.ReadAllBytes),statistics);
+            return new Registry(manifest,new Documents("",statistics,File.ReadAllBytes),statistics);
+        }
+        Planner Oracle(string owner,string module,string target)
+        {
+            var registry=OracleRegistry();
             var planner=new Planner(registry,target);
             foreach(string slot in planner.Module(module).Required.Keys.Order(StringComparer.Ordinal)) planner.Bind(owner,slot);
             return planner;
@@ -81,6 +105,21 @@ internal static class ModuleSmoke
             Check(result.GetProperty("Count").GetInt64()==expected && result.GetProperty("Text").GetString()=="keep","actual module interface dispatch "+expected);
             Check(ws.RunModule(receipt.Id,other,integer.RootElement).Value.GetInt32()==5,"second module slot");
         }
+        void Reference(string owner,string target,string origin,long count,string schema=a+"TargetSchema")
+        {
+            var registry=OracleRegistry();
+            var datum=registry.Effective(owner).Data["Link"];
+            _=SchemaContracts.Validate(registry,owner);
+            var result=ws.ReadReference(owner,"Link");
+            Check(result.Target==target && result.DatumOrigin==origin && result.Schema==schema &&
+                result.Target==datum.Reference && result.DatumOrigin==datum.Origin,"typed reference matches effective legacy data "+owner);
+            Check(ws.ReadScalar(result.Target,"Count").GetInt64()==count,"referenced object scalar "+count);
+        }
+        Reference(a+"InheritedDefault",a+"TargetChild",a+"Default",45);
+        Reference(a+"ChildRef",a+"TargetBase",a+"ChildRef",44);
+        Reference(a+"ForeignChild",l+"ForeignTarget",l+"ForeignParent",60,l+"Payload");
+        Check(!Directory.Exists(Path.Combine(work,"shared-execution")) && !Directory.Exists(Path.Combine(work,"execution")),
+            "reference reads do not create compiler artifacts");
         var first=Build(a+"Default","portable",4);
         Run(first,27);
         var detached=Build(a+"Default","portable",0);
@@ -95,6 +134,17 @@ internal static class ModuleSmoke
         Run(explicitLinux,210);
         var resolved=Build(a+"Resolved","portable",1);
         Run(resolved,110);
+        var inheritedDefault=Build(a+"InheritedDefault","portable",1);
+        Run(inheritedDefault,27);
+        var inheritedExplicit=Build(a+"InheritedExplicit","portable",1);
+        Run(inheritedExplicit,110);
+        Run(Build(a+"InheritedExplicit","linux",1),210);
+        var childChoice=Build(a+"ChildChoice","portable",1);
+        Run(childChoice,27);
+        Run(Build(a+"ChildChoice","linux",0),27);
+        Run(Build(a+"InheritedDefault","linux",0),27);
+        Run(Build(a+"ForeignChild","portable",1),27);
+        Check(Build(a+"InheritedDefault","portable",0).Id==inheritedDefault.Id,"inherited closure warm reuse");
         Check(Build(a+"Default","linux",0).Binaries.SequenceEqual(first.Binaries),"common target reuse");
         Check(original.All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"all source bytes unchanged");
         void Reject(string owner,string module,string code)
@@ -107,6 +157,23 @@ internal static class ModuleSmoke
         Reject(a+"Ambiguous",rules,"DEFAULT_CONFLICT");
         Reject(a+"Missing",l+"MissingRules","MISSING_IMPLEMENTATION");
         Reject(a+"TargetOnly",rules,"MISSING_TARGET_IMPLEMENTATION");
+        Reject(a+"MissingParent",rules,"MISSING_ELEMENT");
+        Reject(a+"CycleA",rules,"INHERITANCE_CYCLE");
+        Reject(a+"WrongReference",rules,"SCHEMA_REFERENCE");
+        Reject(a+"MissingReference",rules,"MISSING_ELEMENT");
+        Reject(a+"WrongKind",rules,"ELEMENT_KIND");
+        void RejectReference(string owner,string code)
+        {
+            try { _=SchemaContracts.Validate(OracleRegistry(),owner); throw new Exception("Expected oracle refusal"); }
+            catch(BuildError e) { Check(e.Diagnostic.Code==code,"reference oracle "+code); }
+            try { ws.ReadReference(owner,"Link"); throw new Exception("Expected reference refusal"); }
+            catch(BuildError e) { Check(e.Diagnostic.Code==code,"headless reference "+code); }
+        }
+        RejectReference(a+"WrongReference","SCHEMA_REFERENCE");
+        RejectReference(a+"MissingReference","MISSING_ELEMENT");
+        RejectReference(a+"WrongKind","ELEMENT_KIND");
+        RejectReference(a+"MissingParent","MISSING_ELEMENT");
+        RejectReference(a+"CycleA","INHERITANCE_CYCLE");
         try { ws.CompileModule(a+"Unattached",rules,"portable"); throw new Exception("Expected unattached rejection"); }
         catch(InvalidOperationException) {}
         try { ws.RunShared(first.Id,input.RootElement); throw new Exception("Expected execution API mismatch"); }
@@ -122,7 +189,7 @@ internal static class ModuleSmoke
         Body("default","return invalid;");
         var failed=ws.CompileModule(a+"Default",rules,"portable");
         Check(!failed.Success && failed.Closure is null && failed.CompilerInvocations==1,"failed build did not publish closure");
-        Run(changed,37); Run(first,27);
+        Run(changed,37); Run(first,27); Run(inheritedDefault,27); Run(childChoice,27);
         Body("override-linux","return invalid;");
         var targetFailure=ws.CompileModule(a+"Explicit",rules,"linux");
         Check(!targetFailure.Success && targetFailure.CompilerInvocations==1,"invalid selected target does not fall back to common");
@@ -131,7 +198,34 @@ internal static class ModuleSmoke
         using var reopened=new LegacyWorkspace(manifest,work);
         Check(reopened.RunModule(changed.Id,adjust,input.RootElement).Value.GetProperty("Count").GetInt64()==37,"last good module closure reopened");
         Check(reopened.RunModule(explicitLinux.Id,adjust,input.RootElement).Value.GetProperty("Count").GetInt64()==210,"independent explicit target closure reopened");
-        Console.WriteLine("PASS legacy module binding and interface invocation");
+        Check(reopened.RunModule(inheritedDefault.Id,adjust,input.RootElement).Value.GetProperty("Count").GetInt64()==27,"inherited closure reopened");
+        Check(reopened.ReadReference(a+"InheritedDefault","Link").Target==a+"TargetChild","inherited reference reopened");
+        // The negative diagnostic declarations intentionally make a whole
+        // project Save invalid. Use a separate valid copied source fixture.
+        string validRoot=Path.Combine(root,"valid-source"), validApp=Path.Combine(validRoot,"app"), validLib=Path.Combine(validRoot,"lib");
+        Directory.CreateDirectory(validApp); Directory.CreateDirectory(validLib);
+        foreach(var file in Directory.GetFiles(app)) File.Copy(file,Path.Combine(validApp,Path.GetFileName(file)));
+        foreach(var file in Directory.GetFiles(lib)) File.Copy(file,Path.Combine(validLib,Path.GetFileName(file)));
+        string validManifest=Path.Combine(validApp,"project.cproj");
+        string manifestText=File.ReadAllText(validManifest);
+        foreach(string name in new[]{"MissingParent","CycleA","CycleB","WrongReference","MissingReference","WrongKind"})
+            manifestText=manifestText.Replace($"element {name} object \"{name}.celem\";","",StringComparison.Ordinal);
+        File.WriteAllText(validManifest,manifestText);
+        var beforeSave=Directory.GetFiles(validApp).Concat(Directory.GetFiles(validLib)).ToDictionary(p=>p,File.ReadAllBytes);
+        using var value=JsonDocument.Parse("46");
+        var revision=LegacyWorkspace.InspectSource(validManifest).Revision;
+        var saved=DirectScalarSave.Save(validManifest,a+"TargetChild","Count",value.RootElement,revision);
+        Check(saved.Changed,"ordinary direct scalar save in valid copied inheritance fixture");
+        string changedPath=Path.Combine(validApp,"TargetChild.celem");
+        Check(beforeSave.Where(p=>p.Key!=changedPath).All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),
+            "ordinary save leaves ancestry, reference, other sources and bodies unchanged");
+        string validWork=Path.Combine(root,"valid-work");
+        using var copy=new LegacyWorkspace(validManifest,validWork);
+        Check(copy.ReadReference(a+"InheritedDefault","Link").DatumOrigin==a+"Default" &&
+            copy.ReadScalar(a+"TargetChild","Count").GetInt64()==46,"saved target resolves after reopen without flattening");
+        Check(!Directory.Exists(Path.Combine(validWork,"shared-execution")) && !Directory.Exists(Path.Combine(validWork,"execution")),
+            "ordinary Save and reference read create no execution artifacts");
+        Console.WriteLine("PASS legacy module binding and interface invocation, inherited scopes and reference resolution");
     }
     private static void Check(bool value,string label) { if(!value) throw new Exception(label); Console.WriteLine("PASS "+label); }
 }

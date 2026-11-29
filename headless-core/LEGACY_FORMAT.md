@@ -270,8 +270,8 @@ and no hot swap or persistence across a live invocation is claimed.
 The additional `CompileModule(owner, module, target)` and
 `RunModule(closureId, function, arguments)` API materializes a concrete
 generated C# class implementing the selected legacy Module interface.
-The owner must be an existing declared, non-inherited object with a direct
-attachment to the selected module. The original Planner resolves each
+The owner must be an existing declared object with an effective attachment
+to the selected module, including an attachment inherited from its parent. The original Planner resolves each
 required function using that exact owner scope. Explicit owner providers,
 function providers, unique module defaults, and ambiguity/missing-provider
 errors therefore retain the existing implementation-selection rules.
@@ -315,13 +315,49 @@ python LegacyDemo/module_legacy_oracle.py REPO_PATH MODULE_SMOKE_DIRECTORY NEW_O
 
 This copies the synthetic fixture, invokes the unchanged legacy compiler
 and executable using the real portable and Linux targets, and checks
-the default/explicit results (27,110 and 27,210 respectively).
+the default/explicit/inherited/child-choice/cross-pack-child results: portable
+27,110,27,110,27,27; Linux 27,210,27,210,27,27.
 
-Current boundary: direct object attachment, synchronous by-value supported
-slot contracts, no inherited object scope, no headless scoped-import
-transport, no arbitrary live Module argument/return across JSON, and no
-persistent object instance state. Existing Planner may resolve included
-module requirements, but inherited/included-module combinations are not
-covered by this smoke. This is an explicit invocation adapter, not a
+Current boundary: effective object attachment (including inheritance),
+synchronous by-value supported slot contracts, schema uses only, no headless
+scoped-import transport, no arbitrary live Module argument/return across JSON,
+and no persistent object instance state. Existing Planner may resolve included
+module requirements, but complex module-inheritance/include combinations are
+not covered by this smoke. This is an explicit invocation adapter, not a
 whole-project build, live swap or a general object-runtime implementation.
 Native Windows is unverified.
+
+## Inherited object attachments and typed reference reads
+
+`CompileModule` resolves the object through the existing Registry.Effective
+before consulting its module attachments. The selected attachment's original
+declaration origin is retained for dependency validation. The Planner still
+selects providers for the actual child owner; the parent does not become the
+execution owner. Inherited explicit bindings, inherited default selection and
+child explicit overrides match the original Planner and compiler. Nothing is
+written or flattened into child declarations. Object schema uses are permitted
+as validated metadata, but other object uses/containment remain outside this
+execution slice.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll read-reference PROJECT.cproj WORKSPACE Mod.App::InheritedDefault Link
+```
+
+`ReadReference(owner, field)` returns the effective serialized single reference's
+qualified target object ID, required schema ID and original datum owner
+(`DatumOrigin`). The original SchemaContracts validator checks the effective
+owner data, declared target dependency and applied/derived schema, including
+schema inherited by the target object. It does not materialize a runtime object
+reference handle, alter data, invoke a provider, or compile. Existing
+`ReadScalar` may separately read a scalar from the returned target ID.
+
+The smoke compares inherited default/explicit and child override choices,
+valid direct and inherited references, cross-pack parent/target identities,
+missing/cyclic inheritance and incorrect target kind/schema/identity against
+legacy Planner and SchemaContracts. A separate valid copied fixture performs
+an ordinary direct scalar Save on the referenced object and reopens the
+reference without modifying source ancestry or unrelated files. The existing
+overlay workspace's declaration-drift refusal is unchanged; the copied fixture
+uses a fresh workspace after direct Save. No reference-write API, implicit
+inherited-value materialization, persistent runtime object lifecycle or
+cross-invocation reference identity has been introduced.
