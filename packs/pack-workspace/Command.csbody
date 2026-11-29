@@ -257,7 +257,14 @@ case "effective": case "schema-view": case "call-check":{
  var inspectedReply=System.Text.Json.Nodes.JsonNode.Parse(calls.Snapshot.Invoke(handle))!.AsObject();
  void SetInspection(System.Text.Json.Nodes.JsonNode inspection){if(inspection["id"]!.GetValue<string>()!=u[0]||inspection["kind"]!.GetValue<string>()!=u[1])throw new InvalidOperationException("Owned declaration identity changed; repair the source explicitly.");inspectedReply["inspection"]=inspection.DeepClone();inspectedReply["inspectionRevision"]=long.Parse(u[4],System.Globalization.CultureInfo.InvariantCulture);}
  bool combinedSchema=operation=="schema-view";
- if(!combinedSchema)SetInspection(System.Text.Json.Nodes.JsonNode.Parse(calls.Inspect.Invoke(u[3]))!);
+ if(!combinedSchema){
+  // Logic Code open and draft settlement inspect the current function
+  // repeatedly. Each inspection still parses its exact owned text.
+  string inspection=operation=="inspect"&&u[1]=="function"
+   ?calls.Locate.Invoke("inspect",System.Text.Json.JsonSerializer.Serialize(new{text=u[3],_streamProject=calls.Identity.Invoke(draft)[0]}))
+   :calls.Inspect.Invoke(u[3]);
+  SetInspection(System.Text.Json.Nodes.JsonNode.Parse(inspection)!);
+ }
  if(operation is "locate" or "effective" or "schema-view" or "call-check"){
   var identity=calls.Identity.Invoke(draft);var units=calls.List.Invoke(draft);string manifestId=System.Linq.Enumerable.FirstOrDefault(units,id=>id.EndsWith("::ProjectManifest",StringComparison.Ordinal))??System.Linq.Enumerable.First(units,id=>id.EndsWith("::PackManifest",StringComparison.Ordinal));var manifestUnit=calls.Read.Invoke(draft,manifestId);string manifest=manifestUnit[3];
   inspectedReply["locationManifestRevision"]=long.Parse(manifestUnit[4],System.Globalization.CultureInfo.InvariantCulture);
