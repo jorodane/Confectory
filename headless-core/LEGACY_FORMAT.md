@@ -477,6 +477,38 @@ compile adapters do not lower graph bodies. Explicit graph/node source
 editing and independent per-node compilation remain outside this headless
 adapter; final Build does not run the entry automatically.
 
+## Selected Blueprint compiler proof versus independently runnable closure
+
+The original public `Builder.CompilePack(namespace, implementations)` accepts
+a singleton implementation selection. It invokes the same internal
+`BlueprintCompilation.Assemble`, typed lowering, generated implementation
+source and original target compiler as final Build. The extended
+`blueprint-smoke` exercises that seam without introducing a second graph
+reader or interpreter. The selected Evaluate implementation is compiled
+alone, while its imported function contracts are available. The declared
+Double dependency is separately compiled as another singleton. Repetition
+checks the original content-addressed cache; malformed graph, invalid typed
+exit and invalid node C# must fail without changing the prior singleton
+assembly. Changing only the graph node must compile only Evaluate and
+reuse contracts and the independent Double artifact. Neither singleton
+publishes a final executable.
+
+This remains a compiler proof, not a standalone incremental execution API.
+Both singletons in the same pack have the same CLR assembly identity
+(`Pack_<namespace symbol>`), despite different bytes and cache paths.
+The smoke checks that actual identity. The existing shared-execution
+adapter instead generates unique content-addressed implementation assembly
+names and a typed link with a different contract assembly selection.
+The existing Blueprint assembler is internal to the original Builder
+and its public CompilePack path does not export an independent lowered
+source/observation/compiler-validation bundle. Combining pack singleton
+DLLs or inserting them into a shared closure would not establish correct
+CLR binding; the full Build continues to be the execution oracle.
+A production independent Blueprint closure requires an explicit lowering
+and proof boundary plus consistent contract/implementation identity and
+linkage, not a copied graph assembler or renamed DLL. No node-by-node
+compile or new runtime is introduced here.
+
 ## Scoped direct reference replacement and explicit local data insertion
 
 `DirectDataSave.Save(source, owner, field, value, expectedRevision)` extends

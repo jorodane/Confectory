@@ -89,6 +89,39 @@ internal static class BlueprintBuildSmoke
             try { incremental.CompileTyped(L+"Evaluate",L+"EvaluateBody","portable"); throw new Exception("Expected explicit typed graph refusal"); }
             catch(InvalidOperationException) { Check(true,"graph function not accepted by independent typed compiler"); }
         }
+        // The original public CompilePack seam accepts a singleton selection.
+        // This is a compiler proof, not a runnable shared closure: physical
+        // singleton assemblies still carry their owning pack assembly name.
+        string latest=Path.Combine(app,".confectory","outputs","portable","latest.json");
+        (JsonObject Artifact, BuildStatistics Stats) Selected()
+        {
+            var builder=new Builder(manifest,"portable");
+            var implementation=builder.Registry.Effective(L+"EvaluateBody");
+            var planner=new Planner(builder.Registry,"portable");
+            planner.Bind(L+"Evaluate",L+"Evaluate");
+            Check(planner.Bindings.Values.Any(b=>b.Implementation==implementation.Id),"original selected provider");
+            var report=builder.CompilePack("Bp.Lib",new[]{implementation});
+            return (report,builder.Statistics);
+        }
+        var single=Selected();
+        Check(single.Stats.CompiledImplementations.SequenceEqual(new[]{L+"EvaluateBody"}),"singleton compile excludes imported and unrelated implementations");
+        Check(single.Artifact["implementations"]!.AsArray().Single()!.ToString()==L+"EvaluateBody","singleton artifact includes selected implementation only");
+        string singlePath=single.Artifact["assembly"]!.ToString();
+        byte[] singleBytes=File.ReadAllBytes(singlePath);
+        var warmSingle=Selected();
+        Check(warmSingle.Artifact["key"]!.ToString()==single.Artifact["key"]!.ToString() &&
+            warmSingle.Stats.CompiledImplementations.Count==0 && warmSingle.Stats.CompiledContracts.Count==0,
+            "unchanged singleton compilation reuses assembly and contracts");
+        var dependencyBuilder=new Builder(manifest,"portable");
+        var dependency=dependencyBuilder.CompilePack("Bp.Lib",new[]{dependencyBuilder.Registry.Effective(L+"DoubleBody")});
+        string dependencyPath=dependency["assembly"]!.ToString();
+        byte[] dependencyBytes=File.ReadAllBytes(dependencyPath);
+        Check(dependencyBuilder.Statistics.CompiledImplementations.SequenceEqual(new[]{L+"DoubleBody"}),"explicit dependency singleton compile");
+        Check(singlePath!=dependencyPath &&
+            System.Reflection.AssemblyName.GetAssemblyName(singlePath).FullName==
+            System.Reflection.AssemblyName.GetAssemblyName(dependencyPath).FullName,
+            "distinct singleton payloads have the same pack CLR identity");
+        Check(!File.Exists(latest),"singleton proof does not publish executable");
         var build=LegacyFinalBuild.Build(manifest,"portable",Revision());
         Run(build,expected);
         var receipt=build["blueprints"]![L+"EvaluateBody"]!;
@@ -98,10 +131,12 @@ internal static class BlueprintBuildSmoke
         var oracle=new Builder(manifest,"portable").Build("");
         Run(oracle,expected);
         Check(oracle["key"]!.ToString()==build["key"]!.ToString()&&oracle["implementationArtifacts"]!.ToJsonString()==build["implementationArtifacts"]!.ToJsonString(),"matches original Builder key and physical artifacts");
-        string latest=Path.Combine(app,".confectory","outputs","portable","latest.json");
         byte[] prior=File.ReadAllBytes(latest);
         void Reject(string code,string? detail=null)
         {
+            try{Selected();throw new Exception("Expected singleton graph refusal");}
+            catch(BuildError e){Check(e.Diagnostic.Code==code,"singleton compiler diagnostic agrees");}
+            Check(File.ReadAllBytes(singlePath).SequenceEqual(singleBytes),"failed singleton compile preserves prior assembly bytes");
             string message;
             try{LegacyFinalBuild.Build(manifest,"portable",Revision());throw new Exception("Expected graph refusal");}
             catch(BuildError e)
@@ -131,6 +166,17 @@ internal static class BlueprintBuildSmoke
         var changed=records["box/write"].DeepClone().AsObject();
         changed["source"]=changed["source"]!.ToString().Replace(",value);",",value+1);",StringComparison.Ordinal);
         Write(lib,"box-write.node.json",changed.ToJsonString());
+        var changedSingle=Selected();
+        Check(changedSingle.Stats.CompiledImplementations.SequenceEqual(new[]{L+"EvaluateBody"}) &&
+            changedSingle.Stats.CompiledContracts.Count==0 &&
+            changedSingle.Artifact["key"]!.ToString()!=single.Artifact["key"]!.ToString(),
+            "changed graph node compiles selected implementation only");
+        Check(File.ReadAllBytes(singlePath).SequenceEqual(singleBytes),"changed singleton keeps prior assembly");
+        var warmDependency=new Builder(manifest,"portable");
+        var reusedDependency=warmDependency.CompilePack("Bp.Lib",new[]{warmDependency.Registry.Effective(L+"DoubleBody")});
+        Check(warmDependency.Statistics.CompiledImplementations.Count==0 && warmDependency.Statistics.CompiledContracts.Count==0 &&
+            reusedDependency["key"]!.ToString()==dependency["key"]!.ToString() &&
+            File.ReadAllBytes(dependencyPath).SequenceEqual(dependencyBytes),"unchanged C# dependency singleton reused");
         var nodeBuild=LegacyFinalBuild.Build(manifest,"portable",Revision());
         Run(nodeBuild,expected.Replace("double 20\nresult 40","double 21\nresult 42",StringComparison.Ordinal).Replace("double 30\nresult 60","double 31\nresult 62",StringComparison.Ordinal));
         Check(nodeBuild["statistics"]!["compiledPacks"]!.AsArray().Single()!.ToString()=="Bp.Lib" &&
