@@ -473,7 +473,7 @@ async, switch, ref/out, public execution-exit, native conversion and
 property-set/ref combinations are delegated unchanged but not newly verified
 by this slice. Unsupported original profiles/graphs are rejected by the
 original target/compiler. The independent typed/module adapters do not lower graph bodies; the
-shared function adapter supports the explicitly bounded call-only slice below. Explicit graph/node source
+shared function adapter supports the explicitly bounded synchronous call/composite slice below. Explicit graph/node source
 editing and independent per-node compilation remain outside this headless
 adapter; final Build does not run the entry automatically.
 
@@ -507,17 +507,19 @@ CLR binding; the full Build continues to be the execution oracle.
 General independent Blueprint closures require an explicit lowering
 and proof boundary plus consistent contract/implementation identity and
 linkage, not a copied graph assembler or renamed DLL. The bounded public
-call-only lowering seam described next does not need node file observations. No node-by-node
+call/composite lowering seam described next does not need node file observations. No node-by-node
 compile or new runtime is introduced here.
 
-## Independently runnable synchronous call-only Blueprint closure
+## Independently runnable synchronous call/composite Blueprint closure
 
 The public pure `FeatureBlueprint.Execute(featureBlueprintAssemble)` seam
 returns generated C# before emission. For the original `sync-acyclic-v1`
-profile with **call nodes only**, direct implementation and declared typed
+profile with call nodes, and the existing `sync-acyclic-nested-v1` profile
+with private composites containing only supported call/composite nodes,
+direct implementation and declared typed
 unscoped imports, `CompileShared` now reuses that lowering and the existing
 `Generation.ImplementationSource` wrapper. The adapter accepts no code
-node records, node helpers, property nodes, private composites, async,
+node records, node helpers, property nodes, ref/out composites, async,
 public execution branches or advanced profiles. These exclusions mean
 the internal Builder's node-file ownership and target-only node source
 syntax checks are not bypassed. Those cases still require final Build.
@@ -549,6 +551,27 @@ Build; malformed graph and invalid dependency C# leave old closures usable,
 including after reopen. An external code node is explicitly refused.
 No live replacement, graph authoring, generalized node-source proof or
 promotion of shared incremental binaries into the final pack cache is claimed.
+
+The branch/composite regression uses the existing nested graph profile.
+A C# predicate is invoked once; its false branch returns -1 without invoking
+either function in the composite. The true branch invokes Step(5) then
+Step(6), returning 7. Both traces match the original final executable.
+Changing the nested second call argument to 20 yields 21 and rebuilds
+only the graph implementation and link; the guard/Step DLLs and shared
+contract are unchanged. Cold compile uses five Roslyn invocations,
+warm zero. A cycle within the child graph is rejected by original lowering,
+and an external code record inside a child is explicitly refused.
+Old runnable closures retain their output and reopen correctly.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll shared-composite-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack
+```
+
+The admission check applies recursively (up to eight levels and 256 total
+nodes); the original lowering, not the admission check, defines graph
+execution, type checks and diagnostics. There is no automatic final Build
+fallback, no new graph syntax and no independent property/ObjectModel
+support.
 
 ## Scoped direct reference replacement and explicit local data insertion
 
