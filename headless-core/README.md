@@ -1,8 +1,9 @@
 # Confectory GUI-independent core prototype
 
-This self-contained .NET 10 directory is an experimental core and console
-consumer. It does not reference the existing editor or any project outside
-this directory. The original standalone prototype remains preserved separately.
+The independent .NET 10 Core and ConsoleDemo are an experimental core and
+console consumer with no project references outside this directory. The optional
+LegacyFormat adapter reuses the repository's GUI-independent declaration parser
+and metadata resolver. Neither route references the existing editor. The original standalone prototype remains preserved separately.
 See [requirement coverage](REQUIREMENTS.md) before treating this as a
 replacement for the existing build core.
 
@@ -40,8 +41,7 @@ to replace existing populated directories. No NuGet packages are required.
 ## Compose and execute from the CLI
 
 The commands below use the supplied pack and project selection JSON and C# file.
-These are the prototype's own JSON declarations. The existing repository's
-`.cproj`, `.cpack` and `.celem` parser is not connected.
+These are the prototype's own JSON declarations. For existing project formats, use the separate [LegacyFormat adapter](LEGACY_FORMAT.md).
 
 ```text
 dotnet ConsoleDemo/bin/Release/net10.0/ConsoleDemo.dll pack ./demo Samples/pack.json
@@ -95,8 +95,8 @@ pack selection.
   success. Explicit Run checks hashes and loads through collectible contexts.
 - The prototype's contract packing is per selected invocation closure, and its
   implementation compilation unit is one provider. Full selected implementation
-  pack aggregation, shared general function signatures, legacy declaration
-  parser and generated reference DLLs are still pending.
+  pack aggregation, shared general function signatures, full existing-format
+  authoring and generated reference DLLs are still pending.
 - Execution accepts trusted C# sources. Assembly load contexts are not a
   security sandbox. No runtime mod loader, GUI, web server, AI or network
   adapter is included. External concurrent editors, power-loss crash
@@ -108,4 +108,6 @@ The original compile seam was selectively adapted from
 ordered compiler references and sources, C#12 deterministic/nullable/warnings
 flags, response-file escaping, explicit compiler process and diagnostics.
 The old build/link/package process, Editor Save/Review and native hosts are
-outside this directory's dependency graph.
+not used by the new core or compatibility adapter. The optional adapter
+references the existing GUI-independent `src/Confectory.Core` assembly to use
+its actual parser, registry and metadata validator.

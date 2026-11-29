@@ -1,0 +1,47 @@
+using System.Text.Json;
+using Confectory.Core;
+using Confectory.Headless.Legacy;
+
+try
+{
+    if (args.Length > 0 && args[0] == "smoke")
+    {
+        string directory = args.Length == 2 ? args[1] : Path.Combine(Path.GetTempPath(), "headless-legacy-" + Guid.NewGuid().ToString("N"));
+        LegacySmoke.Run(directory);
+        Console.WriteLine("PROJECT " + Path.GetFullPath(directory));
+        return 0;
+    }
+    if (args.Length == 2 && args[0] == "inspect-source")
+    {
+        Print(LegacyWorkspace.InspectSource(args[1]));
+        return 0;
+    }
+    if (args.Length < 3) throw new ArgumentException("Usage: command source-manifest workspace [arguments]");
+    using var workspace = new LegacyWorkspace(args[1], args[2]);
+    switch (args[0])
+    {
+        case "inspect" when args.Length == 3:
+            Print(workspace.Inspect()); break;
+        case "save-scalar" when args.Length == 7:
+            using (var value = JsonDocument.Parse(args[5]))
+                Print(workspace.SaveScalar(args[3], args[4], value.RootElement, args[6]));
+            break;
+        case "export-candidate" when args.Length == 4:
+            Console.WriteLine(workspace.ExportCandidate(args[3])); break;
+        case "compile" when args.Length == 6:
+            var compiled = workspace.Compile(args[3], args[4], args[5]);
+            Print(compiled);
+            if (!compiled.Success) return 2;
+            break;
+        case "run" when args.Length == 5:
+            Print(workspace.Run(args[3], long.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture))); break;
+        case "run-from-object" when args.Length == 6:
+            Print(workspace.RunFromObject(args[3], args[4], args[5])); break;
+        default: throw new ArgumentException("Unsupported command or arguments");
+    }
+    return 0;
+}
+catch (BuildError error) { Console.Error.WriteLine(error); return 1; }
+catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
+
+static void Print<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value));

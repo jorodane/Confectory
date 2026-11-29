@@ -1,0 +1,133 @@
+using System.Text;
+using System.Text.Json;
+using Confectory.Core;
+
+namespace Confectory.Headless.Legacy;
+
+public sealed record LegacyPack(string Path, string SourceHash, string SourceText, Manifest Manifest);
+public sealed record LegacyElement(string Path, string SourceHash, string SourceText, Element Declaration);
+public sealed record LegacySnapshot(string SourceDigest, string Revision, string Kind, string Namespace,
+    LegacyPack[] Packs, LegacyElement[] Elements, Diagnostic[] Warnings, bool SupportsOverlayEdits);
+
+internal sealed class LegacyRead
+{
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private readonly Dictionary<string, byte[]> original = new(PathComparer);
+    private readonly Dictionary<string, byte[]> overlay;
+    private long observedBytes;
+    private readonly Dictionary<string, string> locations = new(StringComparer.Ordinal);
+    internal Registry? Registry { get; }
+    internal Manifest Manifest { get; }
+    internal string Source { get; }
+    internal LegacySnapshot Snapshot { get; }
+    internal Documents Documents { get; }
+
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null)
+    {
+        Source = PackPaths.Resolve(source);
+        overlay = new(PathComparer);
+        if (edits is not null)
+            foreach (var edit in edits) overlay.Add(edit.Key, edit.Value);
+        var statistics = new BuildStatistics();
+        // The supplied reader disables Documents' persistent parsing cache.
+        Documents = new Documents("", statistics, Read);
+        Manifest = Documents.Manifest(Source);
+        var packs = new List<LegacyPack>();
+        var elements = new List<LegacyElement>();
+        if (Manifest.Kind == "project")
+        {
+            Registry = new Registry(Source, Documents, statistics);
+            foreach (var (ns, manifest) in Registry.Packs.OrderBy(row => row.Key, StringComparer.Ordinal))
+            {
+                string path = Registry.Paths[ns];
+                var manifestBytes = Read(path);
+                packs.Add(new(path, JsonData.HashBytes(manifestBytes), Decode(manifestBytes), manifest));
+                foreach (var (local, locator) in manifest.Elements.OrderBy(row => row.Key, StringComparer.Ordinal))
+                {
+                    string id = ns + "::" + local;
+                    var element = Registry.Get(id);
+                    AddElement(id, path, locator, element);
+                }
+            }
+        }
+        else if (Manifest.Kind == "pack")
+        {
+            // A library alone has no selected project registry. Parse owned
+            // declarations faithfully without inventing dependency resolution.
+            var manifestBytes = Read(Source);
+            packs.Add(new(Source, JsonData.HashBytes(manifestBytes), Decode(manifestBytes), Manifest));
+            foreach (var (local, locator) in Manifest.Elements.OrderBy(row => row.Key, StringComparer.Ordinal))
+            {
+                string id = Manifest.Namespace + "::" + local;
+                var path = PackPaths.Owned(Path.GetDirectoryName(Source)!, locator.Path, locator.Loc);
+                AddElement(id, Source, locator, Documents.Element(path));
+            }
+        }
+        else throw new InvalidDataException("Expected project or pack declaration");
+
+        void AddElement(string id, string manifestPath, Locator locator, Element element)
+        {
+            string path = PackPaths.Owned(Path.GetDirectoryName(manifestPath)!, locator.Path, locator.Loc);
+            if (element.Id != id || element.Kind != locator.Kind)
+                throw new BuildError("LOCATOR_MISMATCH", $"Expected {id} ({locator.Kind})", element.Loc);
+            if (!locations.TryAdd(id, path) || locations.Count > 16384)
+                throw new InvalidDataException("Declaration inventory limit");
+            var bytes = Read(path);
+            elements.Add(new(path, JsonData.HashBytes(bytes), Decode(bytes), element));
+        }
+
+        if (overlay.Keys.Any(path => !locations.Values.Contains(path, StringComparer.Ordinal)))
+            throw new InvalidDataException("Overlay addresses an unregistered declaration");
+        foreach (var path in overlay.Keys)
+            if (!elements.Any(row => PathComparer.Equals(row.Path, path) && row.Declaration.Kind == "object" &&
+                                    PackPaths.Namespace(row.Declaration.Id) == Manifest.Namespace))
+                throw new InvalidDataException("Overlay addresses a non-owned object declaration");
+        VerifySources();
+        string digest = Digest(original);
+        string revision = JsonData.Digest(new { source = digest, overlays = Digest(overlay) });
+        Snapshot = new(digest, revision, Manifest.Kind, Manifest.Namespace, packs.ToArray(), elements.ToArray(),
+            Registry?.Warnings.ToArray() ?? [], Manifest.Kind == "project");
+    }
+
+    internal static LegacySnapshot Inspect(string source) => new LegacyRead(source).Snapshot;
+
+    internal string ElementPath(string id) => locations.TryGetValue(id, out var path)
+        ? path : throw new KeyNotFoundException($"Unknown declaration {id}");
+
+    internal byte[] Original(string path) => original[path];
+
+    internal byte[] Read(string path)
+    {
+        path = PackPaths.Resolve(path);
+        if (!original.TryGetValue(path, out var bytes))
+        {
+            if (original.Count >= 32768) throw new InvalidDataException("Source observation limit");
+            var info = new FileInfo(path);
+            if (info.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
+            bytes = File.ReadAllBytes(path);
+            if (bytes.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
+            observedBytes += bytes.Length;
+            if (observedBytes > 128L * 1024 * 1024) throw new InvalidDataException("Source observation byte limit");
+            original.Add(path, bytes);
+        }
+        return overlay.TryGetValue(path, out var candidate) ? candidate : bytes;
+    }
+
+    internal void VerifySources()
+    {
+        foreach (var (path, bytes) in original)
+            if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+                throw new IOException($"Source changed during observation: {path}");
+    }
+
+    private static string Digest(Dictionary<string, byte[]> sources) => JsonData.Digest(sources
+        .OrderBy(row => row.Key, StringComparer.Ordinal).Select(row => new { row.Key, Hash = JsonData.HashBytes(row.Value) }).ToArray());
+
+    internal static bool HasBom(byte[] bytes) => bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf });
+    internal static string Decode(byte[] bytes) => new UTF8Encoding(false, true).GetString(bytes, HasBom(bytes) ? 3 : 0, bytes.Length - (HasBom(bytes) ? 3 : 0));
+    internal static byte[] Encode(string text, bool bom)
+    {
+        byte[] bytes = new UTF8Encoding(false, true).GetBytes(text);
+        return bom ? new byte[] { 0xef, 0xbb, 0xbf }.Concat(bytes).ToArray() : bytes;
+    }
+}
