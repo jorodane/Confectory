@@ -41,6 +41,21 @@ try
         DirectSchemaSave.RemoveField(args[1], args[2], args[3], args[4]);
         return 0;
     }
+    if (args.Length == 2 && args[0] == "direct-body-smoke")
+    {
+        DirectBodySmoke.Run(args[1]);
+        return 0;
+    }
+    if (args.Length == 4 && args[0] == "inspect-body")
+    {
+        Print(DirectBodySave.Inspect(args[1], args[2], args[3]));
+        return 0;
+    }
+    if (args.Length == 6 && args[0] == "direct-body-save")
+    {
+        Print(DirectBodySave.Save(args[1], args[2], args[3], ReadBodyText(args[4]), args[5]));
+        return 0;
+    }
     if (args.Length == 6 && args[0] == "direct-data-save")
     {
         using var value = JsonDocument.Parse(args[4]);
@@ -141,3 +156,10 @@ catch (BuildError error) { Console.Error.WriteLine(error); return 1; }
 catch (Exception error) { Console.Error.WriteLine(error.Message); return 1; }
 
 static void Print<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value));
+
+static string ReadBodyText(string path)
+{
+    byte[] bytes = File.ReadAllBytes(path);
+    int offset = bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf }) ? 3 : 0;
+    return new System.Text.UTF8Encoding(false, true).GetString(bytes, offset, bytes.Length - offset);
+}

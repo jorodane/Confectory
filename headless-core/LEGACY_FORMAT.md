@@ -571,3 +571,46 @@ CLR contract; the old successful packaged executable still observes the
 old shape. No compiler or project DLL access occurs during the edits.
 Windows native direct writes, removals, schema/object creation, multi-file
 transactions and consumer migration remain outside this slice.
+
+## Explicit existing C# body text Save
+
+`DirectBodySave.Inspect(source, implementation, bodyTarget)` returns the
+exact existing C# text, BOM flag, hash and body-specific revision.
+`DirectBodySave.Save(source, implementation, bodyTarget, text,
+expectedRevision)` replaces only the selected existing `.csbody` file.
+The legacy .celem implementation declaration stores the body locator, not
+the C# text itself; neither the locator nor any other declaration is rewritten.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll inspect-body PROJECT.cproj Body.App::FirstBody common
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-body-save PROJECT.cproj Body.App::FirstBody common NEW_UTF8_TEXT_FILE BODY_REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-body-smoke NEW_EMPTY_DIRECTORY
+```
+
+The body target is the actual declared variant (e.g. common or linux), not
+a requested build target with implicit fallback. Only a directly declared,
+project-owned, unlinked, existing .csbody file is accepted. Registered
+declaration aliases, multiple effective implementation/variant users and
+observed Blueprint node source aliases are refused. Graph source ownership
+must be readable/provable where an existing graph is registered.
+The revision binds the current declaration snapshot, implementation,
+variant, resolved path and exact body bytes. A different independent body
+text is not a change to this body revision. Linux cooperative lease, exact
+file identity, mode/ownership, staged atomic replacement and post-write
+reopen checks retain the direct data Save boundary; noncooperating writers
+and Windows native writes remain unsupported.
+
+Save accepts strict UTF-8 representable text, excluding NUL and an embedded
+leading BOM; the existing BOM is retained. The supplied text (including
+line endings) is stored exactly. No C# syntax or semantic validation,
+compilation, dynamic load, artifact selection or execution is performed.
+Invalid C# can therefore be saved and reopened as text. An explicit subsequent
+compile reports its own diagnostics and retains earlier executable receipts;
+a later valid body can be separately compiled and explicitly run. Other
+body/target artifacts and independent data overlays remain unchanged.
+The existing source declaration metadata revision does not include body bytes,
+so an unrelated data overlay remains valid following a body-only Save.
+
+Creation/deletion, inherited/shared body rewrites, Blueprint-node editing,
+source-body overlay merge/rebase and inline container conversion are outside
+this narrow operation.
