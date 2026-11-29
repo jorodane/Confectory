@@ -82,9 +82,9 @@ string stagedHandle="slot-stage-"+Guid.NewGuid().ToString("N"),stagedKey="Confec
 bool compactClean=context["compactClean"]?.GetValue<bool>()==true;
 System.Text.Json.Nodes.JsonNode? declaration=rows[0]?["declaration"];
 if(compactClean){
- // A proved large clean-source context can stage bounded existing root
- // data edits. Multiple edits are still subject to the existing explicit
- // Review policy; this admits no raw source, copy, schema or slot expansion.
+ // A proved large clean-source context can stage bounded root data edits
+ // or one primitive field change on the selected schema. The normal
+ // declaration validator and explicit Review still handle schema changes.
  var changes=declaration?["changes"] as System.Text.Json.Nodes.JsonArray;
  bool direct=rows[0]?["directPropertySave"]?.GetValue<bool>()==true;
  bool retainedReference=System.Linq.Enumerable.Any(context["guards"]!.AsObject(),row=>row.Key!=owner&&!System.Text.Json.Nodes.JsonNode.DeepEquals(row.Value?["draft"],row.Value?["original"]));
@@ -94,7 +94,10 @@ if(compactClean){
   bool reference=kind=="reference"&&change?["contract"]?["type"]?.ToString() is string targetType&&targetType.Length>0;
   return change?["type"]?.ToString()=="data"&&change["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&change["contract"]?["cardinality"]?.ToString()=="single"&&(reference||scalar&&(direct||retainedReference||changes!.Count>1));
  }
- if(!declarationOnly||declaration?["raw"] is not null||changes is null||changes.Count is <1 or >64||changes.Count>1&&!System.Linq.Enumerable.Any(changes,change=>change?["contract"]?["kind"]?.ToString()=="reference")||!System.Linq.Enumerable.All(changes,AllowedData))throw new InvalidOperationException("Large owner edit supports bounded existing scalar or reviewed reference values; retain input");
+ bool primitiveSchema=before[owner]?["kind"]?.ToString()=="schema"&&declarationOnly&&declaration?["raw"] is null&&!retainedReference&&changes is System.Text.Json.Nodes.JsonArray{Count:1}&&(
+   changes[0]?["type"]?.ToString()=="typed-definition"&&changes[0]?["contract"]?["kind"]?.ToString()=="general"&&changes[0]?["contract"]?["cardinality"]?.ToString()=="single"||
+   changes[0]?["type"]?.ToString()=="schema-remove"&&changes[0]?["path"] is System.Text.Json.Nodes.JsonArray{Count:1}&&changes[0]?["contract"]?["kind"]?.ToString()=="general"&&changes[0]?["contract"]?["cardinality"]?.ToString()=="single");
+ if(!primitiveSchema&&(!declarationOnly||declaration?["raw"] is not null||changes is null||changes.Count is <1 or >64||changes.Count>1&&!System.Linq.Enumerable.Any(changes,change=>change?["contract"]?["kind"]?.ToString()=="reference")||!System.Linq.Enumerable.All(changes,AllowedData)))throw new InvalidOperationException("Large owner edit supports bounded existing scalar or reviewed reference values; retain input");
 }
 System.Text.Json.Nodes.JsonNode? declarationPrepared=null,declarationRequest=null;
 if(before[owner]!["kind"]?.ToString() is "category" or "concept" or "module" or "enum"&&(!declarationOnly||declaration is null||declaration["raw"] is not null))throw new UnauthorizedAccessException("Header presentation only; preserve contracts and all source bindings");

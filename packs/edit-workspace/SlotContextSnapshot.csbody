@@ -2,7 +2,7 @@ string key="Confectory.EditWorkspace."+handle;var state=AppDomain.CurrentDomain.
 string Hash(string text)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 System.Text.Json.Nodes.JsonObject before;string ns,project,manifestId;bool compactClean=false,nativeInventory=false;
 lock(state){ns=state["namespace"]!.ToString();var declarations=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(state["units"]!.AsObject(),row=>row.Key.StartsWith(ns+"::",StringComparison.Ordinal)&&row.Value!["kind"]!.ToString() is ("object" or "schema" or "module" or "function" or "implementation" or "category" or "concept" or "enum")));compactClean=declarations.Length>255;
-if(compactClean&&(declarations.Length>1024||state["units"]?[owner]?["kind"]?.ToString()!="object"))throw new ArgumentException("Slot context declaration budget");
+if(compactClean&&(declarations.Length>1024||state["units"]?[owner]?["kind"]?.ToString() is not ("object" or "schema")))throw new ArgumentException("Slot context declaration budget");
  // Only the current SlotBatch may bind an inventory from its own successful
  // compact capture. Native headers/manifest/units must be exactly unchanged;
  // blueprint discovery is deliberately never reused by this narrow route.
