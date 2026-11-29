@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 // checked, never deleted. Every observed declaration/body is tied to Confirm.
 internal static class ExistingSchemaObjectRetirementValidation
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
     internal static JsonObject Check(string originalProject,string candidateProject,JsonArray changes,string target,Func<Element,string> format,Func<Manifest,string> formatManifest,byte[]? candidateBefore=null,string? preparedManifest=null,bool restore=false)
     {
         JsonObject No()=>new(){["eligible"]=false};
@@ -32,7 +34,11 @@ internal static class ExistingSchemaObjectRetirementValidation
             if(observed.Count>=(paged?1024:235)||bytes>16*1048576)throw new ArgumentException("Retirement proof budget");
             observed.Add(path,value);return value;
         }
-        string Text(byte[] raw)=>new UTF8Encoding(false,true).GetString(raw,raw.AsSpan().StartsWith(new byte[]{239,187,191})?3:0,raw.Length-(raw.AsSpan().StartsWith(new byte[]{239,187,191})?3:0));
+        static string Text(byte[] raw)
+        {
+            var source=raw.AsSpan();
+            return StrictUtf8.GetString(source.StartsWith("\uFEFF"u8) ? source[3..] : source);
+        }
         byte[] CandidateRead(string path){
             if(string.Equals(path,candidateProject,comparison)){
                 byte[] raw=Read(path);
@@ -40,7 +46,7 @@ internal static class ExistingSchemaObjectRetirementValidation
                 // The prepared form is only an in-memory proposal for the
                 // same exact raw candidate manifest observed during preparation.
                 if(candidateBefore is null||!raw.AsSpan().SequenceEqual(candidateBefore))throw new InvalidOperationException("Candidate manifest changed during preparation");
-                byte[] prepared=new UTF8Encoding(false,true).GetBytes(preparedManifest);
+                byte[] prepared=StrictUtf8.GetBytes(preparedManifest);
                 if(prepared.Length>1048576)throw new ArgumentException("Bounded prepared manifest required");
                 return prepared;
             }
@@ -144,7 +150,8 @@ internal static class ExistingSchemaObjectRetirementValidation
                 }
             }
             foreach(var row in observed)if(!row.Value.AsSpan().SequenceEqual(Read(row.Key)))throw new InvalidOperationException("Retirement proof source changed");
-            return new JsonObject{["eligible"]=true,["pagedReadProof"]=observed.Count>235,["checks"]=new JsonArray(new JsonObject{["path"]=Path.GetFileName(originalProject),["hash"]=S(m+2)},new JsonObject{["path"]=path,["hash"]=S(c+2)}),["reads"]=new JsonArray(observed.Where(p=>!string.Equals(p.Key,originalProject,comparison)&&!string.Equals(p.Key,Owned(root,path),comparison)).Select(p=>(JsonNode)new JsonObject{["path"]=p.Key,["hash"]=JsonData.HashBytes(p.Value)}).ToArray())};
+            string retainedPath=Owned(root,path);
+            return new JsonObject{["eligible"]=true,["pagedReadProof"]=observed.Count>235,["checks"]=new JsonArray(new JsonObject{["path"]=Path.GetFileName(originalProject),["hash"]=S(m+2)},new JsonObject{["path"]=path,["hash"]=S(c+2)}),["reads"]=new JsonArray(observed.Where(p=>!string.Equals(p.Key,originalProject,comparison)&&!string.Equals(p.Key,retainedPath,comparison)).Select(p=>(JsonNode)new JsonObject{["path"]=p.Key,["hash"]=JsonData.HashBytes(p.Value)}).ToArray())};
         }catch(Exception error) when(error is BuildError or ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException or KeyNotFoundException){return No();}
     }
 }
