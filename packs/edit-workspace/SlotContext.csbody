@@ -6,15 +6,15 @@ var source=before[owner];if(source?["kind"]?.ToString() is not ("object" or "sch
 var overlays=new System.Text.Json.Nodes.JsonArray();var guards=new System.Text.Json.Nodes.JsonObject();var fingerprints=new System.Text.Json.Nodes.JsonObject();
 foreach(var row in System.Linq.Enumerable.OrderBy(before,row=>row.Key,StringComparer.Ordinal)){var unit=row.Value!;if(unit["draft"] is null)continue;guards[row.Key]=unit.DeepClone();fingerprints[row.Key]=new System.Text.Json.Nodes.JsonObject{["kind"]=unit["kind"]!.DeepClone(),["path"]=unit["path"]!.DeepClone(),["hash"]=Hash(unit["draft"]!.ToString())};if((!compactClean||!System.Text.Json.Nodes.JsonNode.DeepEquals(unit["draft"],unit["original"]))&&row.Key!=owner&&unit["kind"]!.ToString() is not ("project" or "pack" or "body" or "blueprint" or "blueprint-node"))overlays.Add(new System.Text.Json.Nodes.JsonObject{["id"]=row.Key,["text"]=unit["draft"]!.DeepClone()});}
 var request=new System.Text.Json.Nodes.JsonObject{["project"]=project,["manifest"]=before[manifestId]!["draft"]!.DeepClone(),["id"]=owner,["text"]=source["draft"]!.DeepClone(),["drafts"]=overlays,["observeSources"]=true};
- // Use the existing owner-bound read stream for object context, not a cached
+ // Use the existing owner-bound read stream for object and schema context, not a cached
  // semantic answer. It resolves the same complete registry and observations.
  // Both initial preparation and the staging-time context check remain fresh.
  System.Text.Json.Nodes.JsonNode resolved;
- if(source["kind"]?.ToString()=="object"){
-  request["kind"]="object";
-  if(compactClean)request["schemaReuseProof"]=true;
+ if(source["kind"]?.ToString() is "object" or "schema"){
+  request["kind"]=source["kind"]!.DeepClone();
+  if(compactClean&&source["kind"]!.ToString()=="object")request["schemaReuseProof"]=true;
   resolved=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("inspectEffective",request.ToJsonString()))!["effective"]!;
-  if(compactClean&&resolved["status"]?.ToString()!="available"){request.Remove("schemaReuseProof");resolved=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("inspectEffective",request.ToJsonString()))!["effective"]!;}
+  if(request.ContainsKey("schemaReuseProof")&&resolved["status"]?.ToString()!="available"){request.Remove("schemaReuseProof");resolved=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("inspectEffective",request.ToJsonString()))!["effective"]!;}
  }else resolved=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("effective",request.ToJsonString()))!;
 if(resolved["status"]?.ToString()!="available"||resolved["observations"] is not System.Text.Json.Nodes.JsonArray)throw new InvalidOperationException("Slot contracts unavailable; retain choices and inspect the current module");
 lock(state){if(!ReferenceEquals(AppDomain.CurrentDomain.GetData(key),state)||!System.Text.Json.Nodes.JsonNode.DeepEquals(before,state["units"]))throw new InvalidOperationException("Slot context changed while reading; retain choices");}

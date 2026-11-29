@@ -262,7 +262,7 @@ try{
   // measured string and other scalar paths retain their old route.
   // No result is reused across requests or across changed sources.
   System.Text.Json.Nodes.JsonNode finalMetadata;
-  if(directData){finalRequest["kind"]="object";finalMetadata=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("inspectEffective",finalRequest.ToJsonString()))!["effective"]!;}
+  if(directData||declarationOnly&&before[owner]?["kind"]?.ToString()=="schema"){finalRequest["kind"]=before[owner]!["kind"]!.DeepClone();finalMetadata=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("inspectEffective",finalRequest.ToJsonString()))!["effective"]!;}
   else finalMetadata=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("effective",finalRequest.ToJsonString()))!;
   if(finalMetadata["status"]?.ToString()!="available"||finalMetadata["schemaModel"]?["validation"]?["status"]?.ToString()!="valid")throw new InvalidOperationException("Final mixed graph/schema/reference invalid; no changes applied");
   if(repeatProof is not null&&declarationRequest?["reuseLongPreparation"]?.GetValue<bool>()==true)VerifyRepeatSources();
