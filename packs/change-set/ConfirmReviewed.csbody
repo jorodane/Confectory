@@ -16,6 +16,13 @@ try
   var proof=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("validateLongDataOverlay",new System.Text.Json.Nodes.JsonObject{["originalProject"]=identity[0],["id"]=changes[0],["relative"]=changes[1],["baseline"]=changes[2],["after"]=changes[3]}.ToJsonString()))!;
   if(proof["eligible"]?.GetValue<bool>()==true)dataOnly=proof;
  }
+ bool schemaValidatedWithoutBuild=false;
+ if(changes.Length==4&&Array.IndexOf(selected,changes[0])>=0&&overlayState?["units"]?[changes[0]]?["kind"]?.ToString()=="schema"){
+  try{
+   var proof=System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke("validatePrimitiveSchemaField",new System.Text.Json.Nodes.JsonObject{["project"]=identity[0],["id"]=changes[0],["relative"]=changes[1],["baseline"]=changes[2],["after"]=changes[3],["target"]=target}.ToJsonString()))!;
+   if(proof["eligible"]?.GetValue<bool>()==true){dataOnly=proof;schemaValidatedWithoutBuild=true;}
+  }catch(InvalidOperationException){/* Older authoring hosts retain ordinary validation. */}
+ }
  // A one-click reference receipt cannot silently fall through to compilation
  // or a different read set after selection, response loss, or external edits.
  foreach(string selectedId in selected)if(overlayState?["units"]?[selectedId]?["slotSaveReceipt"]?["directReferenceOverlay"] is System.Text.Json.Nodes.JsonObject stagedReference){
@@ -184,10 +191,10 @@ var guardedPaths=new System.Collections.Generic.HashSet<string>(paths,OperatingS
   string full=guard!["path"]!.ToString();var prior=System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.Concat(writes,checks),row=>string.Equals(System.IO.Path.GetFullPath(System.IO.Path.Combine(root,row!["path"]!.ToString())),full,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal))??System.Linq.Enumerable.FirstOrDefault(reads,row=>string.Equals(row!["path"]!.ToString(),full,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal));
   if(prior is null)reads.Add(guard.DeepClone());else if(prior["hash"]!.ToString()!=guard["hash"]!.ToString())throw new InvalidOperationException("Data source observations disagree");
  }
- // Only the exact single existing-object registration proof opts into
+ // Only bounded proofs for existing-object registration and primitive schema edits opt into
  // paged read-only evidence. All pages are verified in the same source lease.
  var commitPlan=new System.Text.Json.Nodes.JsonObject{["writes"]=writes,["checks"]=checks};
- if(retirementValidatedWithoutBuild&&dataOnly?["pagedReadProof"]?.GetValue<bool>()==true){
+ if((retirementValidatedWithoutBuild||schemaValidatedWithoutBuild)&&dataOnly?["pagedReadProof"]?.GetValue<bool>()==true){
   var pages=new System.Text.Json.Nodes.JsonArray();var page=new System.Text.Json.Nodes.JsonArray();
   foreach(var observation in reads){page.Add(observation!.DeepClone());if(page.Count==64){pages.Add(page);page=new();}}
   if(page.Count>0)pages.Add(page);

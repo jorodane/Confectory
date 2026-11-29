@@ -369,6 +369,7 @@ try
         }
         case "validateExistingSchemaObjectRetirement":reply=ExistingSchemaObjectRetirementValidation.Check(S("originalProject"),S("candidateProject"),request["changes"]!.AsArray(),S("target"),Format,FormatManifest,restore:request["restore"]?.GetValue<bool>()==true);break;
         case "validateExistingSchemaObjectCreation":reply=ExistingSchemaObjectCreationValidation.Check(S("originalProject"),S("candidateProject"),request["changes"]!.AsArray(),Format,FormatManifest);break;
+        case "validatePrimitiveSchemaField":reply=PrimitiveSchemaFieldValidation.Check(S("project"),S("id"),S("relative"),S("baseline"),S("after"),S("target"),Format);break;
         case "validateLongDataOverlay":reply=LongDataOnlyValidation.Check(S("originalProject"),null,S("id"),S("relative"),S("baseline"),S("after"),Format);break;
         case "validateLongDataOnly":reply=LongDataOnlyValidation.Check(S("originalProject"),S("candidateProject"),S("id"),S("relative"),S("baseline"),S("after"),Format);break;
         case "validate":
