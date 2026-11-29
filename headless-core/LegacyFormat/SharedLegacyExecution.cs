@@ -1,0 +1,296 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using System.Text.Json;
+using Confectory.Core;
+using NewCore = global::Confectory.Headless.Core;
+
+namespace Confectory.Headless.Legacy;
+
+public sealed record SharedLegacyBinary(string Id, string Name, string Role, string Owner, string Hash);
+public sealed record SharedLegacyClosure(string Id, string Function, string Target, string Entry,
+    string[] Parameters, string ReturnType, SharedLegacyBinary[] Binaries);
+public sealed record SharedLegacyCompilation(bool Success, string Diagnostics, SharedLegacyClosure? Closure,
+    int CompilerInvocations, string[] BuiltOwners);
+
+public sealed partial class LegacyWorkspace
+{
+    // The selected closure is explicit; the legacy planner supplies the binding
+    // semantics, not a new provider fallback. The older typed ABI is unchanged.
+    public SharedLegacyCompilation CompileShared(string function, string target)
+    {
+        lock (gate)
+        {
+            var read = Read();
+            var registry = read.Registry!;
+            string project = registry.Project.Namespace + "::<project>";
+            if (!registry.Project.Targets.TryGetValue(target, out var targetRef))
+                throw new InvalidOperationException("Target is not declared");
+            _ = registry.Get(targetRef.Id, "buildtarget", project, targetRef.Loc);
+            var entry = registry.Get(function, "function", project);
+            var planner = new Planner(registry, target);
+            planner.Bind(function, function);
+            if (planner.Bindings.Count > 32) throw new InvalidOperationException("Selected binding count exceeds shared execution scope");
+            var nodes = planner.Bindings.OrderBy(p => p.Key.Owner, StringComparer.Ordinal).ThenBy(p => p.Key.Function, StringComparer.Ordinal).ToArray();
+            var functions = new Dictionary<string, Element>(StringComparer.Ordinal);
+            var implementations = new Dictionary<string, Element>(StringComparer.Ordinal);
+            foreach (var (_, binding) in nodes)
+            {
+                var fn = registry.Get(binding.Function, "function");
+                var impl = registry.Get(binding.Implementation, "implementation");
+                if (!Direct(fn) || !DirectImplementation(impl) || fn.Provides.Keys.Any(id => id != fn.Id) ||
+                    !fn.Provides.TryGetValue(fn.Id, out var declared) || declared.Id != impl.Id ||
+                    impl.Provides.Count != 0 || impl.Imports.Values.Any(i => i.Scope is not null))
+                    throw new InvalidOperationException("Shared execution supports direct self-provided synchronous functions and unscoped declared imports only");
+                CheckSignature(fn.Signature!);
+                functions[fn.Id] = fn;
+                implementations[impl.Id] = impl;
+            }
+            // Reject recursive import graphs in this bounded slice.
+            var visiting = new HashSet<BindingKey>();
+            var done = new HashSet<BindingKey>();
+            void Visit(BindingKey key)
+            {
+                if (done.Contains(key)) return;
+                if (!visiting.Add(key)) throw new InvalidOperationException("Recursive import closure is unsupported");
+                foreach (var imported in planner.Bindings[key].Imports.Values)
+                    Visit(new(imported[0], imported[1]));
+                visiting.Remove(key); done.Add(key);
+            }
+            Visit(new(function, function));
+
+            var definitions = new Dictionary<string, InformationStructs.Definition>(StringComparer.Ordinal);
+            void ObserveSignature(FunctionSignature sig, string origin)
+            {
+                foreach (string type in sig.Args.Select(p => p.Type).Append(sig.Return).Where(t => !Primitive(t) && t != "void"))
+                    foreach (var def in InformationStructs.ResolveAll(registry, type, origin))
+                    {
+                        if (def.Kind is not ("schema" or "enum" or "module") || def.Fields.Any(f => !Primitive(f.Type)) ||
+                            def.PublicContracts?.Count > 0)
+                            throw new InvalidOperationException("Unsupported shared nominal layout");
+                        definitions[def.ClrType] = def;
+                    }
+            }
+            foreach (var fn in functions.Values) ObserveSignature(fn.Signature!, fn.Id);
+            foreach (var impl in implementations.Values)
+            {
+                ObserveSignature(impl.Signature!, impl.Id);
+                foreach (var imported in impl.Imports.Values) ObserveSignature(imported.Signature, imported.Origin);
+            }
+            // Module interface contracts may be generated, but live module
+            // instance transport is deliberately not an entry JSON contract.
+            if (entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return)
+                .Any(t => definitions.TryGetValue(t, out var d) && d.Kind == "module"))
+                throw new InvalidOperationException("Module interface values cannot cross the JSON entry boundary");
+
+            var groups = new Dictionary<string, Dictionary<string,string>>(StringComparer.Ordinal);
+            var dependencies = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            void Add(string owner, string name, string text)
+            {
+                if (!groups.TryGetValue(owner, out var group)) { groups[owner] = group = new(StringComparer.Ordinal); dependencies[owner] = new(StringComparer.Ordinal); }
+                group.Add(name, text);
+            }
+            void Depend(string owner, string other) { if (owner != other) dependencies[owner].Add(other); }
+            foreach (var def in definitions.Values)
+                Add(PackPaths.Namespace(def.Id), Generation.Symbol(def.Id) + ".cs", def.Source);
+            foreach (var fn in functions.Values)
+                Add(PackPaths.Namespace(fn.Id), Generation.Symbol(fn.Id) + ".cs", Generation.ContractSource(fn));
+            foreach (var def in definitions.Values)
+                foreach (var dep in def.Dependencies ?? [])
+                    Depend(PackPaths.Namespace(def.Id), PackPaths.Namespace(dep.Id));
+            foreach (var fn in functions.Values)
+                foreach (string type in InformationStructs.SignatureTypes(fn.Signature!))
+                    Depend(PackPaths.Namespace(fn.Id), PackPaths.Namespace(definitions[type].Id));
+
+            string directory = Path.Combine(root, "shared-execution");
+            RequireUnlinked(directory); Directory.CreateDirectory(directory);
+            var compiler = new NewCore.RoslynCompiler();
+            string fingerprint = compiler.Fingerprint();
+            var binaries = new Dictionary<string, SharedLegacyBinary>(StringComparer.Ordinal);
+            var built = new List<string>();
+            string PathFor(SharedLegacyBinary item) => Path.Combine(directory, item.Name + ".dll");
+            SharedLegacyBinary Build(string role, string owner, Dictionary<string,string> sources, IEnumerable<SharedLegacyBinary> refs)
+            {
+                var references = refs.DistinctBy(r => r.Id).OrderBy(r => r.Id, StringComparer.Ordinal).ToArray();
+                string id = JsonData.Digest(new { profile = "legacy-shared-v1", role, owner, fingerprint,
+                    sources = sources.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray(), refs = references.Select(r => new { r.Id, r.Hash }) });
+                if (binaries.TryGetValue(id, out var present)) return present;
+                string name = "HC_" + id;
+                string path = Path.Combine(directory, name + ".dll");
+                RequireUnlinked(path);
+                if (state.SharedBinaries.TryGetValue(id, out var prior) && File.Exists(path) &&
+                    prior.Name == name && JsonData.HashBytes(File.ReadAllBytes(path)) == prior.Hash)
+                    return binaries[id] = prior;
+                foreach (var reference in references)
+                {
+                    RequireUnlinked(PathFor(reference));
+                    if (JsonData.HashBytes(File.ReadAllBytes(PathFor(reference))) != reference.Hash)
+                        throw new IOException("Shared reference changed before compilation");
+                }
+                var result = compiler.CompileLibrary(sources, name, references.Select(PathFor).ToArray(), directory, fingerprint);
+                if (!result.Success) throw new SharedBuildFailure(result.Diagnostics);
+                var bytes = result.Assembly!;
+                string hash = JsonData.HashBytes(bytes);
+                if (state.SharedBinaries.TryGetValue(id, out var old) && old.Hash != hash)
+                    throw new IOException("Existing immutable binary could not be reproduced");
+                string temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    { output.Write(bytes); output.Flush(true); }
+                    File.Move(temp, path, overwrite: true);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
+                built.Add(role + ":" + owner);
+                return binaries[id] = new(id, name, role, owner, hash);
+            }
+            try
+            {
+                var packBinaries = new Dictionary<string, SharedLegacyBinary>(StringComparer.Ordinal);
+                var active = new HashSet<string>(StringComparer.Ordinal);
+                SharedLegacyBinary Pack(string owner)
+                {
+                    if (packBinaries.TryGetValue(owner, out var current)) return current;
+                    if (!active.Add(owner)) throw new InvalidOperationException("Cyclic selected pack-contract assembly references are unsupported");
+                    foreach (var dep in dependencies[owner].Order(StringComparer.Ordinal)) _ = Pack(dep);
+                    var refs = new HashSet<string>(StringComparer.Ordinal);
+                    void Reach(string pack) { foreach (var dep in dependencies[pack]) if (refs.Add(dep)) Reach(dep); }
+                    Reach(owner);
+                    var result = Build("contract", owner, groups[owner], refs.Select(dep => packBinaries[dep]));
+                    active.Remove(owner); return packBinaries[owner] = result;
+                }
+                foreach (var owner in groups.Keys.Order(StringComparer.Ordinal)) _ = Pack(owner);
+                var implBinaries = new List<SharedLegacyBinary>();
+                foreach (var impl in implementations.Values.OrderBy(e => e.Id, StringComparer.Ordinal))
+                {
+                    string selected = impl.Bodies.ContainsKey(target) ? target : "common";
+                    if (!impl.Bodies.TryGetValue(selected, out var body) || body.SourceKind != "csharp")
+                        throw new InvalidOperationException("Selected C# body required");
+                    string path = PackPaths.Owned(Path.GetDirectoryName(registry.Paths[PackPaths.Namespace(body.Origin)])!, body.Path, body.Loc);
+                    string code = Generation.ImplementationSource(impl, LegacyRead.Decode(read.Read(path)), path);
+                    var refs = new HashSet<string>(StringComparer.Ordinal);
+                    void Reach(string owner)
+                    {
+                        if (!packBinaries.ContainsKey(owner) || !refs.Add(owner)) return;
+                        foreach (string dep in dependencies[owner]) Reach(dep);
+                    }
+                    Reach(PackPaths.Namespace(impl.Id));
+                    Reach(PackPaths.Namespace(impl.Function!));
+                    foreach (var imported in impl.Imports.Values) Reach(PackPaths.Namespace(imported.Id));
+                    implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner])));
+                }
+                var link = Build("link", function, new() { ["Link.cs"] = SharedLink(nodes, entry) }, packBinaries.Values.Concat(implBinaries));
+                read.VerifySources();
+                var closureBinaries = binaries.Values.OrderBy(b => b.Id, StringComparer.Ordinal).ToArray();
+                foreach (var binary in closureBinaries)
+                {
+                    RequireUnlinked(PathFor(binary));
+                    if (JsonData.HashBytes(File.ReadAllBytes(PathFor(binary))) != binary.Hash)
+                        throw new IOException("Shared binary changed before publication");
+                }
+                string closureId = JsonData.Digest(new { function, target, entry = link.Id, binaries = closureBinaries });
+                var closure = new SharedLegacyClosure(closureId, function, target, link.Name,
+                    entry.Signature.Args.Select(p => p.Type).ToArray(), entry.Signature.Return, closureBinaries);
+                var next = Clone();
+                foreach (var binary in closureBinaries) next.SharedBinaries[binary.Id] = binary;
+                next.SharedClosures[closure.Id] = closure;
+                Persist(next);
+                return new(true, "", closure, compiler.Invocations, built.ToArray());
+            }
+            catch (SharedBuildFailure error) { return new(false, error.Message, null, compiler.Invocations, built.ToArray()); }
+        }
+    }
+
+    private sealed class SharedBuildFailure(string message) : Exception(message);
+    private static bool DirectImplementation(Element e) => e.Signature is not null && e.Parent is null &&
+        e.Modules.Count == 0 && e.Includes.Count == 0 && e.Uses.Count == 0 && e.Contains.Count == 0 &&
+        e.Values.Count == 0 && e.Requires.Count == 0 && e.Defaults.Count == 0;
+    private static void CheckSignature(FunctionSignature signature)
+    {
+        if (signature.Args.Count > 32 || signature.Args.Any(p => p.Mode is not null))
+            throw new InvalidOperationException("Unsupported shared parameter mode or count");
+        foreach (string type in signature.Args.Select(p => p.Type).Append(signature.Return))
+            if (!Primitive(type) && type != "void" && (!InformationStructs.IsType(type) ||
+                InformationReferences.IsType(type) || type.EndsWith("[]", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Unsupported shared signature type: " + type);
+    }
+
+    private static string SharedLink(KeyValuePair<BindingKey, Binding>[] nodes, Element entry)
+    {
+        var text = new StringBuilder();
+        foreach (var (key, node) in nodes)
+        {
+            string name = Generation.BindingSymbol(key);
+            string impl = Generation.Implementation(node.Implementation);
+            text.AppendLine($"internal sealed class {name}Imports : {impl}.IImports {{");
+            foreach (var (alias, imported) in node.Imports.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                string importedName = Generation.BindingSymbol(new(imported[0], imported[1]));
+                text.AppendLine($"public {Generation.Interface(imported[1])} {alias} => {importedName}.Create();");
+            }
+            text.AppendLine("}");
+            text.AppendLine($"internal static class {name} {{ public static {Generation.Interface(node.Function)} Create() => new {impl}(new {name}Imports()); }}");
+        }
+        string parameters = string.Join(", ", entry.Signature!.Args.Select(p => p.Declaration()));
+        string arguments = string.Join(", ", entry.Signature.Args.Select(p => p.Name));
+        string root = Generation.BindingSymbol(new(entry.Id, entry.Id));
+        text.AppendLine($"public static class SharedLegacyEntry {{ public static {entry.Signature.Return} Invoke({parameters}) => {root}.Create().Invoke({arguments}); }}");
+        return text.ToString();
+    }
+
+    public TypedLegacyResult RunShared(string closureId, JsonElement arguments)
+    {
+        lock (gate)
+        {
+            _ = Read();
+            if (!state.SharedClosures.TryGetValue(closureId, out var closure))
+                throw new InvalidOperationException("Explicit successful shared closure required");
+            if (arguments.ValueKind != JsonValueKind.Array || arguments.GetArrayLength() != closure.Parameters.Length)
+                throw new ArgumentException("Exact positional JSON argument array required");
+            string directory = Path.Combine(root, "shared-execution");
+            RequireUnlinked(directory);
+            var assemblies = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var item in closure.Binaries)
+            {
+                if (item.Name != "HC_" + item.Id || item.Id.Length != 64 || item.Id.Any(c => !char.IsAsciiHexDigit(c)))
+                    throw new InvalidDataException("Invalid shared binary identifier");
+                string path = Path.Combine(directory, item.Name + ".dll");
+                RequireUnlinked(path);
+                byte[] bytes = File.ReadAllBytes(path);
+                if (JsonData.HashBytes(bytes) != item.Hash) throw new InvalidDataException("Shared binary integrity failure");
+                assemblies.Add(item.Name, bytes);
+            }
+            var context = new SharedContext(assemblies);
+            try
+            {
+                var method = context.LoadFromAssemblyName(new AssemblyName(closure.Entry))
+                    .GetType("SharedLegacyEntry", true)!.GetMethod("Invoke", BindingFlags.Public | BindingFlags.Static)!;
+                var types = method.GetParameters().Select(p => p.ParameterType).ToArray();
+                if (!types.Select(TypeName).SequenceEqual(closure.Parameters) || TypeName(method.ReturnType) != closure.ReturnType)
+                    throw new InvalidDataException("Shared entry signature mismatch");
+                var values = types.Select((t, i) => DecodeArgument(t, arguments[i])).ToArray();
+                return new(closure.Id, EncodeResult(method.ReturnType, method.Invoke(null, values)));
+            }
+            finally { context.Unload(); }
+        }
+    }
+
+    private sealed class SharedContext(Dictionary<string, byte[]> binaries) : AssemblyLoadContext("LegacyShared", isCollectible: true)
+    {
+        protected override Assembly? Load(AssemblyName name)
+        {
+            if (name.Name is null) return null;
+            if (!binaries.TryGetValue(name.Name, out var bytes))
+            {
+                if (name.Name.StartsWith("HC_", StringComparison.Ordinal))
+                    throw new FileNotFoundException("Shared assembly is not part of the selected closure", name.Name);
+                return null;
+            }
+            using var stream = new MemoryStream(bytes, writable: false);
+            var assembly = LoadFromStream(stream);
+            if (!AssemblyName.ReferenceMatchesDefinition(name, assembly.GetName()))
+                throw new InvalidDataException("Shared assembly identity mismatch");
+            return assembly;
+        }
+    }
+}
