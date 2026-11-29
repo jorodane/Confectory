@@ -14,6 +14,7 @@ internal sealed class OverlayState
     public string Source { get; set; } = "";
     public string BaseDigest { get; set; } = "";
     public Dictionary<string, byte[]> Edits { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TypedLegacyArtifact> TypedArtifacts { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, LegacyArtifact> Artifacts { get; set; } = new(StringComparer.Ordinal);
 }
 

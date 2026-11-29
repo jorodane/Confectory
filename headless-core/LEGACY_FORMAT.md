@@ -101,7 +101,7 @@ scalar as its argument. It does not compile or rewrite data. Subsequent edits
 can feed the same artifact different input. A failed compile leaves earlier
 receipts available. Arbitrary C# code must be trusted; no sandbox is asserted.
 
-The general legacy entry signature `() -> int/void`, imports, Blueprint,
+The original long-only bridge does not support the general legacy entry signature `() -> int/void`, imports, Blueprint,
 full module/nominal invocation and original build/package/link behavior are
 outside this bridge. Source body edits are not part of this milestone, and
 body bytes are re-read only at explicit compile. Ordinary metadata/Save
@@ -161,3 +161,52 @@ reported separately as DirectSaveOutcomeException and must be inspected before
 retrying. File and directory flushes are requested; power-loss durability and
 native Windows direct-write support have not been tested. Windows direct Save
 is explicitly blocked; the existing overlay/export remains available.
+
+## Explicit typed direct C# function invocation
+
+The original long-only `compile`, `run` and `run-from-object` commands and
+their receipts remain unchanged. The additional `CompileTyped` / `RunTyped`
+API supports direct synchronous legacy C# bodies with zero to 32 positional
+parameters, by value, using bool, int, long, float, double, string, void
+(return only), flat primitive information structs and named kind enums.
+The function and provider must agree exactly on their signature (parameter
+names may differ). A registered target and dependency-visible declarations
+are required; target-specific body wins over common.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll compile-typed PROJECT.cproj WORKSPACE Qualified.Pack::Function Qualified.Pack::Body portable
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll run-typed PROJECT.cproj WORKSPACE ARTIFACT_ID '[2,3,"text",true]'
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll typed-smoke NEW_EMPTY_DIRECTORY
+```
+
+Copy Artifact.Id from the successful compile receipt. Arguments are an exact
+JSON array in declaration order. Information structs accept an object with
+exact declared field names and primitive values; kind enums accept the stable
+member ID string (empty string denotes Unselected). Results use the same JSON
+representation; void returns null. Numeric inputs must fit their declared
+type, floating-point inputs must be finite, and strings must not be null.
+
+For nominal signatures, the existing InformationStructs and InformationEnums
+generators supply the actual legacy CLR type names, field types and stable
+enum member mapping. The bridge compiles this selected value layout with the
+body into one independent artifact, not the original shared pack-contract
+assembly layout. No cross-artifact CLR object identity or original compiled
+DLL ABI compatibility is promised. Arrays, ref/out, compound/nested
+information, information reference handles, module interfaces, object
+handles, imports, inheritance, async, execution branches and Blueprint are
+explicitly outside this slice. No legacy buildtarget executable is invoked.
+
+Only explicit compile reads authored body text and invokes Roslyn. Exact
+generated source, qualified function/provider, selected target/body and
+compiler fingerprint identify the cache receipt. Changing only one body
+recompiles only that selected function, while another function or unchanged
+target reuses its verified artifact. Failed compilation never replaces a
+successful receipt; Run selects an explicit immutable artifact and checks its
+hash and reflected signature. Source edits do not implicitly compile or run.
+The existing overlay rejects declaration-source drift; it does not rebase
+a workspace or migrate artifacts across changed declaration contracts.
+
+Run loads from verified bytes in a collectible context and returns plain JSON,
+not live CLR instances. This is trusted-code execution, not a sandbox; context
+unloading is requested, not guaranteed for arbitrary user code. Source files
+are not written by either operation. Windows native execution remains untested.

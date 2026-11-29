@@ -17,6 +17,11 @@ try
         Print(DirectScalarSave.Save(args[1], args[2], args[3], value.RootElement, args[5]));
         return 0;
     }
+    if (args.Length == 2 && args[0] == "typed-smoke")
+    {
+        TypedSmoke.Run(args[1]);
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "direct-smoke")
     {
         DirectSaveSmoke.Run(args[1]);
@@ -43,6 +48,15 @@ try
             var compiled = workspace.Compile(args[3], args[4], args[5]);
             Print(compiled);
             if (!compiled.Success) return 2;
+            break;
+        case "compile-typed" when args.Length == 6:
+            var typed = workspace.CompileTyped(args[3], args[4], args[5]);
+            Print(typed);
+            if (!typed.Success) return 2;
+            break;
+        case "run-typed" when args.Length == 5:
+            using (var input = JsonDocument.Parse(args[4]))
+                Print(workspace.RunTyped(args[3], input.RootElement));
             break;
         case "run" when args.Length == 5:
             Print(workspace.Run(args[3], long.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture))); break;
