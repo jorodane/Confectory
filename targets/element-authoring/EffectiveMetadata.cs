@@ -1,7 +1,7 @@
 using System.Linq;
 internal static class EffectiveMetadata
 {
- public static System.Text.Json.Nodes.JsonObject Query(string project,string manifestText,string id,string text,Func<Confectory.Core.Manifest,string> format,Func<string,string> read,System.Text.Json.Nodes.JsonArray? drafts=null,bool schemaView=false,bool validateObjects=false,bool observeSources=false,bool definitionTypes=false,bool nativeTypes=false,string? nativeFunction=null,bool schemaReuseProof=false,System.Text.Json.Nodes.JsonArray? modelIds=null,Confectory.Core.Registry? installation=null,ExactMetadataReadPass? readPass=null,bool reuseCaptured=false)
+ public static System.Text.Json.Nodes.JsonObject Query(string project,string manifestText,string id,string text,Func<Confectory.Core.Manifest,string> format,Func<string,string> read,System.Text.Json.Nodes.JsonArray? drafts=null,bool schemaView=false,bool validateObjects=false,bool observeSources=false,bool definitionTypes=false,bool nativeTypes=false,string? nativeFunction=null,bool schemaReuseProof=false,System.Text.Json.Nodes.JsonArray? modelIds=null,Confectory.Core.Registry? installation=null,ExactMetadataReadPass? readPass=null,bool reuseCaptured=false,bool optionalOwnershipPaths=false)
  {
   string temporary=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"confectory-effective-"+Guid.NewGuid().ToString("N"));
   try
@@ -182,6 +182,10 @@ var module=effective.Kind=="module"?planner.Module(id):planner.ModulesFor(id);
    if(nativeTypes&&nativeFunction is not null)result["nativeFunctionEdit"]=FunctionNativeEdits.Project(registry,id,nativeFunction,Observe);
    if(modelIds is null&&observeSources)result["observations"]=Observations();
    if(modelIds is null&&schemaReuseProof)result["ownershipPaths"]=OwnershipPaths();
+   else if(modelIds is null&&optionalOwnershipPaths){
+    try{result["ownershipPaths"]=OwnershipPaths();}
+    catch(Exception error) when(error is ArgumentException or System.IO.IOException or UnauthorizedAccessException){/* Keep the ordinary projection. */}
+   }
    return result;
    }
    if(modelIds is null){var projection=Project(id,text,selected);registry.ValidateExactRegistration();
