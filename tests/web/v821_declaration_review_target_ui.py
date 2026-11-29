@@ -23,6 +23,12 @@ def exercise(page, manifest, multiple):
         expect(window.locator("[data-declaration-id]")).to_have_text(f"{NS}::{name}")
         source = manifest.parent / "elements" / f"{name}.celem"
         assert manifest.read_bytes() == before and not source.exists()
+        if kind == "module":
+            window.locator("[data-decl-property=description]").fill("A module description")
+            window.locator('[data-declaration-header-action="save"]').click()
+            expect(page.locator("#project-menu")).to_be_enabled()
+            assert fixture.state()["declaration"]["description"] == "A module description"
+            assert manifest.read_bytes() == before and not source.exists()
 
         mark = len(fixture.requests)
         start_review = window.locator("[data-declaration-review]")
@@ -57,6 +63,13 @@ if __name__ == "__main__":
     text = manifest.read_text().replace("target linux Confectory.Build.DotNet::Linux;", "")
     if not multiple:
         text = text.replace("target windows Confectory.Build.DotNet::Portable;", "")
+    if "--large" in sys.argv:
+        rows = []
+        for index in range(400):
+            name = f"ReviewTargetObject{index:03}"
+            (manifest.parent / f"{name}.celem").write_text(f"object {NS}::{name} {{}}\n")
+            rows.append(f'element {name} object "{name}.celem";\n')
+        text = text.rstrip()[:-1] + "".join(rows) + "}\n"
     manifest.write_text(text)
     fixture.start(0)
     try:

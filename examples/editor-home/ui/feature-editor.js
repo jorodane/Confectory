@@ -5,6 +5,33 @@ import {captureMixedCell} from './mixed-declaration.js';
 import {createFunctionPresentation,openFunctionSignatureEditor} from './element-functions.js';
 import {createFeatureAuthoring} from './feature-authoring.js';
 import {createElementAuthorSurface} from './element-author-surface.js';
+export async function savePrimaryDescription(api,info,cells,owns){
+  const applicable=()=>{const draft=api.current.draft,ids=draft?.creationReviewIds;
+   return draft?.id===info.id&&!draft.reviewGroupKind&&(!ids?.length||
+    ids.length===2&&ids.includes(info.id)&&ids.includes(api.current.namespace+'::ProjectManifest'));};
+  if(!applicable()||cells.length!==1||cells[0][1].kind!=='description')return false;
+  if(api.dirty||api.otherPending?.([info.id],{map:api.ownerInputs,cells}))throw Error('같은 기능의 미적용 입력을 먼저 처리해 주세요. 입력은 유지됩니다.');
+  const [key,cell]=cells[0];
+  const alive=()=>owns()&&applicable()&&api.ownerInputs.get(key)===cell;
+  async function call(endpoint,input){
+   for(let attempt=0;attempt<3;attempt++){
+    await api.view.update();
+    if(!alive())throw Error('저장 중 입력이 바뀌었습니다. 입력은 유지됩니다.');
+    try{return await api.view.call(endpoint,input);}catch(error){if(error.message!=='stale_revision'||attempt===2)throw error;}
+   }
+  }
+  // Description does not require a slot inventory. Keep publication in
+  // the ordinary Review flow, including creation groups.
+  if(info.description!==cell.text||!info.descriptionDefined){
+   if(cell.hash!==info.textHash||cell.revision!==info.revision)throw Error('기능 원본이 바뀌었습니다. 입력은 유지됩니다.');
+   await call('editDescription',{id:info.id,revision:info.revision,hash:info.textHash,value:cell.text});
+  }
+  await call('saveDraft',{});
+  if(!alive())throw Error('저장 중 입력이 바뀌었습니다. 입력은 유지됩니다.');
+  api.ownerInputs.delete(key);
+  api.persist();
+  return true;
+ }
 export function createFeatureEditors(api,resetDeclarationHeader){
  const {$,$$,esc,inputs}=api,short=id=>id?.split('::').at(-1)||'Root';
  const author=createFeatureAuthoring(api),moduleAuthors=new Map();
@@ -23,33 +50,13 @@ export function createFeatureEditors(api,resetDeclarationHeader){
  const metaSnapshot=(scope,id)=>({cells:structuredClone(ownerCells(scope,id)),legacy:structuredClone(inputs.get(cacheKey(scope,id)))});
  function restoreMeta(scope,id,saved,expected){const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),from=new Map(expected.cells),to=new Map(saved.cells),changed=[...new Set([...from.keys(),...to.keys()])].filter(key=>!same(from.get(key),to.get(key))),legacyChanged=!same(saved.legacy,expected.legacy);if(changed.some(key=>!key.startsWith(ownerPrefix(scope,id))||!same(api.ownerInputs.get(key),from.get(key)))||legacyChanged&&!same(inputs.get(cacheKey(scope,id)),expected.legacy))throw Error('이후 입력이 바뀌었어요. 현재 입력은 유지됩니다.');for(const key of changed)if(to.has(key))api.ownerInputs.set(key,to.get(key));else api.ownerInputs.delete(key);if(legacyChanged){if(saved.legacy)inputs.set(cacheKey(scope,id),saved.legacy);else inputs.delete(cacheKey(scope,id));}api.persist();}
  function metaRecord(scope,info,kind,text){const key=ownerPrefix(scope,info.id)+kind,prior=api.ownerInputs.get(key);api.ownerInputs.set(key,{kind,text,revision:prior?.revision??info.revision,hash:prior?.hash??info.textHash});api.persist();}
- async function saveDescription(info,cells,owns){
-  const applicable=()=>{const draft=api.current.draft,ids=draft?.creationReviewIds;
-   return draft?.id===info.id&&!draft.reviewGroupKind&&(!ids?.length||
-    ids.length===2&&ids.includes(info.id)&&ids.includes(api.current.namespace+'::ProjectManifest'));};
-  if(!applicable()||cells.length!==1||cells[0][1].kind!=='description')return false;
-  if(api.dirty||api.otherPending?.([info.id],{map:api.ownerInputs,cells}))throw Error('같은 기능의 미적용 입력을 먼저 처리해 주세요. 입력은 유지됩니다.');
-  const [key,cell]=cells[0];
-  const alive=()=>owns()&&applicable()&&api.ownerInputs.get(key)===cell;
-  // Stage the selected description without opening a function slot. Keep
-  // publication in the ordinary Review flow, including creation groups.
-  if(info.description!==cell.text||!info.descriptionDefined){
-   if(cell.hash!==info.textHash||cell.revision!==info.revision)throw Error('기능 원본이 바뀌었습니다. 입력은 유지됩니다.');
-   await rpc('editDescription',{id:info.id,revision:info.revision,hash:info.textHash,value:cell.text},alive);
-  }
-  await rpc('saveDraft',{},alive);
-  if(!alive())throw Error('저장 중 입력이 바뀌었습니다. 입력은 유지됩니다.');
-  api.ownerInputs.delete(key);
-  api.persist();
-  return true;
- }
  async function savePresentation(w,info,owns,complete=false){
   if(Object.keys(pending(w.featureScope,info.id)).length)throw Error('다른 기능 입력을 먼저 확인해 주십시오. 입력은 유지됩니다.');
   let recovered=false;if(author.hasOwnerAttempt(info.id)){const result=await author.recoverOwnerEditsInWork(info.id,owns);recovered=result?.settled===true;}
   if(!recovered){
    const cells=ownerCells(w.featureScope,info.id);
    if(!cells.length)throw Error('저장할 표시 입력을 확인해 주십시오.');
-   if(author.hasOwnerAttempt(info.id)||!await saveDescription(info,cells,owns)){
+   if(author.hasOwnerAttempt(info.id)||!await savePrimaryDescription(api,info,cells,owns)){
     if(cells.some(([,v])=>!['icon','description','function-argument-names','function-return-name'].includes(v.kind)||v.hash!==info.textHash))throw Error('기능 원본이 바뀌었습니다. 입력은 유지됩니다.');
     await author.saveOwnerEditsInWork(info.id,{request:{id:info.id,hash:info.textHash,changes:cells.map(([,value])=>captureMixedCell(value,info,api.valueJson))},cells},owns);
    }

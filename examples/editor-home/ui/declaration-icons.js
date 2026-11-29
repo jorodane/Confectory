@@ -2,6 +2,7 @@ import {modulePinContract,modulePinValue} from './module-pin-presentation.js';
 import {browserIconMarkup,localIconImage} from './browser-data.js';
 import {openGlyphPopover} from './glyph-popover.js';
 import {createElementAuthorSurface} from './element-author-surface.js';
+import {savePrimaryDescription} from './feature-editor.js';
 
 // Exposed category/concept/module headers use the existing owner receipt/CAS.
 // Generic declaration contracts and legacy properties keep their own Apply path.
@@ -56,7 +57,15 @@ export function createDeclarationIcons(api,features){
   async function save(complete=false){
    check();migrate();let recovered=false;
    if(author.hasOwnerAttempt(id))recovered=(await author.recoverOwnerEditsInWork(id,owns))?.settled===true;
-   if(!recovered&&cells().length){for(const validate of validators)validate();const submitted=cells();if(submitted.some(([,v])=>!['icon','description',...(info.kind==='module'?['module-pin-icon']:info.kind==='enum'?['enum-values','enum-native']:[])].includes(v.kind)||v.hash!==info.textHash))throw Error('헤더 원본이 바뀌었습니다. 입력은 유지됩니다.');await author.saveOwnerEditsInWork(id,{request:{id,hash:info.textHash,changes:submitted.map(([,v])=>({type:v.kind,text:v.text}))},cells:submitted},owns);}
+   if(!recovered&&cells().length){
+    for(const validate of validators)validate();
+    const submitted=cells();
+    const descriptionSaved=!row&&!author.hasOwnerAttempt(id)&&await savePrimaryDescription(scoped,info,submitted,owns);
+    if(!descriptionSaved){
+     if(submitted.some(([,v])=>!['icon','description',...(info.kind==='module'?['module-pin-icon']:info.kind==='enum'?['enum-values','enum-native']:[])].includes(v.kind)||v.hash!==info.textHash))throw Error('헤더 원본이 바뀌었습니다. 입력은 유지됩니다.');
+     await author.saveOwnerEditsInWork(id,{request:{id,hash:info.textHash,changes:submitted.map(([,v])=>({type:v.kind,text:v.text}))},cells:submitted},owns);
+    }
+   }
    await scoped.view.call('inspectDeclaration',{id});w.declarationIconUndo=[];w.declarationIconRedo=[];refresh();
    if(cells().length)throw Error('저장 중 새 입력은 보존했습니다. 다음 저장으로 확인해 주세요.');
    if(complete){const draft=scoped.current.draft;if(draft?.id!==id)throw Error('검토할 선언을 다시 확인해 주세요.');await api.reviewAuthor(draft.creationReviewIds?.length?draft.creationReviewIds:[id]);}
