@@ -1,0 +1,8 @@
+{
+  "Namespace": "Cli.Demo",
+  "Targets": ["portable"],
+  "Providers": {
+    "Cli.Demo::Increment": "Cli.Demo::Body"
+  },
+  "Entry": "Cli.Demo::Increment"
+}
