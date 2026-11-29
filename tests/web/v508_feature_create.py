@@ -79,6 +79,26 @@ try:
    review.locator('[data-review-advanced]').click();ack=review.locator('[data-advanced-reviewed]')
    if ack.count():expect(ack).not_to_be_checked();ack.check()
   expect(review.locator('#confirm')).to_be_enabled(timeout=30000);review.locator('#confirm').click();expect(review).to_have_count(0,timeout=60000);assert (project/'elements/Spell.celem').exists();assert all((project/k).read_bytes()==v for k,v in original.items() if k!='project.cproj');assert 'Spell' in (project/'project.cproj').read_text();assert not list((project/'elements').glob('*Blueprint*'));page.screenshot(path=str(case/'new-feature-confirmed.png'));checked('explicit creation-group Review/compiler Confirm writes only new function and registration; does not claim or create a completed implementation')
+  w.locator('[data-close]').click()
+  b.locator('[data-browser-control=object-query]').fill('Attack')
+  b.locator('[data-browser-control=object-search]').click()
+  attack=b.locator('[data-object="'+n+'Attack"]')
+  expect(attack).to_be_visible(timeout=30000)
+  attack.press('Enter')
+  description=w.locator('[data-inline-description]')
+  expect(w.locator('.object-title-name')).to_have_text('Attack',timeout=30000)
+  expect(description).to_be_editable()
+  description.fill('Existing function description')
+  w.locator('[data-feature-action=save]').click()
+  for _ in range(600):
+   staged=state()
+   if (staged.get('declaration') or {}).get('description')=='Existing function description':break
+   error=w.locator('[data-feature-error]').text_content()
+   assert not error,error
+   page.wait_for_timeout(20)
+  assert staged['declaration']['description']=='Existing function description'
+  assert not staged.get('review') and (project/'Attack.celem').read_bytes()==original['Attack.celem']
+  checked('existing function description Save retains authored sources and needs no slot inventory')
   assert not errors and not external,(errors,external);browser.close()
 except Exception:
  if 'page' in globals():
