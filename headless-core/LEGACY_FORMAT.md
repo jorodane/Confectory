@@ -519,7 +519,7 @@ with private composites containing only supported call/composite nodes,
 direct implementation and declared typed
 unscoped imports, `CompileShared` now reuses that lowering and the existing
 `Generation.ImplementationSource` wrapper. The adapter accepts no code
-node records, node helpers, general property profiles, ref/out composites, async,
+arbitrary node records, node helpers, general property profiles, ref/out composites, async,
 public execution branches or advanced profiles. These exclusions mean
 the internal Builder's node-file ownership and target-only node source
 syntax checks are not bypassed. Those cases still require final Build.
@@ -548,7 +548,7 @@ implementation identities are read from emitted DLL metadata. The unrelated
 final entry implementation is excluded from the shared closure. Explicit
 Run produces the same ordered trace and typed result as the original final
 Build; malformed graph and invalid dependency C# leave old closures usable,
-including after reopen. An external code node is explicitly refused.
+including after reopen. A code node without an owned record is explicitly refused.
 No live replacement, graph authoring, generalized node-source proof or
 promotion of shared incremental binaries into the final pack cache is claimed.
 
@@ -608,9 +608,52 @@ the instance is not a persisted declaration value. Wrong owner is refused
 by the original runtime, stale field hash and cyclic graph by lowering.
 Warm compile is zero; changing the set argument recompiles the graph and
 link only, preserving previous runnable closures and selected dependency
-DLLs. No automatic final Build fallback occurs. External node source,
+DLLs. No automatic final Build fallback occurs. General external node source,
 non-scalar/ref cells, arbitrary CLR object transport and advanced profiles
 remain outside this slice.
+
+## Selected authored C# node compilation
+
+A direct project-owned Blueprint can now include an authored code leaf
+with by-value primitive inputs and primitive or void return, including
+inside a private composite. The existing graph grammar stores the body
+in a separate schema-1 `.node.json` record (stable node ID, definition hash,
+source). It is **not** a `.csbody` implementation body and the existing
+DirectBodySave operation must not be used to rewrite it. This milestone
+does not introduce node Save or graph authoring. The smoke fixture writes
+its own disposable record as text to exercise the explicit compiler.
+
+Ownership is conservatively proven before lowering: the selected graph
+and node are direct unlinked project-owned files; scan registered raw body
+variants and reject shared record paths or aliases to declarations,
+manifests or implementation bodies. For authored graphs only, missing or
+unreadable unrelated registered graph files block the proof. The node
+record must be ordinary owner-writable with one link on Linux; helper
+records, imported node sources, native context, ref/out and other advanced
+profiles are excluded. LegacyRead verifies source bytes before publication.
+No guarantee against noncooperating external writers is introduced.
+
+The original FeatureBlueprint lowering validates record definition hashes,
+and returns the exact generated node source payload. For authored graph
+cache misses, the original .NET target receives that payload via
+`compile-pack`, with the same unique content-addressed implementation
+assembly name used by the shared pipeline, supplied **before** emission.
+Original syntax, reserved-name and mapping checks therefore remain intact.
+No extra node compiler or shadow C# parser is used. The shared contract and
+all unrelated implementation binaries remain unchanged.
+
+The extended `shared-composite-smoke` executes a composite containing a
+typed ordinary call followed by authored C# (multiply its input by three).
+The false branch executes only the predicate; the true branch returns 18
+with the same trace as final Build. Zero compiler calls on warm reuse.
+Changing only the node text to multiply by four returns 24 after an explicit
+compile (implementation and link only); the old closure still returns 18.
+Invalid C# and reserved identifiers fail only when explicitly compiled;
+aliased node paths are refused and immutable old closures remain runnable.
+The original target request count is exposed separately as
+`TargetCompileRequests`: failed requests may reject before invoking Roslyn,
+so `CompilerInvocations` includes direct Roslyn calls and successful target
+compilations, not unobservable compiler launches inside failed requests.
 
 ## Scoped direct reference replacement and explicit local data insertion
 

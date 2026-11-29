@@ -92,11 +92,53 @@ internal static class SharedCompositeSmoke
         try{ws.CompileShared(N+"Evaluate","portable");throw new Exception("Unsupported nested node accepted");}
         catch(InvalidOperationException e){Check(e.Message.Contains("only original synchronous call nodes"),"nested code record explicitly rejected");}
         Run(first,true,7,"guard True\nstep 5\nstep 6");Run(second,false,-1,"guard False");Run(second,true,21,"guard True\nstep 5\nstep 20");
-        Write("graph.json",changed.ToJsonString());
+        var authored=graph.DeepClone().AsObject();
+        var leaf=authored["nodes"]![1]!["graph"]!["nodes"]![1]!.AsObject();
+        leaf["kind"]="code";leaf.Remove("feature");leaf["implementation"]="box-second.node.json";
+        string implSource=File.ReadAllText(Path.Combine(app,"Evaluate-body.celem"));
+        var definitions=FeatureBlueprint.Execute(new JsonObject
+        {
+            ["operation"]="featureBlueprintNodes",["featureSource"]=feature,["graph"]=authored.DeepClone(),
+            ["featureContracts"]=new JsonObject{[N+"Guard"]=File.ReadAllText(Path.Combine(app,"Guard.celem")),[N+"Step"]=File.ReadAllText(Path.Combine(app,"Step.celem"))},
+            ["implementationContext"]=FeatureBlueprint.ImplementationContext(new Parser(implSource,"<fixture>").ParseElement()),["bodyTarget"]="common"
+        });
+        Check(definitions["state"]!.ToString()=="node-definitions","original authored node definition");
+        var definition=definitions["nestedNodes"]!.AsArray().Single(n=>n!["id"]!.ToString()=="box/second");
+        var record=new JsonObject{["schema"]=1,["node"]="second",["definitionHash"]=definition!["definitionHash"]!.DeepClone(),
+            ["source"]="Console.WriteLine(\"authored \"+value);return value*3;"};
+        Write("graph.json",authored.ToJsonString());Write("box-second.node.json",record.ToJsonString());
+        var authoredCompilation=ws.CompileShared(N+"Evaluate","portable");
+        Check(authoredCompilation.Success&&authoredCompilation.CompilerInvocations==2&&authoredCompilation.TargetCompileRequests==1,"authored graph and link only; original target validates node");
+        var third=authoredCompilation.Closure!;
+        Check(second.Binaries.Where(b=>b.Role=="contract"||b.Role=="implementation"&&b.Owner!=N+"EvaluateBody").All(b=>third.Binaries.Contains(b)),"authored node keeps other implementations");
+        Run(third,false,-1,"guard False");Run(third,true,18,"guard True\nstep 5\nauthored 6");Oracle(18,"guard True\nstep 5\nauthored 6");
+        var warm=ws.CompileShared(N+"Evaluate","portable");
+        Check(warm.Success&&warm.CompilerInvocations==0&&warm.TargetCompileRequests==0&&warm.Closure!.Id==third.Id,"authored node warm compile zero");
+        var badRecord=record.DeepClone().AsObject();badRecord["source"]="return missing_value;";
+        Write("box-second.node.json",badRecord.ToJsonString());
+        Run(third,true,18,"guard True\nstep 5\nauthored 6");
+        var failed=ws.CompileShared(N+"Evaluate","portable");
+        Check(!failed.Success&&failed.Closure is null&&failed.TargetCompileRequests==1,"invalid authored C# rejected only on explicit Compile");
+        badRecord["source"]="int __fg_reserved=1;return __fg_reserved;";
+        Write("box-second.node.json",badRecord.ToJsonString());
+        failed=ws.CompileShared(N+"Evaluate","portable");
+        Check(!failed.Success&&failed.Diagnostics.Contains("NODE_RESERVED_NAME"),"original authored node identifier validation retained");
+        Run(third,true,18,"guard True\nstep 5\nauthored 6");
+        var aliasGraph=authored.DeepClone().AsObject();
+        var aliasNode=aliasGraph["nodes"]![1]!["graph"]!["nodes"]![1]!.DeepClone().AsObject();aliasNode["id"]="alias";
+        aliasGraph["nodes"]![1]!["graph"]!["nodes"]!.AsArray().Add(aliasNode);Write("graph.json",aliasGraph.ToJsonString());
+        try{ws.CompileShared(N+"Evaluate","portable");throw new Exception("Alias accepted");}
+        catch(IOException e){Check(e.Message.Contains("one unlinked project-owned record"),"shared node path refused");}
+        Write("graph.json",authored.ToJsonString());
+        record["source"]="Console.WriteLine(\"authored \"+value);return value*4;";
+        Write("box-second.node.json",record.ToJsonString());
+        var fourth=Build(2);
+        Run(fourth,true,24,"guard True\nstep 5\nauthored 6");Oracle(24,"guard True\nstep 5\nauthored 6");
+        Run(third,true,18,"guard True\nstep 5\nauthored 6");
         ws.Dispose();
         using var reopened=new LegacyWorkspace(manifest,work);
         using var input=JsonDocument.Parse("[5,true]");
-        Check(reopened.RunShared(second.Id,input.RootElement).Value.GetInt32()==21,"reopened composite closure");
+        Check(reopened.RunShared(fourth.Id,input.RootElement).Value.GetInt32()==24,"reopened authored composite closure");
         Console.WriteLine("PASS bounded branch/composite shared closure");
     }
     static void Check(bool value,string label){if(!value)throw new Exception(label);Console.WriteLine("PASS "+label);}

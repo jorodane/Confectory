@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Confectory.Core;
 using NewCore = global::Confectory.Headless.Core;
 
@@ -13,7 +14,7 @@ public sealed record SharedLegacyClosure(string Id, string Function, string Targ
     string? Module = null, string? Owner = null, SharedModuleSlot[]? Slots = null);
 public sealed record SharedModuleSlot(string Function, string Implementation, string[] Parameters, string ReturnType);
 public sealed record SharedLegacyCompilation(bool Success, string Diagnostics, SharedLegacyClosure? Closure,
-    int CompilerInvocations, string[] BuiltOwners);
+    int CompilerInvocations, string[] BuiltOwners, int TargetCompileRequests = 0);
 
 public sealed partial class LegacyWorkspace
 {
@@ -170,7 +171,8 @@ public sealed partial class LegacyWorkspace
             var binaries = new Dictionary<string, SharedLegacyBinary>(StringComparer.Ordinal);
             var built = new List<string>();
             string PathFor(SharedLegacyBinary item) => Path.Combine(directory, item.Name + ".dll");
-            SharedLegacyBinary Build(string role, string owner, Dictionary<string,string> sources, IEnumerable<SharedLegacyBinary> refs, string? evidence = null)
+            int targetRequests = 0, targetSuccesses = 0;
+            SharedLegacyBinary Build(string role, string owner, Dictionary<string,string> sources, IEnumerable<SharedLegacyBinary> refs, string? evidence = null, JsonArray? nodeSources = null, TargetTool? nodeTool = null)
             {
                 var references = refs.DistinctBy(r => r.Id).OrderBy(r => r.Id, StringComparer.Ordinal).ToArray();
                 string id = JsonData.Digest(new { profile = "legacy-shared-v1", role, owner, fingerprint,
@@ -189,9 +191,41 @@ public sealed partial class LegacyWorkspace
                     if (JsonData.HashBytes(File.ReadAllBytes(PathFor(reference))) != reference.Hash)
                         throw new IOException("Shared reference changed before compilation");
                 }
-                var result = compiler.CompileLibrary(sources, name, references.Select(PathFor).ToArray(), directory, fingerprint);
-                if (!result.Success) throw new SharedBuildFailure(result.Diagnostics);
-                var bytes = result.Assembly!;
+                byte[] bytes;
+                if (nodeSources is null)
+                {
+                    var result = compiler.CompileLibrary(sources, name, references.Select(PathFor).ToArray(), directory, fingerprint);
+                    if (!result.Success) throw new SharedBuildFailure(result.Diagnostics);
+                    bytes = result.Assembly!;
+                }
+                else
+                {
+                    // Preserve the original target's node syntax, reserved
+                    // identifiers and mapping checks, using the unique name
+                    // before emission rather than patching a pack DLL.
+                    string scratch = Path.Combine(directory, Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(scratch);
+                    try
+                    {
+                        var files = sources.Select(pair =>
+                        {
+                            string file = Path.Combine(scratch, pair.Key);
+                            File.WriteAllText(file, pair.Value); return file;
+                        }).ToArray();
+                        targetRequests++;
+                        var result = nodeTool!.Invoke("compile-pack", new { output = scratch, name, sources = files,
+                            references = references.Select(PathFor).ToArray(), blueprintNodes = nodeSources });
+                        targetSuccesses++;
+                        string emitted = PackPaths.Owned(scratch, result["artifacts"]!["assembly"]!.ToString());
+                        if (emitted != Path.Combine(scratch, name + ".dll") ||
+                            AssemblyName.GetAssemblyName(emitted).Name != name)
+                            throw new IOException("Unexpected authored-node implementation identity");
+                        bytes = File.ReadAllBytes(emitted);
+                    }
+                    catch (BuildError error) when (error.Diagnostic.Code == "TARGET_FAILURE")
+                    { throw new SharedBuildFailure(error.Message); }
+                    finally { Directory.Delete(scratch, true); }
+                }
                 string hash = JsonData.HashBytes(bytes);
                 if (state.SharedBinaries.TryGetValue(id, out var old) && old.Hash != hash)
                     throw new IOException("Existing immutable binary could not be reproduced");
@@ -232,13 +266,14 @@ public sealed partial class LegacyWorkspace
                     string path = PackPaths.Owned(Path.GetDirectoryName(registry.Paths[PackPaths.Namespace(body.Origin)])!, body.Path, body.Loc);
                     string code;
                     string? evidence = null;
+                    JsonArray? nodeSources = null;
                     if (body.SourceKind == "blueprint")
                     {
                         if (module is not null || !OperatingSystem.IsLinux())
                             throw new InvalidOperationException("Independent Blueprint compilation is verified only for Linux function closures");
                         var lowered = SharedBlueprint.Lower(read, impl, body, path, target,
                             blueprintTool ??= new TargetTool(registry, target));
-                        code = lowered.Code; evidence = lowered.Evidence;
+                        code = lowered.Code; evidence = lowered.Evidence; nodeSources = lowered.NodeSources;
                     }
                     else code = Generation.ImplementationSource(impl, LegacyRead.Decode(read.Read(path)), path);
                     var refs = new HashSet<string>(StringComparer.Ordinal);
@@ -250,7 +285,7 @@ public sealed partial class LegacyWorkspace
                     Reach(PackPaths.Namespace(impl.Id));
                     Reach(PackPaths.Namespace(impl.Function!));
                     foreach (var imported in impl.Imports.Values) Reach(PackPaths.Namespace(imported.Id));
-                    implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner]), evidence));
+                    implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner]), evidence, nodeSources, blueprintTool));
                 }
                 var link = Build("link", function, new() { ["Link.cs"] = SharedLink(nodes, entry, module, function, slots, registry) }, packBinaries.Values.Concat(implBinaries));
                 if (blueprintTool is not null && new TargetTool(registry, target).Identity != blueprintTool.Identity)
@@ -276,9 +311,9 @@ public sealed partial class LegacyWorkspace
                 // A receipt exposed to caller code must not alias the in-memory
                 // persisted arrays used for future explicit execution.
                 var detached = JsonSerializer.Deserialize<SharedLegacyClosure>(JsonSerializer.SerializeToUtf8Bytes(closure))!;
-                return new(true, "", detached, compiler.Invocations, built.ToArray());
+                return new(true, "", detached, compiler.Invocations + targetSuccesses, built.ToArray(), targetRequests);
             }
-            catch (SharedBuildFailure error) { return new(false, error.Message, null, compiler.Invocations, built.ToArray()); }
+            catch (SharedBuildFailure error) { return new(false, error.Message, null, compiler.Invocations + targetSuccesses, built.ToArray(), targetRequests); }
         }
     }
 
