@@ -1129,7 +1129,9 @@ if((action is "description" or "value" or "data" or "data-path" or "field" or "d
  bool reuseReadSchema=openingNewProperties||action=="relations-map"||action=="filter"||action=="browser-drafts"&&Value("draftAction","status")=="status"||
   action is ("open" or "schema-view")&&args["reuseVerifiedSchema"]?.GetValue<bool>()==true||
   action=="direct-property-confirm"&&model["workspace"]?["confirmation"]?[0]?.ToString() is ("confirmed" or "confirmed-with-warning");
- if(action!="prepare-property-models")RefreshViews(context,reuseReadSchema);
+ if(action!="prepare-property-models")RefreshViews(context,reuseReadSchema||
+  action=="schema-view"&&view.Length==0&&Value("openedViewsActivation") is {Length:>0} openedActivation&&
+  model["selected"]?["activation"]?.ToString()==openedActivation);
  if(view.Length>0&&primary is not null){string mainHandle=Workspace(context);try{model["workspace"]=System.Text.Json.Nodes.JsonNode.Parse(primary["schemaView"] is not null?calls.PackCommand.Invoke(mainHandle,"schema-view",reuseReadSchema?"{\"captureVerifiedSchema\":true,\"reuseVerifiedSchema\":true}":"{\"captureVerifiedSchema\":true}"):calls.PackSnapshot.Invoke(mainHandle));}catch(Exception error){model["workspace"]=System.Text.Json.Nodes.JsonNode.Parse(calls.PackSnapshot.Invoke(mainHandle));model["status"]="Error: "+error.Message;}}
  if(aiSessions.TryGetValue(context,out string? activeAI))aiRows[context]=System.Text.Json.Nodes.JsonNode.Parse(calls.AIPoll.Invoke(activeAI));
  }

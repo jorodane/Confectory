@@ -205,7 +205,24 @@ void OpenSemantic(){
    }catch(InvalidOperationException){/* Stale presentation: ordinary recovery below. */}
   }
  }
- var opened=Command("workspace",new(){["action"]="open"});if(opened["workspace"]?["unit"]?["kind"]?.ToString() is "body" or "blueprint" or "blueprint-node" or "pack" or "project"){var filtered=Command("workspace",new(){["action"]="filter",["kind"]="object",["query"]=""});var first=System.Linq.Enumerable.FirstOrDefault(filtered["workspace"]?["units"]?.AsArray()??new System.Text.Json.Nodes.JsonArray());if(first is null)return;Command("workspace",new(){["action"]="select",["id"]=first["id"]!.DeepClone()});}Command("workspace",new(){["action"]="schema-view"});}
+ var opened=Command("workspace",new(){["action"]="open"});
+ var schemaRequest=new System.Text.Json.Nodes.JsonObject{["action"]="schema-view"};
+ if(opened["workspace"]?["unit"]?["kind"]?.ToString() is "body" or "blueprint" or "blueprint-node" or "pack" or "project"){
+  var filtered=Command("workspace",new(){["action"]="filter",["kind"]="object",["query"]=""});
+  var first=System.Linq.Enumerable.FirstOrDefault(filtered["workspace"]?["units"]?.AsArray()??new System.Text.Json.Nodes.JsonArray());
+  if(first is null)return;
+  Command("workspace",new(){["action"]="select",["id"]=first["id"]!.DeepClone()});
+ }else if(activeContext.Length>0&&opened["selected"]?["context"]?.ToString()==activeContext&&
+    activation["selected"]?["activation"]?.ToString() is {Length:>0} scope&&opened["selected"]?["activation"]?.ToString()==scope&&
+    opened["workspaceViews"]?[activeContext] is System.Text.Json.Nodes.JsonObject views&&
+    System.Linq.Enumerable.Any(views,row=>row.Value?["mode"]?.ToString()=="properties")&&
+    System.Linq.Enumerable.All(views,row=>row.Value?["mode"]?.ToString()!="properties"||row.Value["error"] is null)){
+  // Open has just refreshed the independent views. Recheck their exact source
+  // and dependency proof before reusing a schema during the primary schema read.
+  schemaRequest["openedViewsActivation"]=scope;
+ }
+ Command("workspace",schemaRequest);
+}
 
 if(endpoint is "favoriteProject" or "removeListing"){
  if(before["selected"] is not null)throw new InvalidOperationException("Hide current project before changing Home listing");
