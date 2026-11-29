@@ -42,14 +42,14 @@ public static class LegacyFinalBuild
             !tool.Options.TryGetValue("mode", out var mode) || mode != target)
             throw new InvalidOperationException("Existing .NET target declaration required");
 
-        // Pre-observe the precise selected C# body inputs using the existing
+        // Pre-observe the precise selected body/graph inputs using the existing
         // planner. Do not read or compile unused implementation bodies.
         var plan = new Planner(registry, target).Plan();
         foreach (var implementation in plan.Implementations.Values)
         {
             var body = implementation.Bodies.GetValueOrDefault(target) ?? implementation.Bodies.GetValueOrDefault("common");
-            if (body is null || body.SourceKind != "csharp")
-                throw new InvalidOperationException("Final Build adapter currently supports selected C# bodies only");
+            if (body is null || body.SourceKind is not ("csharp" or "blueprint"))
+                throw new InvalidOperationException("Selected C# or existing Blueprint body required");
             string path = PackPaths.Owned(Path.GetDirectoryName(registry.Paths[PackPaths.Namespace(body.Origin)])!, body.Path, body.Loc);
             _ = read.Read(path);
         }
@@ -62,6 +62,26 @@ public static class LegacyFinalBuild
         // desktop editor preview resource path.
         var report = new Builder(manifest, target).Build("");
         LinuxSourceFiles.VerifyLease(leasePath, lease);
+        // The original BlueprintCompilation owns graph traversal, node
+        // ownership, definition hashes, missing-node behavior and lowering.
+        // Recheck its actual published observation receipt, not a second
+        // guessed graph input inventory.
+        if (report["blueprints"] is JsonObject blueprints)
+            foreach (var item in blueprints)
+            {
+                foreach (var input in item.Value!["inputs"]!.AsArray())
+                {
+                    string path = Path.GetFullPath(Path.Combine(root, input!["path"]!.GetValue<string>()));
+                    if (JsonData.HashBytes(read.Read(path)) != input["sha256"]!.GetValue<string>())
+                        throw new BuildError("BLUEPRINT_SOURCE_CHANGED", "Blueprint receipt input changed before final Build acknowledgement", new(path));
+                }
+                foreach (var missing in item.Value!["missingInputs"]?.AsArray() ?? new JsonArray())
+                {
+                    string path = Path.GetFullPath(Path.Combine(root, missing!["path"]!.GetValue<string>()));
+                    if (File.Exists(path))
+                        throw new BuildError("BLUEPRINT_SOURCE_CHANGED", "Previously missing Blueprint input appeared before acknowledgement", new(path));
+                }
+            }
         read.VerifySources();
         return report;
     }

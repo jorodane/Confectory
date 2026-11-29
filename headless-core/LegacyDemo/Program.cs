@@ -16,6 +16,11 @@ try
         Print(LegacyFinalBuild.Build(args[1], args[2], args[3]));
         return 0;
     }
+    if (args.Length == 4 && args[0] == "blueprint-smoke")
+    {
+        BlueprintBuildSmoke.Run(args[1], args[2], args[3]);
+        return 0;
+    }
     if (args.Length == 3 && args[0] == "final-smoke")
     {
         FinalBuildSmoke.Run(args[1], args[2]);

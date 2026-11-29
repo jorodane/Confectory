@@ -369,7 +369,7 @@ operation from `CompileTyped`, `CompileShared`, `CompileModule` and Save.
 It accepts a saved ProjectPack on disk, not an overlay revision. Use a
 disposable trusted project copy for experimentation. The selected target
 must be the existing Confectory.Build.DotNet Portable or Linux declaration.
-The current adapter supports selected C# bodies and Linux execution only.
+The adapter delegates selected C# and Blueprint bodies to the original Builder; Linux execution is verified.
 
 ```text
 dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll inspect-source PROJECT.cproj
@@ -377,7 +377,7 @@ dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll build-final PROJECT.cproj p
 dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll final-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack
 ```
 
-The adapter pre-observes declared source and selected bodies with the original
+The adapter pre-observes declared source and selected body/graph files with the original
 Planner, holds the same cooperative source lease used by direct scalar Save,
 then calls the original `Confectory.Core.Builder.Build` with desktop preview
 generation disabled. The original Builder owns target fingerprinting,
@@ -391,8 +391,11 @@ The original Builder puts generated files under the selected project's
 `.confectory` directory. Saved declaration and body bytes are not rewritten.
 This operation does not publish an overlay or flatten source: an overlay
 revision is not a valid source revision. Declaration revision identifies
-the saved metadata snapshot; explicit Build reads current selected body
-bytes and checks them again after the legacy build. It is not a protection
+the saved metadata snapshot; explicit Build reads current selected body/graph
+bytes and checks them again after the legacy build. Blueprint node selection,
+ownership, missing inputs, typed lowering and compiler validation remain the
+original BlueprintCompilation; the adapter rechecks its actual observation
+receipt before acknowledging success. It is not a protection
 against uncooperative source writers: a concurrent edit during compilation
 can leave generated output/report files even when the adapter refuses the
 result afterward. The original build's generated cache/workspace and tool
@@ -429,3 +432,47 @@ serialized policy is not yet defined. The existing final public catalog's
 `coreProvidesRuntimeModLoader: false` is retained and verified. No new mode,
 object-policy flag, loader, patch or external inheritance semantics are
 introduced.
+
+## Existing Blueprint execution through explicit final Build
+
+The same `build-final` operation accepts existing `blueprint common
+"feature.graph.json";` bodies. No new graph grammar, runtime scheduler,
+editor representation, graph mutation or Undo path is introduced.
+The original BlueprintCompilation and FeatureBlueprint perform selection,
+typed validation, lowering, node source mapping and compilation through
+the existing .NET build target. The adapter checks the published graph/node
+input hashes and missing-node observations before acknowledging a result.
+The existing cooperative-lock and non-cooperating writer limits still apply.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll blueprint-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack REPO/packs/object-model/pack.cpack
+```
+
+The smoke creates a trusted synthetic legacy-format project using the
+existing property profile and private graph grammar. A typed bool branch
+guards a composite that writes a real ObjectModel field, reads the field at
+the reached property node and calls an ordinary imported C# int function.
+A counted Read provider records actual getter execution. The false branch
+receives a null object and succeeds without a Read or other composite side
+effect; the true branch produces write, Read, C# call and typed return in
+that order, on each invocation. Both the adapter and direct original
+Builder produce the same executable output, build key and physical artifact
+mapping. Graph and node bytes are not rewritten.
+
+Malformed/cyclic graph, invalid typed exit and invalid node C# are refused
+by the original lowering/compiler; a prior successful report and executable
+remain usable. An ordinary data Save does not publish a build or compile;
+a subsequent explicit final Build reuses implementation packs. The graph
+node body change is admitted only on explicit Build, through the original
+owning-pack invalidation.
+
+The verified execution scope is synchronous acyclic branch/private composite,
+structural property read, typed object/int/bool input, int output and a
+declared C# function call. Other original Blueprint profiles and advanced
+async, switch, ref/out, public execution-exit, native conversion and
+property-set/ref combinations are delegated unchanged but not newly verified
+by this slice. Unsupported original profiles/graphs are rejected by the
+original target/compiler. The independent incremental typed/shared/module
+compile adapters do not lower graph bodies. Explicit graph/node source
+editing and independent per-node compilation remain outside this headless
+adapter; final Build does not run the entry automatically.
