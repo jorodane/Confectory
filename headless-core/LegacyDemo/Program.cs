@@ -41,6 +41,16 @@ try
         DirectSchemaSave.RemoveField(args[1], args[2], args[3], args[4]);
         return 0;
     }
+    if (args.Length == 2 && args[0] == "create-object-smoke")
+    {
+        CopyObjectSmoke.Run(args[1]);
+        return 0;
+    }
+    if (args.Length == 6 && args[0] == "create-object-copy")
+    {
+        Print(CopyObjectCreate.Create(args[1], args[2], args[3], args[4] == "-" ? null : args[4], args[5]));
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "direct-body-smoke")
     {
         DirectBodySmoke.Run(args[1]);

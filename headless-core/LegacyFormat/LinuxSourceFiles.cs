@@ -113,6 +113,19 @@ internal static class LinuxSourceFiles
         if (Rename(temporary, destination) != 0) throw Error("Atomic source replacement");
     }
 
+    internal static void CreatePrivateDirectory(string path)
+    {
+        if (Mkdir(path, 0x1c0) != 0) throw Error("Create private staging directory");
+    }
+
+    internal static void PublishDirectory(string from, string to)
+    {
+        // Explicit no-replace publication: even an empty destination created
+        // by a competing process must never be overwritten.
+        if (RenameAt2(AtFdcwd, from, AtFdcwd, to, 1) != 0)
+            throw Error("Atomic no-replace project directory publication");
+    }
+
     internal static void FlushDirectory(string path)
     {
         RequireDirectories(path);
@@ -142,6 +155,8 @@ internal static class LinuxSourceFiles
     [DllImport("libc", EntryPoint = "open", SetLastError = true)] private static extern int Open(string path, int flags);
     [DllImport("libc", EntryPoint = "fsync", SetLastError = true)] private static extern int Sync(int fd);
     [DllImport("libc", EntryPoint = "rename", SetLastError = true)] private static extern int Rename(string from, string to);
+    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)] private static extern int Mkdir(string path, uint mode);
+    [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)] private static extern int RenameAt2(int oldFd, string from, int newFd, string to, uint flags);
     [DllImport("libc", EntryPoint = "geteuid")] private static extern uint EffectiveUid();
     [DllImport("libc", EntryPoint = "llistxattr", SetLastError = true)] private static extern nint ListAttributes(string path, IntPtr list, nuint size);
 }

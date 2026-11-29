@@ -614,3 +614,65 @@ so an unrelated data overlay remains valid following a body-only Save.
 Creation/deletion, inherited/shared body rewrites, Blueprint-node editing,
 source-body overlay merge/rebase and inline container conversion are outside
 this narrow operation.
+
+## Explicit object creation in a new staged project copy
+
+`CopyObjectCreate.Create(source, destination, name, schema,
+expectedRevision)` creates one named object in a new independent source
+directory, not in the original project. The existing FileStream Commit/
+CommitPlan supports cooperative optimistic batch writes and attempted
+rollback, but its documented crash boundary is not a durable two-file
+transaction. DurableLocalDataExchange is an experimental existing-file
+single-exchange primitive, not a manifest-plus-new-file transaction.
+Neither is treated as a safe in-place element creation mechanism here.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll create-object-copy ORIGINAL.cproj NEW_DIRECTORY NewObject Create.App::Settings REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll create-object-copy ORIGINAL.cproj NEW_DIRECTORY Bare - REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll create-object-smoke NEW_EMPTY_DIRECTORY
+```
+
+Both creation invocations require the current declaration REVISION after
+the schema argument (use `-` for no schema). The source and destination
+must be disjoint unlinked directories; the destination must not exist and
+its parent must exist. The local name is an explicit simple legacy ID.
+The optional schema is an existing dependency-visible qualified schema
+ID, not a request to create a schema. The new file is NAME.celem at the
+copied project root; both registered ID and unregistered filename
+collisions are refused.
+
+The copy is intentionally a self-contained relocatable **source** copy.
+All registered pack manifests/elements must reside in the source tree;
+absolute or parent-traversing registrations, element/body/tool locators
+are rejected. Source symlinks are rejected. Generated/VCS metadata,
+bin/obj directories and DLL/EXE/PDB/APK files are excluded as with the
+original source-copy convention (VCS/metadata marker files are also
+excluded). No target installation or generated build artifact is copied.
+A source-only copy may require its tool installation before explicit Build.
+Opaque authored code and graph contents are copied byte-for-byte, not
+rewritten or proven relocatable at execution time; this is declaration
+creation, not a complete build/package migration.
+Source bytes are preserved, not original ownership or filesystem metadata.
+The source declaration revision is checked; all copied source bytes,
+including body files, are observed at Create time and rechecked before
+publication. No source lease is created in or written to the original
+project. Noncooperating edits racing those observations are not a
+filesystem snapshot guarantee; the original is never modified.
+
+The private sibling staging directory is created exclusively. It receives
+unchanged source files and the new object first, then the exact manifest
+insertion. The existing parser, registry, semantic validator and relocated
+inventory proof run on the complete copy. After rechecking source bytes,
+a Linux renameat2 NOREPLACE publishes the directory as one operation, with
+directory flushes. No destination or existing source file is replaced.
+If publication succeeds but acknowledgement fails, inspect the destination
+rather than retrying automatically. A process interruption before publish
+may leave a private .pending sibling; it is not returned as a project
+and a later Create never adopts or deletes unknown stages. There is no
+in-place recovery journal or power-loss guarantee.
+
+The smoke verifies original and unrelated copied source bytes, manifest
+BOM/trivia, schema and bare creation, reopened field editing, collisions,
+stale source, permissions and preservation of an unrelated abandoned
+stage. No compile, DLL load, automatic schema creation, destructive deletion,
+or in-place registration is introduced. Windows remains unverified.
