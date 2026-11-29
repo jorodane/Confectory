@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="cf-reference-prepare-") as tmp:
     def start():
         process = subprocess.Popen(host + ["--inspect-stream"], stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        assert process.stdout.readline().strip() == "CONFECTORY_INSPECT_STREAM_15"
+        assert process.stdout.readline().strip() == "CONFECTORY_INSPECT_STREAM_16"
         return process
 
     def send(process, request):

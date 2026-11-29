@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='confectory-metadata-read-reuse-') as tm
         # when an unrelated source changes without a timestamp change.
         proc = subprocess.Popen(new+['--inspect-stream'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
-            assert proc.stdout.readline().strip()=='CONFECTORY_INSPECT_STREAM_15'
+            assert proc.stdout.readline().strip()=='CONFECTORY_INSPECT_STREAM_16'
             def send(request):
                 proc.stdin.write(json.dumps(request)+'\n');proc.stdin.flush()
                 return json.loads(proc.stdout.readline())
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix='confectory-metadata-read-reuse-') as tm
             readers=[subprocess.Popen(tool+['--inspect-stream'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for tool in (old,new)]
             samples=[[],[]]
             try:
-                for reader in readers:assert reader.stdout.readline().strip()=='CONFECTORY_INSPECT_STREAM_15'
+                for reader in readers:assert reader.stdout.readline().strip()=='CONFECTORY_INSPECT_STREAM_16'
                 for iteration in range(11):
                     request=requests[iteration%len(requests)];answers={}
                     for side in ((0,1) if iteration%2==0 else (1,0)):

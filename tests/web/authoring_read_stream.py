@@ -12,7 +12,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HOST = [os.environ['CONFECTORY_DOTNET'], os.environ['CONFECTORY_ELEMENT_AUTHORING_HOST']]
-READY = 'CONFECTORY_INSPECT_STREAM_15'
+READY = 'CONFECTORY_INSPECT_STREAM_16'
 
 
 def exercise(root):
@@ -107,6 +107,22 @@ def exercise(root):
             refusal=ordinary_guard(stale)
             assert not refusal['ok'] and json.loads(send(proc,dict(stale,_streamProject=str(a))))==refusal
             assert json.loads(send(proc,dict(property_guard,_streamProject=str(a))))==result
+
+            body_text = owned.read_text()
+            body_source = dict(id=implementation, text=body_text, revision=1,
+                               hash=hashlib.sha256(body_text.encode()).hexdigest(), dirty=False)
+            body_catalog = dict(operation='blueprintFeatureBodies', project=str(a), namespace='Test.Stream',
+                                featureSource=(a.parent/'Work.celem').read_text(), sources=[body_source])
+            initial_catalog = ordinary_guard(body_catalog)
+            assert initial_catalog['ok'] and len(initial_catalog['result']['rows']) == 1
+            assert json.loads(send(proc, body_catalog)) == initial_catalog
+            body_source.update(revision=2, dirty=True)
+            fresh_catalog = ordinary_guard(body_catalog)
+            assert fresh_catalog != initial_catalog and fresh_catalog['result']['rows'][0]['dirty']
+            assert json.loads(send(proc, body_catalog)) == fresh_catalog
+            body_source['hash'] = '0'*64
+            refused_catalog = ordinary_guard(body_catalog)
+            assert not refused_catalog['ok'] and json.loads(send(proc, body_catalog)) == refused_catalog
 
             override=dict(operation='blueprintOverrideContracts',action='readRootImports',project=str(a),text=owned.read_text())
             observed=json.loads(send(proc,override));assert observed['ok'] and observed['result']['snapshot']
@@ -438,6 +454,12 @@ def exercise(root):
         try:
             assert not json.loads(send(proc,candidate))['ok']
             assert send(proc,dict(candidate,project=str(b)))=='' and proc.wait(timeout=5)==2
+        finally:
+            finish(proc)
+        proc=start()
+        try:
+            assert json.loads(send(proc, request(a)))['ok']
+            assert send(proc, dict(body_catalog, project=str(b))) == '' and proc.wait(timeout=5) == 2
         finally:
             finish(proc)
         proc=start()
