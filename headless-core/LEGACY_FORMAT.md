@@ -519,7 +519,7 @@ with private composites containing only supported call/composite nodes,
 direct implementation and declared typed
 unscoped imports, `CompileShared` now reuses that lowering and the existing
 `Generation.ImplementationSource` wrapper. The adapter accepts no code
-node records, node helpers, property nodes, ref/out composites, async,
+node records, node helpers, general property profiles, ref/out composites, async,
 public execution branches or advanced profiles. These exclusions mean
 the internal Builder's node-file ownership and target-only node source
 syntax checks are not bypassed. Those cases still require final Build.
@@ -570,8 +570,47 @@ dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll shared-composite-smoke NEW_
 The admission check applies recursively (up to eight levels and 256 total
 nodes); the original lowering, not the admission check, defines graph
 execution, type checks and diagnostics. There is no automatic final Build
-fallback, no new graph syntax and no independent property/ObjectModel
-support.
+fallback, no new graph syntax and no general independent property/ObjectModel
+ABI. The bounded scalar property session below is supported.
+
+## Independent scalar ObjectModel property session
+
+The shared function pipeline supports a bounded existing
+`sync-acyclic-property-set-v1` graph with get/set nodes for single general
+scalar fields and the prior call/branch/private composite subset. It uses
+`RuntimeObjectContracts.ForGraph` and the existing FeatureBlueprint lowering,
+including the exact owner, field ID and field contract hash. Graph and
+property descriptor evidence augment the immutable implementation key.
+The existing registry source observations are rechecked before publication.
+
+An explicit C# session entry accepts ordinary primitive input, invokes the
+registered original ObjectModel Create implementation, and passes the actual
+CLR object into the graph. Read/Set/Access are the original registered
+implementations, compiled as ordinary selected dependencies. No native
+object instance is reconstructed by the JSON bridge. A selected function
+closure involving Create may pass opaque object references internally;
+string[]/object[] arguments are admitted only for the Create function.
+The existing entry JSON boundary refuses object, object[] and string[]
+values. The module API is unchanged. Authored session C# is trusted; no
+sandbox, cross-session handles, instance lifetime or persistence protocol,
+or live replacement is implied.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll shared-property-smoke NEW_EMPTY_DIRECTORY REPO/targets/dotnet/pack.cpack REPO/packs/object-model/pack.cpack
+```
+
+The test supplies null on the false branch, which succeeds without any
+property operation. On the true branch an actual instance initialized to
+10 is changed to 20, the read feeds the typed C# Step (return 40) and a
+subsequent explicit Read in the same C# session observes 20. The final Build
+oracle has the same trace; a separate invocation with different input proves
+the instance is not a persisted declaration value. Wrong owner is refused
+by the original runtime, stale field hash and cyclic graph by lowering.
+Warm compile is zero; changing the set argument recompiles the graph and
+link only, preserving previous runnable closures and selected dependency
+DLLs. No automatic final Build fallback occurs. External node source,
+non-scalar/ref cells, arbitrary CLR object transport and advanced profiles
+remain outside this slice.
 
 ## Scoped direct reference replacement and explicit local data insertion
 

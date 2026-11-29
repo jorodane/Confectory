@@ -40,7 +40,7 @@ for command, extra in [
     ("direct-schema-smoke", [target]), ("direct-data-smoke", []),
     ("direct-smoke", []), ("smoke", []), ("typed-smoke", []),
     ("shared-smoke", []), ("module-smoke", []), ("final-smoke", [target]),
-    ("blueprint-smoke", [target, model]), ("shared-blueprint-smoke", [target]), ("shared-composite-smoke", [target])]:
+    ("blueprint-smoke", [target, model]), ("shared-blueprint-smoke", [target]), ("shared-composite-smoke", [target]), ("shared-property-smoke", [target, model])]:
     run("legacy-" + command, [legacy, command, evidence / ("fixture-" + command), *extra])
 for command in ("smoke", "composition-smoke"):
     run("console-" + command, [console, command, evidence / ("console-fixture-" + command)])

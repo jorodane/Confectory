@@ -70,6 +70,11 @@ public sealed partial class LegacyWorkspace
             }
             if (planner.Bindings.Count > 32) throw new InvalidOperationException("Selected binding count exceeds shared execution scope");
             var nodes = planner.Bindings.OrderBy(p => p.Key.Owner, StringComparer.Ordinal).ThenBy(p => p.Key.Function, StringComparer.Ordinal).ToArray();
+            // Live ObjectModel handles are ordinary CLR references only inside
+            // an explicit selected function session, never JSON values.
+            bool objectSession = module is null && nodes.Any(n => n.Value.Function == "Confectory.ObjectModel::Create");
+            if (entry is not null && entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return).Any(LiveObjectType))
+                throw new InvalidOperationException("Live object values cannot cross the JSON entry boundary");
             var functions = new Dictionary<string, Element>(StringComparer.Ordinal);
             var implementations = new Dictionary<string, Element>(StringComparer.Ordinal);
             foreach (var (_, binding) in nodes)
@@ -80,7 +85,7 @@ public sealed partial class LegacyWorkspace
                     (module is null && (!fn.Provides.TryGetValue(fn.Id, out var declared) || declared.Id != impl.Id)) ||
                     impl.Provides.Count != 0 || impl.Imports.Values.Any(i => i.Scope is not null))
                     throw new InvalidOperationException("Unsupported shared function or implementation shape; inheritance, scoped imports and structural function bindings remain outside this slice");
-                CheckSignature(fn.Signature!);
+                CheckSignature(fn.Signature!, objectSession, fn.Id == "Confectory.ObjectModel::Create");
                 functions[fn.Id] = fn;
                 implementations[impl.Id] = impl;
             }
@@ -104,7 +109,7 @@ public sealed partial class LegacyWorkspace
             var definitions = new Dictionary<string, InformationStructs.Definition>(StringComparer.Ordinal);
             void ObserveSignature(FunctionSignature sig, string origin)
             {
-                foreach (string type in sig.Args.Select(p => p.Type).Append(sig.Return).Where(t => !Primitive(t) && t != "void"))
+                foreach (string type in sig.Args.Select(p => p.Type).Append(sig.Return).Where(t => !Primitive(t) && t != "void" && !LiveObjectType(t)))
                     foreach (var def in InformationStructs.ResolveAll(registry, type, origin))
                     {
                         if (def.Kind is not ("schema" or "enum" or "module") || def.Fields.Any(f => !Primitive(f.Type)) ||
@@ -134,6 +139,8 @@ public sealed partial class LegacyWorkspace
             var outerTypes = entry is not null
                 ? entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return)
                 : slots!.SelectMany(s => s.Parameters.Append(s.ReturnType));
+            if (outerTypes.Any(LiveObjectType))
+                throw new InvalidOperationException("Live object values cannot cross the JSON entry boundary");
             if (outerTypes.Any(t => definitions.TryGetValue(t, out var d) && d.Kind == "module"))
                 throw new InvalidOperationException("Module interface values cannot cross the JSON entry boundary");
 
@@ -279,12 +286,13 @@ public sealed partial class LegacyWorkspace
     private static bool DirectImplementation(Element e) => e.Signature is not null && e.Parent is null &&
         e.Modules.Count == 0 && e.Includes.Count == 0 && e.Uses.Count == 0 && e.Contains.Count == 0 &&
         e.Values.Count == 0 && e.Requires.Count == 0 && e.Defaults.Count == 0;
-    private static void CheckSignature(FunctionSignature signature)
+    private static bool LiveObjectType(string type) => type is "object" or "object[]" or "string[]";
+    private static void CheckSignature(FunctionSignature signature, bool internalObjects, bool create)
     {
         if (signature.Args.Count > 32 || signature.Args.Any(p => p.Mode is not null))
             throw new InvalidOperationException("Unsupported shared parameter mode or count");
         foreach (string type in signature.Args.Select(p => p.Type).Append(signature.Return))
-            if (!Primitive(type) && type != "void" && (!InformationStructs.IsType(type) ||
+            if (!Primitive(type) && type != "void" && !(internalObjects && (type == "object" || create && LiveObjectType(type))) && (!InformationStructs.IsType(type) ||
                 InformationReferences.IsType(type) || type.EndsWith("[]", StringComparison.Ordinal)))
                 throw new InvalidOperationException("Unsupported shared signature type: " + type);
     }
