@@ -11,6 +11,17 @@ try
         Console.WriteLine("PROJECT " + Path.GetFullPath(directory));
         return 0;
     }
+    if (args.Length == 6 && args[0] == "direct-save")
+    {
+        using var value = JsonDocument.Parse(args[4]);
+        Print(DirectScalarSave.Save(args[1], args[2], args[3], value.RootElement, args[5]));
+        return 0;
+    }
+    if (args.Length == 2 && args[0] == "direct-smoke")
+    {
+        DirectSaveSmoke.Run(args[1]);
+        return 0;
+    }
     if (args.Length == 2 && args[0] == "inspect-source")
     {
         Print(LegacyWorkspace.InspectSource(args[1]));

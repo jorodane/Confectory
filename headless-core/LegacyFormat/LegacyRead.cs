@@ -15,6 +15,7 @@ internal sealed class LegacyRead
     private readonly Dictionary<string, byte[]> original = new(PathComparer);
     private readonly Dictionary<string, byte[]> overlay;
     private long observedBytes;
+    private readonly Func<string, byte[]> rawReader;
     private readonly Dictionary<string, string> locations = new(StringComparer.Ordinal);
     internal Registry? Registry { get; }
     internal Manifest Manifest { get; }
@@ -22,8 +23,9 @@ internal sealed class LegacyRead
     internal LegacySnapshot Snapshot { get; }
     internal Documents Documents { get; }
 
-    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null)
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null)
     {
+        this.rawReader = rawReader ?? File.ReadAllBytes;
         Source = PackPaths.Resolve(source);
         overlay = new(PathComparer);
         if (edits is not null)
@@ -104,7 +106,7 @@ internal sealed class LegacyRead
             if (original.Count >= 32768) throw new InvalidDataException("Source observation limit");
             var info = new FileInfo(path);
             if (info.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
-            bytes = File.ReadAllBytes(path);
+            bytes = rawReader(path);
             if (bytes.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
             observedBytes += bytes.Length;
             if (observedBytes > 128L * 1024 * 1024) throw new InvalidDataException("Source observation byte limit");
@@ -116,7 +118,7 @@ internal sealed class LegacyRead
     internal void VerifySources()
     {
         foreach (var (path, bytes) in original)
-            if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
+            if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !rawReader(path).AsSpan().SequenceEqual(bytes))
                 throw new IOException($"Source changed during observation: {path}");
     }
 

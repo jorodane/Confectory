@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Confectory.Core;
 using NewCore = global::Confectory.Headless.Core;
 
@@ -93,7 +92,7 @@ public sealed partial class LegacyWorkspace : IDisposable
         var read = new LegacyRead(state.Source, state.Edits);
         if (read.Snapshot.SourceDigest != state.BaseDigest)
             throw new IOException("Source changed since workspace creation; input retained");
-        VerifyEdits(read, state.Edits);
+        LegacyScalarEdit.VerifyEdits(read, state.Edits);
         return read;
     }
 
@@ -122,32 +121,9 @@ public sealed partial class LegacyWorkspace : IDisposable
         {
             var read = Read();
             if (read.Snapshot.Revision != expectedRevision) throw new InvalidOperationException("Stale workspace revision; input retained");
-            var registry = read.Registry!;
-            if (PackPaths.Namespace(id) != registry.Project.Namespace)
-                throw new InvalidOperationException("Registered pack is read-only");
-            var element = registry.Get(id, "object");
-            if (!element.Data.TryGetValue(field, out var datum) || datum.Kind != "general" || datum.Scalar is null)
-                throw new InvalidOperationException("Only a directly declared existing scalar may be edited");
-            var fields = SchemaContracts.Fields(registry, id);
-            if (!fields.TryGetValue(field, out var contract) || contract.Kind != "general" || contract.Cardinality != "single" ||
-                contract.Type is not ("bool" or "int" or "long" or "float" or "double" or "string"))
-                throw new InvalidOperationException("Field shape is outside lossless scalar edit scope");
-            if (value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False))
-                throw new ArgumentException("Primitive JSON value required");
-
-            string path = read.ElementPath(id);
-            byte[] bytes = read.Read(path);
-            string text = LegacyRead.Decode(bytes);
-            int start = Offset(text, datum.Loc);
-            var token = ScalarToken.Match(text, start);
-            if (!token.Success || token.Index != start)
-                throw new InvalidDataException("Scalar token location cannot be proved");
-            using (var parsed = JsonDocument.Parse(token.Value))
-                if (!JsonElement.DeepEquals(parsed.RootElement, datum.Scalar.Value))
-                    throw new InvalidDataException("Scalar token does not match parsed declaration");
-            string edited = text[..start] + value.GetRawText() + text[(start + token.Length)..];
+            var (path, bytes) = LegacyScalarEdit.Prepare(read, id, field, value);
             var next = Clone();
-            next.Edits[path] = LegacyRead.Encode(edited, LegacyRead.HasBom(bytes));
+            next.Edits[path] = bytes;
             var candidate = new LegacyRead(state.Source, next.Edits);
             if (candidate.Snapshot.SourceDigest != state.BaseDigest)
                 throw new IOException("Source changed while preparing edit; input retained");
@@ -156,59 +132,11 @@ public sealed partial class LegacyWorkspace : IDisposable
                 throw new InvalidDataException("Candidate value does not match requested value");
             // Metadata-only full structural/schema validation, without TargetTool.
             // Inherited affected objects and registered dependencies are checked.
-            VerifyEdits(candidate, next.Edits);
+            LegacyScalarEdit.VerifyEdits(candidate, next.Edits);
             candidate.VerifySources();
             Persist(next);
             return candidate.Snapshot;
         }
-    }
-
-    private static void VerifyEdits(LegacyRead read, Dictionary<string, byte[]> edits)
-    {
-        if (edits.Count == 0) return;
-        var registry = read.Registry!;
-        foreach (var row in read.Snapshot.Elements.Where(row => edits.ContainsKey(row.Path)))
-        {
-            byte[] original = read.Original(row.Path);
-            byte[] edited = edits[row.Path];
-            if (LegacyRead.HasBom(original) != LegacyRead.HasBom(edited)) throw new InvalidDataException("Overlay changed source encoding");
-            string before = LegacyRead.Decode(original), after = LegacyRead.Decode(edited);
-            var baseline = new Parser(before, row.Path).ParseElement();
-            var fields = SchemaContracts.Fields(registry, baseline.Id);
-            var spans = new List<(int Start, int Length, string Token)>();
-            foreach (var (field, datum) in baseline.Data)
-            {
-                if (datum.Kind != "general" || datum.Scalar is null ||
-                    !row.Declaration.Data.TryGetValue(field, out var next) || next.Kind != "general" || next.Scalar is null ||
-                    !fields.TryGetValue(field, out var shape) || shape.Kind != "general" || shape.Cardinality != "single" ||
-                    shape.Type is not ("bool" or "int" or "long" or "float" or "double" or "string")) continue;
-                var first = ScalarToken.Match(before, Offset(before, datum.Loc));
-                var second = ScalarToken.Match(after, Offset(after, next.Loc));
-                if (!first.Success || !second.Success) throw new InvalidDataException("Overlay scalar location cannot be proved");
-                if (first.Value != second.Value) spans.Add((first.Index, first.Length, second.Value));
-            }
-            foreach (var span in spans.OrderByDescending(span => span.Start))
-                before = before[..span.Start] + span.Token + before[(span.Start + span.Length)..];
-            if (!StringComparer.Ordinal.Equals(before, after)) throw new InvalidDataException("Overlay contains changes outside supported scalar tokens");
-        }
-        RegistryValidation.Validate(registry, registry.Project.Targets.Keys.FirstOrDefault() ?? "common");
-        read.VerifySources();
-    }
-
-    private static readonly Regex ScalarToken = new(@"\G(?:""(?:[^""\\]|\\.)*""|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)", RegexOptions.CultureInvariant);
-
-    private static int Offset(string text, SourceLocation location)
-    {
-        int offset = 0;
-        for (int line = 1; line < location.Line; line++)
-        {
-            offset = text.IndexOf('\n', offset);
-            if (offset < 0) throw new InvalidDataException("Source line out of range");
-            offset++;
-        }
-        int position = checked(offset + location.Column - 1);
-        if (location.Column < 1 || position < 0 || position >= text.Length) throw new InvalidDataException("Source column out of range");
-        return position;
     }
 
     // Export the validated declaration candidate to a NEW file inside this

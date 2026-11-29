@@ -124,3 +124,40 @@ Linux process/file tracing observed exactly three Roslyn compiler starts in the 
 Native Windows, generalized existing function compilation, authoring
 directly back to the original files and integration with the old editor have
 not been verified.
+
+## Explicit one-file direct scalar Save (Linux)
+
+The overlay interface remains read-only with respect to original sources.
+The separate `DirectScalarSave.Save(source, owner, field, value, expectedRevision)`
+API (and CLI below) explicitly updates one existing serialized primitive
+literal in a project-owned registered object .celem. No schema, manifest,
+other declaration or artifact is written. Missing/inherited-only values,
+arrays, references, foreign packs, stale revisions and invalid types are
+rejected; there is no broad save fallback.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll inspect-source PROJECT.cproj
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-save PROJECT.cproj Fixture.App::O0 Count 9 REVISION
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-smoke NEW_EMPTY_DIRECTORY
+```
+
+Use the inspected Revision, and after success use the returned Revision.
+Strict UTF-8 (with or without BOM) is retained; the parsed literal location
+is checked and the candidate is validated by the existing metadata reader.
+The writer holds the existing source-transaction.lock convention exclusively
+through validation, same-directory atomic rename, directory fsync and reopen.
+It checks exact source bytes and selected file identity immediately before
+replacement, and rejects linked/nonordinary targets, non-owner-writable files,
+special permission bits and extended attributes rather than dropping metadata.
+The staging file is flushed and ordinary ownership/mode must match. A no-op
+does not replace the destination.
+
+This is a cooperative writer protocol, not a filesystem compare-and-swap.
+A non-cooperating writer can race the last check and rename, change a directory,
+or edit immediately after verification; no protection against such concurrent
+writers is claimed. Do not mix with uncoordinated source writers. A failure
+before rename leaves declaration files unchanged; an error after rename is
+reported separately as DirectSaveOutcomeException and must be inspected before
+retrying. File and directory flushes are requested; power-loss durability and
+native Windows direct-write support have not been tested. Windows direct Save
+is explicitly blocked; the existing overlay/export remains available.
