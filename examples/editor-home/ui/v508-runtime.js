@@ -80,12 +80,16 @@ function backgroundRuntimeRead(action){if(runtimeStatusRead)return runtimeStatus
 function whenIdle(){return busy?new Promise(resolve=>idleWaiters.add(resolve)):Promise.resolve();}
 // work() deliberately declines a second concurrent action. A queued read must
 // wait for admission rather than cache an undefined result as a failed status.
-let projectMenuRead=null,placedFinderRead=null;
+let projectMenuRead=null,projectRestoreMenu=null,placedFinderRead=null;
 function canFindPlacedDuringRead(){
  return !!(page==='work'&&busy&&placedFinderRead?.activation&&placedFinderRead.project===current?.projectId&&placedFinderRead.generation===view.generation&&
   placedFinderRead.activation===view.scope?.projectActivation&&!actualWorkspace.loading&&!actualWorkspace.officeFinder()&&!$('.modal[aria-modal="true"]'));
 }
-function canOpenProjectMenuDuringRead(){return !!(busy&&projectMenuRead&&projectMenuRead.project===current?.projectId&&projectMenuRead.generation===view.generation&&projectMenuRead.activation===view.scope?.projectActivation&&!actualWorkspace.loading&&!inventoryRequest&&!windows.get('browser')?.browserFilterRequest);}
+function canOpenProjectMenuDuringRead(){
+ const permit=actualWorkspace.loading?projectRestoreMenu:projectMenuRead;
+ return !!(busy&&permit&&permit.project===current?.projectId&&permit.generation===view.generation&&permit.activation===view.scope?.projectActivation&&
+  (actualWorkspace.loading||!inventoryRequest&&!windows.get('browser')?.browserFilterRequest));
+}
 async function readElementStatus(fn,reuseRevision,detachedAlive=null){const scope=current.projectId;for(let attempt=0;attempt<6;attempt++){await whenIdle();if(current.projectId!==scope)throw Error('변경 상태를 읽을 프로젝트가 바뀌었습니다. 입력은 유지됩니다.');let started=false,failure,result;const accepted=reuseRevision?.()===true;await work(async()=>{started=true;try{result=await fn();}catch(error){failure=error;}},'',{flushWorkspace:false,progress:'객체 변경 상태를 확인하는 중…',independentBodyAlive:detachedAlive,useCurrentRevision:accepted,allowProjectMenu:accepted});if(started){if(failure)throw failure;return result;}}throw Error('변경 상태 조회를 시작하지 못했어요. 창을 다시 열어 확인해 주세요. 입력은 유지됩니다.');}
 
 let independentBodyInput=null;
@@ -409,8 +413,8 @@ const openActiveProjectMenu=e=>{
  const anchor=e.currentTarget,early=canOpenProjectMenuDuringRead();
  const scope=current.projectId,generation=view.generation,activation=view.scope?.projectActivation;
  const alive=()=>scope===current?.projectId&&generation===view.generation&&activation===view.scope?.projectActivation;
- const menu=projectMenu({id:current.listingId,title:current.title},e,anchor,early?local=>alive()&&!actualWorkspace.loading&&(local&&canOpenProjectMenuDuringRead()||!busy&&!inventoryLoadScheduled&&!inventoryRequest&&!windows.get('browser')?.browserFilterRequest):null);
- if(early){void (async()=>{await whenIdle();if(alive()&&menu.isConnected)await loadProjectWindowMenu(menu,anchor);})();}else loadProjectWindowMenu(menu,anchor);
+ const menu=projectMenu({id:current.listingId,title:current.title},e,anchor,early?local=>alive()&&(local&&canOpenProjectMenuDuringRead()||!actualWorkspace.loading&&!busy&&!inventoryLoadScheduled&&!inventoryRequest&&!windows.get('browser')?.browserFilterRequest):null);
+ if(early){void (async()=>{await whenIdle();await actualWorkspace.whenReady();if(alive()&&menu.isConnected)await loadProjectWindowMenu(menu,anchor);})();}else loadProjectWindowMenu(menu,anchor);
 };
 $('#title').onclick=openActiveProjectMenu;
 $('#augment').onclick=()=>work(async()=>{await readCurrentView('augmentShow',{});showAugment();},'증강 상태');$('#chat').onclick=showChat;$('#logs-tab').onclick=()=>{retirePublicChat();$('#chat-inner').hidden=true;$('#execution-logs').hidden=false;$('#chat').classList.remove('selected');$('#logs-tab').classList.add('selected');};$('#yogi').onclick=()=>openLocalYogi();$('#worker-finder-bubble').onclick=()=>workspaceFinder.open();$('#nav').onclick=toggleNav;$('#build-target').onclick=showTargets;const projectRun=$('#run'),projectMenuButton=$('#project-menu');
@@ -1103,7 +1107,12 @@ const view=new WebView(connectLocal(),state=>{const changed=current?.projectId!=
 // Reopen read-only view ownership through the existing idempotent contract.
 // Only an unexecuted transport revision rejection is retried; source CAS is untouched.
 async function restoreWorkspaceBindings(bindings,id,primaryPlan=null){
- if(busy)throw Error('view_busy');const restoreStarted=view.performanceEnabled?performance.now():0;busy=true;controls();
+ if(busy)throw Error('view_busy');const restoreStarted=view.performanceEnabled?performance.now():0;
+ // The active project descriptor is available while its independent views
+ // reconnect. Only the read-only local settings entry may use it meanwhile.
+ projectRestoreMenu=current.projectId&&view.scope?.projectActivation
+  ?{project:current.projectId,generation:view.generation,activation:view.scope.projectActivation}:null;
+ busy=true;controls();
  // A resolved retained command already delivered its current revision and state.
  // Reuse that transport cursor only within this serialized restore; stale admission
  // still rereads and retries, and a changed owner/generation retires the sequence.
@@ -1112,7 +1121,7 @@ async function restoreWorkspaceBindings(bindings,id,primaryPlan=null){
  const read=async(endpoint,input)=>{for(let attempt=0;attempt<3;attempt++){if(!fresh||attempt)await view.update();if(!live())throw Error('scope_changed');try{const result=await view.call(endpoint,input,['preparePropertyModels','openEditorView'].includes(endpoint)?{completion:true}:{});if(!live())throw Error('scope_changed');fresh=true;return result;}catch(error){fresh=false;if(error.message!=='stale_revision'||attempt===2)throw error;}}};
  try{if(id&&current.draft?.id!==id){await read('select',{id});if(['object','schema'].includes(current.draft?.kind))await read('schema',{id});else if(!['body','blueprint','blueprint-node','project','pack'].includes(current.draft?.kind))await read('inspectDeclaration',{id});}const initialStatuses=new Map();let preparedStatuses={};const owners=[...new Set(bindings.filter(binding=>binding.mode==='properties').map(binding=>binding.id))];if(owners.length&&owners.some(owner=>!(current.preparedPropertyModels||[]).some(row=>row.id===owner))){try{const ids=primaryPlan?[...new Set([...owners,primaryPlan.id])]:owners;preparedStatuses=await read('preparePropertyModels',{ids,restoreStatuses:true});if(primaryPlan){const proofs=ids.map(owner=>preparedStatuses?.[owner]);const hashes=new Set(proofs.map(proof=>proof?.checkpointHash));const primaryModel=(current.preparedPropertyModels||[]).find(row=>row.id===primaryPlan.id);primaryPlan.version=current.draftVersion?.available===true?JSON.stringify(current.draftVersion):null;primaryPlan.finish(typeof primaryPlan.version==='string'&&hashes.size===1&&typeof [...hashes][0]==='string'&&JSON.stringify(primaryModel)===primaryPlan.schema?preparedStatuses[primaryPlan.id]:null);}}catch{/* Older or dirty project uses ordinary verified restore. */}}
  for(const binding of bindings){const started=view.performanceEnabled?performance.now():0;if(binding.mode==='properties'&&createPreparedDetached(binding.id,{requestedSlot:binding.view,restoring:true})){const row=current.editorViews.find(value=>value.view===binding.view&&value.id===binding.id);const status=preparedStatuses?.[binding.id];if(row&&status)initialStatuses.set(binding.view,{binding:row.authorBinding,status});if(view.performanceEnabled)view.performanceMark('restore-view','restore',started);continue;}const opened=await read('openEditorView',{view:binding.view,id:binding.id,viewMode:binding.mode,restoreSaved:true});if(opened?.accepted===false&&opened.restoreMissingOwner===binding.id){unavailable.push(binding);if(view.performanceEnabled)view.performanceMark('restore-view','restore',started);continue;}if(view.performanceEnabled)view.performanceMark('restore-view','restore',started);if(opened?.initialBrowserDrafts)initialStatuses.set(binding.view,opened.initialBrowserDrafts);}renderEditorViews();const checkpointHashes=new Set([...initialStatuses.values()].map(proof=>proof.status?.checkpointHash)),consistentStatus=initialStatuses.size===bindings.filter(binding=>binding.mode==='properties').length&&checkpointHashes.size===1&&typeof [...checkpointHashes][0]==='string';for(const binding of bindings){const proof=initialStatuses.get(binding.view),status=proof?.status,row=current.editorViews.find(value=>value.view===binding.view&&value.id===binding.id&&value.mode===binding.mode),w=windows.get('editor-'+binding.view);if(consistentStatus&&w&&row&&proof?.binding===row.authorBinding&&status?.state==='ready'&&status.ids?.length===1&&status.ids[0]===binding.id&&status.rows?.length===1&&!status.dirty&&!status.unsaved&&!status.canRecover)w.initialDetachedStatus=status;}for(const binding of bindings)if(!unavailable.includes(binding)&&!current.editorViews.some(row=>row.view===binding.view&&row.id===binding.id&&row.mode===binding.mode))throw Error('view_recovery_failed');return {unavailable};}
- finally{primaryPlan?.finish(null);busy=false;controls();if(view.performanceEnabled)view.performanceMark('restore-total','restore',restoreStarted);}
+ finally{primaryPlan?.finish(null);projectRestoreMenu=null;busy=false;controls();if(view.performanceEnabled)view.performanceMark('restore-total','restore',restoreStarted);}
 }
 function recover(){if(!recovering)recovering=(async()=>{
  const wasBusy=busy;busy=true;controls();
