@@ -106,7 +106,11 @@ internal static class SharedCompositeSmoke
         var definition=definitions["nestedNodes"]!.AsArray().Single(n=>n!["id"]!.ToString()=="box/second");
         var record=new JsonObject{["schema"]=1,["node"]="second",["definitionHash"]=definition!["definitionHash"]!.DeepClone(),
             ["source"]="Console.WriteLine(\"authored \"+value);return value*3;"};
-        Write("graph.json",authored.ToJsonString());Write("box-second.node.json",record.ToJsonString());
+        Write("graph.json",authored.ToJsonString());
+        string recordPrefix="{\r\n  \"schema\" : 1 , \"node\" : \"second\",\r\n  \"so\\u0075rce\" : ";
+        string recordSuffix=" ,\r\n  \"definitionHash\" : "+JsonSerializer.Serialize(record["definitionHash"]!.ToString())+"\r\n}\r\n";
+        Write("box-second.node.json",recordPrefix+JsonSerializer.Serialize(record["source"]!.ToString())+recordSuffix);
+        string nodePath=Path.Combine(app,"box-second.node.json");
         var authoredCompilation=ws.CompileShared(N+"Evaluate","portable");
         Check(authoredCompilation.Success&&authoredCompilation.CompilerInvocations==2&&authoredCompilation.TargetCompileRequests==1,"authored graph and link only; original target validates node");
         var third=authoredCompilation.Closure!;
@@ -114,13 +118,27 @@ internal static class SharedCompositeSmoke
         Run(third,false,-1,"guard False");Run(third,true,18,"guard True\nstep 5\nauthored 6");Oracle(18,"guard True\nstep 5\nauthored 6");
         var warm=ws.CompileShared(N+"Evaluate","portable");
         Check(warm.Success&&warm.CompilerInvocations==0&&warm.TargetCompileRequests==0&&warm.Closure!.Id==third.Id,"authored node warm compile zero");
-        var badRecord=record.DeepClone().AsObject();badRecord["source"]="return missing_value;";
-        Write("box-second.node.json",badRecord.ToJsonString());
+        var before=DirectNodeSave.Inspect(manifest,N+"EvaluateBody","common","box/second");
+        var unchanged=Directory.GetFiles(app).Where(p=>p!=nodePath).Concat(Directory.GetFiles(work,"*",SearchOption.AllDirectories).Where(p=>Path.GetFileName(p)!=".legacy.lock"))
+            .ToDictionary(p=>p,File.ReadAllBytes);
+        string invalid="return + ; // 한글\r\n";
+        var saved=DirectNodeSave.Save(manifest,N+"EvaluateBody","common","box/second",invalid,before.Revision);
+        Check(saved.Changed&&DirectNodeSave.Inspect(manifest,N+"EvaluateBody","common","box/second")==saved.Node&&saved.Node.Text==invalid,"invalid C# text saved and reopened");
+        Check(File.ReadAllText(nodePath)==recordPrefix+JsonSerializer.Serialize(invalid)+recordSuffix,"only exact JSON source token replaced");
+        Check(unchanged.All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"Save leaves all other sources and artifact bytes unchanged");
+        try{DirectNodeSave.Save(manifest,N+"EvaluateBody","common","box/second","return 0;",before.Revision);throw new Exception("Stale node accepted");}
+        catch(InvalidOperationException){Check(true,"stale node revision refused");}
+        Check(DirectNodeSave.Inspect(manifest,N+"EvaluateBody","common","box/second")==saved.Node,"stale Save unchanged");
+        Check(!DirectNodeSave.Save(manifest,N+"EvaluateBody","common","box/second",invalid,saved.Node.Revision).Changed,"exact node no-op");
+        using(var lease=new FileStream(Path.Combine(app,".confectory","source-transaction.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+        {
+            try{DirectNodeSave.Save(manifest,N+"EvaluateBody","common","box/second","return 0;",saved.Node.Revision);throw new Exception("Lease ignored");}
+            catch(IOException){Check(true,"competing writer refused");}
+        }
         Run(third,true,18,"guard True\nstep 5\nauthored 6");
         var failed=ws.CompileShared(N+"Evaluate","portable");
         Check(!failed.Success&&failed.Closure is null&&failed.TargetCompileRequests==1,"invalid authored C# rejected only on explicit Compile");
-        badRecord["source"]="int __fg_reserved=1;return __fg_reserved;";
-        Write("box-second.node.json",badRecord.ToJsonString());
+        saved=DirectNodeSave.Save(manifest,N+"EvaluateBody","common","box/second","int __fg_reserved=1;return __fg_reserved;",saved.Node.Revision);
         failed=ws.CompileShared(N+"Evaluate","portable");
         Check(!failed.Success&&failed.Diagnostics.Contains("NODE_RESERVED_NAME"),"original authored node identifier validation retained");
         Run(third,true,18,"guard True\nstep 5\nauthored 6");
@@ -129,9 +147,20 @@ internal static class SharedCompositeSmoke
         aliasGraph["nodes"]![1]!["graph"]!["nodes"]!.AsArray().Add(aliasNode);Write("graph.json",aliasGraph.ToJsonString());
         try{ws.CompileShared(N+"Evaluate","portable");throw new Exception("Alias accepted");}
         catch(IOException e){Check(e.Message.Contains("one unlinked project-owned record"),"shared node path refused");}
+        try{DirectNodeSave.Inspect(manifest,N+"EvaluateBody","common","box/second");throw new Exception("Shared node save admitted");}
+        catch(IOException){Check(true,"shared node Save refused");}
         Write("graph.json",authored.ToJsonString());
+        string goodRecord=File.ReadAllText(nodePath);
+        Write("box-second.node.json",goodRecord.Replace(recordSuffix,", \"source\" : \"duplicate\""+recordSuffix,StringComparison.Ordinal));
+        try{DirectNodeSave.Inspect(manifest,N+"EvaluateBody","common","box/second");throw new Exception("Duplicate source accepted");}
+        catch(InvalidDataException){Check(true,"duplicate JSON property rejected");}
+        Write("box-second.node.json",goodRecord);
+        try{DirectNodeSave.Inspect(manifest,"Confectory.Build.DotNet::Foreign","common","box/second");throw new Exception("Foreign Save accepted");}
+        catch(InvalidOperationException){Check(true,"foreign node rejected");}
         record["source"]="Console.WriteLine(\"authored \"+value);return value*4;";
-        Write("box-second.node.json",record.ToJsonString());
+        var corrected=DirectNodeSave.Save(manifest,N+"EvaluateBody","common","box/second",record["source"]!.ToString(),
+            DirectNodeSave.Inspect(manifest,N+"EvaluateBody","common","box/second").Revision);
+        Check(corrected.Changed&&corrected.Node.Text==record["source"]!.ToString(),"corrected text-only save");
         var fourth=Build(2);
         Run(fourth,true,24,"guard True\nstep 5\nauthored 6");Oracle(24,"guard True\nstep 5\nauthored 6");
         Run(third,true,18,"guard True\nstep 5\nauthored 6");

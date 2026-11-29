@@ -120,7 +120,7 @@ internal static class SharedBlueprint
     // Only direct project-owned records; do not borrow an imported or shared
     // node, declaration, implementation body, symlink or hard link. Scan
     // registered raw body variants only when authored records are selected.
-    private static JsonObject ReadOwnedNodes(LegacyRead read, Element implementation, Body body, string graphPath, JsonObject graph)
+    internal static JsonObject ReadOwnedNodes(LegacyRead read, Element implementation, Body body, string graphPath, JsonObject graph)
     {
         var records = new JsonObject();
         var selected = BlueprintTree.Nodes(graph).Where(e => e.Node["kind"]?.ToString() == "code").ToArray();

@@ -619,9 +619,9 @@ with by-value primitive inputs and primitive or void return, including
 inside a private composite. The existing graph grammar stores the body
 in a separate schema-1 `.node.json` record (stable node ID, definition hash,
 source). It is **not** a `.csbody` implementation body and the existing
-DirectBodySave operation must not be used to rewrite it. This milestone
-does not introduce node Save or graph authoring. The smoke fixture writes
-its own disposable record as text to exercise the explicit compiler.
+DirectBodySave operation must not be used to rewrite it. The direct node text Save described below updates only this record
+without graph authoring. The smoke initially creates its disposable record
+using the existing format.
 
 Ownership is conservatively proven before lowering: the selected graph
 and node are direct unlinked project-owned files; scan registered raw body
@@ -654,6 +654,51 @@ The original target request count is exposed separately as
 `TargetCompileRequests`: failed requests may reject before invoking Roslyn,
 so `CompilerInvocations` includes direct Roslyn calls and successful target
 compilations, not unobservable compiler launches inside failed requests.
+
+## Direct authored Blueprint node text Save
+
+`DirectNodeSave.Inspect(source, implementation, bodyTarget, node)` returns
+the text and revision. `DirectNodeSave.Save(..., text, expectedRevision)`
+replaces exactly one existing JSON string token. The node argument is the
+existing stable private path (for example `box/second`), not a filesystem
+path. The explicit body variant must be directly declared and project-owned;
+there is no target fallback. The current node definition is independently
+computed by the original pure `featureBlueprintNodes` operation without
+passing authored source or invoking a compiler, and its hash must match
+the record.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll inspect-node PROJECT.cproj Qualified::Implementation common box/second
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll direct-node-save PROJECT.cproj Qualified::Implementation common box/second TEXT_FILE REVISION
+```
+
+The schema-1 envelope must contain exactly one each of schema, node,
+definitionHash and source, with the existing expected types. Duplicate
+properties (even escaped equivalents), malformed JSON, stale definition,
+shared paths, cross-pack owners and unsupported records are refused.
+UTF-8 JSON without BOM is the original compiler-compatible boundary.
+The exact source string token is identified by byte offsets; all surrounding
+bytes (including CRLF, whitespace and the original property spelling) are
+retained. An unchanged decoded string is a byte-exact no-op.
+
+The shared direct text-file transaction is used by both existing body Save
+and node Save: same cooperative source lease, ordinary Linux file metadata
+and one-link checks, staging, fsync, re-observation, atomic single-file
+replacement and read-back verification. For the node, the observed
+declarations, graph and other ownership inputs are included in the revision
+and independently checked after replacement. No noncooperating-writer
+or power-loss guarantee beyond the existing transaction is claimed.
+An uncertain post-replacement acknowledgement requires fresh inspection,
+not automatic retry.
+
+Node Save performs no C# validation, compile, DLL load, Review or execution.
+Syntactically invalid text remains saved and reopens; an explicit later
+Compile can reject it while a prior artifact is still runnable. The
+extended composite smoke verifies exact JSON token replacement, unrelated
+source and compiled artifact bytes, stale revision, no-op, shared path,
+duplicate property, cross-pack refusal, explicit failure and corrected
+text Compile/Run. Graph topology/ports, node creation/deletion, helpers
+and general authoring remain outside this operation.
 
 ## Scoped direct reference replacement and explicit local data insertion
 

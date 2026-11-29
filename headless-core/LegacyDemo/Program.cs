@@ -71,6 +71,16 @@ try
         DirectBodySmoke.Run(args[1]);
         return 0;
     }
+    if (args.Length == 5 && args[0] == "inspect-node")
+    {
+        Print(DirectNodeSave.Inspect(args[1], args[2], args[3], args[4]));
+        return 0;
+    }
+    if (args.Length == 7 && args[0] == "direct-node-save")
+    {
+        Print(DirectNodeSave.Save(args[1], args[2], args[3], args[4], ReadBodyText(args[5]), args[6]));
+        return 0;
+    }
     if (args.Length == 4 && args[0] == "inspect-body")
     {
         Print(DirectBodySave.Inspect(args[1], args[2], args[3]));

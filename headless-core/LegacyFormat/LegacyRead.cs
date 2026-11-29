@@ -120,6 +120,8 @@ internal sealed class LegacyRead
         return overlay.TryGetValue(path, out var candidate) ? candidate : bytes;
     }
 
+    internal string ObservedDigestExcept(string path) => Digest(original.Where(p => p.Key != path).ToDictionary(p => p.Key, p => p.Value, PathComparer));
+
     internal void VerifySources()
     {
         foreach (var (path, bytes) in original)
