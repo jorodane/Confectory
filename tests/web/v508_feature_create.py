@@ -8,6 +8,10 @@ items={'Main':('function','function '+n+'Main () -> int {provide '+n+'Main with 
 items['Attack']=('function','function '+n+'Attack (long amount) -> long {provide '+n+'Attack with '+n+'AttackBody;}')
 items['AttackBody']=('implementation','implementation '+n+'AttackBody for '+n+'Attack (long amount) -> long {body common "Attack.csbody";}')
 items['Rules']=('module','module '+n+'Rules {require '+n+'Attack (long) -> long;default '+n+'Attack with '+n+'AttackBody;}')
+object_count=int(sys.argv[3]) if len(sys.argv)>3 else 3
+assert 3<=object_count<=400
+for index in range(object_count-3):
+ name=f'Extra{index:03}';items[name]=('object','object '+n+name+' extends '+n+'Unit {}')
 (project/'Attack.csbody').write_text('return amount + 1;')
 for name,(kind,text) in items.items():(project/(name+'.celem')).write_text(text)
 (project/'Main.csbody').write_text('return 0;');(project/'project.cproj').write_text('project Owned.Elements version "1" {standalone true;entry '+n+'Main;'+''.join('element '+name+' '+kind+' "'+name+'.celem";' for name,(kind,text) in items.items())+'registry Confectory.Build.DotNet "'+str(repo/'targets/dotnet/pack.cpack')+'";dependency Confectory.Build.DotNet version "0.1.0";target portable Confectory.Build.DotNet::Portable;}');original={p.name:p.read_bytes() for p in project.iterdir()};report=json.loads(Path(sys.argv[2]).resolve().read_text());env=os.environ.copy();env.update(CONFECTORY_UI='web',CONFECTORY_EDITOR_REPO=str(repo),CONFECTORY_HOME_STORAGE=str(storage),CONFECTORY_ENTRY_STORAGE=str(storage),CONFECTORY_MCP_DIRECTORY=str(case/'instances'),CONFECTORY_WEB_PROJECT=str(project/'project.cproj'),CONFECTORY_DOTNET='/workspace/toolchains/dotnet-10.0.401/dotnet');env['PATH']=str(Path(env['CONFECTORY_DOTNET']).parent)+os.pathsep+env['PATH'];log=(case/'host.log').open('w');host=subprocess.Popen(report['run'],cwd=repo,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True);errors=[];external=[];checks=[];traffic=[]
