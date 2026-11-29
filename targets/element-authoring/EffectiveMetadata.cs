@@ -24,7 +24,7 @@ internal static class EffectiveMetadata
       throw new ArgumentException("Prepared ownership proof exceeds workspace budget");
    }
    long observationBytes=0;var observed=new System.Collections.Generic.Dictionary<string,string>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
-   bool indexValidation=readPass?.IndexValidation==true&&schemaView&&validateObjects&&observeSources&&schemaReuseProof&&modelIds is null&&!definitionTypes&&!nativeTypes&&installation is null&&(drafts?.Count??0)==0;
+   bool indexValidation=readPass?.IndexValidation==true&&schemaView&&validateObjects&&observeSources&&(schemaReuseProof||readPass.SchemaValidation)&&modelIds is null&&!definitionTypes&&!nativeTypes&&installation is null&&(drafts?.Count??0)==0;
    var exactCandidate=indexValidation&&reuseCaptured?readPass!.Candidate(project,manifestText,id,selected):null;
    if(exactCandidate is not null)foreach(var pair in exactCandidate.Observed){observed.Add(pair.Key,pair.Value);observationBytes+=System.Text.Encoding.UTF8.GetByteCount(pair.Value);}
 

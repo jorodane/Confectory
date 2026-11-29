@@ -240,13 +240,15 @@ try{
   // Read/discover all resources as in Context, but do not reparse the already
   // validated graph. Compare against a separate immutable candidate snapshot.
   VerifySnapshot(stagedHandle,candidate["units"]!.DeepClone());
+ }else if(reusePrimitive){
+  // The staged declaration has already passed the complete candidate
+  // projection. Still capture the staged workspace and its physical sources.
+  VerifySnapshot(stagedHandle,candidate["units"]!.DeepClone());
+  VerifyRepeatSources(proof:declarationPrepared);
+  if(Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_PRIMITIVE_SCHEMA_REUSED");
  }else{
  if(assignmentOnly||declaration is not null||before[owner]!["kind"]!.ToString()=="schema"){
   var finalContext=System.Text.Json.Nodes.JsonNode.Parse(calls.Context.Invoke(stagedHandle,owner))!;foreach(var row in rows)if(!declarationOnly&&(!Required(finalContext,row!)||(row!["remove"]?.GetValue<bool>()==true?System.Linq.Enumerable.Any(finalContext["providers"]!.AsArray(),r=>r!["function"]!.ToString()==row!["function"]!.ToString()&&r["origin"]!.ToString()==owner):!System.Linq.Enumerable.Any(finalContext["providers"]!.AsArray(),r=>r!["function"]!.ToString()==row!["function"]!.ToString()&&r["implementation"]!.ToString()==row["implementation"]!.ToString()&&r["origin"]!.ToString()==owner&&r["contract"]?["status"]?.ToString()=="valid"))))throw new InvalidOperationException("Final mixed copy/module contract invalid; no changes applied");
-  if(reusePrimitive){
-   VerifyRepeatSources(proof:declarationPrepared);
-   if(Environment.GetEnvironmentVariable("CONFECTORY_UI_TRACE")=="1")Console.Error.WriteLine("CONFECTORY_SLOT_PRIMITIVE_SCHEMA_REUSED");
-  }else{
   string finalManifest=ns+(before[ns+"::ProjectManifest"] is null?"::PackManifest":"::ProjectManifest");var finalDrafts=new System.Text.Json.Nodes.JsonArray();foreach(var source in candidate["units"]!.AsObject())if((!compactClean||!System.Text.Json.Nodes.JsonNode.DeepEquals(source.Value!["draft"],source.Value["original"]))&&source.Key!=owner&&source.Key.StartsWith(ns+"::",StringComparison.Ordinal)&&source.Value!["kind"]?.ToString() is ("object" or "schema" or "module" or "function" or "implementation" or "category" or "concept" or "enum"))finalDrafts.Add(new System.Text.Json.Nodes.JsonObject{["id"]=source.Key,["text"]=source.Value["draft"]!.DeepClone()});var finalRequest=new System.Text.Json.Nodes.JsonObject{["project"]=project,["manifest"]=candidate["units"]![finalManifest]!["draft"]!.DeepClone(),["id"]=owner,["text"]=candidate["units"]![owner]!["draft"]!.DeepClone(),["drafts"]=finalDrafts,["schemaView"]=true,["validateObjects"]=true,["observeSources"]=true};
   var directData=declarationOnly&&rows[0]?["directPropertySave"]?.GetValue<bool>()==true&&before[owner]?["kind"]?.ToString()=="object"&&declaration?["raw"] is null&&declaration?["changes"] is System.Text.Json.Nodes.JsonArray dataChanges&&dataChanges.Count==1&&dataChanges[0]?["type"]?.ToString()=="data"&&dataChanges[0]?["path"] is System.Text.Json.Nodes.JsonArray dataPath&&dataPath.Count==1&&dataChanges[0]?["contract"]?["cardinality"]?.ToString()=="single"&&
      (dataChanges[0]?["contract"]?["kind"]?.ToString()=="reference"||
@@ -265,7 +267,6 @@ try{
   if(finalMetadata["status"]?.ToString()!="available"||finalMetadata["schemaModel"]?["validation"]?["status"]?.ToString()!="valid")throw new InvalidOperationException("Final mixed graph/schema/reference invalid; no changes applied");
   if(repeatProof is not null&&declarationRequest?["reuseLongPreparation"]?.GetValue<bool>()==true)VerifyRepeatSources();
   else if(declaration is not null&&!System.Text.Json.Nodes.JsonNode.DeepEquals(declarationPrepared,System.Text.Json.Nodes.JsonNode.Parse(calls.Metadata.Invoke(declaration["raw"] is not null?"rawOwnerEdits":before[owner]!["kind"]!.ToString()=="schema"?"informationDefinitions":before[owner]!["kind"]!.ToString()is ("function" or "category" or "concept" or "module" or "enum")?"functionPresentation":"mixedOwnerCopyEdits",declarationRequest!.ToJsonString()))))throw new InvalidOperationException("Mixed schema/source dependencies changed; no changes applied");
- }
  }
  }
  if(System.Text.Encoding.UTF8.GetByteCount(candidate["units"]!.ToJsonString())>16777216)throw new ArgumentException("Slot result budget");

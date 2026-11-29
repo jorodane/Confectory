@@ -5,7 +5,7 @@ using System.Text;
 // exact bytes already observed in the same authoring request. Full before
 // validation indexes the affected roots; the after projection has a fresh
 // effective cache and must recheck every original and candidate source.
-internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,string>? format=null,ExactDocumentReadMemo? parsed=null)
+internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,string>? format=null,ExactDocumentReadMemo? parsed=null,Func<Element,Element,bool>? schemaDelta=null)
 {
     // Only one before/after call owns this index. It cannot escape the
     // request or survive a manifest, overlay or source version change.
@@ -46,14 +46,15 @@ internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,
         }
     }
 
-    internal bool IndexValidation=>dataField is not null&&format is not null;
+    internal bool IndexValidation=>SchemaValidation||dataField is not null&&format is not null;
+    internal bool SchemaValidation=>schemaDelta is not null;
     internal int Indexed {get;private set;}
     internal int Revalidated {get;set;}
     internal bool RegistrationReused {get;set;}
     internal void Remember(string project,string manifest,string owner,Element selected,Registry registry,
         Dictionary<string,string> observed,HashSet<string> dependents,int validated)
     {
-        if(!IndexValidation||validated==0||registry.Elements.Count>2048||!selected.Data.ContainsKey(dataField!)||
+        if(!IndexValidation||validated==0||registry.Elements.Count>2048||!SchemaValidation&&!selected.Data.ContainsKey(dataField!)||
            !dependents.Contains(owner)||registry.Elements.Any(pair=>pair.Key!=owner&&!observed.ContainsKey(Path.GetFullPath(pair.Value.Loc.File))))return;
         validation=new(project,manifest,owner,selected,registry,new(registry.Elements,StringComparer.Ordinal),new(observed,observed.Comparer),new(dependents,StringComparer.Ordinal),validated);
         Indexed=validated;
@@ -62,7 +63,9 @@ internal sealed class ExactMetadataReadPass(string? dataField=null,Func<Element,
     {
         var proof=validation;
         if(proof is null||proof.Project!=project||proof.Manifest!=manifest||proof.Owner!=owner||
-           selected.Id!=owner||selected.Kind!="object"||selected.Data.Count!=proof.Original.Data.Count||
+           selected.Id!=owner)return null;
+        if(schemaDelta is not null)return schemaDelta(proof.Original,selected)?proof:null;
+        if(selected.Kind!="object"||selected.Data.Count!=proof.Original.Data.Count||
            !selected.Data.TryGetValue(dataField!,out var next)||!proof.Original.Data.TryGetValue(dataField!,out var prior)||prior.Kind!=next.Kind||
            prior.Kind is not ("general" or "reference")||
            prior.Kind=="reference"&&(!owner.Contains("::",StringComparison.Ordinal)||next.Reference?.StartsWith(owner[..(owner.IndexOf("::",StringComparison.Ordinal)+2)],StringComparison.Ordinal)!=true))return null;
