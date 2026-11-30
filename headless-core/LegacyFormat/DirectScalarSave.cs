@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 using Confectory.Core;
 
 namespace Confectory.Headless.Legacy;
@@ -20,7 +21,7 @@ public static class DirectScalarSave
         string expectedRevision, bool extended) =>
         SaveCoreVerified(source, owner, field, value, expectedRevision, extended).Receipt;
 
-    internal sealed record VerifiedSave(DirectScalarSaveResult Receipt, LegacyRead Verified, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments);
+    internal sealed record VerifiedSave(DirectScalarSaveResult Receipt, LegacyRead Verified, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments, double ObservationMs, double SourceReadMs, double ValidationMs);
 
     internal static VerifiedSave SaveCoreVerified(string source, string owner, string field, JsonElement value,
         string expectedRevision, bool extended) =>
@@ -67,21 +68,28 @@ public static class DirectScalarSave
         string leasePath = Path.Combine(metadata, "source-transaction.lock");
         using var lease = LinuxSourceFiles.AcquireLease(leasePath);
 
+        // Memo is transaction-local, has no authority over any physical
+        // source observation, and copies every cached parsed element.
+        var memo = kind == "object" ? new ExactDocumentReadMemo() : null;
         int loads = 0, reads = 0, parsed = 0;
-        LegacyRead Observe(IReadOnlyDictionary<string, byte[]>? edits = null)
+        double observationMs = 0, sourceReadMs = 0, validationMs = 0;
+        LegacyRead Observe(IReadOnlyDictionary<string, byte[]>? edits = null, bool retainAsView = false)
         {
             if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-            var observed = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot, candidateKind: edits is null ? "object" : kind);
+            long start = Stopwatch.GetTimestamp();
+            var observed = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot, candidateKind: edits is null ? "object" : kind, memo: retainAsView ? null : memo);
+            observationMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             loads++;
             return observed;
         }
         void CountObservation(LegacyRead observed)
         {
             reads += observed.SourceReads;
+            sourceReadMs += observed.SourceReadMilliseconds;
             parsed += observed.Registry!.Statistics.ParsedDocuments.Count;
         }
         VerifiedSave Result(DirectScalarSaveResult receipt, LegacyRead verified) =>
-            new(receipt, verified, loads, reads, parsed);
+            new(receipt, verified, loads, reads, parsed, observationMs, sourceReadMs, validationMs);
         var read = Observe();
         if (read.Registry is null) throw new InvalidOperationException("ProjectPack required for direct source Save");
         if (read.Snapshot.Revision != expectedRevision)
@@ -95,16 +103,18 @@ public static class DirectScalarSave
         var edits = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [path] = bytes };
         var candidate = Observe(edits);
         if (candidate.Snapshot.SourceDigest != read.Snapshot.SourceDigest) throw new IOException("Source changed while validating direct Save");
+        long validating = Stopwatch.GetTimestamp();
         verify(read, candidate, path, bytes);
+        validationMs = Stopwatch.GetElapsedTime(validating).TotalMilliseconds;
         CountObservation(read); CountObservation(candidate);
         string beforeHash = JsonData.HashBytes(original.Bytes), afterHash = JsonData.HashBytes(bytes);
 
         // Independently re-resolve registration paths and observe all current
         // declaration bytes before admitting the single destination.
-        LegacyRead CheckCurrent()
+        LegacyRead CheckCurrent(bool retainAsView = false)
         {
             LinuxSourceFiles.VerifyLease(leasePath, lease);
-            var fresh = Observe();
+            var fresh = Observe(retainAsView: retainAsView);
             if (fresh.Snapshot.Revision != expectedRevision) throw new IOException("Source changed before direct Save; input retained");
             VerifyDestination(fresh, owner, path, kind);
             if (!LinuxSourceFiles.Same(original, LinuxSourceFiles.Capture(path)))
@@ -115,7 +125,7 @@ public static class DirectScalarSave
 
         if (beforeHash == afterHash)
         {
-            var fresh = CheckCurrent();
+            var fresh = CheckCurrent(retainAsView: true);
             return Result(new(owner, field, false, beforeHash, afterHash, expectedRevision), fresh);
         }
 
@@ -154,7 +164,8 @@ public static class DirectScalarSave
                 actual.Stat.Uid != staged.Stat.Uid || actual.Stat.Gid != staged.Stat.Gid ||
                 !actual.Bytes.AsSpan().SequenceEqual(bytes))
                 throw new IOException("Replaced source no longer matches the admitted candidate");
-            var reopened = Observe();
+            // The published view must not retain the transaction memo.
+            var reopened = Observe(retainAsView: true);
             VerifyDestination(reopened, owner, path, kind);
             if (!SameProjection(candidate.Snapshot, reopened.Snapshot))
                 throw new IOException("Registration or source changed before Save acknowledgement");

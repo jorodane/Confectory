@@ -38,7 +38,7 @@ internal static class LoadedSaveSmoke
                 var result=view.SaveData(N+"Item0",field,value);
                 saved=Stopwatch.GetTimestamp();receipt=result.Receipt;view=result.View;
                 Check(result.RegistryLoads==4,"only transaction's four verified registry loads");
-                Console.WriteLine($"SAVE observations {result.ObservedSourceReads}; parsed {result.ParsedDocuments}; published reads {view.SourceReads}");
+                Console.WriteLine($"SAVE observations {result.ObservedSourceReads}; parsed {result.ParsedDocuments}; published reads {view.SourceReads}; observe {result.ObservationMs:F2}; physical reader {result.SourceReadMs:F2}; validate {result.ValidationMs:F2}");
             }
             // Immediate view query, including the inherited consumer.
             long completed=Stopwatch.GetTimestamp();
@@ -77,6 +77,37 @@ internal static class LoadedSaveSmoke
             try{view.SaveData(N+"Item0","Peer",JsonSerializer.SerializeToElement(new Dictionary<string,string>{{"$ref",N+"Missing"}}));throw new Exception("Invalid reference accepted");}
             catch(Confectory.Core.BuildError){Check(true,"invalid reference rejected by existing validation");}
             Check(view.ReadReference(N+"Item1","Peer").Target==lastPeer,"failed reference retains view");
+            void Stale(string label)
+            {
+                try{view.SaveData(N+"Item0","Count",JsonSerializer.SerializeToElement(91));throw new Exception("Changed input accepted");}
+                catch(InvalidOperationException){Check(retained.SequenceEqual(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(manifest)!,"item0.celem"))),"stale "+label+" rejected without write");}
+            }
+            string schema=Path.Combine(root,"lib","fields.celem"), originalSchema=File.ReadAllText(schema);
+            File.WriteAllText(schema,originalSchema.Replace("Count single general int","Count single general long",StringComparison.Ordinal));
+            Stale("registered schema");
+            var changedSchema=view.Refresh();
+            Check(changedSchema.ReadObject(N+"Item1").Fields.Single(f=>f.Name=="Count").Type=="long"&&view.ReadObject(N+"Item1").Fields.Single(f=>f.Name=="Count").Type=="int","schema change is not hidden by transaction memo");
+            var changedValue=changedSchema.SaveData(N+"Item0","Count",JsonSerializer.SerializeToElement(4294967296L));
+            Check(changedValue.View.ReadScalar(N+"Item1","Count").GetInt64()==4294967296L,"new scalar contract validated");
+            // Restore a valid value before reverting schema for the next fixture.
+            view=changedValue.View.SaveData(N+"Item0","Count",JsonSerializer.SerializeToElement(lastCount)).View;
+            File.WriteAllText(schema,originalSchema);
+            view=view.Refresh();retained=File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(manifest)!,"item0.celem"));
+            string originalManifest=File.ReadAllText(manifest);
+            File.WriteAllText(manifest,originalManifest.Replace("dependency Loaded.Lib version \"1\";","dependency Loaded.Lib version \"2\";",StringComparison.Ordinal));
+            Stale("dependency expectation");
+            File.WriteAllText(manifest,originalManifest);
+            string toolFile=Path.Combine(Path.GetDirectoryName(manifest)!,"tool.celem");
+            File.WriteAllText(toolFile,"buildtarget Loaded.App::Tool { tool \"not-executed.dll\"; }");
+            File.WriteAllText(manifest,originalManifest[..originalManifest.LastIndexOf('}')]+ " element Tool buildtarget \"tool.celem\"; target portable Loaded.App::Tool; }");
+            Stale("manifest/target");
+            var targetView=view.Refresh();
+            var targetSaved=targetView.SaveData(N+"Item0","Count",JsonSerializer.SerializeToElement(lastCount+1));
+            Check(targetSaved.View.ReadScalar(N+"Item1","Count").GetInt32()==lastCount+1,"explicit changed target metadata Save without compiler");
+            File.WriteAllText(toolFile,"buildtarget Loaded.App::Tool { tool \"other-not-executed.dll\"; }");
+            try{targetSaved.View.SaveData(N+"Item0","Count",JsonSerializer.SerializeToElement(92));throw new Exception("Target declaration change accepted");}
+            catch(InvalidOperationException){Check(true,"changed target declaration rejected");}
+
         }
         Console.WriteLine("PASS loaded Save publication");
     }

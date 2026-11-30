@@ -1,4 +1,5 @@
 using System.Text;
+using System.Diagnostics;
 using System.Text.Json;
 using Confectory.Core;
 
@@ -17,6 +18,7 @@ internal sealed class LegacyRead
     private long observedBytes;
     private bool sealedRead;
     internal int SourceReads { get; private set; }
+    internal double SourceReadMilliseconds { get; private set; }
     internal void SealSavedSnapshot()
     {
         if (overlay.Count != 0) throw new InvalidOperationException("Saved-source snapshot cannot publish overlays");
@@ -26,7 +28,9 @@ internal sealed class LegacyRead
     {
         if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot observe new disk inputs; explicitly refresh");
         SourceReads++;
-        return rawReader(path);
+        long start = Stopwatch.GetTimestamp();
+        try { return rawReader(path); }
+        finally { SourceReadMilliseconds += Stopwatch.GetElapsedTime(start).TotalMilliseconds; }
     }
     private readonly Func<string, byte[]> rawReader;
     private readonly Dictionary<string, string> locations = new(StringComparer.Ordinal);
@@ -36,7 +40,7 @@ internal sealed class LegacyRead
     internal LegacySnapshot Snapshot { get; }
     internal Documents Documents { get; }
 
-    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object")
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null)
     {
         this.rawReader = rawReader ?? File.ReadAllBytes;
         Source = PackPaths.Resolve(source);
@@ -45,7 +49,7 @@ internal sealed class LegacyRead
             foreach (var edit in edits) overlay.Add(edit.Key, edit.Value);
         var statistics = new BuildStatistics();
         // The supplied reader disables Documents' persistent parsing cache.
-        Documents = new Documents("", statistics, Read);
+        Documents = new Documents("", statistics, Read, memo);
         Manifest = Documents.Manifest(Source);
         var packs = new List<LegacyPack>();
         var elements = new List<LegacyElement>();
@@ -102,6 +106,7 @@ internal sealed class LegacyRead
             if (!elements.Any(row => PathComparer.Equals(row.Path, path) && row.Declaration.Kind == candidateKind &&
                                     PackPaths.Namespace(row.Declaration.Id) == Manifest.Namespace))
                 throw new InvalidDataException("Candidate addresses a non-owned or wrong-kind declaration");
+        Registry?.ValidateExactRegistration();
         VerifySources();
         string digest = Digest(original);
         string revision = JsonData.Digest(new { source = digest, overlays = Digest(overlay) });

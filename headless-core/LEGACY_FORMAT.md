@@ -818,6 +818,58 @@ whole-flow speedup is asserted from these samples. No Win32 or GUI
 performance is claimed. Further work should address transaction
 observation/validation cost without weakening its physical checks.
 
+## Transaction-local exact parsing reuse on direct data Save
+
+The four physical observations remain independent. On scalar/reference
+object Save only, the first three may use the existing core
+`ExactDocumentReadMemo`. It keys an element parse by canonical path and
+exact independently observed bytes, copies mutable declarations, and
+does not retain validation/ownership decisions. Each registry independently
+loads manifests, registers all paths and performs the same semantic checks.
+`LegacyRead` additionally revalidates exact registrations before its
+existing full byte verification. Existing Linux file identity,
+permissions, lease, candidate validation, fresh pre-replacement and
+final physical checks are unchanged. The final reopened registry is
+deliberately parsed without the memo: it is both an independent proof
+and an immutable published view that must not retain the transaction
+cache. No-op likewise publishes a freshly parsed final registry.
+The memo is bounded by the existing implementation, and does not cross
+transactions or projects. Schema Save does not opt in.
+
+Profiled using the actual `loaded-save ... after` API, baseline and
+candidate binaries both carrying the same counters, six mixed scalar/ref
+saves per run in two opposite orders. Linux .NET 10.0.401:
+
+| Objects | Run | Baseline whole ms | Memo whole ms |
+| --- | --- | ---: | ---: |
+| 40 | 1 | 39.04 | 36.12 |
+| 40 | 2 | 39.28 | 40.63 |
+| 400 | 1 | 423.95 | 364.39 |
+| 400 | 2 | 437.84 | 343.35 |
+
+Each changed Save retains four registry loads and 396/3,636 raw-source
+observations (40/400). Element/manifest parser counts fall from 180 to 97
+and 1,620 to 817 respectively. The remaining exact registry observation
+stage includes parsing, path resolution, snapshot construction, hashing
+and I/O; it is not a pure parser timer. For 400 objects, its paired medians
+were 377.19 → 316.61 and 367.76 → 314.79 ms. Physical raw-reader medians
+were 61.63 → 61.89 and 64.65 → 57.47 ms; counts remain unchanged.
+The separate candidate validation interval was 35.75 → 17.70 and
+42.74 → 19.94 ms (includes its final byte reread; the exact memo also
+uses the existing detached element copy implementation instead of JSON
+clone). These intervals overlap in the physical-reader counter, and
+are not additive categories. No validation was omitted.
+Publication remains a sub-millisecond remainder. Small-project timing
+is effectively mixed; the reproducible gain is the 400-object scope.
+The full observation/ownership path still dominates and remains the next
+bottleneck; no timestamp or watcher shortcuts are introduced.
+
+Regression includes changed registered schema (new long type accepted
+only with new revision), dependency expectation, manifest target and
+target declaration, external unrelated edits, invalid typed references,
+old immutable views, different project with identical IDs, no-op and
+direct source Save conflict/protection tests.
+
 ## Scoped direct reference replacement and explicit local data insertion
 
 `DirectDataSave.Save(source, owner, field, value, expectedRevision)` extends
