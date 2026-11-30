@@ -21,7 +21,7 @@ public static class DirectScalarSave
         string expectedRevision, bool extended) =>
         SaveCoreVerified(source, owner, field, value, expectedRevision, extended).Receipt;
 
-    internal sealed record VerifiedSave(DirectScalarSaveResult Receipt, LegacyRead Verified, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments, double ObservationMs, double SourceReadMs, double ValidationMs);
+    internal sealed record VerifiedSave(DirectScalarSaveResult Receipt, LegacyRead Verified, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments, double ObservationMs, double SourceReadMs, double ValidationMs, int EquivalentCheckpoints);
 
     internal static VerifiedSave SaveCoreVerified(string source, string owner, string field, JsonElement value,
         string expectedRevision, bool extended) =>
@@ -71,7 +71,7 @@ public static class DirectScalarSave
         // Memo is transaction-local, has no authority over any physical
         // source observation, and copies every cached parsed element.
         var memo = kind == "object" ? new ExactDocumentReadMemo() : null;
-        int loads = 0, reads = 0, parsed = 0;
+        int loads = 0, reads = 0, parsed = 0, equivalent = 0;
         double observationMs = 0, sourceReadMs = 0, validationMs = 0;
         LegacyRead Observe(IReadOnlyDictionary<string, byte[]>? edits = null, bool retainAsView = false)
         {
@@ -89,7 +89,7 @@ public static class DirectScalarSave
             parsed += observed.Registry!.Statistics.ParsedDocuments.Count;
         }
         VerifiedSave Result(DirectScalarSaveResult receipt, LegacyRead verified) =>
-            new(receipt, verified, loads, reads, parsed, observationMs, sourceReadMs, validationMs);
+            new(receipt, verified, loads, reads, parsed, observationMs, sourceReadMs, validationMs, equivalent);
         var read = Observe();
         if (read.Registry is null) throw new InvalidOperationException("ProjectPack required for direct source Save");
         if (read.Snapshot.Revision != expectedRevision)
@@ -114,6 +114,23 @@ public static class DirectScalarSave
         LegacyRead CheckCurrent(bool retainAsView = false)
         {
             LinuxSourceFiles.VerifyLease(leasePath, lease);
+            if (kind == "object" && !retainAsView)
+            {
+                int beforeReads = read.SourceReads;
+                double beforeMs = read.SourceReadMilliseconds;
+                long started = Stopwatch.GetTimestamp();
+                if (read.ProveIntermediateEquivalent())
+                {
+                    observationMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    reads += read.SourceReads - beforeReads;
+                    sourceReadMs += read.SourceReadMilliseconds - beforeMs;
+                    equivalent++;
+                    VerifyDestination(read, owner, path, kind);
+                    if (!LinuxSourceFiles.Same(original, LinuxSourceFiles.Capture(path)))
+                        throw new IOException("Source identity or bytes changed before direct Save; input retained");
+                    return read;
+                }
+            }
             var fresh = Observe(retainAsView: retainAsView);
             if (fresh.Snapshot.Revision != expectedRevision) throw new IOException("Source changed before direct Save; input retained");
             VerifyDestination(fresh, owner, path, kind);

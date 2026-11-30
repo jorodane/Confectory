@@ -870,6 +870,62 @@ target declaration, external unrelated edits, invalid typed references,
 old immutable views, different project with identical IDs, no-op and
 direct source Save conflict/protection tests.
 
+## Intermediate physical equivalence checkpoint
+
+Changed single-object data Save now uses a bounded existing-registration
+proof at the **pre-replacement intermediate checkpoint only**. The
+initial registry and candidate still materialize independently, and the
+final post-replacement registry still materializes and parses independently.
+The original revision must already match; no old published view supplies
+authority. For no-op, schema Save, more than 2,048 declared locators, or
+an inventory whose exact original source set does not match its registered
+manifests and elements, use the full existing registry path instead.
+
+The proof reads the project manifest and all registered pack manifests
+as exact bytes before following their previously parsed locators. It
+re-resolves every pack registration and declaration's owned path,
+checks the canonical path against the original observed inventory, and
+performs the same Linux regular-file snapshot read on every source,
+including size limits and fd/path identity checks. It refuses changed
+bytes or redirected paths, even if alternate files contain equal bytes.
+The existing Registry exact registration proof performs a fresh
+independent locator recheck (complete within the 2,048 bound), followed
+by the original second full physical read and byte comparison.
+No path evidence is retained between those two passes, and no timestamps,
+watchers or validation-result heuristics are used. The destination's
+fresh ownership check and exact Capture identity/metadata/bytes check,
+lease, staged fsync, replacement and final projection check remain
+unchanged. Changed inputs fail closed; no automatic rebase or retry.
+
+The physical proof is tested directly between initial load and the
+intermediate checkpoint, with object, schema, project manifest/dependency,
+registered pack manifest and same-byte symlink redirection changes. The
+actual loaded Save API tests also verify stale inputs, prior view retention,
+reference validation, no-op, project isolation and fresh final publication.
+
+The paired/reversed synthetic benchmark uses six mixed scalar/reference
+saves per process, Linux .NET 10.0.401. The final candidate retains
+396/3,636 raw-source reads per changed Save (40/400), but constructs three
+full registries plus one equivalence checkpoint instead of four. Parsed
+manifest/element counts become 94/814 rather than 97/817; the gain is
+mainly avoided reconstruction and redundant semantic representation,
+not parse reuse. Whole Save + immediate inherited object query medians:
+
+| Objects | Run | Full intermediate registry ms | Equivalence ms |
+| --- | ---: | ---: | ---: |
+| 40 | 1 | 39.08 | 32.46 |
+| 40 | 2 | 36.48 | 32.92 |
+| 400 | 1 | 366.92 | 321.66 |
+| 400 | 2 | 373.24 | 379.03 |
+| 400 | 3 | 363.30 | 321.25 |
+| 400 | 4 | 367.82 | 307.25 |
+
+Pooled medians are 36.92 → 32.46 ms and 363.30 → 329.95 ms.
+One 400-object comparison increased by about 1.6%; timing variability
+remains. The physical read calls do not decrease and the final independent
+check remains the primary publication boundary. No stronger guarantee
+against noncooperating writers or power loss is claimed.
+
 ## Scoped direct reference replacement and explicit local data insertion
 
 `DirectDataSave.Save(source, owner, field, value, expectedRevision)` extends

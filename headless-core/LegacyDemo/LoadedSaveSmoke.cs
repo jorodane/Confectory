@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Confectory.Headless.Legacy;
+using Confectory.Core;
 
 internal static class LoadedSaveSmoke
 {
@@ -37,8 +38,8 @@ internal static class LoadedSaveSmoke
             {
                 var result=view.SaveData(N+"Item0",field,value);
                 saved=Stopwatch.GetTimestamp();receipt=result.Receipt;view=result.View;
-                Check(result.RegistryLoads==4,"only transaction's four verified registry loads");
-                Console.WriteLine($"SAVE observations {result.ObservedSourceReads}; parsed {result.ParsedDocuments}; published reads {view.SourceReads}; observe {result.ObservationMs:F2}; physical reader {result.SourceReadMs:F2}; validate {result.ValidationMs:F2}");
+                Check(result.RegistryLoads==3&&result.EquivalentCheckpoints==1,"three full registries and one equivalent physical checkpoint");
+                Console.WriteLine($"SAVE observations {result.ObservedSourceReads}; parsed {result.ParsedDocuments}; published reads {view.SourceReads}; equivalence {result.EquivalentCheckpoints}; observe {result.ObservationMs:F2}; physical reader {result.SourceReadMs:F2}; validate {result.ValidationMs:F2}");
             }
             // Immediate view query, including the inherited consumer.
             long completed=Stopwatch.GetTimestamp();
@@ -57,6 +58,7 @@ internal static class LoadedSaveSmoke
         Check(beforeFiles.Where(p=>Path.GetFileName(p.Key)!="item0.celem").All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"unrelated source bytes unchanged");
         if(mode=="smoke")
         {
+            if(OperatingSystem.IsLinux()) ExerciseIntermediateProof(manifest,root);
             var reopened=view.Refresh();
             Check(reopened.Revision==view.Revision&&reopened.ReadScalar(N+"Item1","Count").GetInt32()==lastCount&&reopened.ReadReference(N+"Item1","Peer")==view.ReadReference(N+"Item1","Peer"),"published view equals fresh reopen");
             int reads=view.SourceReads,parsed=view.ParsedDocuments;
@@ -110,6 +112,45 @@ internal static class LoadedSaveSmoke
 
         }
         Console.WriteLine("PASS loaded Save publication");
+    }
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    static void ExerciseIntermediateProof(string manifest,string root)
+    {
+        LegacyRead Capture()=>new(manifest,rawReader:LinuxSourceFiles.ReadSnapshot,memo:new ExactDocumentReadMemo());
+        var observed=Capture();
+        int count=observed.SourceReads,parsed=observed.Registry!.Statistics.ParsedDocuments.Count;
+        Check(observed.ProveIntermediateEquivalent()&&observed.SourceReads==2*count&&observed.Registry.Statistics.ParsedDocuments.Count==parsed,
+            "intermediate proof independently rereads every source twice without parsing");
+        void Reject(string path,string content,string label)
+        {
+            var before=Capture();
+            byte[] original=File.ReadAllBytes(path);
+            File.WriteAllText(path,content);
+            try
+            {
+                try{before.ProveIntermediateEquivalent();throw new Exception("Changed input accepted");}
+                catch(IOException){Check(true,"intermediate "+label+" rejected");}
+            }
+            finally{File.WriteAllBytes(path,original);}
+        }
+        string app=Path.GetDirectoryName(manifest)!;
+        string item=Path.Combine(app,"item2.celem");
+        Reject(item,File.ReadAllText(item)+" // changed","object bytes");
+        string schema=Path.Combine(root,"lib","fields.celem");
+        Reject(schema,File.ReadAllText(schema).Replace("Count single general int","Count single general long"),"schema");
+        Reject(manifest,File.ReadAllText(manifest).Replace("dependency Loaded.Lib version \"1\";","dependency Loaded.Lib version \"2\";"),"manifest/dependency");
+        string pack=Path.Combine(root,"lib","pack.cpack");
+        Reject(pack,File.ReadAllText(pack)+" // changed","registered pack manifest");
+        var topology=Capture();
+        string copy=Path.Combine(app,"same-bytes.celem"), backup=Path.Combine(app,"item2.backup");
+        File.Copy(item,copy);File.Move(item,backup);File.CreateSymbolicLink(item,copy);
+        try
+        {
+            try{topology.ProveIntermediateEquivalent();throw new Exception("Redirect admitted");}
+            catch(IOException){Check(true,"intermediate same-byte locator redirect rejected");}
+        }
+        finally{File.Delete(item);File.Move(backup,item);File.Delete(copy);}
+        Check(Capture().ProveIntermediateEquivalent(),"restored exact topology admitted");
     }
     static double Median(List<double> values){var sorted=values.Order().ToArray();return (sorted[(sorted.Length-1)/2]+sorted[sorted.Length/2])/2;}
 }

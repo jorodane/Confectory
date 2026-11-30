@@ -17,6 +17,7 @@ internal sealed class LegacyRead
     private readonly Dictionary<string, byte[]> overlay;
     private long observedBytes;
     private bool sealedRead;
+    private readonly bool exactRegistration;
     internal int SourceReads { get; private set; }
     internal double SourceReadMilliseconds { get; private set; }
     internal void SealSavedSnapshot()
@@ -43,6 +44,7 @@ internal sealed class LegacyRead
     internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null)
     {
         this.rawReader = rawReader ?? File.ReadAllBytes;
+        exactRegistration = memo is not null;
         Source = PackPaths.Resolve(source);
         overlay = new(PathComparer);
         if (edits is not null)
@@ -147,6 +149,63 @@ internal sealed class LegacyRead
         foreach (var (path, bytes) in original)
             if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !ReadSource(path).AsSpan().SequenceEqual(bytes))
                 throw new IOException($"Source changed during observation: {path}");
+    }
+
+    // A pre-replacement equivalence proof, not a new semantic model. The
+    // already parsed manifests define all registered inputs; their exact
+    // observed bytes must still match before following their locators.
+    // Two complete physical byte observations are retained.
+    internal bool ProveIntermediateEquivalent()
+    {
+        if (sealedRead || !exactRegistration || overlay.Count != 0 || Registry is not { } registry ||
+            locations.Count > 2048 ||
+            original.Count != Snapshot.Packs.Length + Snapshot.Elements.Length ||
+            locations.Count != Snapshot.Elements.Length)
+            return false;
+        var seen = new HashSet<string>(PathComparer);
+        void Observe(string path)
+        {
+            if (!original.TryGetValue(path, out var expected) || !seen.Add(path) ||
+                !PathComparer.Equals(PackPaths.Resolve(path), path) ||
+                new FileInfo(path).Length > 4 * 1024 * 1024 ||
+                !ReadSource(path).AsSpan().SequenceEqual(expected))
+                throw new IOException("Source changed before direct Save; input retained");
+        }
+        void CheckManifestPath(string ns, string path)
+        {
+            if (!registry.Paths.TryGetValue(ns, out var expected) || !PathComparer.Equals(path, expected))
+                throw new IOException("Registered manifest path changed before direct Save");
+            Observe(path);
+        }
+        if (!PathComparer.Equals(PackPaths.Resolve(Source), Source))
+            throw new IOException("Project path changed before direct Save");
+        CheckManifestPath(registry.Project.Namespace, Source);
+        foreach (var (ns, locator) in registry.Project.Registry)
+            CheckManifestPath(ns, PackPaths.Resolve(Path.Combine(Path.GetDirectoryName(Source)!, locator.Path)));
+        foreach (var (ns, pack) in registry.Packs)
+        {
+            string root = Path.GetDirectoryName(registry.Paths[ns])!;
+            foreach (var (local, locator) in pack.Elements)
+            {
+                string path = PackPaths.Owned(root, locator.Path, locator.Loc);
+                if (!locations.TryGetValue(ns + "::" + local, out var expected) || !PathComparer.Equals(path, expected))
+                    throw new IOException("Registered declaration path changed before direct Save");
+                Observe(path);
+            }
+        }
+        if (seen.Count != original.Count)
+            throw new IOException("Incomplete source equivalence proof");
+        // A fresh independent topology check and original complete reread.
+        // No filesystem path observation is cached across either pass.
+        foreach (var (ns, locator) in registry.Project.Registry)
+            if (!PathComparer.Equals(PackPaths.Resolve(Path.Combine(Path.GetDirectoryName(Source)!, locator.Path)), registry.Paths[ns]))
+                throw new IOException("Registered manifest path changed during equivalence proof");
+        // Existing Registry proof re-resolves every recorded locator using
+        // a new component map for this pass. The 2,048-locator cap above
+        // guarantees the original registration recorded the complete set.
+        registry.ValidateExactRegistration();
+        VerifySources();
+        return true;
     }
 
     private static string Digest(Dictionary<string, byte[]> sources) => JsonData.Digest(sources

@@ -5,7 +5,7 @@ namespace Confectory.Headless.Legacy;
 
 public sealed record LoadedField(string Name, string Kind, string Cardinality, string Type,
     string DeclarationOrigin, bool HasValue, string? DatumOrigin, JsonElement? Scalar, string? Reference);
-public sealed record LoadedDataSaveResult(DirectScalarSaveResult Receipt, LegacyLoadedProject View, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments, double ObservationMs, double SourceReadMs, double ValidationMs);
+public sealed record LoadedDataSaveResult(DirectScalarSaveResult Receipt, LegacyLoadedProject View, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments, double ObservationMs, double SourceReadMs, double ValidationMs, int EquivalentCheckpoints);
 public sealed record LoadedObject(string Revision, string Id, string? Parent, string? Description, LoadedField[] Fields);
 
 // Explicit saved-declaration snapshot. No mutable Registry/Element escapes.
@@ -47,7 +47,7 @@ public sealed class LegacyLoadedProject
     {
         var committed = DirectScalarSave.SaveCoreVerified(Source, owner, field, value, Revision, extended: true);
         return new(committed.Receipt, new LegacyLoadedProject(committed.Verified), committed.RegistryLoads,
-            committed.ObservedSourceReads, committed.ParsedDocuments, committed.ObservationMs, committed.SourceReadMs, committed.ValidationMs);
+            committed.ObservedSourceReads, committed.ParsedDocuments, committed.ObservationMs, committed.SourceReadMs, committed.ValidationMs, committed.EquivalentCheckpoints);
     }
 
     public LoadedObject ReadObject(string id)
