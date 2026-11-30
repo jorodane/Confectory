@@ -1,0 +1,1 @@
+function Probe.App::Guard (bool enabled) -> bool { provide Probe.App::Guard with Probe.App::GuardBody; }

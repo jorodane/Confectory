@@ -17,6 +17,10 @@ def start(label):
         (fixture/".confectory-web-disposable").touch()
         command.insert(2,"--trusted-sample")
         command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"trusted.strace"),*command]
+    if label=="blueprint":
+        subprocess.run([dotnet,str(dll),"--prepare-blueprint",str(fixture)],check=True)
+        command.insert(2,"--trusted-blueprint")
+        command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"blueprint.strace"),*command]
     if label=="correctness":command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
     proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
@@ -434,9 +438,83 @@ def trusted_flow(browser):
     trace_lines=trace.read_text().splitlines()
     assert any("csc.dll" in line for line in trace_lines), "Run did not exercise Roslyn"
     return {"counts":[7,9,-1],"successfulOutputs":[14,18]}
+def blueprint_flow(browser):
+    proc,url,tokens,fixture=start("blueprint")
+    contexts=[]
+    trace=evidence/"blueprint.strace"
+    item="Probe.App::Item0"
+    try:
+        writer,p=page_login(browser,url,tokens["writerA"],"shared")
+        host,q=page_login(browser,url,tokens["host"],"shared")
+        contexts += [writer,host]
+        for page in (p,q):
+            page.locator("#open").click()
+            wait_value(page,0,7)
+        assert q.locator("#blueprint-structure").text_content()==""
+        assert q.locator("#run").is_disabled()
+        assert p.locator("#run").is_hidden()
+        before_read=trace.stat().st_size
+        for page in (p,q):
+            page.locator("#blueprint-open").click()
+            structure=page.locator("#blueprint-structure")
+            for cell in ("true → box","false → exit:skip","first · Probe.App::Step","second · Probe.App::Step"):
+                structure.get_by_text(cell,exact=True).wait_for()
+        with trace.open("rb") as file:
+            file.seek(before_read)
+            segment=file.read()
+        assert b"execve(" not in segment and b".dll" not in segment
+        graph=api(url,tokens["host"],"/api/blueprint")
+        selection={"version":api(url,tokens["host"],"/api/object/"+item)["value"]["version"],
+                   "bodyRevision":graph["revision"]}
+        for token in (tokens["writerA"],tokens["reader"]):
+            api(url,token,"/api/run",selection,403)
+        api(url,tokens["host"],"/api/run",{**selection,"bodyRevision":"stale"},409)
+        def run(expected):
+            q.locator("#run").click()
+            q.wait_for_function("!document.querySelector('#run').disabled",timeout=90000)
+            output=q.locator("#run-result").text_content()
+            assert expected in output, output
+            return output
+        first=run("출력 9 · 저장 값 7")
+        assert "분기 true" in first
+        card(p,0).get_by_role("button",name="점유",exact=True).click()
+        card(p,0).locator("input").fill("-2147483648")
+        assert run("출력 9 · 저장 값 7")==first
+        before_save=trace.stat().st_size
+        save_click(p,0,-2147483648)
+        wait_value(q,0,-2147483648)
+        with trace.open("rb") as file:
+            file.seek(before_save)
+            segment=file.read()
+        assert b"execve(" not in segment and b".dll" not in segment
+        api(url,tokens["host"],"/api/run",selection,409)
+        false_result=run("출력 -1 · 저장 값 -2147483648")
+        assert "분기 false" in false_result
+        # Step throws on negative input, proving it was skipped on this branch.
+        save_click(p,0,2147483647)
+        wait_value(q,0,2147483647)
+        failure=run("Run failed")
+        assert "overflow" in failure.lower() and graph["revision"] in failure
+        for path in ("graph.json","step.csbody","step.celem","target/portable.celem"):
+            dependency=fixture/path
+            original=dependency.read_bytes()
+            dependency.write_bytes(original+b" ")
+            failure=run("Saved sample verification failed")
+            assert path in failure and "출력" not in failure
+            dependency.write_bytes(original)
+        print("PASS Blueprint read-only cells, both saved branches, skipped calls, stale/role/drift rejection, trace-clean read and Save")
+    finally:
+        for context in contexts:context.close()
+        stop(proc)
+        shutil.rmtree(fixture)
+    lines=trace.read_text()
+    assert "Confectory.Build.DotNet.dll" in lines and "csc.dll" in lines
+    return {"branches":[True,False],"outputs":[9,-1]}
+
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
     try:
+        blueprint=blueprint_flow(browser)
         trusted=trusted_flow(browser)
         rows=[]
         for trial in range(3):
@@ -449,7 +527,7 @@ launches=[l for l in lines if "execve(" in l]
 project_dlls=[l for l in lines if ("openat(" in l or "openat2(" in l or "open(" in l) and ".dll" in l and ("confectory-web-correctness-" in l or "csc.dll" in l or "/targets/dotnet/" in l)]
 assert len(launches)==1 and not project_dlls, (launches,project_dlls)
 print("PASS server runtime compiler launches 0, project DLL opens 0")
-(evidence/"results.json").write_text(json.dumps({"runs":rows,"checks":checks,"trusted":trusted},indent=2))
+(evidence/"results.json").write_text(json.dumps({"runs":rows,"checks":checks,"trusted":trusted,"blueprint":blueprint},indent=2))
 for mode in ("baseline","shared"):
     rr=[r for r in rows if r["mode"]==mode]
     print(mode,{k:round(statistics.median(r[k] for r in rr),2) for k in ("connectMs","connectToFirstInputMs","openToFirstReadyMs","openToFirstInputMs","openToAllMs","initialPayloadBytes")}, "remote ms",round(statistics.median(x["remoteMs"] for r in rr for x in r["saves"]),2),"repeat payload bytes",statistics.median(x["payloadBytes"] for r in rr for x in r["saves"]))

@@ -1,0 +1,13 @@
+project Probe.App version "1" {
+  registry Confectory.Build.DotNet "target/pack.cpack";
+  dependency Confectory.Build.DotNet version "0.1.0";
+  target portable Confectory.Build.DotNet::Portable;
+  element Public schema "public.celem";
+  element Item0 object "item0.celem";
+  element Evaluate function "evaluate.celem";
+  element EvaluateBody implementation "evaluate-body.celem";
+  element Guard function "guard.celem";
+  element GuardBody implementation "guard-body.celem";
+  element Step function "step.celem";
+  element StepBody implementation "step-body.celem";
+}

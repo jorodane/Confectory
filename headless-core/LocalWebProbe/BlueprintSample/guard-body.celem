@@ -1,0 +1,1 @@
+implementation Probe.App::GuardBody for Probe.App::Guard (bool enabled) -> bool { body common "guard.csbody"; }

@@ -5,7 +5,7 @@ using System.Text.Json;
 using Confectory.Core;
 using Confectory.Headless.Legacy;
 
-sealed class TrustedProject
+sealed partial class TrustedProject
 {
     const string ObjectFile = "item0.celem";
     const string Entry = "Probe.App::Evaluate";
@@ -18,7 +18,8 @@ sealed class TrustedProject
         "library/tool.celem", "evaluate.celem", "evaluate-body.celem", BodyFile
     ];
 
-    readonly Dictionary<string, byte[]> approved = Files.ToDictionary(path => path, Embedded);
+    readonly Dictionary<string, byte[]> approved;
+    public bool IsBlueprint { get; }
     readonly string root;
     (string Project, string Body, string Hash)? approval;
 
@@ -49,8 +50,10 @@ sealed class TrustedProject
         Original(body) || approval == (project, body.Revision, body.BodyHash);
     public string Manifest => Path.Combine(root, "project.cproj");
 
-    public TrustedProject(string directory)
+    public TrustedProject(string directory, bool blueprint = false)
     {
+        IsBlueprint = blueprint;
+        approved = blueprint ? BlueprintFiles() : Files.ToDictionary(path => path, Embedded);
         root = Path.GetFullPath(directory);
         if (!OperatingSystem.IsLinux() || PackPaths.Resolve(root) != root)
             throw new IOException("An unlinked Linux copy of TrustedSample is required");
@@ -60,10 +63,12 @@ sealed class TrustedProject
         Verify(ReadCount());
     }
 
-    static byte[] Embedded(string path)
+    static byte[] Embedded(string path) => Resource(ResourcePrefix + path.Replace('/', '.'));
+
+    static byte[] Resource(string name)
     {
         using Stream source = typeof(TrustedProject).Assembly.GetManifestResourceStream(
-            ResourcePrefix + path.Replace('/', '.')) ?? throw new InvalidOperationException("Missing embedded sample file");
+            name) ?? throw new InvalidOperationException("Missing embedded sample file");
         using var bytes = new MemoryStream();
         source.CopyTo(bytes);
         return bytes.ToArray();
@@ -97,7 +102,7 @@ sealed class TrustedProject
 
     public void Verify(int count)
     {
-        foreach (string path in Files)
+        foreach (string path in approved.Keys)
         {
             if (path == BodyFile) continue;
             byte[] expected = path == ObjectFile ? ExpectedObject(count) : approved[path];
@@ -106,30 +111,34 @@ sealed class TrustedProject
         }
     }
 
-    public IResult Run(string revision, int count, DirectBodySnapshot body)
+    public IResult Run(string revision, int count, DirectBodySnapshot? body)
     {
         // The caller captured an approved body. All declarations are embedded.
         // The single dynamic invocation argument is the confirmed integer.
-        string bodyRevision = body.Revision;
+        string bodyRevision = IsBlueprint ? GraphRevision : body!.Revision;
         DirectoryInfo? run = null;
         try
         {
             run = Directory.CreateTempSubdirectory("confectory-web-run-");
             string source = Path.Combine(run.FullName, "source");
-            foreach (string path in Files)
+            foreach (string path in approved.Keys)
             {
                 string destination = Path.Combine(source, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                byte[] bytes = path == BodyFile ? Encoding.UTF8.GetBytes(body.Text) :
+                byte[] bytes = path == BodyFile ? Encoding.UTF8.GetBytes(body!.Text) :
                     path == ObjectFile ? ExpectedObject(count) : approved[path];
                 File.WriteAllBytes(destination, bytes);
             }
+            if (IsBlueprint) InstallTarget(source);
             using var workspace = new LegacyWorkspace(Path.Combine(source, "project.cproj"), Path.Combine(run.FullName, "build"));
             var compilation = workspace.CompileShared(Entry, "portable");
             if (!compilation.Success || compilation.Closure is null)
                 return Results.Json(new { revision, bodyRevision, error = "Compile failed", detail = compilation.Diagnostics }, statusCode: 422);
-            var result = workspace.RunShared(compilation.Closure.Id, JsonSerializer.SerializeToElement(new[] { count }));
-            return Results.Json(new { revision, bodyRevision, count, value = result.Value });
+            bool enabled = count >= 0;
+            var arguments = IsBlueprint ? new object[] { count, enabled } : new object[] { count };
+            var result = workspace.RunShared(compilation.Closure.Id, JsonSerializer.SerializeToElement(arguments));
+            return Results.Json(new { revision, bodyRevision, count, value = result.Value,
+                branch = IsBlueprint ? (enabled ? "true" : "false") : null });
         }
         catch (TargetInvocationException exception)
         {

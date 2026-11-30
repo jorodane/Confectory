@@ -10,6 +10,10 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 <div id="grid"></div>
 <button id="run" hidden disabled>저장된 버전 컴파일 및 실행</button>
 <pre id="run-result" role="status"></pre>
+<section id="blueprint-panel" hidden>
+  <button id="blueprint-open">블루프린트 구조 열기</button>
+  <div id="blueprint-structure"></div>
+</section>
 <section id="body-panel" hidden>
   <button id="body-open">저장된 함수 본문 열기</button>
   <label for="body-text">C# 함수 본문</label>
@@ -40,6 +44,7 @@ $('connect').onclick=async()=>{
     for(const s of boot.schemas)schemas.set(s.id,s);
     $('run').hidden=!boot.canRun;
     $('body-panel').hidden=!boot.hasBody;
+    $('blueprint-panel').hidden=!boot.hasBlueprint;
     $('body-save').hidden=!boot.canSaveBody;
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
   }catch(e){status(e.message);$('connect').disabled=false}
@@ -81,7 +86,7 @@ async function load(w){
   showDefinition(w);
   apply(w,result.value);occupancy(w,result.occupancy);
   w.input.disabled=!w.meta.canWrite;w.card.dataset.ready='1';
-  if(boot.canRun&&savedBody)$('run').disabled=false;
+  if(boot.canRun&&selectedRevision())$('run').disabled=false;
   if(w.meta.canWrite&&!probe.firstReady)probe.firstReady=performance.now();
 }
 function createWindow(meta){
@@ -161,14 +166,49 @@ $('body-save').onclick=async()=>{
     $('body-save').disabled=!bodyDirty;
   }
 };
+let graphRevision=null;
+function selectedRevision(){return graphRevision??savedBody?.revision}
+function graphCells(graph){
+  const list=document.createElement('ol');
+  for(const cell of graph.nodes){
+    const item=document.createElement('li');
+    const title=document.createElement('strong');
+    title.textContent=cell.id+(cell.feature?' · '+cell.feature:' · 복합 셀');
+    item.append(title);
+    const edges=document.createElement('ul');
+    for(const edge of graph.edges.filter(edge=>edge.from===cell.id)){
+      const line=document.createElement('li');
+      line.textContent=edge.port+' → '+edge.to;
+      edges.append(line);
+    }
+    item.append(edges);
+    if(cell.graph)item.append(graphCells(cell.graph));
+    list.append(item);
+  }
+  return list;
+}
+$('blueprint-open').onclick=async()=>{
+  try{
+    const result=await request('/api/blueprint');
+    const heading=document.createElement('p');
+    heading.textContent=result.graph.feature+' · 진입 셀 '+result.graph.entry;
+    $('blueprint-structure').replaceChildren(heading,graphCells(result.graph));
+    graphRevision=result.revision;
+    if(boot.canRun&&windows.get('Probe.App::Item0')?.value)$('run').disabled=false;
+  }catch(error){
+    graphRevision=null;
+    $('run').disabled=true;
+    $('blueprint-structure').textContent=error.message;
+  }
+};
 $('run').onclick=async()=>{
   const saved=windows.get("Probe.App::Item0")?.value;
-  if(!saved||!savedBody)return;
+  if(!saved||!selectedRevision())return;
   $('run').disabled=true;
   $('run-result').textContent='저장된 버전 컴파일 및 실행 중';
   try{
-    const result=await request('/api/run',{version:saved.version,bodyRevision:savedBody.revision});
-    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 프로젝트 '+result.revision+' · 본문 '+result.bodyRevision;
+    const result=await request('/api/run',{version:saved.version,bodyRevision:selectedRevision()});
+    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 프로젝트 '+result.revision+' · '+(result.branch?'그래프 ':'본문 ')+result.bodyRevision+(result.branch?' · 분기 '+result.branch:'');
   }catch(error){
     const result=error.result??{};
     $('run-result').textContent=[error.message,result.detail,result.revision,result.bodyRevision].filter(Boolean).join(' · ');

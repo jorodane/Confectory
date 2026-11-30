@@ -6,11 +6,17 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
-bool trustedMode = args.Length == 3 && args[0] == "--trusted-sample";
+if (args.Length == 2 && args[0] == "--prepare-blueprint")
+{
+    TrustedProject.PrepareBlueprint(Path.GetFullPath(args[1]));
+    return;
+}
+bool blueprintMode = args.Length == 3 && args[0] == "--trusted-blueprint";
+bool trustedMode = blueprintMode || args.Length == 3 && args[0] == "--trusted-sample";
 if (args.Length != (trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
-    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample] DIRECTORY PORT");
+    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT");
 string root = Path.GetFullPath(args[^2]);
-TrustedProject? sample = trustedMode ? new TrustedProject(root) : null;
+TrustedProject? sample = trustedMode ? new TrustedProject(root, blueprintMode) : null;
 if (sample is null)
 {
     if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
@@ -38,6 +44,7 @@ app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
     return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
 });
+app.MapGet("/api/blueprint", (HttpContext c) => state.Call(c, p => state.Blueprint()));
 app.MapGet("/api/body", (HttpContext c) => state.Call(c, p => state.Body(p)));
 app.MapPost("/api/body", (HttpContext c, BodyRequest input) => state.Call(c, p => state.Body(p, input)));
 app.MapPost("/api/run", (HttpContext c, RunRequest input) => state.Run(c, input));
@@ -208,8 +215,9 @@ sealed class ProbeState
             readGeneration = p.ReadGeneration,
             session = session ?? IssueSession(p),
             canRun = sample is not null && p.Name == "host",
-            hasBody = sample is not null,
-            canSaveBody = sample is not null && p.Name == "writerA",
+            hasBody = sample is { IsBlueprint: false },
+            hasBlueprint = sample is { IsBlueprint: true },
+            canSaveBody = sample is { IsBlueprint: false } && p.Name == "writerA",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
         });
@@ -294,7 +302,7 @@ sealed class ProbeState
     }
     public IResult Body(Principal p, BodyRequest? input = null)
     {
-        if (sample is null || input is not null && p.Name != "writerA") return Results.StatusCode(403);
+        if (sample is not { IsBlueprint: false } || input is not null && p.Name != "writerA") return Results.StatusCode(403);
         try
         {
             sample.Verify(values[Id(0)].Values["Count"].GetInt32());
@@ -307,6 +315,20 @@ sealed class ProbeState
         }
     }
 
+    public IResult Blueprint()
+    {
+        if (sample is not { IsBlueprint: true }) return Results.StatusCode(403);
+        try
+        {
+            sample.Verify(values[Id(0)].Values["Count"].GetInt32());
+            return sample.ReadBlueprint();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return Results.Conflict(new { error = "Saved sample verification failed", detail = error.Message });
+        }
+    }
+
     public async Task<IResult> Run(HttpContext context, RunRequest input)
     {
         var principal = Auth(context);
@@ -314,7 +336,7 @@ sealed class ProbeState
         if (sample is null || principal.Name != "host") return Results.StatusCode(403);
         string revision;
         int count;
-        DirectBodySnapshot body;
+        DirectBodySnapshot? body = null;
         lock (gate)
         {
             revision = view.Revision;
@@ -326,9 +348,17 @@ sealed class ProbeState
             try
             {
                 sample.Verify(count);
-                body = sample.InspectBody();
-                if (body.Revision != input.BodyRevision || !sample.CanRun(revision, body))
-                    return Results.Json(new { revision, bodyRevision = body.Revision, error = "Exact saved body and operator approval required" }, statusCode: 409);
+                if (sample.IsBlueprint)
+                {
+                    if (sample.GraphRevision != input.BodyRevision)
+                        return Results.Conflict(new { revision, error = "Open the approved graph revision first" });
+                }
+                else
+                {
+                    body = sample.InspectBody();
+                    if (body.Revision != input.BodyRevision || !sample.CanRun(revision, body))
+                        return Results.Json(new { revision, bodyRevision = body.Revision, error = "Exact saved body and operator approval required" }, statusCode: 409);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -395,6 +425,7 @@ sealed class ProbeState
         {
             if (sample is not null)
             {
+                if (sample.IsBlueprint) return "ERROR fixed Blueprint fixture";
                 var commandParts = command.Split(' ');
                 if (commandParts.Length != 4 || commandParts[0] != "approve" || commandParts[1] != view.Revision)
                     return "ERROR expected approve PROJECT_REVISION BODY_REVISION BODY_HASH";

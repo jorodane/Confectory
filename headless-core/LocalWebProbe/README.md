@@ -1,9 +1,10 @@
 # Local loaded-project web proof
 
-LocalWebProbe is a loopback validation adapter with two modes. The default
+LocalWebProbe is a loopback validation adapter with three modes. The default
 creates a synthetic 400-object project and requires an empty directory.
-Trusted sample mode opens an operator-selected disposable copy and enables
-a fixed, explicit compile-and-run action for a separate host credential.
+The C# and Blueprint sample modes open an operator-selected disposable
+copy and enable a fixed, explicit compile-and-run action for a separate
+host credential.
 
 From the repository root, using the existing .NET 10 SDK:
 
@@ -65,12 +66,12 @@ contexts, two saves per trial), Linux Chromium median:
 
 | Metric | Per-window fresh registry | Shared registry |
 |---|---:|---:|
-| Connect/bootstrap | 71.2 ms | 54.1 ms |
-| Connect → first actual key input | 962.4 ms | 151.4 ms |
-| Open click → first actual key input | 845.1 ms | 54.8 ms |
-| Open click → all six ready | 485.5 ms | 30.9 ms |
-| Save click → other context updated | 390.1 ms | 318.5 ms |
-| Initial application payload | 3357 B | 1999 B |
+| Connect/bootstrap | 45.1 ms | 52.1 ms |
+| Connect → first actual key input | 287.3 ms | 138.8 ms |
+| Open click → first actual key input | 222.0 ms | 52.4 ms |
+| Open click → all six ready | 382.2 ms | 32.3 ms |
+| Save click → other context updated | 339.3 ms | 305.2 ms |
+| Initial application payload | 3378 B | 2020 B |
 | Repeat Save payload (both contexts) | 1544 B | 649 B |
 | Initial server project opens / schema responses | 7 / 6 | 1 / 1 |
 
@@ -223,8 +224,40 @@ before pressing Run. Run executes only the captured approved snapshot,
 with project and body revisions shown in the result. Compilation failure
 ends the request without running a previous build.
 
-The stock Blueprint shared-build path also requires the original
-`Confectory.Build.DotNet` target executable and graph dependency evidence.
-The C# sample uses a declaration-only target. A Blueprint web fixture
-would need a separate approved snapshot covering the graph,
-registered imports and target identity.
+
+## Open and run the fixed Blueprint sample
+
+Build the web probe in Release from the checkout. The project builds the
+checked-in .NET target and embeds its executable assembly, host configuration,
+and two Roslyn dependencies alongside the committed target declarations.
+
+```sh
+sample_copy=$(mktemp -d)
+probe=headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll
+dotnet "$probe" --prepare-blueprint "$sample_copy"
+dotnet "$probe" --trusted-blueprint "$sample_copy" 8765
+```
+
+Connect using the host and writer tokens in independent browser contexts.
+Open the graph to see the guard, its true and false edges, and two ordered
+calls in the nested composite. Graph data is requested when the user opens
+the graph. The explicit Run button becomes available to the host after the
+graph is open. The writer can change and save Count using the object editor.
+
+The graph adapts the branch and composite from the core's
+`SharedCompositeSmoke`. Saved Count 7 selects true and the two calls
+produce 9. A negative saved Count selects false and returns -1. The Step
+function would throw on negative input, so a successful false-branch run
+also verifies it skipped both calls. The checked arithmetic fails on
+maximum Int32 and shows the failed revision. The browser has read access
+to the graph structure.
+
+Each Run verifies the selected saved object version and graph revision.
+The adapter compares the source copy with the embedded graph, declarations,
+registered pack and all function bodies before invoking the shared
+Blueprint compiler. The executable and its dependencies are materialized
+from embedded bytes in a private Run directory. The source copy supplies
+no executable files. The .NET SDK and host come from the trusted operator
+environment. The runs are verified on Linux loopback with the bundled
+fixture. This is a fixed synchronous branch, and compiled DLLs have the
+server process's permissions.
