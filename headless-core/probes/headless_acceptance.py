@@ -36,7 +36,7 @@ console = repo / "headless-core/ConsoleDemo/bin/Release/net10.0/ConsoleDemo.dll"
 target = repo / "targets/dotnet/pack.cpack"
 model = repo / "packs/object-model/pack.cpack"
 for command, extra in [
-    ("create-object-smoke", []), ("direct-body-smoke", []),
+    ("validation-scope-smoke", []), ("create-object-smoke", []), ("direct-body-smoke", []),
     ("direct-schema-smoke", [target]), ("direct-data-smoke", []),
     ("direct-smoke", []), ("smoke", []), ("typed-smoke", []),
     ("shared-smoke", []), ("module-smoke", []), ("final-smoke", [target]),

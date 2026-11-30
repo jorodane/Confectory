@@ -4,6 +4,11 @@ using Confectory.Headless.Legacy;
 
 try
 {
+    if (args.Length == 2 && args[0] == "validation-scope-smoke")
+    {
+        ValidationScopeSmoke.Run(args[1]);
+        return 0;
+    }
     if (args.Length == 4 && args[0] == "loaded-save")
     {
         LoadedSaveSmoke.Run(args[1], int.Parse(args[2]), args[3]);
