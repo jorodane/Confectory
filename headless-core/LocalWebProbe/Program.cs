@@ -5,14 +5,19 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
-// Deliberately local synthetic-only probe; no arbitrary project path or
-// production identity provider, no compiler entry point, no deployment.
-if (args.Length != 2 || !int.TryParse(args[1], out int port) || port is < 1024 or > 65535)
-    throw new ArgumentException("Usage: LocalWebProbe NEW_EMPTY_FIXTURE_DIRECTORY PORT");
-string root=Path.GetFullPath(args[0]);
-if (Directory.Exists(root)&&Directory.EnumerateFileSystemEntries(root).Any()) throw new IOException("Fresh synthetic fixture directory required");
-Directory.CreateDirectory(root);
-var state=new ProbeState(root);
+// Loopback-only synthetic collaboration and explicitly selected sample execution.
+bool trustedMode = args.Length == 3 && args[0] == "--trusted-sample";
+if (args.Length != (trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
+    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample] DIRECTORY PORT");
+string root = Path.GetFullPath(args[^2]);
+TrustedProject? sample = trustedMode ? new TrustedProject(root) : null;
+if (sample is null)
+{
+    if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
+        throw new IOException("Fresh synthetic fixture directory required");
+    Directory.CreateDirectory(root);
+}
+var state = new ProbeState(root, sample);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
@@ -33,6 +38,7 @@ app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
     return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
 });
+app.MapPost("/api/run", (HttpContext c, RunRequest input) => state.Run(c, input));
 app.MapGet("/api/metrics",(HttpContext c)=>state.Call(c,p=>p.Name=="writerA"?Results.Json(state.Metrics()):Results.StatusCode(403)));
 Console.WriteLine("READY "+JsonSerializer.Serialize(new{port,tokens=state.Tokens}));
 // Only the process operator can change the synthetic fixture configuration.
@@ -44,6 +50,7 @@ _ = Task.Run(async () =>
 using var expiry = new Timer(_ => state.Expire(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
 await app.RunAsync();
 
+record RunRequest(string Version);
 record Claim(string Id);
 record Save(string Id,string Field,JsonElement Value,string Version);
 record ValueView(string Id,string Version,long Sequence,Dictionary<string,JsonElement> Values);
@@ -78,24 +85,35 @@ sealed class ProbeState
     static readonly TimeProvider Clock = TimeProvider.System;
     static long LeaseDeadline(long now) => now + 15 * Clock.TimestampFrequency;
     readonly Dictionary<string,ValueView> values=new(StringComparer.Ordinal);
+    readonly TrustedProject? sample;
+    int runActive;
     LegacyLoadedProject view;
     bool stale;
     int opens=1, schemaResponses, objectResponses, saves, commits, registryLoads;
     public Dictionary<string,string> Tokens {get;}=new();
-    public ProbeState(string root)
+    public ProbeState(string root, TrustedProject? sample)
     {
-        manifest=Path.Combine(root,"project.cproj");
+        this.sample = sample;
+        manifest = sample?.Manifest ?? Path.Combine(root, "project.cproj");
+        if (sample is null) CreateSynthetic(root);
+        view = LegacyLoadedProject.Open(manifest);
+        var common = Enumerable.Range(0, sample is null ? 6 : 1).Select(Id).ToArray();
+        Add("writerA", common, common, [Schema]);
+        Add("writerB", common, [Id(0)], [Schema]);
+        Add("reader", common, [], [Schema]);
+        if (sample is null) Add("limited", [Id(1)], [], []);
+        else Add("host", common, [], [Schema]);
+        foreach(string id in principals.Values.SelectMany(p=>p.Read).Distinct(StringComparer.Ordinal))values[id]=Make(view,id,1);
+    }
+    void CreateSynthetic(string root)
+    {
         var registrations=string.Join(" ",Enumerable.Range(0,400).Select(i=>$"element Item{i} object \"item{i}.celem\";"));
         File.WriteAllText(manifest,"project Probe.App version \"1\" { element Public schema \"public.celem\"; element Secret schema \"secret.celem\"; "+registrations+" }");
         File.WriteAllText(Path.Combine(root,"public.celem"),$"schema {Schema} {{ field Count single general int; field Name single general string; }}");
         File.WriteAllText(Path.Combine(root,"secret.celem"),$"schema {Secret} {{ field Hidden single general string; }}");
         for(int i=0;i<400;i++)File.WriteAllText(Path.Combine(root,$"item{i}.celem"),i==399?$"object {Id(i)} {{ use schema {Secret}; data Hidden = \"PRIVATE_VALUE\"; }}":$"object {Id(i)} {{ use schema {Schema}; data Count = {i}; data Name = \"Object {i}\"; }}");
-        view=LegacyLoadedProject.Open(manifest);
-        var common=Enumerable.Range(0,6).Select(Id).ToArray();
-        Add("writerA",common,common,[Schema]);Add("writerB",common,[Id(0)],[Schema]);
-        Add("reader",common,[],[Schema]);Add("limited",[Id(1)],[],[]);
-        foreach(string id in principals.Values.SelectMany(p=>p.Read).Distinct(StringComparer.Ordinal))values[id]=Make(view,id,1);
     }
+
     void Add(string name,string[] read,string[] write,string[] schemas)
     {
         string token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -186,6 +204,7 @@ sealed class ProbeState
             cursor = p.Cursor,
             readGeneration = p.ReadGeneration,
             session = session ?? IssueSession(p),
+            canRun = sample is not null && p.Name == "host",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
         });
@@ -196,6 +215,12 @@ sealed class ProbeState
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
         objectResponses++;
         if(!baseline)return Results.Json(new{value=ForPrincipal(p,values[id]),occupancy=LockView(id,session)});
+        if (sample is not null)
+        {
+            try { sample.Verify(values[Id(0)].Values["Count"].GetInt32()); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { return Results.Conflict(new { error = "Saved sample verification failed" }); }
+        }
         var fresh=LegacyLoadedProject.Open(manifest);opens++;
         // The comparison mode models independent window reload, not a
         // second authority. Refuse if external source changed.
@@ -229,10 +254,11 @@ sealed class ProbeState
         if(!claims.TryGetValue(input.Id,out var holder)||holder.Session!=session)return Results.Conflict(new{error="Claim required"});
         var before=values[input.Id];
         if(ForPrincipal(p,before).Version!=input.Version)return Results.Conflict(new{error="Stale object version"});
-        if(input.Field is not ("Count" or "Name"))return Results.BadRequest(new{error="Supported primitive field required"});
+        if(input.Field is not ("Count" or "Name") || sample is not null && input.Field != "Count")return Results.BadRequest(new{error="Supported primitive field required"});
         bool persisted=false;
         try
         {
+            sample?.Verify(before.Values["Count"].GetInt32());
             saves++;
             var result=view.SaveData(input.Id,input.Field,input.Value);
             registryLoads+=result.RegistryLoads;
@@ -261,6 +287,37 @@ sealed class ProbeState
             return Results.Conflict(new{error="Save rejected or uncertain; input retained; restart probe if source changed"});
         }
     }
+    public async Task<IResult> Run(HttpContext context, RunRequest input)
+    {
+        var principal = Auth(context);
+        if (principal is null) return Results.Unauthorized();
+        if (sample is null || principal.Name != "host") return Results.StatusCode(403);
+        string revision;
+        int count;
+        lock (gate)
+        {
+            revision = view.Revision;
+            if (stale || ForPrincipal(principal, values[Id(0)]).Version != input.Version)
+                return Results.Json(new { revision, error = "Current saved version required" }, statusCode: 409);
+            if (Volatile.Read(ref runActive) != 0)
+                return Results.Json(new { revision, error = "Another Run is in progress" }, statusCode: 409);
+            count = values[Id(0)].Values["Count"].GetInt32();
+            try
+            {
+                sample.Verify(count);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return Results.Json(new { revision, error = "Saved sample verification failed", detail = error.Message }, statusCode: 409);
+            }
+            Volatile.Write(ref runActive, 1);
+        }
+        // Later saves may proceed, but the invocation uses only this captured
+        // confirmed value and the immutable embedded sources.
+        try { return await Task.Run(() => sample.Run(revision, count)); }
+        finally { Volatile.Write(ref runActive, 0); }
+    }
+
     EventsReply ReadEvents(Principal principal, long after, string? session)
     {
         if (after < principal.ReplayFloor || after > principal.Cursor ||
@@ -312,6 +369,7 @@ sealed class ProbeState
     {
         lock (gate)
         {
+            if (sample is not null) return "ERROR synthetic mode only";
             if (stale) return "ERROR source uncertain";
             if (command == "schema add")
             {

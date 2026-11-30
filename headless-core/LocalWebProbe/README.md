@@ -1,9 +1,9 @@
 # Local loaded-project web proof
 
-This is a disposable loopback-only validation adapter, not the existing editor
-or a production web service. It creates its own synthetic 400-object project;
-it refuses a nonempty fixture directory. No arbitrary project path, build,
-Run, source-body editing or deployment API is provided.
+LocalWebProbe is a loopback validation adapter with two modes. The default
+creates a synthetic 400-object project and requires an empty directory.
+Trusted sample mode opens an operator-selected disposable copy and enables
+a fixed, explicit compile-and-run action for a separate host credential.
 
 From the repository root, using the existing .NET 10 SDK:
 
@@ -65,12 +65,12 @@ contexts, two saves per trial), Linux Chromium median:
 
 | Metric | Per-window fresh registry | Shared registry |
 |---|---:|---:|
-| Connect/bootstrap | 44.2 ms | 55.4 ms |
-| Connect → first actual key input | 407.2 ms | 150.5 ms |
-| Open click → first actual key input | 312.7 ms | 51.9 ms |
-| Open click → all six ready | 393.1 ms | 26.5 ms |
-| Save click → other context updated | 321.2 ms | 248.7 ms |
-| Initial application payload | 3306 B | 1948 B |
+| Connect/bootstrap | 34.5 ms | 51.1 ms |
+| Connect → first actual key input | 370.5 ms | 151.3 ms |
+| Open click → first actual key input | 307.5 ms | 55.2 ms |
+| Open click → all six ready | 404.9 ms | 36.3 ms |
+| Save click → other context updated | 357.3 ms | 276.5 ms |
+| Initial application payload | 3321 B | 1963 B |
 | Repeat Save payload (both contexts) | 1544 B | 649 B |
 | Initial server project opens / schema responses | 7 / 6 | 1 / 1 |
 
@@ -148,3 +148,48 @@ a claim leaves the draft's original version intact, so a commit made in
 the meantime causes that draft's Save to fail. The live page retains its
 draft through network interruption. Page reload and process restart end
 this in-memory session.
+
+
+## Open, edit and run the trusted legacy sample
+
+After building the adapter, make a fresh copy of the bundled project:
+
+```sh
+sample_copy=$(mktemp -d)
+cp -R headless-core/LocalWebProbe/TrustedSample/. "$sample_copy/"
+touch "$sample_copy/.confectory-web-disposable"
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --trusted-sample "$sample_copy" 8765
+```
+
+Connect at http://127.0.0.1:8765/ in two independent browser contexts. Use
+the `writerA` token in one and the `host` token in the other. Open the
+object in both. The host can compile and run the saved value, which starts
+at 7 and produces 14. The writer can claim Count, enter 9 and save it.
+The host's next explicit Run produces 18. An unsaved edit leaves the run's
+input unchanged. A negative saved Count exercises the sample's execution
+failure and shows the failed revision and reason.
+
+The adapter opens a real `.cproj`, registered `.cpack` and `.celem`
+declarations with the legacy loaded-project API. It edits only the Count
+literal in the selected copy. Each Run checks the requested saved version
+and verifies the sample files against the embedded fixture. It captures
+the matching confirmed Count and revision under the Save lock, then uses
+the core's shared compile and run API with a private temporary snapshot.
+The compiler receives embedded source for the fixed portable C# function
+`Probe.Library::Evaluate` and the invocation receives the confirmed integer.
+Later saves can proceed while the captured version runs. A failed Run
+returns an error for that revision and does not reuse a prior artifact.
+
+The host token grants this test action independently of the writer and
+reader tokens. The server selects the directory and entry point. The
+browser submits only the expected saved version. Use a copy owned by the
+local operator and keep other local processes from modifying it while the
+probe runs. Compiled code executes with the server's process permissions.
+The core assembly loader is not a sandbox. This mode supports the bundled
+C# fixture and was designed for Linux loopback validation.
+
+The browser probe runs both modes. In trusted mode it verifies saved
+outputs before and after editing, draft isolation, propagation, disk
+reopen, execution permission, stale-version rejection, runtime failure and
+source drift. The Linux trace checks that the Save/reopen interval starts
+no subprocess and opens no DLL, and that explicit Run invokes Roslyn.

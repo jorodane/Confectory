@@ -1,0 +1,3 @@
+if (count < 0)
+    throw new System.ArgumentOutOfRangeException(nameof(count), "Count must be nonnegative.");
+return checked(count * 2);

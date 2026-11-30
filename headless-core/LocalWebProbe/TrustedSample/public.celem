@@ -1,0 +1,1 @@
+schema Probe.App::Public { field Count single general int; field Name single general string; }

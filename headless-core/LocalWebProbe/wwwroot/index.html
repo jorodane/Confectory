@@ -8,6 +8,8 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 <p>합성 데이터 · 서버 확정 값 · 점유 상태 분리</p>
 <div class="toolbar"><input id="token" type="password" placeholder="테스트 세션 토큰"><button id="connect">접속</button><button id="open" disabled>창 열기</button><span id="status">대기</span></div>
 <div id="grid"></div>
+<button id="run" hidden disabled>저장된 버전 컴파일 및 실행</button>
+<pre id="run-result" role="status"></pre>
 <script>
 const $=id=>document.getElementById(id);
 const baseline=new URLSearchParams(location.search).get('mode')==='baseline';
@@ -21,7 +23,7 @@ async function request(path,body){
   const response=await fetch(path,options), text=await response.text();
   probe.bytes+=new TextEncoder().encode(text).length;probe.requests++;
   let result={};try{result=JSON.parse(text)}catch{}
-  if(!response.ok)throw Object.assign(Error(result.error||'거부 '+response.status),{status:response.status});
+  if(!response.ok)throw Object.assign(Error(result.error||'거부 '+response.status),{status:response.status,result});
   return result;
 }
 function status(text){$('status').textContent=text}
@@ -29,6 +31,7 @@ $('connect').onclick=async()=>{
   token=$('token').value;probe.connectStart=performance.now();$('connect').disabled=true;
   try{boot=await request(bootstrapPath);cursor=boot.cursor;tabSession=boot.session;
     for(const s of boot.schemas)schemas.set(s.id,s);
+    $('run').hidden=!boot.canRun;
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
   }catch(e){status(e.message);$('connect').disabled=false}
 };
@@ -69,6 +72,7 @@ async function load(w){
   showDefinition(w);
   apply(w,result.value);occupancy(w,result.occupancy);
   w.input.disabled=!w.meta.canWrite;w.card.dataset.ready='1';
+  if(boot.canRun)$('run').disabled=false;
   if(w.meta.canWrite&&!probe.firstReady)probe.firstReady=performance.now();
 }
 function createWindow(meta){
@@ -113,6 +117,21 @@ $('open').onclick=async()=>{
     probe.allReady=performance.now();status('전체 창 준비');
   }catch(e){status(e.message)}
   running=true;await events();
+};
+$('run').onclick=async()=>{
+  const saved=windows.get("Probe.App::Item0")?.value;
+  if(!saved)return;
+  $('run').disabled=true;
+  $('run-result').textContent='저장된 버전 컴파일 및 실행 중';
+  try{
+    const result=await request('/api/run',{version:saved.version});
+    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 버전 '+result.revision;
+  }catch(error){
+    const result=error.result??{};
+    $('run-result').textContent=[error.message,result.detail,result.revision].filter(Boolean).join(' · ');
+  }finally{
+    $('run').disabled=false;
+  }
 };
 async function synchronize(){
   const next=await request(bootstrapPath+'&sync=true');

@@ -12,6 +12,11 @@ def start(label):
         s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     fixture=pathlib.Path(tempfile.mkdtemp(prefix="confectory-web-"+label+"-"))
     command=[dotnet,str(dll),str(fixture),str(port)]
+    if label=="trusted":
+        shutil.copytree(repo/"headless-core/LocalWebProbe/TrustedSample",fixture,dirs_exist_ok=True)
+        (fixture/".confectory-web-disposable").touch()
+        command.insert(2,"--trusted-sample")
+        command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"trusted.strace"),*command]
     if label=="correctness":command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
     proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
@@ -315,9 +320,70 @@ def correctness(browser):
     finally:
         for c in contexts:c.close()
         stop(proc);shutil.rmtree(fixture)
+def trusted_flow(browser):
+    proc,url,tokens,fixture=start("trusted")
+    contexts=[]
+    trace=evidence/"trusted.strace"
+    entry="Probe.App::Item0"
+    try:
+        writer,p=page_login(browser,url,tokens["writerA"],"shared")
+        host,q=page_login(browser,url,tokens["host"],"shared")
+        contexts += [writer,host]
+        for page in (p,q):
+            page.locator("#open").click()
+            wait_value(page,0,7)
+        assert p.locator("#run").is_hidden()
+        api(url,tokens["writerA"],"/api/run",{"version":"unused","function":"anything"},403)
+        api(url,tokens["reader"],"/api/run",{"version":"unused"},403)
+        old_version=api(url,tokens["host"],"/api/object/"+entry)["value"]["version"]
+        def run(text):
+            q.locator("#run").click()
+            q.locator("#run").wait_for(state="visible")
+            q.wait_for_function("!document.querySelector('#run').disabled",timeout=60000)
+            output=q.locator("#run-result").text_content()
+            assert text in output, output
+            return output
+        first=run("출력 14 · 저장 값 7")
+        card(p,0).get_by_role("button",name="점유",exact=True).click()
+        card(p,0).locator("input").fill("9")
+        assert run("출력 14 · 저장 값 7")==first
+        assert card(p,0).locator("input").input_value()=="9"
+        start_save=trace.stat().st_size
+        save_click(p,0,9)
+        wait_value(q,0,9)
+        assert api(url,tokens["host"],"/api/object/"+entry+"?baseline=true")["value"]["values"]["Count"]==9
+        with trace.open("rb") as reader:
+            reader.seek(start_save)
+            phase=reader.read()
+        assert b"execve(" not in phase and b".dll" not in phase, "ordinary Save invoked a compiler or opened a DLL"
+        assert "data Count = 9;" in (fixture/"item0.celem").read_text()
+        assert api(url,tokens["host"],"/api/run",{"version":old_version},409)["revision"]
+        assert run("출력 18 · 저장 값 9")!=first
+        api(url,tokens["writerA"],"/api/save",{"id":entry,"field":"Count","value":111,"version":old_version},
+            409,session=p.evaluate("tabSession"))
+        save_click(p,0,-1)
+        wait_value(q,0,-1)
+        failure=run("Count must be nonnegative")
+        assert "Run failed" in failure and "출력 18" not in failure
+        source=fixture/"library/evaluate.csbody"
+        approved=source.read_bytes()
+        source.write_bytes(approved+b"\n// changed after open")
+        drift=run("Saved sample verification failed")
+        assert "evaluate.csbody" in drift
+        source.write_bytes(approved)
+        assert "Run failed" in run("Count must be nonnegative")
+        print("PASS trusted project open, two-browser save/reopen, committed-only Run, denied roles, stale versions and failures")
+    finally:
+        for context in contexts:context.close()
+        stop(proc)
+        shutil.rmtree(fixture)
+    trace_lines=trace.read_text().splitlines()
+    assert any("csc.dll" in line for line in trace_lines), "Run did not exercise Roslyn"
+    return {"counts":[7,9,-1],"successfulOutputs":[14,18]}
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
     try:
+        trusted=trusted_flow(browser)
         rows=[]
         for trial in range(3):
             for mode in (("baseline","shared") if trial%2==0 else ("shared","baseline")):
@@ -329,7 +395,7 @@ launches=[l for l in lines if "execve(" in l]
 project_dlls=[l for l in lines if ("openat(" in l or "openat2(" in l or "open(" in l) and ".dll" in l and ("confectory-web-correctness-" in l or "csc.dll" in l or "/targets/dotnet/" in l)]
 assert len(launches)==1 and not project_dlls, (launches,project_dlls)
 print("PASS server runtime compiler launches 0, project DLL opens 0")
-(evidence/"results.json").write_text(json.dumps({"runs":rows,"checks":checks},indent=2))
+(evidence/"results.json").write_text(json.dumps({"runs":rows,"checks":checks,"trusted":trusted},indent=2))
 for mode in ("baseline","shared"):
     rr=[r for r in rows if r["mode"]==mode]
     print(mode,{k:round(statistics.median(r[k] for r in rr),2) for k in ("connectMs","connectToFirstInputMs","openToFirstReadyMs","openToFirstInputMs","openToAllMs","initialPayloadBytes")}, "remote ms",round(statistics.median(x["remoteMs"] for r in rr for x in r["saves"]),2),"repeat payload bytes",statistics.median(x["payloadBytes"] for r in rr for x in r["saves"]))

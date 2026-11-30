@@ -1,0 +1,7 @@
+project Probe.App version "1" {
+  registry Probe.Library "library/pack.cpack";
+  dependency Probe.Library version "1";
+  target portable Probe.Library::Tool;
+  element Public schema "public.celem";
+  element Item0 object "item0.celem";
+}
