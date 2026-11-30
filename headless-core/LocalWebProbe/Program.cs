@@ -38,6 +38,8 @@ app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
     return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
 });
+app.MapGet("/api/body", (HttpContext c) => state.Call(c, p => state.Body(p)));
+app.MapPost("/api/body", (HttpContext c, BodyRequest input) => state.Call(c, p => state.Body(p, input)));
 app.MapPost("/api/run", (HttpContext c, RunRequest input) => state.Run(c, input));
 app.MapGet("/api/metrics",(HttpContext c)=>state.Call(c,p=>p.Name=="writerA"?Results.Json(state.Metrics()):Results.StatusCode(403)));
 Console.WriteLine("READY "+JsonSerializer.Serialize(new{port,tokens=state.Tokens}));
@@ -50,7 +52,8 @@ _ = Task.Run(async () =>
 using var expiry = new Timer(_ => state.Expire(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
 await app.RunAsync();
 
-record RunRequest(string Version);
+record RunRequest(string Version, string? BodyRevision);
+record BodyRequest(string Revision, string Text);
 record Claim(string Id);
 record Save(string Id,string Field,JsonElement Value,string Version);
 record ValueView(string Id,string Version,long Sequence,Dictionary<string,JsonElement> Values);
@@ -205,6 +208,8 @@ sealed class ProbeState
             readGeneration = p.ReadGeneration,
             session = session ?? IssueSession(p),
             canRun = sample is not null && p.Name == "host",
+            hasBody = sample is not null,
+            canSaveBody = sample is not null && p.Name == "writerA",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
         });
@@ -287,6 +292,21 @@ sealed class ProbeState
             return Results.Conflict(new{error="Save rejected or uncertain; input retained; restart probe if source changed"});
         }
     }
+    public IResult Body(Principal p, BodyRequest? input = null)
+    {
+        if (sample is null || input is not null && p.Name != "writerA") return Results.StatusCode(403);
+        try
+        {
+            sample.Verify(values[Id(0)].Values["Count"].GetInt32());
+            var body = input is null ? sample.InspectBody() : sample.SaveBody(input.Text, input.Revision);
+            return Results.Json(new { body, projectRevision = view.Revision });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or Confectory.Core.BuildError)
+        {
+            return Results.Json(new { error = "Body operation rejected", detail = error.Message }, statusCode: 409);
+        }
+    }
+
     public async Task<IResult> Run(HttpContext context, RunRequest input)
     {
         var principal = Auth(context);
@@ -294,6 +314,7 @@ sealed class ProbeState
         if (sample is null || principal.Name != "host") return Results.StatusCode(403);
         string revision;
         int count;
+        DirectBodySnapshot body;
         lock (gate)
         {
             revision = view.Revision;
@@ -305,6 +326,9 @@ sealed class ProbeState
             try
             {
                 sample.Verify(count);
+                body = sample.InspectBody();
+                if (body.Revision != input.BodyRevision || !sample.CanRun(revision, body))
+                    return Results.Json(new { revision, bodyRevision = body.Revision, error = "Exact saved body and operator approval required" }, statusCode: 409);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -314,7 +338,7 @@ sealed class ProbeState
         }
         // Later saves may proceed, but the invocation uses only this captured
         // confirmed value and the immutable embedded sources.
-        try { return await Task.Run(() => sample.Run(revision, count)); }
+        try { return await Task.Run(() => sample.Run(revision, count, body)); }
         finally { Volatile.Write(ref runActive, 0); }
     }
 
@@ -369,7 +393,21 @@ sealed class ProbeState
     {
         lock (gate)
         {
-            if (sample is not null) return "ERROR synthetic mode only";
+            if (sample is not null)
+            {
+                var commandParts = command.Split(' ');
+                if (commandParts.Length != 4 || commandParts[0] != "approve" || commandParts[1] != view.Revision)
+                    return "ERROR expected approve PROJECT_REVISION BODY_REVISION BODY_HASH";
+                try
+                {
+                    sample.Verify(values[Id(0)].Values["Count"].GetInt32());
+                    return sample.Approve(commandParts[1], commandParts[2], commandParts[3]) ? "OK" : "ERROR body is not an approved fixture revision";
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or Confectory.Core.BuildError)
+                {
+                    return "ERROR could not verify saved sample";
+                }
+            }
             if (stale) return "ERROR source uncertain";
             if (command == "schema add")
             {

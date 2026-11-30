@@ -65,12 +65,12 @@ contexts, two saves per trial), Linux Chromium median:
 
 | Metric | Per-window fresh registry | Shared registry |
 |---|---:|---:|
-| Connect/bootstrap | 34.5 ms | 51.1 ms |
-| Connect → first actual key input | 370.5 ms | 151.3 ms |
-| Open click → first actual key input | 307.5 ms | 55.2 ms |
-| Open click → all six ready | 404.9 ms | 36.3 ms |
-| Save click → other context updated | 357.3 ms | 276.5 ms |
-| Initial application payload | 3321 B | 1963 B |
+| Connect/bootstrap | 71.2 ms | 54.1 ms |
+| Connect → first actual key input | 962.4 ms | 151.4 ms |
+| Open click → first actual key input | 845.1 ms | 54.8 ms |
+| Open click → all six ready | 485.5 ms | 30.9 ms |
+| Save click → other context updated | 390.1 ms | 318.5 ms |
+| Initial application payload | 3357 B | 1999 B |
 | Repeat Save payload (both contexts) | 1544 B | 649 B |
 | Initial server project opens / schema responses | 7 / 6 | 1 / 1 |
 
@@ -163,8 +163,9 @@ dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --trust
 
 Connect at http://127.0.0.1:8765/ in two independent browser contexts. Use
 the `writerA` token in one and the `host` token in the other. Open the
-object in both. The host can compile and run the saved value, which starts
-at 7 and produces 14. The writer can claim Count, enter 9 and save it.
+object in both. The host opens the saved function body, then can compile and run the
+saved value, which starts at 7 and produces 14. Reopen the saved body
+after a project Save to select its new revision. The writer can claim Count, enter 9 and save it.
 The host's next explicit Run produces 18. An unsaved edit leaves the run's
 input unchanged. A negative saved Count exercises the sample's execution
 failure and shows the failed revision and reason.
@@ -172,11 +173,11 @@ failure and shows the failed revision and reason.
 The adapter opens a real `.cproj`, registered `.cpack` and `.celem`
 declarations with the legacy loaded-project API. It edits only the Count
 literal in the selected copy. Each Run checks the requested saved version
-and verifies the sample files against the embedded fixture. It captures
+and verifies the fixed sample declarations against the embedded fixture. It captures
 the matching confirmed Count and revision under the Save lock, then uses
 the core's shared compile and run API with a private temporary snapshot.
-The compiler receives embedded source for the fixed portable C# function
-`Probe.Library::Evaluate` and the invocation receives the confirmed integer.
+The compiler receives the approved source for the fixed portable C# function
+`Probe.App::Evaluate`. The invocation receives the confirmed integer.
 Later saves can proceed while the captured version runs. A failed Run
 returns an error for that revision and does not reuse a prior artifact.
 
@@ -193,3 +194,37 @@ outputs before and after editing, draft isolation, propagation, disk
 reopen, execution permission, stale-version rejection, runtime failure and
 source drift. The Linux trace checks that the Save/reopen interval starts
 no subprocess and opens no DLL, and that explicit Run invokes Roslyn.
+
+## Save a C# body and approve a new execution revision
+
+Open the saved body in the writer and host pages. Only the writerA credential
+can use **본문만 저장**. Host, reader and writerB can read the sample's source.
+The source-only save uses the core's direct body transaction and rejects
+stale revisions. Invalid C# text can be saved and reopened. Saving changes
+neither the object data nor the execution artifacts.
+
+The body panel displays three values in order: the project revision,
+body revision and byte hash. To approve a changed execution snapshot, the
+local operator enters this command in the server console:
+
+```text
+approve PROJECT_REVISION BODY_REVISION BODY_HASH
+```
+
+The server verifies those values against the current saved files. The
+bundled original is preapproved. The two separately approvable fixture
+texts are `return count * 3;` and `return ;`, each with one trailing LF.
+The first demonstrates output 27 for saved Count 9. The second
+demonstrates a compiler diagnostic. Other text can be saved. The
+operator command rejects it for execution. Approval belongs to the exact
+saved project and body pair, lives in memory, and is cleared by a body
+change. The host opens the saved body again to select its revision
+before pressing Run. Run executes only the captured approved snapshot,
+with project and body revisions shown in the result. Compilation failure
+ends the request without running a previous build.
+
+The stock Blueprint shared-build path also requires the original
+`Confectory.Build.DotNet` target executable and graph dependency evidence.
+The C# sample uses a declaration-only target. A Blueprint web fixture
+would need a separate approved snapshot covering the graph,
+registered imports and target identity.

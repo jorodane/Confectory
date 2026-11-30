@@ -1,5 +1,3 @@
 pack Probe.Library version "1" {
   element Tool buildtarget "tool.celem";
-  element Evaluate function "evaluate.celem";
-  element EvaluateBody implementation "evaluate-body.celem";
 }

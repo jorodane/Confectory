@@ -107,11 +107,11 @@ def bench(browser,mode,trial):
         for c in contexts:c.close()
         stop(proc);shutil.rmtree(fixture)
 
-def control(proc, command):
+def control(proc, command, expected="OK"):
     proc.stdin.write(command+"\n")
     proc.stdin.flush()
     assert select.select([proc.stdout], [], [], 30)[0], command
-    assert proc.stdout.readline().strip()=="OK", command
+    assert proc.stdout.readline().strip().startswith(expected), command
 
 def live_changes(proc, url, tokens, fixture, p, q, contexts):
     a,b=tokens["writerA"],tokens["writerB"]
@@ -336,7 +336,15 @@ def trusted_flow(browser):
         api(url,tokens["writerA"],"/api/run",{"version":"unused","function":"anything"},403)
         api(url,tokens["reader"],"/api/run",{"version":"unused"},403)
         old_version=api(url,tokens["host"],"/api/object/"+entry)["value"]["version"]
+        def open_body(page):
+            with page.expect_response(lambda response: response.url.endswith("/api/body")) as response:
+                page.locator("#body-open").click()
+            assert response.value.ok
+            state=response.value.json()
+            page.locator("#body-status").get_by_text(state["body"]["revision"],exact=False).wait_for()
+            return state
         def run(text):
+            open_body(q)
             q.locator("#run").click()
             q.locator("#run").wait_for(state="visible")
             q.wait_for_function("!document.querySelector('#run').disabled",timeout=60000)
@@ -365,13 +373,59 @@ def trusted_flow(browser):
         wait_value(q,0,-1)
         failure=run("Count must be nonnegative")
         assert "Run failed" in failure and "출력 18" not in failure
-        source=fixture/"library/evaluate.csbody"
+        source=fixture/"evaluate.csbody"
         approved=source.read_bytes()
         source.write_bytes(approved+b"\n// changed after open")
-        drift=run("Saved sample verification failed")
-        assert "evaluate.csbody" in drift
+        drift=run("Exact saved body and operator approval required")
+        assert "출력" not in drift
         source.write_bytes(approved)
         assert "Run failed" in run("Count must be nonnegative")
+        save_click(p,0,9)
+        wait_value(q,0,9)
+        first_body=open_body(p)
+        old_body=first_body["body"]["revision"]
+        content={path: path.read_bytes() for path in fixture.rglob("*") if path.is_file() and ".confectory" not in path.parts}
+        p.locator("#body-text").fill("return count * 3;\n")
+        p.locator("#body-open").click()
+        assert p.locator("#body-text").input_value()=="return count * 3;\n"
+        assert "출력 18" in run("출력 18")
+        before_body_save=trace.stat().st_size
+        def save_body(page):
+            with page.expect_response(lambda response: response.url.endswith("/api/body") and
+                                      response.request.method=="POST") as response:
+                page.locator("#body-save").click()
+            assert response.value.ok, response.value.text()
+            return response.value.json()
+        saved=save_body(p)
+        assert source.read_bytes()==b"return count * 3;\n"
+        assert all(path.read_bytes()==data for path,data in content.items() if path!=source)
+        with trace.open("rb") as reader:
+            reader.seek(before_body_save)
+            phase=reader.read()
+        assert b"execve(" not in phase and b".dll" not in phase
+        for token in (tokens["host"],tokens["reader"],tokens["writerB"]):
+            api(url,token,"/api/body",{"revision":saved["body"]["revision"],"text":"return 0;"},403)
+        api(url,tokens["writerA"],"/api/body",{"revision":old_body,"text":"return 0;"},409)
+        assert "approval" in run("Exact saved body and operator approval required")
+        def approve(result):
+            body=result["body"]
+            control(proc,"approve "+result["projectRevision"]+" "+body["revision"]+" "+body["bodyHash"])
+        approve(saved)
+        assert "출력 27" in run("출력 27")
+        p.locator("#body-text").fill("return ;\n")
+        bad=save_body(p)
+        assert source.read_bytes()==b"return ;\n"
+        assert open_body(q)["body"]["text"]=="return ;\n"
+        approve(bad)
+        diagnostic=run("Compile failed")
+        assert "error CS" in diagnostic and "출력 27" not in diagnostic
+        assert bad["body"]["revision"] in diagnostic
+        p.locator("#body-text").fill("return count + 100;\n")
+        unapproved=save_body(p)
+        body=unapproved["body"]
+        control(proc,"approve "+unapproved["projectRevision"]+" "+body["revision"]+" "+body["bodyHash"],"ERROR")
+        run("Exact saved body and operator approval required")
+        print("PASS source-only browser save, exact console approval, changed output and compiler diagnostic")
         print("PASS trusted project open, two-browser save/reopen, committed-only Run, denied roles, stale versions and failures")
     finally:
         for context in contexts:context.close()

@@ -4,4 +4,6 @@ project Probe.App version "1" {
   target portable Probe.Library::Tool;
   element Public schema "public.celem";
   element Item0 object "item0.celem";
+  element Evaluate function "evaluate.celem";
+  element EvaluateBody implementation "evaluate-body.celem";
 }

@@ -8,16 +8,45 @@ using Confectory.Headless.Legacy;
 sealed class TrustedProject
 {
     const string ObjectFile = "item0.celem";
-    const string Entry = "Probe.Library::Evaluate";
+    const string Entry = "Probe.App::Evaluate";
+    const string Implementation = "Probe.App::EvaluateBody";
+    const string BodyFile = "evaluate.csbody";
     const string ResourcePrefix = "LocalWebProbe.TrustedSample.";
     static readonly string[] Files =
     [
         "project.cproj", "public.celem", ObjectFile, "library/pack.cpack",
-        "library/tool.celem", "library/evaluate.celem", "library/evaluate-body.celem", "library/evaluate.csbody"
+        "library/tool.celem", "evaluate.celem", "evaluate-body.celem", BodyFile
     ];
 
     readonly Dictionary<string, byte[]> approved = Files.ToDictionary(path => path, Embedded);
     readonly string root;
+    (string Project, string Body, string Hash)? approval;
+
+    public DirectBodySnapshot InspectBody() => DirectBodySave.Inspect(Manifest, Implementation, "common");
+
+    public DirectBodySnapshot SaveBody(string text, string revision)
+    {
+        var result = DirectBodySave.Save(Manifest, Implementation, "common", text, revision);
+        if (result.Changed) approval = null;
+        return result.Body;
+    }
+
+    bool Original(DirectBodySnapshot body) =>
+        Encoding.UTF8.GetBytes(body.Text).AsSpan().SequenceEqual(approved[BodyFile]) && !body.HasBom;
+
+    public bool Approve(string project, string revision, string hash)
+    {
+        var body = InspectBody();
+        // These two exact snippets exercise changed output and compiler diagnostics.
+        if (body.HasBom || body.Text is not ("return count * 3;\n" or "return ;\n") ||
+            body.Revision != revision || body.BodyHash != hash)
+            return false;
+        approval = (project, revision, hash);
+        return true;
+    }
+
+    public bool CanRun(string project, DirectBodySnapshot body) =>
+        Original(body) || approval == (project, body.Revision, body.BodyHash);
     public string Manifest => Path.Combine(root, "project.cproj");
 
     public TrustedProject(string directory)
@@ -70,16 +99,18 @@ sealed class TrustedProject
     {
         foreach (string path in Files)
         {
+            if (path == BodyFile) continue;
             byte[] expected = path == ObjectFile ? ExpectedObject(count) : approved[path];
             if (!Read(path).AsSpan().SequenceEqual(expected))
                 throw new IOException($"Sample source differs from the approved snapshot ({path})");
         }
     }
 
-    public IResult Run(string revision, int count)
+    public IResult Run(string revision, int count, DirectBodySnapshot body)
     {
-        // Only embedded approved declarations and body reach the compiler.
-        // The single dynamic input is the confirmed integer.
+        // The caller captured an approved body. All declarations are embedded.
+        // The single dynamic invocation argument is the confirmed integer.
+        string bodyRevision = body.Revision;
         DirectoryInfo? run = null;
         try
         {
@@ -89,22 +120,24 @@ sealed class TrustedProject
             {
                 string destination = Path.Combine(source, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.WriteAllBytes(destination, path == ObjectFile ? ExpectedObject(count) : approved[path]);
+                byte[] bytes = path == BodyFile ? Encoding.UTF8.GetBytes(body.Text) :
+                    path == ObjectFile ? ExpectedObject(count) : approved[path];
+                File.WriteAllBytes(destination, bytes);
             }
             using var workspace = new LegacyWorkspace(Path.Combine(source, "project.cproj"), Path.Combine(run.FullName, "build"));
             var compilation = workspace.CompileShared(Entry, "portable");
             if (!compilation.Success || compilation.Closure is null)
-                return Results.Json(new { revision, error = "Compile failed", detail = compilation.Diagnostics }, statusCode: 422);
+                return Results.Json(new { revision, bodyRevision, error = "Compile failed", detail = compilation.Diagnostics }, statusCode: 422);
             var result = workspace.RunShared(compilation.Closure.Id, JsonSerializer.SerializeToElement(new[] { count }));
-            return Results.Json(new { revision, count, value = result.Value });
+            return Results.Json(new { revision, bodyRevision, count, value = result.Value });
         }
         catch (TargetInvocationException exception)
         {
-            return Results.Json(new { revision, error = "Run failed", detail = exception.InnerException?.Message ?? exception.Message }, statusCode: 422);
+            return Results.Json(new { revision, bodyRevision, error = "Run failed", detail = exception.InnerException?.Message ?? exception.Message }, statusCode: 422);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or TimeoutException or BuildError)
         {
-            return Results.Json(new { revision, error = "Compile/Run failed", detail = exception.Message }, statusCode: 422);
+            return Results.Json(new { revision, bodyRevision, error = "Compile/Run failed", detail = exception.Message }, statusCode: 422);
         }
         finally
         {

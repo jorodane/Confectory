@@ -1,1 +1,0 @@
-function Probe.Library::Evaluate (int count) -> int { provide Probe.Library::Evaluate with Probe.Library::EvaluateBody; }

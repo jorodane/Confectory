@@ -10,6 +10,13 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 <div id="grid"></div>
 <button id="run" hidden disabled>저장된 버전 컴파일 및 실행</button>
 <pre id="run-result" role="status"></pre>
+<section id="body-panel" hidden>
+  <button id="body-open">저장된 함수 본문 열기</button>
+  <label for="body-text">C# 함수 본문</label>
+  <textarea id="body-text" rows="6" cols="70" readonly></textarea>
+  <button id="body-save" hidden disabled>본문만 저장</button>
+  <pre id="body-status" role="status"></pre>
+</section>
 <script>
 const $=id=>document.getElementById(id);
 const baseline=new URLSearchParams(location.search).get('mode')==='baseline';
@@ -32,6 +39,8 @@ $('connect').onclick=async()=>{
   try{boot=await request(bootstrapPath);cursor=boot.cursor;tabSession=boot.session;
     for(const s of boot.schemas)schemas.set(s.id,s);
     $('run').hidden=!boot.canRun;
+    $('body-panel').hidden=!boot.hasBody;
+    $('body-save').hidden=!boot.canSaveBody;
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
   }catch(e){status(e.message);$('connect').disabled=false}
 };
@@ -72,7 +81,7 @@ async function load(w){
   showDefinition(w);
   apply(w,result.value);occupancy(w,result.occupancy);
   w.input.disabled=!w.meta.canWrite;w.card.dataset.ready='1';
-  if(boot.canRun)$('run').disabled=false;
+  if(boot.canRun&&savedBody)$('run').disabled=false;
   if(w.meta.canWrite&&!probe.firstReady)probe.firstReady=performance.now();
 }
 function createWindow(meta){
@@ -118,17 +127,51 @@ $('open').onclick=async()=>{
   }catch(e){status(e.message)}
   running=true;await events();
 };
+let savedBody=null;
+let bodyDirty=false;
+function showBody(state){
+  savedBody=state.body;
+  $('body-text').value=savedBody.text;
+  $('body-text').readOnly=!boot.canSaveBody;
+  bodyDirty=false;
+  $('body-save').disabled=true;
+  $('body-status').textContent=state.projectRevision+' '+savedBody.revision+' '+savedBody.bodyHash;
+  if(boot.canRun&&windows.get('Probe.App::Item0')?.value)$('run').disabled=false;
+}
+$('body-text').oninput=()=>{
+  bodyDirty=true;
+  $('body-save').disabled=false;
+};
+$('body-open').onclick=async()=>{
+  if(bodyDirty){$('body-status').textContent='미저장 본문을 유지했습니다.';return}
+  try{showBody(await request('/api/body'))}
+  catch(error){$('body-status').textContent=error.message}
+};
+$('body-save').onclick=async()=>{
+  if(!savedBody||!bodyDirty)return;
+  const submitted=$('body-text').value;
+  $('body-save').disabled=true;
+  $('body-open').disabled=true;
+  $('body-text').readOnly=true;
+  try{showBody(await request('/api/body',{revision:savedBody.revision,text:submitted}))}
+  catch(error){$('body-status').textContent=[error.message,error.result?.detail].filter(Boolean).join(' · ')}
+  finally{
+    $('body-open').disabled=false;
+    $('body-text').readOnly=false;
+    $('body-save').disabled=!bodyDirty;
+  }
+};
 $('run').onclick=async()=>{
   const saved=windows.get("Probe.App::Item0")?.value;
-  if(!saved)return;
+  if(!saved||!savedBody)return;
   $('run').disabled=true;
   $('run-result').textContent='저장된 버전 컴파일 및 실행 중';
   try{
-    const result=await request('/api/run',{version:saved.version});
-    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 버전 '+result.revision;
+    const result=await request('/api/run',{version:saved.version,bodyRevision:savedBody.revision});
+    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 프로젝트 '+result.revision+' · 본문 '+result.bodyRevision;
   }catch(error){
     const result=error.result??{};
-    $('run-result').textContent=[error.message,result.detail,result.revision].filter(Boolean).join(' · ');
+    $('run-result').textContent=[error.message,result.detail,result.revision,result.bodyRevision].filter(Boolean).join(' · ');
   }finally{
     $('run').disabled=false;
   }
