@@ -11,11 +11,17 @@ if (args.Length == 2 && args[0] == "--prepare-blueprint")
     TrustedProject.PrepareBlueprint(Path.GetFullPath(args[1]));
     return;
 }
-bool blueprintMode = args.Length == 3 && args[0] == "--trusted-blueprint";
+if (args is ["--prepare-compound-store", var storage])
+{
+    CompoundStore.Prepare(Path.GetFullPath(storage));
+    return;
+}
+bool compoundMode = args.Length == 4 && args[0] == "--compound-web";
+bool blueprintMode = compoundMode || args.Length == 3 && args[0] == "--trusted-blueprint";
 bool trustedMode = blueprintMode || args.Length == 3 && args[0] == "--trusted-sample";
-if (args.Length != (trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
-    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT");
-string root = Path.GetFullPath(args[^2]);
+if (args.Length != (compoundMode ? 4 : trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
+    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT or --compound-web STORE BLUEPRINT_DIRECTORY PORT");
+string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[^2]));
 TrustedProject? sample = trustedMode ? new TrustedProject(root, blueprintMode) : null;
 if (sample is null)
 {
@@ -23,7 +29,19 @@ if (sample is null)
         throw new IOException("Fresh synthetic fixture directory required");
     Directory.CreateDirectory(root);
 }
-var state = new ProbeState(root, sample);
+string? compoundPath = compoundMode ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[1])) : null;
+if (compoundPath is not null &&
+    (root == compoundPath || root.StartsWith(compoundPath + "/", StringComparison.Ordinal) ||
+        compoundPath.StartsWith(root + "/", StringComparison.Ordinal)))
+    throw new IOException("Compound storage and executable sample must be disjoint");
+using var compoundStore = compoundPath is null ? null : new CompoundStore(compoundPath, stage =>
+{
+    if (Environment.GetEnvironmentVariable("CONFECTORY_COMPOUND_TEST_STOP") != stage) return;
+    Console.WriteLine("COMPOUND CUT " + stage);
+    Console.Out.Flush();
+    Thread.Sleep(Timeout.Infinite);
+});
+var state = new ProbeState(root, sample, compoundStore);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
@@ -44,6 +62,9 @@ app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
     return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
 });
+app.MapGet("/api/compound-store", (HttpContext c) => state.Call(c, p => state.CompoundSaved(p, state.Session(p, c))));
+app.MapPost("/api/compound-store", (HttpContext c, CompoundCommit input) =>
+    state.Call(c, p => state.CompoundSaved(p, state.Session(p, c), input)));
 app.MapGet("/api/compound-draft", (HttpContext c) => state.Call(c, p => state.Compound(p)));
 app.MapPost("/api/compound-draft", (HttpContext c, CompoundRequest input) => state.Call(c, p => state.Compound(p, input)));
 app.MapGet("/api/blueprint", (HttpContext c) => state.Call(c, p => state.Blueprint()));
@@ -63,6 +84,8 @@ await app.RunAsync();
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 record CompoundRequest(string Revision);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+record CompoundCommit([property: JsonRequired] int Generation, [property: JsonRequired] string Command);
 record RunRequest(string Version, string? BodyRevision, string? GraphRevision);
 record BodyRequest(string Revision, string Text);
 record Claim(string Id);
@@ -100,14 +123,16 @@ sealed class ProbeState
     static long LeaseDeadline(long now) => now + 15 * Clock.TimestampFrequency;
     readonly Dictionary<string,ValueView> values=new(StringComparer.Ordinal);
     readonly TrustedProject? sample;
+    readonly CompoundStore? compoundStore;
     int runActive;
     LegacyLoadedProject view;
     bool stale;
     int opens=1, schemaResponses, objectResponses, saves, commits, registryLoads;
     public Dictionary<string,string> Tokens {get;}=new();
-    public ProbeState(string root, TrustedProject? sample)
+    public ProbeState(string root, TrustedProject? sample, CompoundStore? compoundStore)
     {
         this.sample = sample;
+        this.compoundStore = compoundStore;
         manifest = sample?.Manifest ?? Path.Combine(root, "project.cproj");
         if (sample is null) CreateSynthetic(root);
         view = LegacyLoadedProject.Open(manifest);
@@ -197,7 +222,9 @@ sealed class ProbeState
         return p.Schemas.Order(StringComparer.Ordinal).Select(id=>(object)loaded.ReadSchema(id)).ToArray();
     }
     bool CanWrite(Principal p, string id) =>
-        p.Read.Contains(id) && p.Write.Contains(id) && p.Schemas.Contains(Schema);
+        id == CompoundStore.LeaseId
+            ? compoundStore is not null && p.Name == "writerA"
+            : p.Read.Contains(id) && p.Write.Contains(id) && p.Schemas.Contains(Schema);
 
     ValueView ForPrincipal(Principal p, ValueView value)
     {
@@ -221,6 +248,7 @@ sealed class ProbeState
             canRun = sample is not null && p.Name == "host",
             hasBody = sample is { IsBlueprint: false },
             hasBlueprint = sample is { IsBlueprint: true },
+            compoundStore = compoundStore is not null,
             canSaveBody = sample is not null && p.Name == "writerA",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
@@ -246,7 +274,7 @@ sealed class ProbeState
     }
     void Publish(string id,string kind,ValueView? value=null,Dictionary<string,JsonElement>? delta=null)
     {
-        foreach(var p in principals.Values.Where(p=>p.Read.Contains(id)))
+        foreach(var p in principals.Values.Where(p=>p.Read.Contains(id) || id == CompoundStore.LeaseId && compoundStore is not null))
         {
             long cursor=++p.Cursor;
             var e=kind=="data"?new Event(cursor,kind,id,ForPrincipal(p,value!).Version,value!.Sequence,delta,null,null):
@@ -321,6 +349,27 @@ sealed class ProbeState
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or Confectory.Core.BuildError)
         {
             return Results.Json(new { error = "Body operation rejected", detail = error.Message }, statusCode: 409);
+        }
+    }
+
+    public IResult CompoundSaved(Principal principal, string? session, CompoundCommit? input = null)
+    {
+        if (compoundStore is null || input is not null && !CanWrite(principal, CompoundStore.LeaseId))
+            return Results.StatusCode(403);
+        if (input is not null && (session is null ||
+            !claims.TryGetValue(CompoundStore.LeaseId, out var lease) || lease.Session != session))
+            return Results.Conflict(new { error = "복합 구조 작업권이 필요합니다." });
+        try
+        {
+            var saved = input is null ? compoundStore.Read() : compoundStore.Commit(input.Generation, input.Command);
+            if (input is not null) Publish(CompoundStore.LeaseId, "compound");
+            return Results.Json(new { saved.Generation, graph = JsonSerializer.Deserialize<JsonElement>(saved.Graph),
+                canWrite = CanWrite(principal, CompoundStore.LeaseId), canUndo = saved.Undo is not null,
+                occupancy = LockView(CompoundStore.LeaseId, session) });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return Results.Conflict(new { error = "복합 구조 확정 상태를 변경할 수 없습니다.", detail = error.Message });
         }
     }
 

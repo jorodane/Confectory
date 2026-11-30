@@ -13,6 +13,21 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 <section id="blueprint-panel" hidden>
   <button id="blueprint-open">블루프린트 구조 열기</button>
   <div id="blueprint-structure"></div>
+  <section id="compound-saved-panel" hidden aria-label="서버 전용 복합 구조">
+    <button id="compound-saved-open">서버 저장 구조 열기</button>
+    <div id="compound-saved-structure"></div>
+    <button id="compound-saved-claim" hidden>구조 작업권 받기</button>
+    <button id="compound-saved-delete" hidden>복합 셀 삭제 저장</button>
+    <button id="compound-saved-undo" hidden>복합 셀 복원 저장</button>
+    <p id="compound-saved-status" role="status"></p>
+    <dialog id="compound-saved-confirm" aria-label="서버 구조 삭제 확인">
+      <p>복합 셀과 자식 전체를 이 서버에 삭제 저장합니다.</p>
+      <form method="dialog">
+        <button value="cancel" autofocus>취소</button>
+        <button value="delete">삭제 저장</button>
+      </form>
+    </dialog>
+  </section>
   <section aria-label="복합 셀 초안 검증">
     <button id="compound-open">복합 구조 예제 열기</button>
     <div id="compound-structure"></div>
@@ -59,6 +74,7 @@ $('connect').onclick=async()=>{
     $('run').hidden=!boot.canRun;
     $('body-panel').hidden=!boot.hasBody;
     $('blueprint-panel').hidden=!boot.hasBlueprint;
+    $('compound-saved-panel').hidden=!boot.compoundStore;
     $('body-save').hidden=!boot.canSaveBody;
     if(boot.hasBlueprint)$('body-label').textContent='선택 셀 C# 본문';
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
@@ -282,6 +298,70 @@ $('compound-undo').onclick=()=>{
   $('compound-open').disabled=false;
   $('compound-status').textContent='복합 셀과 자식 셀 복원';
 };
+let savedCompound=null;
+let compoundOpened=false;
+let compoundBusy=false;
+const compoundLease='compound-structure';
+function updateCompoundControls(){
+  const editable=Boolean(savedCompound?.canWrite);
+  const own=Boolean(savedCompound?.occupancy.mine);
+  $('compound-saved-claim').hidden=!editable;
+  $('compound-saved-claim').textContent=own?'구조 작업권 놓기':'구조 작업권 받기';
+  $('compound-saved-claim').disabled=compoundBusy||Boolean(savedCompound?.occupancy.occupied&&!own);
+  $('compound-saved-delete').hidden=!editable||savedCompound.generation!==0;
+  $('compound-saved-undo').hidden=!editable||!savedCompound.canUndo;
+  $('compound-saved-delete').disabled=$('compound-saved-undo').disabled=compoundBusy||!own;
+}
+function showSavedCompound(snapshot){
+  if(savedCompound&&snapshot.generation<savedCompound.generation)return;
+  savedCompound=snapshot;
+  $('compound-saved-structure').replaceChildren(graphCells(snapshot.graph,false));
+  $('compound-saved-status').textContent='확정 구조 '+snapshot.generation;
+  updateCompoundControls();
+}
+async function refreshSavedCompound(){
+  if(!compoundOpened)return;
+  try{showSavedCompound(await request('/api/compound-store'))}
+  catch(error){
+    savedCompound=null;
+    $('compound-saved-structure').replaceChildren();
+    $('compound-saved-status').textContent=error.message;
+    updateCompoundControls();
+  }
+}
+$('compound-saved-open').onclick=()=>{
+  compoundOpened=true;
+  return refreshSavedCompound();
+};
+$('compound-saved-claim').onclick=async()=>{
+  if(!savedCompound||compoundBusy)return;
+  compoundBusy=true;
+  updateCompoundControls();
+  try{
+    const action=savedCompound.occupancy.mine?'release':'claim';
+    savedCompound.occupancy=await request('/api/'+action,{id:compoundLease});
+  }catch(error){$('compound-saved-status').textContent=error.message}
+  finally{compoundBusy=false;updateCompoundControls()}
+};
+async function commitCompound(command){
+  if(!savedCompound||compoundBusy||!savedCompound.occupancy.mine)return;
+  const generation=savedCompound.generation;
+  compoundBusy=true;
+  updateCompoundControls();
+  try{showSavedCompound(await request('/api/compound-store',{generation,command}))}
+  catch(error){
+    await refreshSavedCompound();
+    $('compound-saved-status').textContent=error.message;
+  }finally{compoundBusy=false;updateCompoundControls()}
+}
+$('compound-saved-delete').onclick=()=>{
+  $('compound-saved-confirm').returnValue='cancel';
+  $('compound-saved-confirm').showModal();
+};
+$('compound-saved-confirm').onclose=()=>{
+  if($('compound-saved-confirm').returnValue==='delete')return commitCompound('delete');
+};
+$('compound-saved-undo').onclick=()=>commitCompound('undo');
 $('run').onclick=async()=>{
   const saved=windows.get("Probe.App::Item0")?.value;
   if(!saved||!selectedRevision())return;
@@ -326,6 +406,7 @@ async function synchronize(){
   await Promise.all(reload);
   boot=next;
   cursor=next.cursor;
+  await refreshSavedCompound();
 }
 async function events(){
   while(running){
@@ -337,6 +418,14 @@ async function events(){
         continue;
       }
       for(const e of result.events){
+        if(e.id===compoundLease){
+          if(e.kind==='compound')await refreshSavedCompound();
+          if(e.kind==='occupancy'&&savedCompound){
+            savedCompound.occupancy={mine:e.mine,occupied:e.occupied};
+            updateCompoundControls();
+          }
+          continue;
+        }
         const w=windows.get(e.id);if(!w)continue;
         if(e.kind==='occupancy'){occupancy(w,e);continue}
         if(e.kind==='data'){

@@ -388,6 +388,56 @@ A writer ignoring the shared lease can replace the name in that gap.
 The experiment preserves the displaced external bytes in the staging
 name and blocks publication and recovery writes. It cannot promise
 that the external writer's public name stays untouched in that race.
-Web structural commit and committed Undo remain disabled. The tests
+That experiment remains disconnected from the web store below. The tests
 cover process termination on the Linux test filesystem and do not
 establish power-loss durability or recovery for noncooperating writers.
+
+### Opt-in single-writer compound store
+
+Linux loopback has a separate disposable compound-store exercise. It keeps
+the v821-derived serial fixture, its source records and its history
+apart from the approved executable Blueprint sample.
+
+```sh
+probe=headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll
+executable_sample=$(mktemp -d)
+compound_store=$(mktemp -d)
+dotnet "$probe" --prepare-blueprint "$executable_sample"
+dotnet "$probe" --prepare-compound-store "$compound_store"
+dotnet "$probe" --compound-web "$compound_store" "$executable_sample" 8765
+```
+
+Open the object window and **서버 저장 구조 열기** in two browser contexts.
+WriterA takes the structure work lease and explicitly confirms **복합 셀
+삭제 저장**. After deletion and a server restart, reconnect with the new
+test tokens. WriterA can take the lease and select **복합 셀 복원 저장** once.
+The observer follows verified commits in an open panel. The separate
+**복합 구조 예제 열기** panel remains a local proposal and local Undo.
+
+The server accepts only the fixed delete/Undo commands, a required stored
+generation and the tab's dedicated work lease. The fixture has three
+possible generations. Each publication contains the graph and grouped
+history in a single immutable snapshot. A flushed stage is published
+under a new name with a no-replace link. A receipt and independent reopen
+must verify the canonical bytes, generation chain, staged inode and
+retained source records before the server emits a confirmed event.
+Restart recognizes an unpublished complete stage as old and a verified
+published snapshot as new. It can finish an interrupted receipt without
+replacing a source file. Unexpected entries, broken links and altered
+bytes block the store.
+
+This exercise assumes an operator-controlled private directory and a
+cooperative server-only writer. The server holds an exclusive writer
+file for its lifetime. A private authority record binds the original
+source and baseline inode identities across restart. Unix permissions limit other users and do not
+isolate programs running as that same account. Detected external changes
+block further publication and writes. The format does not authenticate a
+malicious same-account rewrite of the entire valid generation history.
+Retain suspicious files for inspection. Linux process-kill tests cover
+the named publication boundaries and an interrupted restart. Power loss,
+native Windows and general project integration are outside this proof.
+
+```sh
+CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
+  python headless-core/probes/compound_web_recovery.py /tmp/new-compound-web-evidence
+```
