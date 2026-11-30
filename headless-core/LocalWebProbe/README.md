@@ -35,8 +35,9 @@ Release the claim when done. Do not share these credentials or expose the port.
   bootstrap cursor predates object reads, so a commit between read and first
   subscription is replayed. Overflow resets to current state; dirty fields
   retain their input. A new browser session bootstraps current state.
-  No durable replay across server restart. Claims are principal-scoped and
-  remain until release or restart (not production leases).
+  No durable replay across server restart. Claims belong to the connected
+  page and expire after 15 seconds without an admitted subscription request
+  from their owner.
 - External changes are not watched; the loaded view represents its accepted
   revision. Save retains core freshness checks; uncertainty blocks further
   writes/reads requiring a new startup. No production authentication, cross-process coordination beyond existing core guarantees, TLS,
@@ -64,18 +65,18 @@ contexts, two saves per trial), Linux Chromium median:
 
 | Metric | Per-window fresh registry | Shared registry |
 |---|---:|---:|
-| Connect/bootstrap | 29.9 ms | 38.7 ms |
-| Connect → first actual key input | 269.9 ms | 146.2 ms |
-| Open click → first actual key input | 208.2 ms | 64.8 ms |
-| Open click → all six ready | 403.2 ms | 25.2 ms |
-| Save click → other context updated | 356.4 ms | 233.9 ms |
-| Initial application payload | 3197 B | 1839 B |
+| Connect/bootstrap | 44.2 ms | 55.4 ms |
+| Connect → first actual key input | 407.2 ms | 150.5 ms |
+| Open click → first actual key input | 312.7 ms | 51.9 ms |
+| Open click → all six ready | 393.1 ms | 26.5 ms |
+| Save click → other context updated | 321.2 ms | 248.7 ms |
+| Initial application payload | 3306 B | 1948 B |
 | Repeat Save payload (both contexts) | 1544 B | 649 B |
 | Initial server project opens / schema responses | 7 / 6 | 1 / 1 |
 
-The synchronization release adds 52 bytes to the initial payload. Repeat
-Save payload and the steady-state project open/schema response counts are
-unchanged.
+The lease adds 109 bytes to the initial payload and one 96-character
+credential header to authenticated page requests. Repeat Save payload and
+steady-state project open and schema response counts are unchanged.
 
 The server still performs three registry loads per accepted Save in this
 fixture. These are not additional window-open requests. The test verifies
@@ -121,3 +122,29 @@ the refresh across revocation and restoration and verifies that the old
 draft is purged. The test then saves under the restored grant and verifies
 the commit in the other browser.
 This fixture tests one schema addition and one principal's grant changes.
+
+
+## Lease and reconnect behavior
+
+The server issues a page credential on Connect. The browser keeps it in
+memory and reuses it when its existing subscription reconnects. A new page,
+reload, or second tab using the same login token receives a different
+credential. It can observe occupancy and cannot renew, release or use
+another page's claim. Reloading starts a fresh editing session.
+
+A claim starts a 15-second lease. The server renews it on admission of that
+page's existing long poll, which normally runs for up to 10 seconds. A
+disconnect is measured from the last admitted poll, so the remaining grace
+depends on where in the polling cycle the connection stopped. A server
+timer checks for expiry every 250 ms and wakes subscribers with an occupancy
+event. There are no separate browser heartbeat requests or Save deltas from
+expiry. These values are experiment defaults.
+
+Expiry, new claims, permission changes and Save admission share the same
+server lock. At admission the server removes expired claims, then checks
+write permission, the current page's claim and the original data version.
+Once admitted, Save completes under the same lock. Losing and reacquiring
+a claim leaves the draft's original version intact, so a commit made in
+the meantime causes that draft's Save to fail. The live page retains its
+draft through network interruption. Page reload and process restart end
+this in-memory session.

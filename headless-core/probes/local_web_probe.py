@@ -35,8 +35,9 @@ def stop(proc):
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid,signal.SIGKILL);proc.wait(timeout=10)
     proc.stdin.close();proc.stdout.close();proc.stderr.close()
-def api(url,token,path,body=None,expected=200):
+def api(url,token,path,body=None,expected=200,session=None):
     headers={"Authorization":"Bearer "+token}
+    if session: headers["X-Probe-Session"]=session
     data=None
     if body is not None:
         headers["Content-Type"]="application/json";data=json.dumps(body).encode()
@@ -110,10 +111,11 @@ def control(proc, command):
 def live_changes(proc, url, tokens, fixture, p, q, contexts):
     a,b=tokens["writerA"],tokens["writerB"]
     id0="Probe.App::Item0"
+    sessions={a:p.evaluate("tabSession"), b:q.evaluate("tabSession")}
     obj=lambda token:api(url,token,"/api/object/"+id0)["value"]
     boot=lambda token:api(url,token,"/api/bootstrap")
     save=lambda token,value,version,expected=200:api(url,token,"/api/save",
-        {"id":id0,"field":"Count","value":value,"version":version},expected)
+        {"id":id0,"field":"Count","value":value,"version":version},expected,session=sessions[token])
     original_schema=boot(b)["schemas"][0]["version"]
     old=obj(b)
     card(q,0).locator("input").fill("888")
@@ -134,7 +136,7 @@ def live_changes(proc, url, tokens, fixture, p, q, contexts):
     assert card(q,0).locator("input").input_value()=="888"
     control(proc,"write on")
     q.wait_for_function("!document.querySelector('.window[data-id=\"Probe.App::Item0\"] input').disabled")
-    api(url,b,"/api/claim",{"id":id0})
+    api(url,b,"/api/claim",{"id":id0},session=q.evaluate("tabSession"))
     save(b,888,old["version"],409)
     # A schema-only removal clears definitions but preserves readable drafts.
     control(proc,"schema off")
@@ -156,7 +158,7 @@ def live_changes(proc, url, tokens, fixture, p, q, contexts):
     api(url,b,"/api/object/"+id0,expected=403)
     api(url,b,"/api/object/"+id0+"?baseline=true",expected=403)
     save(b,888,old["version"],403)
-    api(url,a,"/api/claim",{"id":id0})
+    api(url,a,"/api/claim",{"id":id0},session=p.evaluate("tabSession"))
     save(a,46,obj(a)["version"])
     wait_value(p,0,46)
     replay=api(url,b,f"/api/events?after={cursor}")
@@ -186,7 +188,7 @@ def live_changes(proc, url, tokens, fixture, p, q, contexts):
     q.unroute(pattern,delay_refresh)
     wait_value(q,0,46)
     assert not q.evaluate("windows.get('Probe.App::Item0').dirty")
-    api(url,a,"/api/release",{"id":id0})
+    api(url,a,"/api/release",{"id":id0},session=p.evaluate("tabSession"))
     card(q,0).get_by_role("button",name="점유",exact=True).click()
     save_click(q,0,47)
     wait_value(p,0,47)
@@ -194,6 +196,54 @@ def live_changes(proc, url, tokens, fixture, p, q, contexts):
     assert all(path.read_bytes()==before[path.name] for path in fixture.glob("*.celem") if path.name not in ("public.celem","item0.celem"))
     print("PASS schema persistence/version, separate grant changes, stale drafts, replay filtering and reconnect race")
     return {"schemaChanged":True,"finalCount":47}
+
+def leases(browser, url, tokens, p, q, contexts, fixture):
+    token = tokens["writerB"]
+    id0 = "Probe.App::Item0"
+    owner = card(q, 0)
+    observer = card(p, 0)
+    owner.get_by_role("button", name="해제").wait_for()
+    owner.locator("input").fill("777")
+    # A second page with the same bearer credential is a distinct editor.
+    duplicate_context, duplicate = page_login(browser, url, token, "shared")
+    contexts.append(duplicate_context)
+    open_six(duplicate)
+    card(duplicate, 0).get_by_role("button", name="점유 중").wait_for()
+    other_session = duplicate.evaluate("tabSession")
+    session = q.evaluate("tabSession")
+    assert other_session != session
+    for operation in ("claim", "release", "save"):
+        payload = {"id": id0, "field": "Count", "value": 777, "version": "unused"}
+        api(url, token, "/api/"+operation, payload, 409, session=other_session)
+
+    q.context.set_offline(True)
+    q.wait_for_timeout(600)
+    q.context.set_offline(False)
+    q.wait_for_function("document.querySelector('#status').textContent==='전체 창 준비'")
+    assert q.evaluate("tabSession")==session and owner.locator("input").input_value()=="777"
+    owner.get_by_role("button", name="해제").wait_for()
+    save_click(q, 0, 48)
+    wait_value(p, 0, 48)
+
+    owner.locator("input").fill("999")
+    q.context.set_offline(True)
+    before = api(url, tokens["writerA"], "/api/metrics")["commits"]
+    observer.get_by_role("button", name="점유", exact=True).wait_for(timeout=22000)
+    assert api(url, tokens["writerA"], "/api/metrics")["commits"]==before
+    card(duplicate, 0).get_by_role("button", name="점유", exact=True).wait_for()
+    observer.get_by_role("button", name="점유", exact=True).click()
+    save_click(p, 0, 49)
+    observer.get_by_role("button", name="해제").click()
+
+    q.context.set_offline(False)
+    owner.get_by_role("button", name="점유", exact=True).wait_for()
+    assert owner.locator("input").input_value()=="999"
+    owner.get_by_role("button", name="점유", exact=True).click()
+    owner.get_by_role("button", name="저장").click()
+    owner.locator("small").get_by_text("Stale object version").wait_for()
+    assert owner.locator("input").input_value()=="999"
+    assert "data Count = 49;" in (fixture/"item0.celem").read_text()
+    print("PASS short outage retains lease and draft, duplicate denied, expiry releases lease, old draft rejected")
 
 def correctness(browser):
     proc,url,tokens,fixture=start("correctness");contexts=[]
@@ -223,8 +273,8 @@ def correctness(browser):
         c=card(p,0);c.get_by_role("button",name="점유",exact=True).click();c.get_by_role("button",name="해제").wait_for()
         before=api(url,A,"/api/object/"+id0)["value"]
         assert files=={x.name:x.read_bytes() for x in fixture.glob("*.celem")}
-        api(url,B,"/api/claim",{"id":id0},409)
-        api(url,A,"/api/save",{"id":id0,"field":"Count","value":"invalid","version":before["version"]},409)
+        api(url,B,"/api/claim",{"id":id0},409,session=q.evaluate("tabSession"))
+        api(url,A,"/api/save",{"id":id0,"field":"Count","value":"invalid","version":before["version"]},409,session=p.evaluate("tabSession"))
         assert api(url,A,"/api/metrics")["commits"]==0 and (fixture/"item0.celem").read_bytes()==files["item0.celem"]
         save_click(p,0,44)
         assert card(q,0).locator("input").input_value()=="0"
@@ -243,9 +293,9 @@ def correctness(browser):
         assert card(q,0).locator("input").input_value()=="777"
         # Allowed subscriber has no schema permission and receives only its object.
         lcursor=allowed["cursor"]
-        api(url,A,"/api/claim",{"id":id1})
+        api(url,A,"/api/claim",{"id":id1},session=p.evaluate("tabSession"))
         v=api(url,A,"/api/object/"+id1)["value"]
-        api(url,A,"/api/save",{"id":id1,"field":"Count","value":123,"version":v["version"]})
+        api(url,A,"/api/save",{"id":id1,"field":"Count","value":123,"version":v["version"]},session=p.evaluate("tabSession"))
         ev=api(url,L,f"/api/events?after={lcursor}")
         assert ev["events"] and all(e["id"]==id1 for e in ev["events"])
         assert any(e["kind"]=="data" and e["values"]=={"Count":123} for e in ev["events"])
@@ -260,6 +310,7 @@ def correctness(browser):
         assert api(url,A,"/api/object/"+id0+"?baseline=true")["value"]["values"]["Count"]==45
         print("PASS independent permissions, occupancy, stale input retention, unrelated bytes, reconnect and independent reopen")
         changes=live_changes(proc,url,tokens,fixture,p,q,contexts)
+        leases(browser,url,tokens,p,q,contexts,fixture)
         return {"metrics":api(url,A,"/api/metrics"),"changes":changes}
     finally:
         for c in contexts:c.close()

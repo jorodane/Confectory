@@ -12,10 +12,11 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 const $=id=>document.getElementById(id);
 const baseline=new URLSearchParams(location.search).get('mode')==='baseline';
 const bootstrapPath='/api/bootstrap?mode='+(baseline?'baseline':'shared');
-let token='', cursor=0, boot=null, running=false, windows=new Map(), schemas=new Map();
+let token='', tabSession='', cursor=0, boot=null, running=false, windows=new Map(), schemas=new Map();
 window.probe={mode:baseline?'baseline':'shared',bytes:0,requestBytes:0,requests:0,connectStart:0,connected:0,openStart:0,firstReady:0,firstInput:0,allReady:0,lastDelta:0,saveStart:0,saveEnd:0,events:0};
 async function request(path,body){
   const options={headers:{Authorization:'Bearer '+token},cache:'no-store'};
+  if(tabSession)options.headers['X-Probe-Session']=tabSession;
   if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);probe.requestBytes+=new TextEncoder().encode(options.body).length;}
   const response=await fetch(path,options), text=await response.text();
   probe.bytes+=new TextEncoder().encode(text).length;probe.requests++;
@@ -26,7 +27,7 @@ async function request(path,body){
 function status(text){$('status').textContent=text}
 $('connect').onclick=async()=>{
   token=$('token').value;probe.connectStart=performance.now();$('connect').disabled=true;
-  try{boot=await request(bootstrapPath);cursor=boot.cursor;
+  try{boot=await request(bootstrapPath);cursor=boot.cursor;tabSession=boot.session;
     for(const s of boot.schemas)schemas.set(s.id,s);
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
   }catch(e){status(e.message);$('connect').disabled=false}
@@ -162,6 +163,7 @@ async function events(){
         }
       }
       cursor=result.cursor;
+      if($('status').textContent.startsWith('구독 오류'))status('전체 창 준비');
     }catch(e){
       status('구독 오류: '+e.message);
       if(e.status===401||e.status===409){running=false;continue}

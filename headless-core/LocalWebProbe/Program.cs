@@ -1,6 +1,8 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Deliberately local synthetic-only probe; no arbitrary project path or
@@ -22,14 +24,14 @@ app.Use(async (context,next)=>{
     await next();
 });
 app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","index.html"),"text/html"));
-app.MapGet("/api/bootstrap",(HttpContext c,string? mode,bool? sync)=>state.Call(c,p=>state.Bootstrap(p,mode=="baseline",sync==true)));
-app.MapGet("/api/object/{id}",(HttpContext c,string id,bool? baseline)=>state.Call(c,p=>state.Object(p,id,baseline==true)));
-app.MapPost("/api/claim",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,true)));
-app.MapPost("/api/release",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,false)));
-app.MapPost("/api/save",(HttpContext c,Save input)=>state.Call(c,p=>state.Save(p,input)));
+app.MapGet("/api/bootstrap",(HttpContext c,string? mode,bool? sync)=>state.Call(c,p=>state.Bootstrap(p,mode=="baseline",sync==true,state.Session(p,c))));
+app.MapGet("/api/object/{id}",(HttpContext c,string id,bool? baseline)=>state.Call(c,p=>state.Object(p,id,baseline==true,state.Session(p,c))));
+app.MapPost("/api/claim",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,true,state.Session(p,c))));
+app.MapPost("/api/release",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,false,state.Session(p,c))));
+app.MapPost("/api/save",(HttpContext c,Save input)=>state.Call(c,p=>state.Save(p,input,state.Session(p,c))));
 app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
-    return Results.Json(await state.Events(principal,after,c.RequestAborted));
+    return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
 });
 app.MapGet("/api/metrics",(HttpContext c)=>state.Call(c,p=>p.Name=="writerA"?Results.Json(state.Metrics()):Results.StatusCode(403)));
 Console.WriteLine("READY "+JsonSerializer.Serialize(new{port,tokens=state.Tokens}));
@@ -39,12 +41,15 @@ _ = Task.Run(async () =>
     while (await Console.In.ReadLineAsync() is { } command)
         Console.WriteLine(state.Control(command));
 });
+using var expiry = new Timer(_ => state.Expire(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
 await app.RunAsync();
 
 record Claim(string Id);
 record Save(string Id,string Field,JsonElement Value,string Version);
 record ValueView(string Id,string Version,long Sequence,Dictionary<string,JsonElement> Values);
-record Event(long Cursor,string Kind,string Id,string? Version,long Sequence,Dictionary<string,JsonElement>? Values,bool? Occupied,bool? Mine);
+record Event(long Cursor,string Kind,string Id,string? Version,long Sequence,Dictionary<string,JsonElement>? Values,bool? Occupied,bool? Mine,
+    [property: JsonIgnore] string? OwnerSession = null);
+record Lease(Principal Principal, string Session, long Deadline);
 record EventsReply(long Cursor,bool Reset,Event[] Events);
 sealed class Principal(string name,string[] read,string[] write,string[] schemas)
 {
@@ -68,7 +73,10 @@ sealed class ProbeState
     readonly object gate=new();
     readonly string manifest,epoch=Guid.NewGuid().ToString("N");
     readonly Dictionary<string,Principal> principals=new(StringComparer.Ordinal);
-    readonly Dictionary<string,Principal> claims=new(StringComparer.Ordinal);
+    readonly Dictionary<string,Lease> claims=new(StringComparer.Ordinal);
+    readonly byte[] sessionKey = RandomNumberGenerator.GetBytes(32);
+    static readonly TimeProvider Clock = TimeProvider.System;
+    static long LeaseDeadline(long now) => now + 15 * Clock.TimestampFrequency;
     readonly Dictionary<string,ValueView> values=new(StringComparer.Ordinal);
     LegacyLoadedProject view;
     bool stale;
@@ -101,7 +109,11 @@ sealed class ProbeState
     public IResult Call(HttpContext c,Func<Principal,IResult> operation)
     {
         var p=Auth(c);if(p is null)return Results.Unauthorized();
-        lock(gate)return operation(p);
+        lock (gate)
+        {
+            ExpireUnderLock(Clock.GetTimestamp());
+            return operation(p);
+        }
     }
     ValueView Make(LegacyLoadedProject loaded,string id,long sequence)
     {
@@ -109,7 +121,44 @@ sealed class ProbeState
         var data=fields.Where(f=>f.Scalar is not null).ToDictionary(f=>f.Name,f=>f.Scalar!.Value.Clone(),StringComparer.Ordinal);
         return new(id,epoch+"-"+sequence,sequence,data);
     }
-    object LockView(Principal p,string id)=>new{occupied=claims.ContainsKey(id),mine=claims.TryGetValue(id,out var holder)&&holder==p};
+    string Sign(Principal principal, string nonce) =>
+        Convert.ToHexString(HMACSHA256.HashData(sessionKey, Encoding.UTF8.GetBytes(principal.Name + ":" + nonce)));
+
+    string IssueSession(Principal principal)
+    {
+        string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        return nonce + Sign(principal, nonce);
+    }
+
+    public string? Session(Principal principal, HttpContext context)
+    {
+        string session = context.Request.Headers["X-Probe-Session"].ToString();
+        if (session.Length != 96) return null;
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(session[32..]), Encoding.UTF8.GetBytes(Sign(principal, session[..32])))
+            ? session : null;
+    }
+
+    public void Expire()
+    {
+        lock (gate) ExpireUnderLock(Clock.GetTimestamp());
+    }
+
+    void ExpireUnderLock(long now)
+    {
+        foreach (var pair in claims.ToArray())
+        {
+            if (pair.Value.Deadline > now) continue;
+            claims.Remove(pair.Key);
+            Publish(pair.Key, "occupancy");
+        }
+    }
+
+    object LockView(string id, string? session) => new
+    {
+        occupied = claims.TryGetValue(id, out var lease),
+        mine = lease is not null && lease.Session == session
+    };
     object[] Schemas(Principal p,LegacyLoadedProject loaded)
     {
         schemaResponses++;
@@ -124,7 +173,7 @@ sealed class ProbeState
         return grant == 0 ? value : value with { Version = $"{value.Version}.{grant}" };
     }
 
-    public IResult Bootstrap(Principal p, bool baseline, bool sync)
+    public IResult Bootstrap(Principal p, bool baseline, bool sync, string? session)
     {
         if (stale) return Results.Conflict(new { error = "Source uncertain; restart probe" });
         return Results.Json(new
@@ -136,21 +185,22 @@ sealed class ProbeState
             schemas = baseline && !sync ? Array.Empty<object>() : Schemas(p, view),
             cursor = p.Cursor,
             readGeneration = p.ReadGeneration,
+            session = session ?? IssueSession(p),
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
-            occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(p, id)) : null
+            occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
         });
     }
-    public IResult Object(Principal p,string id,bool baseline)
+    public IResult Object(Principal p,string id,bool baseline,string? session)
     {
         if(!p.Read.Contains(id))return Results.StatusCode(403);
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
         objectResponses++;
-        if(!baseline)return Results.Json(new{value=ForPrincipal(p,values[id]),occupancy=LockView(p,id)});
+        if(!baseline)return Results.Json(new{value=ForPrincipal(p,values[id]),occupancy=LockView(id,session)});
         var fresh=LegacyLoadedProject.Open(manifest);opens++;
         // The comparison mode models independent window reload, not a
         // second authority. Refuse if external source changed.
         if(fresh.Revision!=view.Revision)return Results.Conflict(new{error="External source changed; restart probe"});
-        return Results.Json(new{value=ForPrincipal(p,Make(fresh,id,values[id].Sequence)),schemas=Schemas(p,fresh),occupancy=LockView(p,id)});
+        return Results.Json(new{value=ForPrincipal(p,Make(fresh,id,values[id].Sequence)),schemas=Schemas(p,fresh),occupancy=LockView(id,session)});
     }
     void Publish(string id,string kind,ValueView? value=null,Dictionary<string,JsonElement>? delta=null)
     {
@@ -158,24 +208,25 @@ sealed class ProbeState
         {
             long cursor=++p.Cursor;
             var e=kind=="data"?new Event(cursor,kind,id,ForPrincipal(p,value!).Version,value!.Sequence,delta,null,null):
-                new Event(cursor,kind,id,null,0,null,claims.ContainsKey(id),claims.TryGetValue(id,out var holder)&&holder==p);
+                new Event(cursor,kind,id,null,0,null,claims.ContainsKey(id),null,claims.TryGetValue(id,out var holder)?holder.Session:null);
             p.Events.Enqueue(e);while(p.Events.Count>128)p.Events.Dequeue();
             Wake(p);
         }
     }
-    public IResult Claim(Principal p,string id,bool acquire)
+    public IResult Claim(Principal p,string id,bool acquire,string? session)
     {
         if(!CanWrite(p,id))return Results.StatusCode(403);
-        if(claims.TryGetValue(id,out var holder)&&holder!=p)return Results.Conflict(new{error="Occupied by another session"});
-        if(acquire)claims[id]=p;else claims.Remove(id);
+        if(session is null)return Results.Conflict(new{error="Tab session required"});
+        if(claims.TryGetValue(id,out var holder)&&holder.Session!=session)return Results.Conflict(new{error="Occupied by another session"});
+        if(acquire)claims[id]=new(p,session,LeaseDeadline(Clock.GetTimestamp()));else claims.Remove(id);
         Publish(id,"occupancy");
-        return Results.Json(LockView(p,id));
+        return Results.Json(LockView(id,session));
     }
-    public IResult Save(Principal p,Save input)
+    public IResult Save(Principal p,Save input,string? session)
     {
         if(!CanWrite(p,input.Id))return Results.StatusCode(403);
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
-        if(!claims.TryGetValue(input.Id,out var holder)||holder!=p)return Results.Conflict(new{error="Claim required"});
+        if(!claims.TryGetValue(input.Id,out var holder)||holder.Session!=session)return Results.Conflict(new{error="Claim required"});
         var before=values[input.Id];
         if(ForPrincipal(p,before).Version!=input.Version)return Results.Conflict(new{error="Stale object version"});
         if(input.Field is not ("Count" or "Name"))return Results.BadRequest(new{error="Supported primitive field required"});
@@ -210,21 +261,37 @@ sealed class ProbeState
             return Results.Conflict(new{error="Save rejected or uncertain; input retained; restart probe if source changed"});
         }
     }
-    public async Task<EventsReply> Events(Principal p,long after,CancellationToken cancellation)
+    EventsReply ReadEvents(Principal principal, long after, string? session)
+    {
+        if (after < principal.ReplayFloor || after > principal.Cursor ||
+            principal.Events.Count > 0 && after < principal.Events.Peek().Cursor - 1)
+            return new(principal.Cursor, true, []);
+        var events = principal.Events.Where(item => item.Cursor > after)
+            .Select(item => item.Kind == "occupancy"
+                ? item with { Mine = session is not null && item.OwnerSession == session }
+                : item).ToArray();
+        return new(principal.Cursor, false, events);
+    }
+
+    public async Task<EventsReply> Events(Principal p, long after, string? session, CancellationToken cancellation)
     {
         Task signal;
-        lock(gate)
+        lock (gate)
         {
-            if(after<p.ReplayFloor||after>p.Cursor||p.Events.Count>0&&after<p.Events.Peek().Cursor-1)
-                return new(p.Cursor,true,[]);
-            if(after<p.Cursor)return new(p.Cursor,false,p.Events.Where(e=>e.Cursor>after).ToArray());
-            signal=p.Signal.Task;
+            long now = Clock.GetTimestamp();
+            ExpireUnderLock(now);
+            if (session is not null && !cancellation.IsCancellationRequested)
+                foreach (var pair in claims.ToArray())
+                    if (pair.Value.Session == session)
+                        claims[pair.Key] = pair.Value with { Deadline = LeaseDeadline(now) };
+            if (after != p.Cursor) return ReadEvents(p, after, session);
+            signal = p.Signal.Task;
         }
-        await Task.WhenAny(signal,Task.Delay(TimeSpan.FromSeconds(10),cancellation));
-        lock(gate)
+        await Task.WhenAny(signal, Task.Delay(TimeSpan.FromSeconds(10), cancellation));
+        lock (gate)
         {
-            if(after<p.ReplayFloor||p.Events.Count>0&&after<p.Events.Peek().Cursor-1)return new(p.Cursor,true,[]);
-            return new(p.Cursor,false,p.Events.Where(e=>e.Cursor>after).ToArray());
+            ExpireUnderLock(Clock.GetTimestamp());
+            return ReadEvents(p, after, session);
         }
     }
     static void Wake(Principal principal)
@@ -289,7 +356,7 @@ sealed class ProbeState
             writer.GrantVersions[id] = writer.GrantVersion(id) + 1;
             if (parts[0] == "read" && !grant) writer.ReadGeneration++;
             Reset(writer);
-            if (!CanWrite(writer, id) && claims.TryGetValue(id, out var holder) && holder == writer)
+            if (!CanWrite(writer, id) && claims.TryGetValue(id, out var holder) && holder.Principal == writer)
             {
                 claims.Remove(id);
                 Publish(id, "occupancy");
