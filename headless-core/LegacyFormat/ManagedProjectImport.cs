@@ -11,18 +11,22 @@ public sealed class ManagedProjectImport : IDisposable
 {
     const int GenerationLimit = 32;
     const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    const string Pending = ".pending";
+    const string StagePrefix = ".confectory-import-stage-";
     const string Writer = ".writer";
     const string Proof = ".import-receipt.json";
     readonly ReadOnlyProjectImport original;
     readonly string root, parent, authority, selectedFile;
     readonly FileStream lease;
     readonly string targetPath;
+    readonly Action<string>? checkpoint;
     int generation;
     string stamp = "";
     bool blocked;
 
     sealed record FileProof(string Path, ulong Inode, uint Major, uint Minor, ushort Mode, uint Uid, uint Gid, string Hash);
     sealed record Receipt(string Authority, int Generation, int Value, FileProof[] Files);
+    sealed record Intent(string Authority, int Generation, string Previous, string Candidate, string Stage);
     sealed record Candidate(Receipt Receipt, LegacyLoadedProject? View, string Stamp);
 
     public string Name => original.Name;
@@ -32,8 +36,10 @@ public sealed class ManagedProjectImport : IDisposable
     public IReadOnlyList<string> ObjectIds => original.ObjectIds;
     public LegacyLoadedProject View { get; private set; }
 
-    public ManagedProjectImport(string sourceRoot, string projectFile, string storage, string owner, string field)
+    public ManagedProjectImport(string sourceRoot, string projectFile, string storage, string owner, string field,
+        Action<string>? checkpoint = null)
     {
+        this.checkpoint = checkpoint;
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storage));
         sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         parent = Path.GetDirectoryName(root)!;
@@ -64,6 +70,7 @@ public sealed class ManagedProjectImport : IDisposable
             lease = LinuxSourceFiles.AcquireLease(leasePath);
             try
             {
+                Recover();
                 var reopened = Reopen();
                 generation = reopened.Receipt.Generation;
                 stamp = reopened.Stamp;
@@ -107,7 +114,7 @@ public sealed class ManagedProjectImport : IDisposable
 
     string NewStage()
     {
-        string path = Path.Combine(parent, ".confectory-import-stage-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(parent, StagePrefix + Guid.NewGuid().ToString("N"));
         LinuxSourceFiles.CreatePrivateDirectory(path);
         return path;
     }
@@ -193,29 +200,86 @@ public sealed class ManagedProjectImport : IDisposable
         return new(receipt, reopened, JsonData.HashBytes(proof));
     }
 
-    Candidate Reopen(bool load = true)
+    string[] ObserveChain()
     {
         RequirePrivate(root);
         LinuxSourceFiles.VerifyLease(Path.Combine(root, Writer), lease);
         original.VerifyCurrent();
-        string[] entries = Directory.GetFileSystemEntries(root).Select(Path.GetFileName)
+        return Directory.GetFileSystemEntries(root).Select(Path.GetFileName)
             .Where(name => name != Writer).Cast<string>().Order(StringComparer.Ordinal).ToArray();
+    }
+
+    static string ChainStamp(IEnumerable<string> stamps) => JsonData.Digest(stamps.ToArray());
+
+    Candidate Reopen(bool load = true) => ReadChain(ObserveChain(), load);
+
+    Candidate ReadChain(string[] entries, bool load)
+    {
         if (entries.Length % 2 != 0 || entries.Length is < 2 or > GenerationLimit * 2 ||
             !entries.SequenceEqual(Enumerable.Range(0, entries.Length / 2)
                 .SelectMany(index => new[] { GenerationName(index), PublishedName(index) })))
             throw new IOException("Unexpected or incomplete generation chain");
-        // A retained generation is immutable. Verify its source and identity
-        // before acknowledging the latest generation.
         int count = entries.Length / 2;
-        var chain = Enumerable.Range(0, count).Select(index =>
+        var stamps = new List<string>(count);
+        Candidate? latest = null;
+        for (int index = 0; index < count; index++)
         {
-            var candidate = Inspect(Path.Combine(root, GenerationName(index)), index, load && index == count - 1);
-            var marker = LinuxSourceFiles.CaptureImportSource(Path.Combine(root, PublishedName(index)));
-            if (!marker.Bytes.AsSpan().SequenceEqual(Publication(candidate.Stamp)))
-                throw new IOException("Saved generation publication marker changed");
-            return candidate;
-        }).ToArray();
-        return chain[^1] with { Stamp = JsonData.Digest(chain.Select(item => item.Stamp).ToArray()) };
+            latest = Inspect(Path.Combine(root, GenerationName(index)), index, load && index == count - 1);
+            byte[] marker = LinuxSourceFiles.CaptureImportSource(Path.Combine(root, PublishedName(index))).Bytes;
+            if (!marker.AsSpan().SequenceEqual(Publication(latest.Stamp)))
+            {
+                var intent = DecodeIntent(marker);
+                if (intent.Generation != index || intent.Previous != ChainStamp(stamps) ||
+                    intent.Candidate != latest.Stamp)
+                    throw new IOException("Saved generation publication marker changed");
+            }
+            stamps.Add(latest.Stamp);
+        }
+        return latest! with { Stamp = ChainStamp(stamps) };
+    }
+
+    Intent DecodeIntent(byte[] bytes)
+    {
+        var intent = JsonSerializer.Deserialize<Intent>(bytes);
+        if (intent is null || !bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(intent)) ||
+            intent.Authority != authority || intent.Generation is < 1 or >= GenerationLimit ||
+            intent.Stage is null || !intent.Stage.StartsWith(StagePrefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(intent.Stage[StagePrefix.Length..], "N", out var id) ||
+            intent.Stage != StagePrefix + id.ToString("N"))
+            throw new IOException("Invalid managed publication intent");
+        return intent;
+    }
+
+    void Recover()
+    {
+        string[] entries = ObserveChain();
+        if (!entries.Contains(Pending)) return;
+
+        string pending = Path.Combine(root, Pending);
+        var intent = DecodeIntent(LinuxSourceFiles.CaptureImportSource(pending).Bytes);
+        string name = GenerationName(intent.Generation);
+        bool moved = entries.Contains(name);
+        var old = ReadChain(entries.Where(entry => entry != Pending && entry != name).ToArray(), load: true);
+        if (old.Receipt.Generation + 1 != intent.Generation || old.Stamp != intent.Previous)
+            throw new IOException("Publication intent does not match the previous generation");
+
+        string stage = Path.Combine(parent, intent.Stage);
+        bool staged = Directory.EnumerateFileSystemEntries(parent, intent.Stage)
+            .Any(path => Path.GetFileName(path) == intent.Stage);
+        if (moved == staged)
+            throw new IOException("Expected exactly one managed publication candidate");
+        string candidatePath = moved ? Path.Combine(root, name) : stage;
+        if (Inspect(candidatePath, intent.Generation).Stamp != intent.Candidate)
+            throw new IOException("Managed publication candidate changed");
+        original.VerifyCurrent();
+        LinuxSourceFiles.VerifyLease(Path.Combine(root, Writer), lease);
+        checkpoint?.Invoke("before-recovery-resolution");
+        // Preserve an unpublished candidate and its evidence outside the active chain.
+        string resolution = moved ? Path.Combine(root, PublishedName(intent.Generation)) :
+            Path.Combine(stage, ".aborted-intent.json");
+        LinuxSourceFiles.PublishEntry(pending, resolution);
+        if (!moved) LinuxSourceFiles.FlushDirectory(stage);
+        LinuxSourceFiles.FlushDirectory(root);
     }
 
     public void VerifyCurrent()
@@ -237,7 +301,7 @@ public sealed class ManagedProjectImport : IDisposable
             throw new ArgumentException("An int value is required");
         if (generation + 1 >= GenerationLimit) throw new InvalidOperationException("Working copy generation limit reached");
         string stage = NewStage();
-        bool published = false;
+        bool intentPublished = false;
         try
         {
             var previous = Capture(Path.Combine(root, GenerationName(generation)), receiptExists: true);
@@ -253,10 +317,20 @@ public sealed class ManagedProjectImport : IDisposable
             WriteReceipt(stage, next, value);
             var candidate = Inspect(stage, next);
             VerifyCurrent();
-            LinuxSourceFiles.PublishDirectory(stage, Path.Combine(root, GenerationName(next)));
-            published = true;
+            string pending = Path.Combine(root, Pending);
+            string temporaryIntent = Path.Combine(parent, ".confectory-import-intent-" + Guid.NewGuid().ToString("N"));
+            var intent = new Intent(authority, next, stamp, candidate.Stamp, Path.GetFileName(stage));
+            WriteNew(temporaryIntent, JsonSerializer.SerializeToUtf8Bytes(intent));
+            LinuxSourceFiles.FlushDirectory(parent);
+            LinuxSourceFiles.PublishEntry(temporaryIntent, pending);
+            intentPublished = true;
             LinuxSourceFiles.FlushDirectory(root);
-            WriteNew(Path.Combine(root, PublishedName(next)), Publication(candidate.Stamp));
+            checkpoint?.Invoke("before-publish");
+            LinuxSourceFiles.PublishDirectory(stage, Path.Combine(root, GenerationName(next)));
+            LinuxSourceFiles.FlushDirectory(parent);
+            LinuxSourceFiles.FlushDirectory(root);
+            checkpoint?.Invoke("after-publish");
+            LinuxSourceFiles.PublishEntry(pending, Path.Combine(root, PublishedName(next)));
             LinuxSourceFiles.FlushDirectory(root);
             var reopened = Reopen();
             if (reopened.Receipt.Generation != next || reopened.Receipt.Value != value)
@@ -266,8 +340,8 @@ public sealed class ManagedProjectImport : IDisposable
             View = reopened.View!;
             return result with { View = View };
         }
-        catch when (published) { blocked = true; throw; }
-        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+        catch when (intentPublished) { blocked = true; throw; }
+        finally { if (!intentPublished && Directory.Exists(stage)) Directory.Delete(stage, true); }
     }
 
     public void Dispose() { lease.Dispose(); original.Dispose(); }

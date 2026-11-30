@@ -80,13 +80,16 @@ def api(url, token, endpoint, body=None, expected=200, session=None):
 
 
 @contextlib.contextmanager
-def launch(source, store, label):
+def launch(source, store, label, cut=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     trace = evidence/(label+".strace")
     command = ["strace", "-f", "-e", "trace=execve,openat,openat2,open", "-o", str(trace), *args(source,store,port)]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+    environment = os.environ.copy()
+    if cut:
+        environment["CONFECTORY_MANAGED_TEST_STOP"] = cut
+    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
         try:
             assert select.select([process.stdout], [], [], 20)[0]
             first = process.stdout.readline()
@@ -100,7 +103,16 @@ def launch(source, store, label):
                     time.sleep(.05)
             else:
                 raise AssertionError("managed web host did not start")
-            yield url, json.loads(first[6:])["tokens"]
+            tokens = json.loads(first[6:])["tokens"]
+            if cut:
+                def kill_at_checkpoint():
+                    assert select.select([process.stdout], [], [], 25)[0], cut
+                    assert process.stdout.readline().strip() == f"MANAGED CUT {cut}"
+                    os.killpg(process.pid, signal.SIGKILL)
+                    assert process.wait(timeout=5) == -signal.SIGKILL
+                yield url, tokens, kill_at_checkpoint
+            else:
+                yield url, tokens
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)
@@ -170,6 +182,97 @@ def edit(browser, source, storage, label, before, after):
     return version
 
 
+def crash(browser, source, storage, cut):
+    with launch(source, storage, storage.name, cut) as (url, tokens, stop):
+        context, page = enter(browser, url, tokens["writerA"], "Recovery")
+        observer, reader = enter(browser, url, tokens["reader"], "Recovery")
+        try:
+            expect_value(reader, 12)
+            page.locator("#claim").click()
+            page.locator("#claim").get_by_text("작업권 놓기", exact=True).wait_for()
+            version = api(url,tokens["writerA"],"/api/object/"+owner)["value"]["version"]
+            page.locator("#value").fill("28")
+            page.locator("#save").click()
+            stop()
+            expect_value(reader, 12)
+            assert page.locator("#status").inner_text() != "작업 복사본에 저장 완료"
+            return version
+        finally:
+            context.close()
+            observer.close()
+
+
+def recovery(browser, work):
+    source = work/"recovery"
+    write_project(source, "Recovery", 12, pack=True)
+    original = snapshot(source)
+    for cut, expected in (("before-publish", 12), ("after-publish", 28)):
+        storage = work/cut
+        old_version = crash(browser, source, storage, cut)
+        pending = storage/".pending"
+        intent = pending.read_bytes()
+        # Stop the recovering process after validation but before resolving evidence.
+        command = args(source, storage, 19381)
+        env = dict(os.environ, CONFECTORY_MANAGED_TEST_STOP="before-recovery-resolution")
+        with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                assert select.select([proc.stdout], [], [], 20)[0]
+                assert proc.stdout.readline().strip() == b"MANAGED CUT before-recovery-resolution"
+            finally:
+                proc.kill()
+                assert proc.wait(timeout=5) == -signal.SIGKILL
+        assert pending.read_bytes() == intent
+        with launch(source, storage, cut+"-recovered") as (url, tokens):
+            a,p = enter(browser,url,tokens["writerA"],"Recovery")
+            b,q = enter(browser,url,tokens["reader"],"Recovery")
+            try:
+                expect_value(p, expected)
+                expect_value(q, expected)
+                assert not pending.exists()
+                if cut == "before-publish":
+                    archive = work/json.loads(intent)["Stage"]/".aborted-intent.json"
+                    assert archive.read_bytes() == intent
+                else:
+                    assert (storage/"data-0001.published").read_bytes() == intent
+                p.locator("#claim").click()
+                p.locator("#claim").get_by_text("작업권 놓기",exact=True).wait_for()
+                new_version = api(url,tokens["writerA"],"/api/object/"+owner)["value"]["version"]
+                assert old_version != new_version
+                api(url,tokens["writerA"],"/api/save",{"id":owner,"field":"Quantity","value":99,
+                    "version":old_version},409,p.evaluate("session"))
+                expect_value(q, expected)
+                p.locator("#value").fill("37")
+                p.locator("#save").click()
+                expect_value(q, 37)
+            finally:
+                a.close()
+                b.close()
+        assert snapshot(source) == original
+
+    for case in ("missing", "corrupt", "changed-origin", "changed-candidate"):
+        storage = work/case
+        crash(browser, source, storage, "after-publish")
+        pending = storage/".pending"
+        if case == "missing":
+            (storage/"data-0001").rename(work/"missing-evidence")
+        elif case == "corrupt":
+            pending.write_bytes(pending.read_bytes()[:-2])
+        elif case == "changed-origin":
+            manifest = source/"warehouse.cproj"
+            manifest.write_bytes(manifest.read_bytes()+b" ")
+        else:
+            target = storage/"data-0001/shelf.celem"
+            target.write_bytes(target.read_bytes()+b" ")
+        retained = snapshot(storage)
+        attempted = subprocess.run(args(source,storage,19381),capture_output=True,timeout=15)
+        assert attempted.returncode != 0 and b"READY" not in attempted.stdout
+        assert snapshot(storage) == retained
+        if case == "changed-origin":
+            assert manifest.read_bytes() == original[Path("warehouse.cproj")] + b" "
+            manifest.write_bytes(original[Path("warehouse.cproj")])
+    print("PASS real Chromium SIGKILL before/after publication and repeated recovery; uncertain evidence preserved")
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory, sync_playwright() as playwright:
     work=Path(directory)
     source_a,source_b,store_a,store_b=(work/p for p in ("east","west","east-store","west-store"))
@@ -216,6 +319,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory,
         assert rejected.returncode!=0 and b"READY" not in rejected.stdout
         assert b"Unexpected or incomplete generation chain" in rejected.stderr
         assert (store_a/"data-0001.published").exists()
+        recovery(browser, work)
     finally:
         browser.close()
     print("PASS two projects, two principals, confirmed saves, process restart, source preservation, isolation and drift rejection")

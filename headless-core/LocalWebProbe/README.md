@@ -504,17 +504,27 @@ selected source paths, file identities and bytes. It does not export or
 merge into the original.
 
 The server owns the private store and holds a lifetime writer lease.
-SaveData edits a bounded staged copy. The server validates a reopen,
-publishes the generation directory without replacement and writes a
-separate publication marker. The marker and receipt must agree before
-the shared event path emits the value delta. Startup verifies the
-retained generation chain and refuses a missing committed generation.
-An interrupted publication with incomplete evidence blocks startup and
-preserves the files for inspection. The probe does not implement automatic
-recovery or power-loss guarantees for this mode. It retains at most
-32 generations including the original working generation. A request
-rechecks observed source and managed file evidence while reusing the
-loaded projection. This favors evidence over performance.
+SaveData edits a bounded staged copy. Before publishing its generation
+directory without replacement, the server records an intent binding the
+verified previous chain to the exact candidate receipt. The intent becomes
+the publication marker. The server independently reopens the generation
+before emitting the committed value delta. Startup also accepts the earlier
+digest-only marker format for already completed generations.
+
+After a Linux process termination, restart verifies the source, previous
+chain, intent and exactly one candidate. If the candidate is still staged,
+restart opens the previous generation and preserves the staged candidate and
+intent in a sibling directory for inspection. If the candidate is already
+published, restart verifies and seals it before exposing the new generation.
+Ambiguous evidence, a missing or altered candidate, and a missing committed
+generation block startup and preserve the evidence. Browser revisions and
+leases reset on restart. A new Save needs a current revision and work lease.
+
+The probe retains up to 32 committed generations, including the initial
+copy, and keeps aborted staging evidence for operator inspection. Requests
+recheck source and managed file evidence while reusing the loaded projection.
+Recovery was tested for Linux process termination. Power-loss durability and
+Windows recovery remain unverified.
 
 Operator-controlled directories and a cooperative single writer are
 required. A program running under the same account can defeat filesystem
@@ -536,7 +546,7 @@ CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
 | Trusted C# and Blueprint samples | Pinned Linux Run, explicit code approval, source-only body and cell Save, compiler diagnostics | End-user execution for imported projects and unrestricted graph authoring |
 | Compound fixtures | Local group Undo and separate opt-in private graph/history delete and restore | General v821 transaction integration and recovery under outside writers or power loss |
 | Read-only import | Operator-selected bounded declaration copy and isolated browser projection | General assets, executable inputs and broader project compatibility |
-| Managed import | One selected integer datum, confirmed sharing and restart persistence in separate copies | Multi-field operations, retention and crash recovery policy, migration and original-file integration |
+| Managed import | One selected integer datum, confirmed sharing, restart persistence and verified pre/post-publication recovery in separate copies | Multi-field operations, automated evidence retention and resolution, migration and original-file integration |
 
 The probes use synthetic fixtures and Linux loopback. Windows, real
 projects, production identity and external serving remain unverified.

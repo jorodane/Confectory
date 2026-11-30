@@ -131,12 +131,14 @@ internal static class LinuxSourceFiles
         if (Mkdir(path, 0x1c0) != 0) throw Error("Create private staging directory");
     }
 
-    internal static void PublishDirectory(string from, string to)
+    internal static void PublishDirectory(string from, string to) => PublishEntry(from, to);
+
+    internal static void PublishEntry(string from, string to)
     {
         // Explicit no-replace publication: even an empty destination created
         // by a competing process must never be overwritten.
         if (RenameAt2(AtFdcwd, from, AtFdcwd, to, 1) != 0)
-            throw Error("Atomic no-replace project directory publication");
+            throw Error("Atomic no-replace publication");
     }
 
     internal static void FlushDirectory(string path)

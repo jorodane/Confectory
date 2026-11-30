@@ -40,7 +40,13 @@ bool trustedMode = blueprintMode || args.Length == 3 && args[0] == "--trusted-sa
 if (args.Length != (managedMode ? 7 : compoundMode ? 4 : trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
     throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT, --compound-web STORE BLUEPRINT_DIRECTORY PORT, or --import-edit ROOT PROJECT STORE OBJECT FIELD PORT");
 if (managedMode && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Managed import is Linux-only");
-using var managed = managedMode ? new ManagedProjectImport(args[1], args[2], args[3], args[4], args[5]) : null;
+using var managed = managedMode ? new ManagedProjectImport(args[1], args[2], args[3], args[4], args[5], stage =>
+{
+    if (Environment.GetEnvironmentVariable("CONFECTORY_MANAGED_TEST_STOP") != stage) return;
+    Console.WriteLine("MANAGED CUT " + stage);
+    Console.Out.Flush();
+    Thread.Sleep(Timeout.Infinite);
+}) : null;
 string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managedMode ? args[3] : args[^2]));
 TrustedProject? sample = trustedMode ? new TrustedProject(root, blueprintMode) : null;
 if (sample is null && managed is null)
