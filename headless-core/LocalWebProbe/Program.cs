@@ -22,7 +22,7 @@ app.Use(async (context,next)=>{
     await next();
 });
 app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","index.html"),"text/html"));
-app.MapGet("/api/bootstrap",(HttpContext c,string? mode)=>state.Call(c,p=>state.Bootstrap(p,mode=="baseline")));
+app.MapGet("/api/bootstrap",(HttpContext c,string? mode,bool? sync)=>state.Call(c,p=>state.Bootstrap(p,mode=="baseline",sync==true)));
 app.MapGet("/api/object/{id}",(HttpContext c,string id,bool? baseline)=>state.Call(c,p=>state.Object(p,id,baseline==true)));
 app.MapPost("/api/claim",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,true)));
 app.MapPost("/api/release",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,false)));
@@ -33,6 +33,12 @@ app.MapGet("/api/events",async (HttpContext c,long after)=>{
 });
 app.MapGet("/api/metrics",(HttpContext c)=>state.Call(c,p=>p.Name=="writerA"?Results.Json(state.Metrics()):Results.StatusCode(403)));
 Console.WriteLine("READY "+JsonSerializer.Serialize(new{port,tokens=state.Tokens}));
+// Only the process operator can change the synthetic fixture configuration.
+_ = Task.Run(async () =>
+{
+    while (await Console.In.ReadLineAsync() is { } command)
+        Console.WriteLine(state.Control(command));
+});
 await app.RunAsync();
 
 record Claim(string Id);
@@ -48,6 +54,10 @@ sealed class Principal(string name,string[] read,string[] write,string[] schemas
     public HashSet<string> Schemas {get;}=new(schemas,StringComparer.Ordinal);
     public Queue<Event> Events {get;}=new();
     public long Cursor;
+    public long ReplayFloor;
+    public Dictionary<string, long> GrantVersions { get; } = new(StringComparer.Ordinal);
+    public long ReadGeneration;
+    public long GrantVersion(string id) => GrantVersions.GetValueOrDefault(id);
     public TaskCompletionSource Signal=new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
@@ -105,34 +115,57 @@ sealed class ProbeState
         schemaResponses++;
         return p.Schemas.Order(StringComparer.Ordinal).Select(id=>(object)loaded.ReadSchema(id)).ToArray();
     }
-    public IResult Bootstrap(Principal p,bool baseline)=>stale?Results.Conflict(new{error="Source uncertain; restart probe"}):Results.Json(new
-    {objects=p.Read.Order(StringComparer.Ordinal).Select(id=>new{id,canWrite=p.Write.Contains(id),schema=p.Schemas.Contains(Schema)?Schema:null}),schemas=baseline?Array.Empty<object>():Schemas(p,view),cursor=p.Cursor});
+    bool CanWrite(Principal p, string id) =>
+        p.Read.Contains(id) && p.Write.Contains(id) && p.Schemas.Contains(Schema);
+
+    ValueView ForPrincipal(Principal p, ValueView value)
+    {
+        long grant = p.GrantVersion(value.Id);
+        return grant == 0 ? value : value with { Version = $"{value.Version}.{grant}" };
+    }
+
+    public IResult Bootstrap(Principal p, bool baseline, bool sync)
+    {
+        if (stale) return Results.Conflict(new { error = "Source uncertain; restart probe" });
+        return Results.Json(new
+        {
+            objects = p.Read.Order(StringComparer.Ordinal).Select(id => new
+            {
+                id, canWrite = CanWrite(p, id), schema = p.Schemas.Contains(Schema) ? Schema : null
+            }).ToArray(),
+            schemas = baseline && !sync ? Array.Empty<object>() : Schemas(p, view),
+            cursor = p.Cursor,
+            readGeneration = p.ReadGeneration,
+            versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
+            occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(p, id)) : null
+        });
+    }
     public IResult Object(Principal p,string id,bool baseline)
     {
         if(!p.Read.Contains(id))return Results.StatusCode(403);
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
         objectResponses++;
-        if(!baseline)return Results.Json(new{value=values[id],occupancy=LockView(p,id)});
+        if(!baseline)return Results.Json(new{value=ForPrincipal(p,values[id]),occupancy=LockView(p,id)});
         var fresh=LegacyLoadedProject.Open(manifest);opens++;
         // The comparison mode models independent window reload, not a
         // second authority. Refuse if external source changed.
         if(fresh.Revision!=view.Revision)return Results.Conflict(new{error="External source changed; restart probe"});
-        return Results.Json(new{value=Make(fresh,id,values[id].Sequence),schemas=Schemas(p,fresh),occupancy=LockView(p,id)});
+        return Results.Json(new{value=ForPrincipal(p,Make(fresh,id,values[id].Sequence)),schemas=Schemas(p,fresh),occupancy=LockView(p,id)});
     }
     void Publish(string id,string kind,ValueView? value=null,Dictionary<string,JsonElement>? delta=null)
     {
         foreach(var p in principals.Values.Where(p=>p.Read.Contains(id)))
         {
             long cursor=++p.Cursor;
-            var e=kind=="data"?new Event(cursor,kind,id,value!.Version,value.Sequence,delta,null,null):
+            var e=kind=="data"?new Event(cursor,kind,id,ForPrincipal(p,value!).Version,value!.Sequence,delta,null,null):
                 new Event(cursor,kind,id,null,0,null,claims.ContainsKey(id),claims.TryGetValue(id,out var holder)&&holder==p);
             p.Events.Enqueue(e);while(p.Events.Count>128)p.Events.Dequeue();
-            var old=p.Signal;p.Signal=new(TaskCreationOptions.RunContinuationsAsynchronously);old.TrySetResult();
+            Wake(p);
         }
     }
     public IResult Claim(Principal p,string id,bool acquire)
     {
-        if(!p.Read.Contains(id)||!p.Write.Contains(id))return Results.StatusCode(403);
+        if(!CanWrite(p,id))return Results.StatusCode(403);
         if(claims.TryGetValue(id,out var holder)&&holder!=p)return Results.Conflict(new{error="Occupied by another session"});
         if(acquire)claims[id]=p;else claims.Remove(id);
         Publish(id,"occupancy");
@@ -140,11 +173,11 @@ sealed class ProbeState
     }
     public IResult Save(Principal p,Save input)
     {
-        if(!p.Read.Contains(input.Id)||!p.Write.Contains(input.Id))return Results.StatusCode(403);
+        if(!CanWrite(p,input.Id))return Results.StatusCode(403);
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
         if(!claims.TryGetValue(input.Id,out var holder)||holder!=p)return Results.Conflict(new{error="Claim required"});
         var before=values[input.Id];
-        if(before.Version!=input.Version)return Results.Conflict(new{error="Stale object version"});
+        if(ForPrincipal(p,before).Version!=input.Version)return Results.Conflict(new{error="Stale object version"});
         if(input.Field is not ("Count" or "Name"))return Results.BadRequest(new{error="Supported primitive field required"});
         bool persisted=false;
         try
@@ -167,7 +200,7 @@ sealed class ProbeState
             view=result.View;
             if(persisted)commits++;
             foreach(var changed in updates){values[changed.Id]=changed.View;Publish(changed.Id,"data",changed.View,changed.Delta);}
-            return Results.Json(new{value=values[input.Id],changed=result.Receipt.Changed});
+            return Results.Json(new{value=ForPrincipal(p,values[input.Id]),changed=result.Receipt.Changed});
         }
         catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or Confectory.Core.BuildError)
         {
@@ -182,7 +215,7 @@ sealed class ProbeState
         Task signal;
         lock(gate)
         {
-            if(after<0||after>p.Cursor||p.Events.Count>0&&after<p.Events.Peek().Cursor-1)
+            if(after<p.ReplayFloor||after>p.Cursor||p.Events.Count>0&&after<p.Events.Peek().Cursor-1)
                 return new(p.Cursor,true,[]);
             if(after<p.Cursor)return new(p.Cursor,false,p.Events.Where(e=>e.Cursor>after).ToArray());
             signal=p.Signal.Task;
@@ -190,9 +223,80 @@ sealed class ProbeState
         await Task.WhenAny(signal,Task.Delay(TimeSpan.FromSeconds(10),cancellation));
         lock(gate)
         {
-            if(p.Events.Count>0&&after<p.Events.Peek().Cursor-1)return new(p.Cursor,true,[]);
+            if(after<p.ReplayFloor||p.Events.Count>0&&after<p.Events.Peek().Cursor-1)return new(p.Cursor,true,[]);
             return new(p.Cursor,false,p.Events.Where(e=>e.Cursor>after).ToArray());
         }
     }
+    static void Wake(Principal principal)
+    {
+        var previous = principal.Signal;
+        principal.Signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        previous.TrySetResult();
+    }
+
+    static void Reset(Principal principal)
+    {
+        principal.Events.Clear();
+        principal.ReplayFloor = ++principal.Cursor;
+        Wake(principal);
+    }
+
+    public string Control(string command)
+    {
+        lock (gate)
+        {
+            if (stale) return "ERROR source uncertain";
+            if (command == "schema add")
+            {
+                try
+                {
+                    var receipt = DirectSchemaSave.AddField(manifest, Schema, "Enabled", "bool", view.Revision);
+                    var refreshed = view.Refresh();
+                    opens++;
+                    if (refreshed.Revision != receipt.Revision ||
+                        !refreshed.ReadSchema(Schema).Fields.Any(field => field.Name == "Enabled" &&
+                            field.Kind == "general" && field.Cardinality == "single" && field.Type == "bool"))
+                        throw new InvalidOperationException("Refreshed schema does not match the commit");
+                    var projected = values.ToDictionary(pair => pair.Key,
+                        pair => Make(refreshed, pair.Key, pair.Value.Sequence + 1), StringComparer.Ordinal);
+                    view = refreshed;
+                    foreach (var pair in projected) values[pair.Key] = pair.Value;
+                    foreach (var principal in principals.Values) Reset(principal);
+                    return "OK";
+                }
+                catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException or Confectory.Core.BuildError)
+                {
+                    stale = true;
+                    foreach (var principal in principals.Values) Reset(principal);
+                    return "ERROR schema change not published";
+                }
+            }
+
+            var parts = command.Split(' ');
+            if (parts.Length != 2 || parts[1] is not ("on" or "off")) return "ERROR unknown command";
+            bool grant = parts[1] == "on";
+            var writer = principals[Tokens["writerB"]];
+            string id = Id(0);
+            var (group, key) = parts[0] switch
+            {
+                "read" => (writer.Read, id),
+                "write" => (writer.Write, id),
+                "schema" => (writer.Schemas, Schema),
+                _ => (null, id)
+            };
+            if (group is null) return "ERROR unknown grant";
+            if (!(grant ? group.Add(key) : group.Remove(key))) return "OK";
+            writer.GrantVersions[id] = writer.GrantVersion(id) + 1;
+            if (parts[0] == "read" && !grant) writer.ReadGeneration++;
+            Reset(writer);
+            if (!CanWrite(writer, id) && claims.TryGetValue(id, out var holder) && holder == writer)
+            {
+                claims.Remove(id);
+                Publish(id, "occupancy");
+            }
+            return "OK";
+        }
+    }
+
     public object Metrics()=>new{opens,schemaResponses,objectResponses,saves,commits,registryLoads};
 }

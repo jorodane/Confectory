@@ -11,6 +11,7 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 <script>
 const $=id=>document.getElementById(id);
 const baseline=new URLSearchParams(location.search).get('mode')==='baseline';
+const bootstrapPath='/api/bootstrap?mode='+(baseline?'baseline':'shared');
 let token='', cursor=0, boot=null, running=false, windows=new Map(), schemas=new Map();
 window.probe={mode:baseline?'baseline':'shared',bytes:0,requestBytes:0,requests:0,connectStart:0,connected:0,openStart:0,firstReady:0,firstInput:0,allReady:0,lastDelta:0,saveStart:0,saveEnd:0,events:0};
 async function request(path,body){
@@ -19,13 +20,13 @@ async function request(path,body){
   const response=await fetch(path,options), text=await response.text();
   probe.bytes+=new TextEncoder().encode(text).length;probe.requests++;
   let result={};try{result=JSON.parse(text)}catch{}
-  if(!response.ok)throw Error(result.error||'거부 '+response.status);
+  if(!response.ok)throw Object.assign(Error(result.error||'거부 '+response.status),{status:response.status});
   return result;
 }
 function status(text){$('status').textContent=text}
 $('connect').onclick=async()=>{
   token=$('token').value;probe.connectStart=performance.now();$('connect').disabled=true;
-  try{boot=await request('/api/bootstrap?mode='+(baseline?'baseline':'shared'));cursor=boot.cursor;
+  try{boot=await request(bootstrapPath);cursor=boot.cursor;
     for(const s of boot.schemas)schemas.set(s.id,s);
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
   }catch(e){status(e.message);$('connect').disabled=false}
@@ -42,24 +43,34 @@ function apply(w,value,force=false){
 function occupancy(w,lock){w.mine=lock.mine;w.occupied=lock.occupied;w.card.dataset.occupied=lock.occupied?'1':'0';
   w.claim.textContent=lock.mine?'해제':lock.occupied?'점유 중':'점유';
   w.claim.disabled=!w.meta.canWrite||(lock.occupied&&!lock.mine);w.save.disabled=!w.meta.canWrite||!lock.mine}
-async function load(w,force=false){
-  const result=await request('/api/object/'+encodeURIComponent(w.meta.id)+(baseline?'?baseline=true':''));
-  for(const s of result.schemas||[])schemas.set(s.id,s);
-  // Definition lookup is local after bootstrap in the shared path.
-  if(w.meta.schema){
-    const definition=schemas.get(w.meta.schema);
-    const count=definition?.fields.find(f=>f.name==='Count'&&f.kind==='general'&&f.cardinality==='single');
-    if(!count)throw Error('정의 누락');
-    w.label.firstChild.textContent=count.name+' ('+count.type+')';
-    w.input.step=count.type==='int'?'1':'any';
+function showDefinition(w){
+  const definition=schemas.get(w.meta.schema);
+  const count=definition?.fields.find(f=>f.name==='Count'&&f.kind==='general'&&f.cardinality==='single');
+  w.label.firstChild.textContent=count?count.name+' ('+count.type+')':'Count';
+  w.input.step=count?.type==='int'?'1':'any';
+  w.definition.textContent=definition?.fields.map(field=>field.name+' ('+field.type+')').join(', ')??'';
+  w.card.dataset.schemaVersion=definition?.version??'';
+}
+function removeWindow(w){
+  w.card.remove();
+  windows.delete(w.meta.id);
+}
+async function load(w){
+  let result;
+  try{
+    result=await request('/api/object/'+encodeURIComponent(w.meta.id)+(baseline?'?baseline=true':''));
+  }catch(error){
+    if(error.status!==403)throw error;
+    removeWindow(w);
+    return;
   }
-  apply(w,result.value,force);occupancy(w,result.occupancy);
+  for(const s of result.schemas||[])schemas.set(s.id,s);
+  showDefinition(w);
+  apply(w,result.value);occupancy(w,result.occupancy);
   w.input.disabled=!w.meta.canWrite;w.card.dataset.ready='1';
   if(w.meta.canWrite&&!probe.firstReady)probe.firstReady=performance.now();
 }
-$('open').onclick=async()=>{
-  $('open').disabled=true;probe.openStart=performance.now();
-  for(const meta of boot.objects){
+function createWindow(meta){
     const card=document.createElement('section');card.className='window';card.dataset.id=meta.id;card.dataset.ready='0';
     const title=document.createElement('h3');title.textContent=meta.id;
     const name=document.createElement('div');const input=document.createElement('input');input.type='number';input.disabled=true;input.setAttribute('aria-label','Count');
@@ -67,35 +78,79 @@ $('open').onclick=async()=>{
     const claim=document.createElement('button');claim.textContent='점유';claim.disabled=true;
     const save=document.createElement('button');save.textContent='저장';save.disabled=true;
     const state=document.createElement('small');
-    card.append(title,name,label,claim,' ',save,state);$('grid').append(card);
-    const w={meta,card,name,input,label,claim,save,state,dirty:false,mine:false,value:null,base:null};windows.set(meta.id,w);
+    const definition=document.createElement('small');definition.className='definition';
+    card.append(title,name,label,claim,' ',save,state,definition);$('grid').append(card);
+    const w={meta,card,name,input,label,claim,save,state,definition,dirty:false,mine:false,value:null,base:null};windows.set(meta.id,w);
     input.oninput=()=>{if(!probe.firstInput)probe.firstInput=performance.now();w.dirty=true;state.textContent='미저장 입력'};
-    claim.onclick=async()=>{try{occupancy(w,await request(w.mine?'/api/release':'/api/claim',{id:meta.id}))}catch(e){state.textContent=e.message}};
+    claim.onclick=async()=>{
+      const before=w.meta;
+      try{
+        const result=await request(w.mine?'/api/release':'/api/claim',{id:meta.id});
+        if(w.card.isConnected&&w.meta===before)occupancy(w,result);
+      }catch(e){state.textContent=e.message}
+    };
     save.onclick=async()=>{
       probe.saveStart=performance.now();save.disabled=true;
       const submitted=input.value;
+      const before=w.meta;
+      const submittedBase=w.base;
       try{
         const response=await request('/api/save',{id:meta.id,field:'Count',value:Number(submitted),version:w.base});
-        if(input.value===submitted){apply(w,response.value,true);state.textContent='확정 저장'}
+        if(!w.card.isConnected||w.meta!==before)return;
+        if(input.value===submitted&&w.base===submittedBase){apply(w,response.value,true);state.textContent='확정 저장'}
         else{apply(w,response.value);state.textContent='새 입력 보존'}
       }catch(e){state.textContent=e.message}
-      finally{probe.saveEnd=performance.now();save.disabled=!w.mine}
+      finally{probe.saveEnd=performance.now();save.disabled=!w.mine||!w.meta.canWrite}
     };
-  }
+  return w;
+}
+$('open').onclick=async()=>{
+  $('open').disabled=true;probe.openStart=performance.now();
+  for(const meta of boot.objects)createWindow(meta);
   try{
     await Promise.all([...windows.values()].map(w=>load(w)));
-    probe.allReady=performance.now();status('전체 창 준비');running=true;await events();
+    probe.allReady=performance.now();status('전체 창 준비');
   }catch(e){status(e.message)}
+  running=true;await events();
 };
+async function synchronize(){
+  const next=await request(bootstrapPath+'&sync=true');
+  const oldSchemas=schemas;
+  schemas=new Map(next.schemas.map(schema=>[schema.id,schema]));
+  const allowed=new Set(next.objects.map(meta=>meta.id));
+  // The synthetic fixture changes object-read access only for Item0.
+  if(next.readGeneration!==boot.readGeneration){
+    const revoked=windows.get("Probe.App::Item0");
+    if(revoked)removeWindow(revoked);
+  }
+  for(const w of windows.values())if(!allowed.has(w.meta.id))removeWindow(w);
+  const reload=[];
+  for(const meta of next.objects){
+    const w=windows.get(meta.id)??createWindow(meta);
+    const policyChanged=w.meta.canWrite!==meta.canWrite||w.meta.schema!==meta.schema;
+    const schemaChanged=oldSchemas.get(meta.schema)?.version!==schemas.get(meta.schema)?.version;
+    const valueChanged=w.value?.version!==next.versions[meta.id];
+    if(policyChanged||schemaChanged||valueChanged)w.meta=meta;
+    if(policyChanged||schemaChanged){
+      showDefinition(w);
+      w.input.disabled=!meta.canWrite;
+    }
+    if(policyChanged||w.mine!==next.occupancy[meta.id].mine||w.occupied!==next.occupancy[meta.id].occupied)
+      occupancy(w,next.occupancy[meta.id]);
+    if(valueChanged)reload.push(load(w));
+  }
+  await Promise.all(reload);
+  boot=next;
+  cursor=next.cursor;
+}
 async function events(){
   while(running){
     try{
       const result=await request('/api/events?after='+cursor);
-      cursor=result.cursor;
       if(result.reset){
-        boot=await request('/api/bootstrap?mode='+(baseline?'baseline':'shared'));cursor=boot.cursor;
-        for(const s of boot.schemas)schemas.set(s.id,s);
-        await Promise.all([...windows.values()].map(w=>load(w)));continue;
+        await synchronize();
+        status('전체 창 준비');
+        continue;
       }
       for(const e of result.events){
         const w=windows.get(e.id);if(!w)continue;
@@ -106,7 +161,12 @@ async function events(){
           probe.lastDelta=performance.now();probe.events++;
         }
       }
-    }catch(e){status('구독 오류: '+e.message);running=false}
+      cursor=result.cursor;
+    }catch(e){
+      status('구독 오류: '+e.message);
+      if(e.status===401||e.status===409){running=false;continue}
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
   }
 }
 </script>

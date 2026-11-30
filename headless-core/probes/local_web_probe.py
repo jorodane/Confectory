@@ -1,5 +1,5 @@
 """Actual loopback Chromium probe; run under tests/run_isolated_browser_test.py."""
-import json, os, pathlib, socket, statistics, subprocess, sys, time, urllib.request, urllib.error, tempfile, shutil, signal
+import json, os, select, pathlib, socket, statistics, subprocess, sys, time, urllib.request, urllib.error, tempfile, shutil, signal
 from playwright.sync_api import sync_playwright
 
 repo=pathlib.Path(sys.argv[1]).resolve()
@@ -13,7 +13,7 @@ def start(label):
     fixture=pathlib.Path(tempfile.mkdtemp(prefix="confectory-web-"+label+"-"))
     command=[dotnet,str(dll),str(fixture),str(port)]
     if label=="correctness":command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
-    proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
         line=proc.stdout.readline()
         assert line.startswith("READY "), (line,proc.stderr.read() if proc.poll() is not None else "")
@@ -34,7 +34,7 @@ def stop(proc):
     try:proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid,signal.SIGKILL);proc.wait(timeout=10)
-    proc.stdout.close();proc.stderr.close()
+    proc.stdin.close();proc.stdout.close();proc.stderr.close()
 def api(url,token,path,body=None,expected=200):
     headers={"Authorization":"Bearer "+token}
     data=None
@@ -60,7 +60,7 @@ def open_six(page,edit=False):
     return page.evaluate("probe")
 def snapshot(page):return page.evaluate("({...probe,origin:performance.timeOrigin})")
 def wait_value(page,i,value):
-    page.wait_for_function("([id,value])=>document.querySelector('.window[data-id=\"Probe.App::Item'+id+'\"] input').value===String(value)",arg=[i,value])
+    page.wait_for_function("([id,value])=>document.querySelector('.window[data-id=\"Probe.App::Item'+id+'\"] input')?.value===String(value)",arg=[i,value])
 def save_click(page,i,value):
     c=card(page,i);c.locator("input").fill(str(value));c.get_by_role("button",name="저장").click()
     c.locator("small").get_by_text("확정 저장").wait_for()
@@ -100,6 +100,100 @@ def bench(browser,mode,trial):
     finally:
         for c in contexts:c.close()
         stop(proc);shutil.rmtree(fixture)
+
+def control(proc, command):
+    proc.stdin.write(command+"\n")
+    proc.stdin.flush()
+    assert select.select([proc.stdout], [], [], 30)[0], command
+    assert proc.stdout.readline().strip()=="OK", command
+
+def live_changes(proc, url, tokens, fixture, p, q, contexts):
+    a,b=tokens["writerA"],tokens["writerB"]
+    id0="Probe.App::Item0"
+    obj=lambda token:api(url,token,"/api/object/"+id0)["value"]
+    boot=lambda token:api(url,token,"/api/bootstrap")
+    save=lambda token,value,version,expected=200:api(url,token,"/api/save",
+        {"id":id0,"field":"Count","value":value,"version":version},expected)
+    original_schema=boot(b)["schemas"][0]["version"]
+    old=obj(b)
+    card(q,0).locator("input").fill("888")
+    before={path.name:path.read_bytes() for path in fixture.glob("*.celem")}
+    control(proc,"schema add")
+    for page in (p,q):
+        card(page,0).locator(".definition").get_by_text("Enabled (bool)",exact=False).wait_for()
+    assert boot(b)["schemas"][0]["version"]!=original_schema
+    assert card(q,0).locator("input").input_value()=="888"
+    save(b,888,old["version"],409)
+    assert all(path.read_bytes()==before[path.name] for path in fixture.glob("*.celem") if path.name!="public.celem")
+    assert "field Enabled single general bool;" in (fixture/"public.celem").read_text()
+
+    old=obj(b)
+    control(proc,"write off")
+    q.wait_for_function("document.querySelector('.window[data-id=\"Probe.App::Item0\"] input').disabled")
+    save(b,888,old["version"],403)
+    assert card(q,0).locator("input").input_value()=="888"
+    control(proc,"write on")
+    q.wait_for_function("!document.querySelector('.window[data-id=\"Probe.App::Item0\"] input').disabled")
+    api(url,b,"/api/claim",{"id":id0})
+    save(b,888,old["version"],409)
+    # A schema-only removal clears definitions but preserves readable drafts.
+    control(proc,"schema off")
+    q.wait_for_function("[...document.querySelectorAll('.definition')].every(x=>x.textContent==='')")
+    assert q.evaluate("schemas.size")==0
+    assert obj(b)["values"]["Count"]==45
+    save(b,888,obj(b)["version"],403)
+    assert card(q,0).locator("input").input_value()=="888"
+    control(proc,"schema on")
+    card(q,0).locator(".definition").get_by_text("Enabled (bool)",exact=False).wait_for()
+    assert card(q,0).locator("input").input_value()=="888"
+
+    # Freeze a fresh context after bootstrap, then revoke read before object reads.
+    race_context,r=page_login(p.context.browser,url,b,"shared")
+    contexts.append(race_context)
+    cursor=boot(b)["cursor"]
+    control(proc,"read off")
+    card(q,0).wait_for(state="detached")
+    api(url,b,"/api/object/"+id0,expected=403)
+    api(url,b,"/api/object/"+id0+"?baseline=true",expected=403)
+    save(b,888,old["version"],403)
+    api(url,a,"/api/claim",{"id":id0})
+    save(a,46,obj(a)["version"])
+    wait_value(p,0,46)
+    replay=api(url,b,f"/api/events?after={cursor}")
+    assert replay["reset"] and replay["events"]==[]
+    r.locator("#open").click()
+    card(r,1).locator('[aria-label="Count"]').wait_for()
+    r.wait_for_function("probe.allReady>0")
+    assert card(r,0).count()==0
+
+    control(proc,"read on")
+    for page in (q,r):
+        wait_value(page,0,46)
+        assert not page.evaluate("windows.get('Probe.App::Item0').dirty")
+    # Pause the refresh request across a revoke/regrant pair. Even when the
+    # final policy matches the original, the old readable draft must be purged.
+    card(q,0).locator("input").fill("999")
+    pending=[]
+    def delay_refresh(route):
+        pending.append(route)
+    pattern="**/api/bootstrap?*sync=true"
+    q.route(pattern,delay_refresh)
+    control(proc,"read off")
+    q.wait_for_timeout(150)
+    assert pending, "read revocation did not request synchronized bootstrap"
+    control(proc,"read on")
+    pending[0].continue_()
+    q.unroute(pattern,delay_refresh)
+    wait_value(q,0,46)
+    assert not q.evaluate("windows.get('Probe.App::Item0').dirty")
+    api(url,a,"/api/release",{"id":id0})
+    card(q,0).get_by_role("button",name="점유",exact=True).click()
+    save_click(q,0,47)
+    wait_value(p,0,47)
+    assert "data Count = 47;" in (fixture/"item0.celem").read_text()
+    assert all(path.read_bytes()==before[path.name] for path in fixture.glob("*.celem") if path.name not in ("public.celem","item0.celem"))
+    print("PASS schema persistence/version, separate grant changes, stale drafts, replay filtering and reconnect race")
+    return {"schemaChanged":True,"finalCount":47}
 
 def correctness(browser):
     proc,url,tokens,fixture=start("correctness");contexts=[]
@@ -165,7 +259,8 @@ def correctness(browser):
         # Explicit independent disk reopen using the comparison read route.
         assert api(url,A,"/api/object/"+id0+"?baseline=true")["value"]["values"]["Count"]==45
         print("PASS independent permissions, occupancy, stale input retention, unrelated bytes, reconnect and independent reopen")
-        return {"metrics":api(url,A,"/api/metrics"),"finalCounts":[45,123]}
+        changes=live_changes(proc,url,tokens,fixture,p,q,contexts)
+        return {"metrics":api(url,A,"/api/metrics"),"changes":changes}
     finally:
         for c in contexts:c.close()
         stop(proc);shutil.rmtree(fixture)

@@ -39,8 +39,7 @@ Release the claim when done. Do not share these credentials or expose the port.
   remain until release or restart (not production leases).
 - External changes are not watched; the loaded view represents its accepted
   revision. Save retains core freshness checks; uncertainty blocks further
-  writes/reads requiring a new startup. No production authentication, dynamic
-  ACLs, cross-process coordination beyond existing core guarantees, TLS,
+  writes/reads requiring a new startup. No production authentication, cross-process coordination beyond existing core guarantees, TLS,
   arbitrary project support, or native Windows verification.
 
 ## Reproducible measurement
@@ -65,14 +64,18 @@ contexts, two saves per trial), Linux Chromium median:
 
 | Metric | Per-window fresh registry | Shared registry |
 |---|---:|---:|
-| Connect/bootstrap | 39.7 ms | 43.9 ms |
-| Connect → first actual key input | 420.9 ms | 130.5 ms |
-| Open click → first actual key input | 328.2 ms | 34.9 ms |
-| Open click → all six ready | 558.3 ms | 22.3 ms |
-| Save click → other context updated | 334.9 ms | 254.3 ms |
-| Initial application payload | 3145 B | 1787 B |
+| Connect/bootstrap | 29.9 ms | 38.7 ms |
+| Connect → first actual key input | 269.9 ms | 146.2 ms |
+| Open click → first actual key input | 208.2 ms | 64.8 ms |
+| Open click → all six ready | 403.2 ms | 25.2 ms |
+| Save click → other context updated | 356.4 ms | 233.9 ms |
+| Initial application payload | 3197 B | 1839 B |
 | Repeat Save payload (both contexts) | 1544 B | 649 B |
 | Initial server project opens / schema responses | 7 / 6 | 1 / 1 |
+
+The synchronization release adds 52 bytes to the initial payload. Repeat
+Save payload and the steady-state project open/schema response counts are
+unchanged.
 
 The server still performs three registry loads per accepted Save in this
 fixture. These are not additional window-open requests. The test verifies
@@ -81,3 +84,40 @@ claim contention, invalid/stale saves preserving input, unrelated bytes,
 fresh browser reconnect, and independent disk reopen. The separate traced
 correctness run observed zero compiler launches and project DLL opens.
 The isolated supervisor reported zero remaining descendants.
+
+## Change schema and grants while connected
+
+Enter commands on the server's standard input. Each successful command
+prints `OK`.
+
+| Command | Effect |
+|---|---|
+| `schema add` | Add the primitive Boolean `Enabled` field to the synthetic public schema. |
+| `schema off` / `schema on` | Revoke or restore writerB's public schema visibility. |
+| `read off` / `read on` | Revoke or restore writerB's Item0 read grant. |
+| `write off` / `write on` | Revoke or restore writerB's Item0 write grant. |
+
+The probe requires all three grants to edit Item0. Revocation releases a
+claim held by writerB when editing is no longer allowed. A dirty draft on
+a readable object stays visible and retains its original base version.
+To start over with the current value, reconnect in a new page. Object
+read revocation removes that object's window and draft. Schema read
+revocation clears the application's definition cache and rendered
+definitions. Bytes already delivered to a browser remain outside the
+server's control.
+
+The console uses the core's validated single-field Save. A fresh loaded
+registry must match the commit revision and produce both the changed
+definition and consistent object projections before publication. Claim,
+read, write and replay selection share the same server lock. A permission
+change invalidates that principal's queued history. The browser requests
+current permissions, definition and object versions, and reloads affected
+object values. After the refresh, replay resumes from the cursor captured
+with it. Requests accepted before revocation can already be in flight.
+
+The browser test covers the case where bootstrap completes before a read
+grant is revoked and window requests start afterward. A second race holds
+the refresh across revocation and restoration and verifies that the old
+draft is purged. The test then saves under the restored grant and verifies
+the commit in the other browser.
+This fixture tests one schema addition and one principal's grant changes.
