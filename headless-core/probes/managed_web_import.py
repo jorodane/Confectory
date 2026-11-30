@@ -1,0 +1,221 @@
+"""Verify opt-in managed Save with real Chromium and independent Linux restarts."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[2]
+dotnet = os.environ["CONFECTORY_DOTNET"]
+dll = root / "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+evidence = Path(sys.argv[1]).resolve()
+evidence.mkdir(parents=True, exist_ok=False)
+owner = "Sample.Warehouse::Shelf"
+
+
+def write_project(directory, title, value, pack=False):
+    directory.mkdir()
+    schema_owner = "Sample.Schema" if pack else "Sample.Warehouse"
+    registration = ('registry Sample.Schema "local/pack.cpack"; dependency Sample.Schema version "1";'
+                    if pack else 'element Inventory schema "inventory.celem";')
+    (directory/"warehouse.cproj").write_text(f'''
+        project Sample.Warehouse version "1" {{
+          description "{title}";
+          {registration}
+          element Shelf object "shelf.celem";
+          element Peer object "peer.celem";
+        }}
+    ''')
+    schema_dir = directory
+    if pack:
+        schema_dir = directory/"local"
+        schema_dir.mkdir()
+        (schema_dir/"pack.cpack").write_text('pack Sample.Schema version "1" { element Inventory schema "inventory.celem"; }')
+    (schema_dir/"inventory.celem").write_text(
+        f"schema {schema_owner}::Inventory {{ field Quantity single general int; field Label single general string; }}")
+    for name, val in (("Shelf", value), ("Peer", -1)):
+        (directory/(name.lower()+".celem")).write_text(f'''
+            object Sample.Warehouse::{name} {{
+                use schema {schema_owner}::Inventory;
+                data Quantity = {val};
+                data Label = "{name}";
+            }}
+        ''')
+
+
+def snapshot(directory):
+    return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+
+def args(source, store, port):
+    return [dotnet, str(dll), "--import-edit", str(source), str(source/"warehouse.cproj"),
+            str(store), owner, "Quantity", str(port)]
+
+
+def api(url, token, endpoint, body=None, expected=200, session=None):
+    headers = {"Authorization": "Bearer " + token}
+    if session:
+        headers["X-Probe-Session"] = session
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url+endpoint, headers=headers,
+        data=json.dumps(body).encode() if body is not None else None)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            code, value = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        code, value = error.code, error.read()
+    assert code == expected, (endpoint, code, value)
+    return json.loads(value) if value else None
+
+
+@contextlib.contextmanager
+def launch(source, store, label):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    trace = evidence/(label+".strace")
+    command = ["strace", "-f", "-e", "trace=execve,openat,openat2,open", "-o", str(trace), *args(source,store,port)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+        try:
+            assert select.select([process.stdout], [], [], 20)[0]
+            first = process.stdout.readline()
+            assert first.startswith("READY "), (first, process.stderr.read() if process.poll() is not None else "")
+            url = f"http://127.0.0.1:{port}"
+            for _ in range(100):
+                try:
+                    with urllib.request.urlopen(url, timeout=1):
+                        break
+                except OSError:
+                    time.sleep(.05)
+            else:
+                raise AssertionError("managed web host did not start")
+            yield url, json.loads(first[6:])["tokens"]
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+    lines = trace.read_text().splitlines()
+    assert sum("execve(" in line for line in lines)==1
+    assert not any("csc.dll" in line or ".dll" in line and (str(store) in line or str(source) in line)
+                   for line in lines)
+
+
+def enter(browser, url, token, title):
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(url)
+    page.locator("#token").fill(token)
+    page.locator("#connect").click()
+    page.locator("#title").get_by_text(title+" · 작업 복사본",exact=True).wait_for()
+    page.locator("#workspace").wait_for()
+    return context, page
+
+
+def expect_value(page, value):
+    page.locator("#values dd").get_by_text(str(value), exact=True).wait_for()
+
+
+def edit(browser, source, storage, label, before, after):
+    original = snapshot(source)
+    with launch(source, storage, label) as (url, tokens):
+        a,p = enter(browser,url,tokens["writerA"],label)
+        b,q = enter(browser,url,tokens["reader"],label)
+        try:
+            expect_value(p,before)
+            expect_value(q,before)
+            assert q.locator("#editor").is_hidden()
+            p.locator("#claim").click()
+            p.locator("#claim").get_by_text("작업권 놓기",exact=True).wait_for()
+            session=p.evaluate("session")
+            version=api(url,tokens["writerA"],"/api/object/"+owner)["value"]["version"]
+            body={"id":owner,"field":"Quantity","value":after,"version":version}
+            api(url,tokens["reader"],"/api/save",body,403)
+            api(url,tokens["writerA"],"/api/save",body,409)
+            api(url,tokens["writerA"],"/api/save",{**body,"field":"Label"},400,session)
+            api(url,tokens["writerA"],"/api/run",{},404,session)
+            p.locator("#value").fill(str(after))
+            expect_value(q,before)
+            with p.expect_response(lambda response: response.url.endswith("/api/save") and
+                                   response.request.method=="POST") as response:
+                p.locator("#save").click()
+            assert response.value.ok, response.value.text()
+            p.locator("#status").get_by_text("작업 복사본에 저장 완료",exact=True).wait_for()
+            expect_value(q,after)
+            api(url,tokens["writerA"],"/api/save",body,409,session)
+            assert snapshot(source)==original
+            staged=snapshot(storage/"data-0001")
+            for path, data in original.items():
+                assert (f"data Quantity = {after};".encode() in staged[path]
+                        if path==Path("shelf.celem") else staged[path]==data)
+            duplicate=subprocess.run(args(source,storage,19382),capture_output=True,timeout=15)
+            assert duplicate.returncode!=0 and b"READY" not in duplicate.stdout
+        finally:
+            a.close()
+            b.close()
+    return version
+
+
+with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory, sync_playwright() as playwright:
+    work=Path(directory)
+    source_a,source_b,store_a,store_b=(work/p for p in ("east","west","east-store","west-store"))
+    write_project(source_a,"East",12)
+    write_project(source_b,"West",35,pack=True)
+    original_a,original_b=snapshot(source_a),snapshot(source_b)
+    browser=playwright.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
+    try:
+        old_a=edit(browser,source_a,store_a,"East",12,18)
+        freeze_a=snapshot(store_a)
+        edit(browser,source_b,store_b,"West",35,47)
+        assert snapshot(store_a)==freeze_a
+        rejected=subprocess.run(args(source_b,store_a,19381),capture_output=True,timeout=15)
+        assert rejected.returncode!=0 and b"READY" not in rejected.stdout
+        assert snapshot(store_a)==freeze_a
+        with launch(source_a,store_a,"east-restart") as (url_a,tokens_a), launch(source_b,store_b,"west-restart") as (url_b,tokens_b):
+            a,p=enter(browser,url_a,tokens_a["writerA"],"East")
+            b,q=enter(browser,url_b,tokens_b["reader"],"West")
+            try:
+                expect_value(p,18)
+                expect_value(q,47)
+                api(url_a,tokens_b["reader"],"/api/bootstrap",expected=401)
+                p.locator("#claim").click()
+                p.locator("#claim").get_by_text("작업권 놓기",exact=True).wait_for()
+                api(url_a,tokens_a["writerA"],"/api/save",{"id":owner,"field":"Quantity","value":19,"version":old_a},409,p.evaluate("session"))
+                altered=store_a/"data-0001/inventory.celem"
+                altered.write_bytes(altered.read_bytes()+b" ")
+                api(url_a,tokens_a["reader"],"/api/bootstrap",expected=409)
+                api(url_a,tokens_a["writerA"],"/api/save",{"id":owner,"field":"Quantity","value":19,"version":"anything"},409,p.evaluate("session"))
+                expect_value(q,47)
+                assert not (store_a/"data-0002").exists()
+                assert snapshot(source_a)==original_a and snapshot(source_b)==original_b
+                source_dep=source_b/"local/pack.cpack"
+                patched=source_dep.read_bytes()+b" "
+                source_dep.write_bytes(patched)
+                api(url_b,tokens_b["reader"],"/api/bootstrap",expected=409)
+                assert source_dep.read_bytes()==patched and not (store_b/"data-0002").exists()
+            finally:
+                a.close()
+                b.close()
+        # Removing the committed folder must never silently reopen generation zero.
+        (store_a/"data-0001").rename(work/"retained-damaged-generation")
+        rejected=subprocess.run(args(source_a,store_a,19381),capture_output=True,timeout=15)
+        assert rejected.returncode!=0 and b"READY" not in rejected.stdout
+        assert b"Unexpected or incomplete generation chain" in rejected.stderr
+        assert (store_a/"data-0001.published").exists()
+    finally:
+        browser.close()
+    print("PASS two projects, two principals, confirmed saves, process restart, source preservation, isolation and drift rejection")

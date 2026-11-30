@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Confectory 관리 작업 복사본</title>
+<style>
+body{font:16px system-ui;max-width:66rem;margin:auto;padding:2rem;background:#13202a;color:#f4f8fa}
+main,section{margin-top:1rem}input,button,select{font:inherit;padding:.45rem}
+dd{margin-bottom:.6rem;overflow-wrap:anywhere}
+</style>
+<h1 id="title">Confectory 관리 작업 복사본</h1>
+<p>호스트 관리 작업 복사본 · 저장 내용은 이 복사본에만 남습니다.</p>
+<label>접속 토큰 <input id="token" type="password" autocomplete="off"></label>
+<button id="connect">작업 복사본 열기</button>
+<p id="status" role="status"></p>
+<main id="workspace" hidden>
+  <label>객체 <select id="objects"></select></label>
+  <dl id="values"></dl>
+  <section id="editor" hidden>
+    <label id="field-label" for="value"></label>
+    <input id="value" type="number" step="1">
+    <button id="claim">작업권 받기</button>
+    <button id="save" disabled>작업 복사본에 저장</button>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let token='',session='',boot=null,cursor=0,selected=null,running=false;
+const known=new Map();
+let draft=null,busy=false,requestNumber=0;
+async function send(path,body){
+  const headers={Authorization:'Bearer '+token,'X-Probe-Session':session};
+  const options={headers,cache:'no-store'};
+  if(body!==undefined){
+    headers['Content-Type']='application/json';
+    options.method='POST';
+    options.body=JSON.stringify(body);
+  }
+  const response=await fetch(path,options);
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)throw Object.assign(Error(data.error||'접속 거부 '+response.status),{status:response.status});
+  return data;
+}
+function line(tag,text){
+  const result=document.createElement(tag);
+  result.textContent=text;
+  return result;
+}
+function render(){
+  const row=known.get(selected);
+  $('values').replaceChildren();
+  const editable=row&&boot.objects.some(object=>object.id===selected&&object.canWrite);
+  $('editor').hidden=!editable;
+  if(!row)return;
+  for(const [name,value] of Object.entries(row.value.values))
+    $('values').append(line('dt',name),line('dd',JSON.stringify(value)));
+  if(!editable)return;
+  const own=row.occupancy.mine;
+  $('field-label').textContent=boot.managed.field;
+  $('value').value=draft?.text??row.value.values[boot.managed.field];
+  $('value').disabled=busy;
+  $('claim').textContent=own?'작업권 놓기':'작업권 받기';
+  $('claim').disabled=busy||row.occupancy.occupied&&!own;
+  $('save').disabled=busy||!own||!draft;
+}
+async function readObject(id){
+  const row=await send('/api/object/'+encodeURIComponent(id));
+  known.set(id,row);
+}
+$('connect').onclick=async()=>{
+  token=$('token').value;
+  $('connect').disabled=true;
+  try{
+    boot=await send('/api/bootstrap');
+    session=boot.session;
+    cursor=boot.cursor;
+    $('title').textContent=boot.managed.name+' · 작업 복사본';
+    $('objects').replaceChildren(...boot.objects.map(object=>new Option(object.id,object.id)));
+    selected=boot.managed.owner;
+    $('objects').value=selected;
+    await readObject(selected);
+    $('workspace').hidden=false;
+    $('status').textContent='저장된 작업 복사본을 열었습니다.';
+    render();
+    running=true;
+    poll();
+  }catch(error){$('status').textContent=error.message;$('connect').disabled=false}
+};
+$('objects').onchange=async()=>{
+  selected=$('objects').value;
+  const current=++requestNumber;
+  try{
+    await readObject(selected);
+    if(current===requestNumber)render();
+  }catch(error){$('status').textContent=error.message}
+};
+$('value').oninput=()=>{
+  const row=known.get(selected);
+  draft={text:$('value').value,version:draft?.version??row.value.version};
+  $('save').disabled=busy||!row.occupancy.mine;
+};
+$('claim').onclick=async()=>{
+  const id=selected;
+  const row=known.get(id);
+  busy=true;
+  render();
+  try{row.occupancy=await send(row.occupancy.mine?'/api/release':'/api/claim',{id})}
+  catch(error){$('status').textContent=error.message}
+  finally{busy=false;render()}
+};
+$('save').onclick=async()=>{
+  if(!draft||busy)return;
+  const id=selected;
+  const value=Number(draft.text);
+  if(!draft.text||!Number.isInteger(value)||value<-2147483648||value>2147483647){
+    $('status').textContent='정수 값을 입력하세요.';return;
+  }
+  busy=true;
+  render();
+  try{
+    const result=await send('/api/save',{id,field:boot.managed.field,value,version:draft.version});
+    known.get(id).value=result.value;
+    draft=null;
+    $('status').textContent='작업 복사본에 저장 완료';
+  }catch(error){$('status').textContent=error.message}
+  finally{busy=false;render()}
+};
+async function poll(){
+  while(running){
+    try{
+      const result=await send('/api/events?after='+cursor);
+      if(result.reset)await readObject(selected);
+      for(const event of result.events){
+        const row=known.get(event.id);
+        if(!row)continue;
+        if(event.kind==='occupancy')row.occupancy={mine:event.mine,occupied:event.occupied};
+        if(event.kind==='data'&&event.sequence>row.value.sequence){
+          row.value={...row.value,version:event.version,sequence:event.sequence,
+            values:{...row.value.values,...event.values}};
+          if(event.id===selected&&!draft)$('status').textContent='확정 변경을 받았습니다.';
+        }
+      }
+      cursor=result.cursor;
+      render();
+    }catch(error){
+      $('status').textContent=error.message;
+      if(error.status===409||error.status===401){
+        running=false;
+        $('values').replaceChildren();
+        $('claim').disabled=$('save').disabled=true;
+        break;
+      }
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+  }
+}
+</script>
+</html>

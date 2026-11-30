@@ -33,14 +33,17 @@ if (args is ["--prepare-compound-store", var storage])
     CompoundStore.Prepare(Path.GetFullPath(storage));
     return;
 }
+bool managedMode = args.Length == 7 && args[0] == "--import-edit";
 bool compoundMode = args.Length == 4 && args[0] == "--compound-web";
 bool blueprintMode = compoundMode || args.Length == 3 && args[0] == "--trusted-blueprint";
 bool trustedMode = blueprintMode || args.Length == 3 && args[0] == "--trusted-sample";
-if (args.Length != (compoundMode ? 4 : trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
-    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT or --compound-web STORE BLUEPRINT_DIRECTORY PORT");
-string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[^2]));
+if (args.Length != (managedMode ? 7 : compoundMode ? 4 : trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
+    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT, --compound-web STORE BLUEPRINT_DIRECTORY PORT, or --import-edit ROOT PROJECT STORE OBJECT FIELD PORT");
+if (managedMode && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Managed import is Linux-only");
+using var managed = managedMode ? new ManagedProjectImport(args[1], args[2], args[3], args[4], args[5]) : null;
+string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managedMode ? args[3] : args[^2]));
 TrustedProject? sample = trustedMode ? new TrustedProject(root, blueprintMode) : null;
-if (sample is null)
+if (sample is null && managed is null)
 {
     if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
         throw new IOException("Fresh synthetic fixture directory required");
@@ -58,7 +61,7 @@ using var compoundStore = compoundPath is null ? null : new CompoundStore(compou
     Console.Out.Flush();
     Thread.Sleep(Timeout.Infinite);
 });
-var state = new ProbeState(root, sample, compoundStore);
+var state = new ProbeState(root, sample, compoundStore, managed);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
@@ -69,7 +72,7 @@ app.Use(async (context,next)=>{
     context.Response.Headers.CacheControl="no-store";
     await next();
 });
-app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","index.html"),"text/html"));
+app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot",managedMode ? "managed-import.html" : "index.html"),"text/html"));
 app.MapGet("/api/bootstrap",(HttpContext c,string? mode,bool? sync)=>state.Call(c,p=>state.Bootstrap(p,mode=="baseline",sync==true,state.Session(p,c))));
 app.MapGet("/api/object/{id}",(HttpContext c,string id,bool? baseline)=>state.Call(c,p=>state.Object(p,id,baseline==true,state.Session(p,c))));
 app.MapPost("/api/claim",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,true,state.Session(p,c))));
@@ -77,17 +80,21 @@ app.MapPost("/api/release",(HttpContext c,Claim input)=>state.Call(c,p=>state.Cl
 app.MapPost("/api/save",(HttpContext c,Save input)=>state.Call(c,p=>state.Save(p,input,state.Session(p,c))));
 app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
-    return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
+    var reply = await state.Events(principal,after,state.Session(principal,c),c.RequestAborted);
+    return managedMode ? state.Call(c, _ => Results.Json(reply)) : Results.Json(reply);
 });
-app.MapGet("/api/compound-store", (HttpContext c) => state.Call(c, p => state.CompoundSaved(p, state.Session(p, c))));
-app.MapPost("/api/compound-store", (HttpContext c, CompoundCommit input) =>
-    state.Call(c, p => state.CompoundSaved(p, state.Session(p, c), input)));
-app.MapGet("/api/compound-draft", (HttpContext c) => state.Call(c, p => state.Compound(p)));
-app.MapPost("/api/compound-draft", (HttpContext c, CompoundRequest input) => state.Call(c, p => state.Compound(p, input)));
-app.MapGet("/api/blueprint", (HttpContext c) => state.Call(c, p => state.Blueprint()));
-app.MapGet("/api/body", (HttpContext c) => state.Call(c, p => state.Body(p)));
-app.MapPost("/api/body", (HttpContext c, BodyRequest input) => state.Call(c, p => state.Body(p, input)));
-app.MapPost("/api/run", (HttpContext c, RunRequest input) => state.Run(c, input));
+if (!managedMode)
+{
+    app.MapGet("/api/compound-store", (HttpContext c) => state.Call(c, p => state.CompoundSaved(p, state.Session(p, c))));
+    app.MapPost("/api/compound-store", (HttpContext c, CompoundCommit input) =>
+        state.Call(c, p => state.CompoundSaved(p, state.Session(p, c), input)));
+    app.MapGet("/api/compound-draft", (HttpContext c) => state.Call(c, p => state.Compound(p)));
+    app.MapPost("/api/compound-draft", (HttpContext c, CompoundRequest input) => state.Call(c, p => state.Compound(p, input)));
+    app.MapGet("/api/blueprint", (HttpContext c) => state.Call(c, p => state.Blueprint()));
+    app.MapGet("/api/body", (HttpContext c) => state.Call(c, p => state.Body(p)));
+    app.MapPost("/api/body", (HttpContext c, BodyRequest input) => state.Call(c, p => state.Body(p, input)));
+    app.MapPost("/api/run", (HttpContext c, RunRequest input) => state.Run(c, input));
+}
 app.MapGet("/api/metrics",(HttpContext c)=>state.Call(c,p=>p.Name=="writerA"?Results.Json(state.Metrics()):Results.StatusCode(403)));
 Console.WriteLine("READY "+JsonSerializer.Serialize(new{port,tokens=state.Tokens}));
 // Only the process operator can change the synthetic fixture configuration.
@@ -141,15 +148,28 @@ sealed class ProbeState
     readonly Dictionary<string,ValueView> values=new(StringComparer.Ordinal);
     readonly TrustedProject? sample;
     readonly CompoundStore? compoundStore;
+    readonly ManagedProjectImport? managed;
     int runActive;
     LegacyLoadedProject view;
     bool stale;
     int opens=1, schemaResponses, objectResponses, saves, commits, registryLoads;
     public Dictionary<string,string> Tokens {get;}=new();
-    public ProbeState(string root, TrustedProject? sample, CompoundStore? compoundStore)
+    public ProbeState(string root, TrustedProject? sample, CompoundStore? compoundStore, ManagedProjectImport? managed)
     {
         this.sample = sample;
         this.compoundStore = compoundStore;
+        this.managed = managed;
+        if (managed is not null && OperatingSystem.IsLinux())
+        {
+            view = managed.View;
+            manifest = view.Source;
+            string[] ids = managed.ObjectIds.ToArray();
+            string[] schemas = managed.Schemas.Select(schema => schema.Id).ToArray();
+            Add("writerA", ids, [managed.Owner], schemas);
+            Add("reader", ids, [], schemas);
+            foreach (string id in ids) values[id] = Make(view, id, 1);
+            return;
+        }
         manifest = sample?.Manifest ?? Path.Combine(root, "project.cproj");
         if (sample is null) CreateSynthetic(root);
         view = LegacyLoadedProject.Open(manifest);
@@ -186,6 +206,12 @@ sealed class ProbeState
         lock (gate)
         {
             ExpireUnderLock(Clock.GetTimestamp());
+            if (managed is not null && OperatingSystem.IsLinux())
+            {
+                try { managed.VerifyCurrent(); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or Confectory.Core.BuildError)
+                { return Results.Conflict(new { error = "작업 복사본 또는 원본이 변경됐습니다. 운영자 확인이 필요합니다." }); }
+            }
             return operation(p);
         }
     }
@@ -239,7 +265,7 @@ sealed class ProbeState
         return p.Schemas.Order(StringComparer.Ordinal).Select(id=>(object)loaded.ReadSchema(id)).ToArray();
     }
     bool CanWrite(Principal p, string id) =>
-        id == CompoundStore.LeaseId
+        managed is not null ? p.Write.Contains(id) : id == CompoundStore.LeaseId
             ? compoundStore is not null && p.Name == "writerA"
             : p.Read.Contains(id) && p.Write.Contains(id) && p.Schemas.Contains(Schema);
 
@@ -266,6 +292,8 @@ sealed class ProbeState
             hasBody = sample is { IsBlueprint: false },
             hasBlueprint = sample is { IsBlueprint: true },
             compoundStore = compoundStore is not null,
+            managed = managed is not null && OperatingSystem.IsLinux()
+                ? new { managed.Name, managed.Owner, managed.Field, view.Namespace } : null,
             canSaveBody = sample is not null && p.Name == "writerA",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
@@ -276,7 +304,7 @@ sealed class ProbeState
         if(!p.Read.Contains(id))return Results.StatusCode(403);
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
         objectResponses++;
-        if(!baseline)return Results.Json(new{value=ForPrincipal(p,values[id]),occupancy=LockView(id,session)});
+        if(!baseline || managed is not null)return Results.Json(new{value=ForPrincipal(p,values[id]),occupancy=LockView(id,session)});
         if (sample is not null)
         {
             try { sample.Verify(values[Id(0)].Values["Count"].GetInt32()); }
@@ -316,13 +344,17 @@ sealed class ProbeState
         if(!claims.TryGetValue(input.Id,out var holder)||holder.Session!=session)return Results.Conflict(new{error="Claim required"});
         var before=values[input.Id];
         if(ForPrincipal(p,before).Version!=input.Version)return Results.Conflict(new{error="Stale object version"});
-        if(input.Field is not ("Count" or "Name") || sample is not null && input.Field != "Count")return Results.BadRequest(new{error="Supported primitive field required"});
+        if (managed is not null && OperatingSystem.IsLinux()
+            ? input.Field != managed.Field
+            : input.Field is not ("Count" or "Name") || sample is not null && input.Field != "Count")
+            return Results.BadRequest(new { error = "Supported primitive field required" });
         bool persisted=false;
         try
         {
             sample?.Verify(before.Values["Count"].GetInt32());
             saves++;
-            var result=view.SaveData(input.Id,input.Field,input.Value);
+            var result = managed is not null && OperatingSystem.IsLinux()
+                ? managed.Save(input.Value) : view.SaveData(input.Id,input.Field,input.Value);
             registryLoads+=result.RegistryLoads;
             persisted=result.Receipt.Changed;
             var updates=new List<(string Id,ValueView View,Dictionary<string,JsonElement> Delta)>();
@@ -341,7 +373,7 @@ sealed class ProbeState
             foreach(var changed in updates){values[changed.Id]=changed.View;Publish(changed.Id,"data",changed.View,changed.Delta);}
             return Results.Json(new{value=ForPrincipal(p,values[input.Id]),changed=result.Receipt.Changed});
         }
-        catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or Confectory.Core.BuildError)
+        catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or JsonException or Confectory.Core.BuildError)
         {
             if(persisted || e is IOException || e is InvalidOperationException && e.Message.Contains("Stale source revision",StringComparison.Ordinal))stale=true;
             // Do not issue a success or delta on uncertain/conflicting Save.
@@ -524,6 +556,7 @@ sealed class ProbeState
     {
         lock (gate)
         {
+            if (managed is not null) return "ERROR managed import only accepts object Save";
             if (sample is not null)
             {
                 var commandParts = command.Split(' ');

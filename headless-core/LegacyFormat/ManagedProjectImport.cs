@@ -1,0 +1,274 @@
+using System.Globalization;
+using System.Runtime.Versioning;
+using System.Text.Json;
+using Confectory.Core;
+
+namespace Confectory.Headless.Legacy;
+
+/// <summary>Linux loopback probe storage for a single explicitly selected integer datum.</summary>
+[SupportedOSPlatform("linux")]
+public sealed class ManagedProjectImport : IDisposable
+{
+    const int GenerationLimit = 32;
+    const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    const string Writer = ".writer";
+    const string Proof = ".import-receipt.json";
+    readonly ReadOnlyProjectImport original;
+    readonly string root, parent, authority, selectedFile;
+    readonly FileStream lease;
+    readonly string targetPath;
+    int generation;
+    string stamp = "";
+    bool blocked;
+
+    sealed record FileProof(string Path, ulong Inode, uint Major, uint Minor, ushort Mode, uint Uid, uint Gid, string Hash);
+    sealed record Receipt(string Authority, int Generation, int Value, FileProof[] Files);
+    sealed record Candidate(Receipt Receipt, LegacyLoadedProject? View, string Stamp);
+
+    public string Name => original.Name;
+    public string Owner { get; }
+    public string Field { get; }
+    public IReadOnlyList<LoadedSchema> Schemas => original.Schemas;
+    public IReadOnlyList<string> ObjectIds => original.ObjectIds;
+    public LegacyLoadedProject View { get; private set; }
+
+    public ManagedProjectImport(string sourceRoot, string projectFile, string storage, string owner, string field)
+    {
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storage));
+        sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
+        parent = Path.GetDirectoryName(root)!;
+        LinuxSourceFiles.RequireDirectories(parent);
+        static bool Within(string ancestor, string candidate) =>
+            Path.GetRelativePath(ancestor, candidate).Split(Path.DirectorySeparatorChar)[0] != "..";
+        if (Within(sourceRoot, root) || Within(root, sourceRoot))
+            throw new IOException("Working storage must be disjoint from the source");
+        original = new(sourceRoot, projectFile);
+        try
+        {
+            Owner = owner;
+            Field = field;
+            selectedFile = original.ProjectFile;
+            var target = original.ReadObject(owner)?.Fields.SingleOrDefault(f => f.Name == field);
+            if (target is not { Kind: "general", Cardinality: "single", Type: "int", HasValue: true } ||
+                target.DatumOrigin != owner || !owner.StartsWith(original.Namespace + "::", StringComparison.Ordinal) ||
+                target.Scalar is not { } scalar || scalar.ValueKind != JsonValueKind.Number || !scalar.TryGetInt32(out _))
+                throw new InvalidDataException("Select one existing owned, local int datum");
+            var manifest = new Parser(LegacyRead.Decode(original.Sources[selectedFile].Bytes), selectedFile).ParseManifest();
+            string local = owner[(original.Namespace.Length + 2)..];
+            targetPath = Path.Combine(Path.GetDirectoryName(selectedFile) ?? "", manifest.Elements[local].Path);
+            authority = JsonData.Digest(new { scope = original.SourceAuthority, owner, field });
+            if (!Directory.Exists(root)) Initialize();
+            RequirePrivate(root);
+            string leasePath = Path.Combine(root, Writer);
+            if (!File.Exists(leasePath)) throw new IOException("Working copy writer marker is missing");
+            lease = LinuxSourceFiles.AcquireLease(leasePath);
+            try
+            {
+                var reopened = Reopen();
+                generation = reopened.Receipt.Generation;
+                stamp = reopened.Stamp;
+                View = reopened.View!;
+            }
+            catch { lease.Dispose(); throw; }
+        }
+        catch { original.Dispose(); throw; }
+    }
+
+    static string GenerationName(int number) => "data-" + number.ToString("D4", CultureInfo.InvariantCulture);
+    static string PublishedName(int number) => GenerationName(number) + ".published";
+    static byte[] Publication(string stamp) => System.Text.Encoding.ASCII.GetBytes(stamp);
+
+    static void RequirePrivate(string directory)
+    {
+        LinuxSourceFiles.RequireDirectories(directory);
+        if (File.GetUnixFileMode(directory) != Private) throw new IOException("Private working directory required");
+    }
+
+    void Initialize()
+    {
+        string stage = NewStage();
+        try
+        {
+            string data = Path.Combine(stage, GenerationName(0));
+            LinuxSourceFiles.CreatePrivateDirectory(data);
+            WriteNew(Path.Combine(stage, Writer), []);
+            CopySources(data, original.Sources);
+            var loaded = LegacyLoadedProject.Open(Path.Combine(data, selectedFile));
+            WriteReceipt(data, 0, loaded.ReadScalar(Owner, Field).GetInt32());
+            var initial = Inspect(data, 0);
+            WriteNew(Path.Combine(stage, PublishedName(0)), Publication(initial.Stamp));
+            original.VerifyCurrent();
+            LinuxSourceFiles.FlushDirectory(stage);
+            LinuxSourceFiles.PublishDirectory(stage, root);
+            LinuxSourceFiles.FlushDirectory(parent);
+        }
+        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    string NewStage()
+    {
+        string path = Path.Combine(parent, ".confectory-import-stage-" + Guid.NewGuid().ToString("N"));
+        LinuxSourceFiles.CreatePrivateDirectory(path);
+        return path;
+    }
+
+    static void WriteNew(string path, byte[] bytes)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var file = new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        });
+        file.Write(bytes);
+        file.Flush(true);
+    }
+
+    static void CopySources(string destination, IReadOnlyDictionary<string, LinuxSourceFiles.Fact> sources)
+    {
+        foreach (var (path, source) in sources)
+            WriteNew(Path.Combine(destination, path), source.Bytes);
+    }
+
+    Dictionary<string, LinuxSourceFiles.Fact> Capture(string directory, bool receiptExists)
+    {
+        RequirePrivate(directory);
+        var expected = original.Sources.Keys.ToHashSet(StringComparer.Ordinal);
+        if (receiptExists) expected.Add(Proof);
+        var result = new Dictionary<string, LinuxSourceFiles.Fact>(StringComparer.Ordinal);
+        void Walk(string path)
+        {
+            LinuxSourceFiles.RequireDirectories(path);
+            foreach (string child in Directory.EnumerateFileSystemEntries(path))
+            {
+                string relative = Path.GetRelativePath(directory, child);
+                if (Directory.Exists(child))
+                {
+                    if (!expected.Any(file => file.StartsWith(relative + "/", StringComparison.Ordinal)))
+                        throw new IOException("Unexpected directory in managed generation");
+                    Walk(child);
+                }
+                else
+                {
+                    if (!expected.Remove(relative)) throw new IOException("Unexpected file in managed generation");
+                    if (relative != Proof) result.Add(relative, LinuxSourceFiles.CaptureImportSource(child));
+                }
+            }
+        }
+        Walk(directory);
+        if (expected.Count != 0) throw new IOException("Managed generation file is missing");
+        foreach (var (path, file) in result)
+            if (path != targetPath && !file.Bytes.AsSpan().SequenceEqual(original.Sources[path].Bytes))
+                throw new IOException("A managed dependency was modified");
+        return result;
+    }
+
+    static FileProof[] Describe(IReadOnlyDictionary<string, LinuxSourceFiles.Fact> files) =>
+        files.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
+            new FileProof(pair.Key, pair.Value.Stat.Inode, pair.Value.Stat.DeviceMajor,
+                pair.Value.Stat.DeviceMinor, pair.Value.Stat.Mode, pair.Value.Stat.Uid, pair.Value.Stat.Gid,
+                JsonData.HashBytes(pair.Value.Bytes))).ToArray();
+
+    void WriteReceipt(string directory, int version, int value)
+    {
+        var files = Capture(directory, receiptExists: false);
+        WriteNew(Path.Combine(directory, Proof), JsonSerializer.SerializeToUtf8Bytes(
+            new Receipt(authority, version, value, Describe(files))));
+        foreach (string folder in Directory.GetDirectories(directory, "*", SearchOption.AllDirectories)
+                     .OrderByDescending(path => path.Length)) LinuxSourceFiles.FlushDirectory(folder);
+        LinuxSourceFiles.FlushDirectory(directory);
+    }
+
+    Candidate Inspect(string directory, int version, bool load = true)
+    {
+        byte[] proof = LinuxSourceFiles.CaptureImportSource(Path.Combine(directory, Proof)).Bytes;
+        var receipt = JsonSerializer.Deserialize<Receipt>(proof) ?? throw new IOException("Missing generation receipt");
+        var files = Capture(directory, receiptExists: true);
+        if (receipt.Authority != authority || receipt.Generation != version || receipt.Files is null ||
+            !Describe(files).SequenceEqual(receipt.Files))
+            throw new IOException("Working copy identity, source or generation changed");
+        var reopened = load ? LegacyLoadedProject.Open(Path.Combine(directory, selectedFile)) : null;
+        if (reopened is not null && reopened.ReadScalar(Owner, Field).GetInt32() != receipt.Value)
+            throw new IOException("Reopened value differs from the receipt");
+        return new(receipt, reopened, JsonData.HashBytes(proof));
+    }
+
+    Candidate Reopen(bool load = true)
+    {
+        RequirePrivate(root);
+        LinuxSourceFiles.VerifyLease(Path.Combine(root, Writer), lease);
+        original.VerifyCurrent();
+        string[] entries = Directory.GetFileSystemEntries(root).Select(Path.GetFileName)
+            .Where(name => name != Writer).Cast<string>().Order(StringComparer.Ordinal).ToArray();
+        if (entries.Length % 2 != 0 || entries.Length is < 2 or > GenerationLimit * 2 ||
+            !entries.SequenceEqual(Enumerable.Range(0, entries.Length / 2)
+                .SelectMany(index => new[] { GenerationName(index), PublishedName(index) })))
+            throw new IOException("Unexpected or incomplete generation chain");
+        // A retained generation is immutable. Verify its source and identity
+        // before acknowledging the latest generation.
+        int count = entries.Length / 2;
+        var chain = Enumerable.Range(0, count).Select(index =>
+        {
+            var candidate = Inspect(Path.Combine(root, GenerationName(index)), index, load && index == count - 1);
+            var marker = LinuxSourceFiles.CaptureImportSource(Path.Combine(root, PublishedName(index)));
+            if (!marker.Bytes.AsSpan().SequenceEqual(Publication(candidate.Stamp)))
+                throw new IOException("Saved generation publication marker changed");
+            return candidate;
+        }).ToArray();
+        return chain[^1] with { Stamp = JsonData.Digest(chain.Select(item => item.Stamp).ToArray()) };
+    }
+
+    public void VerifyCurrent()
+    {
+        if (blocked) throw new IOException("Working copy blocked; operator inspection required");
+        try
+        {
+            var current = Reopen(load: false);
+            if (current.Receipt.Generation != generation || current.Stamp != stamp)
+                throw new IOException("Unexpected working generation change");
+        }
+        catch { blocked = true; throw; }
+    }
+
+    public LoadedDataSaveResult Save(JsonElement input)
+    {
+        VerifyCurrent();
+        if (input.ValueKind != JsonValueKind.Number || !input.TryGetInt32(out int value))
+            throw new ArgumentException("An int value is required");
+        if (generation + 1 >= GenerationLimit) throw new InvalidOperationException("Working copy generation limit reached");
+        string stage = NewStage();
+        bool published = false;
+        try
+        {
+            var previous = Capture(Path.Combine(root, GenerationName(generation)), receiptExists: true);
+            CopySources(stage, previous);
+            var staged = LegacyLoadedProject.Open(Path.Combine(stage, selectedFile));
+            var result = staged.SaveData(Owner, Field, input);
+            if (!result.Receipt.Changed) return result with { View = View };
+            // This marker belongs only to the finished, private staged SaveData operation.
+            string metadata = Path.Combine(stage, ".confectory");
+            File.Delete(Path.Combine(metadata, "source-transaction.lock"));
+            Directory.Delete(metadata);
+            int next = generation + 1;
+            WriteReceipt(stage, next, value);
+            var candidate = Inspect(stage, next);
+            VerifyCurrent();
+            LinuxSourceFiles.PublishDirectory(stage, Path.Combine(root, GenerationName(next)));
+            published = true;
+            LinuxSourceFiles.FlushDirectory(root);
+            WriteNew(Path.Combine(root, PublishedName(next)), Publication(candidate.Stamp));
+            LinuxSourceFiles.FlushDirectory(root);
+            var reopened = Reopen();
+            if (reopened.Receipt.Generation != next || reopened.Receipt.Value != value)
+                throw new IOException("Published working copy could not be reopened");
+            generation = next;
+            stamp = reopened.Stamp;
+            View = reopened.View!;
+            return result with { View = View };
+        }
+        catch when (published) { blocked = true; throw; }
+        finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    public void Dispose() { lease.Dispose(); original.Dispose(); }
+}

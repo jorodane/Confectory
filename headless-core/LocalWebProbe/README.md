@@ -1,6 +1,6 @@
 # Local loaded-project web proof
 
-LocalWebProbe is a loopback validation adapter with three modes. The default
+LocalWebProbe is a loopback validation adapter with explicit sample and import modes. The default
 creates a synthetic 400-object project and requires an empty directory.
 The C# and Blueprint sample modes open an operator-selected disposable
 copy and enable a fixed, explicit compile-and-run action for a separate
@@ -482,3 +482,61 @@ and is not a sandbox for programs running as the same account.
 CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
   python headless-core/probes/readonly_web_import.py /tmp/new-import-evidence
 ```
+
+## Operator-selected managed editing copy
+
+The ordinary `--import-readonly` mode remains read-only. On Linux,
+`--import-edit` explicitly opts into the separate managed probe:
+
+```sh
+dotnet "$probe" --import-edit /absolute/sample-root /absolute/sample-root/selected.cproj \
+  /absolute/new-private-store Sample.Warehouse::Shelf Quantity 8765
+```
+
+Choose one existing explicit, local, project-owned `int` field. The same
+declaration-only admission checks apply. Use the writerA token to take
+the object's work lease and Save. The reader token follows confirmed
+values. Reopen with the same source, store, object and field after stopping
+the server and use the new tokens. The store is separate from the source.
+The browser can select listed objects, and only the operator-selected
+field can be submitted for Save. The adapter binds the store to the
+selected source paths, file identities and bytes. It does not export or
+merge into the original.
+
+The server owns the private store and holds a lifetime writer lease.
+SaveData edits a bounded staged copy. The server validates a reopen,
+publishes the generation directory without replacement and writes a
+separate publication marker. The marker and receipt must agree before
+the shared event path emits the value delta. Startup verifies the
+retained generation chain and refuses a missing committed generation.
+An interrupted publication with incomplete evidence blocks startup and
+preserves the files for inspection. The probe does not implement automatic
+recovery or power-loss guarantees for this mode. It retains at most
+32 generations including the original working generation. A request
+rechecks observed source and managed file evidence while reusing the
+loaded projection. This favors evidence over performance.
+
+Operator-controlled directories and a cooperative single writer are
+required. A program running under the same account can defeat filesystem
+permissions or rewrite an entire consistent history. The test exercises
+detected changes and two competing server starts. The management commands
+are local probe configuration, not an authentication or retention policy
+for production.
+
+```sh
+CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
+  python headless-core/probes/managed_web_import.py /tmp/new-managed-import-evidence
+```
+
+## Verified local paths and remaining product boundaries
+
+| Local path | Verified behavior | Scope still open |
+|---|---|---|
+| Default synthetic probe | Six-window data editing, revision conflicts, isolated drafts, lease reconnect and confirmed updates | General project collaboration and deployment |
+| Trusted C# and Blueprint samples | Pinned Linux Run, explicit code approval, source-only body and cell Save, compiler diagnostics | End-user execution for imported projects and unrestricted graph authoring |
+| Compound fixtures | Local group Undo and separate opt-in private graph/history delete and restore | General v821 transaction integration and recovery under outside writers or power loss |
+| Read-only import | Operator-selected bounded declaration copy and isolated browser projection | General assets, executable inputs and broader project compatibility |
+| Managed import | One selected integer datum, confirmed sharing and restart persistence in separate copies | Multi-field operations, retention and crash recovery policy, migration and original-file integration |
+
+The probes use synthetic fixtures and Linux loopback. Windows, real
+projects, production identity and external serving remain unverified.

@@ -18,6 +18,17 @@ public sealed class ReadOnlyProjectImport : IDisposable
     bool blocked;
     long totalBytes;
 
+    internal string ProjectFile { get; }
+    internal IReadOnlyDictionary<string, LinuxSourceFiles.Fact> Sources => sources;
+    internal string SourceAuthority => JsonData.Digest(new
+    {
+        root, ProjectFile,
+        files = sources.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
+            new { path = pair.Key, pair.Value.Stat.Inode, pair.Value.Stat.DeviceMajor,
+                pair.Value.Stat.DeviceMinor, pair.Value.Stat.Mode, pair.Value.Stat.Uid, pair.Value.Stat.Gid,
+                hash = JsonData.HashBytes(pair.Value.Bytes) })
+    });
+
     public string Name { get; }
     public string Namespace { get; }
     public IReadOnlyList<LoadedSchema> Schemas { get; }
@@ -30,6 +41,7 @@ public sealed class ReadOnlyProjectImport : IDisposable
         string selected = Path.GetFullPath(selectedFile);
         string projectFile = Path.GetRelativePath(root, selected);
         _ = OwnedRelative("", projectFile, ".cproj");
+        ProjectFile = projectFile;
         var project = Manifest(projectFile, "project");
         var manifests = new List<(string File, Manifest Value)> { (projectFile, project) };
         foreach (var (name, locator) in project.Registry)
