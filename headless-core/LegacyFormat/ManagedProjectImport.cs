@@ -5,7 +5,7 @@ using Confectory.Core;
 
 namespace Confectory.Headless.Legacy;
 
-/// <summary>Linux loopback probe storage for a single explicitly selected integer datum.</summary>
+/// <summary>Linux loopback probe storage for explicitly selected scalar fields on one object.</summary>
 [SupportedOSPlatform("linux")]
 public sealed class ManagedProjectImport : IDisposable
 {
@@ -25,13 +25,13 @@ public sealed class ManagedProjectImport : IDisposable
     bool blocked;
 
     sealed record FileProof(string Path, ulong Inode, uint Major, uint Minor, ushort Mode, uint Uid, uint Gid, string Hash);
-    sealed record Receipt(string Authority, int Generation, int Value, FileProof[] Files);
+    sealed record Receipt(string Authority, int Generation, JsonElement Value, FileProof[] Files, string? Field = null);
     sealed record Intent(string Authority, int Generation, string Previous, string Candidate, string Stage);
     sealed record Candidate(Receipt Receipt, LegacyLoadedProject? View, string Stamp);
 
     public string Name => original.Name;
     public string Owner { get; }
-    public string Field { get; }
+    public IReadOnlyDictionary<string, string> Fields { get; }
     public IReadOnlyList<LoadedSchema> Schemas => original.Schemas;
     public IReadOnlyList<string> ObjectIds => original.ObjectIds;
     public LegacyLoadedProject View { get; private set; }
@@ -52,17 +52,26 @@ public sealed class ManagedProjectImport : IDisposable
         try
         {
             Owner = owner;
-            Field = field;
             selectedFile = original.ProjectFile;
-            var target = original.ReadObject(owner)?.Fields.SingleOrDefault(f => f.Name == field);
-            if (target is not { Kind: "general", Cardinality: "single", Type: "int", HasValue: true } ||
-                target.DatumOrigin != owner || !owner.StartsWith(original.Namespace + "::", StringComparison.Ordinal) ||
-                target.Scalar is not { } scalar || scalar.ValueKind != JsonValueKind.Number || !scalar.TryGetInt32(out _))
-                throw new InvalidDataException("Select one existing owned, local int datum");
+            var names = field.Split(',').Order(StringComparer.Ordinal).ToArray();
+            var objectView = original.ReadObject(owner);
+            if (objectView is null || !owner.StartsWith(original.Namespace + "::", StringComparison.Ordinal) ||
+                names.Distinct(StringComparer.Ordinal).Count() != names.Length)
+                throw new InvalidDataException("Select an owned local object and unique existing fields");
+            var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string name in names)
+            {
+                var target = objectView.Fields.SingleOrDefault(f => f.Name == name);
+                if (target is not { Kind: "general", Cardinality: "single", HasValue: true } ||
+                    target.DatumOrigin != owner || target.Scalar is not { } scalar || !Matches(target.Type, scalar))
+                    throw new InvalidDataException("Select existing local int, string or bool data");
+                fields.Add(name, target.Type);
+            }
+            Fields = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(fields);
             var manifest = new Parser(LegacyRead.Decode(original.Sources[selectedFile].Bytes), selectedFile).ParseManifest();
             string local = owner[(original.Namespace.Length + 2)..];
             targetPath = Path.Combine(Path.GetDirectoryName(selectedFile) ?? "", manifest.Elements[local].Path);
-            authority = JsonData.Digest(new { scope = original.SourceAuthority, owner, field });
+            authority = JsonData.Digest(new { scope = original.SourceAuthority, owner, field = string.Join(',', names) });
             if (!Directory.Exists(root)) Initialize();
             RequirePrivate(root);
             string leasePath = Path.Combine(root, Writer);
@@ -101,7 +110,8 @@ public sealed class ManagedProjectImport : IDisposable
             WriteNew(Path.Combine(stage, Writer), []);
             CopySources(data, original.Sources);
             var loaded = LegacyLoadedProject.Open(Path.Combine(data, selectedFile));
-            WriteReceipt(data, 0, loaded.ReadScalar(Owner, Field).GetInt32());
+            string field = Fields.Keys.First();
+            WriteReceipt(data, 0, field, loaded.ReadScalar(Owner, field));
             var initial = Inspect(data, 0);
             WriteNew(Path.Combine(stage, PublishedName(0)), Publication(initial.Stamp));
             original.VerifyCurrent();
@@ -176,11 +186,11 @@ public sealed class ManagedProjectImport : IDisposable
                 pair.Value.Stat.DeviceMinor, pair.Value.Stat.Mode, pair.Value.Stat.Uid, pair.Value.Stat.Gid,
                 JsonData.HashBytes(pair.Value.Bytes))).ToArray();
 
-    void WriteReceipt(string directory, int version, int value)
+    void WriteReceipt(string directory, int version, string field, JsonElement value)
     {
         var files = Capture(directory, receiptExists: false);
         WriteNew(Path.Combine(directory, Proof), JsonSerializer.SerializeToUtf8Bytes(
-            new Receipt(authority, version, value, Describe(files))));
+            new Receipt(authority, version, value, Describe(files), field)));
         foreach (string folder in Directory.GetDirectories(directory, "*", SearchOption.AllDirectories)
                      .OrderByDescending(path => path.Length)) LinuxSourceFiles.FlushDirectory(folder);
         LinuxSourceFiles.FlushDirectory(directory);
@@ -194,8 +204,11 @@ public sealed class ManagedProjectImport : IDisposable
         if (receipt.Authority != authority || receipt.Generation != version || receipt.Files is null ||
             !Describe(files).SequenceEqual(receipt.Files))
             throw new IOException("Working copy identity, source or generation changed");
+        string? field = receipt.Field ?? (Fields.Count == 1 ? Fields.Keys.First() : null);
+        if (field is null || !Fields.TryGetValue(field, out var type) || !Matches(type, receipt.Value))
+            throw new IOException("Invalid managed receipt field or value");
         var reopened = load ? LegacyLoadedProject.Open(Path.Combine(directory, selectedFile)) : null;
-        if (reopened is not null && reopened.ReadScalar(Owner, Field).GetInt32() != receipt.Value)
+        if (reopened is not null && !JsonElement.DeepEquals(reopened.ReadScalar(Owner, field), receipt.Value))
             throw new IOException("Reopened value differs from the receipt");
         return new(receipt, reopened, JsonData.HashBytes(proof));
     }
@@ -294,11 +307,19 @@ public sealed class ManagedProjectImport : IDisposable
         catch { blocked = true; throw; }
     }
 
-    public LoadedDataSaveResult Save(JsonElement input)
+    static bool Matches(string type, JsonElement value) => type switch
+    {
+        "int" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
+        "string" => value.ValueKind == JsonValueKind.String,
+        "bool" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+        _ => false
+    };
+
+    public LoadedDataSaveResult Save(string field, JsonElement input)
     {
         VerifyCurrent();
-        if (input.ValueKind != JsonValueKind.Number || !input.TryGetInt32(out int value))
-            throw new ArgumentException("An int value is required");
+        if (!Fields.TryGetValue(field, out var type) || !Matches(type, input))
+            throw new ArgumentException("The value must match the selected field type");
         if (generation + 1 >= GenerationLimit) throw new InvalidOperationException("Working copy generation limit reached");
         string stage = NewStage();
         bool intentPublished = false;
@@ -307,14 +328,14 @@ public sealed class ManagedProjectImport : IDisposable
             var previous = Capture(Path.Combine(root, GenerationName(generation)), receiptExists: true);
             CopySources(stage, previous);
             var staged = LegacyLoadedProject.Open(Path.Combine(stage, selectedFile));
-            var result = staged.SaveData(Owner, Field, input);
+            var result = staged.SaveData(Owner, field, input);
             if (!result.Receipt.Changed) return result with { View = View };
             // This marker belongs only to the finished, private staged SaveData operation.
             string metadata = Path.Combine(stage, ".confectory");
             File.Delete(Path.Combine(metadata, "source-transaction.lock"));
             Directory.Delete(metadata);
             int next = generation + 1;
-            WriteReceipt(stage, next, value);
+            WriteReceipt(stage, next, field, input);
             var candidate = Inspect(stage, next);
             VerifyCurrent();
             string pending = Path.Combine(root, Pending);
@@ -333,7 +354,8 @@ public sealed class ManagedProjectImport : IDisposable
             LinuxSourceFiles.PublishEntry(pending, Path.Combine(root, PublishedName(next)));
             LinuxSourceFiles.FlushDirectory(root);
             var reopened = Reopen();
-            if (reopened.Receipt.Generation != next || reopened.Receipt.Value != value)
+            if (reopened.Receipt.Generation != next || reopened.Receipt.Field != field ||
+                !JsonElement.DeepEquals(reopened.Receipt.Value, input))
                 throw new IOException("Published working copy could not be reopened");
             generation = next;
             stamp = reopened.Stamp;

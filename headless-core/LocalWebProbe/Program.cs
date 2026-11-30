@@ -38,7 +38,7 @@ bool compoundMode = args.Length == 4 && args[0] == "--compound-web";
 bool blueprintMode = compoundMode || args.Length == 3 && args[0] == "--trusted-blueprint";
 bool trustedMode = blueprintMode || args.Length == 3 && args[0] == "--trusted-sample";
 if (args.Length != (managedMode ? 7 : compoundMode ? 4 : trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
-    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT, --compound-web STORE BLUEPRINT_DIRECTORY PORT, or --import-edit ROOT PROJECT STORE OBJECT FIELD PORT");
+    throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT, --compound-web STORE BLUEPRINT_DIRECTORY PORT, or --import-edit ROOT PROJECT STORE OBJECT FIELD[,FIELD...] PORT");
 if (managedMode && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Managed import is Linux-only");
 using var managed = managedMode ? new ManagedProjectImport(args[1], args[2], args[3], args[4], args[5], stage =>
 {
@@ -299,7 +299,7 @@ sealed class ProbeState
             hasBlueprint = sample is { IsBlueprint: true },
             compoundStore = compoundStore is not null,
             managed = managed is not null && OperatingSystem.IsLinux()
-                ? new { managed.Name, managed.Owner, managed.Field, view.Namespace } : null,
+                ? new { managed.Name, managed.Owner, managed.Fields, view.Namespace } : null,
             canSaveBody = sample is not null && p.Name == "writerA",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
@@ -351,7 +351,7 @@ sealed class ProbeState
         var before=values[input.Id];
         if(ForPrincipal(p,before).Version!=input.Version)return Results.Conflict(new{error="Stale object version"});
         if (managed is not null && OperatingSystem.IsLinux()
-            ? input.Field != managed.Field
+            ? input.Field is null || !managed.Fields.ContainsKey(input.Field)
             : input.Field is not ("Count" or "Name") || sample is not null && input.Field != "Count")
             return Results.BadRequest(new { error = "Supported primitive field required" });
         bool persisted=false;
@@ -360,7 +360,7 @@ sealed class ProbeState
             sample?.Verify(before.Values["Count"].GetInt32());
             saves++;
             var result = managed is not null && OperatingSystem.IsLinux()
-                ? managed.Save(input.Value) : view.SaveData(input.Id,input.Field,input.Value);
+                ? managed.Save(input.Field, input.Value) : view.SaveData(input.Id,input.Field,input.Value);
             registryLoads+=result.RegistryLoads;
             persisted=result.Receipt.Changed;
             var updates=new List<(string Id,ValueView View,Dictionary<string,JsonElement> Delta)>();

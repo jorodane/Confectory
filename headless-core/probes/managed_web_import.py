@@ -42,13 +42,14 @@ def write_project(directory, title, value, pack=False):
         schema_dir.mkdir()
         (schema_dir/"pack.cpack").write_text('pack Sample.Schema version "1" { element Inventory schema "inventory.celem"; }')
     (schema_dir/"inventory.celem").write_text(
-        f"schema {schema_owner}::Inventory {{ field Quantity single general int; field Label single general string; }}")
+        f"schema {schema_owner}::Inventory {{ field Quantity single general int; field Label single general string; field Active single general bool; }}")
     for name, val in (("Shelf", value), ("Peer", -1)):
         (directory/(name.lower()+".celem")).write_text(f'''
             object Sample.Warehouse::{name} {{
                 use schema {schema_owner}::Inventory;
                 data Quantity = {val};
                 data Label = "{name}";
+                data Active = true;
             }}
         ''')
 
@@ -57,9 +58,9 @@ def snapshot(directory):
     return {p.relative_to(directory): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
 
 
-def args(source, store, port):
+def args(source, store, port, fields="Quantity"):
     return [dotnet, str(dll), "--import-edit", str(source), str(source/"warehouse.cproj"),
-            str(store), owner, "Quantity", str(port)]
+            str(store), owner, fields, str(port)]
 
 
 def api(url, token, endpoint, body=None, expected=200, session=None):
@@ -80,12 +81,12 @@ def api(url, token, endpoint, body=None, expected=200, session=None):
 
 
 @contextlib.contextmanager
-def launch(source, store, label, cut=None):
+def launch(source, store, label, cut=None, fields="Quantity"):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     trace = evidence/(label+".strace")
-    command = ["strace", "-f", "-e", "trace=execve,openat,openat2,open", "-o", str(trace), *args(source,store,port)]
+    command = ["strace", "-f", "-e", "trace=execve,openat,openat2,open", "-o", str(trace), *args(source,store,port,fields)]
     environment = os.environ.copy()
     if cut:
         environment["CONFECTORY_MANAGED_TEST_STOP"] = cut
@@ -182,8 +183,8 @@ def edit(browser, source, storage, label, before, after):
     return version
 
 
-def crash(browser, source, storage, cut):
-    with launch(source, storage, storage.name, cut) as (url, tokens, stop):
+def crash(browser, source, storage, cut, fields="Quantity"):
+    with launch(source, storage, storage.name, cut, fields) as (url, tokens, stop):
         context, page = enter(browser, url, tokens["writerA"], "Recovery")
         observer, reader = enter(browser, url, tokens["reader"], "Recovery")
         try:
@@ -191,6 +192,7 @@ def crash(browser, source, storage, cut):
             page.locator("#claim").click()
             page.locator("#claim").get_by_text("작업권 놓기", exact=True).wait_for()
             version = api(url,tokens["writerA"],"/api/object/"+owner)["value"]["version"]
+            page.locator("#field").select_option("Quantity")
             page.locator("#value").fill("28")
             page.locator("#save").click()
             stop()
@@ -206,13 +208,14 @@ def recovery(browser, work):
     source = work/"recovery"
     write_project(source, "Recovery", 12, pack=True)
     original = snapshot(source)
+    fields = "Quantity,Label,Active"
     for cut, expected in (("before-publish", 12), ("after-publish", 28)):
         storage = work/cut
-        old_version = crash(browser, source, storage, cut)
+        old_version = crash(browser, source, storage, cut, fields)
         pending = storage/".pending"
         intent = pending.read_bytes()
         # Stop the recovering process after validation but before resolving evidence.
-        command = args(source, storage, 19381)
+        command = args(source, storage, 19381, fields)
         env = dict(os.environ, CONFECTORY_MANAGED_TEST_STOP="before-recovery-resolution")
         with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             try:
@@ -222,7 +225,7 @@ def recovery(browser, work):
                 proc.kill()
                 assert proc.wait(timeout=5) == -signal.SIGKILL
         assert pending.read_bytes() == intent
-        with launch(source, storage, cut+"-recovered") as (url, tokens):
+        with launch(source, storage, cut+"-recovered", fields=fields) as (url, tokens):
             a,p = enter(browser,url,tokens["writerA"],"Recovery")
             b,q = enter(browser,url,tokens["reader"],"Recovery")
             try:
@@ -241,6 +244,7 @@ def recovery(browser, work):
                 api(url,tokens["writerA"],"/api/save",{"id":owner,"field":"Quantity","value":99,
                     "version":old_version},409,p.evaluate("session"))
                 expect_value(q, expected)
+                p.locator("#field").select_option("Quantity")
                 p.locator("#value").fill("37")
                 p.locator("#save").click()
                 expect_value(q, 37)
@@ -271,6 +275,69 @@ def recovery(browser, work):
             assert manifest.read_bytes() == original[Path("warehouse.cproj")] + b" "
             manifest.write_bytes(original[Path("warehouse.cproj")])
     print("PASS real Chromium SIGKILL before/after publication and repeated recovery; uncertain evidence preserved")
+
+
+def scalar_fields(browser, work):
+    source, storage = work/"scalars", work/"scalars-store"
+    fields = "Quantity,Label,Active"
+    write_project(source, "Scalars", 12, pack=True)
+    original = snapshot(source)
+    with launch(source, storage, "scalars", fields=fields) as (url, tokens):
+        a, p = enter(browser, url, tokens["writerA"], "Scalars")
+        b, q = enter(browser, url, tokens["reader"], "Scalars")
+        try:
+            assert q.locator("#editor").is_hidden()
+            p.locator("#claim").click()
+            p.locator("#claim").get_by_text("작업권 놓기", exact=True).wait_for()
+            session = p.evaluate("session")
+            endpoint = "/api/object/"+owner
+            previous = api(url, tokens["writerA"], endpoint)["value"]
+            for field, invalid in (("Quantity", 2147483648), ("Quantity", -2147483649),
+                                   ("Quantity", 1.5), ("Label", False), ("Active", "false")):
+                api(url, tokens["writerA"], "/api/save", {"id": owner, "field": field,
+                    "value": invalid, "version": previous["version"]}, 409, session)
+            assert not (storage/"data-0001").exists()
+            for index, (field, value) in enumerate((("Label", ""), ("Label", "한글 😀"),
+                    ("Active", False), ("Active", True), ("Quantity", -2147483648),
+                    ("Quantity", 2147483647)), 1):
+                p.locator("#field").select_option(field)
+                control = p.locator("#text-value" if field == "Label" else "#value")
+                assert p.locator("#save").is_disabled()
+                if isinstance(value, bool):
+                    control.set_checked(value)
+                else:
+                    control.fill(str(value))
+                body = {"id": owner, "field": field, "value": value, "version": previous["version"]}
+                api(url, tokens["reader"], "/api/save", body, 403)
+                cursor = api(url, tokens["reader"], "/api/bootstrap")["cursor"]
+                with p.expect_response(lambda r: r.url.endswith("/api/save")) as response:
+                    p.locator("#save").click()
+                assert response.value.ok, response.value.text()
+                p.locator("#status").get_by_text("작업 복사본에 저장 완료", exact=True).wait_for()
+                reader_value = q.locator("#values dt").get_by_text(field, exact=True).locator("xpath=following-sibling::dd[1]")
+                reader_value.get_by_text(json.dumps(value, ensure_ascii=False), exact=True).wait_for()
+                events = api(url, tokens["reader"], f"/api/events?after={cursor}")["events"]
+                assert [(e["id"], e["values"]) for e in events if e["kind"] == "data"] == [(owner, {field: value})]
+                current = api(url, tokens["writerA"], endpoint)["value"]
+                assert current["values"] == {**previous["values"], field: value}
+                api(url, tokens["writerA"], "/api/save", body, 409, session)
+                assert p.locator("#save").is_disabled()
+                for path, data in original.items():
+                    if path != Path("shelf.celem"):
+                        assert (storage/f"data-{index:04d}"/path).read_bytes() == data
+                previous = current
+        finally:
+            a.close()
+            b.close()
+    with launch(source, storage, "scalars-restart", fields=fields) as (url, tokens):
+        context, page = enter(browser, url, tokens["reader"], "Scalars")
+        try:
+            assert api(url, tokens["reader"], "/api/object/"+owner)["value"]["values"] == previous["values"]
+            expect_value(page, 2147483647)
+        finally:
+            context.close()
+    assert snapshot(source) == original
+    print("PASS two Chromium contexts, typed scalar controls, empty/Unicode, bool, Int32 bounds, stale/role and reopen")
 
 
 with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory, sync_playwright() as playwright:
@@ -320,6 +387,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory,
         assert b"Unexpected or incomplete generation chain" in rejected.stderr
         assert (store_a/"data-0001.published").exists()
         recovery(browser, work)
+        scalar_fields(browser, work)
     finally:
         browser.close()
     print("PASS two projects, two principals, confirmed saves, process restart, source preservation, isolation and drift rejection")

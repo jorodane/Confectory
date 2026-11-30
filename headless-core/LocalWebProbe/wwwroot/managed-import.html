@@ -3,7 +3,7 @@
 <title>Confectory 관리 작업 복사본</title>
 <style>
 body{font:16px system-ui;max-width:66rem;margin:auto;padding:2rem;background:#13202a;color:#f4f8fa}
-main,section{margin-top:1rem}input,button,select{font:inherit;padding:.45rem}
+main,section{margin-top:1rem}input,button,select,textarea{font:inherit;padding:.45rem}
 dd{margin-bottom:.6rem;overflow-wrap:anywhere}
 </style>
 <h1 id="title">Confectory 관리 작업 복사본</h1>
@@ -15,8 +15,10 @@ dd{margin-bottom:.6rem;overflow-wrap:anywhere}
   <label>객체 <select id="objects"></select></label>
   <dl id="values"></dl>
   <section id="editor" hidden>
+    <label>저장할 필드 <select id="field"></select></label>
     <label id="field-label" for="value"></label>
     <input id="value" type="number" step="1">
+    <textarea id="text-value" hidden></textarea>
     <button id="claim">작업권 받기</button>
     <button id="save" disabled>작업 복사본에 저장</button>
   </section>
@@ -25,7 +27,8 @@ dd{margin-bottom:.6rem;overflow-wrap:anywhere}
 const $=id=>document.getElementById(id);
 let token='',session='',boot=null,cursor=0,selected=null,running=false;
 const known=new Map();
-let draft=null,busy=false,requestNumber=0;
+const drafts=new Map();
+let busy=false,requestNumber=0;
 async function send(path,body){
   const headers={Authorization:'Bearer '+token,'X-Probe-Session':session};
   const options={headers,cache:'no-store'};
@@ -54,9 +57,23 @@ function render(){
     $('values').append(line('dt',name),line('dd',JSON.stringify(value)));
   if(!editable)return;
   const own=row.occupancy.mine;
-  $('field-label').textContent=boot.managed.field;
-  $('value').value=draft?.text??row.value.values[boot.managed.field];
-  $('value').disabled=busy;
+  const field=$('field').value;
+  const type=boot.managed.fields[field];
+  const draft=drafts.get(field);
+  const input=type==='string'?$('text-value'):$('value');
+  $('text-value').hidden=type!=='string';
+  $('value').hidden=type==='string';
+  if(type!=='string'&&input.type!==(type==='bool'?'checkbox':'number'))
+    input.type=type==='bool'?'checkbox':'number';
+  $('field-label').htmlFor=input.id;
+  $('field-label').textContent=field;
+  if(type==='bool')input.checked=draft?.value??row.value.values[field];
+  else {
+    const text=String(draft?.value??row.value.values[field]);
+    if(input.value!==text)input.value=text;
+  }
+  $('field').disabled=busy;
+  input.disabled=busy;
   $('claim').textContent=own?'작업권 놓기':'작업권 받기';
   $('claim').disabled=busy||row.occupancy.occupied&&!own;
   $('save').disabled=busy||!own||!draft;
@@ -74,6 +91,7 @@ $('connect').onclick=async()=>{
     cursor=boot.cursor;
     $('title').textContent=boot.managed.name+' · 작업 복사본';
     $('objects').replaceChildren(...boot.objects.map(object=>new Option(object.id,object.id)));
+    $('field').replaceChildren(...Object.keys(boot.managed.fields).map(field=>new Option(field,field)));
     selected=boot.managed.owner;
     $('objects').value=selected;
     await readObject(selected);
@@ -86,15 +104,19 @@ $('connect').onclick=async()=>{
 };
 $('objects').onchange=async()=>{
   selected=$('objects').value;
+  render();
   const current=++requestNumber;
   try{
     await readObject(selected);
     if(current===requestNumber)render();
   }catch(error){$('status').textContent=error.message}
 };
-$('value').oninput=()=>{
+$('field').onchange=render;
+$('value').oninput=$('text-value').oninput=event=>{
   const row=known.get(selected);
-  draft={text:$('value').value,version:draft?.version??row.value.version};
+  const field=$('field').value;
+  const value=boot.managed.fields[field]==='bool'?event.target.checked:event.target.value;
+  drafts.set(field,{value,version:drafts.get(field)?.version??row.value.version});
   $('save').disabled=busy||!row.occupancy.mine;
 };
 $('claim').onclick=async()=>{
@@ -107,18 +129,21 @@ $('claim').onclick=async()=>{
   finally{busy=false;render()}
 };
 $('save').onclick=async()=>{
+  const field=$('field').value;
+  const draft=drafts.get(field);
   if(!draft||busy)return;
   const id=selected;
-  const value=Number(draft.text);
-  if(!draft.text||!Number.isInteger(value)||value<-2147483648||value>2147483647){
+  const integer=boot.managed.fields[field]==='int';
+  const value=integer?Number(draft.value):draft.value;
+  if(integer&&(!/^-?\d+$/.test(draft.value)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     $('status').textContent='정수 값을 입력하세요.';return;
   }
   busy=true;
   render();
   try{
-    const result=await send('/api/save',{id,field:boot.managed.field,value,version:draft.version});
+    const result=await send('/api/save',{id,field,value,version:draft.version});
     known.get(id).value=result.value;
-    draft=null;
+    drafts.delete(field);
     $('status').textContent='작업 복사본에 저장 완료';
   }catch(error){$('status').textContent=error.message}
   finally{busy=false;render()}
@@ -135,7 +160,7 @@ async function poll(){
         if(event.kind==='data'&&event.sequence>row.value.sequence){
           row.value={...row.value,version:event.version,sequence:event.sequence,
             values:{...row.value.values,...event.values}};
-          if(event.id===selected&&!draft)$('status').textContent='확정 변경을 받았습니다.';
+          if(event.id===selected&&!drafts.size)$('status').textContent='확정 변경을 받았습니다.';
         }
       }
       cursor=result.cursor;

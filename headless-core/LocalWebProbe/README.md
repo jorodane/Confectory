@@ -490,16 +490,21 @@ The ordinary `--import-readonly` mode remains read-only. On Linux,
 
 ```sh
 dotnet "$probe" --import-edit /absolute/sample-root /absolute/sample-root/selected.cproj \
-  /absolute/new-private-store Sample.Warehouse::Shelf Quantity 8765
+  /absolute/new-private-store Sample.Warehouse::Shelf Quantity,Label,Active 8765
 ```
 
-Choose one existing explicit, local, project-owned `int` field. The same
-declaration-only admission checks apply. Use the writerA token to take
+Choose one project-owned object and a comma-separated allowlist of its
+existing explicit local `int`, `string` and `bool` fields. The browser uses
+the verified schema type to choose the control. Save submits only the selected
+edited field, together with the draft's object revision. Drafts for other fields
+remain local and retain their original revision. The same declaration-only
+admission checks apply. Use the writerA token to take
 the object's work lease and Save. The reader token follows confirmed
-values. Reopen with the same source, store, object and field after stopping
-the server and use the new tokens. The store is separate from the source.
-The browser can select listed objects, and only the operator-selected
-field can be submitted for Save. The adapter binds the store to the
+values. Reopen with the same source, store, object and field set after stopping
+the server and use the new tokens. Changing the field set requires a fresh
+store. The store is separate from the source.
+The browser can select listed objects, and only operator-selected
+fields can be submitted for Save. The adapter binds the store to the
 selected source paths, file identities and bytes. It does not export or
 merge into the original.
 
@@ -546,7 +551,20 @@ CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
 | Trusted C# and Blueprint samples | Pinned Linux Run, explicit code approval, source-only body and cell Save, compiler diagnostics | End-user execution for imported projects and unrestricted graph authoring |
 | Compound fixtures | Local group Undo and separate opt-in private graph/history delete and restore | General v821 transaction integration and recovery under outside writers or power loss |
 | Read-only import | Operator-selected bounded declaration copy and isolated browser projection | General assets, executable inputs and broader project compatibility |
-| Managed import | One selected integer datum, confirmed sharing, restart persistence and verified pre/post-publication recovery in separate copies | Multi-field operations, automated evidence retention and resolution, migration and original-file integration |
+| Managed import | One allowlisted integer, string or Boolean change per Save, confirmed sharing, restart persistence and verified pre/post-publication recovery in separate copies | Multi-field operations, automated evidence retention and resolution, migration and original-file integration |
 
 The probes use synthetic fixtures and Linux loopback. Windows, real
 projects, production identity and external serving remain unverified.
+
+### Trying managed import from Windows
+
+Use WSL2 with a Linux .NET 10 SDK. In the WSL checkout, build the probe with
+`dotnet build headless-core/LocalWebProbe -c Release`. Keep a disposable
+project copy and its separate store inside the WSL Linux filesystem (for
+example under `~/confectory-probe`). Use the `--import-edit` command above
+with those Linux paths and the Release probe DLL. Open
+`http://localhost:8765` in two Windows browser profiles and connect with the
+printed writer and reader tokens. Claim the object, edit one field, save,
+and check the reader before stopping and restarting with the same store.
+This exercises the Linux server from a Windows browser. Native Windows
+server storage and WSL loopback from Windows were not verified here.
