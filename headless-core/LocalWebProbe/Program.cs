@@ -44,6 +44,8 @@ app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
     return Results.Json(await state.Events(principal,after,state.Session(principal,c),c.RequestAborted));
 });
+app.MapGet("/api/compound-draft", (HttpContext c) => state.Call(c, p => state.Compound(p)));
+app.MapPost("/api/compound-draft", (HttpContext c, CompoundRequest input) => state.Call(c, p => state.Compound(p, input)));
 app.MapGet("/api/blueprint", (HttpContext c) => state.Call(c, p => state.Blueprint()));
 app.MapGet("/api/body", (HttpContext c) => state.Call(c, p => state.Body(p)));
 app.MapPost("/api/body", (HttpContext c, BodyRequest input) => state.Call(c, p => state.Body(p, input)));
@@ -59,6 +61,8 @@ _ = Task.Run(async () =>
 using var expiry = new Timer(_ => state.Expire(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
 await app.RunAsync();
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+record CompoundRequest(string Revision);
 record RunRequest(string Version, string? BodyRevision, string? GraphRevision);
 record BodyRequest(string Revision, string Text);
 record Claim(string Id);
@@ -317,6 +321,28 @@ sealed class ProbeState
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or Confectory.Core.BuildError)
         {
             return Results.Json(new { error = "Body operation rejected", detail = error.Message }, statusCode: 409);
+        }
+    }
+
+    public IResult Compound(Principal principal, CompoundRequest? request = null)
+    {
+        if (sample is not { IsBlueprint: true } || request is not null && principal.Name != "writerA")
+            return Results.StatusCode(403);
+        try
+        {
+            if (stale) return Results.Conflict(new { error = "Saved sample requires reopening" });
+            sample.Verify(values[Id(0)].Values["Count"].GetInt32());
+            string revision = CompoundDraft.Revision(view.Revision, sample.InspectNode().Revision);
+            if (request is null)
+                return Results.Json(new { revision, graph = CompoundDraft.Read(), canRemove = principal.Name == "writerA" });
+            if (request.Revision != revision)
+                return Results.Conflict(new { error = "복합 초안 기준이 오래됐습니다. 다시 여세요." });
+            return CompoundDraft.Remove(revision);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
+            InvalidOperationException or JsonException or Confectory.Core.BuildError)
+        {
+            return Results.Conflict(new { error = "Compound preview rejected", detail = error.Message });
         }
     }
 

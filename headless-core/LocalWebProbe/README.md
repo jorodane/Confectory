@@ -285,3 +285,30 @@ and scoped to the exact saved project and node. Save itself leaves the
 compiler and DLLs untouched. Run rejects stale or unapproved revisions
 and validates the pinned dependencies before creating a fresh private
 execution snapshot. Failed compilation reports the current node revision.
+
+## Compound removal and local Undo
+
+In Blueprint mode, open **복합 구조 예제 열기** in the Blueprint panel.
+This separate serial exercise follows the v821 removal fixture. The run
+sample has a value-producing branch, which the core correctly excludes
+from this removal command. The exercise uses an embedded graph with a
+void compound between two unrelated cells.
+
+WriterA can confirm removal of `other` and both children into a local
+draft. The server uses `BlueprintCellRemoval.Remove` and `SourceKeys`
+against its fixed fixture and checks the current project and node
+revision. It returns a proposal without writing files. Cancel leaves the
+graph intact. One Undo in the same tab restores the exact previous graph,
+including the source references, child order and execution routes.
+Another tab sees the original structure throughout. Reload discards the
+local proposal.
+
+- [x] Probe coverage for one compound, cancel, one Undo, stale revision
+  and permission rejection, and independent observer isolation.
+- [x] Separate fixed graph Run and direct object and cell-source Save.
+- [ ] Product integration for durable compound changes and committed
+  history. The existing v821 authoring target coordinates graph and
+  source history in a separate transaction. This probe exposes no
+  structure Save route. Reusing that transaction for web persistence
+  requires project ownership and revision checks for every affected
+  source, and rollback testing before offering committed Undo.

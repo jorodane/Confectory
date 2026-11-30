@@ -438,6 +438,60 @@ def trusted_flow(browser):
     trace_lines=trace.read_text().splitlines()
     assert any("csc.dll" in line for line in trace_lines), "Run did not exercise Roslyn"
     return {"counts":[7,9,-1],"successfulOutputs":[14,18]}
+def compound_draft(p,q,url,tokens,fixture,trace):
+    before={path:path.read_bytes() for path in fixture.rglob("*") if path.is_file()}
+    trace_start=trace.stat().st_size
+    for page in (p,q):
+        page.locator("#compound-open").click()
+        page.locator("#compound-structure [data-cell=other]").wait_for()
+    writer=p.locator("#compound-structure")
+    observer=q.locator("#compound-structure")
+    original=writer.inner_html()
+    assert observer.inner_html()==original
+    assert writer.locator("[data-cell]").evaluate_all("(rows)=>rows.map(row=>row.dataset.cell)")==[
+        "before","other","inner","tail","after"]
+    assert q.locator("#compound-remove").is_hidden()
+    state=api(url,tokens["writerA"],"/api/compound-draft")
+    revision={"revision":state["revision"]}
+    for role in ("host","writerB","reader"):
+        api(url,tokens[role],"/api/compound-draft",revision,403)
+    api(url,tokens["writerA"],"/api/compound-draft",{**revision,"graph":{}},400)
+    requests=[]
+    def record(request):
+        if request.method=="POST": requests.append(request.url)
+    p.on("request",record)
+    p.locator("#compound-remove").click()
+    dialog=p.locator("#compound-confirm")
+    dialog.get_by_role("button",name="취소").click()
+    assert writer.inner_html()==original and not requests
+    p.locator("#compound-remove").click()
+    with p.expect_response(lambda r: r.url.endswith("/api/compound-draft") and r.request.method=="POST") as response:
+        dialog.get_by_role("button",name="초안에서 제거").click()
+    assert response.value.ok,response.value.text()
+    preview=response.value.json()
+    assert preview["removed"]==["other/inner","other/tail"]
+    assert preview["graph"]["nodes"]==[state["graph"]["nodes"][0],state["graph"]["nodes"][2]]
+    assert preview["graph"]["exits"]==state["graph"]["exits"]
+    writer.locator("[data-cell=other]").wait_for(state="detached")
+    assert writer.locator("[data-cell]").evaluate_all("(rows)=>rows.map(row=>row.dataset.cell)")==["before","after"]
+    writer.get_by_text("next → after",exact=True).wait_for()
+    assert observer.inner_html()==original
+    assert api(url,tokens["host"],"/api/compound-draft")["graph"]==state["graph"]
+    p.locator("#compound-undo").click()
+    assert writer.inner_html()==original
+    assert observer.inner_html()==original
+    assert p.locator("#compound-undo").is_hidden()
+    assert len(requests)==1 and requests[0].endswith("/api/compound-draft")
+    p.remove_listener("request",record)
+    assert {path:path.read_bytes() for path in fixture.rglob("*") if path.is_file()}==before
+    with trace.open("rb") as file:
+        file.seek(trace_start)
+        phase=file.read()
+    framework = os.fsencode(pathlib.Path(dotnet).resolve().parent / "shared") + b"/"
+    dll_opens = [line for line in phase.splitlines() if b".dll" in line and framework not in line]
+    assert b"execve(" not in phase and not dll_opens, dll_opens
+    return original
+
 def blueprint_flow(browser):
     proc,url,tokens,fixture=start("blueprint")
     contexts=[]
@@ -470,6 +524,7 @@ def blueprint_flow(browser):
             state=response.value.json()
             page.locator("#body-status").get_by_text(state["body"]["revision"],exact=False).wait_for()
             return state
+        compound_original=compound_draft(p,q,url,tokens,fixture,trace)
         original=open_node(q)
         graph=api(url,tokens["host"],"/api/blueprint")
         selection={"version":api(url,tokens["host"],"/api/object/"+item)["value"]["version"],
@@ -496,6 +551,12 @@ def blueprint_flow(browser):
             segment=file.read()
         assert b"execve(" not in segment and b".dll" not in segment
         api(url,tokens["host"],"/api/run",selection,409)
+        p.locator("#compound-remove").click()
+        p.locator("#compound-confirm").get_by_role("button",name="초안에서 제거").click()
+        p.locator("#compound-status").get_by_text("복합 초안 기준이 오래됐습니다",exact=False).wait_for()
+        assert p.locator("#compound-structure").inner_html()==compound_original
+        assert p.locator("#compound-undo").is_hidden()
+        print("PASS local compound proposal/cancel/single Undo, exact children/order/routes, stale and role rejection, no writes or build")
         open_node(q)
         false_result=run("출력 -1 · 저장 값 -2147483648")
         assert "분기 false" in false_result
