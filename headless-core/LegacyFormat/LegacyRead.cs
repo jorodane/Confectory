@@ -15,6 +15,19 @@ internal sealed class LegacyRead
     private readonly Dictionary<string, byte[]> original = new(PathComparer);
     private readonly Dictionary<string, byte[]> overlay;
     private long observedBytes;
+    private bool sealedRead;
+    internal int SourceReads { get; private set; }
+    internal void SealSavedSnapshot()
+    {
+        if (overlay.Count != 0) throw new InvalidOperationException("Saved-source snapshot cannot publish overlays");
+        sealedRead = true;
+    }
+    private byte[] ReadSource(string path)
+    {
+        if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot observe new disk inputs; explicitly refresh");
+        SourceReads++;
+        return rawReader(path);
+    }
     private readonly Func<string, byte[]> rawReader;
     private readonly Dictionary<string, string> locations = new(StringComparer.Ordinal);
     internal Registry? Registry { get; }
@@ -105,13 +118,14 @@ internal sealed class LegacyRead
 
     internal byte[] Read(string path)
     {
+        if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot observe new disk inputs; explicitly refresh");
         path = PackPaths.Resolve(path);
         if (!original.TryGetValue(path, out var bytes))
         {
             if (original.Count >= 32768) throw new InvalidDataException("Source observation limit");
             var info = new FileInfo(path);
             if (info.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
-            bytes = rawReader(path);
+            bytes = ReadSource(path);
             if (bytes.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
             observedBytes += bytes.Length;
             if (observedBytes > 128L * 1024 * 1024) throw new InvalidDataException("Source observation byte limit");
@@ -124,8 +138,9 @@ internal sealed class LegacyRead
 
     internal void VerifySources()
     {
+        if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot verify disk; explicitly refresh");
         foreach (var (path, bytes) in original)
-            if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !rawReader(path).AsSpan().SequenceEqual(bytes))
+            if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !ReadSource(path).AsSpan().SequenceEqual(bytes))
                 throw new IOException($"Source changed during observation: {path}");
     }
 

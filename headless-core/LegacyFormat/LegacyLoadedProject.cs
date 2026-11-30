@@ -5,6 +5,7 @@ namespace Confectory.Headless.Legacy;
 
 public sealed record LoadedField(string Name, string Kind, string Cardinality, string Type,
     string DeclarationOrigin, bool HasValue, string? DatumOrigin, JsonElement? Scalar, string? Reference);
+public sealed record LoadedDataSaveResult(DirectScalarSaveResult Receipt, LegacyLoadedProject View, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments);
 public sealed record LoadedObject(string Revision, string Id, string? Parent, string? Description, LoadedField[] Fields);
 
 // Explicit saved-declaration snapshot. No mutable Registry/Element escapes.
@@ -15,37 +16,39 @@ public sealed class LegacyLoadedProject
     private readonly Registry registry;
     private readonly object gate = new();
     private readonly BuildStatistics statistics;
-    private readonly Func<int> reads;
+    private readonly LegacyRead read;
     public string Source { get; }
     public string Revision { get; }
     public string Namespace { get; }
     public int DeclarationCount { get; }
-    public int SourceReads => reads();
+    public int SourceReads => read.SourceReads;
     public int ParsedDocuments => statistics.ParsedDocuments.Count;
 
-    private LegacyLoadedProject(string source)
+    private LegacyLoadedProject(LegacyRead loaded)
     {
-        int count = 0;
-        bool sealedRead = false;
-        var loaded = new LegacyRead(source, rawReader: path =>
-        {
-            if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot observe new disk inputs; explicitly refresh");
-            count++;
-            return File.ReadAllBytes(path);
-        });
         registry = loaded.Registry ?? throw new InvalidOperationException("ProjectPack required");
+        loaded.SealSavedSnapshot();
+        read = loaded;
         statistics = registry.Statistics;
         Source = loaded.Source;
         Revision = loaded.Snapshot.Revision;
         Namespace = loaded.Snapshot.Namespace;
         DeclarationCount = loaded.Snapshot.Elements.Length;
-        reads = () => count;
-        sealedRead = true;
     }
 
-    public static LegacyLoadedProject Open(string source) => new(source);
+    public static LegacyLoadedProject Open(string source) => new(new LegacyRead(source));
     // Returns a new complete snapshot; no partial update if refresh throws.
     public LegacyLoadedProject Refresh() => Open(Source);
+
+    // The old view supplies only the expected revision, never source or
+    // permission evidence. The existing Save transaction owns every fresh
+    // check. Publish precisely its final verified saved-source registry.
+    public LoadedDataSaveResult SaveData(string owner, string field, JsonElement value)
+    {
+        var committed = DirectScalarSave.SaveCoreVerified(Source, owner, field, value, Revision, extended: true);
+        return new(committed.Receipt, new LegacyLoadedProject(committed.Verified), committed.RegistryLoads,
+            committed.ObservedSourceReads, committed.ParsedDocuments);
+    }
 
     public LoadedObject ReadObject(string id)
     {

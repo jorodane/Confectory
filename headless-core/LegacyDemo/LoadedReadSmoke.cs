@@ -7,7 +7,7 @@ internal static class LoadedReadSmoke
 {
     const string N="Loaded.App::", L="Loaded.Lib::";
     static void Check(bool value,string label){if(!value)throw new Exception(label);Console.WriteLine("PASS "+label);}
-    static string Fixture(string root,int count,int value)
+    internal static string Fixture(string root,int count,int value)
     {
         string app=Path.Combine(root,"app"),lib=Path.Combine(root,"lib");Directory.CreateDirectory(app);Directory.CreateDirectory(lib);
         File.WriteAllText(Path.Combine(lib,"pack.cpack"),"pack Loaded.Lib version \"1\" { element Fields schema \"fields.celem\"; element Target object \"target.celem\"; }");

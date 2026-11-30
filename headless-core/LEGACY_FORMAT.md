@@ -764,6 +764,60 @@ load. Refresh remains a full explicit load, and Save/Compile still
 reobserve sources. No editor/window performance or physical storage latency
 is claimed by this in-process benchmark.
 
+## Publishing a loaded view from validated direct Save
+
+`LegacyLoadedProject.SaveData(owner, field, value)` calls the same
+`DirectDataSave` transaction with the snapshot's expected revision and
+returns a receipt plus a **new** loaded view. It retains the current four
+registry observations for changed data (baseline, candidate, fresh
+pre-replace, final reopened source), and three for a no-op. The old snapshot
+does not supply physical bytes, validation results or permissions for Save.
+Only the final reopened registry whose exact projection matches the
+accepted candidate is published. No-op publication uses the verified fresh
+registry. Neither result contains candidate overlays; the raw reader is
+sealed as in an ordinary opened saved snapshot.
+
+Any source drift, including an unrelated registered element change, refuses
+the stale expected revision. The caller can explicitly Refresh to inspect
+the changed state and then submit a new request. Failed validation or
+uncertain persistence never updates the old view. The same source lease,
+permissions, atomic file replacement and post-replace verification remain
+in effect. A successful published view describes the verified commit point,
+not a guarantee that disk state will remain unchanged after acknowledgement.
+The API returns observed source-read and parse counts and registry-load
+counts for the transaction (not including separate low-level Capture calls).
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll loaded-save NEW_EMPTY_DIRECTORY 400 smoke
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll loaded-save NEW_EMPTY_DIRECTORY 400 reverse
+```
+
+The synthetic inherited object reads the newly committed scalar and
+reference immediately; old objects retain their original revision and
+value. The 40/400 smoke also checks reference validation, no-op,
+cross-project isolation, unrelated bytes and stale external edits. The
+paired/reverse benchmark alternates two changed saves of each type between
+the former Save+Refresh and the new SaveData path. Six samples per mode,
+Linux .NET 10.0.401:
+
+| Objects | Path | Save + immediate selected query median ms | Save median ms | Separate refresh/publication remainder median ms |
+| --- | --- | ---: | ---: | ---: |
+| 40 | Save+Refresh | 45.50 | 38.47 | 6.92 |
+| 40 | SaveData | 38.35 | 38.06 | 0.02 |
+| 400 | Save+Refresh | 394.92 | 334.37 | 57.32 |
+| 400 | SaveData | 362.47 | 360.37 | 0.02 |
+
+The new publication includes only wrapping and sealing the result; its
+small measured remainder is the caller-side dispatch after SaveData returns.
+The transaction itself still incurs 396/3,636 source observations and
+180/1,620 parses in these fixtures (40/400). The eliminated separate
+refresh would have added 88/808 reads and 45/405 parses per save.
+Timing fluctuates, especially at 400 objects: a separate noninterleaved run
+showed worse total time despite removing refresh, so no consistent
+whole-flow speedup is asserted from these samples. No Win32 or GUI
+performance is claimed. Further work should address transaction
+observation/validation cost without weakening its physical checks.
+
 ## Scoped direct reference replacement and explicit local data insertion
 
 `DirectDataSave.Save(source, owner, field, value, expectedRevision)` extends

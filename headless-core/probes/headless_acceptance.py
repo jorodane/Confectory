@@ -44,6 +44,7 @@ for command, extra in [
     run("legacy-" + command, [legacy, command, evidence / ("fixture-" + command), *extra])
 for count in (40, 400):
     run(f"legacy-loaded-read-{count}", [legacy, "loaded-read", evidence / f"fixture-loaded-read-{count}", str(count), "smoke"])
+    run(f"legacy-loaded-save-{count}", [legacy, "loaded-save", evidence / f"fixture-loaded-save-{count}", str(count), "smoke"])
 for command in ("smoke", "composition-smoke"):
     run("console-" + command, [console, command, evidence / ("console-fixture-" + command)])
 if git("status", "--porcelain"):

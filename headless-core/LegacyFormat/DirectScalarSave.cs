@@ -18,7 +18,13 @@ public static class DirectScalarSave
 
     internal static DirectScalarSaveResult SaveCore(string source, string owner, string field, JsonElement value,
         string expectedRevision, bool extended) =>
-        SaveTransaction(source, owner, field, expectedRevision, "object",
+        SaveCoreVerified(source, owner, field, value, expectedRevision, extended).Receipt;
+
+    internal sealed record VerifiedSave(DirectScalarSaveResult Receipt, LegacyRead Verified, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments);
+
+    internal static VerifiedSave SaveCoreVerified(string source, string owner, string field, JsonElement value,
+        string expectedRevision, bool extended) =>
+        SaveTransactionVerified(source, owner, field, expectedRevision, "object",
             read => extended ? LegacyDirectDataEdit.Prepare(read, owner, field, value) : LegacyScalarEdit.Prepare(read, owner, field, value),
             (read, candidate, path, bytes) =>
             {
@@ -36,6 +42,11 @@ public static class DirectScalarSave
     // Internal transaction seam, not a public arbitrary file writer. Each
     // command owns its exact candidate construction and semantic proof.
     internal static DirectScalarSaveResult SaveTransaction(string source, string owner, string field,
+        string expectedRevision, string kind, Func<LegacyRead, (string Path, byte[] Bytes)> prepare,
+        Action<LegacyRead, LegacyRead, string, byte[]> verify) =>
+        SaveTransactionVerified(source, owner, field, expectedRevision, kind, prepare, verify).Receipt;
+
+    private static VerifiedSave SaveTransactionVerified(string source, string owner, string field,
         string expectedRevision, string kind, Func<LegacyRead, (string Path, byte[] Bytes)> prepare,
         Action<LegacyRead, LegacyRead, string, byte[]> verify)
     {
@@ -56,7 +67,22 @@ public static class DirectScalarSave
         string leasePath = Path.Combine(metadata, "source-transaction.lock");
         using var lease = LinuxSourceFiles.AcquireLease(leasePath);
 
-        var read = new LegacyRead(manifest, null, LinuxSourceFiles.ReadSnapshot);
+        int loads = 0, reads = 0, parsed = 0;
+        LegacyRead Observe(IReadOnlyDictionary<string, byte[]>? edits = null)
+        {
+            if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+            var observed = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot, candidateKind: edits is null ? "object" : kind);
+            loads++;
+            return observed;
+        }
+        void CountObservation(LegacyRead observed)
+        {
+            reads += observed.SourceReads;
+            parsed += observed.Registry!.Statistics.ParsedDocuments.Count;
+        }
+        VerifiedSave Result(DirectScalarSaveResult receipt, LegacyRead verified) =>
+            new(receipt, verified, loads, reads, parsed);
+        var read = Observe();
         if (read.Registry is null) throw new InvalidOperationException("ProjectPack required for direct source Save");
         if (read.Snapshot.Revision != expectedRevision)
             throw new InvalidOperationException("Stale source revision; input retained");
@@ -67,27 +93,30 @@ public static class DirectScalarSave
             throw new IOException("Source changed while reading direct save input");
 
         var edits = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [path] = bytes };
-        var candidate = new LegacyRead(manifest, edits, LinuxSourceFiles.ReadSnapshot, candidateKind: kind);
+        var candidate = Observe(edits);
         if (candidate.Snapshot.SourceDigest != read.Snapshot.SourceDigest) throw new IOException("Source changed while validating direct Save");
         verify(read, candidate, path, bytes);
+        CountObservation(read); CountObservation(candidate);
         string beforeHash = JsonData.HashBytes(original.Bytes), afterHash = JsonData.HashBytes(bytes);
 
         // Independently re-resolve registration paths and observe all current
         // declaration bytes before admitting the single destination.
-        void CheckCurrent()
+        LegacyRead CheckCurrent()
         {
             LinuxSourceFiles.VerifyLease(leasePath, lease);
-            var fresh = new LegacyRead(manifest, null, LinuxSourceFiles.ReadSnapshot);
+            var fresh = Observe();
             if (fresh.Snapshot.Revision != expectedRevision) throw new IOException("Source changed before direct Save; input retained");
             VerifyDestination(fresh, owner, path, kind);
             if (!LinuxSourceFiles.Same(original, LinuxSourceFiles.Capture(path)))
                 throw new IOException("Source identity or bytes changed before direct Save; input retained");
+            CountObservation(fresh);
+            return fresh;
         }
 
         if (beforeHash == afterHash)
         {
-            CheckCurrent();
-            return new(owner, field, false, beforeHash, afterHash, expectedRevision);
+            var fresh = CheckCurrent();
+            return Result(new(owner, field, false, beforeHash, afterHash, expectedRevision), fresh);
         }
 
         string directory = Path.GetDirectoryName(path)!;
@@ -125,11 +154,12 @@ public static class DirectScalarSave
                 actual.Stat.Uid != staged.Stat.Uid || actual.Stat.Gid != staged.Stat.Gid ||
                 !actual.Bytes.AsSpan().SequenceEqual(bytes))
                 throw new IOException("Replaced source no longer matches the admitted candidate");
-            var reopened = new LegacyRead(manifest, null, LinuxSourceFiles.ReadSnapshot);
+            var reopened = Observe();
             VerifyDestination(reopened, owner, path, kind);
             if (!SameProjection(candidate.Snapshot, reopened.Snapshot))
                 throw new IOException("Registration or source changed before Save acknowledgement");
-            return new(owner, field, true, beforeHash, afterHash, reopened.Snapshot.Revision);
+            CountObservation(reopened);
+            return Result(new(owner, field, true, beforeHash, afterHash, reopened.Snapshot.Revision), reopened);
         }
         catch (Exception error) when (replaced)
         {
