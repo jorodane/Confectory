@@ -59,7 +59,7 @@ _ = Task.Run(async () =>
 using var expiry = new Timer(_ => state.Expire(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
 await app.RunAsync();
 
-record RunRequest(string Version, string? BodyRevision);
+record RunRequest(string Version, string? BodyRevision, string? GraphRevision);
 record BodyRequest(string Revision, string Text);
 record Claim(string Id);
 record Save(string Id,string Field,JsonElement Value,string Version);
@@ -217,7 +217,7 @@ sealed class ProbeState
             canRun = sample is not null && p.Name == "host",
             hasBody = sample is { IsBlueprint: false },
             hasBlueprint = sample is { IsBlueprint: true },
-            canSaveBody = sample is { IsBlueprint: false } && p.Name == "writerA",
+            canSaveBody = sample is not null && p.Name == "writerA",
             versions = sync ? p.Read.ToDictionary(id => id, id => ForPrincipal(p, values[id]).Version) : null,
             occupancy = sync ? p.Read.ToDictionary(id => id, id => LockView(id, session)) : null
         });
@@ -302,14 +302,19 @@ sealed class ProbeState
     }
     public IResult Body(Principal p, BodyRequest? input = null)
     {
-        if (sample is not { IsBlueprint: false } || input is not null && p.Name != "writerA") return Results.StatusCode(403);
+        if (sample is null || input is not null && p.Name != "writerA") return Results.StatusCode(403);
         try
         {
             sample.Verify(values[Id(0)].Values["Count"].GetInt32());
+            if (sample.IsBlueprint)
+            {
+                var node = input is null ? sample.InspectNode() : sample.SaveNode(input.Text, input.Revision);
+                return Results.Json(new { body = new { node.Text, node.Revision, bodyHash = node.RecordHash }, projectRevision = view.Revision });
+            }
             var body = input is null ? sample.InspectBody() : sample.SaveBody(input.Text, input.Revision);
             return Results.Json(new { body, projectRevision = view.Revision });
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or Confectory.Core.BuildError)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or Confectory.Core.BuildError)
         {
             return Results.Json(new { error = "Body operation rejected", detail = error.Message }, statusCode: 409);
         }
@@ -337,6 +342,7 @@ sealed class ProbeState
         string revision;
         int count;
         DirectBodySnapshot? body = null;
+        DirectNodeSnapshot? node = null;
         lock (gate)
         {
             revision = view.Revision;
@@ -350,8 +356,11 @@ sealed class ProbeState
                 sample.Verify(count);
                 if (sample.IsBlueprint)
                 {
-                    if (sample.GraphRevision != input.BodyRevision)
+                    if (sample.GraphRevision != input.GraphRevision)
                         return Results.Conflict(new { revision, error = "Open the approved graph revision first" });
+                    node = sample.InspectNode();
+                    if (node.Revision != input.BodyRevision || !sample.CanRunNode(revision, node))
+                        return Results.Conflict(new { revision, bodyRevision = node.Revision, error = "Exact saved cell and operator approval required" });
                 }
                 else
                 {
@@ -360,7 +369,7 @@ sealed class ProbeState
                         return Results.Json(new { revision, bodyRevision = body.Revision, error = "Exact saved body and operator approval required" }, statusCode: 409);
                 }
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException or Confectory.Core.BuildError)
             {
                 return Results.Json(new { revision, error = "Saved sample verification failed", detail = error.Message }, statusCode: 409);
             }
@@ -368,7 +377,7 @@ sealed class ProbeState
         }
         // Later saves may proceed, but the invocation uses only this captured
         // confirmed value and the immutable embedded sources.
-        try { return await Task.Run(() => sample.Run(revision, count, body)); }
+        try { return await Task.Run(() => sample.Run(revision, count, body, node)); }
         finally { Volatile.Write(ref runActive, 0); }
     }
 
@@ -425,7 +434,6 @@ sealed class ProbeState
         {
             if (sample is not null)
             {
-                if (sample.IsBlueprint) return "ERROR fixed Blueprint fixture";
                 var commandParts = command.Split(' ');
                 if (commandParts.Length != 4 || commandParts[0] != "approve" || commandParts[1] != view.Revision)
                     return "ERROR expected approve PROJECT_REVISION BODY_REVISION BODY_HASH";
@@ -434,7 +442,7 @@ sealed class ProbeState
                     sample.Verify(values[Id(0)].Values["Count"].GetInt32());
                     return sample.Approve(commandParts[1], commandParts[2], commandParts[3]) ? "OK" : "ERROR body is not an approved fixture revision";
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or Confectory.Core.BuildError)
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException or Confectory.Core.BuildError)
                 {
                     return "ERROR could not verify saved sample";
                 }

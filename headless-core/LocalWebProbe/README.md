@@ -239,25 +239,49 @@ dotnet "$probe" --trusted-blueprint "$sample_copy" 8765
 ```
 
 Connect using the host and writer tokens in independent browser contexts.
-Open the graph to see the guard, its true and false edges, and two ordered
-calls in the nested composite. Graph data is requested when the user opens
+Open the graph to see the guard, its true and false edges, and the
+ordered Step call and C# cell in the nested composite. Graph data is requested when the user opens
 the graph. The explicit Run button becomes available to the host after the
-graph is open. The writer can change and save Count using the object editor.
+graph and cell body are open. The writer can change and save Count using the object editor.
 
 The graph adapts the branch and composite from the core's
-`SharedCompositeSmoke`. Saved Count 7 selects true and the two calls
+`SharedCompositeSmoke`. Saved Count 7 selects true and the two cells
 produce 9. A negative saved Count selects false and returns -1. The Step
 function would throw on negative input, so a successful false-branch run
-also verifies it skipped both calls. The checked arithmetic fails on
+also verifies it skipped the composite. The checked arithmetic fails on
 maximum Int32 and shows the failed revision. The browser has read access
 to the graph structure.
 
 Each Run verifies the selected saved object version and graph revision.
 The adapter compares the source copy with the embedded graph, declarations,
-registered pack and all function bodies before invoking the shared
-Blueprint compiler. The executable and its dependencies are materialized
+registered pack, function bodies and the node record envelope before
+invoking the shared Blueprint compiler. The executable and its dependencies are materialized
 from embedded bytes in a private Run directory. The source copy supplies
 no executable files. The .NET SDK and host come from the trusted operator
 environment. The runs are verified on Linux loopback with the bundled
 fixture. This is a fixed synchronous branch, and compiled DLLs have the
 server process's permissions.
+
+### Save the authored cell body
+
+Open **second 셀 본문 열기** in the nested composite. The writerA
+credential can save the body of `box/second`. Host and reader credentials
+can reopen the saved source. The graph structure stays read-only.
+
+**본문만 저장** passes the current node revision to the core's
+`DirectNodeSave`. The core replaces the existing JSON source token and
+checks ownership, duplicate keys, graph definitions and stale revisions.
+The save response displays the project revision, node revision and node
+record hash. The browser keeps unsaved text if opening or saving is refused.
+
+The original `return checked(value + 1);` is preapproved. To run a changed
+body, the operator uses the console command
+`approve PROJECT_REVISION NODE_REVISION RECORD_HASH` and the host reopens
+the saved cell. The fixed allowlist contains `return checked(value * 3);`
+and `return + ;`, with no trailing newline. The first demonstrates output
+24 on the true branch and -1 on the false branch. The second demonstrates
+a compiler diagnostic on a saved source revision. Approval is in memory
+and scoped to the exact saved project and node. Save itself leaves the
+compiler and DLLs untouched. Run rejects stale or unapproved revisions
+and validates the pinned dependencies before creating a fresh private
+execution snapshot. Failed compilation reports the current node revision.

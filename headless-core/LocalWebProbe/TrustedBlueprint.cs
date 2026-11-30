@@ -1,10 +1,37 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Confectory.Headless.Legacy;
 using Confectory.Core;
 
 sealed partial class TrustedProject
 {
     const string GraphFile = "graph.json";
+    const string NodeFile = "box-second.node.json";
+    const string NodeId = "box/second";
+    const string OriginalNodeText = "return checked(value + 1);";
+
+    byte[] NodeRecord(string text) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(approved[NodeFile])
+        .Replace(JsonSerializer.Serialize(OriginalNodeText), JsonSerializer.Serialize(text), StringComparison.Ordinal));
+
+    public DirectNodeSnapshot InspectNode()
+    {
+        var node = DirectNodeSave.Inspect(Manifest, Implementation, "common", NodeId);
+        if (node.RecordHash != JsonData.HashBytes(NodeRecord(node.Text)))
+            throw new IOException("Node record differs outside the approved source token");
+        return node;
+    }
+
+    public DirectNodeSnapshot SaveNode(string text, string revision)
+    {
+        _ = InspectNode();
+        var result = DirectNodeSave.Save(Manifest, Implementation, "common", NodeId, text, revision);
+        if (result.Changed) approval = null;
+        return result.Node;
+    }
+
+    public bool CanRunNode(string project, DirectNodeSnapshot node) =>
+        node.Text == OriginalNodeText || approval == (project, node.Revision, node.RecordHash);
 
     static readonly string[] ToolFiles =
     [
@@ -54,7 +81,13 @@ sealed partial class TrustedProject
 
         var nested = Graph("first", new(
             Call("first", step, Signature("int", "int", "value"), new() { ["value"] = Bind("input", "value") }),
-            Call("second", step, Signature("int", "int", "value"), new() { ["value"] = Bind("node", "first") })),
+            new JsonObject
+            {
+                ["id"] = "second", ["kind"] = "code", ["control"] = "next", ["intent"] = "Run authored cell",
+                ["signature"] = Signature("int", "int", "value"),
+                ["arguments"] = new JsonObject { ["value"] = Bind("node", "first") },
+                ["implementation"] = NodeFile
+            }),
             new(Edge("first", "second"), Edge("second", "exit:done")),
             new() { ["done"] = Bind("node", "second") });
         var composite = new JsonObject
@@ -70,6 +103,24 @@ sealed partial class TrustedProject
         graph["feature"] = Entry;
         graph["contractHash"] = FeatureBlueprint.ContractHash(
             new Parser(Encoding.UTF8.GetString(files["evaluate.celem"]), "<fixture>").ParseElement());
+        string Source(string path) => Encoding.UTF8.GetString(files[path]);
+        var definitions = FeatureBlueprint.Execute(new JsonObject
+        {
+            ["operation"] = "featureBlueprintNodes", ["featureSource"] = Source("evaluate.celem"),
+            ["graph"] = graph.DeepClone(),
+            ["featureContracts"] = new JsonObject { [guard] = Source("guard.celem"), [step] = Source("step.celem") },
+            ["implementationContext"] = FeatureBlueprint.ImplementationContext(
+                new Parser(Source("evaluate-body.celem"), "<fixture>").ParseElement()),
+            ["bodyTarget"] = "common"
+        });
+        if (definitions["state"]?.ToString() != "node-definitions")
+            throw new InvalidOperationException("Approved Blueprint node definition failed");
+        var definition = definitions["nestedNodes"]!.AsArray().Single(node => node!["id"]!.ToString() == NodeId);
+        files[NodeFile] = Encoding.UTF8.GetBytes(new JsonObject
+        {
+            ["schema"] = 1, ["node"] = "second",
+            ["definitionHash"] = definition!["definitionHash"]!.DeepClone(), ["source"] = OriginalNodeText
+        }.ToJsonString());
         files[GraphFile] = Encoding.UTF8.GetBytes(graph.ToJsonString());
         return files;
     }

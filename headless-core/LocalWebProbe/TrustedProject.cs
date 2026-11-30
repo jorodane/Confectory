@@ -37,6 +37,15 @@ sealed partial class TrustedProject
 
     public bool Approve(string project, string revision, string hash)
     {
+        if (IsBlueprint)
+        {
+            var node = InspectNode();
+            if (node.Text is not ("return checked(value * 3);" or "return + ;") ||
+                node.Revision != revision || node.RecordHash != hash)
+                return false;
+            approval = (project, revision, hash);
+            return true;
+        }
         var body = InspectBody();
         // These two exact snippets exercise changed output and compiler diagnostics.
         if (body.HasBom || body.Text is not ("return count * 3;\n" or "return ;\n") ||
@@ -104,18 +113,18 @@ sealed partial class TrustedProject
     {
         foreach (string path in approved.Keys)
         {
-            if (path == BodyFile) continue;
+            if (path is BodyFile or NodeFile) continue;
             byte[] expected = path == ObjectFile ? ExpectedObject(count) : approved[path];
             if (!Read(path).AsSpan().SequenceEqual(expected))
                 throw new IOException($"Sample source differs from the approved snapshot ({path})");
         }
     }
 
-    public IResult Run(string revision, int count, DirectBodySnapshot? body)
+    public IResult Run(string revision, int count, DirectBodySnapshot? body, DirectNodeSnapshot? node)
     {
         // The caller captured an approved body. All declarations are embedded.
         // The single dynamic invocation argument is the confirmed integer.
-        string bodyRevision = IsBlueprint ? GraphRevision : body!.Revision;
+        string bodyRevision = IsBlueprint ? node!.Revision : body!.Revision;
         DirectoryInfo? run = null;
         try
         {
@@ -126,6 +135,7 @@ sealed partial class TrustedProject
                 string destination = Path.Combine(source, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 byte[] bytes = path == BodyFile ? Encoding.UTF8.GetBytes(body!.Text) :
+                    path == NodeFile ? NodeRecord(node!.Text) :
                     path == ObjectFile ? ExpectedObject(count) : approved[path];
                 File.WriteAllBytes(destination, bytes);
             }
@@ -138,6 +148,7 @@ sealed partial class TrustedProject
             var arguments = IsBlueprint ? new object[] { count, enabled } : new object[] { count };
             var result = workspace.RunShared(compilation.Closure.Id, JsonSerializer.SerializeToElement(arguments));
             return Results.Json(new { revision, bodyRevision, count, value = result.Value,
+                graphRevision = IsBlueprint ? GraphRevision : null,
                 branch = IsBlueprint ? (enabled ? "true" : "false") : null });
         }
         catch (TargetInvocationException exception)

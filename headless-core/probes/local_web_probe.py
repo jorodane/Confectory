@@ -457,18 +457,26 @@ def blueprint_flow(browser):
         for page in (p,q):
             page.locator("#blueprint-open").click()
             structure=page.locator("#blueprint-structure")
-            for cell in ("true → box","false → exit:skip","first · Probe.App::Step","second · Probe.App::Step"):
+            for cell in ("true → box","false → exit:skip","first · Probe.App::Step","second · C# 셀"):
                 structure.get_by_text(cell,exact=True).wait_for()
         with trace.open("rb") as file:
             file.seek(before_read)
             segment=file.read()
         assert b"execve(" not in segment and b".dll" not in segment
+        def open_node(page):
+            with page.expect_response(lambda r: r.url.endswith("/api/body")) as response:
+                page.get_by_role("button",name="second 셀 본문 열기").click()
+            assert response.value.ok, response.value.text()
+            state=response.value.json()
+            page.locator("#body-status").get_by_text(state["body"]["revision"],exact=False).wait_for()
+            return state
+        original=open_node(q)
         graph=api(url,tokens["host"],"/api/blueprint")
         selection={"version":api(url,tokens["host"],"/api/object/"+item)["value"]["version"],
-                   "bodyRevision":graph["revision"]}
+                   "bodyRevision":original["body"]["revision"],"graphRevision":graph["revision"]}
         for token in (tokens["writerA"],tokens["reader"]):
             api(url,token,"/api/run",selection,403)
-        api(url,tokens["host"],"/api/run",{**selection,"bodyRevision":"stale"},409)
+        api(url,tokens["host"],"/api/run",{**selection,"graphRevision":"stale"},409)
         def run(expected):
             q.locator("#run").click()
             q.wait_for_function("!document.querySelector('#run').disabled",timeout=90000)
@@ -488,13 +496,15 @@ def blueprint_flow(browser):
             segment=file.read()
         assert b"execve(" not in segment and b".dll" not in segment
         api(url,tokens["host"],"/api/run",selection,409)
+        open_node(q)
         false_result=run("출력 -1 · 저장 값 -2147483648")
         assert "분기 false" in false_result
         # Step throws on negative input, proving it was skipped on this branch.
         save_click(p,0,2147483647)
         wait_value(q,0,2147483647)
+        overflow_body=open_node(q)
         failure=run("Run failed")
-        assert "overflow" in failure.lower() and graph["revision"] in failure
+        assert "overflow" in failure.lower() and overflow_body["body"]["revision"] in failure
         for path in ("graph.json","step.csbody","step.celem","target/portable.celem"):
             dependency=fixture/path
             original=dependency.read_bytes()
@@ -502,6 +512,56 @@ def blueprint_flow(browser):
             failure=run("Saved sample verification failed")
             assert path in failure and "출력" not in failure
             dependency.write_bytes(original)
+        save_click(p,0,7)
+        wait_value(q,0,7)
+        old=open_node(p)
+        open_node(q)
+        node_path=fixture/"box-second.node.json"
+        unchanged={path:path.read_bytes() for path in fixture.rglob("*") if path.is_file() and ".confectory" not in path.parts and path!=node_path}
+        original_record=node_path.read_bytes()
+        p.locator("#body-text").fill("return checked(value * 3);")
+        p.get_by_role("button",name="second 셀 본문 열기").click()
+        assert p.locator("#body-text").input_value()=="return checked(value * 3);"
+        run("출력 9 · 저장 값 7")
+        def save_node():
+            position=trace.stat().st_size
+            with p.expect_response(lambda r: r.url.endswith("/api/body") and r.request.method=="POST") as response:
+                p.locator("#body-save").click()
+            assert response.value.ok, response.value.text()
+            state=response.value.json()
+            with trace.open("rb") as stream:
+                stream.seek(position)
+                segment=stream.read()
+            assert b"execve(" not in segment and b".dll" not in segment
+            assert all(path.read_bytes()==data for path,data in unchanged.items())
+            return state
+        changed=save_node()
+        assert node_path.read_bytes()==original_record.replace(rb"return checked(value \u002B 1);",b"return checked(value * 3);")
+        api(url,tokens["writerA"],"/api/body",{"revision":old["body"]["revision"],"text":"return 0;"},409)
+        for role in ("host","writerB","reader"):
+            api(url,tokens[role],"/api/body",{"revision":changed["body"]["revision"],"text":"return 0;"},403)
+        run("Exact saved cell and operator approval required")
+        assert open_node(q)["body"]["text"]=="return checked(value * 3);"
+        run("Exact saved cell and operator approval required")
+        def approve(state):
+            body=state["body"]
+            control(proc,"approve "+state["projectRevision"]+" "+body["revision"]+" "+body["bodyHash"])
+        approve(changed)
+        run("출력 24 · 저장 값 7")
+        save_click(p,0,-2)
+        wait_value(q,0,-2)
+        run("Exact saved cell and operator approval required")
+        approve(open_node(q))
+        run("출력 -1 · 저장 값 -2")
+        unchanged[fixture/"item0.celem"]=(fixture/"item0.celem").read_bytes()
+        open_node(p)
+        p.locator("#body-text").fill("return + ;")
+        bad=save_node()
+        assert open_node(q)["body"]["text"]=="return + ;"
+        approve(bad)
+        diagnostic=run("Compile failed")
+        assert bad["body"]["revision"] in diagnostic and "출력" not in diagnostic
+        print("PASS Blueprint cell draft, source-only save/reopen, exact approvals, both branches and compiler failure")
         print("PASS Blueprint read-only cells, both saved branches, skipped calls, stale/role/drift rejection, trace-clean read and Save")
     finally:
         for context in contexts:context.close()

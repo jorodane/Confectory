@@ -16,7 +16,7 @@ body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width
 </section>
 <section id="body-panel" hidden>
   <button id="body-open">저장된 함수 본문 열기</button>
-  <label for="body-text">C# 함수 본문</label>
+  <label id="body-label" for="body-text">C# 함수 본문</label>
   <textarea id="body-text" rows="6" cols="70" readonly></textarea>
   <button id="body-save" hidden disabled>본문만 저장</button>
   <pre id="body-status" role="status"></pre>
@@ -46,6 +46,7 @@ $('connect').onclick=async()=>{
     $('body-panel').hidden=!boot.hasBody;
     $('blueprint-panel').hidden=!boot.hasBlueprint;
     $('body-save').hidden=!boot.canSaveBody;
+    if(boot.hasBlueprint)$('body-label').textContent='선택 셀 C# 본문';
     probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
   }catch(e){status(e.message);$('connect').disabled=false}
 };
@@ -147,11 +148,12 @@ $('body-text').oninput=()=>{
   bodyDirty=true;
   $('body-save').disabled=false;
 };
-$('body-open').onclick=async()=>{
+async function openBody(){
   if(bodyDirty){$('body-status').textContent='미저장 본문을 유지했습니다.';return}
   try{showBody(await request('/api/body'))}
   catch(error){$('body-status').textContent=error.message}
-};
+}
+$('body-open').onclick=openBody;
 $('body-save').onclick=async()=>{
   if(!savedBody||!bodyDirty)return;
   const submitted=$('body-text').value;
@@ -167,14 +169,23 @@ $('body-save').onclick=async()=>{
   }
 };
 let graphRevision=null;
-function selectedRevision(){return graphRevision??savedBody?.revision}
+function selectedRevision(){return boot?.hasBlueprint&&!graphRevision?null:savedBody?.revision}
 function graphCells(graph){
   const list=document.createElement('ol');
   for(const cell of graph.nodes){
     const item=document.createElement('li');
     const title=document.createElement('strong');
-    title.textContent=cell.id+(cell.feature?' · '+cell.feature:' · 복합 셀');
+    title.textContent=cell.id+(cell.feature?' · '+cell.feature:cell.kind==='code'?' · C# 셀':' · 복합 셀');
     item.append(title);
+    if(cell.kind==='code'){
+      const open=document.createElement('button');
+      open.textContent='second 셀 본문 열기';
+      open.onclick=()=>{
+        $('body-panel').hidden=false;
+        return openBody();
+      };
+      item.append(open);
+    }
     const edges=document.createElement('ul');
     for(const edge of graph.edges.filter(edge=>edge.from===cell.id)){
       const line=document.createElement('li');
@@ -194,7 +205,7 @@ $('blueprint-open').onclick=async()=>{
     heading.textContent=result.graph.feature+' · 진입 셀 '+result.graph.entry;
     $('blueprint-structure').replaceChildren(heading,graphCells(result.graph));
     graphRevision=result.revision;
-    if(boot.canRun&&windows.get('Probe.App::Item0')?.value)$('run').disabled=false;
+    if(boot.canRun&&selectedRevision()&&windows.get('Probe.App::Item0')?.value)$('run').disabled=false;
   }catch(error){
     graphRevision=null;
     $('run').disabled=true;
@@ -207,8 +218,8 @@ $('run').onclick=async()=>{
   $('run').disabled=true;
   $('run-result').textContent='저장된 버전 컴파일 및 실행 중';
   try{
-    const result=await request('/api/run',{version:saved.version,bodyRevision:selectedRevision()});
-    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 프로젝트 '+result.revision+' · '+(result.branch?'그래프 ':'본문 ')+result.bodyRevision+(result.branch?' · 분기 '+result.branch:'');
+    const result=await request('/api/run',{version:saved.version,bodyRevision:selectedRevision(),graphRevision});
+    $('run-result').textContent='출력 '+result.value+' · 저장 값 '+result.count+' · 프로젝트 '+result.revision+' · '+(result.branch?'셀 ':'본문 ')+result.bodyRevision+(result.graphRevision?' · 그래프 '+result.graphRevision:'')+(result.branch?' · 분기 '+result.branch:'');
   }catch(error){
     const result=error.result??{};
     $('run-result').textContent=[error.message,result.detail,result.revision,result.bodyRevision].filter(Boolean).join(' · ');
