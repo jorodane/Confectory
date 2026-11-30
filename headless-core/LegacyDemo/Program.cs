@@ -4,6 +4,11 @@ using Confectory.Headless.Legacy;
 
 try
 {
+    if (args.Length == 4 && args[0] == "loaded-read")
+    {
+        LoadedReadSmoke.Run(args[1], int.Parse(args[2]), args[3]);
+        return 0;
+    }
     if (args.Length > 0 && args[0] == "smoke")
     {
         string directory = args.Length == 2 ? args[1] : Path.Combine(Path.GetTempPath(), "headless-legacy-" + Guid.NewGuid().ToString("N"));

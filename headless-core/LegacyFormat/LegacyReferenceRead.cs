@@ -13,19 +13,28 @@ public sealed partial class LegacyWorkspace
         lock (gate)
         {
             var read = Read();
-            var registry = read.Registry!;
-            var effective = registry.Effective(registry.Get(owner, "object",
-                registry.Project.Namespace + "::<project>").Id);
-            var fields = SchemaContracts.Fields(registry, owner);
-            if (!fields.TryGetValue(field, out var contract) || contract.Kind != "reference" || contract.Cardinality != "single")
-                throw new InvalidOperationException("Single object reference field required");
-            if (!effective.Data.TryGetValue(field, out var datum))
-                throw new InvalidOperationException("Reference field has no effective serialized value");
-            // Validates the selected datum's kind, dependency origin, target
-            // object and applied/derived schema without selecting execution.
-            _ = SchemaContracts.Validate(registry, owner);
+            var result = LegacyReferenceReader.Resolve(read.Registry!, owner, field);
             read.VerifySources();
-            return new(owner, field, contract.Type, datum.Reference!, datum.Origin);
+            return result;
         }
+    }
+}
+
+
+internal static class LegacyReferenceReader
+{
+    internal static LegacyObjectReference Resolve(Registry registry, string owner, string field)
+    {
+        var effective = registry.Effective(registry.Get(owner, "object",
+            registry.Project.Namespace + "::<project>").Id);
+        var fields = SchemaContracts.Fields(registry, owner);
+        if (!fields.TryGetValue(field, out var contract) || contract.Kind != "reference" || contract.Cardinality != "single")
+            throw new InvalidOperationException("Single object reference field required");
+        if (!effective.Data.TryGetValue(field, out var datum))
+            throw new InvalidOperationException("Reference field has no effective serialized value");
+        // Validates the selected datum's kind, dependency origin, target
+        // object and applied/derived schema without selecting execution.
+        _ = SchemaContracts.Validate(registry, owner);
+        return new(owner, field, contract.Type, datum.Reference!, datum.Origin);
     }
 }

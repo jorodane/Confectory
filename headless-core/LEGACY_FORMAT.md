@@ -700,6 +700,70 @@ duplicate property, cross-pack refusal, explicit failure and corrected
 text Compile/Run. Graph topology/ports, node creation/deletion, helpers
 and general authoring remain outside this operation.
 
+## Explicit loaded-project read snapshot
+
+The existing `LegacyWorkspace.ReadScalar` and `ReadReference` intentionally
+call the full fresh LegacyRead path on every query: read all registered
+declarations/pack manifests, parse them, verify source bytes and check the
+workspace revision. The reference path also rechecks source bytes after
+validation. That is unnecessary for a view of an already opened snapshot.
+
+`LegacyLoadedProject.Open(projectPath)` instead captures one saved-source
+model with the existing parser, registry, full declaration inventory and
+byte verification. It has a fixed Source and Revision. `ReadObject(id)`
+returns a detached selected-object projection with effective description,
+parent, declared field kind/cardinality/type/origin, serialized value
+presence, scalar/reference and datum origin. No missing values are invented,
+and complex values are not yet transported by this projection.
+`ReadScalar` and `ReadReference` reuse the captured registry and its
+effective-declaration cache; reference and object projection use the existing
+schema validator. These view queries never reopen or poll the disk; the
+raw source reader is sealed after the initial load, so an accidental
+unobserved input is refused. No mutable Element or Registry escapes.
+Each instance has private state, including same-named IDs in other projects.
+
+`Refresh()` returns a new snapshot from the same saved project, or throws
+without altering the prior snapshot. Old views deliberately retain their
+old revision and values. This is **not** an automatically current view, a
+watcher, a transaction, a runtime object instance, or an overlay/draft view.
+Existing overlay workspace, direct Save and explicit compilation APIs
+continue to perform their original fresh-source validation and conflicts.
+This new view is not connected to the legacy editor.
+
+```text
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll loaded-read NEW_EMPTY_DIRECTORY 400 smoke
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll loaded-read NEW_EMPTY_DIRECTORY 400 before
+dotnet LegacyDemo/bin/Release/net10.0/LegacyDemo.dll loaded-read NEW_EMPTY_DIRECTORY 400 after
+```
+
+The 40/400-object synthetic fixture includes a registered library with
+schema/reference target and an inherited object. Each benchmark performs
+nine scalar-plus-reference query pairs against the actual GUI-free APIs.
+Measure Open separately; the first selected lookup includes lazy effective
+model construction/JIT. The smoke verifies field projection, detached
+results, project isolation, explicit refresh including registered-pack
+schema change, failed refresh retaining the original, and fresh Save
+rejecting a stale snapshot revision. Measured on Linux .NET 10.0.401 (one process per mode, nine query
+pairs, elapsed milliseconds; trace counts are from separate invocations):
+
+| Objects | API | Open | First pair | Median pair | Source-file read opens incl. Open |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 40 | Workspace fresh | 143.863 | 58.286 | 23.636 | 2,068 |
+| 40 | Loaded | 124.457 | 29.712 | 0.007 | 88 |
+| 400 | Workspace fresh | 180.019 | 229.199 | 219.873 | 18,988 |
+| 400 | Loaded | 176.309 | 27.620 | 0.007 | 808 |
+
+The loaded API parser counters at Open were 45/405; source reads and
+parse counts do not increase after Open. Separate Linux syscall traces
+confirmed no compiler process or project DLL open in either mode. These
+are in-process timings, not UI performance; the tiny warm readings are
+near timer resolution and depend on the environment.
+
+Opening is still a full declaration
+load. Refresh remains a full explicit load, and Save/Compile still
+reobserve sources. No editor/window performance or physical storage latency
+is claimed by this in-process benchmark.
+
 ## Scoped direct reference replacement and explicit local data insertion
 
 `DirectDataSave.Save(source, owner, field, value, expectedRevision)` extends

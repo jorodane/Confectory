@@ -42,6 +42,8 @@ for command, extra in [
     ("shared-smoke", []), ("module-smoke", []), ("final-smoke", [target]),
     ("blueprint-smoke", [target, model]), ("shared-blueprint-smoke", [target]), ("shared-composite-smoke", [target]), ("shared-property-smoke", [target, model])]:
     run("legacy-" + command, [legacy, command, evidence / ("fixture-" + command), *extra])
+for count in (40, 400):
+    run(f"legacy-loaded-read-{count}", [legacy, "loaded-read", evidence / f"fixture-loaded-read-{count}", str(count), "smoke"])
 for command in ("smoke", "composition-smoke"):
     run("console-" + command, [console, command, evidence / ("console-fixture-" + command)])
 if git("status", "--porcelain"):
