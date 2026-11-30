@@ -264,7 +264,7 @@ $('compound-confirm').onclose=async()=>{
     compoundUndo=compoundBase.graph;
     renderCompound(preview.graph);
     $('compound-undo').hidden=false;
-    $('compound-status').textContent='이 탭의 미저장 초안 · '+preview.removed.join(', ');
+    $('compound-status').textContent='이 탭에서만 볼 수 있는 초안 · '+preview.removed.join(', ')+'. 구조 저장은 지원되지 않습니다.';
   }catch(error){$('compound-status').textContent=error.message}
   finally{
     if(!compoundUndo){

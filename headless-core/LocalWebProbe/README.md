@@ -312,3 +312,47 @@ local proposal.
   structure Save route. Reusing that transaction for web persistence
   requires project ownership and revision checks for every affected
   source, and rollback testing before offering committed Undo.
+
+### Compound persistence boundary checked on Linux
+
+The web preview keeps its local Undo. Structural commit and committed Undo
+require a recoverable publication boundary before enabling them in the web
+adapter. The fixed structural exercise and the runnable Blueprint sample
+are separate. The structural graph is an embedded proposal fixture.
+
+The v821 removal history treats retained node records as read dependencies.
+Its transition check recomputes the core removal, checks qualified
+membership and digest, and limits restoration to the original graph. The
+authoring pack then coordinates FileStream `CommitPlan`, acceptance and
+acknowledgement. FileStream checks hashes under a cooperative source lease
+and attempts rollback when a write throws. The headless direct text
+transaction protects one existing file. The experimental durable exchange
+also supports one existing declaration file. None of these adapters
+provides a recoverable graph and history batch to the local web probe.
+
+Run the isolated IO boundary reproduction from the repository root:
+
+```sh
+CONFECTORY_DOTNET=/path/to/dotnet python headless-core/probes/compound_commit_boundary.py
+```
+
+The reproduction compiles the checked-in `CommitPlan`, `LeasePath` and
+`WriteAtomic` bodies in a disposable worker. It models graph and receipt
+publication with two writes and retains the child records as read checks.
+A second-write exception restored the original bytes. Killing the worker
+after the first replacement left the new graph with the old receipt, and a
+fresh worker rejected retry against the original baseline. A normal
+commit detached the references while leaving both child records intact.
+Explicit restoration rejected a changed child record and restored the
+original graph, routes and references when its exact bytes matched. This is
+an isolated IO model of the boundary. Full v821 editor recovery is a
+separate test.
+
+Before exposing durable web Save, persist an intent binding the request,
+original and candidate graph, retained-source identities and hashes, and
+history state. Recovery needs to classify interruptions without modifying
+an unknown occupant. Reopen and validate the graph, retained sources and
+history before broadcasting one committed revision. Test termination at
+each publication edge and concurrent writers under the shared source
+lease. Committed Undo would be a new checked transaction with the
+same retained-source guards.

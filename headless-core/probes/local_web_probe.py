@@ -482,6 +482,17 @@ def compound_draft(p,q,url,tokens,fixture,trace):
     assert observer.inner_html()==original
     assert p.locator("#compound-undo").is_hidden()
     assert len(requests)==1 and requests[0].endswith("/api/compound-draft")
+    dependency=fixture/"step.csbody"
+    original_bytes=dependency.read_bytes()
+    try:
+        dependency.write_bytes(original_bytes+b" ")
+        p.locator("#compound-remove").click()
+        dialog.get_by_role("button",name="초안에서 제거").click()
+        p.locator("#compound-status").get_by_text("Compound preview rejected",exact=False).wait_for()
+        assert writer.inner_html()==original and observer.inner_html()==original
+        assert p.locator("#compound-undo").is_hidden()
+    finally:
+        dependency.write_bytes(original_bytes)
     p.remove_listener("request",record)
     assert {path:path.read_bytes() for path in fixture.rglob("*") if path.is_file()}==before
     with trace.open("rb") as file:
