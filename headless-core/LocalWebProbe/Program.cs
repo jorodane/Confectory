@@ -23,6 +23,21 @@ if (args is ["--import-readonly", var importRoot, var importProject, var importP
     }
     return;
 }
+if (args.FirstOrDefault() == "--inspect-managed")
+{
+    if (args is not [_, var source, var project, var store, var owner, var fields] ||
+        !OperatingSystem.IsLinux())
+    {
+        Console.WriteLine("""{"state":"blocked","reason":"linux-and-five-arguments-required"}""");
+        Environment.ExitCode = 2;
+        return;
+    }
+
+    var inspection = ManagedProjectImport.InspectStore(source, project, store, owner, fields);
+    Console.WriteLine(JsonSerializer.Serialize(inspection, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    Environment.ExitCode = inspection.State == "blocked" ? 2 : 0;
+    return;
+}
 if (args.Length == 2 && args[0] == "--prepare-blueprint")
 {
     TrustedProject.PrepareBlueprint(Path.GetFullPath(args[1]));

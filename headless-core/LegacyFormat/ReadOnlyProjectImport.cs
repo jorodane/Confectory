@@ -10,7 +10,7 @@ public sealed class ReadOnlyProjectImport : IDisposable
     const int MaxFiles = 512;
     const long MaxBytes = 16 * 1024 * 1024;
     readonly string root;
-    readonly DirectoryInfo copy;
+    readonly DirectoryInfo? copy;
     readonly Dictionary<string, LinuxSourceFiles.Fact> sources = new(StringComparer.Ordinal);
     readonly Dictionary<string, LinuxSourceFiles.Fact> copied = new(StringComparer.Ordinal);
     readonly HashSet<string> schemaIds = new(StringComparer.Ordinal);
@@ -35,6 +35,9 @@ public sealed class ReadOnlyProjectImport : IDisposable
     public IReadOnlyList<string> ObjectIds { get; }
 
     public ReadOnlyProjectImport(string projectRoot, string selectedFile)
+        : this(projectRoot, selectedFile, inspection: false) { }
+
+    internal ReadOnlyProjectImport(string projectRoot, string selectedFile, bool inspection)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot));
         LinuxSourceFiles.RequireDirectories(root);
@@ -70,11 +73,39 @@ public sealed class ReadOnlyProjectImport : IDisposable
         }
         VerifySources();
 
+        if (!inspection) copy = CreateCopy();
+        try
+        {
+            var loaded = copy is null
+                ? LegacyLoadedProject.OpenObserved(selected, path =>
+                    sources.TryGetValue(Path.GetRelativePath(root, path), out var fact) ? fact.Bytes :
+                        throw new IOException("Unobserved import source"))
+                : LegacyLoadedProject.Open(Path.Combine(copy.FullName, projectFile));
+            foreach (string id in manifests.SelectMany(pair => pair.Value.Elements
+                         .Where(item => item.Value.Kind == "object")
+                         .Select(item => pair.Value.Namespace + "::" + item.Key)))
+            {
+                var value = loaded.ReadObject(id);
+                foreach (var field in value.Fields.Where(f => f.Reference is not null))
+                    _ = loaded.ReadReference(id, field.Name);
+                objects.Add(id, value);
+            }
+            Schemas = schemaIds.Order(StringComparer.Ordinal).Select(loaded.ReadSchema).ToArray();
+            ObjectIds = objects.Keys.Order(StringComparer.Ordinal).ToArray();
+            Namespace = loaded.Namespace;
+            Name = string.IsNullOrWhiteSpace(project.Description) ? Namespace : project.Description;
+            VerifyCurrent();
+        }
+        catch { copy?.Delete(recursive: true); throw; }
+    }
+
+    DirectoryInfo CreateCopy()
+    {
         string temporaryRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
         LinuxSourceFiles.RequireDirectories(temporaryRoot);
         if (Path.GetRelativePath(root, temporaryRoot).Split(Path.DirectorySeparatorChar)[0] != "..")
             throw new IOException("Import workspace must be disjoint from the selected source");
-        copy = Directory.CreateTempSubdirectory("confectory-readonly-import-");
+        var copy = Directory.CreateTempSubdirectory("confectory-readonly-import-");
         try
         {
             if (Path.GetRelativePath(root, copy.FullName).Split(Path.DirectorySeparatorChar)[0] != "..")
@@ -90,22 +121,7 @@ public sealed class ReadOnlyProjectImport : IDisposable
                 })) file.Write(source.Bytes);
                 copied.Add(path, LinuxSourceFiles.CaptureImportSource(destination));
             }
-            // The loader only observes the already collected, private files.
-            var loaded = LegacyLoadedProject.Open(Path.Combine(copy.FullName, projectFile));
-            foreach (string id in manifests.SelectMany(pair => pair.Value.Elements
-                         .Where(item => item.Value.Kind == "object")
-                         .Select(item => pair.Value.Namespace + "::" + item.Key)))
-            {
-                var value = loaded.ReadObject(id);
-                foreach (var field in value.Fields.Where(f => f.Reference is not null))
-                    _ = loaded.ReadReference(id, field.Name);
-                objects.Add(id, value);
-            }
-            Schemas = schemaIds.Order(StringComparer.Ordinal).Select(loaded.ReadSchema).ToArray();
-            ObjectIds = objects.Keys.Order(StringComparer.Ordinal).ToArray();
-            Namespace = loaded.Namespace;
-            Name = string.IsNullOrWhiteSpace(project.Description) ? Namespace : project.Description;
-            VerifyCurrent();
+            return copy;
         }
         catch { copy.Delete(recursive: true); throw; }
     }
@@ -154,10 +170,10 @@ public sealed class ReadOnlyProjectImport : IDisposable
     public void VerifyCurrent()
     {
         if (blocked) throw new IOException("Import blocked after a source or copy change; reimport required");
-        try { VerifySources(); VerifyFiles(copy.FullName, copied); }
+        try { VerifySources(); if (copy is not null) VerifyFiles(copy.FullName, copied); }
         catch { blocked = true; throw; }
     }
 
     public LoadedObject? ReadObject(string id) => objects.GetValueOrDefault(id);
-    public void Dispose() => copy.Delete(recursive: true);
+    public void Dispose() => copy?.Delete(recursive: true);
 }

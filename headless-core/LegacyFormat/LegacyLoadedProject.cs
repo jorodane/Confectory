@@ -39,6 +39,9 @@ public sealed class LegacyLoadedProject
     }
 
     public static LegacyLoadedProject Open(string source) => new(new LegacyRead(source));
+    internal static LegacyLoadedProject OpenObserved(string source, Func<string, byte[]> reader) =>
+        new(new LegacyRead(source, rawReader: reader));
+
     // Returns a new complete snapshot; no partial update if refresh throws.
     public LegacyLoadedProject Refresh() => Open(Source);
 

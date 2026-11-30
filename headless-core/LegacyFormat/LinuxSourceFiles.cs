@@ -93,14 +93,15 @@ internal static class LinuxSourceFiles
         a.Links == b.Links && a.ChangeSeconds == b.ChangeSeconds && a.ChangeNanos == b.ChangeNanos &&
         a.ModifySeconds == b.ModifySeconds && a.ModifyNanos == b.ModifyNanos;
 
-    internal static FileStream AcquireLease(string path)
+    internal static FileStream AcquireLease(string path, bool inspection = false)
     {
         RequireDirectories(Path.GetDirectoryName(path)!);
         if (new FileInfo(path).LinkTarget is not null) throw new IOException("Source lease cannot be linked");
         // A preexisting special file must not be opened for writing.
         if (File.Exists(path)) RequireOrdinary(StatPath(path));
         FileStream lease;
-        try { lease = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        try { lease = new FileStream(path, inspection ? FileMode.Open : FileMode.OpenOrCreate,
+            inspection ? FileAccess.Read : FileAccess.ReadWrite, FileShare.None); }
         catch (IOException error) { throw new IOException("Source lease is busy or unavailable; input retained", error); }
         try
         {

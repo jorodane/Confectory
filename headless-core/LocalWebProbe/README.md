@@ -543,6 +543,27 @@ CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
   python headless-core/probes/managed_web_import.py /tmp/new-managed-import-evidence
 ```
 
+### Inspect a managed copy before restarting
+
+Stop the managed server and use the same source, store, object and field set:
+
+```sh
+dotnet "$probe" --inspect-managed /absolute/sample-root /absolute/sample-root/selected.cproj \
+  /absolute/private-store Sample.Warehouse::Shelf Quantity,Label,Active
+```
+
+The command returns one JSON object with `state` and `reason`. Exit 0
+means the chain is healthy or the existing restart verifier found a
+recoverable staged or published candidate. Exit 2 means verification
+was blocked. Reasons distinguish missing publication evidence, an intent
+that disagrees with the previous generation, changed source content,
+and an unavailable writer. An exact authority mismatch with indistinguishable
+content may also mean a different source identity or field selection.
+The command uses the existing writer marker to exclude cooperating
+writers, opens it read-only, and never creates a store, temporary copy
+or publication marker. It does not start a server or apply recovery.
+The output omits file paths, tokens and project contents.
+
 ## Verified local paths and remaining product boundaries
 
 | Local path | Verified behavior | Scope still open |

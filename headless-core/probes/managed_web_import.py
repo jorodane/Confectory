@@ -63,6 +63,31 @@ def args(source, store, port, fields="Quantity"):
             str(store), owner, fields, str(port)]
 
 
+def inspect(source, store, state, reason, fields="Quantity"):
+    command = args(source, store, 0, fields)
+    command[2] = "--inspect-managed"
+    command.pop()
+    # Compare the whole fixture root, including sibling staging evidence.
+    parent = store.parent
+    before = snapshot(parent)
+    directories = sorted(p.relative_to(parent) for p in parent.rglob("*") if p.is_dir())
+    trace = evidence/f"inspect-{store.name}-{reason}.strace"
+    syscalls = "open,openat,openat2,creat,rename,renameat,renameat2,unlink,unlinkat,mkdir,mkdirat,rmdir"
+    result = subprocess.run(["strace", "-f", "-e", f"trace={syscalls}", "-o", str(trace), *command],
+                            capture_output=True, timeout=15, env=dict(os.environ, DOTNET_EnableDiagnostics="0"))
+    assert result.returncode == (2 if state == "blocked" else 0), result
+    assert json.loads(result.stdout) == {"state": state, "reason": reason}, result
+    assert not result.stderr
+    mutations = ("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "creat(", "rename(", "renameat(", "renameat2(",
+                 "unlink(", "unlinkat(", "mkdir(", "mkdirat(", "rmdir(")
+    # The .NET runtime may name its own threads through procfs.
+    operations = "\n".join(line for line in trace.read_text().splitlines()
+                           if '"/proc/self/task/' not in line or '/comm"' not in line)
+    assert not any(flag in operations for flag in mutations)
+    assert snapshot(parent) == before
+    assert sorted(p.relative_to(parent) for p in parent.rglob("*") if p.is_dir()) == directories
+
+
 def api(url, token, endpoint, body=None, expected=200, session=None):
     headers = {"Authorization": "Bearer " + token}
     if session:
@@ -177,6 +202,7 @@ def edit(browser, source, storage, label, before, after):
                         if path==Path("shelf.celem") else staged[path]==data)
             duplicate=subprocess.run(args(source,storage,19382),capture_output=True,timeout=15)
             assert duplicate.returncode!=0 and b"READY" not in duplicate.stdout
+            inspect(source, storage, "blocked", "writer-busy-or-unavailable")
         finally:
             a.close()
             b.close()
@@ -214,6 +240,8 @@ def recovery(browser, work):
         old_version = crash(browser, source, storage, cut, fields)
         pending = storage/".pending"
         intent = pending.read_bytes()
+        inspect(source, storage, "recoverable", "staged-candidate-verified" if cut == "before-publish"
+                else "published-candidate-verified", fields)
         # Stop the recovering process after validation but before resolving evidence.
         command = args(source, storage, 19381, fields)
         env = dict(os.environ, CONFECTORY_MANAGED_TEST_STOP="before-recovery-resolution")
@@ -253,7 +281,10 @@ def recovery(browser, work):
                 b.close()
         assert snapshot(source) == original
 
-    for case in ("missing", "corrupt", "changed-origin", "changed-candidate"):
+    for case, reason in (("missing", "candidate-missing"), ("corrupt", "malformed-evidence"),
+                         ("changed-origin", "source-content-changed"),
+                         ("changed-candidate", "generation-evidence-changed"),
+                         ("conflict", "previous-generation-conflict")):
         storage = work/case
         crash(browser, source, storage, "after-publish")
         pending = storage/".pending"
@@ -264,9 +295,14 @@ def recovery(browser, work):
         elif case == "changed-origin":
             manifest = source/"warehouse.cproj"
             manifest.write_bytes(manifest.read_bytes()+b" ")
+        elif case == "conflict":
+            altered = json.loads(pending.read_bytes())
+            altered["Previous"] = "0" * 64
+            pending.write_text(json.dumps(altered, separators=(",", ":")))
         else:
             target = storage/"data-0001/shelf.celem"
             target.write_bytes(target.read_bytes()+b" ")
+        inspect(source, storage, "blocked", reason)
         retained = snapshot(storage)
         attempted = subprocess.run(args(source,storage,19381),capture_output=True,timeout=15)
         assert attempted.returncode != 0 and b"READY" not in attempted.stdout
@@ -348,7 +384,10 @@ with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory,
     original_a,original_b=snapshot(source_a),snapshot(source_b)
     browser=playwright.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
     try:
+        inspect(source_a, store_a, "blocked", "store-missing")
         old_a=edit(browser,source_a,store_a,"East",12,18)
+        inspect(source_a, store_a, "healthy", "verified-generation-chain")
+        inspect(source_a, store_a, "blocked", "source-or-scope-mismatch", "Label")
         freeze_a=snapshot(store_a)
         edit(browser,source_b,store_b,"West",35,47)
         assert snapshot(store_a)==freeze_a
@@ -386,6 +425,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-managed-web-") as directory,
         assert rejected.returncode!=0 and b"READY" not in rejected.stdout
         assert b"Unexpected or incomplete generation chain" in rejected.stderr
         assert (store_a/"data-0001.published").exists()
+        inspect(source_a, store_a, "blocked", "published-generation-missing")
         recovery(browser, work)
         scalar_fields(browser, work)
     finally:

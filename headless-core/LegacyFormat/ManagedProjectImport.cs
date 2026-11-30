@@ -27,6 +27,13 @@ public sealed class ManagedProjectImport : IDisposable
     sealed record FileProof(string Path, ulong Inode, uint Major, uint Minor, ushort Mode, uint Uid, uint Gid, string Hash);
     sealed record Receipt(string Authority, int Generation, JsonElement Value, FileProof[] Files, string? Field = null);
     sealed record Intent(string Authority, int Generation, string Previous, string Candidate, string Stage);
+    sealed class InspectionError(string code, string message) : IOException(message)
+    {
+        public string Code { get; } = code;
+    }
+
+    sealed record RecoveryPlan(string Pending, string Resolution, bool Moved, string Stage);
+    public sealed record InspectionResult(string State, string Reason);
     sealed record Candidate(Receipt Receipt, LegacyLoadedProject? View, string Stamp);
 
     public string Name => original.Name;
@@ -34,10 +41,38 @@ public sealed class ManagedProjectImport : IDisposable
     public IReadOnlyDictionary<string, string> Fields { get; }
     public IReadOnlyList<LoadedSchema> Schemas => original.Schemas;
     public IReadOnlyList<string> ObjectIds => original.ObjectIds;
-    public LegacyLoadedProject View { get; private set; }
+    public LegacyLoadedProject View { get; private set; } = null!;
 
     public ManagedProjectImport(string sourceRoot, string projectFile, string storage, string owner, string field,
         Action<string>? checkpoint = null)
+        : this(sourceRoot, projectFile, storage, owner, field, checkpoint, inspection: false) { }
+
+    public static InspectionResult InspectStore(string sourceRoot, string projectFile, string storage, string owner, string field)
+    {
+        try
+        {
+            using var store = new ManagedProjectImport(sourceRoot, projectFile, storage, owner, field, null, inspection: true);
+            var entries = store.ObserveChain();
+            var plan = store.PlanRecovery(entries);
+            if (plan is null)
+            {
+                _ = store.ReadChain(entries, load: true);
+                return new("healthy", "verified-generation-chain");
+            }
+            return new("recoverable", plan.Moved ? "published-candidate-verified" : "staged-candidate-verified");
+        }
+        catch (InspectionError error) { return new("blocked", error.Code); }
+        catch (JsonException) { return new("blocked", "malformed-evidence"); }
+        catch (Exception error) when (IsVerificationError(error))
+        { return new("blocked", "verification-failed"); }
+    }
+
+    static bool IsVerificationError(Exception error) =>
+        error is IOException or InvalidDataException or UnauthorizedAccessException or BuildError or
+            ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException or JsonException;
+
+    ManagedProjectImport(string sourceRoot, string projectFile, string storage, string owner, string field,
+        Action<string>? checkpoint, bool inspection)
     {
         this.checkpoint = checkpoint;
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storage));
@@ -48,7 +83,11 @@ public sealed class ManagedProjectImport : IDisposable
             Path.GetRelativePath(ancestor, candidate).Split(Path.DirectorySeparatorChar)[0] != "..";
         if (Within(sourceRoot, root) || Within(root, sourceRoot))
             throw new IOException("Working storage must be disjoint from the source");
-        original = new(sourceRoot, projectFile);
+        if (inspection && !Directory.Exists(root))
+            throw new InspectionError("store-missing", "Working copy does not exist");
+        try { original = new(sourceRoot, projectFile, inspection); }
+        catch (Exception error) when (inspection && IsVerificationError(error))
+        { throw new InspectionError("source-unavailable-or-invalid", "Selected source could not be verified"); }
         try
         {
             Owner = owner;
@@ -57,14 +96,14 @@ public sealed class ManagedProjectImport : IDisposable
             var objectView = original.ReadObject(owner);
             if (objectView is null || !owner.StartsWith(original.Namespace + "::", StringComparison.Ordinal) ||
                 names.Distinct(StringComparer.Ordinal).Count() != names.Length)
-                throw new InvalidDataException("Select an owned local object and unique existing fields");
+                throw new InspectionError("source-or-scope-mismatch", "Select an owned local object and unique existing fields");
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string name in names)
             {
                 var target = objectView.Fields.SingleOrDefault(f => f.Name == name);
                 if (target is not { Kind: "general", Cardinality: "single", HasValue: true } ||
                     target.DatumOrigin != owner || target.Scalar is not { } scalar || !Matches(target.Type, scalar))
-                    throw new InvalidDataException("Select existing local int, string or bool data");
+                    throw new InspectionError("source-or-scope-mismatch", "Select existing local int, string or bool data");
                 fields.Add(name, target.Type);
             }
             Fields = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(fields);
@@ -72,13 +111,16 @@ public sealed class ManagedProjectImport : IDisposable
             string local = owner[(original.Namespace.Length + 2)..];
             targetPath = Path.Combine(Path.GetDirectoryName(selectedFile) ?? "", manifest.Elements[local].Path);
             authority = JsonData.Digest(new { scope = original.SourceAuthority, owner, field = string.Join(',', names) });
-            if (!Directory.Exists(root)) Initialize();
+            if (!inspection && !Directory.Exists(root)) Initialize();
             RequirePrivate(root);
             string leasePath = Path.Combine(root, Writer);
-            if (!File.Exists(leasePath)) throw new IOException("Working copy writer marker is missing");
-            lease = LinuxSourceFiles.AcquireLease(leasePath);
+            if (!File.Exists(leasePath)) throw new InspectionError("writer-marker-missing", "Working copy writer marker is missing");
+            try { lease = LinuxSourceFiles.AcquireLease(leasePath, inspection); }
+            catch (Exception error) when (inspection && IsVerificationError(error))
+            { throw new InspectionError("writer-busy-or-unavailable", "Working copy writer is unavailable"); }
             try
             {
+                if (inspection) return;
                 Recover();
                 var reopened = Reopen();
                 generation = reopened.Receipt.Generation;
@@ -174,10 +216,14 @@ public sealed class ManagedProjectImport : IDisposable
         }
         Walk(directory);
         if (expected.Count != 0) throw new IOException("Managed generation file is missing");
-        foreach (var (path, file) in result)
-            if (path != targetPath && !file.Bytes.AsSpan().SequenceEqual(original.Sources[path].Bytes))
-                throw new IOException("A managed dependency was modified");
         return result;
+    }
+
+    void VerifyDependencies(IReadOnlyDictionary<string, LinuxSourceFiles.Fact> files)
+    {
+        foreach (var (path, file) in files)
+            if (path != targetPath && !file.Bytes.AsSpan().SequenceEqual(original.Sources[path].Bytes))
+                throw new InspectionError("dependency-evidence-changed", "A managed dependency was modified");
     }
 
     static FileProof[] Describe(IReadOnlyDictionary<string, LinuxSourceFiles.Fact> files) =>
@@ -189,6 +235,7 @@ public sealed class ManagedProjectImport : IDisposable
     void WriteReceipt(string directory, int version, string field, JsonElement value)
     {
         var files = Capture(directory, receiptExists: false);
+        VerifyDependencies(files);
         WriteNew(Path.Combine(directory, Proof), JsonSerializer.SerializeToUtf8Bytes(
             new Receipt(authority, version, value, Describe(files), field)));
         foreach (string folder in Directory.GetDirectories(directory, "*", SearchOption.AllDirectories)
@@ -201,9 +248,17 @@ public sealed class ManagedProjectImport : IDisposable
         byte[] proof = LinuxSourceFiles.CaptureImportSource(Path.Combine(directory, Proof)).Bytes;
         var receipt = JsonSerializer.Deserialize<Receipt>(proof) ?? throw new IOException("Missing generation receipt");
         var files = Capture(directory, receiptExists: true);
-        if (receipt.Authority != authority || receipt.Generation != version || receipt.Files is null ||
+        if (receipt.Generation != version || receipt.Files is null ||
             !Describe(files).SequenceEqual(receipt.Files))
-            throw new IOException("Working copy identity, source or generation changed");
+            throw new InspectionError("generation-evidence-changed", "Working copy identity, source or generation changed");
+        if (receipt.Authority != authority)
+        {
+            bool sourceChanged = version == 0 && files.Any(pair =>
+                !pair.Value.Bytes.AsSpan().SequenceEqual(original.Sources[pair.Key].Bytes));
+            throw new InspectionError(sourceChanged ? "source-content-changed" : "source-or-scope-mismatch",
+                "Selected source or scope differs from working copy authority");
+        }
+        VerifyDependencies(files);
         string? field = receipt.Field ?? (Fields.Count == 1 ? Fields.Keys.First() : null);
         if (field is null || !Fields.TryGetValue(field, out var type) || !Matches(type, receipt.Value))
             throw new IOException("Invalid managed receipt field or value");
@@ -217,7 +272,7 @@ public sealed class ManagedProjectImport : IDisposable
     {
         RequirePrivate(root);
         LinuxSourceFiles.VerifyLease(Path.Combine(root, Writer), lease);
-        original.VerifyCurrent();
+        VerifyOriginal();
         return Directory.GetFileSystemEntries(root).Select(Path.GetFileName)
             .Where(name => name != Writer).Cast<string>().Order(StringComparer.Ordinal).ToArray();
     }
@@ -231,7 +286,9 @@ public sealed class ManagedProjectImport : IDisposable
         if (entries.Length % 2 != 0 || entries.Length is < 2 or > GenerationLimit * 2 ||
             !entries.SequenceEqual(Enumerable.Range(0, entries.Length / 2)
                 .SelectMany(index => new[] { GenerationName(index), PublishedName(index) })))
-            throw new IOException("Unexpected or incomplete generation chain");
+            throw new InspectionError(entries.Any(entry => entry.EndsWith(".published", StringComparison.Ordinal) &&
+                !entries.Contains(entry[..^".published".Length])) ? "published-generation-missing" : "invalid-generation-chain",
+                "Unexpected or incomplete generation chain");
         int count = entries.Length / 2;
         var stamps = new List<string>(count);
         Candidate? latest = null;
@@ -242,9 +299,9 @@ public sealed class ManagedProjectImport : IDisposable
             if (!marker.AsSpan().SequenceEqual(Publication(latest.Stamp)))
             {
                 var intent = DecodeIntent(marker);
-                if (intent.Generation != index || intent.Previous != ChainStamp(stamps) ||
+                if (intent.Authority != authority || intent.Generation != index || intent.Previous != ChainStamp(stamps) ||
                     intent.Candidate != latest.Stamp)
-                    throw new IOException("Saved generation publication marker changed");
+                    throw new InspectionError("publication-marker-mismatch", "Saved generation publication marker changed");
             }
             stamps.Add(latest.Stamp);
         }
@@ -255,43 +312,56 @@ public sealed class ManagedProjectImport : IDisposable
     {
         var intent = JsonSerializer.Deserialize<Intent>(bytes);
         if (intent is null || !bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(intent)) ||
-            intent.Authority != authority || intent.Generation is < 1 or >= GenerationLimit ||
+            intent.Generation is < 1 or >= GenerationLimit ||
             intent.Stage is null || !intent.Stage.StartsWith(StagePrefix, StringComparison.Ordinal) ||
             !Guid.TryParseExact(intent.Stage[StagePrefix.Length..], "N", out var id) ||
             intent.Stage != StagePrefix + id.ToString("N"))
-            throw new IOException("Invalid managed publication intent");
+            throw new InspectionError("invalid-publication-intent", "Invalid managed publication intent");
         return intent;
     }
 
-    void Recover()
+    void VerifyOriginal()
     {
-        string[] entries = ObserveChain();
-        if (!entries.Contains(Pending)) return;
+        try { original.VerifyCurrent(); }
+        catch (Exception error) when (IsVerificationError(error))
+        { throw new InspectionError("source-changed-during-verification", "Source changed during verification"); }
+    }
+
+    RecoveryPlan? PlanRecovery(string[] entries)
+    {
+        if (!entries.Contains(Pending)) return null;
 
         string pending = Path.Combine(root, Pending);
         var intent = DecodeIntent(LinuxSourceFiles.CaptureImportSource(pending).Bytes);
         string name = GenerationName(intent.Generation);
         bool moved = entries.Contains(name);
         var old = ReadChain(entries.Where(entry => entry != Pending && entry != name).ToArray(), load: true);
-        if (old.Receipt.Generation + 1 != intent.Generation || old.Stamp != intent.Previous)
-            throw new IOException("Publication intent does not match the previous generation");
+        if (intent.Authority != authority || old.Receipt.Generation + 1 != intent.Generation || old.Stamp != intent.Previous)
+            throw new InspectionError("previous-generation-conflict", "Publication intent does not match the previous generation");
 
         string stage = Path.Combine(parent, intent.Stage);
         bool staged = Directory.EnumerateFileSystemEntries(parent, intent.Stage)
             .Any(path => Path.GetFileName(path) == intent.Stage);
         if (moved == staged)
-            throw new IOException("Expected exactly one managed publication candidate");
+            throw new InspectionError(moved ? "ambiguous-candidates" : "candidate-missing", "Expected exactly one managed publication candidate");
         string candidatePath = moved ? Path.Combine(root, name) : stage;
         if (Inspect(candidatePath, intent.Generation).Stamp != intent.Candidate)
-            throw new IOException("Managed publication candidate changed");
-        original.VerifyCurrent();
+            throw new InspectionError("candidate-mismatch", "Managed publication candidate changed");
+        VerifyOriginal();
         LinuxSourceFiles.VerifyLease(Path.Combine(root, Writer), lease);
-        checkpoint?.Invoke("before-recovery-resolution");
         // Preserve an unpublished candidate and its evidence outside the active chain.
         string resolution = moved ? Path.Combine(root, PublishedName(intent.Generation)) :
             Path.Combine(stage, ".aborted-intent.json");
-        LinuxSourceFiles.PublishEntry(pending, resolution);
-        if (!moved) LinuxSourceFiles.FlushDirectory(stage);
+        return new(pending, resolution, moved, stage);
+    }
+
+    void Recover()
+    {
+        var plan = PlanRecovery(ObserveChain());
+        if (plan is null) return;
+        checkpoint?.Invoke("before-recovery-resolution");
+        LinuxSourceFiles.PublishEntry(plan.Pending, plan.Resolution);
+        if (!plan.Moved) LinuxSourceFiles.FlushDirectory(plan.Stage);
         LinuxSourceFiles.FlushDirectory(root);
     }
 
@@ -326,6 +396,7 @@ public sealed class ManagedProjectImport : IDisposable
         try
         {
             var previous = Capture(Path.Combine(root, GenerationName(generation)), receiptExists: true);
+            VerifyDependencies(previous);
             CopySources(stage, previous);
             var staged = LegacyLoadedProject.Open(Path.Combine(stage, selectedFile));
             var result = staged.SaveData(Owner, field, input);
