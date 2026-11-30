@@ -441,3 +441,44 @@ native Windows and general project integration are outside this proof.
 CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
   python headless-core/probes/compound_web_recovery.py /tmp/new-compound-web-evidence
 ```
+
+## Operator-selected read-only import
+
+Linux operators can select one local root and one existing ProjectPack from
+that root before starting the web host:
+
+```sh
+probe=headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll
+dotnet "$probe" --import-readonly /absolute/disposable-project-root \
+  /absolute/disposable-project-root/selected.cproj 8765
+```
+
+Open the loopback address and paste the read token from the host console.
+The project description or namespace, schema fields and selected object's
+stored values are presented by the existing headless loader. Browser
+requests contain object IDs and the token. Each process serves one import.
+The import host registers read endpoints only.
+
+The bounded slice accepts one selected `.cproj`, explicitly registered
+in-root `.cpack` files, and their registered schema and object `.celem`
+files. Paths must be relative to the declaring manifest and contain no
+traversal or links. Registered files must be regular owner-held single-link
+files. The loader checks namespace and dependency declarations. Entry
+points, target or always declarations, executable element kinds and
+external registrations are rejected. The limit is 512 files and 16 MiB
+total observed source bytes, with 4 MiB per file. Unregistered files,
+artifacts and sibling project manifests are outside the copied inventory.
+
+The importer captures exact file identities and bytes, creates a private
+temporary directory outside the selected root, then opens only that copy
+for projection. Original and copy identities are checked again before
+publishing data. Requests stop after an observed change. Restart the import
+with an operator-selected snapshot to resume. The check is on requests
+with no file watcher or automatic refresh. The temporary copy is removed
+on ordinary shutdown. The scope assumes operator control of the directories
+and is not a sandbox for programs running as the same account.
+
+```sh
+CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
+  python headless-core/probes/readonly_web_import.py /tmp/new-import-evidence
+```

@@ -6,6 +6,23 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if (args is ["--import-readonly", var importRoot, var importProject, var importPort])
+{
+    if (!int.TryParse(importPort, out int selectedPort) || selectedPort is < 1024 or > 65535)
+        throw new ArgumentException("Usage: --import-readonly SOURCE_ROOT PROJECT.cproj PORT");
+    try
+    {
+        if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Read-only import is Linux-only");
+        await ReadOnlyImportHost.Run(importRoot, importProject, selectedPort);
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+        InvalidOperationException or ArgumentException or NotSupportedException or Confectory.Core.BuildError)
+    {
+        Console.Error.WriteLine("Import refused: " + error.Message);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args.Length == 2 && args[0] == "--prepare-blueprint")
 {
     TrustedProject.PrepareBlueprint(Path.GetFullPath(args[1]));

@@ -51,6 +51,19 @@ internal static class LinuxSourceFiles
     internal static Fact Capture(string path) => ReadFact(path, true);
     internal static byte[] ReadSnapshot(string path) => ReadFact(path, false).Bytes;
 
+    internal static Fact CaptureImportSource(string path)
+    {
+        RequireDirectories(Path.GetDirectoryName(path)!);
+        if (new FileInfo(path).LinkTarget is not null)
+            throw new IOException("Linked source file is outside the import scope");
+        if (!File.Exists(path))
+            throw new FileNotFoundException("Registered import file is missing", path);
+        var fact = ReadFact(path, false);
+        if (fact.Stat.Links != 1 || fact.Stat.Uid != EffectiveUid())
+            throw new IOException("Import requires an owned regular file with one link");
+        return fact;
+    }
+
     private static Fact ReadFact(string path, bool forWrite)
     {
         RequireDirectories(Path.GetDirectoryName(path)!);

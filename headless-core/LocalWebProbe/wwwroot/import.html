@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Confectory 프로젝트 열람</title>
+<style>
+body{font:16px system-ui;max-width:70rem;margin:auto;padding:2rem;background:#13202a;color:#f4f8fa}
+input,button,select{font:inherit;padding:.45rem}button,select{cursor:pointer}
+main:not([hidden]){display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr))}
+section{background:#1d2d39;border:1px solid #4e6371;border-radius:.4rem;padding:1rem}
+dt{font-weight:bold}dd{margin:0 0 .6rem;overflow-wrap:anywhere}
+</style>
+<h1 id="project">Confectory 프로젝트 열람</h1>
+<p id="namespace"></p>
+<label>열람 토큰 <input id="token" type="password" autocomplete="off"></label>
+<button id="connect">프로젝트 열기</button>
+<p id="status" role="status"></p>
+<main id="details" hidden>
+  <section><h2>스키마</h2><div id="schemas"></div></section>
+  <section><h2>객체</h2><label>객체 선택 <select id="objects"></select></label><dl id="fields"></dl></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let token='',requestNumber=0;
+async function read(path){
+  const response=await fetch(path,{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+  if(!response.ok){
+    const detail=await response.json().catch(()=>({}));
+    throw Error(detail.error??('열람 요청 거부 '+response.status));
+  }
+  return response.json();
+}
+function line(tag,text){
+  const element=document.createElement(tag);
+  element.textContent=text;
+  return element;
+}
+$('connect').onclick=async()=>{
+  token=$('token').value;
+  requestNumber++;
+  $('project').textContent='Confectory 프로젝트 열람';
+  $('namespace').textContent='';
+  $('details').hidden=true;
+  $('schemas').replaceChildren();
+  $('fields').replaceChildren();
+  $('connect').disabled=true;
+  try{
+    const project=await read('/api/import');
+    $('project').textContent=project.name;
+    $('namespace').textContent=project.namespace;
+    for(const schema of project.schemas){
+      const names=line('h3',schema.id);
+      const list=document.createElement('ul');
+      for(const field of schema.fields)list.append(line('li',field.name+' · '+field.type));
+      $('schemas').append(names,list);
+    }
+    const placeholder=new Option('객체를 선택하세요','');
+    $('objects').replaceChildren(placeholder,...project.objectIds.map(id=>new Option(id,id)));
+    $('details').hidden=false;
+    $('status').textContent='읽기 전용 작업 복사본';
+  }catch(error){$('status').textContent=error.message}
+  finally{$('connect').disabled=false}
+};
+$('objects').onchange=async()=>{
+  const id=$('objects').value;
+  const requestId=++requestNumber;
+  $('fields').replaceChildren();
+  if(!id)return;
+  try{
+    const object=await read('/api/import/object/'+encodeURIComponent(id));
+    if(requestNumber!==requestId)return;
+    for(const field of object.fields){
+      const value=!field.hasValue?'값 없음':field.reference??JSON.stringify(field.scalar);
+      $('fields').append(line('dt',field.name),line('dd',value));
+    }
+  }catch(error){
+    if(requestNumber!==requestId)return;
+    $('details').hidden=true;
+    $('schemas').replaceChildren();
+    $('status').textContent=error.message;
+  }
+};
+</script>
+</html>
