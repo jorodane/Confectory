@@ -94,7 +94,9 @@ public sealed class DirectDataReceiptJournal
 
     // Only an explicitly new host admission can create an intent. Pending or
     // historical duplicates are observations and never return Admitted again.
-    public DirectDataReceiptState Admit(DirectDataSaveIntent intent)
+    public DirectDataReceiptState Admit(DirectDataSaveIntent intent) => Admit(intent, null);
+
+    internal DirectDataReceiptState Admit(DirectDataSaveIntent intent, Action<string>? boundary)
     {
         Validate(intent);
         return FailClosed(() =>
@@ -108,14 +110,17 @@ public sealed class DirectDataReceiptJournal
             if (existing != DirectDataReceiptState.NoIntent) return existing;
             if (entries.Values.Any(row => row.Completion is null)) return DirectDataReceiptState.BlockedByPending;
             if (entries.Count >= MaxOperations) return DirectDataReceiptState.RecoveryRequired;
-            Write(IntentPath(intent.OperationId), "intent", intent);
+            Write(IntentPath(intent.OperationId), "intent", intent, boundary);
             return DirectDataReceiptState.Admitted;
         });
     }
 
     // This is a trusted commit-attestation boundary, not an operation that
     // checks current file bytes and guesses whether a commit happened.
-    public DirectDataReceiptState RecordCompletion(DirectDataSaveIntent intent, DirectDataCommitEvidence evidence)
+    public DirectDataReceiptState RecordCompletion(DirectDataSaveIntent intent, DirectDataCommitEvidence evidence) =>
+        RecordCompletion(intent, evidence, null);
+
+    internal DirectDataReceiptState RecordCompletion(DirectDataSaveIntent intent, DirectDataCommitEvidence evidence, Action<string>? boundary)
     {
         Validate(intent);
         if (!Matches(intent, evidence)) return DirectDataReceiptState.ConflictingIdentity;
@@ -133,7 +138,7 @@ public sealed class DirectDataReceiptJournal
             if (existing != DirectDataReceiptState.Pending) return existing;
             if (entries.Values.Count(value => value.Completion is null) != 1)
                 return DirectDataReceiptState.RecoveryRequired;
-            Write(CompletionPath(intent.OperationId), "completion", evidence);
+            Write(CompletionPath(intent.OperationId), "completion", evidence, boundary);
             return DirectDataReceiptState.CompletedHistorical;
         });
     }
@@ -299,7 +304,7 @@ public sealed class DirectDataReceiptJournal
         return value;
     }
 
-    private void Write<T>(string path, string kind, T value)
+    private void Write<T>(string path, string kind, T value, Action<string>? boundary)
     {
         var payload = JsonSerializer.SerializeToNode(value, JsonData.Options);
         var checksum = JsonData.Digest(new { format = Format, kind, payload });
@@ -316,7 +321,9 @@ public sealed class DirectDataReceiptJournal
             }
             // Never replace an existing intent or receipt, including an
             // operation with the same ID but a different payload.
+            boundary?.Invoke("before-" + kind + "-rename");
             File.Move(temp, path, false);
+            boundary?.Invoke("after-" + kind + "-rename");
             FlushDirectory();
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

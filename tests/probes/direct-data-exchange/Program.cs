@@ -4,9 +4,19 @@ using System.Text.Json;
 using Confectory.Core;
 using State = Confectory.Core.DurableLocalEditState;
 
-const string relative = "object.celem";
-byte[] original = Encoding.UTF8.GetBytes("{\"value\":1,\"label\":\"한글\"}\n");
-byte[] candidate = Encoding.UTF8.GetBytes("{\"value\":2,\"label\":\"한글\"}\n");
+bool compound = args is ["--compound"] || Environment.GetEnvironmentVariable("CONFECTORY_PROBE_COMPOUND") == "1";
+string relative = compound ? "compound-snapshot.celem" : "object.celem";
+byte[] original = Encoding.UTF8.GetBytes(compound
+    ? """{"graph":{"cells":["before","other","after"],"children":["other/inner","other/tail"],"edges":["before>other","other>after"]},"undo":[]}"""
+    : "{\"value\":1,\"label\":\"한글\"}\n");
+byte[] candidate = Encoding.UTF8.GetBytes(compound
+    ? """{"graph":{"cells":["before","after"],"children":[],"edges":["before>after"]},"undo":[{"group":"other","children":["other/inner","other/tail"],"edges":["before>other","other>after"]}]}"""
+    : "{\"value\":2,\"label\":\"한글\"}\n");
+var retained = new Dictionary<string, string>
+{
+    ["inner.node.json"] = "{\"source\":\"return;\"}\r\n",
+    ["tail.node.json"] = "{\"source\":\"return;\"}\n"
+};
 string Hash(string s) => JsonData.HashBytes(Encoding.UTF8.GetBytes(s));
 string Recovery(string root) => Path.Combine(root, ".confectory", "probe");
 DurableLocalDataExchange Exchange(string root) => new(root, relative, Recovery(root), Hash("project"), Hash("owner"));
@@ -24,15 +34,17 @@ DirectDataSaveIntent Setup(string root)
         if (OperatingSystem.IsLinux()) File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
     File.WriteAllBytes(Source(root), original);
+    if (compound) foreach (var (path, text) in retained) File.WriteAllText(Path.Combine(root, path), text);
     File.WriteAllText(Path.Combine(root, "peer.celem"), "independent draft");
     var captured = Exchange(root).Capture();
     return new(Guid.NewGuid().ToString("N"), Hash("project"), Hash("owner"), captured.SourceIdentity,
-        captured.BeforeHash, JsonData.HashBytes(candidate), Hash("checkpoint"), Hash("request"));
+        captured.BeforeHash, JsonData.HashBytes(candidate), compound ? JsonData.Digest(retained) : Hash("checkpoint"), Hash("request"));
 }
 Process Worker(string root, DirectDataSaveIntent i, string action, string cut = "")
 {
     var p = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
     if (Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet") p.ArgumentList.Add(typeof(Program).Assembly.Location);
+    if (compound) p.Environment["CONFECTORY_PROBE_COMPOUND"] = "1";
     foreach (var arg in new[] { root, JsonSerializer.Serialize(i), action, cut }) p.ArgumentList.Add(arg);
     return Process.Start(p)!;
 }
@@ -47,8 +59,8 @@ State Child(string root, DirectDataSaveIntent i, string action)
 void KillAt(string root, DirectDataSaveIntent i, string cut, string action = "commit")
 {
     using var p = Worker(root, i, action, cut);
-    Check(Line(p) == "CUT " + cut, "Missing requested cut");
-    p.Kill(true);
+    try { Check(Line(p) == "CUT " + cut, "Missing requested cut"); }
+    finally { if (!p.HasExited) p.Kill(true); }
     Check(p.WaitForExit(20000) && p.ExitCode != 0, "Not killed");
 }
 if (!OperatingSystem.IsLinux()) { Console.WriteLine("SKIP: Linux-only primitive"); return; }
@@ -56,8 +68,33 @@ if (args.Length == 4)
 {
     var i = JsonSerializer.Deserialize<DirectDataSaveIntent>(args[1])!;
     var x = Exchange(args[0]);
+    void Cut(string stage)
+    {
+        if (stage != args[3]) return;
+        Console.WriteLine("CUT " + stage);
+        Console.Out.Flush();
+        Thread.Sleep(Timeout.Infinite);
+    }
+    if (compound && args[2] is "publish" or "seal" or "seal-cut" or "commit")
+    {
+        bool dependenciesMatch = i.CheckpointFingerprint == JsonData.Digest(retained) &&
+            retained.All(pair => File.ReadAllBytes(Path.Combine(args[0], pair.Key)).AsSpan()
+                .SequenceEqual(Encoding.UTF8.GetBytes(pair.Value)));
+        if (!dependenciesMatch)
+        {
+            Console.WriteLine(args[2] == "publish" ? "blocked" : State.RecoveryRequired.ToString());
+            return;
+        }
+    }
+    if (args[2] == "publish")
+    {
+        var visible = x.ReadPublishedForProbe(i);
+        Console.WriteLine(visible is null ? "blocked" : Convert.ToBase64String(visible));
+        return;
+    }
     Console.WriteLine(args[2] switch {
         "inspect" => x.Inspect(i), "seal" => x.SealWitnessed(i),
+        "seal-cut" => x.SealWitnessedForProbe(i, Cut),
         "release" => x.ReleasePinForProbe(i, stage => {
             if (stage != args[3]) return;
             Console.WriteLine("CUT " + stage); Console.Out.Flush(); Thread.Sleep(Timeout.Infinite);
@@ -82,6 +119,117 @@ string tmp = Path.Combine(Path.GetTempPath(), "local-exchange-" + Guid.NewGuid()
 Directory.CreateDirectory(tmp);
 try
 {
+    if (compound)
+    {
+        string Encode(byte[] bytes) => Convert.ToBase64String(bytes);
+        string Publish(string root, DirectDataSaveIntent intent)
+        {
+            using var worker = Worker(root, intent, "publish");
+            string result = Line(worker);
+            Check(worker.WaitForExit(20000) && worker.ExitCode == 0, "Publication worker failed");
+            return result;
+        }
+        var cuts = new (string Cut, State State, bool New)[]
+        {
+            ("before-intent", State.NoIntent, false),
+            ("before-intent-rename", State.NoIntent, false),
+            ("after-intent-rename", State.PendingUncertain, false),
+            ("after-intent", State.PendingUncertain, false),
+            ("after-original-witness", State.PendingUncertain, false),
+            ("after-candidate-write", State.PendingUncertain, false),
+            ("after-stage", State.PendingUncertain, false),
+            ("before-prepared-rename", State.PendingUncertain, false),
+            ("after-prepared-rename", State.PreparedNotExchanged, false),
+            ("after-prepared", State.PreparedNotExchanged, false),
+            ("before-exchange", State.PreparedNotExchanged, false),
+            ("after-exchange", State.WitnessedExchange, true),
+            ("after-directory-sync", State.WitnessedExchange, true),
+            ("before-completion-rename", State.WitnessedExchange, true),
+            ("after-completion-rename", State.CompletedHistorical, true),
+            ("after-receipt", State.CompletedHistorical, true)
+        };
+        foreach (var cut in cuts)
+        {
+            string root = Path.Combine(tmp, cut.Cut);
+            var intent = Setup(root);
+            KillAt(root, intent, cut.Cut);
+            Expect(Child(root, intent, "inspect"), cut.State);
+            Bytes(Source(root), cut.New ? candidate : original);
+            var expected = cut.State switch
+            {
+                State.NoIntent or State.PreparedNotExchanged => Encode(original),
+                State.CompletedHistorical => Encode(candidate),
+                _ => "blocked"
+            };
+            Check(Publish(root, intent) == expected, "Incorrect initial publication at " + cut.Cut);
+            if (cut.State == State.WitnessedExchange)
+            {
+                Expect(Child(root, intent, "seal"), State.CompletedHistorical);
+                Check(Publish(root, intent) == Encode(candidate), "Incorrect recovered publication");
+            }
+            if (cut.State == State.PendingUncertain)
+                Expect(Child(root, intent, "commit"), State.PendingUncertain);
+            foreach (var (path, text) in retained)
+                Bytes(Path.Combine(root, path), Encoding.UTF8.GetBytes(text));
+            Console.WriteLine("PASS compound crash " + cut.Cut + " " + cut.State);
+        }
+        foreach (string cut in new[] { "after-directory-sync", "before-completion-rename", "after-completion-rename", "after-receipt" })
+        {
+            string root = Path.Combine(tmp, "recovery-" + cut);
+            var intent = Setup(root);
+            KillAt(root, intent, "after-exchange");
+            KillAt(root, intent, cut, "seal-cut");
+            Expect(Child(root, intent, "seal"), State.CompletedHistorical);
+            Expect(Child(root, intent, "seal"), State.CompletedHistorical);
+            Check(Publish(root, intent) == Encode(candidate), "Recovery did not converge");
+            Bytes(Stage(root, intent), original);
+            Console.WriteLine("PASS compound interrupted recovery " + cut);
+        }
+        foreach (string kind in new[] { "same-byte-bundle", "changed-bundle", "permission", "prepared", "retained-child" })
+        {
+            string root = Path.Combine(tmp, "external-" + kind);
+            var intent = Setup(root);
+            Expect(Child(root, intent, "commit"), State.CompletedHistorical);
+            string source = Source(root);
+            switch (kind)
+            {
+                case "same-byte-bundle": Replace(source, candidate); break;
+                case "changed-bundle": Replace(source, Encoding.UTF8.GetBytes("external")); break;
+                case "permission": File.SetUnixFileMode(source, UnixFileMode.UserRead); break;
+                case "prepared": File.WriteAllText(Path.Combine(Path.GetDirectoryName(Stage(root, intent))!, "prepared.json"), "{"); break;
+                case "retained-child": File.AppendAllText(Path.Combine(root, "inner.node.json"), "external"); break;
+            }
+            var evidence = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
+            Check(Publish(root, intent) == "blocked", "Untrusted current state published: " + kind);
+            // Replaying the old request is observational and may return its
+            // historical receipt; it must never overwrite the live source.
+            _ = Child(root, intent, "commit");
+            Check(Directory.GetFiles(root, "*", SearchOption.AllDirectories).Length == evidence.Count, "Evidence changed");
+            foreach (var (path, bytes) in evidence) Bytes(path, bytes);
+            Console.WriteLine("PASS compound external evidence " + kind);
+        }
+        {
+            string root = Path.Combine(tmp, "compound-external-final-check");
+            var intent = Setup(root);
+            byte[] displaced = Encoding.UTF8.GetBytes("outside the cooperative lease");
+            using var worker = Worker(root, intent, "gated-commit", "before-exchange");
+            try
+            {
+                Check(Line(worker) == "CUT before-exchange", "Missing final comparison cut");
+                Replace(Source(root), displaced);
+                File.WriteAllText(Path.Combine(root, "continue"), "");
+                Check(Line(worker) == State.RecoveryRequired.ToString(), "Race incorrectly certified");
+                Check(worker.WaitForExit(20000) && worker.ExitCode == 0, "Race worker failed");
+            }
+            finally { if (!worker.HasExited) { worker.Kill(true); worker.WaitForExit(20000); } }
+            Check(Publish(root, intent) == "blocked", "Displacement was published");
+            Expect(Child(root, intent, "seal"), State.RecoveryRequired);
+            Bytes(Stage(root, intent), displaced);
+            Bytes(Source(root), candidate);
+            Console.WriteLine("PASS compound authority boundary: outside writer displaced but retained; publication blocked");
+        }
+        return;
+    }
     foreach (var (cut, expected, exchanged) in new[] {
         ("before-intent", State.NoIntent, false), ("after-intent", State.PendingUncertain, false),
         ("after-stage", State.PendingUncertain, false), ("after-prepared", State.PreparedNotExchanged, false),

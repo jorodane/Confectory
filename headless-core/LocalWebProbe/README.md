@@ -356,3 +356,38 @@ history before broadcasting one committed revision. Test termination at
 each publication edge and concurrent writers under the shared source
 lease. Committed Undo would be a new checked transaction with the
 same retained-source guards.
+
+### Isolated graph and history recovery
+
+The Linux recovery probe places a synthetic graph and its grouped Undo
+record in one bounded snapshot. It reuses the core's experimental
+`DurableLocalDataExchange` and receipt journal. The probe's private
+`.celem` container holds fixture JSON and does not register a project
+declaration or replace existing graph files. Child records remain separate
+read dependencies and are never written during either commit or recovery.
+
+```sh
+dotnet build tests/probes/direct-data-exchange/direct-data-exchange.csproj -c Release
+dotnet tests/probes/direct-data-exchange/bin/Release/net10.0/direct-data-exchange.dll --compound
+```
+
+The worker stops before and after named intent, prepared-record and
+completion publication points, around candidate staging and exchange,
+and during repeated recovery. A controller kills the stopped worker
+and checks the next process. The bundle on disk is always the complete
+old or new pair at these cooperative process-kill cuts. Incomplete
+intent evidence blocks publication and retry. A witnessed new pair is
+published only after recovery seals it and reopens the exact current
+inode pair. A historical receipt alone does not establish current state.
+Unreadable or changed evidence also blocks publication. The probe checks
+retained child bytes, source permissions, corrupt records, and replacement
+of a bundle with identical bytes on a different inode.
+
+The last comparison and the kernel exchange are separate operations.
+A writer ignoring the shared lease can replace the name in that gap.
+The experiment preserves the displaced external bytes in the staging
+name and blocks publication and recovery writes. It cannot promise
+that the external writer's public name stays untouched in that race.
+Web structural commit and committed Undo remain disabled. The tests
+cover process termination on the Linux test filesystem and do not
+establish power-loss durability or recovery for noncooperating writers.

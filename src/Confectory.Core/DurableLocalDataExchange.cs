@@ -108,7 +108,7 @@ public sealed class DurableLocalDataExchange
             CheckOriginal(original);
             if (SourceFingerprint(original) != intent.SourceIdentity || original.Hash != intent.BeforeHash)
                 return DurableLocalEditState.SourceConflict;
-            var admitted = journal.Admit(intent);
+            var admitted = journal.Admit(intent, boundary);
             if (admitted != DirectDataReceiptState.Admitted)
                 return InspectLocked(intent, admitted);
             boundary?.Invoke("after-intent");
@@ -120,12 +120,14 @@ public sealed class DurableLocalDataExchange
 
             // Retain the actual old inode, not a detached byte-only backup.
             LinkExact(source, OldWitness(intent));
+            boundary?.Invoke("after-original-witness");
             using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 if (OperatingSystem.IsLinux()) File.SetUnixFileMode(stage, (UnixFileMode)(original.Mode & 0x1ff));
                 stream.Write(candidate);
                 stream.Flush(true);
             }
+            boundary?.Invoke("after-candidate-write");
             LinkExact(stage, NewWitness(intent));
             var oldWitness = ReadFact(OldWitness(intent));
             var newWitness = ReadFact(NewWitness(intent));
@@ -139,7 +141,7 @@ public sealed class DurableLocalDataExchange
             FlushFile(OldWitness(intent));
             FlushDirectory(op);
             boundary?.Invoke("after-stage");
-            WritePrepared(intent, prepared);
+            WritePrepared(intent, prepared, boundary);
             boundary?.Invoke("after-prepared");
             // The complete intent and witnesses must be durable before the
             // exchange. A changed source is never admitted as successful.
@@ -173,7 +175,13 @@ public sealed class DurableLocalDataExchange
 
     // Explicit recovery action. Only seals an already witnessed exchange;
     // never performs or retries a source replacement.
-    public DurableLocalEditState SealWitnessed(DirectDataSaveIntent intent)
+    public DurableLocalEditState SealWitnessed(DirectDataSaveIntent intent) =>
+        SealWitnessedCore(intent, null);
+
+    internal DurableLocalEditState SealWitnessedForProbe(DirectDataSaveIntent intent, Action<string> boundary) =>
+        SealWitnessedCore(intent, boundary);
+
+    private DurableLocalEditState SealWitnessedCore(DirectDataSaveIntent intent, Action<string>? boundary)
     {
         ValidateIntent(intent);
         if (!OperatingSystem.IsLinux()) return DurableLocalEditState.UnsupportedPlatform;
@@ -188,8 +196,46 @@ public sealed class DurableLocalDataExchange
             var prepared = ReadPrepared(intent);
             var pair = InspectPair(intent, prepared);
             if (pair != DurableLocalEditState.WitnessedExchange) return pair;
-            return SealLocked(intent, prepared, null);
+            return SealLocked(intent, prepared, boundary);
         });
+    }
+
+    // A historical receipt alone cannot publish current bytes. Keep this
+    // bounded observation internal to the single-operation recovery probe.
+    internal byte[]? ReadPublishedForProbe(DirectDataSaveIntent intent)
+    {
+        ValidateIntent(intent);
+        if (!OperatingSystem.IsLinux()) return null;
+        byte[]? published = null;
+        _ = FailClosed(() =>
+        {
+            VerifyPaths();
+            using var lease = AcquireLease(create: false);
+            var state = InspectLocked(intent, journal.Inspect(intent));
+            var fact = ReadFact(source);
+            if (state == DurableLocalEditState.NoIntent ||
+                state == DurableLocalEditState.PreparedNotExchanged)
+            {
+                if (SourceFingerprint(fact) != intent.SourceIdentity || fact.Hash != intent.BeforeHash)
+                    return DurableLocalEditState.RecoveryRequired;
+            }
+            else if (state == DurableLocalEditState.CompletedHistorical)
+            {
+                var prepared = ReadPrepared(intent);
+                if (InspectPair(intent, prepared) != DurableLocalEditState.WitnessedExchange ||
+                    fact != prepared.Candidate)
+                    return DurableLocalEditState.RecoveryRequired;
+            }
+            else return DurableLocalEditState.RecoveryRequired;
+
+            byte[] bytes = ReadBounded(source, MaxBytes, out var status);
+            if (FileIdentity(status) != fact.Identity || JsonData.HashBytes(bytes) != fact.Hash ||
+                ReadFact(source) != fact)
+                return DurableLocalEditState.RecoveryRequired;
+            published = bytes;
+            return state;
+        });
+        return published;
     }
 
     // Explicit post-completion retention action. Never touches the live source.
@@ -275,7 +321,7 @@ public sealed class DurableLocalDataExchange
         boundary?.Invoke("after-directory-sync");
         if (InspectPair(intent, prepared) != DurableLocalEditState.WitnessedExchange)
             return DurableLocalEditState.RecoveryRequired;
-        var result = journal.RecordCompletion(intent, Evidence(intent, prepared));
+        var result = journal.RecordCompletion(intent, Evidence(intent, prepared), boundary);
         if (result == DirectDataReceiptState.CompletedHistorical) boundary?.Invoke("after-receipt");
         return Translate(result);
     }
@@ -315,7 +361,7 @@ public sealed class DurableLocalDataExchange
         new(DirectDataReceiptJournal.Fingerprint(intent), intent.CandidateHash,
             JsonData.Digest(new { format = Format, phase = "exact-exchanged-inode-pair", prepared = p }));
 
-    private void WritePrepared(DirectDataSaveIntent intent, Prepared prepared)
+    private void WritePrepared(DirectDataSaveIntent intent, Prepared prepared, Action<string>? boundary)
     {
         string path = PreparedPath(intent);
         var record = new PreparedEnvelope(Format, prepared,
@@ -329,7 +375,9 @@ public sealed class DurableLocalDataExchange
             stream.Write(raw);
             stream.Flush(true);
         }
+        boundary?.Invoke("before-prepared-rename");
         File.Move(temp, path, false);
+        boundary?.Invoke("after-prepared-rename");
         FlushDirectory(Operation(intent));
     }
 
