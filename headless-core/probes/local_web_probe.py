@@ -1,0 +1,189 @@
+"""Actual loopback Chromium probe; run under tests/run_isolated_browser_test.py."""
+import json, os, pathlib, socket, statistics, subprocess, sys, time, urllib.request, urllib.error, tempfile, shutil, signal
+from playwright.sync_api import sync_playwright
+
+repo=pathlib.Path(sys.argv[1]).resolve()
+evidence=pathlib.Path(sys.argv[2]).resolve()
+evidence.mkdir(parents=True,exist_ok=False)
+dotnet=os.environ["CONFECTORY_DOTNET"]
+dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+def start(label):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0));port=s.getsockname()[1]
+    fixture=pathlib.Path(tempfile.mkdtemp(prefix="confectory-web-"+label+"-"))
+    command=[dotnet,str(dll),str(fixture),str(port)]
+    if label=="correctness":command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
+    proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    try:
+        line=proc.stdout.readline()
+        assert line.startswith("READY "), (line,proc.stderr.read() if proc.poll() is not None else "")
+        tokens=json.loads(line[6:])["tokens"]
+        url=f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(url,timeout=.2) as r: assert r.status==200
+                break
+            except OSError:time.sleep(.05)
+        else:raise RuntimeError("server did not start")
+        return proc,url,tokens,fixture
+    except BaseException:
+        stop(proc);shutil.rmtree(fixture);raise
+def stop(proc):
+    try:os.killpg(proc.pid,signal.SIGTERM)
+    except ProcessLookupError:pass
+    try:proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid,signal.SIGKILL);proc.wait(timeout=10)
+    proc.stdout.close();proc.stderr.close()
+def api(url,token,path,body=None,expected=200):
+    headers={"Authorization":"Bearer "+token}
+    data=None
+    if body is not None:
+        headers["Content-Type"]="application/json";data=json.dumps(body).encode()
+    req=urllib.request.Request(url+path,data=data,headers=headers)
+    try:
+        with urllib.request.urlopen(req,timeout=15) as r:code=r.status;text=r.read()
+    except urllib.error.HTTPError as e:code=e.code;text=e.read()
+    assert code==expected,(path,code,text)
+    return json.loads(text) if text else None
+def page_login(browser,url,token,mode):
+    context=browser.new_context();page=context.new_page()
+    page.goto(url+"?mode="+mode);page.locator("#token").fill(token);page.locator("#connect").click()
+    page.locator("#open").wait_for(state="visible");page.wait_for_function("!document.getElementById('open').disabled")
+    return context,page
+def card(page,i):return page.locator(f'.window[data-id="Probe.App::Item{i}"]')
+def open_six(page,edit=False):
+    page.locator("#open").click()
+    if edit:page.locator(".window input:not([disabled])").first.press("ArrowUp")
+    page.wait_for_function("window.probe.allReady>0")
+    assert page.locator('.window[data-ready="1"]').count()==6
+    return page.evaluate("probe")
+def snapshot(page):return page.evaluate("({...probe,origin:performance.timeOrigin})")
+def wait_value(page,i,value):
+    page.wait_for_function("([id,value])=>document.querySelector('.window[data-id=\"Probe.App::Item'+id+'\"] input').value===String(value)",arg=[i,value])
+def save_click(page,i,value):
+    c=card(page,i);c.locator("input").fill(str(value));c.get_by_role("button",name="저장").click()
+    c.locator("small").get_by_text("확정 저장").wait_for()
+def bench(browser,mode,trial):
+    proc,url,tokens,fixture=start(f"bench-{trial}-{mode}")
+    contexts=[]
+    try:
+        a,p=page_login(browser,url,tokens["writerA"],mode);contexts.append(a)
+        initial=open_six(p,True);assert initial["firstInput"]>0
+        metrics=api(url,tokens["writerA"],"/api/metrics")
+        assert metrics["opens"]==(7 if mode=="baseline" else 1)
+        assert metrics["schemaResponses"]==(6 if mode=="baseline" else 1)
+        b,q=page_login(browser,url,tokens["reader"],mode);contexts.append(b);open_six(q)
+        c=card(p,0);c.get_by_role("button",name="점유",exact=True).click()
+        c.get_by_role("button",name="해제").wait_for()
+        q.wait_for_function("document.querySelector('.window[data-id=\"Probe.App::Item0\"]').dataset.occupied==='1'")
+        saves=[]
+        for i in range(2):
+            value=100+trial*10+i
+            p0,q0=snapshot(p),snapshot(q)
+            save_click(p,0,value);wait_value(q,0,value)
+            q.wait_for_function("(old)=>probe.events>old",arg=q0["events"])
+            p.wait_for_function("(old)=>probe.events>old",arg=p0["events"])
+            p1,q1=snapshot(p),snapshot(q)
+            saves.append({"remoteMs":q1["origin"]+q1["lastDelta"]-p1["origin"]-p1["saveStart"],
+                "saveMs":p1["saveEnd"]-p1["saveStart"],
+                "payloadBytes":p1["bytes"]+p1["requestBytes"]+q1["bytes"]+q1["requestBytes"]-p0["bytes"]-p0["requestBytes"]-q0["bytes"]-q0["requestBytes"]})
+        result={"mode":mode,"trial":trial,"connectMs":initial["connected"]-initial["connectStart"],
+            "connectToFirstInputMs":initial["firstInput"]-initial["connectStart"],
+            "openToFirstReadyMs":initial["firstReady"]-initial["openStart"],
+            "openToFirstInputMs":initial["firstInput"]-initial["openStart"],
+            "openToAllMs":initial["allReady"]-initial["openStart"],
+            "initialPayloadBytes":initial["bytes"]+initial["requestBytes"],"initialMetrics":metrics,"saves":saves,
+            "finalMetrics":api(url,tokens["writerA"],"/api/metrics")}
+        assert result["finalMetrics"]["commits"]==2
+        print(json.dumps(result),flush=True);return result
+    finally:
+        for c in contexts:c.close()
+        stop(proc);shutil.rmtree(fixture)
+
+def correctness(browser):
+    proc,url,tokens,fixture=start("correctness");contexts=[]
+    A=tokens["writerA"];B=tokens["writerB"];R=tokens["reader"];L=tokens["limited"]
+    id0="Probe.App::Item0";id1="Probe.App::Item1";hidden="Probe.App::Item399"
+    try:
+        api(url,"forged","/api/bootstrap",expected=401)
+        allowed=api(url,L,"/api/bootstrap")
+        assert [s["id"] for s in api(url,A,"/api/bootstrap")["schemas"]]==["Probe.App::Public"]
+        assert allowed["schemas"]==[] and [o["id"] for o in allowed["objects"]]==[id1]
+        for token in (A,B,R,L):
+            api(url,token,"/api/object/"+hidden,expected=403)
+        assert "PRIVATE_VALUE" not in json.dumps(api(url,L,"/api/object/"+id1))
+        api(url,R,"/api/claim",{"id":id0},403)
+        api(url,R,"/api/save",{"id":id0,"field":"Count","value":9,"version":"fake","role":"writerA"},403)
+        files={p.name:p.read_bytes() for p in fixture.glob("*.celem")}
+        a,p=page_login(browser,url,A,"shared");contexts.append(a);open_six(p)
+        b,q=page_login(browser,url,B,"shared");contexts.append(b)
+        held=[]
+        def delay(route):
+            if not held:held.append(route)
+            else:route.continue_()
+        q.route("**/api/events?*",delay)
+        open_six(q)
+        q.wait_for_timeout(50)
+        assert held and card(q,0).locator("input").input_value()=="0"
+        c=card(p,0);c.get_by_role("button",name="점유",exact=True).click();c.get_by_role("button",name="해제").wait_for()
+        before=api(url,A,"/api/object/"+id0)["value"]
+        assert files=={x.name:x.read_bytes() for x in fixture.glob("*.celem")}
+        api(url,B,"/api/claim",{"id":id0},409)
+        api(url,A,"/api/save",{"id":id0,"field":"Count","value":"invalid","version":before["version"]},409)
+        assert api(url,A,"/api/metrics")["commits"]==0 and (fixture/"item0.celem").read_bytes()==files["item0.celem"]
+        save_click(p,0,44)
+        assert card(q,0).locator("input").input_value()=="0"
+        held[0].continue_();q.unroute("**/api/events?*",delay)
+        wait_value(q,0,44)
+        assert api(url,A,"/api/object/"+id0)["value"]["version"]!=before["version"]
+        print("PASS commit between initial object fetch and subscription converges without refresh")
+        card(q,0).locator("input").fill("777")
+        save_click(p,0,45)
+        q.wait_for_function("document.querySelector('.window[data-id=\"Probe.App::Item0\"] small').textContent.includes('입력 보존')")
+        assert card(q,0).locator("input").input_value()=="777"
+        c.get_by_role("button",name="해제").click()
+        card(q,0).get_by_role("button",name="점유",exact=True).wait_for()
+        card(q,0).get_by_role("button",name="점유",exact=True).click();card(q,0).get_by_role("button",name="저장").click()
+        card(q,0).locator("small").get_by_text("Stale object version").wait_for()
+        assert card(q,0).locator("input").input_value()=="777"
+        # Allowed subscriber has no schema permission and receives only its object.
+        lcursor=allowed["cursor"]
+        api(url,A,"/api/claim",{"id":id1})
+        v=api(url,A,"/api/object/"+id1)["value"]
+        api(url,A,"/api/save",{"id":id1,"field":"Count","value":123,"version":v["version"]})
+        ev=api(url,L,f"/api/events?after={lcursor}")
+        assert ev["events"] and all(e["id"]==id1 for e in ev["events"])
+        assert any(e["kind"]=="data" and e["values"]=={"Count":123} for e in ev["events"])
+        assert all(x.read_bytes()==data for name,data in files.items() if name not in ("item0.celem","item1.celem") for x in [fixture/name])
+        assert "data Count = 45;" in (fixture/"item0.celem").read_text()
+        assert "data Count = 123;" in (fixture/"item1.celem").read_text()
+        assert api(url,A,"/api/metrics")["opens"]==1
+        # Reconnect with a fresh browser context; fetch current snapshot.
+        rctx,rpage=page_login(browser,url,R,"shared");contexts.append(rctx);open_six(rpage)
+        wait_value(rpage,0,45);wait_value(rpage,1,123)
+        # Explicit independent disk reopen using the comparison read route.
+        assert api(url,A,"/api/object/"+id0+"?baseline=true")["value"]["values"]["Count"]==45
+        print("PASS independent permissions, occupancy, stale input retention, unrelated bytes, reconnect and independent reopen")
+        return {"metrics":api(url,A,"/api/metrics"),"finalCounts":[45,123]}
+    finally:
+        for c in contexts:c.close()
+        stop(proc);shutil.rmtree(fixture)
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
+    try:
+        rows=[]
+        for trial in range(3):
+            for mode in (("baseline","shared") if trial%2==0 else ("shared","baseline")):
+                rows.append(bench(browser,mode,trial))
+        checks=correctness(browser)
+    finally:browser.close()
+lines=(evidence/"server.strace").read_text().splitlines()
+launches=[l for l in lines if "execve(" in l]
+project_dlls=[l for l in lines if ("openat(" in l or "openat2(" in l or "open(" in l) and ".dll" in l and ("confectory-web-correctness-" in l or "csc.dll" in l or "/targets/dotnet/" in l)]
+assert len(launches)==1 and not project_dlls, (launches,project_dlls)
+print("PASS server runtime compiler launches 0, project DLL opens 0")
+(evidence/"results.json").write_text(json.dumps({"runs":rows,"checks":checks},indent=2))
+for mode in ("baseline","shared"):
+    rr=[r for r in rows if r["mode"]==mode]
+    print(mode,{k:round(statistics.median(r[k] for r in rr),2) for k in ("connectMs","connectToFirstInputMs","openToFirstReadyMs","openToFirstInputMs","openToAllMs","initialPayloadBytes")}, "remote ms",round(statistics.median(x["remoteMs"] for r in rr for x in r["saves"]),2),"repeat payload bytes",statistics.median(x["payloadBytes"] for r in rr for x in r["saves"]))

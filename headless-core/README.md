@@ -98,8 +98,8 @@ pack selection.
   pack aggregation, shared general function signatures, full existing-format
   authoring and generated reference DLLs are still pending.
 - Execution accepts trusted C# sources. Assembly load contexts are not a
-  security sandbox. No runtime mod loader, GUI, web server, AI or network
-  adapter is included. External concurrent editors, power-loss crash
+  security sandbox. The core library includes no runtime mod loader, GUI,
+  web server, AI or network adapter; the synthetic loopback probe is separate. External concurrent editors, power-loss crash
   durability, large-scale data performance and Windows execution have not been
   verified. The persistence implementation rewrites the small JSON snapshot.
 
@@ -125,3 +125,7 @@ direct source saves and explicit final/Blueprint Build). It requires a
 clean tracked checkout and leaves tracked source unchanged. The separate
 [creation recovery boundary](LEGACY_FORMAT.md#why-in-place-creation-remains-deferred)
 probe explains why in-place creation is not yet supported.
+
+The separately runnable [local web proof](LocalWebProbe/README.md) uses the
+loaded legacy registry in a synthetic loopback adapter. The core itself
+remains GUI/network independent.

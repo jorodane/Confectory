@@ -32,3 +32,9 @@ reopen and context release. `composition-smoke` verifies the composed path,
 actual CLR nominal contracts, explicit entry, local owner fields, dependency
 rejection, target fallback, cache invalidation/reuse and corrupted artifact
 handling. These are Linux tests; Windows execution is unverified.
+
+**Local web validation adapter (partial):** [LocalWebProbe](LocalWebProbe/README.md)
+demonstrates a single loaded registry, permission-filtered schema bootstrap,
+per-object reads, scoped Save and confirmed delta delivery to independent
+browser contexts. It is synthetic loopback-only, not production networking,
+existing editor integration, or Windows validation.

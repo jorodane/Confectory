@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Confectory local read/write probe</title>
+<style>
+body{font:15px system-ui;background:#131a22;color:#f0f5f7;padding:24px;max-width:1160px;margin:auto}button,input{font:inherit;padding:8px;border-radius:5px}button{cursor:pointer;color:#17212d;background:#9be7d4;border:0}button:disabled{opacity:.4;cursor:default}input{background:#1c2936;color:white;border:1px solid #546577}#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.window{border:1px solid #526478;background:#1b2632;padding:16px;border-radius:8px}.window h3{font-size:16px;margin:0 0 14px}.window label{display:block;margin:8px 0}.window input{width:90%}.window small{display:block;margin-top:10px;color:#b7c4d1}.toolbar{display:flex;gap:8px;align-items:center;margin-bottom:16px}#status{color:#9be7d4}
+</style>
+<h1>Confectory · 로컬 코어 검증</h1>
+<p>합성 데이터 · 서버 확정 값 · 점유 상태 분리</p>
+<div class="toolbar"><input id="token" type="password" placeholder="테스트 세션 토큰"><button id="connect">접속</button><button id="open" disabled>창 열기</button><span id="status">대기</span></div>
+<div id="grid"></div>
+<script>
+const $=id=>document.getElementById(id);
+const baseline=new URLSearchParams(location.search).get('mode')==='baseline';
+let token='', cursor=0, boot=null, running=false, windows=new Map(), schemas=new Map();
+window.probe={mode:baseline?'baseline':'shared',bytes:0,requestBytes:0,requests:0,connectStart:0,connected:0,openStart:0,firstReady:0,firstInput:0,allReady:0,lastDelta:0,saveStart:0,saveEnd:0,events:0};
+async function request(path,body){
+  const options={headers:{Authorization:'Bearer '+token},cache:'no-store'};
+  if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);probe.requestBytes+=new TextEncoder().encode(options.body).length;}
+  const response=await fetch(path,options), text=await response.text();
+  probe.bytes+=new TextEncoder().encode(text).length;probe.requests++;
+  let result={};try{result=JSON.parse(text)}catch{}
+  if(!response.ok)throw Error(result.error||'거부 '+response.status);
+  return result;
+}
+function status(text){$('status').textContent=text}
+$('connect').onclick=async()=>{
+  token=$('token').value;probe.connectStart=performance.now();$('connect').disabled=true;
+  try{boot=await request('/api/bootstrap?mode='+(baseline?'baseline':'shared'));cursor=boot.cursor;
+    for(const s of boot.schemas)schemas.set(s.id,s);
+    probe.connected=performance.now();$('open').disabled=false;status('접속 완료');
+  }catch(e){status(e.message);$('connect').disabled=false}
+};
+function apply(w,value,force=false){
+  if(w.value&&value.sequence<w.value.sequence)return;
+  w.value=value;
+  w.card.dataset.sequence=value.sequence;
+  // Dirty input must survive remote commits, including conflicts.
+  if(force||!w.dirty){w.input.value=value.values.Count??'';w.base=value.version;w.dirty=false}
+  else if(w.base!==value.version)w.state.textContent='외부 변경 · 입력 보존';
+  if(value.values.Name!==undefined)w.name.textContent=value.values.Name;
+}
+function occupancy(w,lock){w.mine=lock.mine;w.occupied=lock.occupied;w.card.dataset.occupied=lock.occupied?'1':'0';
+  w.claim.textContent=lock.mine?'해제':lock.occupied?'점유 중':'점유';
+  w.claim.disabled=!w.meta.canWrite||(lock.occupied&&!lock.mine);w.save.disabled=!w.meta.canWrite||!lock.mine}
+async function load(w,force=false){
+  const result=await request('/api/object/'+encodeURIComponent(w.meta.id)+(baseline?'?baseline=true':''));
+  for(const s of result.schemas||[])schemas.set(s.id,s);
+  // Definition lookup is local after bootstrap in the shared path.
+  if(w.meta.schema){
+    const definition=schemas.get(w.meta.schema);
+    const count=definition?.fields.find(f=>f.name==='Count'&&f.kind==='general'&&f.cardinality==='single');
+    if(!count)throw Error('정의 누락');
+    w.label.firstChild.textContent=count.name+' ('+count.type+')';
+    w.input.step=count.type==='int'?'1':'any';
+  }
+  apply(w,result.value,force);occupancy(w,result.occupancy);
+  w.input.disabled=!w.meta.canWrite;w.card.dataset.ready='1';
+  if(w.meta.canWrite&&!probe.firstReady)probe.firstReady=performance.now();
+}
+$('open').onclick=async()=>{
+  $('open').disabled=true;probe.openStart=performance.now();
+  for(const meta of boot.objects){
+    const card=document.createElement('section');card.className='window';card.dataset.id=meta.id;card.dataset.ready='0';
+    const title=document.createElement('h3');title.textContent=meta.id;
+    const name=document.createElement('div');const input=document.createElement('input');input.type='number';input.disabled=true;input.setAttribute('aria-label','Count');
+    const label=document.createElement('label');label.textContent='Count';label.append(input);
+    const claim=document.createElement('button');claim.textContent='점유';claim.disabled=true;
+    const save=document.createElement('button');save.textContent='저장';save.disabled=true;
+    const state=document.createElement('small');
+    card.append(title,name,label,claim,' ',save,state);$('grid').append(card);
+    const w={meta,card,name,input,label,claim,save,state,dirty:false,mine:false,value:null,base:null};windows.set(meta.id,w);
+    input.oninput=()=>{if(!probe.firstInput)probe.firstInput=performance.now();w.dirty=true;state.textContent='미저장 입력'};
+    claim.onclick=async()=>{try{occupancy(w,await request(w.mine?'/api/release':'/api/claim',{id:meta.id}))}catch(e){state.textContent=e.message}};
+    save.onclick=async()=>{
+      probe.saveStart=performance.now();save.disabled=true;
+      const submitted=input.value;
+      try{
+        const response=await request('/api/save',{id:meta.id,field:'Count',value:Number(submitted),version:w.base});
+        if(input.value===submitted){apply(w,response.value,true);state.textContent='확정 저장'}
+        else{apply(w,response.value);state.textContent='새 입력 보존'}
+      }catch(e){state.textContent=e.message}
+      finally{probe.saveEnd=performance.now();save.disabled=!w.mine}
+    };
+  }
+  try{
+    await Promise.all([...windows.values()].map(w=>load(w)));
+    probe.allReady=performance.now();status('전체 창 준비');running=true;await events();
+  }catch(e){status(e.message)}
+};
+async function events(){
+  while(running){
+    try{
+      const result=await request('/api/events?after='+cursor);
+      cursor=result.cursor;
+      if(result.reset){
+        boot=await request('/api/bootstrap?mode='+(baseline?'baseline':'shared'));cursor=boot.cursor;
+        for(const s of boot.schemas)schemas.set(s.id,s);
+        await Promise.all([...windows.values()].map(w=>load(w)));continue;
+      }
+      for(const e of result.events){
+        const w=windows.get(e.id);if(!w)continue;
+        if(e.kind==='occupancy'){occupancy(w,e);continue}
+        if(e.kind==='data'){
+          if(baseline)await load(w);
+          else if(e.sequence>=w.value.sequence)apply(w,{id:e.id,version:e.version,sequence:e.sequence,values:{...w.value.values,...e.values}});
+          probe.lastDelta=performance.now();probe.events++;
+        }
+      }
+    }catch(e){status('구독 오류: '+e.message);running=false}
+  }
+}
+</script>
+</html>

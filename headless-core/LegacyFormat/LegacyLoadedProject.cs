@@ -3,6 +3,8 @@ using Confectory.Core;
 
 namespace Confectory.Headless.Legacy;
 
+public sealed record LoadedSchemaField(string Name, string Kind, string Cardinality, string Type);
+public sealed record LoadedSchema(string Id, string Version, LoadedSchemaField[] Fields);
 public sealed record LoadedField(string Name, string Kind, string Cardinality, string Type,
     string DeclarationOrigin, bool HasValue, string? DatumOrigin, JsonElement? Scalar, string? Reference);
 public sealed record LoadedDataSaveResult(DirectScalarSaveResult Receipt, LegacyLoadedProject View, int RegistryLoads, int ObservedSourceReads, int ParsedDocuments, double ObservationMs, double SourceReadMs, double ValidationMs, int EquivalentCheckpoints);
@@ -48,6 +50,19 @@ public sealed class LegacyLoadedProject
         var committed = DirectScalarSave.SaveCoreVerified(Source, owner, field, value, Revision, extended: true);
         return new(committed.Receipt, new LegacyLoadedProject(committed.Verified), committed.RegistryLoads,
             committed.ObservedSourceReads, committed.ParsedDocuments, committed.ObservationMs, committed.SourceReadMs, committed.ValidationMs, committed.EquivalentCheckpoints);
+    }
+
+    public LoadedSchema ReadSchema(string id)
+    {
+        lock (gate)
+        {
+            var schema = registry.Effective(registry.Get(id, "schema", registry.Project.Namespace + "::<project>").Id);
+            _ = SchemaContracts.Validate(registry, id);
+            var fields = schema.Fields.OrderBy(row => row.Key, StringComparer.Ordinal)
+                .Select(row => new LoadedSchemaField(row.Key, row.Value.Kind, row.Value.Cardinality, row.Value.Type)).ToArray();
+            // Version of this detached definition projection, never object data.
+            return new(id, JsonData.Digest(new { id, fields }), fields);
+        }
     }
 
     public LoadedObject ReadObject(string id)
