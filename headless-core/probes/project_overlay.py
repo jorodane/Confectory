@@ -1,0 +1,206 @@
+"""Linux browser acceptance for the declaration-only project overlay."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+repo=Path(__file__).resolve().parents[2]
+dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+dotnet=os.environ["CONFECTORY_DOTNET"]
+evidence=Path(sys.argv[1]).resolve()
+evidence.mkdir(parents=True,exist_ok=False)
+shelf="Sample.Warehouse::Shelf"
+parent="Sample.Warehouse::Base"
+pack="Sample.Schema::Registered"
+
+
+def fixture(root):
+    (root/"local").mkdir(parents=True)
+    (root/"warehouse.cproj").write_text('''project Sample.Warehouse version "1" {
+      description "Overlay warehouse";
+      registry Sample.Schema "local/pack.cpack"; dependency Sample.Schema version "1";
+      element Shelf object "shelf.celem"; element Base object "base.celem"; element Child object "child.celem";
+    }''')
+    (root/"local/pack.cpack").write_text('''pack Sample.Schema version "1" {
+      element Inventory schema "inventory.celem"; element Registered object "registered.celem";
+    }''')
+    (root/"local/inventory.celem").write_text('''schema Sample.Schema::Inventory {
+      field Quantity single general int; field Label single general string; field Active single general bool;
+    }''')
+    for name,namespace,filename in (
+        ("Shelf","Sample.Warehouse","shelf.celem"),("Base","Sample.Warehouse","base.celem"),
+        ("Registered","Sample.Schema","local/registered.celem")
+    ):
+        (root/filename).write_text(f'''object {namespace}::{name} {{
+          use schema Sample.Schema::Inventory;
+          data Quantity = 12; data Label = "{name}"; data Active = true;
+        }}''')
+    (root/"child.celem").write_text(f"object Sample.Warehouse::Child extends {parent} {{ }}")
+    return root/"warehouse.cproj"
+
+
+@contextlib.contextmanager
+def server(source,project,store,resume=False):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
+    trace=evidence/("resume.strace" if resume else "import.strace")
+    args=["--resume-project-overlay-test",str(store),str(port)] if resume else [
+        "--project-overlay-test",str(source),str(project),str(store),str(port)]
+    proc=subprocess.Popen(["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(trace),
+        dotnet,str(dll),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    try:
+        assert select.select([proc.stdout],[],[],20)[0]
+        first=proc.stdout.readline()
+        assert first.startswith("READY "), proc.stderr.read() if proc.poll() is not None else first
+        tokens=json.loads(first[6:])["tokens"]
+        url=f"http://127.0.0.1:{port}"
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(url,timeout=1):break
+            except OSError:time.sleep(.05)
+        else:raise AssertionError("Server did not start")
+        yield url,tokens,trace
+    finally:
+        if proc.poll() is None:os.killpg(proc.pid,signal.SIGTERM)
+        try:proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid,signal.SIGKILL);proc.wait(timeout=10)
+        proc.stdout.close();proc.stderr.close()
+
+
+def window(page,object_id=shelf):
+    return page.locator(f'.window[data-id="{object_id}"]')
+
+
+def select_object(page,object_id):
+    page.locator("#objects").select_option(object_id)
+    page.locator("#open").click()
+    window(page,object_id).wait_for()
+
+
+def enter(browser,url,token):
+    context=browser.new_context()
+    page=context.new_page()
+    posted=[]
+    page.on("request",lambda request:posted.append((request.url.rsplit("/",1)[-1],request.post_data_json))
+        if request.method=="POST" else None)
+    page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+    page.locator("#scope").get_by_text("브라우저 전용 오버레이",exact=False).wait_for()
+    select_object(page,shelf)
+    return context,page,posted
+
+
+def field(page,name,object_id=shelf):
+    return window(page,object_id).locator(f'.field[data-field="{name}"]')
+
+
+def set_value(page,name,value):
+    field(page,name).locator("input").fill(value)
+
+
+def save(page,name):
+    field(page,name).get_by_role("button",name="저장",exact=True).click()
+
+
+def confirmed(page,name,value):
+    field(page,name).locator(".confirmed").get_by_text(
+        "확정값 "+json.dumps(value,ensure_ascii=False),exact=True).wait_for()
+
+
+def propose_status(page,token,object_id,name):
+    return page.evaluate('''async ([token,id,field])=>(await fetch('/api/propose',{
+        method:'POST',headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,
+        'Content-Type':'application/json'},body:JSON.stringify({id,field,version:1})
+    })).status''',[token,object_id,name])
+
+
+def snapshot(source):
+    return {p.relative_to(source):p.read_bytes() for p in source.rglob("*") if p.is_file()}
+
+
+with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_playwright() as pw:
+    base=Path(folder);source=base/"project";store=base/"overlay"
+    project=fixture(source);original=snapshot(source)
+    inside=source/"unwanted-overlay"
+    refused=subprocess.run([dotnet,str(dll),"--project-overlay-test",str(source),str(project),str(inside),"8765"],
+        capture_output=True,timeout=15)
+    assert refused.returncode!=0 and not inside.exists() and snapshot(source)==original
+    browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
+    try:
+        with server(source,project,store) as (url,tokens,trace):
+            contexts=[]
+            try:
+                a,p,posted=enter(browser,url,tokens["writerA"]);contexts.append(a)
+                b,q,_=enter(browser,url,tokens["writerB"]);contexts.append(b)
+                reader,r,_=enter(browser,url,tokens["reader"]);contexts.append(reader)
+                assert field(r,"Quantity").locator("input").is_disabled()
+                assert propose_status(r,tokens["reader"],shelf,"Quantity")==403
+                for item in (parent,pack,"Sample.Warehouse::Child"):
+                    select_object(p,item)
+                    assert field(p,"Quantity",item).locator("input").is_disabled()
+                    assert propose_status(p,tokens["writerA"],item,"Quantity")==403
+                before_source=[line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                baseline=(store/"baseline.json").read_bytes()
+                before=len(posted)
+                set_value(p,"Quantity","19");set_value(p,"Quantity","12")
+                assert field(p,"Quantity").get_by_role("button",name="저장",exact=True).is_disabled()
+                assert len(posted)==before
+                set_value(p,"Quantity","19");set_value(q,"Label","합쳐짐")
+                save(p,"Quantity");save(q,"Label")
+                confirmed(r,"Quantity",19);confirmed(r,"Label","합쳐짐")
+                assert all(set(body)=={"id","field","version"} for route,body in posted if route=="propose")
+                set_value(p,"Quantity","20");set_value(q,"Quantity","21")
+                save(p,"Quantity")
+                field(q,"Quantity").get_by_role("button",name="승인").click()
+                confirmed(r,"Quantity",20)
+                save(q,"Quantity")
+                field(q,"Quantity").locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                assert field(q,"Quantity").locator("input").input_value()=="21"
+                field(p,"Active").locator("select").select_option("false")
+                save(p,"Active");confirmed(r,"Active",False)
+                assert snapshot(source)==original
+                assert (store/"baseline.json").read_bytes()==baseline
+                assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==before_source
+                assert {p.name for p in store.iterdir()}=={".writer","baseline.json","confirmed.journal"}
+            finally:
+                for context in contexts:context.close()
+        # The persisted baseline is enough to start without the source path.
+        source.rename(base/"offline-source")
+        with server(source,project,store,resume=True) as (url,tokens,trace):
+            context,page,_=enter(browser,url,tokens["reader"])
+            try:
+                confirmed(page,"Quantity",20);confirmed(page,"Label","합쳐짐");confirmed(page,"Active",False)
+            finally:context.close()
+            writer,page,_=enter(browser,url,tokens["writerA"])
+            try:
+                journal=(store/"confirmed.journal").read_bytes()
+                changed=baseline+b" "
+                (store/"baseline.json").write_bytes(changed)
+                set_value(page,"Quantity","22")
+                save(page,"Quantity")
+                field(page,"Quantity").locator(".state").get_by_text("journal_uncertain",exact=False).wait_for()
+                assert (store/"confirmed.journal").read_bytes()==journal
+                assert (store/"baseline.json").read_bytes()==changed
+                assert field(page,"Quantity").locator("input").input_value()=="22"
+            finally:writer.close()
+        refused=subprocess.run([dotnet,str(dll),"--resume-project-overlay-test",str(store),"8765"],
+            capture_output=True,timeout=15)
+        assert refused.returncode!=0 and b"READY " not in refused.stdout
+        assert (store/"baseline.json").read_bytes()==changed and (store/"confirmed.journal").read_bytes()==journal
+        assert snapshot(base/"offline-source")==original
+    finally:browser.close()
+for trace in evidence.glob("*.strace"):
+    lines=trace.read_text().splitlines()
+    assert sum("execve(" in line for line in lines)==1
+    assert not any(".dll" in line and ("csc.dll" in line or "/targets/dotnet/" in line or str(base) in line) for line in lines)
+print("PASS real-format overlay, permissions, net revert, independent merge, overlap/stale, bool, restart, baseline drift rejection and original bytes; compiler/DLL opens 0")

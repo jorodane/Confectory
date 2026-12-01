@@ -13,7 +13,7 @@ input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 </style>
 <h1>Confectory · 대상별 협업 검증</h1>
-<p>폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
+<p id="scope">폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
 <label>접속 토큰 <input id="token" type="password" autocomplete="off"></label>
 <button id="connect">접속</button>
 <p id="status" role="status"></p>
@@ -44,14 +44,14 @@ function button(text,action){
 }
 function render(field){
   const locked=Boolean(field.pending||field.incoming);
-  field.input.disabled=!canWrite||locked||!connected;
-  field.save.disabled=!canWrite||!field.dirty||locked||!connected;
+  field.input.disabled=!field.canWrite||locked||!connected;
+  field.save.disabled=!field.canWrite||!field.dirty||locked||!connected;
   field.reset.disabled=!field.dirty||locked||!connected;
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.confirmed.textContent='확정값 '+JSON.stringify(field.saved.value);
 }
 function matchesInput(field,value){
-  if(field.name!=='Count')return field.input.value===value;
+  if(field.type!=='int')return field.input.value===String(value);
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
 }
 function clean(field){
@@ -69,11 +69,13 @@ function setSaved(field,saved){
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const label=document.createElement('label');label.textContent=name;
-  const input=document.createElement('input');input.type=name==='Count'?'number':'text';
+  const input=document.createElement(saved.type==='bool'?'select':'input');
+  if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
+  else input.type=saved.type==='int'?'number':'text';
   input.value=String(saved.value);label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,confirmed,state,saved,base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';render(field)});
   field.approve=button('승인',()=>vote(field,true));
@@ -114,6 +116,8 @@ $('connect').onclick=async()=>{
     const response=await call('/api/connect',{});
     session=response.session;canWrite=response.canWrite;connected=true;
     $('objects').replaceChildren(...response.objects.map(id=>new Option(id,id)));
+    if(response.projectOverlay)
+      $('scope').textContent=response.projectName+' · 브라우저 전용 오버레이 · 일반 프로젝트 읽기와 빌드는 원본을 사용합니다.';
     $('workspace').hidden=false;status('접속 완료 · '+response.participant);
     poll();
   }catch(error){status(error.message);$('connect').disabled=false}
@@ -124,8 +128,8 @@ function target(field,version){return {id:field.row.id,field:field.name,version}
 async function propose(field){
   if(field.pending||field.incoming||!field.dirty)return;
   const text=field.input.value;
-  const value=field.name==='Count'?Number(text):text;
-  if(field.name==='Count'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
+  const value=field.type==='int'?Number(text):field.type==='bool'?text==='true':text;
+  if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
   // The actual value stays in the local pending object until a grant arrives.

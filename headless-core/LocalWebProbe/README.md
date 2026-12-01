@@ -230,6 +230,55 @@ $evidence = Join-Path $env:TEMP ('target-evidence-' + [guid]::NewGuid().ToString
 python headless-core/probes/target_collaboration.py $evidence
 ```
 
+## Declaration-only project overlay
+
+The Linux source admission adapter can freeze a selected local Confectory
+project into a new private journal store. Use a fresh store outside the
+source root. The source remains read-only during admission.
+
+```sh
+dotnet build headless-core/LocalWebProbe -c Release
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll \
+  --project-overlay-test /path/to/source /path/to/source/project.cproj /tmp/new-project-overlay 8765
+```
+
+Connect as writerA or writerB and open an object. The browser identifies
+the overlay and displays fields from the verified schema. Existing
+single int, string and bool values on locally owned objects without
+inheriting objects are editable if the datum itself is local. Registered
+pack values, inherited values and ancestor object values are read-only.
+References, arrays, executable declarations and unsupported scalar kinds
+are outside this slice. Edits to string values are limited to 1,024
+characters. The fixed reader and limited credentials cannot write.
+
+The store holds the projected baseline and confirmed delta journal. The
+journal header binds the exact baseline bytes, and Save verifies the
+baseline file identity and metadata without reading its contents again.
+Drafts and negotiation follow the target-only protocol above. Conflicts
+are resolved before submitted values are appended. Source files are
+observed during admission only. Later changes to the original do not
+enter the frozen baseline.
+
+```sh
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll \
+  --resume-project-overlay-test /tmp/new-project-overlay 8765
+```
+
+Restart reads the stored baseline and replays the journal, even when the
+source is offline. This view applies only in the overlay browser. Ordinary
+project reads and builds use original files. Existing projects and
+stores stay outside automatic conversion. Export, build consumption and
+composite-cell transactions require additional adapters. Project admission
+and overlay resume currently use the Linux-only read/import boundary.
+The synthetic journal probe has a separate Windows entry path.
+
+Run Linux Chromium acceptance with an actual-format fixture:
+
+```sh
+CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
+  python headless-core/probes/project_overlay.py /tmp/new-overlay-evidence
+```
+
 ## Boundary
 
 - The server opens one loaded registry. Initial bootstrap contains only

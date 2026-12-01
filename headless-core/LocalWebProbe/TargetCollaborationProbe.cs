@@ -19,6 +19,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly TargetJournalDirectory directory;
     readonly FileStream journalFile;
     readonly RevisionJournal journal;
+    readonly bool projectOverlay;
+    readonly string projectName;
+    readonly Dictionary<string, TargetProjectField[]> objectFields;
+    readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
     readonly object gate = new();
     readonly Dictionary<string, Role> roles = new(StringComparer.Ordinal);
     readonly Dictionary<string, Session> sessions = new(StringComparer.Ordinal);
@@ -56,27 +60,49 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
         {
+            projectOverlay = overlay;
+            TargetProjectBaseline baseline;
+            string scope;
+            Action? verifyBaseline = null;
+            if (overlay)
+            {
+                if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Project overlay import requires Linux");
+                (baseline,scope,verifyBaseline) = TargetProjectBaseline.Open(directory,path,imported);
+            }
+            else
+            {
+                baseline = new("Synthetic project", "", Enumerable.Range(0,count).Select(i =>
+                    new TargetProjectObject(Id(i),[
+                        new("Count","int",true,JsonSerializer.SerializeToElement(i)),
+                        new("Name","string",true,JsonSerializer.SerializeToElement($"Object {i}"))
+                    ])).ToArray());
+                scope = $"target-synthetic-v1/{count}";
+            }
+            projectName = baseline.Name;
+            objectFields = baseline.Objects.ToDictionary(item=>item.Id,item=>item.Fields,StringComparer.Ordinal);
+            descriptors = baseline.Objects.SelectMany(item=>item.Fields.Select(field=>(new RevisionTarget(item.Id,field.Name),field)))
+                .ToDictionary(pair=>pair.Item1,pair=>pair.field);
+            var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
+            var ids = objectFields.Keys.ToArray();
+            AddRole("writerA",ids,true);
+            AddRole("writerB",ids,true);
+            AddRole("reader",ids,false);
+            AddRole("limited",overlay ? ids.Skip(1).Take(1).ToArray() : [Id(1)],false);
+
             journalFile = directory.OpenJournal(create);
             try
             {
-                var ids = Enumerable.Range(0,count).Select(Id).ToArray();
-                AddRole("writerA",ids,true);
-                AddRole("writerB",ids,true);
-                AddRole("reader",ids,false);
-                AddRole("limited",[Id(1)],false);
-                var initial = new Dictionary<RevisionTarget, RevisionValue>();
-                for (int i=0;i<count;i++)
-                {
-                    initial.Add(new(Id(i),"Count"),new(1,JsonSerializer.SerializeToElement(i)));
-                    initial.Add(new(Id(i),"Name"),new(1,JsonSerializer.SerializeToElement($"Object {i}")));
-                }
-                journal = new RevisionJournal(journalFile, create, $"target-synthetic-v1/{count}", initial,
-                    Valid, () => directory.VerifyJournal(journalFile));
+                journal = new RevisionJournal(journalFile, create, scope, initial,
+                    Valid, () =>
+                    {
+                        directory.VerifyJournal(journalFile);
+                        verifyBaseline?.Invoke();
+                    });
                 if (create) directory.CompleteInitialization();
             }
             catch { journalFile.Dispose(); throw; }
@@ -106,7 +132,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var session=new Session(NewId(),role);
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
-                objects=role.Read.Order(StringComparer.Ordinal).ToArray() });
+                objects=role.Read.Order(StringComparer.Ordinal).ToArray(), projectOverlay, projectName });
         }
     }
     IResult WithSession(HttpContext c,Func<Session,IResult> operation)
@@ -167,11 +193,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
             PurgeNotices(session,input.Id);
             session.Open.Add(input.Id);
         }
-        return Results.Json(new { id=input.Id, fields=new Dictionary<string,RevisionValue>
+        return Results.Json(new { id=input.Id, fields=objectFields[input.Id].ToDictionary(field=>field.Name, field=>
         {
-            ["Count"]=journal.Get(new(input.Id,"Count")),
-            ["Name"]=journal.Get(new(input.Id,"Name"))
-        } });
+            var saved=journal.Get(new(input.Id,field.Name));
+            return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable};
+        },StringComparer.Ordinal) });
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -200,7 +226,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             .Select(e=>e.Payload).ToArray();
         return Results.Json(new {cursor=session.Cursor,events});
     }
-    bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId);
+    bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
+        descriptors.TryGetValue(t,out var field)&&field.Writable;
     IResult Propose(Session author,ProposeRequest input)
     {
         var target=new RevisionTarget(input.Id,input.Field);
@@ -231,12 +258,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(p.Awaiting.Count==0)Ready(p);
         return Results.Ok();
     }
-    static bool Valid(RevisionTarget target,JsonElement value) => target.FieldId switch
-    {
-        "Count"=>value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out _),
-        "Name"=>value.ValueKind==JsonValueKind.String&&value.GetString()!.Length<=1024,
-        _=>false
-    };
+    bool Valid(RevisionTarget target,JsonElement value) => descriptors.TryGetValue(target,out var field)&&
+        field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value);
+
     IResult Submit(Session author,SubmitRequest input)
     {
         if(!Guid.TryParseExact(input.Proposal,"N",out Guid id))
@@ -279,9 +303,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
     }
 
-    public static async Task Run(string directory,int port,int count,bool create)
+    public static async Task Run(string directory,int port,int count,bool create,bool overlay=false,byte[]? imported=null)
     {
-        using var state=new TargetCollaborationProbe(directory,count,create);
+        using var state=new TargetCollaborationProbe(directory,count,create,overlay,imported);
         var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o=>o.Listen(IPAddress.Loopback,port));

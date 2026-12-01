@@ -86,6 +86,13 @@ internal static class LinuxSourceFiles
         return new(after, bytes);
     }
 
+    internal static void VerifyMetadata(string path, LinuxStatx expected)
+    {
+        var current = StatPath(path);
+        RequireOrdinary(current);
+        if (!Stable(expected, current)) throw new IOException("Pinned source metadata changed");
+    }
+
     internal static bool Same(Fact a, Fact b) => Stable(a.Stat, b.Stat) && a.Bytes.AsSpan().SequenceEqual(b.Bytes);
     internal static bool SameIdentity(LinuxStatx a, LinuxStatx b) =>
         a.DeviceMajor == b.DeviceMajor && a.DeviceMinor == b.DeviceMinor && a.Inode == b.Inode;
