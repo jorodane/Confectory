@@ -111,6 +111,56 @@ def bench(browser,mode,trial):
         for c in contexts:c.close()
         stop(proc);shutil.rmtree(fixture)
 
+def default_save_failure(browser):
+    proc,url,tokens,fixture=start("save-permission")
+    contexts=[]
+    try:
+        def enter(token):
+            context=browser.new_context()
+            contexts.append(context)
+            page=context.new_page()
+            page.goto(url)
+            page.locator("#token").fill(token)
+            page.locator("#connect").click()
+            page.wait_for_function("!document.getElementById('open').disabled")
+            open_six(page)
+            return page
+
+        p=enter(tokens["writerA"])
+        q=enter(tokens["reader"])
+        c=card(p,0)
+        c.get_by_role("button",name="점유",exact=True).click()
+        c.get_by_role("button",name="해제").wait_for()
+        value=api(url,tokens["writerA"],"/api/object/Probe.App::Item0")["value"]
+        pending={"id":"Probe.App::Item0","field":"Count","value":7,"version":value["version"]}
+        api(url,tokens["reader"],"/api/save",pending,403)
+        api(url,tokens["writerA"],"/api/save",pending,409)
+        save_click(p,0,7)
+        api(url,tokens["writerA"],"/api/save",pending,409,session=p.evaluate("tabSession"))
+        wait_value(q,0,7)
+        reopened=enter(tokens["reader"])
+        wait_value(reopened,0,7)
+        before={path.name:path.read_bytes() for path in fixture.glob("*.celem")}
+        lock=fixture/".confectory/source-transaction.lock"
+        old_mode=lock.stat().st_mode
+        lock.chmod(0o400)
+        try:
+            c.locator("input").fill("8")
+            with p.expect_response(lambda r:r.url.endswith("/api/save")) as response:
+                c.get_by_role("button",name="저장").click()
+            assert response.value.status==409
+            c.locator("small").get_by_text("Host filesystem denied Save; input retained; restart probe for verification").wait_for()
+            assert c.locator("input").input_value()=="8"
+            wait_value(q,0,7)
+            assert {path.name:path.read_bytes() for path in fixture.glob("*.celem")}==before
+            api(url,tokens["writerA"],"/api/bootstrap",expected=409)
+        finally:
+            lock.chmod(old_mode)
+        print("PASS default 6-window claim, save 0→7, reader/reopen, filesystem failure and retained input")
+    finally:
+        for context in contexts:context.close()
+        stop(proc);shutil.rmtree(fixture)
+
 def control(proc, command, expected="OK"):
     proc.stdin.write(command+"\n")
     proc.stdin.flush()
@@ -646,6 +696,7 @@ def blueprint_flow(browser):
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
     try:
+        default_save_failure(browser)
         blueprint=blueprint_flow(browser)
         trusted=trusted_flow(browser)
         rows=[]

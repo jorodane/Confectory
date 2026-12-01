@@ -91,7 +91,14 @@ app.Use(async (context,next)=>{
     if(!IPAddress.IsLoopback(context.Connection.RemoteIpAddress!) ||
         context.Request.Host.Host is not ("localhost" or "127.0.0.1")){context.Response.StatusCode=403;return;}
     context.Response.Headers.CacheControl="no-store";
-    await next();
+    try { await next(); }
+    catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
+    {
+        // No request bodies, paths, tokens or exception messages in this diagnostic.
+        string operation = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "<unmatched>";
+        Console.Error.WriteLine($"LocalWebProbe request failed: {operation} ({error.GetType().Name})");
+        throw;
+    }
 });
 app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot",managedMode ? "managed-import.html" : "index.html"),"text/html"));
 app.MapGet("/api/bootstrap",(HttpContext c,string? mode,bool? sync)=>state.Call(c,p=>state.Bootstrap(p,mode=="baseline",sync==true,state.Session(p,c))));
@@ -369,6 +376,8 @@ sealed class ProbeState
             ? input.Field is null || !managed.Fields.ContainsKey(input.Field)
             : input.Field is not ("Count" or "Name") || sample is not null && input.Field != "Count")
             return Results.BadRequest(new { error = "Supported primitive field required" });
+        if (!OperatingSystem.IsLinux())
+            return Results.Json(new { error = "Save requires a Linux server (including WSL); input retained" }, statusCode: 501);
         bool persisted=false;
         try
         {
@@ -393,6 +402,11 @@ sealed class ProbeState
             if(persisted)commits++;
             foreach(var changed in updates){values[changed.Id]=changed.View;Publish(changed.Id,"data",changed.View,changed.Delta);}
             return Results.Json(new{value=ForPrincipal(p,values[input.Id]),changed=result.Receipt.Changed});
+        }
+        catch (UnauthorizedAccessException)
+        {
+            stale = true;
+            return Results.Conflict(new { error = "Host filesystem denied Save; input retained; restart probe for verification" });
         }
         catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or JsonException or Confectory.Core.BuildError)
         {

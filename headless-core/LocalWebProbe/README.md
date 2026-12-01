@@ -20,6 +20,16 @@ windows, claim an object with a writer, change Count and save. The other
 authorized context receives the committed value without reloading the page.
 Release the claim when done. Do not share these credentials or expose the port.
 
+Save requires the Linux server implementation, including WSL with a Linux
+.NET SDK and a disposable Linux filesystem fixture. Native Windows can
+render the default sample but cannot persist these edits. The server
+reports this as an unsupported Save instead of an internal error.
+If the filesystem refuses Save, the probe retains the input and marks the
+view uncertain until restart. For an unexpected HTTP 500, the host console
+prints the fixed route template and exception type, without paths, request
+values or credentials. Record that line and the OS/RID from the same
+terminal's `dotnet --info` when reporting an issue.
+
 ## Boundary
 
 - The server opens one loaded registry. Initial bootstrap contains only
