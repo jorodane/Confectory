@@ -7,7 +7,7 @@ evidence=pathlib.Path(sys.argv[2]).resolve()
 evidence.mkdir(parents=True,exist_ok=False)
 dotnet=os.environ["CONFECTORY_DOTNET"]
 dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
-def start(label):
+def start(label, timing=None):
     with socket.socket() as s:
         s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     fixture=pathlib.Path(tempfile.mkdtemp(prefix="confectory-web-"+label+"-"))
@@ -22,7 +22,9 @@ def start(label):
         command.insert(2,"--trusted-blueprint")
         command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"blueprint.strace"),*command]
     if label=="correctness":command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
-    proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    env=os.environ.copy()
+    if timing is not None:env["CONFECTORY_SAVE_TIMING"]="1" if timing else "0"
+    proc=subprocess.Popen(command,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
         line=proc.stdout.readline()
         assert line.startswith("READY "), (line,proc.stderr.read() if proc.poll() is not None else "")
@@ -110,6 +112,38 @@ def bench(browser,mode,trial):
     finally:
         for c in contexts:c.close()
         stop(proc);shutil.rmtree(fixture)
+
+def save_timing_probe(browser):
+    for enabled in (False,True):
+        proc,url,tokens,fixture=start("save-timing",timing=enabled)
+        contexts=[]
+        try:
+            a,p=page_login(browser,url,tokens["writerA"],"shared");contexts.append(a);open_six(p)
+            b,q=page_login(browser,url,tokens["reader"],"shared");contexts.append(b);open_six(q)
+            c=card(p,0)
+            c.get_by_role("button",name="점유",exact=True).click()
+            c.get_by_role("button",name="해제").wait_for()
+            save_click(p,0,7);wait_value(q,0,7)
+            assert b"data Count = 7;" in (fixture/"item0.celem").read_bytes()
+            if enabled:
+                assert select.select([proc.stdout],[],[],5)[0]
+                line=proc.stdout.readline()
+                assert line.startswith("SAVE_TIMING ")
+                report=json.loads(line[len("SAVE_TIMING "):])
+                assert set(report)=={"status","parsedDocuments","phases"} and report["status"]==200
+                assert set(report["phases"])=={"HttpTotal","StateCall","GateWait","Storage","ViewPublication"}
+                assert report["parsedDocuments"]==0
+                for phase in report["phases"].values():
+                    assert set(phase)=={"ms","calls"} and phase["calls"]==1 and phase["ms"]>=0
+                assert report["phases"]["HttpTotal"]["ms"]>=report["phases"]["StateCall"]["ms"]>=report["phases"]["Storage"]["ms"]
+                assert not select.select([proc.stdout],[],[],.3)[0], "duplicate or unrelated timing report"
+                print("PASS opt-in Save timing: numeric phases only, one report, real confirmed file and reader")
+            else:
+                assert not select.select([proc.stdout],[],[],.3)[0], "timing emitted without opt-in"
+                print("PASS ordinary Save emits no timing report")
+        finally:
+            for context in contexts:context.close()
+            stop(proc);shutil.rmtree(fixture)
 
 def default_save_failure(browser):
     proc,url,tokens,fixture=start("save-permission")
@@ -696,6 +730,7 @@ def blueprint_flow(browser):
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
     try:
+        save_timing_probe(browser)
         default_save_failure(browser)
         blueprint=blueprint_flow(browser)
         trusted=trusted_flow(browser)

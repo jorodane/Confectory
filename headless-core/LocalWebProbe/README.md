@@ -84,6 +84,46 @@ Native Windows execution, NTFS replacement/ACL behavior, power loss and
 runtime compiler/DLL tracing on Windows have not been verified. This is
 an acceptance candidate, not a default Windows storage implementation.
 
+### Time one native Windows Save
+
+The Windows user trial confirmed browser open, claim propagation, Save,
+reader delta and a new reader session on the 400-object fixture. Save
+confirmation took about six seconds; the stage responsible remains unknown.
+The following opt-in diagnostic records just one numeric report per
+`POST /api/save`. It does not change the checks or persistence.
+
+```powershell
+git switch work/current
+git pull --ff-only origin work/current
+dotnet build headless-core/LocalWebProbe -c Release
+$env:CONFECTORY_SAVE_TIMING = '1'
+$fixture = Join-Path $env:TEMP ('confectory-win-test-' + [guid]::NewGuid().ToString('N'))
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --windows-save-test $fixture 8765
+```
+
+Open six windows as writerA, claim Item0, change Count from 0 to 7 and
+click Save once. Return only the console line beginning `SAVE_TIMING`
+(the separate READY line contains credentials). If desired, the browser
+developer console expression `Math.round(probe.saveEnd-probe.saveStart)`
+returns click-to-completion milliseconds without any project data.
+
+The report contains HTTP status, parsed-document count, and fixed phase
+names with milliseconds and invocation counts. `HttpTotal` covers
+server middleware through response writing, `StateCall` includes the
+state lock, `GateWait` isolates lock acquisition, and `Storage` includes
+the full verified write. The three registry phases include parsing,
+path resolution and snapshot construction. `HashAndDigest` counts the
+explicit snapshot and receipt hash/digest operations within those phases;
+it does not cover all internal library hashing. Initial, pre-replacement
+and post-replacement observations contain the file operations, with
+`FileOpen`, `FileIdentity`, `FileRead`, `FileAcl`, `FileCapture` and
+`FactCompare` reported separately. Staging/flush, replacement, replacement
+evidence, semantic checks and view/delta publication are also timed.
+These measurements overlap: do not sum parent and child phases. The
+browser elapsed time includes client-side and network work beyond the
+server interval. Linux default synthetic mode supports the same opt-in
+HTTP/Storage report for comparison; Windows-specific fields are absent.
+
 Official Windows API references:
 [handle identity](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle),
 [sharing and reparse controls](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),

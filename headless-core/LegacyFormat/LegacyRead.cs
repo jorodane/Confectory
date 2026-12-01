@@ -18,6 +18,7 @@ internal sealed class LegacyRead
     private long observedBytes;
     private bool sealedRead;
     private readonly bool exactRegistration;
+    private Action<long>? hashTiming;
     internal int SourceReads { get; private set; }
     internal double SourceReadMilliseconds { get; private set; }
     internal void SealSavedSnapshot()
@@ -41,8 +42,9 @@ internal sealed class LegacyRead
     internal LegacySnapshot Snapshot { get; }
     internal Documents Documents { get; }
 
-    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null)
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null, Action<long>? hashTiming = null)
     {
+        this.hashTiming = hashTiming;
         this.rawReader = rawReader ?? File.ReadAllBytes;
         exactRegistration = memo is not null;
         Source = PackPaths.Resolve(source);
@@ -62,7 +64,7 @@ internal sealed class LegacyRead
             {
                 string path = Registry.Paths[ns];
                 var manifestBytes = Read(path);
-                packs.Add(new(path, JsonData.HashBytes(manifestBytes), Decode(manifestBytes), manifest));
+                packs.Add(new(path, HashBytes(manifestBytes), Decode(manifestBytes), manifest));
                 foreach (var (local, locator) in manifest.Elements.OrderBy(row => row.Key, StringComparer.Ordinal))
                 {
                     string id = ns + "::" + local;
@@ -76,7 +78,7 @@ internal sealed class LegacyRead
             // A library alone has no selected project registry. Parse owned
             // declarations faithfully without inventing dependency resolution.
             var manifestBytes = Read(Source);
-            packs.Add(new(Source, JsonData.HashBytes(manifestBytes), Decode(manifestBytes), Manifest));
+            packs.Add(new(Source, HashBytes(manifestBytes), Decode(manifestBytes), Manifest));
             foreach (var (local, locator) in Manifest.Elements.OrderBy(row => row.Key, StringComparer.Ordinal))
             {
                 string id = Manifest.Namespace + "::" + local;
@@ -94,7 +96,7 @@ internal sealed class LegacyRead
             if (!locations.TryAdd(id, path) || locations.Count > 16384)
                 throw new InvalidDataException("Declaration inventory limit");
             var bytes = Read(path);
-            elements.Add(new(path, JsonData.HashBytes(bytes), Decode(bytes), element));
+            elements.Add(new(path, HashBytes(bytes), Decode(bytes), element));
         }
 
         // Schema candidates are ephemeral and only admitted by the internal
@@ -111,9 +113,11 @@ internal sealed class LegacyRead
         Registry?.ValidateExactRegistration();
         VerifySources();
         string digest = Digest(original);
-        string revision = JsonData.Digest(new { source = digest, overlays = Digest(overlay) });
+        string revision = HashCanonical(new { source = digest, overlays = Digest(overlay) });
         Snapshot = new(digest, revision, Manifest.Kind, Manifest.Namespace, packs.ToArray(), elements.ToArray(),
             Registry?.Warnings.ToArray() ?? [], Manifest.Kind == "project");
+        // Timing belongs to this construction, never to the published snapshot.
+        this.hashTiming = null;
     }
 
     internal static LegacySnapshot Inspect(string source) => new LegacyRead(source).Snapshot;
@@ -208,8 +212,24 @@ internal sealed class LegacyRead
         return true;
     }
 
-    private static string Digest(Dictionary<string, byte[]> sources) => JsonData.Digest(sources
-        .OrderBy(row => row.Key, StringComparer.Ordinal).Select(row => new { row.Key, Hash = JsonData.HashBytes(row.Value) }).ToArray());
+    private string HashBytes(byte[] bytes)
+    {
+        if (hashTiming is null) return JsonData.HashBytes(bytes);
+        long start = Stopwatch.GetTimestamp();
+        try { return JsonData.HashBytes(bytes); }
+        finally { hashTiming(Stopwatch.GetTimestamp() - start); }
+    }
+
+    private string HashCanonical(object value)
+    {
+        if (hashTiming is null) return JsonData.Digest(value);
+        long start = Stopwatch.GetTimestamp();
+        try { return JsonData.Digest(value); }
+        finally { hashTiming(Stopwatch.GetTimestamp() - start); }
+    }
+
+    private string Digest(Dictionary<string, byte[]> sources) => HashCanonical(sources
+        .OrderBy(row => row.Key, StringComparer.Ordinal).Select(row => new { row.Key, Hash = HashBytes(row.Value) }).ToArray());
 
     internal static bool HasBom(byte[] bytes) => bytes.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf });
     internal static string Decode(byte[] bytes) => new UTF8Encoding(false, true).GetString(bytes, HasBom(bytes) ? 3 : 0, bytes.Length - (HasBom(bytes) ? 3 : 0));

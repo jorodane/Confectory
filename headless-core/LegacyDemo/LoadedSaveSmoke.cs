@@ -13,6 +13,16 @@ internal static class LoadedSaveSmoke
         string manifest=LoadedReadSmoke.Fixture(root,count,7);
         var view=LegacyLoadedProject.Open(manifest);
         var initial=view;
+        if(mode=="smoke")
+        {
+            int hashCalls=0;
+            long hashTicks=0;
+            var measured=new LegacyRead(manifest, hashTiming: ticks => { hashCalls++; hashTicks+=ticks; });
+            var plain=new LegacyRead(manifest);
+            Check(hashCalls>0&&hashTicks>=0&&measured.Snapshot.Revision==plain.Snapshot.Revision&&
+                DirectScalarSave.SameProjection(measured.Snapshot,plain.Snapshot),
+                "optional hash timing preserves the exact loaded revision and projection");
+        }
         var measurements=new Dictionary<string,(List<double> Whole,List<double> Save,List<double> Publish)>();
         bool paired=mode is "paired" or "reverse";
         var beforeFiles=Directory.GetFiles(Path.GetDirectoryName(manifest)!).ToDictionary(p=>p,File.ReadAllBytes);

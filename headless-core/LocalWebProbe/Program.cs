@@ -98,17 +98,41 @@ var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],Conte
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
 var app=builder.Build();
+// Linux synthetic mode provides a transport-only comparison. Never enable
+// diagnostics for imported or trusted executable projects.
+bool saveTimingEnabled = !managedMode && !trustedMode &&
+    (windowsSaveTest || OperatingSystem.IsLinux()) &&
+    Environment.GetEnvironmentVariable("CONFECTORY_SAVE_TIMING") == "1";
 app.Use(async (context,next)=>{
     if(!IPAddress.IsLoopback(context.Connection.RemoteIpAddress!) ||
         context.Request.Host.Host is not ("localhost" or "127.0.0.1")){context.Response.StatusCode=403;return;}
     context.Response.Headers.CacheControl="no-store";
+    SaveTiming? timing = null;
+    if (saveTimingEnabled && context.Request.Method == "POST" && context.Request.Path == "/api/save")
+    {
+        timing = new SaveTiming();
+        context.Items[typeof(SaveTiming)] = timing;
+    }
+    var httpTiming = SaveTiming.Measure(timing, SaveTiming.Phase.HttpTotal);
+    int? failureStatus = null;
     try { await next(); }
     catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
     {
         // No request bodies, paths, tokens or exception messages in this diagnostic.
         string operation = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "<unmatched>";
+        failureStatus = 500;
         Console.Error.WriteLine($"LocalWebProbe request failed: {operation} ({error.GetType().Name})");
         throw;
+    }
+    finally
+    {
+        httpTiming.Dispose();
+        if (timing is not null)
+        {
+            // A closed diagnostic output must not change the Save outcome.
+            try { Console.WriteLine("SAVE_TIMING " + timing.Report(failureStatus ?? context.Response.StatusCode)); }
+            catch (IOException) { }
+        }
     }
 });
 app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot",managedMode ? "managed-import.html" : "index.html"),"text/html"));
@@ -116,7 +140,12 @@ app.MapGet("/api/bootstrap",(HttpContext c,string? mode,bool? sync)=>state.Call(
 app.MapGet("/api/object/{id}",(HttpContext c,string id,bool? baseline)=>state.Call(c,p=>state.Object(p,id,baseline==true,state.Session(p,c))));
 app.MapPost("/api/claim",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,true,state.Session(p,c))));
 app.MapPost("/api/release",(HttpContext c,Claim input)=>state.Call(c,p=>state.Claim(p,input.Id,false,state.Session(p,c))));
-app.MapPost("/api/save",(HttpContext c,Save input)=>state.Call(c,p=>state.Save(p,input,state.Session(p,c))));
+app.MapPost("/api/save",(HttpContext c,Save input) =>
+{
+    var timing = c.Items.TryGetValue(typeof(SaveTiming), out var item) ? item as SaveTiming : null;
+    using var measured = SaveTiming.Measure(timing, SaveTiming.Phase.StateCall);
+    return state.Call(c, p => state.Save(p, input, state.Session(p,c), timing), timing);
+});
 app.MapGet("/api/events",async (HttpContext c,long after)=>{
     var principal=state.Auth(c);if(principal is null)return Results.Unauthorized();
     var reply = await state.Events(principal,after,state.Session(principal,c),c.RequestAborted);
@@ -253,11 +282,13 @@ sealed class ProbeState
         string header=c.Request.Headers.Authorization.ToString();
         return header.StartsWith("Bearer ",StringComparison.Ordinal)&&principals.TryGetValue(header[7..],out var p)?p:null;
     }
-    public IResult Call(HttpContext c,Func<Principal,IResult> operation)
+    public IResult Call(HttpContext c,Func<Principal,IResult> operation, SaveTiming? timing = null)
     {
         var p=Auth(c);if(p is null)return Results.Unauthorized();
+        var waiting = SaveTiming.Measure(timing, SaveTiming.Phase.GateWait);
         lock (gate)
         {
+            waiting.Dispose();
             ExpireUnderLock(Clock.GetTimestamp());
             if (managed is not null && OperatingSystem.IsLinux())
             {
@@ -390,7 +421,7 @@ sealed class ProbeState
         Publish(id,"occupancy");
         return Results.Json(LockView(id,session));
     }
-    public IResult Save(Principal p,Save input,string? session)
+    public IResult Save(Principal p,Save input,string? session, SaveTiming? timing = null)
     {
         if(!CanWrite(p,input.Id))return Results.StatusCode(403);
         if(stale)return Results.Conflict(new{error="Source uncertain; restart probe"});
@@ -408,11 +439,14 @@ sealed class ProbeState
         {
             sample?.Verify(before.Values["Count"].GetInt32());
             saves++;
-            var result = managed is not null && OperatingSystem.IsLinux()
+            LoadedDataSaveResult result;
+            using (SaveTiming.Measure(timing, SaveTiming.Phase.Storage))
+                result = managed is not null && OperatingSystem.IsLinux()
                 ? managed.Save(input.Field, input.Value)
                 : windowsFixture is not null && OperatingSystem.IsWindows()
-                    ? windowsFixture.Save(input.Id,input.Field,input.Value)
+                    ? windowsFixture.Save(input.Id,input.Field,input.Value,timing)
                     : view.SaveData(input.Id,input.Field,input.Value);
+            using var publication = SaveTiming.Measure(timing, SaveTiming.Phase.ViewPublication);
             registryLoads+=result.RegistryLoads;
             persisted=result.Receipt.Changed;
             var updates=new List<(string Id,ValueView View,Dictionary<string,JsonElement> Delta)>();
