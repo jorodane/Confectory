@@ -19,6 +19,17 @@ repo=Path(__file__).resolve().parents[2]
 dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
 dotnet=os.environ["CONFECTORY_DOTNET"]
 windows=os.name=="nt"
+
+
+def assert_store_entries(store):
+    expected = {"baseline.json", "confirmed.journal"}
+    if not windows:
+        expected.add(".writer")
+    actual = {entry.name for entry in store.iterdir()}
+    assert actual == expected, (
+        f"Unexpected overlay store entries: missing={sorted(expected - actual)}, "
+        f"unexpected={sorted(actual - expected)}, actual={sorted(actual)}"
+    )
 evidence=Path(sys.argv[1]).resolve()
 evidence.mkdir(parents=True,exist_ok=False)
 shelf="Sample.Warehouse::Shelf"
@@ -214,12 +225,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                 assert (store/"baseline.json").read_bytes()==baseline
                 if not windows:
                     assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==before_source
-                assert {p.name for p in store.iterdir()}=={".writer","baseline.json","confirmed.journal"}
+                assert_store_entries(store)
             finally:
                 for context in contexts:context.close()
         # The persisted baseline is enough to start without the source path.
         source.rename(base/"offline-source")
         with server(source,project,store,resume=True) as (url,tokens,trace):
+            assert_store_entries(store)
             context,page,_=enter(browser,url,tokens["reader"])
             try:
                 confirmed(page,"Quantity",20);confirmed(page,"Label","합쳐짐");confirmed(page,"Active",False)
