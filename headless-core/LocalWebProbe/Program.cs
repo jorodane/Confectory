@@ -48,6 +48,15 @@ if (args is ["--prepare-compound-store", var storage])
     CompoundStore.Prepare(Path.GetFullPath(storage));
     return;
 }
+// The unverified Windows implementation is isolated behind an explicit
+// acceptance switch. The ordinary default entry point remains unchanged.
+bool windowsSaveTest = args.FirstOrDefault() == "--windows-save-test";
+if (windowsSaveTest)
+{
+    if (!OperatingSystem.IsWindows() || args.Length != 3)
+        throw new PlatformNotSupportedException("Windows acceptance requires Windows and a fresh fixture directory");
+    args = args[1..];
+}
 bool managedMode = args.Length == 7 && args[0] == "--import-edit";
 bool compoundMode = args.Length == 4 && args[0] == "--compound-web";
 bool blueprintMode = compoundMode || args.Length == 3 && args[0] == "--trusted-blueprint";
@@ -55,7 +64,7 @@ bool trustedMode = blueprintMode || args.Length == 3 && args[0] == "--trusted-sa
 if (args.Length != (managedMode ? 7 : compoundMode ? 4 : trustedMode ? 3 : 2) || !int.TryParse(args[^1], out int port) || port is < 1024 or > 65535)
     throw new ArgumentException("Usage: LocalWebProbe [--trusted-sample|--trusted-blueprint] DIRECTORY PORT, --compound-web STORE BLUEPRINT_DIRECTORY PORT, or --import-edit ROOT PROJECT STORE OBJECT FIELD[,FIELD...] PORT");
 if (managedMode && !OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Managed import is Linux-only");
-using var managed = managedMode ? new ManagedProjectImport(args[1], args[2], args[3], args[4], args[5], stage =>
+using var managed = managedMode && OperatingSystem.IsLinux() ? new ManagedProjectImport(args[1], args[2], args[3], args[4], args[5], stage =>
 {
     if (Environment.GetEnvironmentVariable("CONFECTORY_MANAGED_TEST_STOP") != stage) return;
     Console.WriteLine("MANAGED CUT " + stage);
@@ -64,7 +73,7 @@ using var managed = managedMode ? new ManagedProjectImport(args[1], args[2], arg
 }) : null;
 string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managedMode ? args[3] : args[^2]));
 TrustedProject? sample = trustedMode ? new TrustedProject(root, blueprintMode) : null;
-if (sample is null && managed is null)
+if (sample is null && managed is null && !windowsSaveTest)
 {
     if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
         throw new IOException("Fresh synthetic fixture directory required");
@@ -82,7 +91,9 @@ using var compoundStore = compoundPath is null ? null : new CompoundStore(compou
     Console.Out.Flush();
     Thread.Sleep(Timeout.Infinite);
 });
-var state = new ProbeState(root, sample, compoundStore, managed);
+using var windowsFixture = windowsSaveTest && OperatingSystem.IsWindows()
+    ? new WindowsSyntheticSave(root, ProbeState.SyntheticSources()) : null;
+var state = new ProbeState(root, sample, compoundStore, managed, windowsFixture);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
@@ -177,16 +188,18 @@ sealed class ProbeState
     readonly TrustedProject? sample;
     readonly CompoundStore? compoundStore;
     readonly ManagedProjectImport? managed;
+    readonly WindowsSyntheticSave? windowsFixture;
     int runActive;
     LegacyLoadedProject view;
     bool stale;
     int opens=1, schemaResponses, objectResponses, saves, commits, registryLoads;
     public Dictionary<string,string> Tokens {get;}=new();
-    public ProbeState(string root, TrustedProject? sample, CompoundStore? compoundStore, ManagedProjectImport? managed)
+    public ProbeState(string root, TrustedProject? sample, CompoundStore? compoundStore, ManagedProjectImport? managed, WindowsSyntheticSave? windowsFixture)
     {
         this.sample = sample;
         this.compoundStore = compoundStore;
         this.managed = managed;
+        this.windowsFixture = windowsFixture;
         if (managed is not null && OperatingSystem.IsLinux())
         {
             view = managed.View;
@@ -199,8 +212,13 @@ sealed class ProbeState
             return;
         }
         manifest = sample?.Manifest ?? Path.Combine(root, "project.cproj");
-        if (sample is null) CreateSynthetic(root);
-        view = LegacyLoadedProject.Open(manifest);
+        if (windowsFixture is not null && OperatingSystem.IsWindows()) view = windowsFixture.View;
+        else
+        {
+            if (sample is null)
+                foreach (var (name, source) in SyntheticSources()) File.WriteAllText(Path.Combine(root, name), source);
+            view = LegacyLoadedProject.Open(manifest);
+        }
         var common = Enumerable.Range(0, sample is null ? 6 : 1).Select(Id).ToArray();
         Add("writerA", common, common, [Schema]);
         Add("writerB", common, [Id(0)], [Schema]);
@@ -209,13 +227,20 @@ sealed class ProbeState
         else Add("host", common, [], [Schema]);
         foreach(string id in principals.Values.SelectMany(p=>p.Read).Distinct(StringComparer.Ordinal))values[id]=Make(view,id,1);
     }
-    void CreateSynthetic(string root)
+    internal static Dictionary<string, string> SyntheticSources()
     {
         var registrations=string.Join(" ",Enumerable.Range(0,400).Select(i=>$"element Item{i} object \"item{i}.celem\";"));
-        File.WriteAllText(manifest,"project Probe.App version \"1\" { element Public schema \"public.celem\"; element Secret schema \"secret.celem\"; "+registrations+" }");
-        File.WriteAllText(Path.Combine(root,"public.celem"),$"schema {Schema} {{ field Count single general int; field Name single general string; }}");
-        File.WriteAllText(Path.Combine(root,"secret.celem"),$"schema {Secret} {{ field Hidden single general string; }}");
-        for(int i=0;i<400;i++)File.WriteAllText(Path.Combine(root,$"item{i}.celem"),i==399?$"object {Id(i)} {{ use schema {Secret}; data Hidden = \"PRIVATE_VALUE\"; }}":$"object {Id(i)} {{ use schema {Schema}; data Count = {i}; data Name = \"Object {i}\"; }}");
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["project.cproj"] = "project Probe.App version \"1\" { element Public schema \"public.celem\"; element Secret schema \"secret.celem\"; "+registrations+" }",
+            ["public.celem"] = $"schema {Schema} {{ field Count single general int; field Name single general string; }}",
+            ["secret.celem"] = $"schema {Secret} {{ field Hidden single general string; }}"
+        };
+        for(int i=0;i<400;i++)
+            sources[$"item{i}.celem"] = i == 399
+                ? $"object {Id(i)} {{ use schema {Secret}; data Hidden = \"PRIVATE_VALUE\"; }}"
+                : $"object {Id(i)} {{ use schema {Schema}; data Count = {i}; data Name = \"Object {i}\"; }}";
+        return sources;
     }
 
     void Add(string name,string[] read,string[] write,string[] schemas)
@@ -376,7 +401,7 @@ sealed class ProbeState
             ? input.Field is null || !managed.Fields.ContainsKey(input.Field)
             : input.Field is not ("Count" or "Name") || sample is not null && input.Field != "Count")
             return Results.BadRequest(new { error = "Supported primitive field required" });
-        if (!OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsLinux() && !(OperatingSystem.IsWindows() && windowsFixture is not null))
             return Results.Json(new { error = "Save requires a Linux server (including WSL); input retained" }, statusCode: 501);
         bool persisted=false;
         try
@@ -384,7 +409,10 @@ sealed class ProbeState
             sample?.Verify(before.Values["Count"].GetInt32());
             saves++;
             var result = managed is not null && OperatingSystem.IsLinux()
-                ? managed.Save(input.Field, input.Value) : view.SaveData(input.Id,input.Field,input.Value);
+                ? managed.Save(input.Field, input.Value)
+                : windowsFixture is not null && OperatingSystem.IsWindows()
+                    ? windowsFixture.Save(input.Id,input.Field,input.Value)
+                    : view.SaveData(input.Id,input.Field,input.Value);
             registryLoads+=result.RegistryLoads;
             persisted=result.Receipt.Changed;
             var updates=new List<(string Id,ValueView View,Dictionary<string,JsonElement> Delta)>();
@@ -592,6 +620,7 @@ sealed class ProbeState
         lock (gate)
         {
             if (managed is not null) return "ERROR managed import only accepts object Save";
+            if (windowsFixture is not null) return "ERROR Windows acceptance only accepts object Save";
             if (sample is not null)
             {
                 var commandParts = command.Split(' ');

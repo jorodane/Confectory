@@ -30,6 +30,65 @@ prints the fixed route template and exception type, without paths, request
 values or credentials. Record that line and the OS/RID from the same
 terminal's `dotnet --info` when reporting an issue.
 
+## Native Windows Save acceptance candidate (unverified)
+
+The ordinary Windows entry still returns the unsupported Save response.
+Only the explicitly selected `--windows-save-test` mode enables the
+experimental host-specific writer, restricted to a newly created flat
+400-object synthetic fixture on a local fixed NTFS volume. Use a
+non-existing directory with the required name prefix. Do not select an
+existing project. From a native Windows PowerShell with the native .NET
+10 SDK, from this candidate checkout:
+
+```powershell
+dotnet --info
+dotnet build headless-core/LocalWebProbe/LocalWebProbe.csproj -c Release
+$probe = 'headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll'
+$fixture = Join-Path $env:TEMP ('confectory-win-test-' + [guid]::NewGuid().ToString('N'))
+dotnet $probe --windows-save-test $fixture 8765
+```
+
+Use `http://127.0.0.1:8765/` in two browser profiles with the writer and
+reader credentials. Connect, open six windows, claim Item0, change Count
+from 0 to 7, Save, and check the reader and a new reader session. The
+server prints the credentials locally; never paste them into a report.
+
+For automated native acceptance with Python and Playwright already
+installed, including an installed Chromium browser:
+
+```powershell
+python headless-core/probes/windows_web_save.py
+python headless-core/probes/windows_web_save.py --failure external-change
+python headless-core/probes/windows_web_save.py --failure read-only
+```
+
+The candidate shares the declaration parser, exact single-field candidate
+verification, local ownership checks, final projection verification and
+the existing HTTP/lease/delta path. Windows-specific observations use
+handle identities, attributes, single-link checks, ACLs and exact bytes.
+Ancestor directory handles exclude renames during the process lifetime;
+source handles deny competing write access during Save. A same-volume
+replacement uses File.Replace without ignoring metadata errors, retains a
+backup and verifies the resulting file identity, ACL, bytes and reopened
+declaration before acknowledging. Evidence is retained for inspection
+(up to 32 successful writes). A cooperating exclusive server and
+operator-controlled fresh fixture are required. An unrelated process
+running as the same account may still change a pathname during the
+replacement window, and this candidate does not claim a conditional
+atomic compare-and-swap against such writers. Uncertain replacement
+blocks further saves and preserves evidence. The original Linux direct
+Save, managed import, compound recovery and fixed execution modes retain
+their existing boundaries.
+
+Native Windows execution, NTFS replacement/ACL behavior, power loss and
+runtime compiler/DLL tracing on Windows have not been verified. This is
+an acceptance candidate, not a default Windows storage implementation.
+
+Official Windows API references:
+[handle identity](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle),
+[sharing and reparse controls](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
+[replacement and backup](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew).
+
 ## Boundary
 
 - The server opens one loaded registry. Initial bootstrap contains only

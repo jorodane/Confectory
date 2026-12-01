@@ -200,7 +200,7 @@ public static class DirectScalarSave
         }
     }
 
-    private static void VerifyDestination(LegacyRead read, string owner, string path, string kind)
+    internal static void VerifyDestination(LegacyRead read, string owner, string path, string kind)
     {
         var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required");
         if (PackPaths.Namespace(owner) != registry.Project.Namespace) throw new InvalidOperationException("Registered pack is read-only");
@@ -219,7 +219,7 @@ public static class DirectScalarSave
             throw new IOException("Direct Save requires one unlinked project-owned .celem locator");
     }
 
-    private static bool SameProjection(LegacySnapshot expected, LegacySnapshot actual) =>
+    internal static bool SameProjection(LegacySnapshot expected, LegacySnapshot actual) =>
         expected.Kind == actual.Kind && expected.Namespace == actual.Namespace &&
         expected.Packs.Select(row => (row.Path, row.SourceHash)).SequenceEqual(actual.Packs.Select(row => (row.Path, row.SourceHash))) &&
         expected.Elements.Select(row => (row.Declaration.Id, row.Path, row.SourceHash))

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="LegacyDemo" />
+    <InternalsVisibleTo Include="LocalWebProbe" />
     <ProjectReference Include="../Core/Core.csproj" />
     <ProjectReference Include="../../src/Confectory.Core/Confectory.Core.csproj" />
   </ItemGroup>

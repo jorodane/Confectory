@@ -26,7 +26,7 @@ public sealed class LegacyLoadedProject
     public int SourceReads => read.SourceReads;
     public int ParsedDocuments => statistics.ParsedDocuments.Count;
 
-    private LegacyLoadedProject(LegacyRead loaded)
+    internal LegacyLoadedProject(LegacyRead loaded)
     {
         registry = loaded.Registry ?? throw new InvalidOperationException("ProjectPack required");
         loaded.SealSavedSnapshot();
