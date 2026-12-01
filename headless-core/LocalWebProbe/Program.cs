@@ -10,7 +10,8 @@ if (args.FirstOrDefault() == "--target-collaboration-test")
 {
     if (args is not [_,var targetRoot,var targetPort])
         throw new ArgumentException("Usage: --target-collaboration-test FRESH_DIRECTORY PORT");
-    if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Target collaboration proof requires Linux");
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        throw new PlatformNotSupportedException("Target collaboration requires Linux or Windows");
     if (!int.TryParse(targetPort,out int collaborationPort) || collaborationPort is < 1024 or > 65535)
         throw new ArgumentException("Usage: --target-collaboration-test FRESH_DIRECTORY PORT");
     await TargetCollaborationProbe.Run(targetRoot,collaborationPort);

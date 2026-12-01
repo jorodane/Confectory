@@ -1,9 +1,12 @@
-"""Actual Linux Chromium target-only collaboration and durable field proof."""
+"""Native Chromium target-only collaboration and durable field proof."""
+import argparse
+import queue
+import stat
+import threading
 import json
 import os
 import re as regex
 from pathlib import Path
-import select
 import signal
 import socket
 import subprocess
@@ -16,7 +19,12 @@ import urllib.request
 from playwright.sync_api import Error, sync_playwright
 
 repo = Path(__file__).resolve().parents[2]
-evidence = Path(sys.argv[1]).resolve()
+parser=argparse.ArgumentParser()
+parser.add_argument("evidence",type=Path)
+parser.add_argument("--failure",choices=("external","readonly","hardlink","same-bytes"),default="external")
+args=parser.parse_args()
+evidence = args.evidence.resolve()
+windows=os.name=="nt"
 evidence.mkdir(parents=True, exist_ok=False)
 dotnet = os.environ["CONFECTORY_DOTNET"]
 dll = repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
@@ -220,7 +228,16 @@ def verify(browser,url,tokens,root):
         # A detected external field change cannot be overwritten or published.
         field(q,"Count").get_by_role("button",name="초안 취소").click()
         altered=root/"item0-Count.json"
-        altered.write_bytes(altered.read_bytes()+b" ")
+        if args.failure=="readonly":
+            altered.chmod(stat.S_IREAD)
+        elif args.failure=="hardlink":
+            os.link(altered,root/"unexpected-hardlink")
+        elif args.failure=="same-bytes":
+            substitute=root/"substitute"
+            substitute.write_bytes(altered.read_bytes())
+            substitute.replace(altered)
+        else:
+            altered.write_bytes(altered.read_bytes()+b" ")
         external=files(root)
         click_save(p,"Count")
         field(p,"Count").locator(".state").get_by_text(
@@ -228,7 +245,9 @@ def verify(browser,url,tokens,root):
         assert files(root)==external
         assert field(p,"Count").locator("input").input_value()=="10"
         confirmed(r,"Count",9)
-        print("PASS external field drift blocks persistence and keeps draft/confirmed reader")
+        if args.failure=="readonly":
+            altered.chmod(stat.S_IREAD|stat.S_IWRITE)
+        print("PASS storage failure blocks persistence and keeps draft/confirmed reader:",args.failure)
     finally:
         for context in contexts:context.close()
 
@@ -237,14 +256,21 @@ with tempfile.TemporaryDirectory(prefix="confectory-target-") as parent:
     root=Path(parent)/"store"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
-    command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),
-        dotnet,str(dll),"--target-collaboration-test",str(root),str(port)]
-    proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    command=[dotnet,str(dll),"--target-collaboration-test",str(root),str(port)]
+    if not windows:
+        command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
+    proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=not windows)
     try:
-        assert select.select([proc.stdout],[],[],20)[0]
-        first=proc.stdout.readline()
+        ready=queue.Queue()
+        threading.Thread(target=lambda:ready.put(proc.stdout.readline()),daemon=True).start()
+        first=ready.get(timeout=20)
         assert first.startswith("READY ")
         tokens=json.loads(first[6:])["tokens"]
+        if windows:
+            before=files(root)
+            competing=subprocess.run(command,capture_output=True,timeout=20)
+            assert competing.returncode!=0 and b"READY " not in competing.stdout
+            assert files(root)==before
         url=f"http://127.0.0.1:{port}"
         for _ in range(100):
             try:
@@ -252,15 +278,24 @@ with tempfile.TemporaryDirectory(prefix="confectory-target-") as parent:
             except OSError:time.sleep(.05)
         else:raise AssertionError("Server did not start")
         with sync_playwright() as playwright:
-            browser=playwright.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
+            browser=playwright.chromium.launch(
+                executable_path=os.environ.get("CONFECTORY_BROWSER") or (None if windows else "/usr/bin/chromium"),
+                headless=True,args=[] if windows else ["--no-sandbox"])
             try:verify(browser,url,tokens,root)
             finally:browser.close()
     finally:
-        if proc.poll() is None:os.killpg(proc.pid,signal.SIGTERM)
+        if proc.poll() is None:
+            if windows:proc.terminate()
+            else:os.killpg(proc.pid,signal.SIGTERM)
         try:proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid,signal.SIGKILL);proc.wait(timeout=10)
+            if windows:proc.kill()
+            else:os.killpg(proc.pid,signal.SIGKILL)
+            proc.wait(timeout=10)
         proc.stdout.close();proc.stderr.close()
+if windows:
+    print("PASS Windows browser and file checks (Linux syscall trace unavailable)")
+    sys.exit(0)
 lines=(evidence/"server.strace").read_text().splitlines()
 assert sum("execve(" in line for line in lines)==1
 assert not any(".dll" in line and (str(root) in line or "csc.dll" in line or "/targets/dotnet/" in line) for line in lines)

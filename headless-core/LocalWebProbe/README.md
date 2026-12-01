@@ -144,7 +144,7 @@ Official Windows API references:
 
 ## Target-only collaboration proof (separate opt-in mode)
 
-This Linux loopback mode is a disposable fixed-schema experiment with six
+This Linux and native Windows loopback mode is a disposable fixed-schema experiment with six
 synthetic objects, each having independently stored Count and Name fields.
 It leaves the existing claim-based modes unchanged.
 
@@ -153,7 +153,16 @@ dotnet build headless-core/LocalWebProbe -c Release
 dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --target-collaboration-test /tmp/new-target-collaboration-fixture 8765
 ```
 
-Use a fresh, nonexistent directory. Connect in two independent browser
+Use a fresh, nonexistent directory. On Windows, use native PowerShell
+with the .NET 10 SDK and a local fixed NTFS volume:
+
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release
+$fixture = Join-Path $env:TEMP ('confectory-target-' + [guid]::NewGuid().ToString('N'))
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --target-collaboration-test $fixture 8765
+```
+
+Connect in two independent browser
 profiles as writerA and writerB and open the same object. Each browser
 holds its own unsaved fields in memory. Typing triggers no request.
 Opening a window subscribes to that object's allowed targets.
@@ -198,13 +207,33 @@ modification or uncertain replacement blocks that target and preserves
 evidence; the server does not support concurrent outside writers,
 restart recovery, real-project import/export, or a general schema.
 A cooperating single-server/private-directory assumption is required.
-No power-loss or native Windows guarantee is claimed.
+Linux uses a private directory, a writer lease and directory flushes around
+replacement. Windows uses a protected inheritable ACL for the current user
+and NTFS handle, link count and ACL checks. Windows also keeps the previous
+record as replacement evidence and checks it before publishing. Both
+implementations inspect only the selected field and its replacement
+evidence after initialization. Same-account external interference in the
+replacement interval remains outside the single-server guarantee, and
+no power-loss durability is established.
 
 Run the actual multi-browser Linux tests after building:
 
 ```sh
 CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
   python headless-core/probes/target_collaboration.py /tmp/new-target-evidence
+```
+
+The same browser suite can be run from Windows PowerShell with Python,
+Playwright and its Chromium installed. Set `CONFECTORY_BROWSER` to a
+local Chromium executable if using an existing install.
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+$evidence = Join-Path $env:TEMP ('target-evidence-' + [guid]::NewGuid().ToString('N'))
+python headless-core/probes/target_collaboration.py $evidence
+python headless-core/probes/target_collaboration.py ($evidence + '-readonly') --failure readonly
+python headless-core/probes/target_collaboration.py ($evidence + '-hardlink') --failure hardlink
+python headless-core/probes/target_collaboration.py ($evidence + '-identity') --failure same-bytes
 ```
 
 ## Boundary

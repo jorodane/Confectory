@@ -1,13 +1,10 @@
 using System.Diagnostics;
 using System.Net;
-using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Confectory.Headless.Legacy;
 
 // Disposable, fixed-schema, single-server collaboration proof.
-[SupportedOSPlatform("linux")]
 internal sealed class TargetCollaborationProbe : IDisposable
 {
     const string SessionHeader = "X-Target-Session";
@@ -18,11 +15,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
     static string NewId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     static long Now() => Stopwatch.GetTimestamp();
     static long Deadline(int seconds) => Now() + seconds * Stopwatch.Frequency;
-    static readonly UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    readonly string root, leasePath;
-    readonly FileStream lease;
+    readonly TargetFieldStore store;
     readonly object gate = new();
     readonly Dictionary<string, Role> roles = new(StringComparer.Ordinal);
     readonly Dictionary<string, Session> sessions = new(StringComparer.Ordinal);
@@ -35,7 +30,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     sealed record Role(string Name, HashSet<string> Read, bool Write);
     sealed record Target(string Id, string Field);
     sealed record Saved(long Version, JsonElement Value);
-    sealed record Field(string Path, Saved Saved, LinuxSourceFiles.Fact Fact);
+    sealed record Field(TargetFieldFile File, Saved Saved);
     sealed record Notice(long Cursor, string Id, object Payload);
     sealed class Session(string id, Role role)
     {
@@ -67,12 +62,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     TargetCollaborationProbe(string directory)
     {
-        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        LinuxSourceFiles.RequireDirectories(Path.GetDirectoryName(root)!);
-        LinuxSourceFiles.CreatePrivateDirectory(root);
-        leasePath = Path.Combine(root, ".writer");
-        WriteNew(leasePath, []);
-        lease = LinuxSourceFiles.AcquireLease(leasePath);
+        store = TargetFieldStore.Create(directory);
         try
         {
             var ids = Enumerable.Range(0,Count).Select(Id).ToArray();
@@ -85,9 +75,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 AddField(i,"Count",JsonSerializer.SerializeToElement(i));
                 AddField(i,"Name",JsonSerializer.SerializeToElement($"Object {i}"));
             }
-            LinuxSourceFiles.FlushDirectory(root);
+            store.CompleteInitialization();
         }
-        catch { lease.Dispose(); throw; }
+        catch { store.Dispose(); throw; }
     }
 
     void AddRole(string name,string[] ids,bool write)
@@ -96,22 +86,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
         roles.Add(token,new(name,ids.ToHashSet(StringComparer.Ordinal),write));
         Tokens.Add(name,token);
     }
-    static void WriteNew(string path,byte[] bytes)
-    {
-        using var stream=new FileStream(path,new FileStreamOptions
-        {
-            Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,
-            UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite
-        });
-        stream.Write(bytes);
-        stream.Flush(true);
-    }
     void AddField(int index,string name,JsonElement value)
     {
-        string path=Path.Combine(root,$"item{index}-{name}.json");
         var saved=new Saved(1,value);
-        WriteNew(path,JsonSerializer.SerializeToUtf8Bytes(saved,Json));
-        fields.Add(new(Id(index),name),new(path,saved,LinuxSourceFiles.Capture(path)));
+        var file=store.CreateField($"item{index}-{name}.json",JsonSerializer.SerializeToUtf8Bytes(saved,Json));
+        fields.Add(new(Id(index),name),new(file,saved));
     }
 
     Role? Authenticate(HttpContext c)
@@ -282,32 +261,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
     Saved Persist(Target target,JsonElement value)
     {
         var field=fields[target];
-        LinuxSourceFiles.RequireDirectories(root);
-        if(File.GetUnixFileMode(root)!=Private)throw new IOException("Private store changed");
-        LinuxSourceFiles.VerifyLease(leasePath,lease);
-        var original=LinuxSourceFiles.Capture(field.Path);
-        if(!LinuxSourceFiles.Same(field.Fact,original))throw new IOException("Committed field changed externally");
         var saved=new Saved(checked(field.Saved.Version+1),value.Clone());
         byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(saved,Json);
-        string stage=Path.Combine(root,".stage-"+NewId());
-        WriteNew(stage,bytes);
-        var staged=LinuxSourceFiles.Capture(stage);
-        if(staged.Stat.Mode!=original.Stat.Mode||staged.Stat.Uid!=original.Stat.Uid||staged.Stat.Gid!=original.Stat.Gid||
-            !staged.Bytes.AsSpan().SequenceEqual(bytes))throw new IOException("Staged field metadata changed");
-        LinuxSourceFiles.FlushDirectory(root);
-        LinuxSourceFiles.VerifyLease(leasePath,lease);
-        if(!LinuxSourceFiles.Same(original,LinuxSourceFiles.Capture(field.Path))||
-            !LinuxSourceFiles.Same(staged,LinuxSourceFiles.Capture(stage)))throw new IOException("Field changed before replacement");
-        LinuxSourceFiles.Replace(stage,field.Path);
-        LinuxSourceFiles.FlushDirectory(root);
-        var actual=LinuxSourceFiles.Capture(field.Path);
-        if(!LinuxSourceFiles.SameIdentity(staged.Stat,actual.Stat)||actual.Stat.Mode!=staged.Stat.Mode||
-            actual.Stat.Uid!=staged.Stat.Uid||actual.Stat.Gid!=staged.Stat.Gid||!actual.Bytes.AsSpan().SequenceEqual(bytes))
-            throw new IOException("Persisted field verification failed");
-        var reopened=JsonSerializer.Deserialize<Saved>(actual.Bytes,Json);
+        var reopened=JsonSerializer.Deserialize<Saved>(field.File.Replace(bytes),Json);
         if(reopened is null||reopened.Version!=saved.Version||!JsonElement.DeepEquals(reopened.Value,saved.Value))
             throw new IOException("Persisted field could not be reopened");
-        fields[target]=new(field.Path,reopened,actual);
+        fields[target]=field with { Saved=reopened };
         return reopened;
     }
 
@@ -336,5 +295,5 @@ internal sealed class TargetCollaborationProbe : IDisposable
         Console.WriteLine("READY "+JsonSerializer.Serialize(new {port,tokens=state.Tokens}));
         await app.RunAsync();
     }
-    public void Dispose()=>lease.Dispose();
+    public void Dispose()=>store.Dispose();
 }
