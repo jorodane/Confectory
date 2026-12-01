@@ -18,7 +18,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -30,8 +30,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (Contains(source, destination) || Contains(destination, source))
             throw new IOException("Project source and overlay store must be disjoint");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination) :
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -48,27 +48,27 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
 
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell)
     {
-        using var imported = new ReadOnlyProjectImport(source, project, inspection: true);
+        using var imported = new ReadOnlyProjectImport(source, project, inspection: true, implementation, cell);
         return Project(imported.Name, imported.Namespace, imported.SourceAuthority,
-            imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray(), imported.VerifyCurrent);
+            imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray(), imported.VerifyCurrent, imported.Blueprint);
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell)
     {
         using var files = new WindowsProjectSource(source, destination);
-        var inventory = DeclarationInventory.Read(source, project, files.Observe);
+        var inventory = DeclarationInventory.Read(source, project, files.Observe, implementation, cell);
         files.VerifyCurrent();
         var loaded = LegacyLoadedProject.OpenObserved(Path.GetFullPath(project), files.ReadObserved);
         var objects = inventory.ProjectObjects(loaded);
         foreach (string schema in inventory.SchemaIds) _ = loaded.ReadSchema(schema);
         return Project(inventory.Name, loaded.Namespace, files.Authority(inventory.ProjectFile),
-            objects.Values.ToArray(), files.VerifyCurrent);
+            objects.Values.ToArray(), files.VerifyCurrent, inventory.Blueprint);
     }
 
-    static byte[] Project(string name, string projectNamespace, string authority, LoadedObject[] objects, Action verify)
+    static byte[] Project(string name, string projectNamespace, string authority, LoadedObject[] objects, Action verify, ObservedBlueprint? blueprint)
     {
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var projection = objects.Select(item =>
@@ -83,8 +83,14 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 .ToArray();
             return new TargetProjectObject(item.Id, scalar);
         }).ToArray();
+        OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
+        if (graph is not null)
+        {
+            if (projection.Any(item => item.Id == graph.ObjectId)) throw new InvalidDataException("Blueprint identity conflict");
+            projection = [.. projection, graph.Descriptor()];
+        }
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -103,8 +109,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (baseline.Compound is { } compound)
         {
             compound.Verify();
-            var descriptor = baseline.Objects.Single(item => item.Id == OverlayCompound.Id);
-            if (descriptor.Fields is not [var field] || field.Name != OverlayCompound.Field ||
+            var descriptor = baseline.Objects.Single(item => item.Id == compound.ObjectId);
+            if (descriptor.Fields is not [var field] || field.Name != compound.TargetCell ||
                 field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True)
                 throw new InvalidDataException("Compound baseline descriptor mismatch");
         }

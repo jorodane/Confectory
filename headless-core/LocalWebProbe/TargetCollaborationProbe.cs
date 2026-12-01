@@ -261,7 +261,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Ok();
     }
     object? Graph(RevisionTarget target, JsonElement value) =>
-        compound is not null && target == new RevisionTarget(OverlayCompound.Id, OverlayCompound.Field)
+        compound is not null && target == new RevisionTarget(compound.ObjectId, compound.TargetCell)
             ? compound.View(value.GetBoolean()) : null;
 
     bool Valid(RevisionTarget target,JsonElement value) => descriptors.TryGetValue(target,out var field)&&

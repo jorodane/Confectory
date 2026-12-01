@@ -1,20 +1,33 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Confectory.Core;
+using Confectory.Headless.Legacy;
+using System.Text.Json.Serialization;
 
 // Fixed graph admission for the collaboration proof. A journal value is the
 // presence of this actual owned compound subtree, including its incident edges.
-internal sealed record OverlayCompound(string Graph, Dictionary<string, byte[]> Sources)
+internal sealed record OverlayCompound(string Graph, Dictionary<string, byte[]> Sources, ObservedBlueprint? Imported = null)
 {
     public const string Id = "Probe.Overlay::CompoundBlueprint";
     public const string Field = CompoundDraft.Cell;
     public const string Type = "compound";
+
+    [JsonIgnore] public string ObjectId => Imported?.Implementation ?? Id;
+    [JsonIgnore] public string TargetCell => Imported?.Cell ?? Field;
+
+    public static OverlayCompound FromProject(ObservedBlueprint blueprint) => new("", [], blueprint);
 
     public static OverlayCompound Create() =>
         new(CompoundDraft.Read().ToJsonString(), CompoundDraft.SourceRecords());
 
     public void Verify()
     {
+        if (Imported is not null)
+        {
+            if (Graph != "" || Sources.Count != 0) throw new InvalidDataException("Conflicting compound sources");
+            Imported.Verify();
+            return;
+        }
         var expected = Create();
         if (Graph != expected.Graph || Sources.Count != expected.Sources.Count ||
             expected.Sources.Any(pair => !Sources.TryGetValue(pair.Key, out var bytes) ||
@@ -23,12 +36,12 @@ internal sealed record OverlayCompound(string Graph, Dictionary<string, byte[]> 
         _ = View(false);
     }
 
-    public TargetProjectObject Descriptor() => new(Id,
-        [new(Field, Type, true, JsonSerializer.SerializeToElement(true))]);
+    public TargetProjectObject Descriptor() => new(ObjectId,
+        [new(TargetCell, Type, true, JsonSerializer.SerializeToElement(true))]);
 
     public JsonObject View(bool present)
     {
-        var graph = JsonNode.Parse(Graph)!.AsObject();
-        return present ? graph : BlueprintCellRemoval.Remove(graph, Field);
+        var graph = Imported is null ? JsonNode.Parse(Graph)!.AsObject() : ObservedBlueprint.ParseObject(Imported.GraphBytes);
+        return present ? graph : BlueprintCellRemoval.Remove(graph, TargetCell);
     }
 }

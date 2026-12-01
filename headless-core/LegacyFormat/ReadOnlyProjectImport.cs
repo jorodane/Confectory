@@ -18,6 +18,7 @@ public sealed class ReadOnlyProjectImport : IDisposable
     long totalBytes;
 
     internal string ProjectFile { get; }
+    internal ObservedBlueprint? Blueprint { get; }
     internal IReadOnlyDictionary<string, LinuxSourceFiles.Fact> Sources => sources;
     internal string SourceAuthority => JsonData.Digest(new
     {
@@ -36,12 +37,13 @@ public sealed class ReadOnlyProjectImport : IDisposable
     public ReadOnlyProjectImport(string projectRoot, string selectedFile)
         : this(projectRoot, selectedFile, inspection: false) { }
 
-    internal ReadOnlyProjectImport(string projectRoot, string selectedFile, bool inspection)
+    internal ReadOnlyProjectImport(string projectRoot, string selectedFile, bool inspection, string? implementation = null, string? cell = null)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot));
         LinuxSourceFiles.RequireDirectories(root);
         string selected = Path.GetFullPath(selectedFile);
-        var inventory = DeclarationInventory.Read(root, selected, path => Observe(path).Bytes);
+        var inventory = DeclarationInventory.Read(root, selected, path => Observe(path).Bytes, implementation, cell);
+        Blueprint = inventory.Blueprint;
         ProjectFile = inventory.ProjectFile;
         VerifySources();
 

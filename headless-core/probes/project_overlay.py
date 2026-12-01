@@ -19,8 +19,10 @@ repo=Path(__file__).resolve().parents[2]
 dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
 dotnet=os.environ["CONFECTORY_DOTNET"]
 windows=os.name=="nt"
-compound = "--compound" in sys.argv[2:]
-compound_id = "Probe.Overlay::CompoundBlueprint"
+declared = "--declared-blueprint" in sys.argv[2:]
+compound = declared or "--compound" in sys.argv[2:]
+compound_id = "Sample.Warehouse::PairBody" if declared else "Probe.Overlay::CompoundBlueprint"
+compound_cell = "group" if declared else "other"
 
 
 def assert_store_entries(store):
@@ -61,6 +63,13 @@ def fixture(root):
           data Quantity = 12; data Label = "{name}"; data Active = true;
         }}''')
     (root/"child.celem").write_text(f"object Sample.Warehouse::Child extends {parent} {{ }}")
+    if declared:
+        manifest = root/"warehouse.cproj"
+        manifest.write_text(manifest.read_text().rstrip()[:-1] +
+            'element Pair function "pair.celem"; element PairBody implementation "pair-body.celem"; }')
+        files = json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-blueprint-fixture"]))
+        for filename,content in files.items():
+            (root/filename).write_text(content,encoding="utf-8")
     return root/"warehouse.cproj"
 
 
@@ -71,6 +80,8 @@ def server(source,project,store,resume=False):
     trace=evidence/((f"resume-{time.monotonic_ns()}.strace") if resume else "import.strace")
     args=["--resume-project-overlay-test",str(store),str(port)] if resume else [
         "--project-overlay-compound-test" if compound else "--project-overlay-test",str(source),str(project),str(store),str(port)]
+    if declared and not resume:
+        args = ["--project-overlay-blueprint-test",str(source),str(project),str(store),compound_id,compound_cell,str(port)]
     command=[dotnet,str(dll),*args]
     if not windows:
         command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(trace),*command]
@@ -154,12 +165,16 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
     base=Path(folder);source=base/"project";store=base/"overlay"
     project=fixture(source);original=snapshot(source)
     inside=source/"unwanted-overlay"
-    refused=subprocess.run([dotnet,str(dll),"--project-overlay-test",str(source),str(project),str(inside),"8765"],
+    def import_command(candidate,manifest,destination):
+        args = ["--project-overlay-blueprint-test",str(candidate),str(manifest),str(destination),compound_id,compound_cell,"8765"] if declared else [
+            "--project-overlay-test",str(candidate),str(manifest),str(destination),"8765"]
+        return [dotnet,str(dll),*args]
+    refused=subprocess.run(import_command(source,project,inside),
         capture_output=True,timeout=15)
     assert refused.returncode!=0 and not inside.exists() and snapshot(source)==original
     def refuse(candidate,manifest):
         destination=base/"refused"
-        result=subprocess.run([dotnet,str(dll),"--project-overlay-test",str(candidate),str(manifest),str(destination),"8765"],
+        result=subprocess.run(import_command(candidate,manifest,destination),
             capture_output=True,timeout=15)
         assert result.returncode!=0 and b"READY " not in result.stdout and not destination.exists()
 
@@ -186,6 +201,29 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
     finally:
         if windows:(linked/"local").rmdir()
         else:(linked/"local").unlink()
+    if declared:
+        node = source/"other-inner.node.json"
+        original_node = node.read_bytes()
+        record = json.loads(original_node)
+        record["definitionHash"] = "stale"
+        node.write_text(json.dumps(record),encoding="utf-8")
+        try:refuse(source,project)
+        finally:node.write_bytes(original_node)
+        node.write_bytes(original_node[:-1] + b',"source":"duplicate"}')
+        try:refuse(source,project)
+        finally:node.write_bytes(original_node)
+        graph_path = source/"graph.json"
+        original_graph = graph_path.read_bytes()
+        invalid_graph = json.loads(original_graph)
+        invalid_graph["nodes"][1]["graph"]["nodes"][0]["implementation"] = "../outside.node.json"
+        graph_path.write_text(json.dumps(invalid_graph),encoding="utf-8")
+        try:refuse(source,project)
+        finally:graph_path.write_bytes(original_graph)
+        alias = base/"node-alias.json"
+        os.link(node,alias)
+        try:refuse(source,project)
+        finally:alias.unlink()
+        assert snapshot(source)==original
     print("PASS linked source refusals and disjoint store boundary")
 
     browser=pw.chromium.launch(
@@ -225,14 +263,14 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                 save(p,"Active");confirmed(r,"Active",False)
                 if compound:
                     for page in (p,q,r):select_object(page,compound_id)
-                    graph = lambda page: json.loads(field(page,"other",compound_id).locator(".compound-graph").inner_text())
+                    graph = lambda page: json.loads(field(page,compound_cell,compound_id).locator(".compound-graph").inner_text())
                     initial_graph = graph(p)
                     assert graph(q) == graph(r) == initial_graph
-                    assert [node["id"] for node in initial_graph["nodes"]] == ["before","other","after"]
+                    assert [node["id"] for node in initial_graph["nodes"]] == ["before",compound_cell,"after"]
                     assert [node["id"] for node in initial_graph["nodes"][1]["graph"]["nodes"]] == ["inner","tail"]
-                    compound_p = field(p,"other",compound_id)
-                    compound_q = field(q,"other",compound_id)
-                    compound_r = field(r,"other",compound_id)
+                    compound_p = field(p,compound_cell,compound_id)
+                    compound_q = field(q,compound_cell,compound_id)
+                    compound_r = field(r,compound_cell,compound_id)
                     assert compound_r.locator("select").is_disabled()
                     before = len(posted)
                     compound_p.locator("select").select_option("false")
@@ -251,7 +289,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                     assert [node["id"] for node in removed_graph["nodes"]] == ["before","after"]
                     assert removed_graph["edges"] == [{"from":"before","to":"after","port":"next"},{"from":"after","to":"exit:return","port":"next"}]
                     assert removed_graph["exits"] == initial_graph["exits"]
-                    assert propose_status(p,tokens["writerA"],compound_id,"other") == 409
+                    assert propose_status(p,tokens["writerA"],compound_id,compound_cell) == 409
                     assert all(set(body)=={"id","field","version"} for route,body in posted if route=="propose")
                 assert snapshot(source)==original
                 assert (store/"baseline.json").read_bytes()==baseline
@@ -291,6 +329,11 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
         assert journal_path.read_bytes() == complete + b"x"
         journal_path.write_bytes(complete)
         print("PASS explicit fixed-function build at confirmed revision, repeated run, stale and partial-tail refusal")
+        if declared:
+            lower_args = [dotnet,str(dll),"--lower-overlay-blueprint-test",str(store)]
+            deleted_lowering = json.loads(subprocess.check_output([*lower_args,"5",compound_id]))
+            assert deleted_lowering["nodes"] == ["before","after"]
+            assert snapshot(store) == store_before_build
         if compound:
             with server(source,project,store,resume=True) as (url,tokens,trace):
                 a,p,_=enter(browser,url,tokens["writerA"])
@@ -298,13 +341,19 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                 try:
                     for page in (p,r):select_object(page,compound_id)
                     assert graph(p) == graph(r) == removed_graph
-                    compound_p = field(p,"other",compound_id)
+                    compound_p = field(p,compound_cell,compound_id)
                     compound_p.locator("select").select_option("true")
                     compound_p.get_by_role("button",name="그룹 Undo 저장").click()
-                    field(r,"other",compound_id).locator(".confirmed").get_by_text("복합 셀 포함",exact=True).wait_for()
+                    field(r,compound_cell,compound_id).locator(".confirmed").get_by_text("복합 셀 포함",exact=True).wait_for()
                     assert graph(r) == initial_graph
                 finally:a.close();b.close()
             assert (store/"baseline.json").read_bytes() == baseline
+            if declared:
+                restored_lowering = json.loads(subprocess.check_output([*lower_args,"6",compound_id]))
+                assert restored_lowering["nodes"] == ["before",compound_cell+"/inner",compound_cell+"/tail","after"]
+                assert restored_lowering["bodyHash"] != deleted_lowering["bodyHash"]
+                assert restored_lowering == json.loads(subprocess.check_output([*lower_args,"6",compound_id]))
+                print("PASS explicit confirmed Blueprint lowering sees removal and restored children")
             # Verify the two complete structural operations share the scalar journal.
             import struct
             data = (store/"confirmed.journal").read_bytes()
@@ -319,7 +368,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
             for commit,value in zip(commits[-2:],(False,True)):
                 assert len(commit["Changes"]) == 1
                 change = commit["Changes"][0]
-                assert change["Target"] == {"ObjectId":compound_id,"FieldId":"other"} and change["Value"] is value
+                assert change["Target"] == {"ObjectId":compound_id,"FieldId":compound_cell} and change["Value"] is value
         with server(source,project,store,resume=True) as (url,tokens,trace):
             assert_store_entries(store)
             context,page,_=enter(browser,url,tokens["reader"])

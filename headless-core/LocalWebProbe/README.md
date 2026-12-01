@@ -950,3 +950,62 @@ Linux acceptance checks rejection without a journal write, stale
 revision refusal, exact edge splicing and group restoration, source
 retention, two restarts and scalar/structure entries in the same
 journal. Native Windows runtime of this extension remains unverified.
+
+### Project-declared Blueprint admission
+
+The host can select a registered local implementation and a root compound
+cell at import instead of attaching the fixed graph:
+
+```powershell
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --project-overlay-blueprint-test $source (Join-Path $source 'warehouse.cproj') $fixture 'Sample.Warehouse::PairBody' group 8765
+```
+
+The initial supported declaration slice is exactly one project-local
+function and its direct implementation with one common Blueprint body,
+no imports, no entry or target declaration, and an owned serial nested
+graph accepted by the existing removal validator. All other elements
+must remain within the declaration-only schema/object scope. Every
+graph and authored node record must be an in-root relative file with
+a unique observed identity. The shared inventory permits these files
+only in this explicit mode. Both the original graph and the graph after
+removal must pass the existing typed node definition validation;
+duplicate JSON properties, stale node hashes, paths outside the root,
+shared/missing records and unsupported graphs are refused at admission.
+
+The baseline retains the original graph and every authored node record
+as exact bytes. The existing target protocol stores a single presence
+delta addressed by the actual implementation ID and selected cell ID.
+The browser's approved delete and group Undo project the appropriate
+graph, including connections, from those bytes. The original files are
+read-only. Reopening uses the same resume command and confirmed journal.
+
+After stopping the server, explicitly request the current confirmed
+revision's existing Blueprint lowering:
+
+```powershell
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --lower-overlay-blueprint-test $fixture 5 'Sample.Warehouse::PairBody'
+```
+
+The receipt contains an identity, revision, generated-body hash and
+included qualified node IDs. This consumes the confirmed graph and its
+retained authored records through the existing lowering operation.
+It does not invoke Roslyn, load a project DLL, execute code, or publish
+generated source. General project Build/Run still requires complete
+approved target, dependency and executable-input admission. The scalar
+fixture build remains available separately.
+
+Native acceptance uses the previously installed browser harness with
+`--declared-blueprint`:
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+$evidence = Join-Path $env:TEMP ('overlay-declared-' + [guid]::NewGuid().ToString('N'))
+python headless-core/probes/project_overlay.py $evidence --declared-blueprint
+```
+
+This emits a normal-format temporary fixture with current definition
+hashes, imports it, rejects stale and linked inputs, executes deletion
+and Undo through independent browser sessions, checks exact source
+bytes, and compares confirmed lowering before and after Undo. The
+original project is never edited. Native Windows runtime of this
+extension has not been verified here.
