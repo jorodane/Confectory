@@ -142,6 +142,71 @@ Official Windows API references:
 [sharing and reparse controls](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
 [replacement and backup](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew).
 
+## Target-only collaboration proof (separate opt-in mode)
+
+This Linux loopback mode is a disposable fixed-schema experiment with six
+synthetic objects, each having independently stored Count and Name fields.
+It leaves the existing claim-based modes unchanged.
+
+```sh
+dotnet build headless-core/LocalWebProbe -c Release
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --target-collaboration-test /tmp/new-target-collaboration-fixture 8765
+```
+
+Use a fresh, nonexistent directory. Connect in two independent browser
+profiles as writerA and writerB and open the same object. Each browser
+holds its own unsaved fields in memory. Typing triggers no request.
+Opening a window subscribes to that object's allowed targets.
+
+Save first sends only object ID, field ID and the confirmed field
+revision. The server keeps pending proposal metadata and participant
+responses, and sends the target, proposer and routing information to
+subscribed authorized viewers. It never receives the draft, proposed
+value, previous value, diff, value hash or dirty-field inventory during
+negotiation. Each writable viewer checks overlap locally. A clean
+target approves automatically; an overlapping draft presents approve
+or rebut buttons. Rejecting cancels the proposal and keeps both drafts.
+The actual proposed value is submitted only after a grant bound to
+the proposing session, proposal ID, target and exact field revision.
+After verified persistence the server emits the committed field delta.
+
+For this proof, all writable subscribed sessions must respond; read-only
+viewers receive metadata and confirmed values without a veto.
+While a vote or outgoing proposal is unresolved, the corresponding
+field is frozen in that client; other fields remain editable.
+Approval by an overlapping editor preserves that editor's dirty text
+with its old base revision, so it cannot overwrite the new value.
+Concurrent proposals for the same field cancel rather than choose a
+winner. Different fields have independent versions and pending slots.
+A newly opened or closed writable subscription cancels unresolved proposals
+for that object. Read-only membership does not cancel proposals. Connections idle for 40 seconds and unanswered proposals
+after 25 seconds expire and cancel. Duplicate/late/incorrect grants are
+rejected. These timeout, read-only, membership and conflict policies are
+experiment defaults, subject to product decisions. Fixed test grants
+are server-owned; dynamic permission policy is outside this proof.
+No automatic retry or replay of a draft after network uncertainty;
+the browser keeps its current in-memory text and stops interaction
+if its session is lost. Refreshing the page discards local memory.
+
+The server exclusively owns a freshly created private directory. A
+single field's small value/version record is staged, flushed, checked
+for exact prior bytes and identity/permissions, atomically replaced,
+then physically reopened before publication. Other field files are
+untouched. No legacy project parsing, compiler, DLL execution or
+arbitrary source paths are involved in Save. Detected external
+modification or uncertain replacement blocks that target and preserves
+evidence; the server does not support concurrent outside writers,
+restart recovery, real-project import/export, or a general schema.
+A cooperating single-server/private-directory assumption is required.
+No power-loss or native Windows guarantee is claimed.
+
+Run the actual multi-browser Linux tests after building:
+
+```sh
+CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
+  python headless-core/probes/target_collaboration.py /tmp/new-target-evidence
+```
+
 ## Boundary
 
 - The server opens one loaded registry. Initial bootstrap contains only

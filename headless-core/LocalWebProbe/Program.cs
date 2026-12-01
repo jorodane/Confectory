@@ -6,6 +6,16 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if (args.FirstOrDefault() == "--target-collaboration-test")
+{
+    if (args is not [_,var targetRoot,var targetPort])
+        throw new ArgumentException("Usage: --target-collaboration-test FRESH_DIRECTORY PORT");
+    if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Target collaboration proof requires Linux");
+    if (!int.TryParse(targetPort,out int collaborationPort) || collaborationPort is < 1024 or > 65535)
+        throw new ArgumentException("Usage: --target-collaboration-test FRESH_DIRECTORY PORT");
+    await TargetCollaborationProbe.Run(targetRoot,collaborationPort);
+    return;
+}
 if (args is ["--import-readonly", var importRoot, var importProject, var importPort])
 {
     if (!int.TryParse(importPort, out int selectedPort) || selectedPort is < 1024 or > 65535)
