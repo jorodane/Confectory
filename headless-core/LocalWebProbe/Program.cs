@@ -26,14 +26,14 @@ if (args.FirstOrDefault() is "--target-collaboration-test" or "--resume-target-c
     await TargetCollaborationProbe.Run(args[1], collaborationPort, objects, args[0] == "--target-collaboration-test");
     return;
 }
-if (args.FirstOrDefault() is "--project-overlay-test" or "--resume-project-overlay-test")
+if (args.FirstOrDefault() is "--project-overlay-test" or "--project-overlay-compound-test" or "--resume-project-overlay-test")
 {
     if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
         throw new PlatformNotSupportedException("Project overlay requires Linux or Windows");
-    if (args is ["--project-overlay-test",var sourceRoot,var project,var overlayStore,var portText] &&
+    if (args is [("--project-overlay-test" or "--project-overlay-compound-test"),var sourceRoot,var project,var overlayStore,var portText] &&
         int.TryParse(portText,out int createPort) && createPort is >= 1024 and <= 65535)
     {
-        var baseline=TargetProjectBaseline.Import(sourceRoot,project,overlayStore);
+        var baseline=TargetProjectBaseline.Import(sourceRoot,project,overlayStore,args[0] == "--project-overlay-compound-test");
         await TargetCollaborationProbe.Run(overlayStore,createPort,0,create:true,overlay:true,imported:baseline);
         return;
     }
@@ -43,7 +43,7 @@ if (args.FirstOrDefault() is "--project-overlay-test" or "--resume-project-overl
         await TargetCollaborationProbe.Run(existingStore,resumePort,0,create:false,overlay:true);
         return;
     }
-    throw new ArgumentException("Usage: --project-overlay-test SOURCE_ROOT PROJECT.cproj NEW_STORE PORT or --resume-project-overlay-test STORE PORT");
+    throw new ArgumentException("Usage: --project-overlay-test (or --project-overlay-compound-test) SOURCE_ROOT PROJECT.cproj NEW_STORE PORT or --resume-project-overlay-test STORE PORT");
 }
 if (args is ["--import-readonly", var importRoot, var importProject, var importPort])
 {

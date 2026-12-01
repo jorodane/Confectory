@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Confectory.Core;
 
@@ -38,6 +39,15 @@ static class CompoundDraft
         JsonData.Digest(new { graph = Graph, project, node });
 
     public static JsonObject Read() => JsonNode.Parse(Graph)!.AsObject();
+
+    public static Dictionary<string, byte[]> SourceRecords() => BlueprintTree.Nodes(Read())
+        .Where(cell => cell.Node["implementation"] is not null)
+        .ToDictionary(cell => cell.Node["implementation"]!.GetValue<string>(), cell =>
+            JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = 1, node = cell.Key,
+                source = cell.Key == "before" ? "return 0;" : "return;"
+            }), StringComparer.Ordinal);
 
     public static IResult Remove(string revision)
     {

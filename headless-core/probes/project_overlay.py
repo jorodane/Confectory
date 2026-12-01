@@ -19,6 +19,8 @@ repo=Path(__file__).resolve().parents[2]
 dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
 dotnet=os.environ["CONFECTORY_DOTNET"]
 windows=os.name=="nt"
+compound = "--compound" in sys.argv[2:]
+compound_id = "Probe.Overlay::CompoundBlueprint"
 
 
 def assert_store_entries(store):
@@ -66,9 +68,9 @@ def fixture(root):
 def server(source,project,store,resume=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
-    trace=evidence/("resume.strace" if resume else "import.strace")
+    trace=evidence/((f"resume-{time.monotonic_ns()}.strace") if resume else "import.strace")
     args=["--resume-project-overlay-test",str(store),str(port)] if resume else [
-        "--project-overlay-test",str(source),str(project),str(store),str(port)]
+        "--project-overlay-compound-test" if compound else "--project-overlay-test",str(source),str(project),str(store),str(port)]
     command=[dotnet,str(dll),*args]
     if not windows:
         command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(trace),*command]
@@ -221,6 +223,36 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                 assert field(q,"Quantity").locator("input").input_value()=="21"
                 field(p,"Active").locator("select").select_option("false")
                 save(p,"Active");confirmed(r,"Active",False)
+                if compound:
+                    for page in (p,q,r):select_object(page,compound_id)
+                    graph = lambda page: json.loads(field(page,"other",compound_id).locator(".compound-graph").inner_text())
+                    initial_graph = graph(p)
+                    assert graph(q) == graph(r) == initial_graph
+                    assert [node["id"] for node in initial_graph["nodes"]] == ["before","other","after"]
+                    assert [node["id"] for node in initial_graph["nodes"][1]["graph"]["nodes"]] == ["inner","tail"]
+                    compound_p = field(p,"other",compound_id)
+                    compound_q = field(q,"other",compound_id)
+                    compound_r = field(r,"other",compound_id)
+                    assert compound_r.locator("select").is_disabled()
+                    before = len(posted)
+                    compound_p.locator("select").select_option("false")
+                    compound_q.locator("select").select_option("false")
+                    assert len(posted) == before
+                    before_journal = (store/"confirmed.journal").read_bytes()
+                    compound_p.get_by_role("button",name="복합 셀 삭제 저장").click()
+                    compound_q.get_by_role("button",name="반박").click()
+                    compound_p.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                    assert graph(r) == initial_graph and (store/"confirmed.journal").read_bytes() == before_journal
+                    assert compound_p.locator("select").input_value() == compound_q.locator("select").input_value() == "false"
+                    compound_q.get_by_role("button",name="초안 취소").click()
+                    compound_p.get_by_role("button",name="복합 셀 삭제 저장").click()
+                    compound_r.locator(".confirmed").get_by_text("복합 셀 제거",exact=True).wait_for()
+                    removed_graph = graph(r)
+                    assert [node["id"] for node in removed_graph["nodes"]] == ["before","after"]
+                    assert removed_graph["edges"] == [{"from":"before","to":"after","port":"next"},{"from":"after","to":"exit:return","port":"next"}]
+                    assert removed_graph["exits"] == initial_graph["exits"]
+                    assert propose_status(p,tokens["writerA"],compound_id,"other") == 409
+                    assert all(set(body)=={"id","field","version"} for route,body in posted if route=="propose")
                 assert snapshot(source)==original
                 assert (store/"baseline.json").read_bytes()==baseline
                 if not windows:
@@ -232,11 +264,12 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
         source.rename(base/"offline-source")
         build_args = [dotnet, str(dll), "--build-overlay-scalar-test", str(store)]
         store_before_build = snapshot(store)
+        revision = 5 if compound else 4
         for _ in range(2):
-            built = subprocess.run([*build_args, "4", shelf, "Quantity"],
+            built = subprocess.run([*build_args, str(revision), shelf, "Quantity"],
                 capture_output=True, text=True, timeout=120, check=True)
             receipt = json.loads(built.stdout)
-            assert receipt["revision"] == 4 and receipt["value"] == 20 and receipt["result"] == 40
+            assert receipt["revision"] == revision and receipt["value"] == 20 and receipt["result"] == 40
             assert receipt["counters"] == {"compilerInvocations": 1, "dynamicAssemblyLoads": 1}
             output = Path(receipt["output"])
             try:
@@ -244,7 +277,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
             finally:
                 import shutil
                 shutil.rmtree(output)
-        stale = subprocess.run([*build_args, "3", shelf, "Quantity"],
+        stale = subprocess.run([*build_args, str(revision - 1), shelf, "Quantity"],
             capture_output=True, timeout=30)
         assert stale.returncode != 0 and b"Exact current confirmed overlay revision required" in stale.stderr
         assert snapshot(store) == store_before_build
@@ -252,17 +285,50 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
         journal_path = store/"confirmed.journal"
         complete = journal_path.read_bytes()
         journal_path.write_bytes(complete + b"x")
-        partial = subprocess.run([*build_args, "4", shelf, "Quantity"],
+        partial = subprocess.run([*build_args, str(revision), shelf, "Quantity"],
             capture_output=True, timeout=30)
         assert partial.returncode != 0 and b"Incomplete journal; resume required" in partial.stderr
         assert journal_path.read_bytes() == complete + b"x"
         journal_path.write_bytes(complete)
         print("PASS explicit fixed-function build at confirmed revision, repeated run, stale and partial-tail refusal")
+        if compound:
+            with server(source,project,store,resume=True) as (url,tokens,trace):
+                a,p,_=enter(browser,url,tokens["writerA"])
+                b,r,_=enter(browser,url,tokens["reader"])
+                try:
+                    for page in (p,r):select_object(page,compound_id)
+                    assert graph(p) == graph(r) == removed_graph
+                    compound_p = field(p,"other",compound_id)
+                    compound_p.locator("select").select_option("true")
+                    compound_p.get_by_role("button",name="그룹 Undo 저장").click()
+                    field(r,"other",compound_id).locator(".confirmed").get_by_text("복합 셀 포함",exact=True).wait_for()
+                    assert graph(r) == initial_graph
+                finally:a.close();b.close()
+            assert (store/"baseline.json").read_bytes() == baseline
+            # Verify the two complete structural operations share the scalar journal.
+            import struct
+            data = (store/"confirmed.journal").read_bytes()
+            pos = len(b"CFCT-DELTA-1\n") + 32
+            commits = []
+            while pos < len(data):
+                size, inverse = struct.unpack_from("<ii",data,pos)
+                assert inverse == ~size
+                commits.append(json.loads(data[pos+8:pos+8+size]))
+                pos += 8 + size + 32
+            assert [commit["Revision"] for commit in commits] == list(range(1,7))
+            for commit,value in zip(commits[-2:],(False,True)):
+                assert len(commit["Changes"]) == 1
+                change = commit["Changes"][0]
+                assert change["Target"] == {"ObjectId":compound_id,"FieldId":"other"} and change["Value"] is value
         with server(source,project,store,resume=True) as (url,tokens,trace):
             assert_store_entries(store)
             context,page,_=enter(browser,url,tokens["reader"])
             try:
                 confirmed(page,"Quantity",20);confirmed(page,"Label","합쳐짐");confirmed(page,"Active",False)
+                if compound:
+                    select_object(page,compound_id)
+                    assert graph(page) == initial_graph
+                    print("PASS compound delete and grouped Undo preserve graph edges, retained baseline/source bytes and shared revision history across restarts")
             finally:context.close()
             writer,page,_=enter(browser,url,tokens["writerA"])
             try:

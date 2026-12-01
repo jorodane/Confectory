@@ -48,7 +48,10 @@ function render(field){
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected;
   field.reset.disabled=!field.dirty||locked||!connected;
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
-  field.confirmed.textContent='확정값 '+JSON.stringify(field.saved.value);
+  field.confirmed.textContent=field.type==='compound'
+    ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
+  if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
+  if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':'복합 셀 삭제 저장';
 }
 function matchesInput(field,value){
   if(field.type!=='int')return field.input.value===String(value);
@@ -69,8 +72,9 @@ function setSaved(field,saved){
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const label=document.createElement('label');label.textContent=name;
-  const input=document.createElement(saved.type==='bool'?'select':'input');
-  if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
+  const input=document.createElement(['bool','compound'].includes(saved.type)?'select':'input');
+  if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
+  else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else input.type=saved.type==='int'?'number':'text';
   input.value=String(saved.value);label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
@@ -87,6 +91,11 @@ function addField(row,name,saved){
     render(field);
   };
   section.append(label,confirmed,field.save,field.reset,field.approve,field.deny,state);
+  if(saved.type==='compound'){
+    field.graph=document.createElement('pre');field.graph.className='compound-graph';
+    field.graph.style.cssText='max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
+    section.append(field.graph);
+  }
   row.card.append(section);row.fields.set(name,field);render(field);
 }
 async function openObject(id){
@@ -128,7 +137,7 @@ function target(field,version){return {id:field.row.id,field:field.name,version}
 async function propose(field){
   if(field.pending||field.incoming||!field.dirty)return;
   const text=field.input.value;
-  const value=field.type==='int'?Number(text):field.type==='bool'?text==='true':text;
+  const value=field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
@@ -201,7 +210,7 @@ function handle(event){
   }else if(event.kind==='committed'){
     if(field.pending?.id===event.proposal){field.pending=null;field.dirty=false}
     if(field.incoming?.id===event.proposal)field.incoming=null;
-    setSaved(field,{version:event.version,value:event.value});
+    setSaved(field,{version:event.version,value:event.value,graph:event.graph});
     field.state.textContent=field.dirty?'확정값 변경 · 초안 보존':'확정 저장';
   }
 }

@@ -10,14 +10,7 @@ sealed class CompoundStore : IDisposable
     const string OriginalDirectory = "original";
     const string AuthorityFile = ".authority";
     const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-    static readonly Dictionary<string, byte[]> OriginalRecords = BlueprintTree.Nodes(CompoundDraft.Read())
-        .Where(cell => cell.Node["implementation"] is not null)
-        .ToDictionary(cell => cell.Node["implementation"]!.GetValue<string>(), cell =>
-            JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                schema = 1, node = cell.Key,
-                source = cell.Key == "before" ? "return 0;" : "return;"
-            }), StringComparer.Ordinal);
+    static readonly Dictionary<string, byte[]> OriginalRecords = CompoundDraft.SourceRecords();
     readonly string root;
     readonly FileStream writer;
     readonly Action<string> boundary;

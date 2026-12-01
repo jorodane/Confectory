@@ -6,7 +6,7 @@ using Confectory.Headless.Legacy;
 
 internal sealed record TargetProjectField(string Name, string Type, bool Writable, JsonElement Value);
 internal sealed record TargetProjectObject(string Id, TargetProjectField[] Fields);
-internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects)
+internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -14,11 +14,11 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     {
         "int" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
         "string" => value.ValueKind == JsonValueKind.String,
-        "bool" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+        "bool" or OverlayCompound.Type => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -30,9 +30,21 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (Contains(source, destination) || Contains(destination, source))
             throw new IOException("Project source and overlay store must be disjoint");
 
-        if (OperatingSystem.IsLinux()) return ImportLinux(source, project);
-        if (OperatingSystem.IsWindows()) return ImportWindows(source, project, destination);
-        throw new PlatformNotSupportedException();
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination) :
+            throw new PlatformNotSupportedException();
+        if (!compound) return bytes;
+        var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
+        if (baseline.Objects.Any(item => item.Id == OverlayCompound.Id))
+            throw new InvalidDataException("Reserved compound fixture identity already registered");
+        var fixture = OverlayCompound.Create();
+        bytes = JsonSerializer.SerializeToUtf8Bytes(baseline with
+        {
+            Compound = fixture,
+            Objects = [.. baseline.Objects, fixture.Descriptor()]
+        });
+        if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
+        return bytes;
     }
 
     [SupportedOSPlatform("linux")]
@@ -88,6 +100,16 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             throw new IOException("Overlay baseline verification failed");
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes) ??
             throw new InvalidDataException("Missing overlay baseline");
+        if (baseline.Compound is { } compound)
+        {
+            compound.Verify();
+            var descriptor = baseline.Objects.Single(item => item.Id == OverlayCompound.Id);
+            if (descriptor.Fields is not [var field] || field.Name != OverlayCompound.Field ||
+                field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True)
+                throw new InvalidDataException("Compound baseline descriptor mismatch");
+        }
+        else if (baseline.Objects.Any(item => item.Fields.Any(field => field.Type == OverlayCompound.Type)))
+            throw new InvalidDataException("Missing compound baseline");
         return (baseline, "project-overlay-v1/" + Convert.ToHexString(SHA256.HashData(bytes)), verify);
     }
 }

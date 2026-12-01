@@ -20,6 +20,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly FileStream journalFile;
     readonly RevisionJournal journal;
     readonly bool projectOverlay;
+    readonly OverlayCompound? compound;
     readonly string projectName;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
@@ -83,6 +84,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 scope = $"target-synthetic-v1/{count}";
             }
             projectName = baseline.Name;
+            compound = baseline.Compound;
             objectFields = baseline.Objects.ToDictionary(item=>item.Id,item=>item.Fields,StringComparer.Ordinal);
             descriptors = baseline.Objects.SelectMany(item=>item.Fields.Select(field=>(new RevisionTarget(item.Id,field.Name),field)))
                 .ToDictionary(pair=>pair.Item1,pair=>pair.field);
@@ -195,7 +197,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new { id=input.Id, fields=objectFields[input.Id].ToDictionary(field=>field.Name, field=>
         {
             var saved=journal.Get(new(input.Id,field.Name));
-            return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable};
+            return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
+                graph=Graph(new(input.Id,field.Name),saved.Value)};
         },StringComparer.Ordinal) });
     }
     IResult Close(Session session,OpenRequest input)
@@ -257,6 +260,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(p.Awaiting.Count==0)Ready(p);
         return Results.Ok();
     }
+    object? Graph(RevisionTarget target, JsonElement value) =>
+        compound is not null && target == new RevisionTarget(OverlayCompound.Id, OverlayCompound.Field)
+            ? compound.View(value.GetBoolean()) : null;
+
     bool Valid(RevisionTarget target,JsonElement value) => descriptors.TryGetValue(target,out var field)&&
         field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value);
 
@@ -274,7 +281,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 change.Target!=target || change.BaseVersion!=input.Version ||
                 !JsonElement.DeepEquals(change.Value,input.Value))
                 return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
-            return Results.Json(new {version=change.BaseVersion+1,value=change.Value,revision=prior.Revision});
+            return Results.Json(new {version=change.BaseVersion+1,value=change.Value,revision=prior.Revision,graph=Graph(target,change.Value)});
         }
         if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
             !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
@@ -291,9 +298,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var saved=journal.Get(target);
             foreach(var recipient in Viewers(target))
                 Emit(recipient,target,new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
-                    version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision});
+                    version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=Graph(target,saved.Value)});
             Finish(p);
-            return Results.Json(new {saved.Version,saved.Value,revision=commit.Revision});
+            return Results.Json(new {saved.Version,saved.Value,revision=commit.Revision,graph=Graph(target,saved.Value)});
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException)
         {

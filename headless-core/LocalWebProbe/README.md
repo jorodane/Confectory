@@ -907,3 +907,46 @@ arbitrary authored project functions or reconstruct a full pack. A future
 adapter must capture the full approved graph and build inputs at import,
 then bind those inputs and grouped graph transactions to the confirmed
 revision. The existing composite-cell Undo experiment is independent.
+
+### Compound graph in the confirmed overlay journal
+
+To opt in to the fixed compound graph alongside the actual-format
+declaration overlay, use the same import arguments with
+`--project-overlay-compound-test`. Select
+`Probe.Overlay::CompoundBlueprint` and open its window. The existing
+owned serial-flow graph has two children in the compound `other`,
+with incoming/outgoing and nested edges. The baseline includes the
+exact original graph and retained node source records. The original
+project declarations are read-only as before.
+
+The compound is one indivisible collaboration target. Its durable
+delta specifies whether that compound subtree is present. The existing
+`BlueprintCellRemoval` computes the valid removed graph and splices
+the surviving execution edge; Undo restores the exact retained graph.
+Both operations increment the same confirmed journal revision as scalar
+edits. The proposal contains only target identity and version; local
+drafts, objections, stale checks and authorization use the existing
+collaboration protocol. Committed graph projections are sent only
+after the verified append. Node source records are retained byte for
+byte and are never sent as proposal or graph-view data. Restart uses
+`--resume-project-overlay-test` without the original project.
+
+The opt-in is a fixed graph fixture, using the existing graph grammar
+and removal code. Arbitrary project-authored graph admission, other
+structural operations, and general executable pack build consumption
+are outside this proof. The scalar build proof reads the same revision
+history but executes its fixed scalar consumer only.
+
+Run the existing browser acceptance with the additional flag (same
+native Windows command and installed dependencies as above):
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+$evidence = Join-Path $env:TEMP ('overlay-compound-' + [guid]::NewGuid().ToString('N'))
+python headless-core/probes/project_overlay.py $evidence --compound
+```
+
+Linux acceptance checks rejection without a journal write, stale
+revision refusal, exact edge splicing and group restoration, source
+retention, two restarts and scalar/structure entries in the same
+journal. Native Windows runtime of this extension remains unverified.
