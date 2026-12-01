@@ -47,13 +47,13 @@ internal static class WindowsFixtureFiles
     }
     static Identity Id(FileInfoNative info) => new(info.Volume, info.IndexHigh, info.IndexLow);
 
-    internal static SafeFileHandle Open(string path, bool directory, bool allowDelete = false, bool requireWrite = false, SaveTiming? timing = null, bool pinDirectory = false)
+    internal static SafeFileHandle Open(string path, bool directory, bool allowDelete = false, bool requireWrite = false, SaveTiming? timing = null, bool pinDirectory = false, bool shareWrite = false, bool attributesOnly = false)
     {
-        uint share = directory ? ShareRead | ShareWrite : ShareRead | (allowDelete ? ShareDelete : 0);
+        uint share = directory ? ShareRead | ShareWrite : ShareRead | (allowDelete ? ShareDelete : 0) | (shareWrite ? ShareWrite : 0);
         SafeFileHandle handle;
         using (SaveTiming.Measure(timing, FileOpen))
         {
-            handle = CreateFileW(path, directory && !pinDirectory ? 0 : ReadAccess | (requireWrite ? 0x40000000u : 0), share, IntPtr.Zero, OpenExisting,
+            handle = CreateFileW(path, attributesOnly || directory && !pinDirectory ? 0 : ReadAccess | (requireWrite ? 0x40000000u : 0), share, IntPtr.Zero, OpenExisting,
                 OpenReparse | (directory ? BackupSemantics : 0), IntPtr.Zero);
             if (handle.IsInvalid) { var error = Error("Cannot open Windows source"); handle.Dispose(); throw error; }
         }
@@ -113,6 +113,13 @@ internal static class WindowsFixtureFiles
         if (!Same(original, previous, timing) || actual.Id != staged.Id || actual.Attributes != original.Attributes ||
             !actual.Security.AsSpan().SequenceEqual(original.Security) || !actual.Bytes.AsSpan().SequenceEqual(bytes))
             throw new IOException("Windows replacement evidence mismatch");
+    }
+
+    internal static void VerifyOpenFile(SafeFileHandle handle)
+    {
+        var info = Info(handle);
+        if (info.Links != 1 || (info.Attributes & ~(uint)(FileAttributes.Archive | FileAttributes.Normal)) != 0)
+            throw new IOException("Ordinary unlinked Windows journal required");
     }
 
     internal static Identity DirectoryIdentity(SafeFileHandle handle) => Id(Info(handle));

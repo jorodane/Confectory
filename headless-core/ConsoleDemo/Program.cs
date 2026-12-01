@@ -143,6 +143,11 @@ static void Smoke(string directory)
 
 try
 {
+    if (args is ["revision-journal-smoke", var journalDirectory])
+    {
+        RevisionJournalSmoke.Run(journalDirectory);
+        return 0;
+    }
     if (args.Length > 0 && args[0] == "composition-smoke")
     {
         string directory = args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "confectory-composition-" + Guid.NewGuid().ToString("N"));

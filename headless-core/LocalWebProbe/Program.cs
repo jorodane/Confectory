@@ -6,15 +6,16 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
-if (args.FirstOrDefault() == "--target-collaboration-test")
+if (args.FirstOrDefault() is "--target-collaboration-test" or "--resume-target-collaboration-test")
 {
-    if (args is not [_,var targetRoot,var targetPort])
-        throw new ArgumentException("Usage: --target-collaboration-test FRESH_DIRECTORY PORT");
     if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
         throw new PlatformNotSupportedException("Target collaboration requires Linux or Windows");
-    if (!int.TryParse(targetPort,out int collaborationPort) || collaborationPort is < 1024 or > 65535)
-        throw new ArgumentException("Usage: --target-collaboration-test FRESH_DIRECTORY PORT");
-    await TargetCollaborationProbe.Run(targetRoot,collaborationPort);
+    int objects = 6;
+    if (args.Length is < 3 or > 4 ||
+        !int.TryParse(args[2], out int collaborationPort) || collaborationPort is < 1024 or > 65535 ||
+        args.Length == 4 && (!int.TryParse(args[3], out objects) || objects is < 6 or > 10000))
+        throw new ArgumentException("Usage: --target-collaboration-test DIRECTORY PORT [OBJECTS] or --resume-target-collaboration-test DIRECTORY PORT [OBJECTS]");
+    await TargetCollaborationProbe.Run(args[1], collaborationPort, objects, args[0] == "--target-collaboration-test");
     return;
 }
 if (args is ["--import-readonly", var importRoot, var importProject, var importPort])

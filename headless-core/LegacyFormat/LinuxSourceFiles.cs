@@ -41,6 +41,8 @@ internal static class LinuxSourceFiles
                 throw new IOException("Existing unlinked directory required");
     }
 
+    internal static void RequireOrdinaryPath(string path) => RequireOrdinary(StatPath(path));
+
     private static void RequireOrdinary(LinuxStatx status)
     {
         if ((status.Mode & 0xf000) != 0x8000 || status.Links != 1 || status.Uid != EffectiveUid() ||
@@ -93,14 +95,14 @@ internal static class LinuxSourceFiles
         a.Links == b.Links && a.ChangeSeconds == b.ChangeSeconds && a.ChangeNanos == b.ChangeNanos &&
         a.ModifySeconds == b.ModifySeconds && a.ModifyNanos == b.ModifyNanos;
 
-    internal static FileStream AcquireLease(string path, bool inspection = false)
+    internal static FileStream AcquireLease(string path, bool inspection = false, bool existing = false)
     {
         RequireDirectories(Path.GetDirectoryName(path)!);
         if (new FileInfo(path).LinkTarget is not null) throw new IOException("Source lease cannot be linked");
         // A preexisting special file must not be opened for writing.
         if (File.Exists(path)) RequireOrdinary(StatPath(path));
         FileStream lease;
-        try { lease = new FileStream(path, inspection ? FileMode.Open : FileMode.OpenOrCreate,
+        try { lease = new FileStream(path, inspection || existing ? FileMode.Open : FileMode.OpenOrCreate,
             inspection ? FileAccess.Read : FileAccess.ReadWrite, FileShare.None); }
         catch (IOException error) { throw new IOException("Source lease is busy or unavailable; input retained", error); }
         try

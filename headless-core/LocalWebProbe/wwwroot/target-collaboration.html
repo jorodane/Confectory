@@ -50,10 +50,20 @@ function render(field){
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.confirmed.textContent='확정값 '+JSON.stringify(field.saved.value);
 }
+function matchesInput(field,value){
+  if(field.name!=='Count')return field.input.value===value;
+  return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
+}
+function clean(field){
+  field.dirty=false;
+  field.base=field.saved.version;
+  field.baseValue=field.saved.value;
+  field.input.value=String(field.saved.value);
+}
 function setSaved(field,saved){
   if(saved.version<field.saved.version)return;
   field.saved=saved;
-  if(!field.dirty){field.input.value=String(saved.value);field.base=saved.version}
+  if(!field.dirty||matchesInput(field,saved.value))clean(field)
   render(field);
 }
 function addField(row,name,saved){
@@ -63,14 +73,16 @@ function addField(row,name,saved){
   input.value=String(saved.value);label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,confirmed,state,saved,base:saved.version,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,confirmed,state,saved,base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
-  field.reset=button('초안 취소',()=>{field.dirty=false;field.base=field.saved.version;field.input.value=String(field.saved.value);field.state.textContent='';render(field)});
+  field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';render(field)});
   field.approve=button('승인',()=>vote(field,true));
   field.deny=button('반박',()=>vote(field,false));
   input.oninput=()=>{
-    if(!field.dirty)field.base=field.saved.version;
-    field.dirty=true;field.state.textContent='미저장 초안';render(field);
+    if(matchesInput(field,field.baseValue)||matchesInput(field,field.saved.value))clean(field);
+    else field.dirty=true;
+    field.state.textContent=field.dirty?'미저장 초안':'';
+    render(field);
   };
   section.append(label,confirmed,field.save,field.reset,field.approve,field.deny,state);
   row.card.append(section);row.fields.set(name,field);render(field);

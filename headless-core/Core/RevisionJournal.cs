@@ -1,0 +1,155 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Confectory.Headless.Core;
+
+public sealed record RevisionTarget(string ObjectId, string FieldId);
+public sealed record RevisionValue(long Version, JsonElement Value);
+public sealed record RevisionChange(RevisionTarget Target, long BaseVersion, JsonElement Value);
+public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes);
+
+/// <summary>Single-writer confirmed-delta journal. The host owns path admission and the writer lease.</summary>
+public sealed class RevisionJournal
+{
+    const int FrameHeader = 8;
+    const int MaxFrame = 1024 * 1024;
+    readonly FileStream stream;
+    readonly Action verifyFile;
+    readonly Func<RevisionTarget, JsonElement, bool> validate;
+    readonly Dictionary<RevisionTarget, RevisionValue> state;
+    readonly Dictionary<Guid, RevisionCommit> commits = [];
+    long end, revision;
+    bool uncertain;
+
+    public RevisionJournal(FileStream stream, bool create, string schemaIdentity,
+        IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
+        Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile)
+    {
+        this.stream = stream;
+        this.validate = validate;
+        this.verifyFile = verifyFile;
+        state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
+        byte[] header = Encoding.ASCII.GetBytes("CFCT-DELTA-1\n").Concat(
+            SHA256.HashData(Encoding.UTF8.GetBytes(schemaIdentity))).ToArray();
+        verifyFile();
+        if (create)
+        {
+            if (stream.Length != 0) throw new IOException("Expected a new journal");
+            stream.Write(header);
+            stream.Flush(true);
+        }
+        stream.Position = 0;
+        byte[] actual = new byte[header.Length];
+        stream.ReadExactly(actual);
+        if (!actual.AsSpan().SequenceEqual(header)) throw new InvalidDataException("Journal schema or format mismatch");
+
+        long length = stream.Length;
+        while (stream.Position < length)
+        {
+            long start = stream.Position;
+            if (length - start < FrameHeader) { RecoverTail(start); break; }
+            byte[] frameHeader = Read(FrameHeader);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
+            if (size is <= 0 or > MaxFrame || BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4)) != ~size)
+                throw new InvalidDataException("Invalid journal frame header");
+            if (length - stream.Position < size + 32L) { RecoverTail(start); break; }
+            byte[] payload = Read(size);
+            if (!Read(32).AsSpan().SequenceEqual(SHA256.HashData(payload)))
+                throw new InvalidDataException("Journal checksum mismatch");
+            var commit = JsonSerializer.Deserialize<RevisionCommit>(payload) ??
+                throw new InvalidDataException("Missing journal commit");
+            if (!Valid(commit)) throw new InvalidDataException("Invalid journal revision or change");
+            Apply(commit);
+        }
+        end = stream.Position;
+        verifyFile();
+    }
+
+    byte[] Read(int length)
+    {
+        var bytes = new byte[length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    void RecoverTail(long start)
+    {
+        verifyFile();
+        stream.SetLength(start);
+        stream.Position = start;
+        stream.Flush(true);
+    }
+
+    public bool IsUncertain => uncertain;
+    public RevisionValue Get(RevisionTarget target) => state[target];
+    public bool Contains(RevisionTarget target) => state.ContainsKey(target);
+    public RevisionCommit? Find(Guid id) => commits.TryGetValue(id, out var commit)
+        ? commit with { Changes = (RevisionChange[])commit.Changes.Clone() } : null;
+
+    bool Valid(RevisionCommit commit)
+    {
+        if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
+            revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
+        var targets = new HashSet<RevisionTarget>();
+        foreach (var change in commit.Changes)
+            if (change?.Target is null || !targets.Add(change.Target) || !state.TryGetValue(change.Target, out var prior) ||
+                prior.Version == long.MaxValue || prior.Version != change.BaseVersion || !validate(change.Target, change.Value) ||
+                JsonElement.DeepEquals(prior.Value, change.Value)) return false;
+        return true;
+    }
+
+    void Apply(RevisionCommit commit)
+    {
+        foreach (var change in commit.Changes)
+            state[change.Target] = new(checked(change.BaseVersion + 1), change.Value);
+        commits.Add(commit.Id, commit);
+        revision = commit.Revision;
+    }
+
+    // The caller serializes access. Authorization and proposal negotiation take place before this boundary.
+    public RevisionCommit Commit(Guid id, string author, IReadOnlyList<RevisionChange> changes)
+    {
+        if (uncertain) throw new IOException("Journal requires restart");
+        if (commits.TryGetValue(id, out var existing))
+        {
+            if (existing.Author != author || existing.Changes.Length != changes.Count ||
+                !existing.Changes.Zip(changes).All(pair => pair.First.Target == pair.Second.Target &&
+                    pair.First.BaseVersion == pair.Second.BaseVersion &&
+                    JsonElement.DeepEquals(pair.First.Value, pair.Second.Value)))
+                throw new InvalidOperationException("Commit ID already used");
+            return Find(id)!;
+        }
+        var commit = new RevisionCommit(id, author, checked(revision + 1), changes.Select(change =>
+            change with { Value = change.Value.Clone() }).ToArray());
+        if (!Valid(commit)) throw new InvalidOperationException("Stale or invalid change");
+        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(commit);
+        if (payload.Length > MaxFrame) throw new InvalidOperationException("Commit exceeds journal frame limit");
+        byte[] frame = new byte[FrameHeader + payload.Length + 32];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, payload.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), ~payload.Length);
+        payload.CopyTo(frame, FrameHeader);
+        SHA256.HashData(payload).CopyTo(frame, FrameHeader + payload.Length);
+        try
+        {
+            verifyFile();
+            if (stream.Length != end) throw new IOException("Journal length changed externally");
+            stream.Position = end;
+            stream.Write(frame);
+            stream.Flush(true);
+            stream.Position = end;
+            if (!Read(frame.Length).AsSpan().SequenceEqual(frame) || stream.Length != end + frame.Length)
+                throw new IOException("Journal append verification failed");
+            verifyFile();
+            end = stream.Position;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            uncertain = true;
+            throw;
+        }
+        Apply(commit);
+        return Find(id)!;
+    }
+}

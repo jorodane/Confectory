@@ -144,17 +144,17 @@ Official Windows API references:
 
 ## Target-only collaboration proof (separate opt-in mode)
 
-This Linux and native Windows loopback mode is a disposable fixed-schema experiment with six
-synthetic objects, each having independently stored Count and Name fields.
-It leaves the existing claim-based modes unchanged.
+This Linux and native Windows loopback mode uses a synthetic schema and
+a confirmed-delta journal. It starts with six objects. An optional
+object count from 6 to 10000 exercises a larger inventory.
 
 ```sh
 dotnet build headless-core/LocalWebProbe -c Release
 dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --target-collaboration-test /tmp/new-target-collaboration-fixture 8765
 ```
 
-Use a fresh, nonexistent directory. On Windows, use native PowerShell
-with the .NET 10 SDK and a local fixed NTFS volume:
+Use a fresh, nonexistent directory. From native Windows PowerShell with
+.NET 10 and a local fixed NTFS volume:
 
 ```powershell
 dotnet build headless-core/LocalWebProbe -c Release
@@ -162,63 +162,56 @@ $fixture = Join-Path $env:TEMP ('confectory-target-' + [guid]::NewGuid().ToStrin
 dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --target-collaboration-test $fixture 8765
 ```
 
-Connect in two independent browser
-profiles as writerA and writerB and open the same object. Each browser
-holds its own unsaved fields in memory. Typing triggers no request.
-Opening a window subscribes to that object's allowed targets.
+Connect as writerA and writerB in separate browser profiles and open
+the same object. Browsers retain a draft and its field revision
+locally. Editing or restoring the original value sends no request.
+Restoring the original value removes that field's pending edit.
 
-Save first sends only object ID, field ID and the confirmed field
-revision. The server keeps pending proposal metadata and participant
-responses, and sends the target, proposer and routing information to
-subscribed authorized viewers. It never receives the draft, proposed
-value, previous value, diff, value hash or dirty-field inventory during
-negotiation. Each writable viewer checks overlap locally. A clean
-target approves automatically; an overlapping draft presents approve
-or rebut buttons. Rejecting cancels the proposal and keeps both drafts.
-The actual proposed value is submitted only after a grant bound to
-the proposing session, proposal ID, target and exact field revision.
-After verified persistence the server emits the committed field delta.
+Save first sends the target ID, field ID and base revision. Authorized
+subscribed viewers receive those identifiers, the proposal identifier
+and the proposing participant. Each writer checks its local net
+changes. A clean field approves automatically. A dirty field presents
+approval and rebuttal. Rebuttal preserves both drafts. A second
+proposal for the same field returns an explicit conflict and keeps the
+first proposal open for a decision. Approval of someone else's edit
+preserves the local draft with its old revision. A later attempt to
+submit it must resolve the stale revision. Independent fields can
+advance separately.
 
-For this proof, all writable subscribed sessions must respond; read-only
-viewers receive metadata and confirmed values without a veto.
-While a vote or outgoing proposal is unresolved, the corresponding
-field is frozen in that client; other fields remain editable.
-Approval by an overlapping editor preserves that editor's dirty text
-with its old base revision, so it cannot overwrite the new value.
-Concurrent proposals for the same field cancel rather than choose a
-winner. Different fields have independent versions and pending slots.
-A newly opened or closed writable subscription cancels unresolved proposals
-for that object. Read-only membership does not cancel proposals. Connections idle for 40 seconds and unanswered proposals
-after 25 seconds expire and cancel. Duplicate/late/incorrect grants are
-rejected. These timeout, read-only, membership and conflict policies are
-experiment defaults, subject to product decisions. Fixed test grants
-are server-owned; dynamic permission policy is outside this proof.
-No automatic retry or replay of a draft after network uncertainty;
-the browser keeps its current in-memory text and stops interaction
-if its session is lost. Refreshing the page discards local memory.
+The granted proposer submits the value with its proposal identifier.
+The server checks the authorized session, target, current version
+and field type. A commit appends the confirmed delta and global
+revision, flushes the file and verifies the appended record before
+publishing the value. An exact retry of a committed proposal returns
+the recorded outcome without appending or broadcasting again.
+The demo uses fixed test roles. Read-only viewers receive notices
+and confirmed values. Writable subscription changes cancel pending
+proposals. Idle sessions expire after 40 seconds and proposals after
+25 seconds. Drafts stay in browser memory if the connection fails.
 
-The server exclusively owns a freshly created private directory. A
-single field's small value/version record is staged, flushed, checked
-for exact prior bytes and identity/permissions, atomically replaced,
-then physically reopened before publication. Other field files are
-untouched. No legacy project parsing, compiler, DLL execution or
-arbitrary source paths are involved in Save. Detected external
-modification or uncertain replacement blocks that target and preserves
-evidence; the server does not support concurrent outside writers,
-restart recovery, real-project import/export, or a general schema.
-A cooperating single-server/private-directory assumption is required.
-Linux uses a private directory, a writer lease and directory flushes around
-replacement. Windows uses a protected inheritable ACL for the current user
-and NTFS handle, link count and ACL checks. Windows also keeps the previous
-record as replacement evidence in the same directory and checks its identity,
-ACL, timestamps and bytes before publishing. A rejected storage operation
-shows a stable stage code and, when available, a numeric Windows error.
-A blocked field keeps that reason on retry. A stale revision has its own
-`stale_revision` code. The error contains no file path or field value. Both
-implementations inspect only the selected field and its replacement
-evidence after initialization. Same-account external interference in the
-replacement interval remains outside the single-server guarantee, and
-no power-loss durability is established.
+Core `RevisionJournal` stores length-framed, checksummed transactions.
+Each frame can group several changes under one revision. The core
+validates the full group before appending and applies the full group
+on replay. The web proof submits one field per proposal. The existing
+composite-cell store still groups its graph and history independently.
+
+Stop the server and use `--resume-target-collaboration-test DIRECTORY PORT
+[OBJECTS]` with the same directory and initial object count. Restart
+replays the confirmed records and discards an incomplete trailing frame.
+A complete invalid frame blocks startup and preserves evidence. A
+failed or uncertain append blocks subsequent saves until restart.
+Proposals and credentials are process-local and are issued again after
+restart.
+
+The common journal appends and reads back only the frame being committed.
+Startup replays history once. Normal Save uses no per-object file,
+backup copy, full scan, compiler or project DLL. Linux uses a private
+directory, writer lease and directory flush on creation. Windows uses
+a protected NTFS directory ACL and a writer handle that excludes other
+writers. Both assume an operator-controlled private store. Power-loss,
+same-account tampering, automatic migration and snapshot compaction are
+outside this proof. Earlier field-file fixtures remain separate.
+Native Windows runtime verification remains pending.
 
 Run the actual multi-browser Linux tests after building:
 
@@ -235,9 +228,6 @@ local Chromium executable if using an existing install.
 $env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
 $evidence = Join-Path $env:TEMP ('target-evidence-' + [guid]::NewGuid().ToString('N'))
 python headless-core/probes/target_collaboration.py $evidence
-python headless-core/probes/target_collaboration.py ($evidence + '-readonly') --failure readonly
-python headless-core/probes/target_collaboration.py ($evidence + '-hardlink') --failure hardlink
-python headless-core/probes/target_collaboration.py ($evidence + '-identity') --failure same-bytes
 ```
 
 ## Boundary

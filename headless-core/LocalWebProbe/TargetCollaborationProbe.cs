@@ -3,34 +3,30 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Confectory.Headless.Core;
 
 // Disposable, fixed-schema, single-server collaboration proof.
 internal sealed class TargetCollaborationProbe : IDisposable
 {
     const string SessionHeader = "X-Target-Session";
-    const int Count = 6;
     const int ProposalSeconds = 25;
     const int SessionSeconds = 40;
     static string Id(int index) => $"Probe.App::Item{index}";
     static string NewId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     static long Now() => Stopwatch.GetTimestamp();
     static long Deadline(int seconds) => Now() + seconds * Stopwatch.Frequency;
-    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    readonly TargetFieldStore store;
+    readonly TargetJournalDirectory directory;
+    readonly FileStream journalFile;
+    readonly RevisionJournal journal;
     readonly object gate = new();
     readonly Dictionary<string, Role> roles = new(StringComparer.Ordinal);
     readonly Dictionary<string, Session> sessions = new(StringComparer.Ordinal);
-    readonly Dictionary<Target, Field> fields = [];
     readonly Dictionary<string, Proposal> proposals = new(StringComparer.Ordinal);
-    readonly Dictionary<Target, string> pending = [];
-    readonly Dictionary<Target, (string Code, int? NativeCode)> uncertain = [];
+    readonly Dictionary<RevisionTarget, string> pending = [];
     public Dictionary<string,string> Tokens { get; } = new();
 
     sealed record Role(string Name, HashSet<string> Read, bool Write);
-    sealed record Target(string Id, string Field);
-    sealed record Saved(long Version, JsonElement Value);
-    sealed record Field(TargetFieldFile File, Saved Saved);
     sealed record Notice(long Cursor, string Id, object Payload);
     sealed class Session(string id, Role role)
     {
@@ -40,10 +36,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public Queue<Notice> Events { get; } = new();
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, Target target, long version, Session author, IEnumerable<Session> voters)
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters)
     {
         public string Id { get; } = id;
-        public Target Target { get; } = target;
+        public RevisionTarget Target { get; } = target;
         public long Version { get; } = version;
         public Session Author { get; } = author;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
@@ -60,24 +56,32 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value);
 
-    TargetCollaborationProbe(string directory)
+    TargetCollaborationProbe(string path, int count, bool create)
     {
-        store = TargetFieldStore.Create(directory);
+        directory = TargetJournalDirectory.Open(path, create);
         try
         {
-            var ids = Enumerable.Range(0,Count).Select(Id).ToArray();
-            AddRole("writerA",ids,true);
-            AddRole("writerB",ids,true);
-            AddRole("reader",ids,false);
-            AddRole("limited",[Id(1)],false);
-            for (int i=0;i<Count;i++)
+            journalFile = directory.OpenJournal(create);
+            try
             {
-                AddField(i,"Count",JsonSerializer.SerializeToElement(i));
-                AddField(i,"Name",JsonSerializer.SerializeToElement($"Object {i}"));
+                var ids = Enumerable.Range(0,count).Select(Id).ToArray();
+                AddRole("writerA",ids,true);
+                AddRole("writerB",ids,true);
+                AddRole("reader",ids,false);
+                AddRole("limited",[Id(1)],false);
+                var initial = new Dictionary<RevisionTarget, RevisionValue>();
+                for (int i=0;i<count;i++)
+                {
+                    initial.Add(new(Id(i),"Count"),new(1,JsonSerializer.SerializeToElement(i)));
+                    initial.Add(new(Id(i),"Name"),new(1,JsonSerializer.SerializeToElement($"Object {i}")));
+                }
+                journal = new RevisionJournal(journalFile, create, $"target-synthetic-v1/{count}", initial,
+                    Valid, () => directory.VerifyJournal(journalFile));
+                if (create) directory.CompleteInitialization();
             }
-            store.CompleteInitialization();
+            catch { journalFile.Dispose(); throw; }
         }
-        catch { store.Dispose(); throw; }
+        catch { directory.Dispose(); throw; }
     }
 
     void AddRole(string name,string[] ids,bool write)
@@ -86,13 +90,6 @@ internal sealed class TargetCollaborationProbe : IDisposable
         roles.Add(token,new(name,ids.ToHashSet(StringComparer.Ordinal),write));
         Tokens.Add(name,token);
     }
-    void AddField(int index,string name,JsonElement value)
-    {
-        var saved=new Saved(1,value);
-        var file=store.CreateField($"item{index}-{name}.json",JsonSerializer.SerializeToUtf8Bytes(saved,Json));
-        fields.Add(new(Id(index),name),new(file,saved));
-    }
-
     Role? Authenticate(HttpContext c)
     {
         string auth=c.Request.Headers.Authorization.ToString();
@@ -134,20 +131,20 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         foreach(var proposal in proposals.Values.Where(p=>p.Expires<=now).ToArray())Cancel(proposal);
     }
-    IEnumerable<Session> Viewers(Target target) => sessions.Values.Where(s=>s.Open.Contains(target.Id)&&s.Role.Read.Contains(target.Id));
-    void Emit(Session session,Target target,object payload)
+    IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId));
+    void Emit(Session session,RevisionTarget target,object payload)
     {
-        session.Events.Enqueue(new(++session.Cursor,target.Id,payload));
+        session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
         while(session.Events.Count>128)session.ReplayFloor=session.Events.Dequeue().Cursor;
     }
     object Metadata(Proposal p,string kind,bool vote=false) => new
     {
-        kind, proposal=p.Id, id=p.Target.Id, field=p.Target.Field, version=p.Version,
+        kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
         participant=p.Author.Role.Name, vote
     };
     void ChangeMembership(string id)
     {
-        foreach(var p in proposals.Values.Where(p=>p.Target.Id==id).ToArray())Cancel(p);
+        foreach(var p in proposals.Values.Where(p=>p.Target.ObjectId==id).ToArray())Cancel(p);
     }
     void Finish(Proposal p)
     {
@@ -163,15 +160,18 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult Open(Session session,OpenRequest input)
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
-        if(uncertain.Keys.Any(target=>target.Id==input.Id))return Results.Conflict(new {error="Stored state uncertain"});
+        if(journal.IsUncertain)return Results.Conflict(new {error="Stored state uncertain"});
         if(!session.Open.Contains(input.Id))
         {
             if(session.Role.Write)ChangeMembership(input.Id);
             PurgeNotices(session,input.Id);
             session.Open.Add(input.Id);
         }
-        return Results.Json(new { id=input.Id, fields=fields.Where(p=>p.Key.Id==input.Id)
-            .ToDictionary(p=>p.Key.Field,p=>p.Value.Saved,StringComparer.Ordinal) });
+        return Results.Json(new { id=input.Id, fields=new Dictionary<string,RevisionValue>
+        {
+            ["Count"]=journal.Get(new(input.Id,"Count")),
+            ["Name"]=journal.Get(new(input.Id,"Name"))
+        } });
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -200,22 +200,20 @@ internal sealed class TargetCollaborationProbe : IDisposable
             .Select(e=>e.Payload).ToArray();
         return Results.Json(new {cursor=session.Cursor,events});
     }
-    bool MayWrite(Session s,Target t)=>s.Role.Write&&s.Role.Read.Contains(t.Id)&&s.Open.Contains(t.Id);
+    bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId);
     IResult Propose(Session author,ProposeRequest input)
     {
-        var target=new Target(input.Id,input.Field);
+        var target=new RevisionTarget(input.Id,input.Field);
         if(!MayWrite(author,target))return Results.StatusCode(403);
-        if(!fields.TryGetValue(target,out var field))return Results.BadRequest();
-        if(uncertain.TryGetValue(target,out var blocked))
-            return Results.Conflict(new {error="Target blocked; input retained",code=blocked.Code,nativeCode=blocked.NativeCode});
-        if(field.Saved.Version!=input.Version)
+        if(!journal.Contains(target))return Results.BadRequest();
+        if(journal.IsUncertain)
+            return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
+        if(journal.Get(target).Version!=input.Version)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
-        if(pending.TryGetValue(target,out var other))
-        {
-            Cancel(proposals[other]);
-            return Results.Conflict(new {error="Concurrent proposal; retry"});
-        }
-        var p=new Proposal(NewId(),target,input.Version,author,Viewers(target).Where(s=>s!=author&&s.Role.Write));
+        if(pending.ContainsKey(target))
+            return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
+        var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
+            Viewers(target).Where(s=>s!=author&&s.Role.Write));
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
         foreach(var recipient in Viewers(target).Where(s=>s!=author))
             Emit(recipient,target,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
@@ -223,7 +221,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new Target(id,field)&&p.Version==version&&fields[p.Target].Saved.Version==version;
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&journal.Get(p.Target).Version==version;
     IResult Vote(Session voter,VoteRequest input)
     {
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||
@@ -233,7 +231,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(p.Awaiting.Count==0)Ready(p);
         return Results.Ok();
     }
-    static bool Valid(Target target,JsonElement value) => target.Field switch
+    static bool Valid(RevisionTarget target,JsonElement value) => target.FieldId switch
     {
         "Count"=>value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out _),
         "Name"=>value.ValueKind==JsonValueKind.String&&value.GetString()!.Length<=1024,
@@ -241,44 +239,49 @@ internal sealed class TargetCollaborationProbe : IDisposable
     };
     IResult Submit(Session author,SubmitRequest input)
     {
-        if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
-            !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0||!MayWrite(author,p.Target))
+        if(!Guid.TryParseExact(input.Proposal,"N",out Guid id))
+            return Results.Conflict(new {error="Submission unavailable"});
+        var target=new RevisionTarget(input.Id,input.Field);
+        if(!MayWrite(author,target))return Results.StatusCode(403);
+        if(journal.IsUncertain)
+            return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
+        if(journal.Find(id) is { } prior)
+        {
+            if(prior.Author!=author.Role.Name || prior.Changes is not [var change] ||
+                change.Target!=target || change.BaseVersion!=input.Version ||
+                !JsonElement.DeepEquals(change.Value,input.Value))
+                return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
+            return Results.Json(new {version=change.BaseVersion+1,value=change.Value,revision=prior.Revision});
+        }
+        if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
+            !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
         if(!Valid(p.Target,input.Value)){Cancel(p);return Results.BadRequest(new {error="Invalid field value"});}
+        if(JsonElement.DeepEquals(journal.Get(target).Value,input.Value))
+        {
+            Cancel(p);
+            return Results.Conflict(new {error="No net change",code="no_change"});
+        }
         try
         {
-            var saved=Persist(p.Target,input.Value);
-            foreach(var recipient in Viewers(p.Target))
-                Emit(recipient,p.Target,new {kind="committed",proposal=p.Id,id=p.Target.Id,field=p.Target.Field,
-                    version=saved.Version,value=saved.Value,participant=author.Role.Name});
+            var commit=journal.Commit(id,author.Role.Name,[new(target,input.Version,input.Value)]);
+            var saved=journal.Get(target);
+            foreach(var recipient in Viewers(target))
+                Emit(recipient,target,new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
+                    version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision});
             Finish(p);
-            return Results.Json(saved);
+            return Results.Json(new {saved.Version,saved.Value,revision=commit.Revision});
         }
-        catch(Exception error) when(error is IOException or UnauthorizedAccessException or JsonException)
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException)
         {
-            var failure=error as TargetStorageException;
-            string code=failure?.Code??"storage_verification_failed";
-            int? nativeCode=failure?.NativeCode;
-            uncertain.Add(p.Target,(code,nativeCode));
-            Cancel(p);
-            return Results.Conflict(new {error="Storage uncertain; input retained",code,nativeCode});
+            foreach(var pendingProposal in proposals.Values.ToArray())Cancel(pendingProposal);
+            return Results.Conflict(new {error="Storage uncertain; input retained",code="journal_uncertain"});
         }
-    }
-    Saved Persist(Target target,JsonElement value)
-    {
-        var field=fields[target];
-        var saved=new Saved(checked(field.Saved.Version+1),value.Clone());
-        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(saved,Json);
-        var reopened=JsonSerializer.Deserialize<Saved>(field.File.Replace(bytes),Json);
-        if(reopened is null||reopened.Version!=saved.Version||!JsonElement.DeepEquals(reopened.Value,saved.Value))
-            throw new TargetStorageException("persisted_record_mismatch");
-        fields[target]=field with { Saved=reopened };
-        return reopened;
     }
 
-    public static async Task Run(string directory,int port)
+    public static async Task Run(string directory,int port,int count,bool create)
     {
-        using var state=new TargetCollaborationProbe(directory);
+        using var state=new TargetCollaborationProbe(directory,count,create);
         var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o=>o.Listen(IPAddress.Loopback,port));
@@ -301,5 +304,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         Console.WriteLine("READY "+JsonSerializer.Serialize(new {port,tokens=state.Tokens}));
         await app.RunAsync();
     }
-    public void Dispose()=>store.Dispose();
+    public void Dispose()
+    {
+        journalFile.Dispose();
+        directory.Dispose();
+    }
 }

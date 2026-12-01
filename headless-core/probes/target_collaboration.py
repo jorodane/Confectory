@@ -1,7 +1,9 @@
 """Native Chromium target-only collaboration and durable field proof."""
 import argparse
 import queue
-import stat
+import contextlib
+import hashlib
+import struct
 import threading
 import json
 import os
@@ -20,7 +22,6 @@ from playwright.sync_api import Error, sync_playwright
 repo = Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser()
 parser.add_argument("evidence",type=Path)
-parser.add_argument("--failure",choices=("external","readonly","hardlink","same-bytes"),default="external")
 args=parser.parse_args()
 evidence = args.evidence.resolve()
 windows=os.name=="nt"
@@ -48,8 +49,33 @@ def api(url, token, endpoint, body=None, expected=200, session=None):
     return json.loads(data) if data else None
 
 
+def records(root):
+    raw=(root/"confirmed.journal").read_bytes()
+    magic=b"CFCT-DELTA-1\n"
+    assert raw.startswith(magic)
+    offset=len(magic)+32
+    commits=[]
+    while offset<len(raw):
+        size,complement=struct.unpack_from("<ii",raw,offset)
+        assert size==~complement
+        payload=raw[offset+8:offset+8+size]
+        assert raw[offset+8+size:offset+40+size]==hashlib.sha256(payload).digest()
+        commits.append(json.loads(payload))
+        offset+=40+size
+    assert [c["Revision"] for c in commits]==list(range(1,len(commits)+1))
+    return commits
+
+
 def files(root):
-    return {p.name:p.read_bytes() for p in root.glob("*.json")}
+    # Decode the on-disk delta history to assert exact field effects.
+    state={f"item{i}-{field}.json":{"version":1,"value":value}
+           for i in range(6) for field,value in (("Count",i),("Name",f"Object {i}"))}
+    for commit in records(root):
+        for change in commit["Changes"]:
+            target=change["Target"]
+            name=target["ObjectId"].split("::")[-1].lower()+"-"+target["FieldId"]+".json"
+            state[name]={"version":change["BaseVersion"]+1,"value":change["Value"]}
+    return {name:json.dumps(value,ensure_ascii=False).encode() for name,value in state.items()}
 
 
 def field(page, name, object_id=item):
@@ -99,6 +125,9 @@ def verify(browser,url,tokens,root):
         initial=files(root)
         # Typing has no POST, and no value is sent during target negotiation.
         a0,b0=len(ar),len(br)
+        field(p,"Count").locator("input").fill("7")
+        field(p,"Count").locator("input").fill("0")
+        assert field(p,"Count").get_by_role("button",name="저장",exact=True).is_disabled()
         field(p,"Count").locator("input").fill("7")
         field(q,"Count").locator("input").fill("88")
         p.wait_for_timeout(300)
@@ -175,13 +204,16 @@ def verify(browser,url,tokens,root):
         assert files(root)==before
         assert field(q,"Count").locator("input").input_value()=="99"
         assert field(p,"Count").locator("input").input_value()=="10"
-        # Simultaneous same-target requests cancel rather than choose a winner.
+        # A second proposal surfaces conflict, leaving the first for explicit rebuttal.
         click_save(p,"Count")
         field(q,"Count").get_by_role("button",name="반박").wait_for()
         current=json.loads(files(root)["item0-Count.json"])
-        api(url,tokens["writerB"],"/api/propose",{"id":item,"field":"Count","version":current["version"]},409,voter)
-        field(p,"Count").locator(".state").get_by_text("제안 취소 · 초안 보존",exact=True).wait_for()
+        result=api(url,tokens["writerB"],"/api/propose",{"id":item,"field":"Count","version":current["version"]},409,voter)
+        assert result["code"]=="active_target_conflict"
+        assert field(q,"Count").get_by_role("button",name="반박").is_visible()
         assert files(root)==before
+        field(q,"Count").get_by_role("button",name="반박").click()
+        field(p,"Count").locator(".state").get_by_text("제안 취소 · 초안 보존",exact=True).wait_for()
         assert field(q,"Count").locator("input").input_value()=="99"
         # A solo field can commit without a manual review. Delay the proposal
         # response so its ready notice may arrive first; no value may be sent
@@ -224,107 +256,112 @@ def verify(browser,url,tokens,root):
         api(url,tokens["writerB"],"/api/vote",{"proposal":timed["proposal"],"id":item,"field":"Count",
             "version":timed["version"],"approve":True},409,voter)
         print("PASS unanswered proposal expires without committing")
-        # A detected external field change cannot be overwritten or published.
-        field(q,"Count").get_by_role("button",name="초안 취소").click()
-        altered=root/"item0-Count.json"
-        if args.failure=="readonly":
-            altered.chmod(stat.S_IREAD)
-        elif args.failure=="hardlink":
-            os.link(altered,root/"unexpected-hardlink")
-        elif args.failure=="same-bytes":
-            substitute=root/"substitute"
-            substitute.write_bytes(altered.read_bytes())
-            substitute.replace(altered)
-        else:
-            altered.write_bytes(altered.read_bytes()+b" ")
-        external=files(root)
-        with p.expect_response(lambda response: response.url.endswith("/api/submit")) as failure_response:
-            click_save(p,"Count")
-        response=failure_response.value
-        assert response.status==409
-        failure=response.json()
-        assert set(failure)=={"error","code","nativeCode"},failure
-        allowed={"field_changed"} if args.failure in ("external","same-bytes") else {
-            "write_access_failed","field_observation_failed"
-        }
-        assert failure["code"].split(".")[0] in allowed,failure
-        if windows and args.failure=="hardlink":
-            assert failure["code"]=="write_access_failed.link_count",failure
-        if windows:
-            backups=list(root.glob(".replace-*.previous"))
-            assert any(p.read_bytes()==initial["item0-Name.json"] for p in backups)
-        suffix=failure["code"]+(f' {failure["nativeCode"]}' if failure["nativeCode"] is not None else "")
-        field(p,"Count").locator(".state").get_by_text(
-            f"Storage uncertain; input retained [{suffix}]",exact=True).wait_for()
-        click_save(p,"Count")
-        field(p,"Count").locator(".state").get_by_text(
-            f"Target blocked; input retained [{suffix}]",exact=True).wait_for()
-        assert files(root)==external
-        assert field(p,"Count").locator("input").input_value()=="10"
-        confirmed(r,"Count",9)
-        if args.failure=="readonly":
-            altered.chmod(stat.S_IREAD|stat.S_IWRITE)
-        field(p,"Name").locator("input").fill("after isolated failure")
-        click_save(p,"Name")
-        confirmed(r,"Name","after isolated failure")
-        assert files(root)["item0-Count.json"]==external["item0-Count.json"]
-        print("PASS storage reason stays visible, target retry blocked, independent field commits:",args.failure)
+        assert {p.name for p in root.iterdir()} <= {".writer","confirmed.journal"}
+        commits=records(root)
+        assert len(commits)==5 and all(len(c["Changes"])==1 for c in commits)
+        assert all(c["Author"] in ("writerA","writerB") for c in commits)
+        replay=next(body for endpoint,body in ar if endpoint=="submit" and body["field"]=="Name")
+        before=(root/"confirmed.journal").read_bytes()
+        assert api(url,tokens["writerA"],"/api/submit",replay,session=author)["version"]==2
+        assert api(url,tokens["writerA"],"/api/submit",{**replay,"value":"different"},409,author)["code"]=="commit_id_conflict"
+        assert (root/"confirmed.journal").read_bytes()==before
+        print("PASS duplicate confirmation is idempotent and journal contains only confirmed changes")
+        return replay
     finally:
         for context in contexts:context.close()
 
 
-with tempfile.TemporaryDirectory(prefix="confectory-target-") as parent:
-    root=Path(parent)/"store"
+@contextlib.contextmanager
+def server(root, label, create=True, count=6, crash=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0));port=sock.getsockname()[1]
-    command=[dotnet,str(dll),"--target-collaboration-test",str(root),str(port)]
+    flag="--target-collaboration-test" if create else "--resume-target-collaboration-test"
+    command=[dotnet,str(dll),flag,str(root),str(port),str(count)]
     if not windows:
-        command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/"server.strace"),*command]
+        command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(evidence/(label+".strace")),*command]
     proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=not windows)
     try:
         ready=queue.Queue()
         threading.Thread(target=lambda:ready.put(proc.stdout.readline()),daemon=True).start()
         first=ready.get(timeout=20)
-        assert first.startswith("READY ")
+        assert first.startswith("READY "), proc.stderr.read() if proc.poll() is not None else first
         tokens=json.loads(first[6:])["tokens"]
-        if windows:
-            before=files(root)
-            competing=subprocess.run(command,capture_output=True,timeout=20)
-            assert competing.returncode!=0 and b"READY " not in competing.stdout
-            assert files(root)==before
         url=f"http://127.0.0.1:{port}"
         for _ in range(100):
             try:
                 with urllib.request.urlopen(url,timeout=1):break
             except OSError:time.sleep(.05)
         else:raise AssertionError("Server did not start")
-        with sync_playwright() as playwright:
-            browser=playwright.chromium.launch(
-                executable_path=os.environ.get("CONFECTORY_BROWSER") or (None if windows else "/usr/bin/chromium"),
-                headless=True,args=[] if windows else ["--no-sandbox"])
-            try:verify(browser,url,tokens,root)
-            finally:browser.close()
+        yield url,tokens
     finally:
         if proc.poll() is None:
             if windows:proc.terminate()
-            else:os.killpg(proc.pid,signal.SIGTERM)
+            else:os.killpg(proc.pid,signal.SIGKILL if crash else signal.SIGTERM)
         try:proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             if windows:proc.kill()
             else:os.killpg(proc.pid,signal.SIGKILL)
             proc.wait(timeout=10)
         proc.stdout.close();proc.stderr.close()
-if windows:
-    print("PASS Windows browser and file checks (Linux syscall trace unavailable)")
-    sys.exit(0)
-lines=(evidence/"server.strace").read_text().splitlines()
-assert sum("execve(" in line for line in lines)==1
-assert not any(".dll" in line and (str(root) in line or "csc.dll" in line or "/targets/dotnet/" in line) for line in lines)
-for index in range(6):
-    for name in ("Count","Name"):
-        if (index,name) in {(0,"Count"),(0,"Name"),(2,"Count")}:
-            continue
-        path=str(root/f"item{index}-{name}.json")
-        # One initialization create and one physical capture; no Save reads.
-        assert sum(('"'+path+'"') in line for line in lines)==2, (index,name)
-print("PASS no unrelated field rereads after initialization, compiler launches 0, project DLL opens 0")
+
+
+def solo_size(browser,root,count):
+    with server(root,f"size-{count}",count=count) as (url,tokens):
+        context,p,_,_=enter(browser,url,tokens["writerA"])
+        try:
+            path=root/"confirmed.journal"
+            before=path.read_bytes()
+            field(p,"Name").locator("input").fill("bounded")
+            click_save(p,"Name")
+            confirmed(p,"Name","bounded")
+            after=path.read_bytes()
+            assert after.startswith(before) and len(records(root))==1
+            return len(after)-len(before)
+        finally:context.close()
+
+
+with tempfile.TemporaryDirectory(prefix="confectory-target-") as parent:
+    base=Path(parent)
+    root=base/"store"
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(
+            executable_path=os.environ.get("CONFECTORY_BROWSER") or (None if windows else "/usr/bin/chromium"),
+            headless=True,args=[] if windows else ["--no-sandbox"])
+        try:
+            with server(root,"server",crash=True) as (url,tokens):
+                # A separate process cannot resume an active journal writer.
+                competing=subprocess.run([dotnet,str(dll),"--resume-target-collaboration-test",str(root),"8765"],
+                    capture_output=True,timeout=15)
+                assert competing.returncode!=0 and b"READY " not in competing.stdout
+                replay=verify(browser,url,tokens,root)
+            path=root/"confirmed.journal"
+            confirmed_bytes=path.read_bytes()
+            with path.open("ab") as interrupted:
+                interrupted.write(struct.pack("<ii",100,~100)+b"partial")
+            with server(root,"resume",create=False) as (url,tokens):
+                context,p,_,_=enter(browser,url,tokens["writerA"])
+                try:
+                    confirmed(p,"Count",9)
+                    confirmed(p,"Name","independent")
+                    assert api(url,tokens["writerA"],"/api/submit",replay,session=p.evaluate("session"))["version"]==2
+                    assert path.read_bytes()==confirmed_bytes
+                finally:context.close()
+            print("PASS server restart replays both fields, removes only incomplete tail and deduplicates old commit")
+            sizes=[solo_size(browser,base/f"size-{count}",count) for count in (6,400)]
+            assert sizes[0]==sizes[1]
+            print("PASS one field appends",sizes[0],"bytes with either 6 or 400 unrelated-object inventory")
+        finally:browser.close()
+    with path.open("ab") as corrupt:
+        corrupt.write(struct.pack("<ii",1,~1)+b"x"+bytes(32))
+    damaged=path.read_bytes()
+    result=subprocess.run([dotnet,str(dll),"--resume-target-collaboration-test",str(root),"8765"],
+        capture_output=True,timeout=15)
+    assert result.returncode!=0 and b"READY " not in result.stdout and path.read_bytes()==damaged
+    print("PASS complete checksum failure blocks restart and preserves evidence")
+if not windows:
+    for trace in evidence.glob("*.strace"):
+        lines=trace.read_text().splitlines()
+        assert sum("execve(" in line for line in lines)==1
+        assert sum('confirmed.journal"' in line for line in lines)==1
+        assert not any(".dll" in line and (str(base) in line or "csc.dll" in line or "/targets/dotnet/" in line) for line in lines)
+    print("PASS compiler launches 0, project DLL opens 0")
