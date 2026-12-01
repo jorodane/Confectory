@@ -9,7 +9,6 @@ internal sealed record TargetProjectObject(string Id, TargetProjectField[] Field
 internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects)
 {
     const int MaxBytes = 4 * 1024 * 1024;
-    const string BaselineName = "baseline.json";
 
     public static bool Valid(string type, JsonElement value) => type switch
     {
@@ -19,22 +18,50 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         _ => false
     };
 
-    [SupportedOSPlatform("linux")]
     public static byte[] Import(string sourceRoot, string project, string store)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
-        static bool Contains(string root, string path) =>
-            Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)[0] != "..";
+        static bool Contains(string root, string path)
+        {
+            string relative = Path.GetRelativePath(root, path);
+            return !Path.IsPathRooted(relative) && relative.Split(Path.DirectorySeparatorChar)[0] != "..";
+        }
         if (Contains(source, destination) || Contains(destination, source))
             throw new IOException("Project source and overlay store must be disjoint");
 
+        if (OperatingSystem.IsLinux()) return ImportLinux(source, project);
+        if (OperatingSystem.IsWindows()) return ImportWindows(source, project, destination);
+        throw new PlatformNotSupportedException();
+    }
+
+    [SupportedOSPlatform("linux")]
+    static byte[] ImportLinux(string source, string project)
+    {
         using var imported = new ReadOnlyProjectImport(source, project, inspection: true);
-        var objects = imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray();
+        return Project(imported.Name, imported.Namespace, imported.SourceAuthority,
+            imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray(), imported.VerifyCurrent);
+    }
+
+    [SupportedOSPlatform("windows")]
+    static byte[] ImportWindows(string source, string project, string destination)
+    {
+        using var files = new WindowsProjectSource(source, destination);
+        var inventory = DeclarationInventory.Read(source, project, files.Observe);
+        files.VerifyCurrent();
+        var loaded = LegacyLoadedProject.OpenObserved(Path.GetFullPath(project), files.ReadObserved);
+        var objects = inventory.ProjectObjects(loaded);
+        foreach (string schema in inventory.SchemaIds) _ = loaded.ReadSchema(schema);
+        return Project(inventory.Name, loaded.Namespace, files.Authority(inventory.ProjectFile),
+            objects.Values.ToArray(), files.VerifyCurrent);
+    }
+
+    static byte[] Project(string name, string projectNamespace, string authority, LoadedObject[] objects, Action verify)
+    {
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var projection = objects.Select(item =>
         {
-            bool ownedLeaf = item.Id.StartsWith(imported.Namespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id);
+            bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id);
             var scalar = item.Fields
                 .Where(field => field is { Kind: "general", Cardinality: "single", HasValue: true } &&
                     field.Scalar is { } value && Valid(field.Type, value))
@@ -44,8 +71,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 .ToArray();
             return new TargetProjectObject(item.Id, scalar);
         }).ToArray();
-        imported.VerifyCurrent();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(imported.Name, imported.SourceAuthority, projection));
+        verify();
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -53,28 +80,14 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
-    [SupportedOSPlatform("linux")]
     public static (TargetProjectBaseline Baseline, string SchemaIdentity, Action Verify) Open(
-        TargetJournalDirectory directory, string store, byte[]? imported)
+        TargetJournalDirectory directory, byte[]? imported)
     {
-        directory.VerifyDirectory();
-        string path = Path.Combine(Path.GetFullPath(store), BaselineName);
-        if (imported is not null)
-        {
-            using var stream = new FileStream(path, new FileStreamOptions {
-                Mode = FileMode.CreateNew, Access = FileAccess.Write,
-                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
-            stream.Write(imported);
-            stream.Flush(true);
-        }
-        var observed = LinuxSourceFiles.Capture(path);
-        if ((observed.Stat.Mode & 0x1ff) != 0x180 ||
-            imported is not null && !observed.Bytes.AsSpan().SequenceEqual(imported))
+        var (bytes,verify) = directory.OpenBaseline(imported);
+        if (imported is not null && !bytes.AsSpan().SequenceEqual(imported))
             throw new IOException("Overlay baseline verification failed");
-        var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(observed.Bytes) ??
+        var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes) ??
             throw new InvalidDataException("Missing overlay baseline");
-        var metadata = observed.Stat;
-        return (baseline, "project-overlay-v1/" + Convert.ToHexString(SHA256.HashData(observed.Bytes)),
-            () => LinuxSourceFiles.VerifyMetadata(path, metadata));
+        return (baseline, "project-overlay-v1/" + Convert.ToHexString(SHA256.HashData(bytes)), verify);
     }
 }

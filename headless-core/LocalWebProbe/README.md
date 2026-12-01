@@ -232,8 +232,8 @@ python headless-core/probes/target_collaboration.py $evidence
 
 ## Declaration-only project overlay
 
-The Linux source admission adapter can freeze a selected local Confectory
-project into a new private journal store. Use a fresh store outside the
+The Linux and native Windows source adapters can freeze a selected local
+Confectory project into a new private journal store. Use a fresh store outside the
 source root. The source remains read-only during admission.
 
 ```sh
@@ -268,9 +268,13 @@ Restart reads the stored baseline and replays the journal, even when the
 source is offline. This view applies only in the overlay browser. Ordinary
 project reads and builds use original files. Existing projects and
 stores stay outside automatic conversion. Export, build consumption and
-composite-cell transactions require additional adapters. Project admission
-and overlay resume currently use the Linux-only read/import boundary.
-The synthetic journal probe has a separate Windows entry path.
+composite-cell transactions require additional adapters. Linux and Windows use the same declaration and field admission rules.
+Linux checks source identity and bytes at admission. Windows requires
+local fixed NTFS and locally owned ordinary files and holds read handles
+that deny writes and deletion during admission. Both reject linked
+source declarations and directories and check the admitted files again
+before releasing the snapshot. The Windows store retains a private,
+write-denying baseline handle during the session.
 
 Run Linux Chromium acceptance with an actual-format fixture:
 
@@ -278,6 +282,32 @@ Run Linux Chromium acceptance with an actual-format fixture:
 CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
   python headless-core/probes/project_overlay.py /tmp/new-overlay-evidence
 ```
+
+On native Windows with .NET 10, use the same options in PowerShell:
+
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release
+$source = 'C:\path\to\declarations'
+$fixture = Join-Path $env:TEMP ('confectory-overlay-' + [guid]::NewGuid().ToString('N'))
+$probe = 'headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll'
+dotnet $probe --project-overlay-test $source (Join-Path $source 'project.cproj') $fixture 8765
+# After stopping that server
+dotnet $probe --resume-project-overlay-test $fixture 8765
+```
+
+The browser suite is also runnable on native Windows with Python,
+Playwright and Chromium installed:
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+$evidence = Join-Path $env:TEMP ('overlay-evidence-' + [guid]::NewGuid().ToString('N'))
+python headless-core/probes/project_overlay.py $evidence
+```
+
+It covers a real-format synthetic fixture including junction and hard-link
+refusals, competing write handles, collaboration and restart with the source
+offline. Native Windows runtime verification has not been completed.
+
 
 ## Boundary
 

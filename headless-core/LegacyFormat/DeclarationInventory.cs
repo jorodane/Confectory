@@ -1,0 +1,92 @@
+using Confectory.Core;
+
+namespace Confectory.Headless.Legacy;
+
+// Shared declaration admission rules. The caller supplies bounded, observed bytes.
+internal sealed record DeclarationInventory(string ProjectFile, string Name,
+    IReadOnlyList<string> ObjectIds, IReadOnlyList<string> SchemaIds)
+{
+    public static DeclarationInventory Read(string root, string selectedFile, Func<string, byte[]> observe)
+    {
+        string selected = Path.GetFullPath(selectedFile);
+        string projectFile = Path.GetRelativePath(root, selected).Replace(Path.DirectorySeparatorChar, '/');
+        _ = OwnedRelative("", projectFile, ".cproj");
+
+        var project = ReadManifest(projectFile, "project");
+        var schemaIds = new HashSet<string>(StringComparer.Ordinal);
+        var manifests = new List<(string File, Manifest Value)> { (projectFile, project) };
+        foreach (var (name, locator) in project.Registry)
+        {
+            string path = OwnedRelative(DirectoryPart(projectFile), locator.Path, ".cpack");
+            var pack = ReadManifest(path, "pack");
+            if (pack.Namespace != name)
+                throw new InvalidDataException("Pack namespace does not match its local registration");
+            manifests.Add((path, pack));
+        }
+
+        foreach (var (file, manifest) in manifests)
+        {
+            foreach (var (name, locator) in manifest.Elements)
+            {
+                if (locator.Kind is not ("schema" or "object"))
+                    throw new InvalidDataException("Import supports schema and object declarations only");
+                string path = OwnedRelative(DirectoryPart(file), locator.Path, ".celem");
+                var declaration = new Parser(LegacyRead.Decode(observe(path)), path).ParseElement();
+                if (declaration.Kind != locator.Kind || declaration.Id != manifest.Namespace + "::" + name)
+                    throw new InvalidDataException("Declaration does not match its local registration");
+                if (declaration.Bodies.Count != 0 || declaration.Tool is not null || declaration.Imports.Count != 0)
+                    throw new InvalidDataException("Executable declaration inputs are outside the import scope");
+                if (locator.Kind == "schema") schemaIds.Add(declaration.Id);
+            }
+        }
+        return new(projectFile, string.IsNullOrWhiteSpace(project.Description) ? project.Namespace : project.Description,
+            manifests.SelectMany(pair => pair.Value.Elements.Where(item => item.Value.Kind == "object")
+                .Select(item => pair.Value.Namespace + "::" + item.Key)).Order(StringComparer.Ordinal).ToArray(),
+            schemaIds.Order(StringComparer.Ordinal).ToArray());
+
+        Manifest ReadManifest(string file, string kind)
+        {
+            var manifest = new Parser(LegacyRead.Decode(observe(file)), file).ParseManifest();
+            if (manifest.Kind != kind)
+                throw new InvalidDataException($"Expected {kind} manifest");
+            if (manifest.Entry is not null || manifest.Targets.Count != 0 || manifest.Always.Count != 0 || manifest.SupportsStandalone)
+                throw new InvalidDataException("Standalone, entry, always and target declarations are outside the import scope");
+            return manifest;
+        }
+    }
+
+    public Dictionary<string,LoadedObject> ProjectObjects(LegacyLoadedProject loaded)
+    {
+        var objects = new Dictionary<string,LoadedObject>(StringComparer.Ordinal);
+        foreach (string id in ObjectIds)
+        {
+            var value = loaded.ReadObject(id);
+            foreach (var field in value.Fields.Where(f => f.Reference is not null))
+                _ = loaded.ReadReference(id, field.Name);
+            objects.Add(id, value);
+        }
+        return objects;
+    }
+
+    static string DirectoryPart(string path) => Path.GetDirectoryName(path) ?? "";
+
+    static string OwnedRelative(string parent, string path, string extension)
+    {
+        if (Path.IsPathRooted(path) || path.Contains('\\') ||
+            path.Split('/').Any(part => part.Length == 0 || part is ".." or "." ||
+                (OperatingSystem.IsWindows() && !WindowsComponent(part))) ||
+            !string.Equals(Path.GetExtension(path), extension, StringComparison.Ordinal))
+            throw new InvalidDataException($"Expected an in-root relative {extension} path without traversal");
+        return Path.Combine(parent, path);
+    }
+
+    static bool WindowsComponent(string component)
+    {
+        if (component.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            component.EndsWith('.') || component.EndsWith(' ')) return false;
+        string stem = component.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+        return stem is not ("CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$") &&
+            !(stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
+                stem.StartsWith("LPT", StringComparison.Ordinal)) && "0123456789¹²³".Contains(stem[3]));
+    }
+}

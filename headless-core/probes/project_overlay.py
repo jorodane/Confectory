@@ -1,9 +1,10 @@
-"""Linux browser acceptance for the declaration-only project overlay."""
+"""Native browser acceptance for the declaration-only project overlay."""
 import contextlib
 import json
 import os
 from pathlib import Path
-import select
+import queue
+import threading
 import signal
 import socket
 import subprocess
@@ -17,6 +18,7 @@ from playwright.sync_api import sync_playwright
 repo=Path(__file__).resolve().parents[2]
 dll=repo/"headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
 dotnet=os.environ["CONFECTORY_DOTNET"]
+windows=os.name=="nt"
 evidence=Path(sys.argv[1]).resolve()
 evidence.mkdir(parents=True,exist_ok=False)
 shelf="Sample.Warehouse::Shelf"
@@ -56,11 +58,14 @@ def server(source,project,store,resume=False):
     trace=evidence/("resume.strace" if resume else "import.strace")
     args=["--resume-project-overlay-test",str(store),str(port)] if resume else [
         "--project-overlay-test",str(source),str(project),str(store),str(port)]
-    proc=subprocess.Popen(["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(trace),
-        dotnet,str(dll),*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    command=[dotnet,str(dll),*args]
+    if not windows:
+        command=["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(trace),*command]
+    proc=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=not windows)
     try:
-        assert select.select([proc.stdout],[],[],20)[0]
-        first=proc.stdout.readline()
+        ready=queue.Queue()
+        threading.Thread(target=lambda:ready.put(proc.stdout.readline()),daemon=True).start()
+        first=ready.get(timeout=20)
         assert first.startswith("READY "), proc.stderr.read() if proc.poll() is not None else first
         tokens=json.loads(first[6:])["tokens"]
         url=f"http://127.0.0.1:{port}"
@@ -71,10 +76,14 @@ def server(source,project,store,resume=False):
         else:raise AssertionError("Server did not start")
         yield url,tokens,trace
     finally:
-        if proc.poll() is None:os.killpg(proc.pid,signal.SIGTERM)
+        if proc.poll() is None:
+            if windows:proc.terminate()
+            else:os.killpg(proc.pid,signal.SIGTERM)
         try:proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid,signal.SIGKILL);proc.wait(timeout=10)
+            if windows:proc.kill()
+            else:os.killpg(proc.pid,signal.SIGKILL)
+            proc.wait(timeout=10)
         proc.stdout.close();proc.stderr.close()
 
 
@@ -135,7 +144,40 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
     refused=subprocess.run([dotnet,str(dll),"--project-overlay-test",str(source),str(project),str(inside),"8765"],
         capture_output=True,timeout=15)
     assert refused.returncode!=0 and not inside.exists() and snapshot(source)==original
-    browser=pw.chromium.launch(executable_path="/usr/bin/chromium",headless=True,args=["--no-sandbox"])
+    def refuse(candidate,manifest):
+        destination=base/"refused"
+        result=subprocess.run([dotnet,str(dll),"--project-overlay-test",str(candidate),str(manifest),str(destination),"8765"],
+            capture_output=True,timeout=15)
+        assert result.returncode!=0 and b"READY " not in result.stdout and not destination.exists()
+
+    alias=base/"hardlink.celem"
+    os.link(source/"shelf.celem",alias)
+    try:refuse(source,project)
+    finally:alias.unlink()
+    assert snapshot(source)==original
+    if windows:
+        # A pre-existing write handle must prevent the read snapshot.
+        with (source/"shelf.celem").open("r+b"):
+            refuse(source,project)
+
+    linked=base/"linked"
+    linked_project=fixture(linked)
+    real_pack=base/"pack-outside"
+    (linked/"local").rename(real_pack)
+    if windows:
+        subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(linked/"local"),str(real_pack)],
+            check=True,capture_output=True)
+    else:
+        (linked/"local").symlink_to(real_pack,target_is_directory=True)
+    try:refuse(linked,linked_project)
+    finally:
+        if windows:(linked/"local").rmdir()
+        else:(linked/"local").unlink()
+    print("PASS linked source refusals and disjoint store boundary")
+
+    browser=pw.chromium.launch(
+        executable_path=os.environ.get("CONFECTORY_BROWSER") or (None if windows else "/usr/bin/chromium"),
+        headless=True,args=[] if windows else ["--no-sandbox"])
     try:
         with server(source,project,store) as (url,tokens,trace):
             contexts=[]
@@ -149,7 +191,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                     select_object(p,item)
                     assert field(p,"Quantity",item).locator("input").is_disabled()
                     assert propose_status(p,tokens["writerA"],item,"Quantity")==403
-                before_source=[line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                before_source=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
                 baseline=(store/"baseline.json").read_bytes()
                 before=len(posted)
                 set_value(p,"Quantity","19");set_value(p,"Quantity","12")
@@ -170,7 +212,8 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                 save(p,"Active");confirmed(r,"Active",False)
                 assert snapshot(source)==original
                 assert (store/"baseline.json").read_bytes()==baseline
-                assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==before_source
+                if not windows:
+                    assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==before_source
                 assert {p.name for p in store.iterdir()}=={".writer","baseline.json","confirmed.journal"}
             finally:
                 for context in contexts:context.close()
@@ -185,14 +228,25 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
             try:
                 journal=(store/"confirmed.journal").read_bytes()
                 changed=baseline+b" "
-                (store/"baseline.json").write_bytes(changed)
-                set_value(page,"Quantity","22")
-                save(page,"Quantity")
-                field(page,"Quantity").locator(".state").get_by_text("journal_uncertain",exact=False).wait_for()
+                if windows:
+                    try:
+                        handle=(store/"baseline.json").open("r+b")
+                    except PermissionError:
+                        pass
+                    else:
+                        handle.close()
+                        raise AssertionError("Live Windows baseline admitted a competing writer")
+                    assert (store/"baseline.json").read_bytes()==baseline
+                else:
+                    (store/"baseline.json").write_bytes(changed)
+                    set_value(page,"Quantity","22")
+                    save(page,"Quantity")
+                    field(page,"Quantity").locator(".state").get_by_text("journal_uncertain",exact=False).wait_for()
+                    assert (store/"baseline.json").read_bytes()==changed
+                    assert field(page,"Quantity").locator("input").input_value()=="22"
                 assert (store/"confirmed.journal").read_bytes()==journal
-                assert (store/"baseline.json").read_bytes()==changed
-                assert field(page,"Quantity").locator("input").input_value()=="22"
             finally:writer.close()
+        if windows:(store/"baseline.json").write_bytes(changed)
         refused=subprocess.run([dotnet,str(dll),"--resume-project-overlay-test",str(store),"8765"],
             capture_output=True,timeout=15)
         assert refused.returncode!=0 and b"READY " not in refused.stdout
@@ -203,4 +257,6 @@ for trace in evidence.glob("*.strace"):
     lines=trace.read_text().splitlines()
     assert sum("execve(" in line for line in lines)==1
     assert not any(".dll" in line and ("csc.dll" in line or "/targets/dotnet/" in line or str(base) in line) for line in lines)
-print("PASS real-format overlay, permissions, net revert, independent merge, overlap/stale, bool, restart, baseline drift rejection and original bytes; compiler/DLL opens 0")
+print("PASS real-format overlay, permissions, net revert, independent merge, overlap/stale, bool, restart, baseline drift rejection and original bytes")
+if not windows:
+    print("PASS Linux trace: no compiler launches or project DLL opens")

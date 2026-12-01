@@ -13,8 +13,7 @@ public sealed class ReadOnlyProjectImport : IDisposable
     readonly DirectoryInfo? copy;
     readonly Dictionary<string, LinuxSourceFiles.Fact> sources = new(StringComparer.Ordinal);
     readonly Dictionary<string, LinuxSourceFiles.Fact> copied = new(StringComparer.Ordinal);
-    readonly HashSet<string> schemaIds = new(StringComparer.Ordinal);
-    readonly Dictionary<string, LoadedObject> objects = new(StringComparer.Ordinal);
+    readonly Dictionary<string, LoadedObject> objects;
     bool blocked;
     long totalBytes;
 
@@ -42,35 +41,8 @@ public sealed class ReadOnlyProjectImport : IDisposable
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot));
         LinuxSourceFiles.RequireDirectories(root);
         string selected = Path.GetFullPath(selectedFile);
-        string projectFile = Path.GetRelativePath(root, selected);
-        _ = OwnedRelative("", projectFile, ".cproj");
-        ProjectFile = projectFile;
-        var project = Manifest(projectFile, "project");
-        var manifests = new List<(string File, Manifest Value)> { (projectFile, project) };
-        foreach (var (name, locator) in project.Registry)
-        {
-            string path = OwnedRelative(DirectoryPart(projectFile), locator.Path, ".cpack");
-            var pack = Manifest(path, "pack");
-            if (pack.Namespace != name)
-                throw new InvalidDataException("Pack namespace does not match its local registration");
-            manifests.Add((path, pack));
-        }
-
-        foreach (var (file, manifest) in manifests)
-        {
-            foreach (var (name, locator) in manifest.Elements)
-            {
-                if (locator.Kind is not ("schema" or "object"))
-                    throw new InvalidDataException("Import supports schema and object declarations only");
-                string path = OwnedRelative(DirectoryPart(file), locator.Path, ".celem");
-                var declaration = new Parser(LegacyRead.Decode(Observe(path).Bytes), path).ParseElement();
-                if (declaration.Kind != locator.Kind || declaration.Id != manifest.Namespace + "::" + name)
-                    throw new InvalidDataException("Declaration does not match its local registration");
-                if (declaration.Bodies.Count != 0 || declaration.Tool is not null || declaration.Imports.Count != 0)
-                    throw new InvalidDataException("Executable declaration inputs are outside the import scope");
-                if (locator.Kind == "schema") schemaIds.Add(declaration.Id);
-            }
-        }
+        var inventory = DeclarationInventory.Read(root, selected, path => Observe(path).Bytes);
+        ProjectFile = inventory.ProjectFile;
         VerifySources();
 
         if (!inspection) copy = CreateCopy();
@@ -80,20 +52,12 @@ public sealed class ReadOnlyProjectImport : IDisposable
                 ? LegacyLoadedProject.OpenObserved(selected, path =>
                     sources.TryGetValue(Path.GetRelativePath(root, path), out var fact) ? fact.Bytes :
                         throw new IOException("Unobserved import source"))
-                : LegacyLoadedProject.Open(Path.Combine(copy.FullName, projectFile));
-            foreach (string id in manifests.SelectMany(pair => pair.Value.Elements
-                         .Where(item => item.Value.Kind == "object")
-                         .Select(item => pair.Value.Namespace + "::" + item.Key)))
-            {
-                var value = loaded.ReadObject(id);
-                foreach (var field in value.Fields.Where(f => f.Reference is not null))
-                    _ = loaded.ReadReference(id, field.Name);
-                objects.Add(id, value);
-            }
-            Schemas = schemaIds.Order(StringComparer.Ordinal).Select(loaded.ReadSchema).ToArray();
-            ObjectIds = objects.Keys.Order(StringComparer.Ordinal).ToArray();
+                : LegacyLoadedProject.Open(Path.Combine(copy.FullName, ProjectFile));
+            objects = inventory.ProjectObjects(loaded);
+            Schemas = inventory.SchemaIds.Select(loaded.ReadSchema).ToArray();
+            ObjectIds = inventory.ObjectIds;
             Namespace = loaded.Namespace;
-            Name = string.IsNullOrWhiteSpace(project.Description) ? Namespace : project.Description;
+            Name = inventory.Name;
             VerifyCurrent();
         }
         catch { copy?.Delete(recursive: true); throw; }
@@ -126,17 +90,6 @@ public sealed class ReadOnlyProjectImport : IDisposable
         catch { copy.Delete(recursive: true); throw; }
     }
 
-    static string DirectoryPart(string path) => Path.GetDirectoryName(path) ?? "";
-
-    static string OwnedRelative(string parent, string path, string extension)
-    {
-        if (Path.IsPathRooted(path) || path.Contains('\\') ||
-            path.Split('/').Any(part => part.Length == 0 || part is ".." or ".") ||
-            !string.Equals(Path.GetExtension(path), extension, StringComparison.Ordinal))
-            throw new InvalidDataException($"Expected an in-root relative {extension} path without traversal");
-        return Path.Combine(parent, path);
-    }
-
     LinuxSourceFiles.Fact Observe(string path)
     {
         if (sources.ContainsKey(path) || sources.Count == MaxFiles)
@@ -146,16 +99,6 @@ public sealed class ReadOnlyProjectImport : IDisposable
         if (totalBytes > MaxBytes) throw new InvalidDataException("Import byte budget exceeded");
         sources.Add(path, fact);
         return fact;
-    }
-
-    Manifest Manifest(string file, string kind)
-    {
-        var manifest = new Parser(LegacyRead.Decode(Observe(file).Bytes), file).ParseManifest();
-        if (manifest.Kind != kind)
-            throw new InvalidDataException($"Expected {kind} manifest");
-        if (manifest.Entry is not null || manifest.Targets.Count != 0 || manifest.Always.Count != 0 || manifest.SupportsStandalone)
-            throw new InvalidDataException("Standalone, entry, always and target declarations are outside the import scope");
-        return manifest;
     }
 
     void VerifySources() => VerifyFiles(root, sources);

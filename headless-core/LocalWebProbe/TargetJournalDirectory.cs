@@ -7,7 +7,9 @@ using Microsoft.Win32.SafeHandles;
 
 internal abstract class TargetJournalDirectory : IDisposable
 {
+    const string BaselineName = "baseline.json";
     protected readonly string root;
+    protected string BaselinePath => Path.Combine(root, BaselineName);
     protected TargetJournalDirectory(string root) => this.root = root;
     public static TargetJournalDirectory Open(string path, bool create)
     {
@@ -17,6 +19,7 @@ internal abstract class TargetJournalDirectory : IDisposable
         throw new PlatformNotSupportedException();
     }
     public abstract FileStream OpenJournal(bool create);
+    public abstract (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial);
     public abstract void VerifyJournal(FileStream stream);
     public abstract void VerifyDirectory();
     public abstract void CompleteInitialization();
@@ -73,6 +76,22 @@ internal sealed class LinuxTargetJournalDirectory : TargetJournalDirectory
         catch { stream.Dispose(); throw; }
     }
 
+    public override (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial)
+    {
+        VerifyDirectory();
+        if (initial is not null)
+        {
+            using var stream = new FileStream(BaselinePath, new FileStreamOptions {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = PrivateFile });
+            stream.Write(initial);
+            stream.Flush(true);
+        }
+        var fact = LinuxSourceFiles.Capture(BaselinePath);
+        if ((fact.Stat.Mode & 0x1ff) != (int)PrivateFile) throw new IOException("Private baseline file required");
+        var metadata = fact.Stat;
+        return (fact.Bytes, () => LinuxSourceFiles.VerifyMetadata(BaselinePath, metadata));
+    }
+
     public override void VerifyJournal(FileStream stream)
     {
         VerifyDirectory();
@@ -97,6 +116,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
     readonly WindowsFixtureFiles.Identity identity;
     readonly byte[] security;
     byte[]? journalSecurity;
+    FileStream? baselineHandle;
 
     [StructLayout(LayoutKind.Sequential)]
     struct SecurityAttributes
@@ -170,18 +190,53 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
         var stream = new FileStream(WindowsFixtureFiles.Open(path, false, requireWrite: true), FileAccess.ReadWrite, 1);
         try
         {
-            using var user = WindowsIdentity.GetCurrent();
-            var acl = stream.GetAccessControl();
-            var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
-            if (!Equals(acl.GetOwner(typeof(SecurityIdentifier)), user.User) || rules.Count != 1 ||
-                rules[0] is not FileSystemAccessRule { AccessControlType: AccessControlType.Allow } rule ||
-                !Equals(rule.IdentityReference, user.User))
-                throw new IOException("Private Windows journal ACL required");
-            journalSecurity = acl.GetSecurityDescriptorBinaryForm();
+            journalSecurity = VerifyPrivateFile(stream);
             VerifyJournal(stream);
             return stream;
         }
         catch { stream.Dispose(); throw; }
+    }
+
+    static byte[] VerifyPrivateFile(FileStream stream)
+    {
+        using var user = WindowsIdentity.GetCurrent();
+        var acl = stream.GetAccessControl();
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
+        if (!Equals(acl.GetOwner(typeof(SecurityIdentifier)), user.User) || rules.Count != 1 ||
+            rules[0] is not FileSystemAccessRule { AccessControlType: AccessControlType.Allow } rule ||
+            !Equals(rule.IdentityReference, user.User))
+            throw new IOException("Private Windows store file ACL required");
+        return acl.GetSecurityDescriptorBinaryForm();
+    }
+
+    public override (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial)
+    {
+        VerifyDirectory();
+        if (initial is not null)
+        {
+            using var stream = new FileStream(BaselinePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            stream.Write(initial);
+            stream.Flush(true);
+        }
+        // Keep a delete/write-denying handle throughout the overlay session.
+        var handle = WindowsFixtureFiles.ReadHandle(BaselinePath);
+        try
+        {
+            _ = VerifyPrivateFile(handle);
+            var fact = WindowsFixtureFiles.Capture(handle, maxBytes: 4 * 1024 * 1024);
+            Verify();
+            baselineHandle = handle;
+            return (fact.Bytes, Verify);
+
+            void Verify()
+            {
+                using var current = WindowsFixtureFiles.Open(BaselinePath, false, attributesOnly: true);
+                if (WindowsFixtureFiles.DirectoryIdentity(current) != fact.Id)
+                    throw new IOException("Windows baseline path changed");
+                WindowsFixtureFiles.VerifyMetadata(handle, fact);
+            }
+        }
+        catch { handle.Dispose(); throw; }
     }
 
     public override void VerifyJournal(FileStream stream)
@@ -198,6 +253,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
 
     public override void Dispose()
     {
+        baselineHandle?.Dispose();
         for (int i = directories.Count - 1; i >= 0; i--) directories[i].Dispose();
         directories.Clear();
     }

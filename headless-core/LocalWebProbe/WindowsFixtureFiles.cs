@@ -47,7 +47,7 @@ internal static class WindowsFixtureFiles
     }
     static Identity Id(FileInfoNative info) => new(info.Volume, info.IndexHigh, info.IndexLow);
 
-    internal static SafeFileHandle Open(string path, bool directory, bool allowDelete = false, bool requireWrite = false, SaveTiming? timing = null, bool pinDirectory = false, bool shareWrite = false, bool attributesOnly = false)
+    internal static SafeFileHandle Open(string path, bool directory, bool allowDelete = false, bool requireWrite = false, SaveTiming? timing = null, bool pinDirectory = false, bool shareWrite = false, bool attributesOnly = false, bool readOnlySource = false)
     {
         uint share = directory ? ShareRead | ShareWrite : ShareRead | (allowDelete ? ShareDelete : 0) | (shareWrite ? ShareWrite : 0);
         SafeFileHandle handle;
@@ -63,18 +63,20 @@ internal static class WindowsFixtureFiles
             if ((info.Attributes & Reparse) != 0) throw new Rejected("reparse_point");
             if (((info.Attributes & DirectoryFlag) != 0) != directory) throw new Rejected("wrong_file_type");
             if (!directory && info.Links != 1) throw new Rejected("link_count");
-            if (!directory && (info.Attributes & ~(uint)(FileAttributes.Archive | FileAttributes.Normal)) != 0)
+            var allowed = FileAttributes.Archive | FileAttributes.Normal |
+                (readOnlySource ? FileAttributes.ReadOnly : 0);
+            if (!directory && (info.Attributes & ~(uint)allowed) != 0)
                 throw new Rejected("file_attributes");
             return handle;
         }
         catch { handle.Dispose(); throw; }
     }
 
-    internal static Fact Capture(FileStream stream, SaveTiming? timing = null)
+    internal static Fact Capture(FileStream stream, SaveTiming? timing = null, int maxBytes = 16 * 1024 * 1024)
     {
         using var measured = SaveTiming.Measure(timing, FileCapture);
         var before = Info(stream.SafeFileHandle, timing);
-        if (before.SizeHigh != 0 || before.SizeLow > 16 * 1024 * 1024)
+        if (before.SizeHigh != 0 || before.SizeLow > maxBytes)
             throw new IOException("Windows fixture file exceeds observation budget");
         byte[] bytes = new byte[before.SizeLow];
         using (SaveTiming.Measure(timing, FileRead))
@@ -120,6 +122,17 @@ internal static class WindowsFixtureFiles
         var info = Info(handle);
         if (info.Links != 1 || (info.Attributes & ~(uint)(FileAttributes.Archive | FileAttributes.Normal)) != 0)
             throw new IOException("Ordinary unlinked Windows journal required");
+    }
+
+    internal static void VerifyMetadata(FileStream stream, Fact expected)
+    {
+        VerifyOpenFile(stream.SafeFileHandle);
+        var current = Info(stream.SafeFileHandle);
+        if (Id(current) != expected.Id || current.Attributes != expected.Attributes ||
+            current.SizeHigh != 0 || current.SizeLow != expected.Bytes.Length ||
+            current.ModifiedHigh != expected.ModifiedHigh || current.ModifiedLow != expected.ModifiedLow ||
+            !stream.GetAccessControl().GetSecurityDescriptorBinaryForm().AsSpan().SequenceEqual(expected.Security))
+            throw new IOException("Windows baseline metadata changed");
     }
 
     internal static Identity DirectoryIdentity(SafeFileHandle handle) => Id(Info(handle));

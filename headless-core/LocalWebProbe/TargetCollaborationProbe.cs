@@ -71,8 +71,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             Action? verifyBaseline = null;
             if (overlay)
             {
-                if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Project overlay import requires Linux");
-                (baseline,scope,verifyBaseline) = TargetProjectBaseline.Open(directory,path,imported);
+                (baseline,scope,verifyBaseline) = TargetProjectBaseline.Open(directory,imported);
             }
             else
             {

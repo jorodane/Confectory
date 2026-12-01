@@ -20,7 +20,8 @@ if (args.FirstOrDefault() is "--target-collaboration-test" or "--resume-target-c
 }
 if (args.FirstOrDefault() is "--project-overlay-test" or "--resume-project-overlay-test")
 {
-    if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Project overlay requires Linux");
+    if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        throw new PlatformNotSupportedException("Project overlay requires Linux or Windows");
     if (args is ["--project-overlay-test",var sourceRoot,var project,var overlayStore,var portText] &&
         int.TryParse(portText,out int createPort) && createPort is >= 1024 and <= 65535)
     {
