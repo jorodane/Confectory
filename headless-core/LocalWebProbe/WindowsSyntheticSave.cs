@@ -189,12 +189,13 @@ internal sealed class WindowsSyntheticSave : IDisposable
     }
 
     LegacyRead Read(Dictionary<string, Fact> facts, IReadOnlyDictionary<string, byte[]>? edits = null,
-        SaveTiming? timing = null, SaveTiming.Phase phase = RegistryBaseline)
+        SaveTiming? timing = null, SaveTiming.Phase phase = RegistryBaseline, ExactDocumentReadMemo? memo = null)
     {
         using var measured = SaveTiming.Measure(timing, phase);
         var read = new LegacyRead(manifest, edits, path => facts.TryGetValue(path, out var fact) ? fact.Bytes :
             throw new IOException("Unregistered Windows fixture input"),
-            hashTiming: timing is null ? null : timing.AddHash);
+            memo: memo, hashTiming: timing is null ? null : timing.AddHash,
+            readTiming: timing is null ? null : timing.AddRegistryPhase);
         timing?.AddParsedDocuments(read.Registry!.Statistics.ParsedDocuments.Count);
         return read;
     }
@@ -205,7 +206,10 @@ internal sealed class WindowsSyntheticSave : IDisposable
         if (writes >= 32) throw new IOException("Windows fixture evidence limit reached");
         try
         {
-            var read = Read(accepted, timing: timing);
+            // Transaction-local memo only. Candidate still observes the exact
+            // current bytes; the independently reopened final registry is unmemoized.
+            var memo = new ExactDocumentReadMemo();
+            var read = Read(accepted, timing: timing, memo: memo);
             if (read.Snapshot.Revision != View.Revision) throw new IOException("Stale fixture revision");
             string path;
             byte[] bytes;
@@ -217,7 +221,8 @@ internal sealed class WindowsSyntheticSave : IDisposable
             using (Open(path, false, requireWrite: true, timing: timing)) { }
             using var observation = Observe(path, timing);
             var original = observation.Facts[path];
-            var candidate = Read(observation.Facts, new Dictionary<string, byte[]> { [path] = bytes }, timing, RegistryCandidate);
+            var candidate = Read(observation.Facts, new Dictionary<string, byte[]> { [path] = bytes }, timing, RegistryCandidate, memo);
+            timing?.AddMemoReuse(memo.Reused);
             using (SaveTiming.Measure(timing, SemanticCandidate))
                 LegacyDirectDataEdit.Verify(read, candidate, owner, field, input, path, bytes);
             string beforeHash, afterHash;

@@ -88,7 +88,14 @@ an acceptance candidate, not a default Windows storage implementation.
 
 The Windows user trial confirmed browser open, claim propagation, Save,
 reader delta and a new reader session on the 400-object fixture. Save
-confirmation took about six seconds; the stage responsible remains unknown.
+confirmation took about six seconds. A later timed Save was 4586.866 ms,
+with 4298.728 ms in the three registry constructions. File capture and
+hashing were small in that sample. In the Windows test candidate, the
+existing bounded exact-document memo now shares unchanged parsed
+elements between the baseline and candidate within one Save. Candidate
+bytes still come from the independently observed file facts, and full
+semantic validation and an unmemoized final reopen remain mandatory.
+The native timing improvement has not yet been measured.
 The following opt-in diagnostic records just one numeric report per
 `POST /api/save`. It does not change the checks or persistence.
 
@@ -108,11 +115,17 @@ developer console expression `Math.round(probe.saveEnd-probe.saveStart)`
 returns click-to-completion milliseconds without any project data.
 
 The report contains HTTP status, parsed-document count, and fixed phase
-names with milliseconds and invocation counts. `HttpTotal` covers
+names with milliseconds and invocation counts, including exact memo reuse count. `HttpTotal` covers
 server middleware through response writing, `StateCall` includes the
 state lock, `GateWait` isolates lock acquisition, and `Storage` includes
 the full verified write. The three registry phases include parsing,
-path resolution and snapshot construction. `HashAndDigest` counts the
+path resolution and snapshot construction. `RegistryConstruction` and
+`ElementLoad` isolate registration and per-element loading; the nested
+`LegacyPathResolve`, `DocumentPathResolve`, `DocumentParse`,
+`DocumentMemo` and `SourceVerification` further distinguish explicit
+resolution, decoding/parsing, memo access and the independent source
+proof. Some path work inside the common registry is included in the
+registration or element-load totals. `HashAndDigest` counts the
 explicit snapshot and receipt hash/digest operations within those phases;
 it does not cover all internal library hashing. Initial, pre-replacement
 and post-replacement observations contain the file operations, with

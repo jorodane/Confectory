@@ -148,7 +148,10 @@ internal static class ChangeStamp
     }
 }
 
-public sealed class Documents(string cache, BuildStatistics statistics, Func<string, byte[]>? sourceReader, ExactDocumentReadMemo? exactMemo)
+public enum DocumentReadPhase { PathResolve, Parse, Memo }
+
+public sealed class Documents(string cache, BuildStatistics statistics, Func<string, byte[]>? sourceReader,
+    ExactDocumentReadMemo? exactMemo, Action<DocumentReadPhase,long>? timing = null)
 {
     public Documents(string cache, BuildStatistics statistics) : this(cache, statistics, null, null) { }
     public Documents(string cache, BuildStatistics statistics, Func<string, byte[]>? sourceReader) : this(cache,statistics,sourceReader,null) { }
@@ -164,9 +167,32 @@ public sealed class Documents(string cache, BuildStatistics statistics, Func<str
         int offset = bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf ? 3 : 0;
         return new UTF8Encoding(false, true).GetString(bytes, offset, bytes.Length - offset);
     }
+    private string ResolveDocument(string input)
+    {
+        if(timing is null)return PackPaths.Resolve(input,exactSourceComponents);
+        long start=Stopwatch.GetTimestamp();
+        try{return PackPaths.Resolve(input,exactSourceComponents);}
+        finally{timing(DocumentReadPhase.PathResolve,Stopwatch.GetTimestamp()-start);}
+    }
+    private T ParseDocument<T>(byte[] bytes,string path,Func<string,string,T> parse)
+    {
+        if(timing is null)return parse(Decode(bytes),path);
+        long start=Stopwatch.GetTimestamp();
+        try{return parse(Decode(bytes),path);}
+        finally{timing(DocumentReadPhase.Parse,Stopwatch.GetTimestamp()-start);}
+    }
+    private Element ReadMemo(string path,byte[] bytes)
+    {
+        Element Parse()=>ParseDocument(bytes,path,(text,p)=>new Parser(text,p).ParseElement());
+        if(timing is null)return exactMemo!.Read(path,bytes,Parse);
+        long start=Stopwatch.GetTimestamp();
+        try{return exactMemo!.Read(path,bytes,Parse);}
+        finally{timing(DocumentReadPhase.Memo,Stopwatch.GetTimestamp()-start);}
+    }
+
     private T Read<T>(string input, string role, Func<string, string, T> parse)
     {
-        string path = PackPaths.Resolve(input,exactSourceComponents);
+        string path = ResolveDocument(input);
         // Read-only projections can impose an exact byte/read budget and retain
         // those snapshots. They must not reuse stamp-based persistent caches.
         if (sourceReader is not null)
@@ -175,11 +201,11 @@ public sealed class Documents(string cache, BuildStatistics statistics, Func<str
             statistics.ReadDocuments.Add(path);
             if(role=="element"&&exactMemo is not null){
                 int parsed=exactMemo.Parsed;
-                var element=exactMemo.Read(path,bytes,()=>new Parser(Decode(bytes),path).ParseElement());
+                var element=ReadMemo(path,bytes);
                 if(exactMemo.Parsed!=parsed)statistics.ParsedDocuments.Add(path);
                 return (T)(object)element;
             }
-            var value = parse(Decode(bytes), path);
+            var value = ParseDocument(bytes,path,parse);
             if (role != "body") statistics.ParsedDocuments.Add(path);
             return value;
         }

@@ -130,9 +130,9 @@ def save_timing_probe(browser):
                 line=proc.stdout.readline()
                 assert line.startswith("SAVE_TIMING ")
                 report=json.loads(line[len("SAVE_TIMING "):])
-                assert set(report)=={"status","parsedDocuments","phases"} and report["status"]==200
+                assert set(report)=={"status","parsedDocuments","memoReusedDocuments","phases"} and report["status"]==200
                 assert set(report["phases"])=={"HttpTotal","StateCall","GateWait","Storage","ViewPublication"}
-                assert report["parsedDocuments"]==0
+                assert report["parsedDocuments"]==0 and report["memoReusedDocuments"]==0
                 for phase in report["phases"].values():
                     assert set(phase)=={"ms","calls"} and phase["calls"]==1 and phase["ms"]>=0
                 assert report["phases"]["HttpTotal"]["ms"]>=report["phases"]["StateCall"]["ms"]>=report["phases"]["Storage"]["ms"]

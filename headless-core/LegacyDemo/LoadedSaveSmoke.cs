@@ -7,6 +7,68 @@ internal static class LoadedSaveSmoke
 {
     const string N="Loaded.App::", L="Loaded.Lib::";
     static void Check(bool value,string label){if(!value)throw new Exception(label);Console.WriteLine("PASS "+label);}
+    // Exercise the Windows candidate's exact-byte reader/memo sequence on
+    // Linux without invoking any Windows filesystem API.
+    static void MemoDifferential(string manifest)
+    {
+        var plain=new LegacyRead(manifest);
+        var facts=plain.Snapshot.Packs.Select(row=>row.Path).Concat(plain.Snapshot.Elements.Select(row=>row.Path))
+            .ToDictionary(path=>path,File.ReadAllBytes,StringComparer.Ordinal);
+        var input=JsonSerializer.SerializeToElement(21);
+        var patch=LegacyDirectDataEdit.Prepare(plain,N+"Item0","Count",input);
+        var overlay=new Dictionary<string,byte[]>{{patch.Path,patch.Bytes}};
+        var phaseCounts=new Dictionary<LegacyReadPhase,int>();
+        LegacyRead Read(Dictionary<string,byte[]> observed,ExactDocumentReadMemo? memo=null,
+            IReadOnlyDictionary<string,byte[]>? edits=null) =>
+            new(manifest,edits,path=>observed[path],memo:memo,
+                readTiming:(phase,ticks)=>{if(ticks<0)throw new InvalidOperationException("Negative timing");phaseCounts[phase]=phaseCounts.GetValueOrDefault(phase)+1;});
+        var uncached=Read(facts,edits:overlay);
+        LegacyDirectDataEdit.Verify(plain,uncached,N+"Item0","Count",input,patch.Path,patch.Bytes);
+        phaseCounts.Clear();
+        var reused=new ExactDocumentReadMemo();
+        var baseline=Read(facts,reused);
+        var candidate=Read(facts,reused,overlay);
+        LegacyDirectDataEdit.Verify(baseline,candidate,N+"Item0","Count",input,patch.Path,patch.Bytes);
+        Check(candidate.Snapshot.Revision==uncached.Snapshot.Revision&&
+            DirectScalarSave.SameProjection(candidate.Snapshot,uncached.Snapshot)&&
+            reused.Reused==plain.Snapshot.Elements.Length-1&&
+            phaseCounts[LegacyReadPhase.DocumentParse]==baseline.Registry!.Statistics.ParsedDocuments.Count+
+                candidate.Registry!.Statistics.ParsedDocuments.Count&&
+            phaseCounts[LegacyReadPhase.DocumentMemo]==plain.Snapshot.Elements.Length*2,
+            "exact-byte candidate reuses every unchanged element with the same full validation");
+        var finalFacts=new Dictionary<string,byte[]>(facts,StringComparer.Ordinal){[patch.Path]=patch.Bytes};
+        var final=Read(finalFacts);
+        Check(DirectScalarSave.SameProjection(candidate.Snapshot,final.Snapshot)&&
+            final.Registry!.Statistics.ParsedDocuments.Count==plain.Registry!.Statistics.ParsedDocuments.Count,
+            "independent final projection reparses every declaration");
+
+        string unrelated=plain.ElementPath(N+"Item2"), schema=facts.Keys.Single(path=>Path.GetFileName(path)=="fields.celem");
+        string original=LegacyRead.Decode(facts[unrelated]), schemaText=LegacyRead.Decode(facts[schema]);
+        void Reject(string path,string text,string expected)
+        {
+            var changed=new Dictionary<string,byte[]>(facts,StringComparer.Ordinal){[path]=LegacyRead.Encode(text,false)};
+            string? Error(ExactDocumentReadMemo? memo)
+            {
+                var before=Read(facts,memo);
+                try
+                {
+                    var edited=Read(changed,memo,overlay);
+                    LegacyDirectDataEdit.Verify(before,edited,N+"Item0","Count",input,patch.Path,patch.Bytes);
+                    return null;
+                }
+                catch(BuildError error){return error.Diagnostic.Code;}
+            }
+            var memo=new ExactDocumentReadMemo();
+            Check(Error(null)==expected&&Error(memo)==expected,
+                "exact-byte memo retains global rejection of changed input "+expected);
+        }
+        Reject(unrelated,original.Replace("data Peer = "+L+"Target;","data Peer = "+N+"Missing;",StringComparison.Ordinal),"MISSING_ELEMENT");
+        Reject(unrelated,original.Replace("data Count = 9;","data Count = \"bad\";",StringComparison.Ordinal),"SCHEMA_TYPE");
+        Reject(unrelated,original.Replace("object "+N+"Item2 {","object "+N+"Item2 extends "+N+"Item2 {",StringComparison.Ordinal),"INHERITANCE_CYCLE");
+        Reject(schema,schemaText.Replace("Count single general int","Count single general string",StringComparison.Ordinal),"SCHEMA_TYPE");
+        Check(facts.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),"differential cases do not write any source");
+    }
+
     public static void Run(string root,int count,string mode)
     {
         if(Directory.Exists(root)&&Directory.EnumerateFileSystemEntries(root).Any())throw new IOException("Fresh directory required");
@@ -22,6 +84,7 @@ internal static class LoadedSaveSmoke
             Check(hashCalls>0&&hashTicks>=0&&measured.Snapshot.Revision==plain.Snapshot.Revision&&
                 DirectScalarSave.SameProjection(measured.Snapshot,plain.Snapshot),
                 "optional hash timing preserves the exact loaded revision and projection");
+            MemoDifferential(manifest);
         }
         var measurements=new Dictionary<string,(List<double> Whole,List<double> Save,List<double> Publish)>();
         bool paired=mode is "paired" or "reverse";

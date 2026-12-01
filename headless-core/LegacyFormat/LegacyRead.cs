@@ -10,6 +10,8 @@ public sealed record LegacyElement(string Path, string SourceHash, string Source
 public sealed record LegacySnapshot(string SourceDigest, string Revision, string Kind, string Namespace,
     LegacyPack[] Packs, LegacyElement[] Elements, Diagnostic[] Warnings, bool SupportsOverlayEdits);
 
+internal enum LegacyReadPhase { RegistryConstruction, ElementLoad, PathResolve, SourceVerification, DocumentPathResolve, DocumentParse, DocumentMemo }
+
 internal sealed class LegacyRead
 {
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -19,6 +21,7 @@ internal sealed class LegacyRead
     private bool sealedRead;
     private readonly bool exactRegistration;
     private Action<long>? hashTiming;
+    private Action<LegacyReadPhase, long>? readTiming;
     internal int SourceReads { get; private set; }
     internal double SourceReadMilliseconds { get; private set; }
     internal void SealSavedSnapshot()
@@ -42,24 +45,34 @@ internal sealed class LegacyRead
     internal LegacySnapshot Snapshot { get; }
     internal Documents Documents { get; }
 
-    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null, Action<long>? hashTiming = null)
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null, Action<long>? hashTiming = null, Action<LegacyReadPhase, long>? readTiming = null)
     {
         this.hashTiming = hashTiming;
+        this.readTiming = readTiming;
         this.rawReader = rawReader ?? File.ReadAllBytes;
         exactRegistration = memo is not null;
-        Source = PackPaths.Resolve(source);
+        Source = ResolvePath(source);
         overlay = new(PathComparer);
         if (edits is not null)
             foreach (var edit in edits) overlay.Add(edit.Key, edit.Value);
         var statistics = new BuildStatistics();
         // The supplied reader disables Documents' persistent parsing cache.
-        Documents = new Documents("", statistics, Read, memo);
+        Documents = new Documents("", statistics, Read, memo, readTiming is null ? null : (phase,ticks) =>
+            this.readTiming?.Invoke(phase switch
+            {
+                DocumentReadPhase.PathResolve => LegacyReadPhase.DocumentPathResolve,
+                DocumentReadPhase.Parse => LegacyReadPhase.DocumentParse,
+                DocumentReadPhase.Memo => LegacyReadPhase.DocumentMemo,
+                _ => throw new ArgumentOutOfRangeException(nameof(phase))
+            }, ticks));
         Manifest = Documents.Manifest(Source);
         var packs = new List<LegacyPack>();
         var elements = new List<LegacyElement>();
         if (Manifest.Kind == "project")
         {
-            Registry = new Registry(Source, Documents, statistics);
+            long start = readTiming is null ? 0 : Stopwatch.GetTimestamp();
+            try { Registry = new Registry(Source, Documents, statistics); }
+            finally { if (readTiming is not null) readTiming(LegacyReadPhase.RegistryConstruction, Stopwatch.GetTimestamp() - start); }
             foreach (var (ns, manifest) in Registry.Packs.OrderBy(row => row.Key, StringComparer.Ordinal))
             {
                 string path = Registry.Paths[ns];
@@ -68,7 +81,7 @@ internal sealed class LegacyRead
                 foreach (var (local, locator) in manifest.Elements.OrderBy(row => row.Key, StringComparer.Ordinal))
                 {
                     string id = ns + "::" + local;
-                    var element = Registry.Get(id);
+                    var element = LoadElement(Registry, id);
                     AddElement(id, path, locator, element);
                 }
             }
@@ -82,7 +95,7 @@ internal sealed class LegacyRead
             foreach (var (local, locator) in Manifest.Elements.OrderBy(row => row.Key, StringComparer.Ordinal))
             {
                 string id = Manifest.Namespace + "::" + local;
-                var path = PackPaths.Owned(Path.GetDirectoryName(Source)!, locator.Path, locator.Loc);
+                var path = OwnedPath(Path.GetDirectoryName(Source)!, locator.Path, locator.Loc);
                 AddElement(id, Source, locator, Documents.Element(path));
             }
         }
@@ -90,7 +103,7 @@ internal sealed class LegacyRead
 
         void AddElement(string id, string manifestPath, Locator locator, Element element)
         {
-            string path = PackPaths.Owned(Path.GetDirectoryName(manifestPath)!, locator.Path, locator.Loc);
+            string path = OwnedPath(Path.GetDirectoryName(manifestPath)!, locator.Path, locator.Loc);
             if (element.Id != id || element.Kind != locator.Kind)
                 throw new BuildError("LOCATOR_MISMATCH", $"Expected {id} ({locator.Kind})", element.Loc);
             if (!locations.TryAdd(id, path) || locations.Count > 16384)
@@ -110,14 +123,23 @@ internal sealed class LegacyRead
             if (!elements.Any(row => PathComparer.Equals(row.Path, path) && row.Declaration.Kind == candidateKind &&
                                     PackPaths.Namespace(row.Declaration.Id) == Manifest.Namespace))
                 throw new InvalidDataException("Candidate addresses a non-owned or wrong-kind declaration");
-        Registry?.ValidateExactRegistration();
-        VerifySources();
+        long verifyStart = readTiming is null ? 0 : Stopwatch.GetTimestamp();
+        try
+        {
+            Registry?.ValidateExactRegistration();
+            VerifySources();
+        }
+        finally
+        {
+            if (readTiming is not null) readTiming(LegacyReadPhase.SourceVerification, Stopwatch.GetTimestamp() - verifyStart);
+        }
         string digest = Digest(original);
         string revision = HashCanonical(new { source = digest, overlays = Digest(overlay) });
         Snapshot = new(digest, revision, Manifest.Kind, Manifest.Namespace, packs.ToArray(), elements.ToArray(),
             Registry?.Warnings.ToArray() ?? [], Manifest.Kind == "project");
         // Timing belongs to this construction, never to the published snapshot.
         this.hashTiming = null;
+        this.readTiming = null;
     }
 
     internal static LegacySnapshot Inspect(string source) => new LegacyRead(source).Snapshot;
@@ -130,7 +152,7 @@ internal sealed class LegacyRead
     internal byte[] Read(string path)
     {
         if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot observe new disk inputs; explicitly refresh");
-        path = PackPaths.Resolve(path);
+        path = ResolvePath(path);
         if (!original.TryGetValue(path, out var bytes))
         {
             if (original.Count >= 32768) throw new InvalidDataException("Source observation limit");
@@ -151,7 +173,7 @@ internal sealed class LegacyRead
     {
         if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot verify disk; explicitly refresh");
         foreach (var (path, bytes) in original)
-            if (!PathComparer.Equals(PackPaths.Resolve(path), path) || !ReadSource(path).AsSpan().SequenceEqual(bytes))
+            if (!PathComparer.Equals(ResolvePath(path), path) || !ReadSource(path).AsSpan().SequenceEqual(bytes))
                 throw new IOException($"Source changed during observation: {path}");
     }
 
@@ -210,6 +232,30 @@ internal sealed class LegacyRead
         registry.ValidateExactRegistration();
         VerifySources();
         return true;
+    }
+
+    private string ResolvePath(string path)
+    {
+        if (readTiming is null) return PackPaths.Resolve(path);
+        long start = Stopwatch.GetTimestamp();
+        try { return PackPaths.Resolve(path); }
+        finally { readTiming(LegacyReadPhase.PathResolve, Stopwatch.GetTimestamp() - start); }
+    }
+
+    private string OwnedPath(string root, string path, SourceLocation loc)
+    {
+        if (readTiming is null) return PackPaths.Owned(root, path, loc);
+        long start = Stopwatch.GetTimestamp();
+        try { return PackPaths.Owned(root, path, loc); }
+        finally { readTiming(LegacyReadPhase.PathResolve, Stopwatch.GetTimestamp() - start); }
+    }
+
+    private Element LoadElement(Registry registry, string id)
+    {
+        if (readTiming is null) return registry.Get(id);
+        long start = Stopwatch.GetTimestamp();
+        try { return registry.Get(id); }
+        finally { readTiming(LegacyReadPhase.ElementLoad, Stopwatch.GetTimestamp() - start); }
     }
 
     private string HashBytes(byte[] bytes)
