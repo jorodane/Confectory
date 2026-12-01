@@ -25,7 +25,7 @@ public sealed class RevisionJournal
 
     public RevisionJournal(FileStream stream, bool create, string schemaIdentity,
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
-        Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile)
+        Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true)
     {
         this.stream = stream;
         this.validate = validate;
@@ -49,12 +49,12 @@ public sealed class RevisionJournal
         while (stream.Position < length)
         {
             long start = stream.Position;
-            if (length - start < FrameHeader) { RecoverTail(start); break; }
+            if (length - start < FrameHeader) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
             byte[] frameHeader = Read(FrameHeader);
             int size = BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
             if (size is <= 0 or > MaxFrame || BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4)) != ~size)
                 throw new InvalidDataException("Invalid journal frame header");
-            if (length - stream.Position < size + 32L) { RecoverTail(start); break; }
+            if (length - stream.Position < size + 32L) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
             byte[] payload = Read(size);
             if (!Read(32).AsSpan().SequenceEqual(SHA256.HashData(payload)))
                 throw new InvalidDataException("Journal checksum mismatch");
@@ -82,6 +82,7 @@ public sealed class RevisionJournal
         stream.Flush(true);
     }
 
+    public long Revision => revision;
     public bool IsUncertain => uncertain;
     public RevisionValue Get(RevisionTarget target) => state[target];
     public bool Contains(RevisionTarget target) => state.ContainsKey(target);

@@ -6,6 +6,14 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if (args.FirstOrDefault() == "--build-overlay-scalar-test")
+{
+    if (args is not [_, var store, var revisionText, var objectId, var fieldId] ||
+        !long.TryParse(revisionText, out long revision) || revision < 0)
+        throw new ArgumentException("Usage: --build-overlay-scalar-test STORE REVISION OBJECT FIELD");
+    OverlayBuild.Run(store, revision, objectId, fieldId);
+    return;
+}
 if (args.FirstOrDefault() is "--target-collaboration-test" or "--resume-target-collaboration-test")
 {
     if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())

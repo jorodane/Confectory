@@ -230,6 +230,34 @@ with tempfile.TemporaryDirectory(prefix="confectory-overlay-") as folder, sync_p
                 for context in contexts:context.close()
         # The persisted baseline is enough to start without the source path.
         source.rename(base/"offline-source")
+        build_args = [dotnet, str(dll), "--build-overlay-scalar-test", str(store)]
+        store_before_build = snapshot(store)
+        for _ in range(2):
+            built = subprocess.run([*build_args, "4", shelf, "Quantity"],
+                capture_output=True, text=True, timeout=120, check=True)
+            receipt = json.loads(built.stdout)
+            assert receipt["revision"] == 4 and receipt["value"] == 20 and receipt["result"] == 40
+            assert receipt["counters"] == {"compilerInvocations": 1, "dynamicAssemblyLoads": 1}
+            output = Path(receipt["output"])
+            try:
+                assert json.loads((output/"overlay-build-receipt.json").read_text()) == receipt
+            finally:
+                import shutil
+                shutil.rmtree(output)
+        stale = subprocess.run([*build_args, "3", shelf, "Quantity"],
+            capture_output=True, timeout=30)
+        assert stale.returncode != 0 and b"Exact current confirmed overlay revision required" in stale.stderr
+        assert snapshot(store) == store_before_build
+        # Explicit build rejects a partial tail without recovery or compilation.
+        journal_path = store/"confirmed.journal"
+        complete = journal_path.read_bytes()
+        journal_path.write_bytes(complete + b"x")
+        partial = subprocess.run([*build_args, "4", shelf, "Quantity"],
+            capture_output=True, timeout=30)
+        assert partial.returncode != 0 and b"Incomplete journal; resume required" in partial.stderr
+        assert journal_path.read_bytes() == complete + b"x"
+        journal_path.write_bytes(complete)
+        print("PASS explicit fixed-function build at confirmed revision, repeated run, stale and partial-tail refusal")
         with server(source,project,store,resume=True) as (url,tokens,trace):
             assert_store_entries(store)
             context,page,_=enter(browser,url,tokens["reader"])

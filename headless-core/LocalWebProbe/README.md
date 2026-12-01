@@ -878,3 +878,32 @@ printed writer and reader tokens. Claim the object, edit one field, save,
 and check the reader before stopping and restarting with the same store.
 This exercises the Linux server from a Windows browser. Native Windows
 server storage and WSL loopback from Windows were not verified here.
+
+### Explicit confirmed-revision build proof
+
+After stopping the overlay server, an operator can explicitly compile the
+built-in integer consumer against the exact current confirmed revision:
+
+```powershell
+dotnet headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll --build-overlay-scalar-test $fixture 4 'Sample.Warehouse::Shelf' Quantity
+```
+
+Use the actual global commit revision (zero before the first commit). Only
+the current revision is accepted. A missing field, a noninteger field,
+an old revision, a busy store or an incomplete/corrupt journal refuses
+the operation. Build does not repair the journal. It uses the same
+exclusive store admission and replay as the server, detaches the selected
+value, and releases the lease before invoking the existing explicit
+compiler and execution API. The result may then represent a historical
+revision if the server subsequently commits more edits.
+
+The JSON receipt identifies the baseline digest, confirmed revision,
+selected field/value, execution result, artifact ID and new artifact
+directory in the host temporary directory. The fixed function doubles
+the integer. Repeating the command explicitly compiles and runs again.
+Ordinary Save remains independent. This proof accepts no source text
+or original project path; the declaration-only overlay cannot yet build
+arbitrary authored project functions or reconstruct a full pack. A future
+adapter must capture the full approved graph and build inputs at import,
+then bind those inputs and grouped graph transactions to the confirmed
+revision. The existing composite-cell Undo experiment is independent.
