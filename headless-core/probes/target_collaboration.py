@@ -5,7 +5,6 @@ import stat
 import threading
 import json
 import os
-import re as regex
 from pathlib import Path
 import signal
 import socket
@@ -151,7 +150,7 @@ def verify(browser,url,tokens,root):
         confirmed(q,"Count",7);confirmed(r,"Count",7)
         assert field(q,"Count").locator("input").input_value()=="88"
         click_save(q,"Count")
-        field(q,"Count").locator(".state").get_by_text("Stale or uncertain target").wait_for()
+        field(q,"Count").locator(".state").get_by_text("Stale target revision [stale_revision]",exact=True).wait_for()
         assert field(q,"Count").locator("input").input_value()=="88"
         assert json.loads(files(root)["item0-Count.json"])=={"version":2,"value":7}
         # A new browser session reads the confirmed value; other tabs still have drafts.
@@ -239,15 +238,37 @@ def verify(browser,url,tokens,root):
         else:
             altered.write_bytes(altered.read_bytes()+b" ")
         external=files(root)
+        with p.expect_response(lambda response: response.url.endswith("/api/submit")) as failure_response:
+            click_save(p,"Count")
+        response=failure_response.value
+        assert response.status==409
+        failure=response.json()
+        assert set(failure)=={"error","code","nativeCode"},failure
+        allowed={"field_changed"} if args.failure in ("external","same-bytes") else {
+            "write_access_failed","field_observation_failed"
+        }
+        assert failure["code"].split(".")[0] in allowed,failure
+        if windows and args.failure=="hardlink":
+            assert failure["code"]=="write_access_failed.link_count",failure
+        if windows:
+            backups=list(root.glob(".replace-*.previous"))
+            assert any(p.read_bytes()==initial["item0-Name.json"] for p in backups)
+        suffix=failure["code"]+(f' {failure["nativeCode"]}' if failure["nativeCode"] is not None else "")
+        field(p,"Count").locator(".state").get_by_text(
+            f"Storage uncertain; input retained [{suffix}]",exact=True).wait_for()
         click_save(p,"Count")
         field(p,"Count").locator(".state").get_by_text(
-            regex.compile("Storage uncertain; input retained|제안 취소 · 초안 보존")).wait_for()
+            f"Target blocked; input retained [{suffix}]",exact=True).wait_for()
         assert files(root)==external
         assert field(p,"Count").locator("input").input_value()=="10"
         confirmed(r,"Count",9)
         if args.failure=="readonly":
             altered.chmod(stat.S_IREAD|stat.S_IWRITE)
-        print("PASS storage failure blocks persistence and keeps draft/confirmed reader:",args.failure)
+        field(p,"Name").locator("input").fill("after isolated failure")
+        click_save(p,"Name")
+        confirmed(r,"Name","after isolated failure")
+        assert files(root)["item0-Count.json"]==external["item0-Count.json"]
+        print("PASS storage reason stays visible, target retry blocked, independent field commits:",args.failure)
     finally:
         for context in contexts:context.close()
 

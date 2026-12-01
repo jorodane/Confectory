@@ -1,9 +1,35 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Confectory.Headless.Legacy;
 using Microsoft.Win32.SafeHandles;
+
+internal sealed class TargetStorageException(string code, Exception? cause = null) : IOException(code, cause)
+{
+    public string Code { get; } = code;
+    public int? NativeCode { get; } = cause switch
+    {
+        Win32Exception native => native.NativeErrorCode,
+        { InnerException: Win32Exception native } => native.NativeErrorCode,
+        not null when OperatingSystem.IsWindows() && (cause.HResult & unchecked((int)0xffff0000)) == unchecked((int)0x80070000)
+            => cause.HResult & 0xffff,
+        _ => null
+    };
+
+    public static T At<T>(string code, Func<T> operation)
+    {
+        try { return operation(); }
+        catch (Exception error) when (error is not TargetStorageException && error is (IOException or UnauthorizedAccessException))
+        {
+            string reason = OperatingSystem.IsWindows() && error is WindowsFixtureFiles.Rejected rejected ? code + "." + rejected.Code : code;
+            throw new TargetStorageException(reason, error);
+        }
+    }
+
+    public static void At(string code, Action operation) => At(code, () => { operation(); return true; });
+}
 
 internal abstract class TargetFieldFile
 {
@@ -70,8 +96,8 @@ internal sealed class LinuxTargetFieldStore : TargetFieldStore
             LinuxSourceFiles.RequireDirectories(store.root);
             if (File.GetUnixFileMode(store.root) != Private) throw new IOException("Private store changed");
             LinuxSourceFiles.VerifyLease(store.leasePath, store.lease);
-            var original = LinuxSourceFiles.Capture(path);
-            if (!LinuxSourceFiles.Same(accepted, original)) throw new IOException("Committed field changed externally");
+            var original = TargetStorageException.At("field_observation_failed", () => LinuxSourceFiles.Capture(path));
+            if (!LinuxSourceFiles.Same(accepted, original)) throw new TargetStorageException("field_changed");
             string stage = Path.Combine(store.root, ".stage-" + Guid.NewGuid().ToString("N"));
             WriteNew(stage, bytes, FileMode);
             var staged = LinuxSourceFiles.Capture(stage);
@@ -182,32 +208,59 @@ internal sealed class WindowsTargetFieldStore : TargetFieldStore
     {
         public override byte[] Replace(byte[] bytes)
         {
-            store.VerifyDirectory();
-            using (WindowsFixtureFiles.Open(path, false, requireWrite: true)) { }
-            using var originalHandle = WindowsFixtureFiles.ReadHandle(path, allowDelete: true);
-            var original = WindowsFixtureFiles.Capture(originalHandle);
+            TargetStorageException.At("store_verification_failed", store.VerifyDirectory);
+            using (TargetStorageException.At("write_access_failed", () =>
+                WindowsFixtureFiles.Open(path, false, requireWrite: true))) { }
+            using var originalHandle = TargetStorageException.At("field_open_failed", () =>
+                WindowsFixtureFiles.ReadHandle(path, allowDelete: true));
+            var original = TargetStorageException.At("field_observation_failed", () =>
+                WindowsFixtureFiles.Capture(originalHandle));
             if (!WindowsFixtureFiles.Same(accepted, original))
-                throw new IOException("Committed field changed externally");
+                throw new TargetStorageException("field_changed");
 
+            // Keep both the replacement and its backup alongside the original.
+            // Crossing an inheritance boundary during replacement can change
+            // the security descriptor of the previous record.
             string operation = Path.Combine(store.root, ".replace-" + Guid.NewGuid().ToString("N"));
-            WindowsFixtureFiles.CreateFreshDirectory(operation);
-            using var directory = WindowsFixtureFiles.Open(operation, true, pinDirectory: true);
-            string stage = Path.Combine(store.root, ".stage-" + Guid.NewGuid().ToString("N"));
-            string backup = Path.Combine(operation, "previous.tmp");
-            WriteNew(stage, bytes);
-            var staged = WindowsFixtureFiles.CapturePath(stage);
-            store.VerifyDirectory();
-            if (!staged.Bytes.AsSpan().SequenceEqual(bytes) ||
-                !WindowsFixtureFiles.Same(original, WindowsFixtureFiles.CapturePath(path, allowDelete: true)) ||
-                !WindowsFixtureFiles.Same(staged, WindowsFixtureFiles.CapturePath(stage)))
-                throw new IOException("Field changed before replacement");
+            string stage = operation + ".candidate";
+            string backup = operation + ".previous";
+            TargetStorageException.At("stage_write_failed", () => WriteNew(stage, bytes));
+            var staged = TargetStorageException.At("stage_observation_failed", () => WindowsFixtureFiles.CapturePath(stage));
+            TargetStorageException.At("store_verification_failed", store.VerifyDirectory);
+            TargetStorageException.At("pre_replace_observation_failed", () =>
+            {
+                if (!staged.Bytes.AsSpan().SequenceEqual(bytes) ||
+                    !WindowsFixtureFiles.Same(original, WindowsFixtureFiles.CapturePath(path, allowDelete: true)) ||
+                    !WindowsFixtureFiles.Same(staged, WindowsFixtureFiles.CapturePath(stage)))
+                    throw new TargetStorageException("pre_replace_changed");
+            });
 
-            File.Replace(stage, path, backup, ignoreMetadataErrors: false);
-            var previous = WindowsFixtureFiles.CapturePath(backup, allowDelete: true);
-            using var actualHandle = WindowsFixtureFiles.ReadHandle(path);
-            var actual = WindowsFixtureFiles.Capture(actualHandle);
-            store.VerifyDirectory();
-            WindowsFixtureFiles.VerifyReplacement(original, staged, previous, actual, bytes);
+            TargetStorageException.At("replace_failed", () => File.Replace(stage, path, backup, ignoreMetadataErrors: false));
+            var previous = TargetStorageException.At("backup_observation_failed", () =>
+                WindowsFixtureFiles.CapturePath(backup, allowDelete: true));
+            using var actualHandle = TargetStorageException.At("replacement_open_failed", () =>
+                WindowsFixtureFiles.ReadHandle(path));
+            var actual = TargetStorageException.At("replacement_observation_failed", () =>
+                WindowsFixtureFiles.Capture(actualHandle));
+            TargetStorageException.At("store_verification_failed", store.VerifyDirectory);
+            if (previous.Id != original.Id)
+                throw new TargetStorageException("backup_identity_mismatch");
+            if (previous.Attributes != original.Attributes)
+                throw new TargetStorageException("backup_attributes_mismatch");
+            if (!previous.Security.AsSpan().SequenceEqual(original.Security))
+                throw new TargetStorageException("backup_acl_mismatch");
+            if (previous.ModifiedHigh != original.ModifiedHigh || previous.ModifiedLow != original.ModifiedLow)
+                throw new TargetStorageException("backup_timestamp_mismatch");
+            if (!previous.Bytes.AsSpan().SequenceEqual(original.Bytes))
+                throw new TargetStorageException("backup_bytes_mismatch");
+            if (actual.Id != staged.Id)
+                throw new TargetStorageException("replacement_identity_mismatch");
+            if (actual.Attributes != original.Attributes)
+                throw new TargetStorageException("replacement_attributes_mismatch");
+            if (!actual.Security.AsSpan().SequenceEqual(original.Security))
+                throw new TargetStorageException("replacement_acl_mismatch");
+            if (!actual.Bytes.AsSpan().SequenceEqual(bytes))
+                throw new TargetStorageException("replacement_bytes_mismatch");
             accepted = actual;
             return actual.Bytes;
         }

@@ -210,7 +210,11 @@ A cooperating single-server/private-directory assumption is required.
 Linux uses a private directory, a writer lease and directory flushes around
 replacement. Windows uses a protected inheritable ACL for the current user
 and NTFS handle, link count and ACL checks. Windows also keeps the previous
-record as replacement evidence and checks it before publishing. Both
+record as replacement evidence in the same directory and checks its identity,
+ACL, timestamps and bytes before publishing. A rejected storage operation
+shows a stable stage code and, when available, a numeric Windows error.
+A blocked field keeps that reason on retry. A stale revision has its own
+`stale_revision` code. The error contains no file path or field value. Both
 implementations inspect only the selected field and its replacement
 evidence after initialization. Same-account external interference in the
 replacement interval remains outside the single-server guarantee, and

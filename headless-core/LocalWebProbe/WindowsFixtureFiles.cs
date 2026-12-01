@@ -8,6 +8,11 @@ using static SaveTiming.Phase;
 [SupportedOSPlatform("windows")]
 internal static class WindowsFixtureFiles
 {
+    internal sealed class Rejected(string code) : IOException(code)
+    {
+        public string Code { get; } = code;
+    }
+
     const uint Reparse = 0x400, DirectoryFlag = 0x10;
     const uint OpenReparse = 0x00200000, BackupSemantics = 0x02000000;
     const uint ReadAccess = 0x80000000;
@@ -55,9 +60,11 @@ internal static class WindowsFixtureFiles
         try
         {
             var info = Info(handle, timing);
-            if ((info.Attributes & Reparse) != 0 || ((info.Attributes & DirectoryFlag) != 0) != directory ||
-                (!directory && (info.Links != 1 || (info.Attributes & ~(uint)(FileAttributes.Archive | FileAttributes.Normal)) != 0)))
-                throw new IOException("Ordinary unlinked Windows fixture files required");
+            if ((info.Attributes & Reparse) != 0) throw new Rejected("reparse_point");
+            if (((info.Attributes & DirectoryFlag) != 0) != directory) throw new Rejected("wrong_file_type");
+            if (!directory && info.Links != 1) throw new Rejected("link_count");
+            if (!directory && (info.Attributes & ~(uint)(FileAttributes.Archive | FileAttributes.Normal)) != 0)
+                throw new Rejected("file_attributes");
             return handle;
         }
         catch { handle.Dispose(); throw; }

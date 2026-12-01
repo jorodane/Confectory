@@ -32,7 +32,10 @@ async function call(path,body){
   if(body!==undefined){options.method='POST';headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
   const response=await fetch(path,options);
   const result=await response.json().catch(()=>({}));
-  if(!response.ok)throw Error(result.error||'거부 '+response.status);
+  if(!response.ok){
+    const code=result.code ? ' ['+result.code+(result.nativeCode!=null?' '+result.nativeCode:'')+']' : '';
+    throw Error((result.error||'거부 '+response.status)+code);
+  }
   return result;
 }
 function status(text){$('status').textContent=text}
@@ -173,7 +176,7 @@ function handle(event){
     const local=field.pending;
     let matched=false;
     if(local&&local.version===event.version){
-      if(local.id===event.proposal){field.pending=null;matched=true}
+      if(local.id===event.proposal){if(!local.sent)field.pending=null;matched=true}
       else if(!local.id)local.cancelledIds.add(event.proposal);
     }
     if(field.incoming?.id===event.proposal){field.incoming=null;matched=true}

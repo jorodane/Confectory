@@ -24,7 +24,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<Target, Field> fields = [];
     readonly Dictionary<string, Proposal> proposals = new(StringComparer.Ordinal);
     readonly Dictionary<Target, string> pending = [];
-    readonly HashSet<Target> uncertain = [];
+    readonly Dictionary<Target, (string Code, int? NativeCode)> uncertain = [];
     public Dictionary<string,string> Tokens { get; } = new();
 
     sealed record Role(string Name, HashSet<string> Read, bool Write);
@@ -163,7 +163,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult Open(Session session,OpenRequest input)
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
-        if(uncertain.Any(target=>target.Id==input.Id))return Results.Conflict(new {error="Stored state uncertain"});
+        if(uncertain.Keys.Any(target=>target.Id==input.Id))return Results.Conflict(new {error="Stored state uncertain"});
         if(!session.Open.Contains(input.Id))
         {
             if(session.Role.Write)ChangeMembership(input.Id);
@@ -206,7 +206,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var target=new Target(input.Id,input.Field);
         if(!MayWrite(author,target))return Results.StatusCode(403);
         if(!fields.TryGetValue(target,out var field))return Results.BadRequest();
-        if(uncertain.Contains(target)||field.Saved.Version!=input.Version)return Results.Conflict(new {error="Stale or uncertain target"});
+        if(uncertain.TryGetValue(target,out var blocked))
+            return Results.Conflict(new {error="Target blocked; input retained",code=blocked.Code,nativeCode=blocked.NativeCode});
+        if(field.Saved.Version!=input.Version)
+            return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(pending.TryGetValue(target,out var other))
         {
             Cancel(proposals[other]);
@@ -253,9 +256,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or JsonException)
         {
-            uncertain.Add(p.Target);
+            var failure=error as TargetStorageException;
+            string code=failure?.Code??"storage_verification_failed";
+            int? nativeCode=failure?.NativeCode;
+            uncertain.Add(p.Target,(code,nativeCode));
             Cancel(p);
-            return Results.Conflict(new {error="Storage uncertain; input retained"});
+            return Results.Conflict(new {error="Storage uncertain; input retained",code,nativeCode});
         }
     }
     Saved Persist(Target target,JsonElement value)
@@ -265,7 +271,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(saved,Json);
         var reopened=JsonSerializer.Deserialize<Saved>(field.File.Replace(bytes),Json);
         if(reopened is null||reopened.Version!=saved.Version||!JsonElement.DeepEquals(reopened.Value,saved.Value))
-            throw new IOException("Persisted field could not be reopened");
+            throw new TargetStorageException("persisted_record_mismatch");
         fields[target]=field with { Saved=reopened };
         return reopened;
     }
