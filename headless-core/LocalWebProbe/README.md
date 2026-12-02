@@ -1166,6 +1166,52 @@ fields, compound removal and restoration, source-offline restart,
 and a separate C#-only project with another namespace. Native Windows
 execution of the new mode remains unverified here.
 
+#### Integrated project performance acceptance
+
+The same `--approved` command now includes a bounded performance scenario.
+It extends the existing integrated real-format project with 10 or 400
+local objects using the same two-field schema (15 or 405 local objects
+in total, plus the unchanged external pack). The actual browser connects,
+opens six explicitly selected object windows, reopens one and saves one
+integer field while a separate reader watches. Each size runs twice in
+small/large/large/small order with fresh stores and six saves per run.
+No explicit Build or Run is included in these measurements.
+
+The evidence directory receives `integrated-performance.json`, containing
+raw samples, median and nearest-rank p95 (the maximum at small sample
+counts). It separates:
+
+- Host approval inspection and fresh server admission (including process
+  startup/HTTP readiness), browser connection/bootstrap, first window
+  click-to-editable, and six parallel open-to-all-editable.
+- Warm selected-window reopen, Save click-to-author-editable,
+  Save click-to-completed submit HTTP response (the verified durable
+  journal append has already returned), and click-to-peer-confirmed DOM.
+  Peer timing includes the existing event polling interval; it is
+  measured across two browser contexts on the same computer.
+- Decoded JSON response body sizes for bootstrap, one selected open and
+  the propose/submit pair; these are not TCP/wire byte counts. Each
+  journal record is checked for the one intended field, revision,
+  length and checksum; the baseline and original source bytes must
+  remain identical. Reopening after restart must return the final value.
+
+Timing runs do not use syscall tracing. On Linux, separate short traced
+runs at both sizes assert no original-source opens after server readiness,
+no additional executable launch or project DLL/csc.dll open, and no
+original-source open at restart. Store identity/metadata checks and
+journal writes remain enabled. Windows runs the same browser/byte/replay
+checks, but does not claim equivalent syscall instrumentation. This
+is not a proof of arbitrary-project or native Windows performance.
+There is deliberately no machine-dependent wall-clock threshold; the
+test fails on incorrect state, extra journal changes or size-dependent
+record/selected-object response growth. The raw timings expose scaling
+and outliers for comparison rather than masking them.
+
+To run only this performance scenario using the same existing harness,
+append `--performance-only` to the command above. The consolidated
+`--approved` invocation already runs it; no second invocation is needed.
+On Linux use the repository's isolated browser runner for either command.
+
 The optional final target argument defaults to `portable` for existing
 callers. It must be one of the project's approved mappings. Windows
 maps to the original portable CLR target, retaining the `windows`

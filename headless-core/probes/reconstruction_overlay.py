@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None, integrated=False):
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None, integrated=False, trace_enabled=True, ready_timeout=30):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -61,14 +61,14 @@ def server(source, store, resume=False, selection=None, project=None, authored=F
         args = ["--project-overlay-approved-test", str(source), str(project or source / project_name), str(store), approval, port, "--integrated"]
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
-    if not windows:
+    if not windows and trace_enabled:
         command = ["strace", "-f", "-e", "trace=execve,openat,openat2,open", "-o", str(trace), *command]
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, start_new_session=not windows)
     try:
         ready = queue.Queue()
         threading.Thread(target=lambda: ready.put(proc.stdout.readline()), daemon=True).start()
-        line = ready.get(timeout=30)
+        line = ready.get(timeout=ready_timeout)
         assert line.startswith("READY "), proc.stderr.read() if proc.poll() is not None else "No READY"
         tokens = json.loads(line[6:])["tokens"]
         url = f"http://127.0.0.1:{port}"
@@ -4233,6 +4233,268 @@ Console.WriteLine("relay="+(int)calls.Relay.Invoke({kind_a}Ids.FromId("ready"),{
 
 
 
+def integrated_performance_acceptance(root, pw):
+    """Same real-format admission, same six windows, same field changes; no Build."""
+    global approval
+    import hashlib
+    import math
+    import statistics
+    import struct
+
+    fixture = json.loads(subprocess.check_output([dotnet, str(dll), "--emit-overlay-integrated-fixture"]))
+    cases = {}
+    for count in (10, 400):
+        source = root / f"perf-{count}-source"
+        for name, content in fixture.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(base64.b64decode(content))
+        project = source / "project.cproj"
+        declarations = ['element Perfdata schema "perf/schema.celem";']
+        (source / "perf").mkdir()
+        (source / "perf/schema.celem").write_text(
+            "schema Integrated.App::Perfdata { field Count single general int; field Label single general string; }",
+            encoding="utf-8")
+        for i in range(count):
+            name = f"Perf{i:04d}"
+            declarations.append(f'element {name} object "perf/{name}.celem";')
+            (source / f"perf/{name}.celem").write_text(
+                f'object Integrated.App::{name} {{ use schema Integrated.App::Perfdata; data Count = {i}; data Label = "unchanged"; }}',
+                encoding="utf-8")
+        manifest = project.read_text(encoding="utf-8")
+        end = manifest.rfind("}")
+        project.write_text(manifest[:end] + "\n" + "\n".join(declarations) + "\n}", encoding="utf-8")
+        cases[count] = (source, project, snapshot(source))
+
+    def distribution(values):
+        ordered = sorted(values)
+        return {"n": len(values), "median": round(statistics.median(values), 3),
+                "p95_nearest_rank": round(ordered[math.ceil(.95 * len(ordered)) - 1], 3),
+                "samples": [round(v, 3) for v in values]}
+
+    # The browser clock records actual DOM readiness rather than Playwright's
+    # polling/auto-wait latency. Resource Timing records decoded HTTP body bytes
+    # and responseEnd, not TCP bytes or the exact fsync instant.
+    observe = """({condition, click})=>new Promise((resolve,reject)=>{
+        const ready=new Function('return '+condition), action=new Function(click);
+        const started=performance.now();
+        let observer,timer;
+        const check=()=>{if(ready()){observer.disconnect();clearTimeout(timer);
+            resolve({ms:performance.now()-started,start:started,epoch:performance.timeOrigin+started})}};
+        observer=new MutationObserver(check);
+        observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
+        timer=setTimeout(()=>{observer.disconnect();reject(Error('UI readiness timeout: '+condition))},30000);
+        action();check();
+    })"""
+    browser = pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"), headless=True, args=[] if windows else ["--no-sandbox"])
+    ids = [f"Integrated.App::Perf{i:04d}" for i in range(6)]
+
+    def timed(page, condition, click):
+        return page.evaluate(observe, {"condition": condition, "click": click})
+
+    def resources(page, start):
+        # Resource timing is captured after app readiness, outside the latency
+        # sample; wait for the resource entry if the browser hasn't published it.
+        return page.evaluate("""start=>performance.getEntriesByType('resource')
+            .filter(r=>r.startTime>=start&&new URL(r.name).pathname.startsWith('/api/'))
+            .map(r=>({path:new URL(r.name).pathname,bytes:r.decodedBodySize,end:r.responseEnd}))""", start)
+
+    def enter(url, token):
+        context = browser.new_context()
+        page = context.new_page()
+        page.goto(url)
+        page.evaluate("performance.setResourceTimingBufferSize(4096)")
+        page.locator("#token").fill(token)
+        result = timed(page, "!document.querySelector('#workspace').hidden", "document.querySelector('#connect').click()")
+        page.wait_for_function("start=>performance.getEntriesByType('resource').some(r=>r.startTime>=start&&r.name.endsWith('/api/connect'))", arg=result["start"])
+        entries = [r for r in resources(page, result["start"]) if r["path"] == "/api/connect"]
+        assert len(entries) == 1 and entries[0]["bytes"] > 0
+        assert all(page.locator("#objects").locator(f'option[value="{id}"]').count() == 1 for id in ids)
+        return context, page, result["ms"], entries[0]["bytes"]
+
+    def open_id(page, id, writable=True):
+        key = json.dumps(id)
+        condition = f"windows.get({key})?.fields.has('Count')" + (f"&&!windows.get({key}).fields.get('Count').input.disabled" if writable else "")
+        result = timed(page, condition, f"document.querySelector('#objects').value={key};document.querySelector('#open').click()")
+        page.wait_for_function("start=>performance.getEntriesByType('resource').some(r=>r.startTime>=start&&r.name.endsWith('/api/open'))", arg=result["start"])
+        entries = [r for r in resources(page, result["start"]) if r["path"] == "/api/open"]
+        assert len(entries) == 1 and entries[0]["bytes"] > 0
+        return result["ms"], entries[0]["bytes"]
+
+    def close_id(page, id):
+        row = page.locator(f'.window[data-id="{id}"]')
+        row.get_by_role("button", name="닫기", exact=True).click()
+        row.wait_for(state="detached")
+
+    def save(p, q, value):
+        id = ids[0]
+        key = json.dumps(id)
+        # Set up peer observation before clicking Save. It sees only the
+        # confirmed value; there are no shared local drafts.
+        q.evaluate("""([id,value])=>{
+            window.perfPeer=null;
+            const observer=new MutationObserver(()=>{
+                if(windows.get(id)?.fields.get('Count').saved.value===value){
+                    window.perfPeer=performance.timeOrigin+performance.now();observer.disconnect();
+                }
+            });
+            observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
+        }""", [id, value])
+        row = field(p, id, "Count")
+        row.locator("input").fill(str(value))
+        assert row.locator(".confirmed").inner_text() != f"확정값 {value}"
+        assert field(q, id, "Count").locator(".confirmed").inner_text() != f"확정값 {value}"
+        result = timed(p,
+            f"windows.get({key}).fields.get('Count').saved.value==={value}&&!windows.get({key}).fields.get('Count').input.disabled&&!windows.get({key}).fields.get('Count').dirty",
+            f"windows.get({key}).fields.get('Count').save.click()")
+        p.wait_for_function("start=>performance.getEntriesByType('resource').some(r=>r.startTime>=start&&r.name.endsWith('/api/submit'))", arg=result["start"])
+        q.wait_for_function("window.perfPeer!==null")
+        entries = [r for r in resources(p, result["start"]) if r["path"] in ("/api/propose", "/api/submit")]
+        assert sorted(r["path"] for r in entries) == ["/api/propose", "/api/submit"], entries
+        submit = next(r for r in entries if r["path"] == "/api/submit")
+        assert all(r["bytes"] > 0 for r in entries)
+        assert row.locator("input").input_value() == str(value)
+        assert field(q, id, "Count").locator(".confirmed").inner_text() == f"확정값 {value}"
+        assert field(p, ids[1], "Count").locator("input").input_value() == "1"
+        assert field(p, id, "Label").locator("input").input_value() == "unchanged"
+        return (result["ms"], submit["end"] - result["start"],
+                q.evaluate("window.perfPeer") - result["epoch"], sum(r["bytes"] for r in entries))
+
+    def verify_journal(path, saves):
+        data = path.read_bytes()
+        magic = b"CFCT-DELTA-1\n"
+        assert data.startswith(magic)
+        offset = len(magic) + 32
+        sizes = []
+        for i in range(saves):
+            size, complement = struct.unpack_from("<ii", data, offset)
+            assert complement == ~size and size > 0
+            payload = data[offset + 8:offset + 8 + size]
+            assert hashlib.sha256(payload).digest() == data[offset + 8 + size:offset + 40 + size]
+            commit = json.loads(payload)
+            assert commit["Revision"] == i + 1
+            assert commit["Changes"] == [{"Target": {"ObjectId": ids[0], "FieldId": "Count"},
+                                          "BaseVersion": i + 1, "Value": 100 + i}], commit
+            sizes.append(size + 40)
+            offset += size + 40
+        assert offset == len(data)
+        return sizes
+
+    def run(count, iteration, audit=False):
+        global approval
+        source, project, original = cases[count]
+        store = root / f"perf-{count}-{iteration}-store"
+        start = time.perf_counter()
+        info = json.loads(subprocess.check_output([dotnet, str(dll), "--inspect-overlay-reconstruction",
+            str(source), str(project), str(store), "--integrated"], timeout=180))
+        approval_ms = (time.perf_counter() - start) * 1000
+        approval = info["approval"]
+        assert info["integrated"] and not store.exists()
+        saves = 2 if audit else 6
+        start = time.perf_counter()
+        with server(source, store, project=project, integrated=True, trace_enabled=audit, ready_timeout=180) as (url, tokens, trace):
+            admission = (time.perf_counter() - start) * 1000
+            baseline = store / "baseline.json"
+            journal = store / "confirmed.journal"
+            baseline_before = baseline.read_bytes()
+            trace_offset = trace.stat().st_size if audit else 0
+            a, p, connect_ms, connect_bytes = enter(url, tokens["writerA"])
+            b, q, _, _ = enter(url, tokens["reader"])
+            try:
+                # Measure actual first editable input and completion of all
+                # six parallel opens starting from a connected client.
+                first = timed(p, f"windows.get({json.dumps(ids[0])})?.fields.has('Count')&&!windows.get({json.dumps(ids[0])}).fields.get('Count').input.disabled",
+                    "document.querySelector('#objects').value="+json.dumps(ids[0])+";document.querySelector('#open').click()")
+                field(p, ids[0], "Count").locator("input").fill("42")
+                assert field(p, ids[0], "Count").locator("input").input_value() == "42"
+                field(p, ids[0], "Count").locator("input").fill("0")
+                close_id(p, ids[0])
+                action = "for(const id of "+json.dumps(ids)+"){document.querySelector('#objects').value=id;document.querySelector('#open').click()}"
+                six = timed(p, json.dumps(ids)+".every(id=>windows.get(id)?.fields.has('Count')&&!windows.get(id).fields.get('Count').input.disabled)", action)
+                open_id(q, ids[0], writable=False)
+                reads, read_bytes, ready, ack, peer, save_bytes = [], [], [], [], [], []
+                for i in range(saves):
+                    # Reopen a representative unrelated window; keep all six
+                    # visible when saving. No source reads should be needed.
+                    close_id(p, ids[5])
+                    ms, size = open_id(p, ids[5])
+                    reads.append(ms); read_bytes.append(size)
+                    x, y, z, n = save(p, q, 100+i)
+                    ready.append(x); ack.append(y); peer.append(z); save_bytes.append(n)
+            finally:
+                a.close(); b.close()
+        # Inspect the files after releasing the server handles on either OS.
+        assert baseline.read_bytes() == baseline_before
+        sizes = verify_journal(journal, saves)
+        assert snapshot(source) == original
+        if audit:
+            warm = trace.read_bytes()[trace_offset:].decode("utf-8", errors="replace").splitlines()
+            source_opens = [line for line in warm if str(source)+"/" in line or str(source)+'"' in line]
+            assert not source_opens, source_opens[:5]
+            assert not any("execve(" in line or (".dll" in line and str(root) in line) or "csc.dll" in line for line in warm)
+            # Open paths for metadata verification are allowed in the private
+            # store, but no original source path or compiler is touched.
+            trace_result = {"original_source_open_calls": len(source_opens),
+                "compiler_execve": sum("execve(" in line for line in warm),
+                "project_dll_open_calls": sum(".dll" in line and str(root) in line for line in warm),
+                "baseline_open_calls": sum(str(baseline) in line for line in warm),
+                "journal_open_calls": sum(str(journal) in line for line in warm)}
+            assert trace_result["project_dll_open_calls"] == 0
+            # Keep bounded aggregate evidence, not duplicate large traces.
+            trace.unlink()
+        else:
+            trace_result = None
+        with server(source, store, resume=True, trace_enabled=audit, ready_timeout=180) as (url, tokens, resume_trace):
+            c, page, _, _ = enter(url, tokens["reader"])
+            try:
+                open_id(page, ids[0], writable=False)
+                confirmed(page, ids[0], "Count", f"확정값 {99+saves}")
+            finally:
+                c.close()
+        if audit:
+            resumed = resume_trace.read_text().splitlines()
+            assert sum("execve(" in line for line in resumed) == 1
+            assert not any(str(source)+"/" in line or str(source)+'"' in line or "csc.dll" in line or (".dll" in line and str(root) in line) for line in resumed)
+            resume_trace.unlink()
+        assert snapshot(source) == original
+        return {"local_objects": count+5, "approval_ms": approval_ms, "admission_ms": admission,
+            "connect_ms": connect_ms, "connect_response_bytes": connect_bytes, "first_editable_ms": first["ms"],
+            "six_parallel_editable_ms": six["ms"], "warm_reopen_ms": reads, "warm_open_response_bytes": read_bytes,
+            "save_ui_ms": ready, "save_durable_ack_ms": ack, "peer_visible_ms": peer,
+            "save_response_bytes": save_bytes, "journal_frame_bytes": sizes,
+            "baseline_bytes": len(baseline_before), "linux_trace": trace_result}
+
+    try:
+        runs = [run(count, i) for i, count in enumerate((10, 400, 400, 10))]
+        audits = [run(count, "audit", audit=True)["linux_trace"] for count in (10,400)] if not windows else None
+    finally:
+        browser.close()
+    report = {"host": sys.platform, "method": "untraced reverse-order browser runs; separate Linux syscall audit",
+              "linux_audits_small_large": audits, "runs": runs, "summary": {}}
+    for count in (15,405):
+        selected = [r for r in runs if r["local_objects"] == count]
+        report["summary"][str(count)] = {
+            k: distribution([v for r in selected for v in (r[k] if isinstance(r[k], list) else [r[k]])])
+            for k in ("approval_ms","admission_ms","connect_ms","connect_response_bytes","first_editable_ms","six_parallel_editable_ms",
+                      "warm_reopen_ms","warm_open_response_bytes","save_ui_ms","save_durable_ack_ms","peer_visible_ms","save_response_bytes","journal_frame_bytes","baseline_bytes")}
+    # Exact independent-record size and isolated open/response size should
+    # not grow with unrelated objects. No fragile wall-clock threshold.
+    assert all(r["journal_frame_bytes"] == runs[0]["journal_frame_bytes"] for r in runs)
+    assert len({v for r in runs for v in r["warm_open_response_bytes"]}) == 1
+    (evidence / "integrated-performance.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    for count, stats in report["summary"].items():
+        print("PERF", count, "local objects:", ", ".join(f"{k} median={v['median']} p95={v['p95_nearest_rank']}" for k,v in stats.items()), flush=True)
+    print("PASS integrated performance: real-format admission, six editable windows, single-field durable journal deltas and restart; "+("Linux syscall audit" if not windows else "Windows syscall audit unavailable"), flush=True)
+
+
+if "--performance-only" in sys.argv[2:]:
+    assert approved, "--performance-only requires --approved"
+    with tempfile.TemporaryDirectory(prefix="confectory-integrated-perf-") as folder, sync_playwright() as pw:
+        integrated_performance_acceptance(Path(folder), pw)
+    sys.exit(0)
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -4462,6 +4724,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         schema_removal_acceptance(root,pw)
         object_removal_acceptance(root,pw)
         imported_object_removal_acceptance(root,pw)
+        integrated_performance_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
