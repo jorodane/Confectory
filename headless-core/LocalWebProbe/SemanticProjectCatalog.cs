@@ -45,8 +45,12 @@ internal sealed class SemanticProjectCatalog
                     catalog.provenance.Add(id,(manifest.Namespace,ownership,declaration.Parent is not null));
                     object? view=locator.Kind switch
                     {
-                        "schema"=>new {id,kind,parent=declaration.Parent,fields=declaration.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal)
+                        "schema"=>new {id,kind,parent=declaration.Parent,nominal=NominalTypeCatalog.Information(id),fields=declaration.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal)
                             .Select(row=>new{name=row.Key,row.Value.Type,row.Value.Kind,row.Value.Cardinality}).ToArray()},
+                        "enum"=>new {id,kind,representation="enum",contract=inputs.NominalTypes().Find(id)},
+                        "module"=>new {id,kind,parent=declaration.Parent,nominal=inputs.NominalTypes().Module(declaration),
+                            requirements=declaration.Requires.Select(row=>new{function=row.Key,signature=row.Value.Signature.Format(false)}).ToArray(),
+                            defaults=declaration.Defaults.Select(row=>new{function=row.Key,implementation=row.Value.Id}).ToArray()},
                         "function"=>new {id,kind,parent=declaration.Parent,signature=declaration.Signature!.Format(),
                             providers=declaration.Provides.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{function=row.Key,implementation=row.Value.Id}).ToArray()},
                         "implementation" when integrated=>new {id,kind,parent=declaration.Parent,function=declaration.Function,signature=declaration.Signature?.Format(),
@@ -79,7 +83,7 @@ internal sealed class SemanticProjectCatalog
         Register(schema.Id,"schema");
         bool added=!definitions.ContainsKey(schema.Id);
         definitions[schema.Id]=new(schema.Version+1,Text(new{
-            id=schema.Id,kind="schema",parent=(string?)null,consumers=schema.Consumers,
+            id=schema.Id,kind="schema",parent=(string?)null,consumers=schema.Consumers,nominal=NominalTypeCatalog.Information(schema.Id),
             fields=schema.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{name=row.Key,type=row.Value,kind="general",cardinality="single"}).ToArray()
         }));
         return added;
@@ -91,7 +95,7 @@ internal sealed class SemanticProjectCatalog
         var operations=new List<string>{"inspect"};
         if(writer)
         {
-            if(fields.Any(field=>field.Writable&&field.Type is "int" or "string" or "bool"))operations.Add("save-value");
+            if(fields.Any(field=>field.Writable&&field.Type is "int" or "string" or "bool" or "enum"))operations.Add("save-value");
             if(fields.Any(field=>field.Writable&&field.Type==AuthoredSourceTarget.Type))operations.Add("save-source");
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
             if(fields.Any(field=>field.Type is SchemaAddTarget.Type or SchemaAddTarget.CreateType))operations.Add("add-schema-field");

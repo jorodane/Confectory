@@ -3949,6 +3949,185 @@ def native_call_cell_acceptance(root,pw):
 
 
 
+def nominal_type_acceptance(root,pw):
+    global approval
+    import hashlib
+    source=root/"nominal-type-source";store=root/"nominal-type-store"
+    scratch=root/"nominal-type-builds";scratch.mkdir()
+    env={**os.environ,"TMPDIR":str(scratch),"TEMP":str(scratch),"TMP":str(scratch)}
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj"
+    app="Integrated.App::";lib="Integrated.Lib::"
+    local=app+"Mood";foreign=lib+"Mood";schema=app+"Zshape";owner=app+"Zstate";peer=app+"Zpeer"
+    info_a=app+"Infoa";info_b=app+"Infob";module=app+"Rules";score=app+"Score";probe=app+"Typeprobe"
+    def sym(id):return "E"+hashlib.sha256(json.dumps(id,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()[:24]
+    def clr(id,namespace="Information"):return f"Confectory.{namespace}.{sym(id.split('::')[0])}.{sym(id)}"
+    kind_a,kind_b=clr(local),clr(foreign);ref_a,ref_b=clr(info_a,"Reference"),clr(info_b,"Reference")
+    val_a,mod=clr(info_a),clr(module)
+    def write(name,text):(source/name).write_text(text,encoding="utf-8")
+    def append(name,statements):
+        text=(source/name).read_text(encoding="utf-8");pos=text.rfind("}")
+        write(name,text[:pos]+"\n"+statements+"\n"+text[pos:])
+    def enum_source(id,rows,numbers=None):
+        profile="nominal-members-native-v2" if numbers is not None else "nominal-members-v1"
+        values=json.dumps(json.dumps(rows,ensure_ascii=False),ensure_ascii=False)
+        mapping="" if numbers is None else " value editorEnumNumbers="+json.dumps(json.dumps(numbers))+";"
+        return f'enum {id} {{ value editorEnumProfile="{profile}"; value editorEnumValues={values};{mapping} }}'
+    members=[{"id":"ready","name":"준비"},{"id":"done","name":"완료"}]
+    write("mood.celem",enum_source(local,members,{"ready":12,"done":23,"old":99}))
+    write("lib/mood.celem",enum_source(foreign,[*members,{"id":"foreign-only","name":"외부 전용"}],{"ready":7,"done":17,"foreign-only":37}))
+    write("old-kind.celem",enum_source(app+"Oldkind",members))
+    write("zshape.celem",f"schema {schema} {{ field Mood single enum {local}; field Other single enum {foreign}; field Count single general int; }}")
+    write("zstate.celem",f'object {owner} {{ use schema {schema}; data Mood = "ready"; data Other = "ready"; data Count = 1; }}')
+    write("zpeer.celem",f'object {peer} {{ use schema {schema}; data Mood = "ready"; data Other = "ready"; data Count = 2; }}')
+    write("old-shape.celem",f"schema {app}Oldshape {{ field Mood single enum {app}Oldkind; }}")
+    write("old-object.celem",f'object {app}Oldobject {{ use schema {app}Oldshape; data Mood = "ready"; }}')
+    write("lib/foreign-shape.celem",f"schema {lib}Foreignshape {{ field Mood single enum {foreign}; }}")
+    write("lib/foreign-state.celem",f'object {lib}Foreignstate {{ use schema {lib}Foreignshape; data Mood = "ready"; }}')
+    write("infoa.celem",f"schema {info_a} {{ field Count single general int; }}")
+    write("infob.celem",f"schema {info_b} {{ field Count single general int; }}")
+    score_sig=f"({kind_a} a, {kind_b} b) -> int"
+    probe_sig=f"({ref_a} first, {ref_b} second, {val_a} value, {mod} rules) -> bool"
+    write("score.celem",f"function {score} {score_sig} {{ provide {score} with {app}ScoreBody; }}")
+    write("score-body.celem",f'implementation {app}ScoreBody for {score} {score_sig} {{ body common "score.csbody"; }}')
+    write("score.csbody",f"if (!typeof({kind_a}).IsEnum || !typeof({kind_b}).IsEnum || typeof({kind_a})==typeof({kind_b})) throw new InvalidOperationException(); return (int)a+(int)b;")
+    write("typeprobe.celem",f"function {probe} {probe_sig} {{ provide {probe} with {app}TypeprobeBody; }}")
+    write("typeprobe-body.celem",f'implementation {app}TypeprobeBody for {probe} {probe_sig} {{ body common "typeprobe.csbody"; }}')
+    # Module's CLR method name uses the native ModuleInterfaces.Member;
+    # verify type identity and method parameter identity by its only method.
+    write("typeprobe.csbody",f"var methods=typeof({mod}).GetMethods(); return typeof({ref_a}).IsValueType && typeof({ref_b}).IsValueType && typeof({val_a}).IsValueType && typeof({ref_a})!=typeof({ref_b}) && typeof({ref_a})!=typeof({val_a}) && typeof({mod}).IsInterface && methods.Length==1 && methods[0].GetParameters()[0].ParameterType==typeof({kind_a}) && methods[0].GetParameters()[1].ParameterType==typeof({kind_b});")
+    write("rules.celem",f"module {module} {{ require {score} ({kind_a}, {kind_b}) -> int; }}")
+    declarations=[("Mood","enum","mood.celem"),("Oldkind","enum","old-kind.celem"),("Zshape","schema","zshape.celem"),("Zstate","object","zstate.celem"),("Zpeer","object","zpeer.celem"),("Oldshape","schema","old-shape.celem"),("Oldobject","object","old-object.celem"),("Infoa","schema","infoa.celem"),("Infob","schema","infob.celem"),("Rules","module","rules.celem"),("Score","function","score.celem"),("ScoreBody","implementation","score-body.celem"),("Typeprobe","function","typeprobe.celem"),("TypeprobeBody","implementation","typeprobe-body.celem")]
+    append("project.cproj"," ".join(f'element {name} {kind} "{file}";' for name,kind,file in declarations)+f" always {owner}; always {peer};")
+    append("lib/pack.cpack",'element Mood enum "mood.celem"; element Foreignshape schema "foreign-shape.celem"; element Foreignstate object "foreign-state.celem";')
+    append("start-body.celem",f"import {score} as Score ({kind_a}, {kind_b}) -> int; import {probe} as Typeprobe ({ref_a}, {ref_b}, {val_a}, {mod}) -> bool;")
+    # Consume the actual linked public catalogue packaged by the original
+    # Builder (portable sidecar), then invoke its generated typed contracts.
+    write("start.csbody",f'''string a="", b="";
+var assembly=System.Reflection.Assembly.GetEntryAssembly()!;
+using(var stream=assembly.GetManifestResourceStream("public-linkage.json")??System.IO.File.OpenRead(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(assembly.Location)!,"public-linkage.json")))
+using(var doc=System.Text.Json.JsonDocument.Parse(stream)) {{
+ foreach(var row in doc.RootElement.GetProperty("elements").EnumerateArray()) {{
+  if(row.GetProperty("id").GetString()=="{owner}") {{
+   var data=row.GetProperty("typedData"); a=data.GetProperty("Mood").GetProperty("scalar").GetString()!; b=data.GetProperty("Other").GetProperty("scalar").GetString()!;
+  }}
+ }}
+}}
+Console.WriteLine("kind="+a+","+b+":"+calls.Score.Invoke({kind_a}Ids.FromId(a),{kind_b}Ids.FromId(b)));
+Console.WriteLine("types="+calls.Typeprobe.Invoke(default({ref_a}),default({ref_b}),default({val_a}),null!)); return 0;''')
+    original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+        page.locator("#workspace").wait_for();return context,page
+    def open_id(page,target):
+        page.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+        page.locator("#objects").select_option(target);page.locator("#open").click()
+        page.locator(f'.window[data-id="{target}"]').wait_for()
+    def definition(page,target):
+        return json.loads(field(page,target,"$definition").locator("textarea").input_value())
+    def select(page,target,name,value):
+        row=field(page,target,name);row.locator("select").select_option(value);return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,target,name,value):confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False,separators=(",",":")))
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"]);d,l=enter(url,tokens["limited"])
+            try:
+                for page in (p,q,r):
+                    open_id(page,owner);open_id(page,peer)
+                for target in (local,foreign,info_a,info_b,module,app+"Oldkind",app+"Oldobject",lib+"Foreignstate"):open_id(p,target)
+                first,second=definition(p,local),definition(p,foreign)
+                assert first["contract"]["clrType"]==kind_a and second["contract"]["clrType"]==kind_b and kind_a!=kind_b
+                assert {row["id"]:row["value"] for row in first["contract"]["members"]}=={"":0,"ready":12,"done":23}
+                assert {row["id"]:row["value"] for row in second["contract"]["members"]}=={"":0,"ready":7,"done":17,"foreign-only":37}
+                assert definition(p,info_a)["nominal"]["referenceType"]==ref_a and definition(p,info_b)["nominal"]["referenceType"]==ref_b
+                assert definition(p,info_a)["nominal"]["valueType"]==val_a and ref_a!=val_a and ref_a!=ref_b
+                rules=definition(p,module)
+                assert rules["nominal"]["clrType"]==mod and rules["nominal"]["representation"]=="interface" and rules["nominal"]["supported"]
+                assert rules["nominal"]["methods"][0]["signature"]["args"]==[{"name":"a","type":kind_a},{"name":"b","type":kind_b}]
+                assert not definition(p,app+"Oldkind")["contract"]["mapped"]
+                assert field(p,app+"Oldobject","Mood").locator("select").is_disabled()
+                assert field(p,lib+"Foreignstate","Mood").locator("select").is_disabled()
+                assert field(r,owner,"Mood").locator("select").is_disabled()
+                assert l.locator(f'#objects option[value="{local}"]').count()==0
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                posts=[];notices=[]
+                for page in (p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                # Native member identity is the option value, presentation is
+                # a label, and the same ID in another enum is not its contract.
+                assert field(p,owner,"Mood").locator("select option").evaluate_all("(items)=>items.map(item=>item.value)")==["","ready","done"]
+                assert field(p,owner,"Other").locator("select option").evaluate_all("(items)=>items.map(item=>item.value)")==["","ready","done","foreign-only"]
+                x=select(p,owner,"Mood","done");y=select(q,owner,"Other","done")
+                assert not posts
+                save(x);save(y);confirm(r,owner,"Mood","done");confirm(r,owner,"Other","done")
+                # Exact disjoint object edits and unselected value use the same
+                # scalar journal, without changing any enum definition.
+                x=select(p,peer,"Mood","");save(x);confirm(r,peer,"Mood","")
+                x=select(p,owner,"Mood","ready");y=select(q,owner,"Mood","")
+                before=snapshot(store);before_posts=len(posts);save(x)
+                y.get_by_role("button",name="반박").click();x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts[before_posts:])
+                save(x);y.get_by_role("button",name="승인").click();confirm(r,owner,"Mood","ready")
+                assert y.locator("select").input_value()==""
+                save(y);y.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                y.get_by_role("button",name="초안 취소").click()
+                # Reject display name, number, retired ID and member belonging
+                # to another definition; no silent numeric/name conversion.
+                before=snapshot(store)
+                for invalid in ("완료",23,"old","foreign-only"):
+                    row=select(p,owner,"Mood","done")
+                    def invalid_member(route):
+                        body=route.request.post_data_json;body["value"]=invalid;route.continue_(post_data=json.dumps(body))
+                    p.route("**/api/submit",invalid_member);save(row)
+                    row.locator(".state").get_by_text("Invalid field value",exact=False).wait_for()
+                    p.unroute("**/api/submit",invalid_member)
+                    assert snapshot(store)==before and row.locator("select").input_value()=="done"
+                save(row);confirm(r,owner,"Mood","done")
+                confirm(r,peer,"Other","ready")
+                assert all(set(body)<={"id","field","version","basis"} for route,body in posts if route=="propose")
+                assert all("value" not in event for event in notices if event.get("kind")=="proposal")
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close();d.close()
+        offline=root/"nominal-type-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,owner);open_id(p,peer);open_id(p,local)
+                confirm(p,owner,"Mood","done");confirm(p,owner,"Other","done");confirm(p,peer,"Mood","")
+                assert definition(p,local)==first
+            finally:a.close()
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"5",approval,"portable"],
+            capture_output=True,text=True,timeout=180,env=env)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==["kind=done,done:40","types=True"],receipt["stdout"]
+            output=Path(receipt["output"])
+            assert (output/"zstate.celem").read_text(encoding="utf-8")== (offline/"zstate.celem").read_text(encoding="utf-8").replace('"ready"','"done"')
+            assert (output/"zpeer.celem").read_text(encoding="utf-8")== (offline/"zpeer.celem").read_text(encoding="utf-8").replace('Mood = "ready"','Mood = ""')
+            assert (output/"mood.celem").read_bytes()==original[Path("mood.celem")]
+            assert (output/"lib/mood.celem").read_bytes()==original[Path("lib/mood.celem")]
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+        print("PASS canonical nominal catalog: Kind enum ID edits and independent merge, distinct Information reference/value CLR structs and Module interface, restart and actual Build/Run")
+    finally:browser.close()
+
+
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -4166,6 +4345,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         dynamic_blueprint_edges_acceptance(root,pw)
         native_compound_creation_acceptance(root,pw)
         native_call_cell_acceptance(root,pw)
+        nominal_type_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -4182,7 +4362,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

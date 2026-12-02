@@ -29,6 +29,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly TargetBodySpec? targetBodies;
     readonly DeclarationReservations reservations;
     readonly SemanticProjectCatalog catalog;
+    readonly NominalTypeCatalog? nominal;
     readonly string projectName;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
@@ -115,6 +116,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             reservations=new(creation,functions);
             catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound);
+            nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
@@ -280,7 +282,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         foreach(var proposal in proposals.Values.Where(p=>p.Expires<=now).ToArray())Cancel(proposal);
     }
-    IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&
+    bool CanReadField(Role role,RevisionTarget target)=>descriptors.GetValueOrDefault(target)?.EnumId is not { } enumId||role.Read.Contains(enumId);
+    IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&CanReadField(s.Role,target)&&
         ((creation?.MarkerName(target) is null && functions?.MarkerName(target) is null) || s.Role.Name is "writerA" or "writerB" or "reader"));
     TargetBasis[] Affected(RevisionTarget target)
     {
@@ -362,12 +365,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields=new Dictionary<string,object>{
                 ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}}});
         }
-        var fields=objectFields[input.Id].Where(field=>functions?.ImportName(new(input.Id,field.Name)) is null||
-            session.Role.Name is "writerA" or "writerB" or "reader").ToDictionary(field=>field.Name, field=>
+        var fields=objectFields[input.Id].Where(field=>CanReadField(session.Role,new(input.Id,field.Name))&&
+            (functions?.ImportName(new(input.Id,field.Name)) is null||session.Role.Name is "writerA" or "writerB" or "reader")).ToDictionary(field=>field.Name, field=>
         {
             var target = new RevisionTarget(input.Id, field.Name);
             var saved=journal.Get(target);
             var related = Related(target);
+            if(field.EnumId is { } enumId)
+                return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
+                    enumId,members=nominal!.Find(enumId)!.Members,graph=(object?)null};
             if (related.Length == 0)
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
                     graph=Graph(target,saved.Value),graphRevision=GraphRevision(target)};
@@ -475,7 +481,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool CallVisible(string graph,string feature)=>roles.Values.Where(role=>role.Read.Contains(graph))
         .All(role=>role.Read.Contains(feature));
 
-    bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
+    bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
             blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.FindBinding(t) is not null || blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
     long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
@@ -534,7 +540,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     bool Valid(RevisionTarget target,JsonElement value) =>
         descriptors.TryGetValue(target,out var field)
-            ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value) &&
+            ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field,value,nominal) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
             : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true;
 

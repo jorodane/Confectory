@@ -1131,7 +1131,7 @@ command, not a code-execution sandbox or a browser execution API.
    ```
 
 Supported inputs are one standalone `.cproj`, in-root registered
-local packs, schema/object/function/implementation declarations,
+local packs, schema/object/function/implementation and admitted enum/module declarations,
 direct C# common/portable/windows/linux bodies, the original embedded
 .NET target declarations and, optionally, one explicitly selected
 project-owned serial compound Blueprint. All registered bodies in
@@ -2355,3 +2355,68 @@ native call nodes or arbitrary imported exit binding structures, change
 the initial typed code cell's arguments, or support branching/multiple
 outputs, numeric promotion, out/ref, or arbitrary wire expressions.
 Native Windows execution is still separate from the win-x64 build.
+
+
+#### Canonical nominal types and Kind value editing
+
+The approved captured-declaration catalog now admits the existing native
+`enum` (Kind) and `module` declarations alongside `schema` (Information).
+No alternate type language or runtime representation is introduced.
+
+- Kind uses the existing `EnumDefinition`, `EnumNumbers` and
+  `InformationEnums.Generate` metadata: stable member IDs, display names,
+  original int32 reservations and the generated C# enum type. Empty is
+  the unselected ID. A definition without the native-v2 numeric map
+  remains inspectable, but its values are read-only in this slice; no
+  numbers are assigned and no migration is performed.
+- Information exposes the separate value and reference CLR identities
+  from `InformationStructs.Type` and `InformationReferences.Type`.
+  Each definition has its own struct and distinct readonly reference
+  struct identity. These are type names, not a claim that every possible
+  schema layout or live reference binding is supported by this probe.
+- Module exposes the interface identity and the existing generator's
+  read-only method/signature and dependency shape where supported.
+  The original declaration-overlay metadata generator supplies the shape;
+  unsupported shapes remain explicitly marked, not substituted.
+
+A single explicitly serialized enum field on an eligible local leaf
+object using one direct (non-inherited) schema is editable when its
+captured Kind has the native numeric contract. It can reference a local
+or approved registered-pack Kind. Object/field/Kind ownership and
+member identity are indexed from the exact captured project at admission.
+The browser dropdown displays labels but saves only the selected member
+ID. Retired IDs, foreign-only IDs, display names and integers are not
+accepted as values. Inherited or registered-pack objects, definitions
+without a mapped CLR contract and other unsupported field forms remain
+read-only. A role without the Kind definition permission receives no
+corresponding field or committed delta.
+
+The ordinary Save is one existing field's confirmed journal delta,
+with independent revisions, local draft decisions and target-only
+preflight. No original source reads, file rewrites, compiler or project
+DLL activity occur during Save. Replay derives the same membership and
+writable proof from the captured declarations. At explicit approved
+Build the private reconstruction uses the existing exact scalar-token
+substitution proof with an enum-specific opt-in, canonical Kind validation
+and full existing registry checks. The original object and Kind files
+remain unchanged; the public direct scalar API's primitive scope is
+unchanged.
+
+The cumulative approved browser fixture saves two independent enum
+fields with the same opaque member ID but different owning Kind
+definitions and numeric mappings. It validates rejected numeric/name,
+retired and foreign members, unselected value, stale requests, local
+rebuttal, reader/external restrictions and restart. Actual native
+Build/Run reads the packaged linked data and uses both generated enum
+types in a typed C# call: the confirmed values `done` compile to 23 and
+17 respectively, producing `kind=done,done:40`. A separate typed contract
+verifies at runtime two distinct generated Information reference structs,
+a separate value struct and the generated Module interface whose method
+parameters are the exact enum CLR types. This verifies CLR identity,
+not live ObjectModel handle binding or provider lifetime.
+
+The current scope does not add enum definition editing, nominal schema
+field creation, inherited or collection enum mutation, Module selection
+editing, live Information reference editing or nominal Blueprint
+argument selection. Those remain separate requirements. Native Windows
+execution is separate from the win-x64 build.

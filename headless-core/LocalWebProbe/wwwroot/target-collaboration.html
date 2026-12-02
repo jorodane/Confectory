@@ -357,7 +357,7 @@ function addField(row,name,saved){
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
   const input=document.createElement(group?'fieldset':['source','insert-code','target-body'].includes(saved.type)?'textarea':
-    ['bool','compound','cell-presence'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
+    ['bool','compound','cell-presence','enum'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null;
   if(saved.type==='call-binding'){
     label.textContent=saved.caption+' · '+saved.bindingType;
@@ -370,7 +370,10 @@ function addField(row,name,saved){
   }
   if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
   else if(saved.type==='compound')input.append(new Option(name==='$serial-group'?'부수 효과 셀 포함 / Undo':'복합 셀 포함 / Undo','true'),new Option(name==='$serial-group'?'부수 효과 셀 그룹 삭제':'복합 셀과 자식 삭제','false'));
-  else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
+  else if(saved.type==='enum'){
+    label.textContent=name+' · '+saved.enumId;
+    for(const member of saved.members)input.append(new Option(member.name,member.id));
+  }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','insert-code','target-body'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   let schema=null,objectForm=null,functionForm=null;

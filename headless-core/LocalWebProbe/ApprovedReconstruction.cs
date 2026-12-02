@@ -160,7 +160,7 @@ internal sealed partial record ReconstructionInputs
         foreach (var (manifestPath, manifest) in manifests)
         foreach (var (name, locator) in manifest.Elements)
         {
-            if (locator.Kind is not ("schema" or "object" or "function" or "implementation"))
+            if (locator.Kind is not ("schema" or "object" or "function" or "implementation" or "enum" or "module"))
                 throw new InvalidDataException("Unsupported approved project declaration kind");
             string path = ApprovedPath(Parent(manifestPath), locator.Path, ".celem");
             string text = LegacyRead.Decode(Read(path));
@@ -309,6 +309,9 @@ internal sealed partial record ReconstructionInputs
         }
         return result;
     }
+
+    NominalTypeCatalog? nominalTypes;
+    internal NominalTypeCatalog NominalTypes()=>nominalTypes??=NominalTypeCatalog.Admit(this);
 
     internal Element CatalogDeclaration(string manifestPath,Locator locator)
     {

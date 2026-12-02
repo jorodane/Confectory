@@ -4,7 +4,8 @@ using System.Text.Json;
 using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
 
-internal sealed record TargetProjectField(string Name, string Type, bool Writable, JsonElement Value);
+internal sealed record TargetProjectField(string Name, string Type, bool Writable, JsonElement Value,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? EnumId=null);
 internal sealed record TargetProjectObject(string Id, TargetProjectField[] Fields);
 internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null)
 {
@@ -101,6 +102,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     static byte[] Project(string name, string projectNamespace, string authority, LoadedObject[] objects, Action verify, ObservedBlueprint? blueprint, ReconstructionInputs? reconstruction)
     {
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var nominal=reconstruction?.Selection is not null?reconstruction.NominalTypes():null;
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
@@ -112,7 +114,12 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                     ownedLeaf && field.DatumOrigin == item.Id && AdmissibleEdit(field.Type, field.Scalar!.Value),
                     field.Scalar!.Value))
                 .ToArray();
-            return new TargetProjectObject(item.Id, scalar);
+            var enums=item.Fields.Where(field=>field is {Kind:"enum",Cardinality:"single",HasValue:true}&&
+                field.Scalar is { } value&&nominal?.Find(field.Type)?.Contains(value)==true)
+                .Select(field=>new TargetProjectField(field.Name,"enum",
+                    ownedLeaf&&field.DatumOrigin==item.Id&&nominal!.Writable(new(item.Id,field.Name),field.Type,field.Scalar!.Value),
+                    field.Scalar!.Value,field.Type));
+            return new TargetProjectObject(item.Id, [..scalar,..enums]);
         }).ToArray();
         OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
         var graphs=reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope
@@ -188,6 +195,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
+    public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal)=>
+        field.EnumId is { } id?field.Type=="enum"&&nominal?.Valid(id,value)==true:AdmissibleEdit(field.Type,value);
+
     public static (TargetProjectBaseline Baseline, string SchemaIdentity, Action Verify) Open(
         TargetJournalDirectory directory, byte[]? imported)
     {
@@ -197,6 +207,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes) ??
             throw new InvalidDataException("Missing overlay baseline");
         baseline.Reconstruction?.VerifySources();
+        if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
+        else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))
+            throw new InvalidDataException("Enum projection requires approved captured contracts");
         var graphs=baseline.Graphs();
         var graphIds=graphs.Select(row=>row.Compound.ObjectId).ToHashSet(StringComparer.Ordinal);
         if(graphIds.Count!=graphs.Length)throw new InvalidDataException("Duplicate Blueprint scope");

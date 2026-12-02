@@ -6,7 +6,7 @@ namespace Confectory.Headless.Legacy;
 
 internal static class LegacyScalarEdit
 {
-    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string id, string field, JsonElement value)
+    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string id, string field, JsonElement value, string? enumId = null)
     {
         var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required for scalar Save");
         if (PackPaths.Namespace(id) != registry.Project.Namespace)
@@ -15,9 +15,16 @@ internal static class LegacyScalarEdit
         if (!element.Data.TryGetValue(field, out var datum) || datum.Kind != "general" || datum.Scalar is null)
             throw new InvalidOperationException("Only a directly declared existing scalar may be edited");
         var fields = SchemaContracts.Fields(registry, id);
-        if (!fields.TryGetValue(field, out var contract) || contract.Kind != "general" || contract.Cardinality != "single" ||
-            contract.Type is not ("bool" or "int" or "long" or "float" or "double" or "string"))
+        if (!fields.TryGetValue(field, out var contract) || !EditableShape(contract,enumId))
             throw new InvalidOperationException("Field shape is outside lossless scalar edit scope");
+        if(enumId is not null)
+        {
+            var kind=registry.Get(enumId,"enum",contract.Origin,contract.Loc);
+            var generated=InformationEnums.Generate(kind);
+            if(value.ValueKind!=JsonValueKind.String||value.GetString()!=""&&
+                !generated.Members!.Any(member=>member?["id"]?.ToString()==value.GetString()))
+                throw new InvalidOperationException("Exact current enum member ID required");
+        }
         if (value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False))
             throw new ArgumentException("Primitive JSON value required");
 
@@ -35,7 +42,14 @@ internal static class LegacyScalarEdit
         return (path, LegacyRead.Encode(edited, LegacyRead.HasBom(bytes)));
     }
 
-    internal static void VerifyEdits(LegacyRead read, Dictionary<string, byte[]> edits)
+    // Enum opt-in is used only by explicit confirmed overlay reconstruction.
+    // Existing direct scalar Save callers keep the original primitive scope.
+    static bool EditableShape(SchemaField contract,string? enumId)=>
+        contract.Cardinality=="single"&&(contract.Kind=="general"&&enumId is null&&
+        contract.Type is "bool" or "int" or "long" or "float" or "double" or "string"||
+        enumId is not null&&contract.Kind=="enum"&&contract.Type==enumId);
+
+    internal static void VerifyEdits(LegacyRead read, Dictionary<string, byte[]> edits,string? enumId=null)
     {
         if (edits.Count == 0) return;
         var registry = read.Registry!;
@@ -52,8 +66,7 @@ internal static class LegacyScalarEdit
             {
                 if (datum.Kind != "general" || datum.Scalar is null ||
                     !row.Declaration.Data.TryGetValue(field, out var next) || next.Kind != "general" || next.Scalar is null ||
-                    !fields.TryGetValue(field, out var shape) || shape.Kind != "general" || shape.Cardinality != "single" ||
-                    shape.Type is not ("bool" or "int" or "long" or "float" or "double" or "string")) continue;
+                    !fields.TryGetValue(field, out var shape) || !EditableShape(shape,enumId)) continue;
                 var first = ScalarToken.Match(before, Offset(before, datum.Loc));
                 var second = ScalarToken.Match(after, Offset(after, next.Loc));
                 if (!first.Success || !second.Success) throw new InvalidDataException("Overlay scalar location cannot be proved");
