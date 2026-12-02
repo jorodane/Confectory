@@ -22,18 +22,20 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     if (inspect)
     {
         var captured = JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!;
+        string[] targets = captured.ApprovedTargets();
         Console.WriteLine(JsonSerializer.Serialize(new { approval = captured.Approval,
-            files = captured.Files.Keys.Order(StringComparer.Ordinal).ToArray(), target = "portable" }));
+            files = captured.Files.Keys.Order(StringComparer.Ordinal).ToArray(),
+            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets }));
     }
     else await TargetCollaborationProbe.Run(args[3], approvedPort, 0, create: true, overlay: true, imported: baseline);
     return;
 }
 if (args.FirstOrDefault() is "--build-overlay-approved-test" or "--run-overlay-approved-test")
 {
-    if (args is not [_, var store, var revisionText, var approval] ||
-        !long.TryParse(revisionText, out long revision) || revision < 0)
-        throw new ArgumentException("Usage: --build-overlay-approved-test (or --run-overlay-approved-test) STORE REVISION DIGEST");
-    OverlayBuild.Reconstruct(store, revision, approval, execute: args[0] == "--run-overlay-approved-test");
+    if (args.Length is < 4 or > 5 || !long.TryParse(args[2], out long revision) || revision < 0)
+        throw new ArgumentException("Usage: --build-overlay-approved-test (or --run-overlay-approved-test) STORE REVISION DIGEST [TARGET]");
+    OverlayBuild.Reconstruct(args[1], revision, args[3], execute: args[0] == "--run-overlay-approved-test",
+        target: args.Length == 5 ? args[4] : "portable");
     return;
 }
 if (args is ["--emit-overlay-reconstruction-fixture"])

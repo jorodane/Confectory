@@ -89,7 +89,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         else inventory = DeclarationInventory.Read(source, project, files.Observe, implementation, cell);
         files.VerifyCurrent();
         var loaded = LegacyLoadedProject.OpenObserved(Path.GetFullPath(project), files.ReadObserved);
-        if (reconstruction || approved) loaded.ValidateForBuild("portable");
+        if (reconstruction || approved) loaded.ValidateForBuild();
         var objects = inventory.ProjectObjects(loaded);
         foreach (string schema in inventory.SchemaIds) _ = loaded.ReadSchema(schema);
         return Project(inventory.Name, loaded.Namespace, files.Authority(inventory.ProjectFile),

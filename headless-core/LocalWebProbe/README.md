@@ -1126,19 +1126,19 @@ command, not a code-execution sandbox or a browser execution API.
    trusted packaged entry. Both require the exact approval digest.
 
    ```powershell
-   dotnet $probe --build-overlay-approved-test $fixture $revision $digest
-   dotnet $probe --run-overlay-approved-test $fixture $revision $digest
+   dotnet $probe --build-overlay-approved-test $fixture $revision $digest portable
+   dotnet $probe --run-overlay-approved-test $fixture $revision $digest windows
    ```
 
 Supported inputs are one standalone `.cproj`, in-root registered
 local packs, schema/object/function/implementation declarations,
-direct C# common/portable bodies, the original embedded portable .NET
-target declaration and, optionally, one explicitly selected
+direct C# common/portable/windows/linux bodies, the original embedded
+.NET target declarations and, optionally, one explicitly selected
 project-owned serial compound Blueprint. All registered bodies in
 this slice must be present. Other graph profiles, executable targets,
-external registry paths, duplicate/shared paths, inheritance of
-implementation bodies, unsupported declaration kinds, links and
-missing inputs refuse admission. The existing scalar policy exposes
+registry paths outside the selected source root, duplicate/shared
+paths, inheritance of implementation bodies, unsupported declaration
+kinds, links and missing inputs refuse admission. The existing scalar policy exposes
 only eligible local leaf fields. Target binaries are supplied from
 the probe, with exact hashes checked at build. The host SDK identity
 is reported by the actual Builder; it is not pinned at import.
@@ -1165,3 +1165,30 @@ drift rejection, build-only vs explicit Run, two changed scalar
 fields, compound removal and restoration, source-offline restart,
 and a separate C#-only project with another namespace. Native Windows
 execution of the new mode remains unverified here.
+
+The optional final target argument defaults to `portable` for existing
+callers. It must be one of the project's approved mappings. Windows
+maps to the original portable CLR target, retaining the `windows`
+body selection; Linux maps to the original Linux launcher target and
+requires a Linux build host. The Builder selects the explicit target
+body when present and uses `common` only when it is absent. A broken
+explicit body fails compilation. An abstract function uses a provider
+resolved by the existing Planner, including explicit import scopes.
+
+One selected source root may contain sibling registered packs. A
+project in a nested directory can register them by leading `../`
+segments that stay inside that root. Only those declared manifests,
+elements, and body records are observed, never a directory scan.
+All captured files and target mappings are included in the approval
+digest. Namespaces, dependency references and consumer scopes use
+the existing Registry and Planner. The original version expectation
+warning semantics are retained; the exact selected bytes are pinned
+even when those warnings are emitted.
+
+The same `--approved` acceptance covers a three-pack transitive
+dependency with an abstract contract, actual target-specific and
+common fallback output, wrong target mapping and missing dependency
+refusal, wrong pack ID and escaping registry refusal, and a compile
+failure from an explicitly invalid Windows-specific body. On Linux
+it runs all three managed/launcher targets. On Windows the test runs
+portable and windows and checks the existing Linux-host restriction.

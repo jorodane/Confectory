@@ -35,14 +35,14 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None):
+def server(source, store, resume=False, selection=None, project=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
     args = ["--resume-project-overlay-test", str(store), port] if resume else [
         "--project-overlay-reconstruction-test", str(source), str(source / "project.cproj"), str(store), port]
     if approved and not resume:
-        args = ["--project-overlay-approved-test", str(source), str(source / project_name), str(store),
+        args = ["--project-overlay-approved-test", str(source), str(project or source / project_name), str(store),
                 approval, port, *(selection if selection is not None else [graph_id, "group"])]
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
@@ -237,32 +237,115 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
     finally:
         browser.close()
     if approved:
+        # A different real-format project with sibling pack registrations,
+        # a transitive dependency, and an abstract cross-pack function contract.
         second = root / "second-source"
         second.mkdir()
+        selected = second / "app" / project_name
         for name, content in {
-            project_name: 'project Alt.App version "1" { standalone true; entry Alt.App::Main; registry Confectory.Build.DotNet "compiler/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0"; target portable Confectory.Build.DotNet::Portable; element Main function "entry.celem"; element Body implementation "entry-body.celem"; }',
-            "entry.celem": "function Alt.App::Main () -> int { provide Alt.App::Main with Alt.App::Body; }",
-            "entry-body.celem": 'implementation Alt.App::Body for Alt.App::Main () -> int { body common "entry.csbody"; }',
-            "entry.csbody": 'Console.WriteLine("independent C# project"); return 0;'
+            "app/" + project_name: """project Alt.App version "1" {
+                standalone true; entry Alt.App::Main;
+                registry Confectory.Build.DotNet "../compiler/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+                registry Alt.Math "../math/pack.cpack"; dependency Alt.Math version "1";
+                registry Alt.Contract "../contract/pack.cpack";
+                target portable Confectory.Build.DotNet::Portable;
+                target windows Confectory.Build.DotNet::Portable;
+                target linux Confectory.Build.DotNet::Linux;
+                element Main function "entry.celem"; element Body implementation "entry-body.celem";
+            }""",
+            "app/entry.celem": "function Alt.App::Main () -> int { provide Alt.App::Main with Alt.App::Body; }",
+            "app/entry-body.celem": 'implementation Alt.App::Body for Alt.App::Main () -> int { import Alt.Math::Double as Double () -> int; body common "entry.csbody"; }',
+            "app/entry.csbody": 'Console.WriteLine("factor=" + calls.Double.Invoke()); return 0;',
+            "math/pack.cpack": 'pack Alt.Math version "1" { dependency Alt.Contract version "1"; element Double function "double.celem"; element DoubleBody implementation "double-body.celem"; element FactorBody implementation "factor.celem"; }',
+            "math/double.celem": "function Alt.Math::Double () -> int { provide Alt.Math::Double with Alt.Math::DoubleBody; provide Alt.Contract::Factor with Alt.Math::FactorBody; }",
+            "math/double-body.celem": 'implementation Alt.Math::DoubleBody for Alt.Math::Double () -> int { import Alt.Contract::Factor as Factor () -> int in Alt.Math::Double; body common "double.csbody"; }',
+            "math/double.csbody": "return calls.Factor.Invoke() + 1;",
+            "math/factor.celem": 'implementation Alt.Math::FactorBody for Alt.Contract::Factor () -> int { body common "factor-common.csbody"; body windows "factor-windows.csbody"; body linux "factor-linux.csbody"; }',
+            "math/factor-common.csbody": "return 3;",
+            "math/factor-windows.csbody": "return 4;",
+            "math/factor-linux.csbody": "return 5;",
+            "contract/pack.cpack": 'pack Alt.Contract version "1" { element Factor function "factor.celem"; }',
+            "contract/factor.celem": "function Alt.Contract::Factor () -> int { }"
         }.items():
-            (second / name).write_text(content, encoding="utf-8")
+            path = second / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
         shutil.copytree(root / "offline-source" / "compiler", second / "compiler")
         second_store = root / "second-store"
-        approval = json.loads(subprocess.check_output([dotnet, str(dll), "--inspect-overlay-reconstruction",
-            str(second), str(second / project_name), str(second_store)]))["approval"]
-        with server(second, second_store, selection=[]):
+        inspect = [dotnet, str(dll), "--inspect-overlay-reconstruction", str(second), str(selected), str(second_store)]
+        info = json.loads(subprocess.check_output(inspect))
+        approval = info["approval"]
+        assert info["targets"] == ["linux", "portable", "windows"]
+        assert "contract/factor.celem" in info["files"] and "math/factor-windows.csbody" in info["files"]
+        # Refuse an escaping registry and a mismatched dependency identity.
+        manifest_bytes = selected.read_bytes()
+        selected.write_bytes(manifest_bytes.replace(b"../contract/pack.cpack", b"../../contract/pack.cpack"))
+        invalid = subprocess.run(inspect, capture_output=True, timeout=30)
+        assert invalid.returncode != 0 and b"Registry escapes the approved source root" in invalid.stderr
+        selected.write_bytes(manifest_bytes.replace(b"target windows Confectory.Build.DotNet::Portable", b"target windows Confectory.Build.DotNet::Linux"))
+        invalid = subprocess.run(inspect, capture_output=True, timeout=30)
+        assert invalid.returncode != 0 and b"existing .NET target mappings" in invalid.stderr
+        selected.write_bytes(manifest_bytes.replace(b'registry Alt.Contract "../contract/pack.cpack";', b""))
+        invalid = subprocess.run(inspect, capture_output=True, timeout=30)
+        assert invalid.returncode != 0 and b"MISSING_NAMESPACE" in invalid.stderr
+        selected.write_bytes(manifest_bytes)
+        contract = second / "contract/pack.cpack"
+        contract_bytes = contract.read_bytes()
+        contract.write_bytes(contract_bytes.replace(b"Alt.Contract", b"Alt.Imposter"))
+        invalid = subprocess.run(inspect, capture_output=True, timeout=30)
+        assert invalid.returncode != 0 and b"Registered pack identity mismatch" in invalid.stderr
+        contract.write_bytes(contract_bytes)
+        assert json.loads(subprocess.check_output(inspect)) == info
+        with server(second, second_store, selection=[], project=selected):
             pass
         second_original = snapshot(second)
-        second.rename(root / "second-offline")
-        result = json.loads(subprocess.check_output([dotnet, str(dll), "--run-overlay-approved-test",
-            str(second_store), "0", approval], timeout=180))
-        try:
-            assert result["stdout"].splitlines() == ["independent C# project"]
-            assert result["report"]["includedPacks"] == ["Alt.App"]
-            assert snapshot(root / "second-offline") == second_original
-            print("PASS independent C#-only project without a selected Blueprint")
-        finally:
-            shutil.rmtree(result["output"])
+        offline = root / "second-offline"
+        second.rename(offline)
+        before = snapshot(second_store)
+        for target, expected, selected_body in (("portable", "factor=4", "common"),
+                                                  ("windows", "factor=5", "windows"),
+                                                  ("linux", "factor=6", "linux")):
+            command = [dotnet, str(dll), "--run-overlay-approved-test", str(second_store), "0", approval, target]
+            if windows and target == "linux":
+                refused = subprocess.run(command, capture_output=True, timeout=30)
+                assert refused.returncode != 0 and b"Linux host" in refused.stderr
+                continue
+            result = json.loads(subprocess.check_output(command, timeout=180))
+            try:
+                assert result["stdout"].splitlines() == [expected]
+                assert result["target"] == result["report"]["target"] == target
+                assert set(result["report"]["includedPacks"]) == {"Alt.App", "Alt.Math", "Alt.Contract"}
+                catalog = json.loads(Path(result["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+                bodies = {row["id"]:row["bodySelection"] for row in catalog["implementations"]}
+                assert bodies["Alt.Math::FactorBody"] == selected_body
+                assert bodies["Alt.Math::DoubleBody"] == bodies["Alt.App::Body"] == "common"
+                assert snapshot(offline) == second_original
+                print(f"PASS target {target}: {expected}, {selected_body}, transitive abstract contract")
+            finally:
+                shutil.rmtree(result["output"])
+        assert snapshot(second_store) == before
+
+        # A bad specific body must not silently fall back to its valid common
+        # body even after an exact separate approval.
+        bad = root / "bad-specific"
+        shutil.copytree(offline, bad)
+        bad_store = root / "bad-store"
+        (bad / "math/factor-windows.csbody").write_text("return + ;", encoding="utf-8")
+        bad_project = bad / "app" / project_name
+        info = json.loads(subprocess.check_output([dotnet, str(dll), "--inspect-overlay-reconstruction",
+            str(bad), str(bad_project), str(bad_store)]))
+        approval = info["approval"]
+        with server(bad, bad_store, selection=[], project=bad_project):
+            pass
+        before = snapshot(bad_store)
+        invalid = subprocess.run([dotnet, str(dll), "--run-overlay-approved-test",
+            str(bad_store), "0", approval, "windows"], capture_output=True, timeout=180)
+        assert invalid.returncode != 0 and b"error CS" in invalid.stderr and b"factor=4" not in invalid.stdout
+        invalid = subprocess.run([dotnet, str(dll), "--build-overlay-approved-test",
+            str(bad_store), "0", approval, "android"], capture_output=True, timeout=30)
+        assert invalid.returncode != 0 and b"Target is not in the approved project mapping" in invalid.stderr
+        assert snapshot(bad_store) == before
+        print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()

@@ -17,6 +17,42 @@ internal sealed partial record ReconstructionInputs
         return relative;
     }
 
+    // Only registry locators may point to siblings within the host-selected
+    // root. Leading parent segments are resolved lexically; no other traversal
+    // or arbitrary filesystem discovery is allowed.
+    static string RegistryPath(string parent, string path)
+    {
+        var segments = Canonical(parent).Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+        while (path.StartsWith("../", StringComparison.Ordinal))
+        {
+            if (segments.Count == 0) throw new InvalidDataException("Registry escapes the approved source root");
+            segments.RemoveAt(segments.Count - 1);
+            path = path[3..];
+        }
+        return ApprovedPath(string.Join("/", segments), path, ".cpack");
+    }
+
+    static string TargetId(string target) => target switch
+    {
+        "portable" or "windows" => "Confectory.Build.DotNet::Portable",
+        "linux" => "Confectory.Build.DotNet::Linux",
+        _ => throw new InvalidDataException("Unsupported approved build target")
+    };
+
+    static void ValidateTargets(Manifest project)
+    {
+        if (!project.SupportsStandalone || project.Entry is null || project.Targets.Count == 0 ||
+            project.Targets.Any(pair => pair.Value.Id != TargetId(pair.Key)))
+            throw new InvalidDataException("Standalone project with existing .NET target mappings required");
+    }
+
+    public string[] ApprovedTargets()
+    {
+        var project = new Parser(LegacyRead.Decode(Files[Selection?.Project ?? ProjectFile]), "<approved-project>").ParseManifest();
+        ValidateTargets(project);
+        return project.Targets.Keys.Order(StringComparer.Ordinal).ToArray();
+    }
+
     public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) AdmitApproved(
         string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected)
     {
@@ -72,15 +108,12 @@ internal sealed partial record ReconstructionInputs
         }
         string Parent(string path) => DeclarationInventory.DirectoryPart(path);
         var project = ReadManifest(projectFile, "project");
-        if (!project.SupportsStandalone || project.Entry is null ||
-            project.Targets.Count != 1 || !project.Targets.TryGetValue("portable", out var target) ||
-            target.Id != "Confectory.Build.DotNet::Portable")
-            throw new InvalidDataException("Standalone project with the original portable target required");
+        ValidateTargets(project);
         var manifests = new List<(string Path, Manifest Value)> { (projectFile, project) };
         string? toolDirectory = null;
         foreach (var (name, locator) in project.Registry)
         {
-            string path = ApprovedPath(Parent(projectFile), locator.Path, ".cpack");
+            string path = RegistryPath(Parent(projectFile), locator.Path);
             var pack = ReadManifest(path, "pack");
             if (pack.Namespace != name) throw new InvalidDataException("Registered pack identity mismatch");
             if (name == "Confectory.Build.DotNet")
@@ -123,7 +156,7 @@ internal sealed partial record ReconstructionInputs
                 throw new InvalidDataException("Direct implementation bodies required");
             foreach (var (variant, body) in element.Bodies)
             {
-                if (variant is not ("common" or "portable") || body.Origin != id)
+                if (variant is not ("common" or "portable" or "windows" or "linux") || body.Origin != id)
                     throw new InvalidDataException("Unsupported implementation target variant");
                 if (body.SourceKind == "csharp")
                 {

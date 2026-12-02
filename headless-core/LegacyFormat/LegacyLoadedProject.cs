@@ -55,7 +55,11 @@ public sealed class LegacyLoadedProject
             committed.ObservedSourceReads, committed.ParsedDocuments, committed.ObservationMs, committed.SourceReadMs, committed.ValidationMs, committed.EquivalentCheckpoints);
     }
 
-    internal void ValidateForBuild(string target) => RegistryValidation.Validate(registry, target);
+    internal void ValidateForBuild()
+    {
+        foreach (string target in registry.Project.Targets.Keys)
+            RegistryValidation.Validate(registry, target);
+    }
 
     public LoadedSchema ReadSchema(string id)
     {

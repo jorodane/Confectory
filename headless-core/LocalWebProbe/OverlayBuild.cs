@@ -40,13 +40,17 @@ internal static class OverlayBuild
         }
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable")
     {
         var (identity, inputs, values, graph, graphPath, count) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
                 throw new InvalidOperationException("Exact host input approval required");
+            if (!captured.ApprovedTargets().Contains(target, StringComparer.Ordinal))
+                throw new InvalidOperationException("Target is not in the approved project mapping");
+            if (target == "linux" && !OperatingSystem.IsLinux())
+                throw new PlatformNotSupportedException("Existing Linux launcher target requires a Linux host");
             string? implementation = captured.Selection is null ? ReconstructionInputs.Implementation : captured.Selection.Implementation;
             string? cell = captured.Selection is null ? ReconstructionInputs.Cell : captured.Selection.Cell;
             string? relativeGraph = captured.Selection is null ? "graph.json" : captured.Selection.GraphPath;
@@ -119,10 +123,10 @@ internal static class OverlayBuild
             foreach (var edit in values)
                 if (!JsonElement.DeepEquals(snapshot.Registry!.Get(edit.Key.ObjectId, "object").Data[edit.Key.FieldId].Scalar!.Value, edit.After))
                     throw new InvalidDataException("Reconstructed scalar does not match confirmed revision");
-            RegistryValidation.Validate(snapshot.Registry!, "portable");
+            RegistryValidation.Validate(snapshot.Registry!, target);
             // Actual old pack planner / compiler / linker. The isolated
             // temporary project is the sole source and build destination.
-            var report = new Builder(manifest, "portable").Build("");
+            var report = new Builder(manifest, target).Build("");
             VerifyFiles();
             string? stdout = null;
             if (execute)
@@ -133,7 +137,7 @@ internal static class OverlayBuild
                 stdout = run.Stdout;
                 VerifyFiles();
             }
-            var receipt = new { identity, revision, count, approval = inputs.Approval, executed = execute, stdout, output = root,
+            var receipt = new { identity, revision, count, approval = inputs.Approval, target, executed = execute, stdout, output = root,
                 report = report.DeepClone(), reconstructedSourceRevision = snapshot.Snapshot.Revision };
             string json = JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);
