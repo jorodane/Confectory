@@ -2067,7 +2067,8 @@ new graph grammar or interpreter.
 On confirmation the common catalog exposes a function and a Blueprint
 implementation. The contract and initial topology are readable, and the
 result-cell source is independently editable through the existing
-collaboration and journal path. The registered typed import lets the
+collaboration and journal path. The created implementation also exposes
+the bounded serial structural scope described below. The registered typed import lets the
 admitted caller invoke it after the caller's own source edit. Explicit
 approved reconstruction generates the actual native manifest entries,
 function/implementation declarations, graph JSON and node record in the
@@ -2083,10 +2084,61 @@ explicit native lowering/Build/Run, and failed C# compile retention.
 The original project stays byte-identical. Existing C# function
 creation receipts and older approved scopes are unchanged.
 
-This first creation slice intentionally fixes the initial graph topology.
-It does not yet expose insertion/removal/branch/port editing of newly
-created graphs, compound creation, signature edits, arbitrary caller
+The creation slice keeps the typed result node and its input/return
+bindings fixed. It does not yet expose arbitrary edge/branch/port
+editing, native compound creation, signature edits, arbitrary caller
 selection, nominal/ref/out/array contracts, or target-specific Blueprint
 variants. Admitted existing serial compound graphs retain their prior
 structural editing support. Native Windows runtime verification is
 separate from the win-x64 build.
+
+#### Serial structure for created Blueprint functions
+
+A confirmed function creation now registers its native graph in the
+same per-implementation scope index used by imported graphs. The
+scope is prepared before the journal append using the exact verified
+creation receipt and installed only after Apply; replay performs the
+same admission in journal order. No extra journal or source writes
+are introduced. Existing creation receipts retain the five targets;
+no migration of stored initial graphs is required.
+
+The initial typed result cell is mandatory. A created graph admits
+up to four serial parameterless void side-effect slots appended
+between that cell and the native return exit. The next position
+appears after confirmation of its predecessor. Slot/node identity
+uses the namespace-qualified implementation and stable logical edge
+identity. The initial topology and every admitted subset of cells
+are checked by the original native lowering/definition machinery at
+scope admission with neutral source bodies. Ordinary insertion uses
+the same two-target receipt (slot marker and node source) and
+ordinary cell deletion/Undo uses the same individual presence
+receipt as imported graphs. When a predecessor is hidden, the
+visible serial chain reconnects to the preceding present cell;
+the required result and input/output bindings remain untouched.
+Slots are retained with their original identities and are not
+reallocated after deletion.
+
+The scope additionally offers one serial side-effect group
+presence target, not a native nested compound. Group removal hides
+all present side-effect cells in one confirmed change without
+changing their individual presence markers or source records.
+Group Undo restores the previous individually present set. Source,
+presence, append and group targets use exact related-target versions
+and client-local overlap checks; another graph's equal local node
+IDs do not participate. The current graph projection and its
+independent structural revision are shown in the read-only graph
+view. A collision or unproved native shape leaves the structural
+operation unavailable rather than accepting arbitrary topology.
+
+The cumulative approved acceptance creates two typed functions,
+inserts cells into both, appends a second cell to the first graph,
+edits both cells, individually removes one without damaging the
+other, rebuts a conflicting group removal, then removes and restores
+the serial group across restarts. Both graphs are lowered and built
+by the native Builder, with their original result values and
+latest retained source records observed in actual execution. No
+ordinary Save compiles or opens a project DLL, rereads original
+source or publishes unconfirmed text. This bounded tail-editing
+slice does not yet support arbitrary insertion positions, unlimited
+slot allocation, native nested compound/branch creation or
+rerouting typed data connections.

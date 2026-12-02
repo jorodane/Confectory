@@ -47,6 +47,9 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
+  if(field.name==='$serial-group')
+    return !field.removed&&relatedFields(field).some(other=>other.type==='cell-presence'&&other.saved.value===true);
+  if(field.type==='insert-code'&&field.row.fields.has('$serial-group')&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value===null))return false;
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function currentBasis(field){
@@ -61,16 +64,24 @@ function render(field){
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite;
-  field.availability.textContent=active?'':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
+  field.availability.textContent=active?'':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
-  field.confirmed.textContent=field.removed?'필드 제거됨':field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
+  field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
+  if(field.name==='$graph'&&field.saved.graph){
+    field.input.value=JSON.stringify(field.saved.graph,null,2);
+    field.confirmed.textContent='그래프 리비전 '+field.saved.graphRevision;
+  }
   if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
-  if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':'복합 셀 삭제 저장';
+  if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
 function renderRow(row){for(const field of row.fields.values())render(field)}
-function renderAffected(field){render(field);for(const other of relatedFields(field))render(other)}
+function renderAffected(field){
+  render(field);for(const other of relatedFields(field))render(other);
+  if(field.row.fields.has('$serial-group'))
+    for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
+}
 function schemaDraft(field){
   const {name,type,value}=field.schema;
   const kind=type.value,text=value.value;
@@ -227,18 +238,21 @@ function clean(field){
   }else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
 }
 function setSaved(field,saved){
-  if(saved.version<field.saved.version||field.type==='compound'&&
+  if(saved.version<field.saved.version||(field.type==='compound'||field.name==='$graph')&&
     (saved.graphRevision??0)<(field.saved.graphRevision??0))return;
   field.saved=saved;
   if(!field.dirty||matchesInput(field,saved.value))clean(field)
   for(const peer of relatedFields(field))if(!peer.dirty)peer.baseBasis=currentBasis(peer);
+  if(field.row.fields.has('$serial-group'))
+    for(const peer of field.row.fields.values())if(!peer.dirty&&peer.related.includes(field.name))peer.baseBasis=currentBasis(peer);
   renderAffected(field);
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const group=isSchema(saved.type)||['object-create','function-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
-  if(name==='$graph')label.textContent='Blueprint 초기 그래프 (구조 읽기 전용)';
+  if(name==='$graph')label.textContent='Blueprint 그래프 (확정 구조)';
+  if(name==='$serial-group')label.textContent='직렬 부수 효과 셀 그룹';
   if(saved.type==='target-body')label.textContent='전용 구현 추가 · '+name.slice('body:'.length)+' (공통 계약 유지)';
   if(saved.type==='insert-code'){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
@@ -246,7 +260,7 @@ function addField(row,name,saved){
   }
   const input=document.createElement(group?'fieldset':['source','insert-code','target-body'].includes(saved.type)?'textarea':['bool','compound','cell-presence'].includes(saved.type)?'select':'input');
   if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
-  else if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
+  else if(saved.type==='compound')input.append(new Option(name==='$serial-group'?'부수 효과 셀 포함 / Undo':'복합 셀 포함 / Undo','true'),new Option(name==='$serial-group'?'부수 효과 셀 그룹 삭제':'복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','insert-code','target-body'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group)input.type=saved.type==='int'?'number':'text';
@@ -340,7 +354,7 @@ function addField(row,name,saved){
     renderAffected(field);
   };
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
-  if(saved.type==='compound'){
+  if(saved.type==='compound'&&name!=='$serial-group'){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
     field.graph.style.cssText='max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
     section.append(field.graph);
@@ -594,7 +608,11 @@ function handle(event){
     for(const item of event.fields)if(!row.fields.has(item.field)){
       publishDynamic(row,item.field,item);added.push(row.fields.get(item.field));
     }
+    for(const [name,related] of Object.entries(event.relations||{})){
+      const field=row.fields.get(name);if(field)field.related=related;
+    }
     for(const field of added)clean(field);
+    if(event.relations)for(const field of row.fields.values())if(!field.dirty)field.baseBasis=currentBasis(field);
     renderRow(row);return;
   }
   if(event.kind==='graph-updated'){

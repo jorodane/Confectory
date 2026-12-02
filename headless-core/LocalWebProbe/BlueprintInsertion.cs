@@ -18,15 +18,21 @@ internal sealed class BlueprintInsertion
             {schema=1,node=Name,definitionHash=Hash,source=text});
     }
     public sealed record Cell(RevisionTarget Presence,RevisionTarget Source,string Name,Slot? Inserted,string? From=null,string? To=null);
-    readonly OverlayCompound compound;
+    public const string SerialGroupField="$serial-group";
+    readonly OverlayCompound? compound;
+    readonly ObservedBlueprint? serial;
+    readonly RevisionTarget? serialGroup;
+    readonly Slot[] ordered;
     readonly Dictionary<RevisionTarget,Slot> slots;
     readonly Dictionary<RevisionTarget,Cell> cells;
     readonly Dictionary<RevisionTarget,Cell> cellsBySource;
     readonly Dictionary<RevisionTarget,RevisionTarget[]> links=new();
-    BlueprintInsertion(OverlayCompound compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing)
+    BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null)
     {
-        this.compound=compound;
-        this.slots=slots.ToDictionary(slot=>slot.Target);
+        this.compound=compound;this.serial=serial;
+        serialGroup=serial is null?null:new(serial.Implementation,SerialGroupField);
+        ordered=slots.ToArray();
+        this.slots=ordered.ToDictionary(slot=>slot.Target);
         cells=this.slots.Values.Select(slot=>new Cell(new(slot.Target.ObjectId,"cell:presence:"+slot.Name),slot.Source,slot.Name,slot))
             .Concat(existing).ToDictionary(cell=>cell.Presence);
         cellsBySource=cells.Values.ToDictionary(cell=>cell.Source);
@@ -112,6 +118,59 @@ internal sealed class BlueprintInsertion
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError)
         { return null; }
     }
+    // The generated function admits a bounded serial tail. All subsets
+    // of the independently retained cells are proved by the native lowerer
+    // up front. Result/input bindings are never rewritten.
+    public static BlueprintInsertion? AdmitCreated(ObservedBlueprint observed,string graphPath,Func<string,bool> reserved)
+    {
+        const int Limit=4;
+        string dir=DeclarationInventory.DirectoryPart(graphPath).Replace('\\','/');
+        string from=CreatedBlueprint.Node,to="exit:return";
+        var candidates=new List<Slot>();
+        for(int index=0;index<Limit;index++)
+        {
+            string name="overlay_"+JsonData.Digest(new{ObjectId=observed.Implementation,from,to})[..20].ToLowerInvariant();
+            string file="overlay-cell-"+name+".node.json",path=dir.Length==0?file:dir+"/"+file;
+            if(reserved(path)||candidates.Any(slot=>slot.Path.Equals(path,StringComparison.OrdinalIgnoreCase)))break;
+            candidates.Add(new(new(observed.Implementation,"insert:"+from+":"+to),new(observed.Implementation,"node:"+name),from,to,name,path,""));
+            from=name;
+        }
+        if(candidates.Count==0)return null;
+        try
+        {
+            var full=ObservedBlueprint.ParseObject(observed.GraphBytes);
+            foreach(var slot in candidates)Insert(full,slot);
+            var implementation=new Parser(observed.ImplementationSource,"<serial-admission>").ParseElement();
+            var definitions=FeatureBlueprint.Execute(new JsonObject
+            {
+                ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=full.DeepClone(),
+                ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
+                ["bodyTarget"]="common"
+            });
+            if(definitions["state"]?.ToString()!="node-definitions")return null;
+            var nodes=definitions["nodes"]!.AsArray();
+            var admitted=candidates.Select(slot=>slot with {Hash=nodes.Single(node=>node?["id"]?.ToString()==slot.Name)!["definitionHash"]!.GetValue<string>()}).ToArray();
+            var records=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
+            foreach(var slot in admitted)records.Add(slot.Name,slot.Record("return;"));
+            var verifier=observed with {Sources=records};
+            for(int mask=0;mask<(1<<admitted.Length);mask++)
+            {
+                var view=ObservedBlueprint.ParseObject(observed.GraphBytes);string tail=CreatedBlueprint.Node;
+                for(int index=0;index<admitted.Length;index++)
+                    if((mask&(1<<index))!=0){Insert(view,admitted[index] with {From=tail});tail=admitted[index].Name;}
+                _=verifier.Lower(view);
+            }
+            return new(null,admitted,[],observed);
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError)
+        {return null;}
+    }
+    public RevisionTarget? SerialGroup=>serialGroup;
+    bool GroupPresent(Func<RevisionTarget,RevisionValue?> get)=>serialGroup is null||get(serialGroup)?.Value.GetBoolean()!=false;
+    int Index(Slot slot)=>Array.IndexOf(ordered,slot);
+    bool Revealed(Slot slot,Func<RevisionTarget,bool> contains)=>Index(slot)==0||contains(ordered[Index(slot)-1].Target);
+    bool HasPresentCell(Func<RevisionTarget,RevisionValue?> get)=>ordered.Any(slot=>get(slot.Target) is not null&&Present(cellsBySource[slot.Source],get));
+    public RevisionValue GroupValue(RevisionJournal journal)=>serialGroup is not null&&journal.Contains(serialGroup)?journal.Get(serialGroup):new(0,JsonSerializer.SerializeToElement(true));
     static bool Touches(Cell cell,Slot slot)=>cell.Inserted is null&&
         (slot.From==cell.From&&slot.To==cell.Name||slot.From==cell.Name&&slot.To==cell.To);
     static IEnumerable<Cell> ExistingCells(OverlayCompound compound,JsonObject graph,JsonObject removed)
@@ -176,9 +235,11 @@ internal sealed class BlueprintInsertion
             ["arguments"]=new JsonObject()
         });
     }
-    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys)
+    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(serialGroup is null?[]:new[]{serialGroup})
         .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
-    public IEnumerable<Slot> Slots(string objectId)=>slots.Values.Where(slot=>slot.Target.ObjectId==objectId);
+    public IEnumerable<Slot> Slots(string objectId)=>ordered.Where(slot=>slot.Target.ObjectId==objectId);
+    public IEnumerable<Slot> VisibleSlots(string objectId,RevisionJournal journal)=>Slots(objectId)
+        .Where(slot=>serial is null||Revealed(slot,journal.Contains));
     public IEnumerable<Slot> Active(RevisionJournal journal)=>slots.Values.Where(slot=>journal.Contains(slot.Target));
     public Slot? Find(RevisionTarget target)=>slots.GetValueOrDefault(target);
     public Cell? FindCell(RevisionTarget target)=>cells.GetValueOrDefault(target);
@@ -186,25 +247,49 @@ internal sealed class BlueprintInsertion
     static bool Exists(Cell cell,Func<RevisionTarget,bool> exists)=>cell.Inserted is null||exists(cell.Inserted.Target);
     bool Present(Cell cell,Func<RevisionTarget,RevisionValue?> get)=>get(cell.Presence)?.Value.GetBoolean()??true;
     public RevisionValue Presence(Cell cell,RevisionJournal journal)=>journal.Contains(cell.Presence)?journal.Get(cell.Presence):new(0,JsonSerializer.SerializeToElement(true));
-    public IReadOnlyList<RevisionTarget> Related(RevisionTarget target)=>links.GetValueOrDefault(target,[]);
+    public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,Func<RevisionTarget,bool> contains)
+    {
+        if(serialGroup is null)return links.GetValueOrDefault(target,[]);
+        if(target==serialGroup)
+            return ordered.Where(slot=>Revealed(slot,contains)).SelectMany(slot=>contains(slot.Target)?
+                new[]{slot.Target,slot.Source,cellsBySource[slot.Source].Presence}:new[]{slot.Target}).ToArray();
+        if(slots.TryGetValue(target,out var slot))
+            return Index(slot)==0?[serialGroup]:[serialGroup,ordered[Index(slot)-1].Target];
+        if(cells.TryGetValue(target,out var cell))return [serialGroup,cell.Source];
+        if(cellsBySource.TryGetValue(target,out cell))return [serialGroup,cell.Presence];
+        return [];
+    }
     bool Available(RevisionTarget target,Func<RevisionTarget,RevisionValue?> get)
     {
         bool Has(RevisionTarget key)=>get(key) is not null;
+        if(serialGroup is not null)
+        {
+            if(target==serialGroup)return HasPresentCell(get);
+            if(slots.TryGetValue(target,out var slot))return GroupPresent(get)&&!Has(target)&&Revealed(slot,Has);
+            if(cells.TryGetValue(target,out var serialCell))return GroupPresent(get)&&Exists(serialCell,Has)&&Has(serialCell.Source);
+            if(cellsBySource.TryGetValue(target,out serialCell))return GroupPresent(get)&&Exists(serialCell,Has)&&Present(serialCell,get);
+            return true;
+        }
         if(slots.ContainsKey(target))
-            return !Has(target)&&Related(target).All(key=>Present(cells[key],get));
+            return !Has(target)&&Related(target,Has).All(key=>Present(cells[key],get));
         if(cells.TryGetValue(target,out var cell))
-            return Exists(cell,Has)&&Has(cell.Source)&&Related(target).Where(slots.ContainsKey).All(key=>!Has(key));
+            return Exists(cell,Has)&&Has(cell.Source)&&Related(target,Has).Where(slots.ContainsKey).All(key=>!Has(key));
         if(cellsBySource.TryGetValue(target,out cell))
             return Exists(cell,Has)&&Present(cell,get);
         return true;
     }
     public bool Available(RevisionTarget target,RevisionJournal journal)=>Available(target,key=>journal.Contains(key)?journal.Get(key):null);
     public bool Valid(RevisionTarget target,JsonElement value)=>
-        cells.ContainsKey(target)?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+        (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         (slots.ContainsKey(target)||cellsBySource.ContainsKey(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)
     {
         if(!Valid(target,value)||!Available(target,journal))return null;
+        if(target==serialGroup)
+        {
+            var prior=GroupValue(journal);
+            return value.GetBoolean()!=prior.Value.GetBoolean()?[new(target,prior.Version,value)]:null;
+        }
         if(slots.TryGetValue(target,out var slot))
             return !journal.Contains(slot.Source)?[new(target,0,value),new(slot.Source,0,value)]:null;
         if(cells.TryGetValue(target,out var cell))
@@ -217,6 +302,9 @@ internal sealed class BlueprintInsertion
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         RevisionValue? Get(RevisionTarget target)=>state.TryGetValue(target,out var value)?value:null;
+        if(serialGroup is not null&&commit.Changes.Any(change=>change.Target==serialGroup))
+            return commit.Changes is [var grouped]&&grouped.Target==serialGroup&&Available(grouped.Target,Get)&&Valid(grouped.Target,grouped.Value)&&
+                grouped.Value.GetBoolean()!=GroupPresent(Get);
         var markers=commit.Changes.Where(change=>slots.ContainsKey(change.Target)).ToArray();
         if(markers.Length!=0)
             return markers is [var marker]&&slots.TryGetValue(marker.Target,out var slot)&&Available(marker.Target,Get)&&
@@ -232,7 +320,18 @@ internal sealed class BlueprintInsertion
     }
     public JsonObject View(bool present,RevisionJournal journal)
     {
-        var graph=compound.View(present);
+        if(serial is not null)
+        {
+            var view=ObservedBlueprint.ParseObject(serial.GraphBytes);
+            if(!GroupValue(journal).Value.GetBoolean())return view;
+            string tail=CreatedBlueprint.Node;
+            foreach(var slot in ordered.Where(slot=>journal.Contains(slot.Target)&&Presence(cellsBySource[slot.Source],journal).Value.GetBoolean()))
+            {
+                Insert(view,slot with {From=tail});tail=slot.Name;
+            }
+            return view;
+        }
+        var graph=compound!.View(present);
         foreach(var cell in cells.Values.Where(cell=>cell.Inserted is null&&!Presence(cell,journal).Value.GetBoolean()))
             RemoveOrdinary(graph,cell);
         foreach(var slot in Active(journal))

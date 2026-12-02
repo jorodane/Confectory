@@ -2902,6 +2902,8 @@ def blueprint_creation_acceptance(root,pw):
         graph_check(json.loads(field(page,body,"$graph").locator("textarea").input_value()),name)
         assert field(page,body,"$graph").locator("textarea").is_disabled()
         assert field(page,body,"body:common").count()==0
+        assert field(page,body,"insert:result:exit:return").locator("textarea").is_disabled()==(not writer)
+        assert field(page,body,"$serial-group").count()==1
         confirm(page,body,node,text)
         assert field(page,body,node).locator("textarea").is_disabled()==(not writer)
     def inspect(revision):
@@ -3032,6 +3034,179 @@ def blueprint_creation_acceptance(root,pw):
                 (caller,"function:create-blueprint:"+name),(id(name),"$contract"),(id(name+"_Body"),"$graph"),(id(name+"_Body"),node),(caller,"import:"+name)]
             assert all(row["BaseVersion"]==0 for row in changes)
         print("PASS created native typed Blueprint functions: atomic five-target registration, default entry/return graph, cross-kind conflict, independent node edits, permissions, restart, actual Build/Run and failed compile retention")
+    finally:browser.close()
+
+
+def created_blueprint_structure_acceptance(root,pw):
+    global approval
+    source=root/"created-structure-source";store=root/"created-structure-store"
+    scratch=root/"created-structure-builds";scratch.mkdir()
+    env={**os.environ,"TMPDIR":str(scratch),"TEMP":str(scratch),"TMP":str(scratch)}
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]))["approval"]
+    def id(name):return "Integrated.App::"+name
+    caller=id("StartBody");one=id("Tailone_Body");two=id("Tailtwo_Body");group="$serial-group";first_slot="insert:result:exit:return"
+    first='Console.WriteLine("one A"); return;';second='Console.WriteLine("one B"); return;'
+    first_edit='Console.WriteLine("one A edited"); return;';second_edit='Console.WriteLine("one B edited"); return;'
+    other='Console.WriteLine("two A"); return;';other_edit='Console.WriteLine("two A edited"); return;'
+    main='Console.WriteLine("one=" + calls.Tailone.Invoke(10)); Console.WriteLine("two=" + calls.Tailtwo.Invoke(10)); return 0;'
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+        page.locator("#workspace").wait_for();return context,page
+    def open_id(page,target):
+        page.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+        page.locator("#objects").select_option(target);page.locator("#open").click()
+        page.locator(f'.window[data-id="{target}"]').wait_for()
+    def create(page,name,text):
+        row=field(page,caller,"function:new");row.locator('[data-part="function-kind"]').select_option("blueprint")
+        row.locator('[data-part="function-name"]').fill(name);row.locator('[data-parameter-name="0"]').fill("value")
+        row.locator('[data-part="function-source"]').fill(text);return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,target,name,value):confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def graph(page,target):
+        return page.evaluate("""id=>{const saved=windows.get(id).fields.get('$graph').saved;return {revision:saved.graphRevision,graph:saved.graph}}""",target)
+    def wait_graph(page,target,revision):
+        page.wait_for_function("""([id,revision])=>windows.get(id)?.fields.get('$graph').saved.graphRevision===revision""",arg=[target,revision])
+        return graph(page,target)
+    def ids(view):return [node["id"] for node in view["graph"]["nodes"]]
+    def check(view,ordered):
+        assert ids(view)==["result",*ordered]
+        assert view["graph"]["entry"]=="result" and view["graph"]["exits"]=={"return":{"node":"result"}}
+        assert view["graph"]["nodes"][0]["arguments"]=={"value":{"input":"value"}}
+        assert [(edge["from"],edge["to"],edge["port"]) for edge in view["graph"]["edges"]]==list(zip(["result",*ordered],[*ordered,"exit:return"],["next"]*(1+len(ordered))))
+    def input_save(page,target,name,value):
+        row=field(page,target,name);row.locator("textarea").fill(value);save(row)
+    def toggle(page,target,name,present,button):
+        row=field(page,target,name);row.locator("select").select_option("true" if present else "false")
+        row.get_by_role("button",name=button,exact=True).click()
+    def propose(page,token,target,name,version=0):
+        return page.evaluate("""async ([token,id,field,version])=>{const response=await fetch('/api/propose',{method:'POST',
+          headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},body:JSON.stringify({id,field,version})});return response.status}""",
+          [token,target,name,version])
+    def build(revision,lines,expected_one,expected_two):
+        before=snapshot(store)
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180,env=env)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==lines,receipt["stdout"]
+            out=Path(receipt["output"])
+            for name,target,expected in (("Tailone",one,expected_one),("Tailtwo",two,expected_two)):
+                rebuilt=json.loads((out/f"overlay-function-{name}.graph.json").read_text(encoding="utf-8"))
+                check({"graph":rebuilt},expected)
+                lower=json.loads(subprocess.check_output([dotnet,str(dll),"--lower-overlay-blueprint-test",str(store),str(revision),target]))
+                assert lower["nodes"]==["result",*expected]
+            # Even when hidden by group removal, the latest authored
+            # records survive reconstruction and replay.
+            for name,text in ((first_node,first_edit),(second_node,second_edit),(other_node,other_edit)):
+                record=json.loads((out/f"overlay-cell-{name}.node.json").read_text(encoding="utf-8"))
+                assert record["node"]==name and record["source"]==text
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                for page in(p,q,r):open_id(page,caller)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                x=create(p,"Tailone","return value + 1;");y=create(q,"Tailtwo","return value * 2;")
+                save(x);save(y)
+                for target in (one,two):r.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+                open_id(p,one);open_id(q,two);open_id(r,one);open_id(r,two)
+                for page,target in ((p,one),(q,two)):
+                    assert "blueprint-structure" in page.locator(f'#objects option[value="{target}"]').get_attribute("title")
+                    check(wait_graph(page,target,1),[])
+                    assert field(page,target,"$graph").locator("textarea").is_disabled()
+                assert field(r,one,first_slot).locator("textarea").is_disabled()
+                assert propose(p,tokens["writerA"],one,"cell:presence:result")==403
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                x=field(p,one,first_slot);y=field(q,two,first_slot)
+                x.locator("textarea").fill(first);y.locator("textarea").fill(other)
+                assert not posts;save(x);save(y)
+                confirm(r,one,first_slot,first);confirm(r,two,first_slot,other)
+                first_node=ids(wait_graph(r,one,2))[-1];other_node=ids(wait_graph(r,two,2))[-1]
+                assert first_node!=other_node
+                next_slot=f"insert:{first_node}:exit:return"
+                field(p,one,next_slot).locator("textarea").wait_for()
+                input_save(p,one,next_slot,second);confirm(r,one,next_slot,second)
+                second_node=ids(wait_graph(r,one,3))[-1];assert second_node not in (first_node,other_node)
+                check(graph(r,one),[first_node,second_node]);check(graph(r,two),[other_node])
+                input_save(p,one,"node:"+first_node,first_edit);confirm(r,one,"node:"+first_node,first_edit)
+                input_save(p,one,"node:"+second_node,second_edit);confirm(r,one,"node:"+second_node,second_edit)
+                toggle(p,one,"cell:presence:"+first_node,False,"셀 삭제 저장")
+                confirmed(r,one,"cell:presence:"+first_node,"셀 제거");check(wait_graph(r,one,4),[second_node])
+                assert field(p,one,"node:"+first_node).locator("textarea").is_disabled()
+                input_save(p,caller,"body:common",main);confirm(r,caller,"body:common",main)
+                open_id(q,one)
+                draft=field(q,one,"node:"+second_node);draft.locator("textarea").fill("return;")
+                before=snapshot(store);before_posts=len(posts)
+                toggle(p,one,group,False,"부수 효과 셀 그룹 삭제 저장")
+                field(q,one,group).get_by_role("button",name="반박").wait_for()
+                field(q,one,group).get_by_role("button",name="반박").click()
+                field(p,one,group).locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and draft.locator("textarea").input_value()=="return;"
+                assert not any(route=="submit" for route,body in posts[before_posts:])
+                draft.get_by_role("button",name="초안 취소").click()
+                other_row=field(q,two,"node:"+other_node);other_row.locator("textarea").fill(other_edit)
+                view_two=graph(r,two)
+                field(p,one,group).get_by_role("button",name="부수 효과 셀 그룹 삭제 저장",exact=True).click();confirmed(r,one,group,"부수 효과 셀 그룹 제거");check(wait_graph(r,one,5),[])
+                assert graph(r,two)==view_two and other_row.locator("textarea").input_value()==other_edit
+                save(other_row);confirm(r,two,"node:"+other_node,other_edit)
+                assert graph(r,two)==view_two
+                assert all(set(body)<= {"id","field","version","basis"} for route,body in posts if route=="propose")
+                assert all("value" not in event and all(item["id"]==event["id"] for item in event.get("affected",[]))
+                    for event in notices if event.get("kind")=="proposal" and event.get("id") in (one,two))
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"created-structure-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,one);open_id(p,two);check(wait_graph(p,one,5),[]);check(wait_graph(p,two,2),[other_node])
+                confirm(p,one,"node:"+first_node,first_edit);confirm(p,one,"node:"+second_node,second_edit)
+                assert field(p,one,"node:"+second_node).locator("textarea").is_disabled()
+                assert propose(p,tokens["writerA"],one,"node:"+second_node,2)==409
+            finally:a.close()
+        build(11,["one=11","two A edited","two=20"],[],[other_node])
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"])
+            try:
+                for page in(p,q):open_id(page,one);open_id(page,two)
+                toggle(p,one,group,True,"그룹 Undo 저장");confirmed(q,one,group,"부수 효과 셀 그룹 포함");check(wait_graph(q,one,6),[second_node])
+                toggle(p,one,"cell:presence:"+first_node,True,"셀 Undo 저장");confirmed(q,one,"cell:presence:"+first_node,"셀 포함")
+                check(wait_graph(q,one,7),[first_node,second_node]);check(graph(q,two),[other_node])
+            finally:a.close();b.close()
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,one);open_id(p,two);check(wait_graph(p,one,7),[first_node,second_node]);check(wait_graph(p,two,2),[other_node])
+            finally:a.close()
+        build(13,["one A edited","one B edited","one=11","two A edited","two=20"],[first_node,second_node],[other_node])
+        import struct
+        raw=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(raw):
+            size,inverse=struct.unpack_from("<ii",raw,pos);assert inverse==~size
+            commits.append(json.loads(raw[pos+8:pos+8+size]));pos+=40+size
+        assert len(commits)==13
+        group_commits=[commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]==group]
+        assert len(group_commits)==2 and all(len(commit["Changes"])==1 for commit in group_commits)
+        print("PASS created Blueprint serial structural scope: multiple typed side-effect insertion/edit, individual and grouped deletion/Undo, target-only conflict, independent graph, restart and native Build/Run")
     finally:browser.close()
 
 
@@ -3248,6 +3423,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         catalog_integration_acceptance(root,pw)
         auto_integrated_acceptance(root,pw)
         blueprint_creation_acceptance(root,pw)
+        created_blueprint_structure_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -3264,7 +3440,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

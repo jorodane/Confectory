@@ -219,20 +219,19 @@ internal sealed class FunctionCreation
         [new("body:common",AuthoredSourceTarget.Type,true,journal.Get(BodyTarget(name)).Value)]);
     public TargetProjectField ImportView(string name,RevisionJournal journal)=>new(ImportTarget(name).FieldId,"string",false,journal.Get(ImportTarget(name)).Value);
 
-    public (string BodyHash,string[] Nodes) Lower(NewFunction item)
+    internal (ObservedBlueprint Observation,string Path,RevisionTarget ViewTarget)? BlueprintScope(RevisionCommit commit)
     {
-        if(!item.Definition.Blueprint)throw new InvalidOperationException("Created Blueprint required");
-        var native=Blueprint(item.Name,item.Definition);
-        var implementation=new Parser(ImplementationSource(item.Name,item.Definition),"<created-blueprint>").ParseElement();
-        var result=FeatureBlueprint.Execute(new System.Text.Json.Nodes.JsonObject
-        {
-            ["operation"]="featureBlueprintAssemble",["featureSource"]=FeatureSource(item.Name,item.Definition.Signature),
-            ["graph"]=native.Graph.DeepClone(),["featureContracts"]=new System.Text.Json.Nodes.JsonObject(),
-            ["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]="common",
-            ["implementations"]=new System.Text.Json.Nodes.JsonObject{[CreatedBlueprint.Node]=System.Text.Json.Nodes.JsonNode.Parse(native.Record(item.Text))}
-        });
-        if(result["state"]?.ToString()!="source-assembled")throw new InvalidDataException("Created Blueprint cannot be lowered");
-        return (result["bodyHash"]!.GetValue<string>(),[CreatedBlueprint.Node]);
+        var marker=commit.Changes.FirstOrDefault(change=>BlueprintMarker(change.Target)&&MarkerName(change.Target) is not null);
+        if(marker is null)return null;
+        string name=MarkerName(marker.Target)!;
+        var definition=Read(Qualified(name),marker.Value,true)??throw new InvalidDataException("Invalid Blueprint creation");
+        var graph=Blueprint(name,definition);
+        // Proof uses a valid neutral source, not the user's authored text;
+        // even invalid C# can be saved. Only Build compiles the actual text.
+        var observed=new ObservedBlueprint(NodeTarget(name).ObjectId,"",FeatureSource(name,definition.Signature),
+            ImplementationSource(name,definition),LegacyRead.Encode(graph.Graph.ToJsonString(),false),
+            new(StringComparer.Ordinal){[CreatedBlueprint.Node]=graph.Record(CreatedBlueprint.InitialSource(definition.Signature.Return))});
+        return (observed,GraphPath(name),GraphTarget(name));
     }
 
     public void Materialize(string root,string manifest,NewFunction[] functions,Dictionary<string,byte[]> files)
