@@ -3799,6 +3799,118 @@ def native_call_cell_acceptance(root,pw):
                 nested=next(node for node in cg["nodes"] if node["id"]==key)
                 nested_call=next(node for node in nested["graph"]["nodes"] if node["kind"]=="call")
                 assert nested_call["feature"]==helper and nested_call["signature"]["return"]=="int"
+                # Same private-frame call can bind the prior private return.
+                nested_next=f"insert:{key}/{nested_call['id']}:{key}/second"
+                row,value=call(q,created,nested_next,bonus,{"n":{"constant":1}})
+                save(row);confirm(r,created,nested_next,value);cg=graph(r,created,9)
+                nested=next(node for node in cg["nodes"] if node["id"]==key)
+                nested_bonus=next(node for node in nested["graph"]["nodes"] if node.get("feature")==bonus)
+                # Per-argument virtual targets preserve old insertion
+                # receipts. Bind only exact-type earlier native return pins.
+                first_id,second_id=[node["id"] for node in calls]
+                first_n="arg:"+first_id+":n";second_n="arg:"+second_id+":n"
+                label="arg:"+second_id+":label";flag="arg:"+second_id+":ready";ret="$return-binding"
+                def draft_binding(page,name,binding):
+                    row=field(page,created,name)
+                    choice=row.locator('[data-part="binding-choice"]')
+                    if "node" in binding:choice.select_option("node:"+binding["node"])
+                    elif "input" in binding:choice.select_option("input:"+binding["input"])
+                    else:
+                        choice.select_option("constant")
+                        value=row.locator('[data-part="binding-value"]')
+                        if isinstance(binding["constant"],bool):value.select_option(str(binding["constant"]).lower())
+                        else:value.fill(str(binding["constant"]))
+                    return row
+                def binding_save(page,name,value):
+                    row=draft_binding(page,name,value);save(row);confirm(r,created,name,value)
+                nested_n=f"arg:{key}/{nested_bonus['id']}:n"
+                binding_save(q,nested_n,{"node":nested_call["id"]})
+                cg=graph(r,created,10)
+                assert field(r,created,second_n).locator('[data-part="binding-choice"]').is_disabled()
+                choices=field(p,created,second_n).locator('[data-part="binding-choice"] option').evaluate_all("(items)=>items.map(item=>item.value)")
+                assert "node:"+first_id in choices and "node:result" in choices and "node:"+second_id not in choices
+                assert "node:"+nested_call["id"] not in choices and "node:"+anchor not in choices
+                # A forged future/self or qualified cross-frame return cannot
+                # create a graph dependency, even with the correct target.
+                before=snapshot(store)
+                for invalid_node in (second_id,key+"/"+nested_call["id"]):
+                    row=draft_binding(p,second_n,{"constant":99})
+                    def invalid_binding(route):
+                        body=route.request.post_data_json;body["value"]={"node":invalid_node}
+                        route.continue_(post_data=json.dumps(body))
+                    p.route("**/api/submit",invalid_binding);save(row)
+                    row.locator(".state").get_by_text("Invalid field value",exact=False).wait_for()
+                    p.unroute("**/api/submit",invalid_binding)
+                    assert snapshot(store)==before
+                    row.get_by_role("button",name="초안 취소").click()
+                binding_save(p,first_n,{"node":"result"})
+                # Distinct arguments of the same call merge without leaking
+                # draft choices or serializing all argument edits.
+                x=draft_binding(p,second_n,{"node":first_id})
+                y=draft_binding(q,label,{"constant":"변경"})
+                save(x);save(y);confirm(r,created,second_n,{"node":first_id});confirm(r,created,label,{"constant":"변경"})
+                binding_save(p,flag,{"constant":False})
+                # Same target local decision, then old revision is rejected.
+                x=draft_binding(p,label,{"constant":"최종"});y=draft_binding(q,label,{"constant":"초안"})
+                old=q.evaluate("""([id,name])=>{const field=windows.get(id).fields.get(name);return {id,field:name,version:field.saved.version,basis:currentBasis(field)}}""",[created,label])
+                before=snapshot(store);save(x)
+                y.get_by_role("button",name="반박").click();x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before
+                save(x);y.get_by_role("button",name="승인").click();confirm(r,created,label,{"constant":"최종"})
+                assert y.locator('[data-part="binding-value"]').input_value()=="초안"
+                save(y);y.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                y.get_by_role("button",name="초안 취소").click()
+                binding_save(p,ret,{"node":second_id})
+                linked=graph(r,created,16)
+                assert linked["exits"]["return"]=={"node":second_id}
+                assert next(node for node in linked["nodes"] if node["id"]==second_id)["arguments"]=={
+                    "label":{"constant":"최종"},"ready":{"constant":False},"n":{"node":first_id}}
+                # Deleting a producer notifies potential dependent drafts
+                # without revealing their proposed binding values.
+                dependency=draft_binding(q,second_n,{"constant":123})
+                producer=field(p,created,"cell:presence:"+first_id)
+                producer.locator("select").select_option("false")
+                before=snapshot(store);producer.get_by_role("button",name="셀 삭제 저장",exact=True).click()
+                field(q,created,"cell:presence:"+first_id).get_by_role("button",name="반박").click()
+                producer.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and dependency.locator('[data-part="binding-value"]').input_value()=="123"
+                dependency.get_by_role("button",name="초안 취소").click()
+                producer.get_by_role("button",name="셀 삭제 저장",exact=True).click()
+                producer.locator(".state").get_by_text("graph_dependency",exact=False).wait_for()
+                assert snapshot(store)==before and graph(r,created,16)==linked
+                producer.get_by_role("button",name="초안 취소").click()
+                # The return also protects its producer and whole serial group.
+                returning=field(p,created,"cell:presence:"+second_id)
+                returning.locator("select").select_option("false")
+                returning.get_by_role("button",name="셀 삭제 저장",exact=True).click()
+                returning.locator(".state").get_by_text("graph_dependency",exact=False).wait_for()
+                returning.get_by_role("button",name="초안 취소").click()
+                serial=field(p,created,"$serial-group");serial.locator("select").select_option("false")
+                serial.get_by_role("button",name="부수 효과 셀 그룹 삭제 저장",exact=True).click()
+                serial.locator(".state").get_by_text("graph_dependency",exact=False).wait_for()
+                assert snapshot(store)==before
+                serial.get_by_role("button",name="초안 취소").click()
+                # Remove the external return dependency, then the complete
+                # group can hide/restore its internal chain atomically.
+                binding_save(p,ret,{"node":"result"})
+                prior=q.evaluate("""([id,name])=>{const field=windows.get(id).fields.get(name);return {id,field:name,version:field.saved.version,basis:currentBasis(field)}}""",[created,second_n])
+                serial.locator("select").select_option("false")
+                serial.get_by_role("button",name="부수 효과 셀 그룹 삭제 저장",exact=True).click()
+                confirmed(r,created,"$serial-group","부수 효과 셀 그룹 제거")
+                hidden=graph(r,created,18);assert [node["id"] for node in hidden["nodes"]]==["result"]
+                assert field(p,created,second_n).locator('[data-part="binding-choice"]').is_disabled()
+                serial.locator("select").select_option("true")
+                serial.get_by_role("button",name="그룹 Undo 저장",exact=True).click()
+                confirmed(r,created,"$serial-group","부수 효과 셀 그룹 포함")
+                graph(r,created,19)
+                confirm(r,created,second_n,{"node":first_id});confirm(r,created,label,{"constant":"최종"})
+                stale=q.evaluate("""async ([token,body])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify(body)});return {status:response.status,code:(await response.json()).code}}""",
+                    [tokens["writerB"],prior])
+                assert stale=={"status":409,"code":"stale_revision"},stale
+                binding_save(p,ret,{"node":second_id});cg=graph(r,created,20)
+                assert cg==linked
                 assert all(set(body)<={"id","field","version","basis"} for route,body in posts if route=="propose")
                 assert all("value" not in event and "arguments" not in event for event in notices if event.get("kind")=="proposal")
                 assert snapshot(source)==original
@@ -3809,11 +3921,13 @@ def native_call_cell_acceptance(root,pw):
             a,p=enter(url,tokens["writerA"])
             try:
                 open_id(p,created);open_id(p,imported)
-                assert graph(p,created,8)==cg and graph(p,imported,4)==ig
+                assert graph(p,created,20)==cg and graph(p,imported,4)==ig
+                confirm(p,created,first_n,{"node":"result"});confirm(p,created,second_n,{"node":first_id})
+                confirm(p,created,"$return-binding",{"node":second_id})
                 confirm(p,created,left,local);confirm(p,created,right,dep)
             finally:a.close()
         before=snapshot(store)
-        revision=14
+        revision=26
         review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
         assert review["sourceApproval"]
         result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
@@ -3821,7 +3935,7 @@ def native_call_cell_acceptance(root,pw):
         assert result.returncode==0,result.stderr
         receipt=json.loads(result.stdout)
         try:
-            assert receipt["stdout"].splitlines()==["bonus=10","anchor edited","external:한글:True:7","helper=5","compose=11","bonus=4","first=11"],receipt["stdout"]
+            assert receipt["stdout"].splitlines()==["bonus=11","anchor edited","external:최종:False:13","helper=5","bonus=5","compose=13","bonus=4","first=11"],receipt["stdout"]
             output=Path(receipt["output"])
             assert json.loads((output/"overlay-function-Compose.graph.json").read_text(encoding="utf-8"))==cg
             assert json.loads((output/"alpha/graph.json").read_text(encoding="utf-8"))==ig
@@ -3829,7 +3943,7 @@ def native_call_cell_acceptance(root,pw):
             assert f"import {bonus} as fg_call_" in implementation and f"import {external} as fg_call_" in implementation and f"import {helper} as fg_call_" in implementation
             assert snapshot(store)==before and snapshot(offline)==original
         finally:shutil.rmtree(receipt["output"])
-        print("PASS native typed call cells: local/dependency catalog, root input/typed constants, invalid contract/binding refusal, distinct-edge merge, lifecycle, replay and actual Build/Run")
+        print("PASS native typed call cells and independent argument/return bindings: local/dependency catalog, prior output chain, stale/overlap, dependency-safe group lifecycle, replay and actual Build/Run")
     finally:browser.close()
 
 

@@ -2256,8 +2256,8 @@ shapes, and checks the existing native lowering against the affected
 graph. It refuses mismatched or unknown declarations, types, input names,
 or an unproved native graph. It does not accept raw signatures, import
 text, or arbitrary ports or wires from the browser. The single typed
-return is shown as metadata; connecting returned values or changing a
-confirmed call's argument bindings in place is not implemented yet.
+return is shown as metadata. After creation, the independent binding
+fields described below edit each argument or select an earlier result.
 
 Preflight still transmits only the insertion target and structural
 revision basis; neither the selected function nor its argument values are
@@ -2292,3 +2292,66 @@ and source bytes. Existing imported graphs containing preexisting call
 nodes are not newly admitted by this slice; only the prior editable
 graph admission plus these new confirmed native call insertions is
 supported. Native Windows execution is separate from the win-x64 build.
+
+
+#### Independent typed call arguments and return bindings
+
+The insertion receipt remains immutable and compatible with the previous
+journal. Each confirmed call now exposes a separate
+`arg:<qualified-node>:<parameter>` field with the exact reserved contract
+type and initial native binding from the creation receipt. A newly
+created non-void Blueprint exposes `$return-binding` for its single
+native return exit. These fields begin at revision zero without an extra
+journal write; editing one stores only one confirmed binding delta.
+The graph projection applies the latest binding values to native
+`arguments` and `exits` when reading or building. Existing body and
+signature identities remain intact.
+
+The structured selector offers a typed constant, an exact-type enclosing
+root input, or the single same-type return of a strictly earlier node in
+the same owning native serial graph. Options are derived from the native
+execution chain and canonical signature, not from arbitrary user-provided
+wire expressions. Hidden nodes are excluded from current options; any
+previous local draft that selected a now-unavailable node is retained
+rather than silently replaced. Native lowering independently checks
+the exact full and currently visible graph before accepting an edit.
+No same-node, future-node, cross-private-frame, wrong-type or unresolved
+binding can be confirmed. Private frames can chain their own results;
+they cannot directly read a different frame's values.
+
+Topology-only prior-output and possible-dependent indexes are scoped to
+the current committed graph and invalidated at structural insertion.
+Proposal metadata contains only semantic targets and revisions, including
+the owning/ancestor presence and potential producer/dependent targets.
+Because the proposed value is intentionally undisclosed until acceptance,
+a producer's removal conservatively overlaps a compatible later binding
+draft even if that draft will ultimately select another value. Distinct
+arguments of one call have independent revisions and may be committed
+concurrently. A stale version or structural basis requires an explicit
+retry; no hidden overwrite or draft disclosure occurs.
+
+Single-cell removal or Undo is refused with the graph dependency
+diagnostic when the actual visible native graph would contain an orphan
+or incompatible binding. The complete serial group can be removed in
+one confirmed operation when its dependent cells are all hidden and the
+root return does not depend on it; Undo restores all last-confirmed
+arguments, output bindings and edges. Previously individually hidden
+cells retain their presence decisions. A root return selecting a group
+member prevents group removal until that return is explicitly rebound.
+Both the binding edit and group lifecycle remain graph-local, with
+no original source access, compiler invocation or project DLL loading.
+Only the explicit approved Build consumes the reconstructed native graph.
+
+The cumulative browser fixture proves a real chain from the initial
+typed code cell to a same-pack call to a dependency-pack call and then
+to the enclosing function return. Another chain runs inside a private
+compound. It exercises independent arguments of one call, target-only
+overlap/rebuttal, stale argument and ancestor revisions, forged future
+and cross-frame bindings, orphaned producer/whole-group refusal, grouped
+removal/Undo, replay and actual Builder output. The function result changes
+from the original result-cell value 11 to the linked dependency result 13.
+The current slice does not retrofit imported graphs with preexisting
+native call nodes or arbitrary imported exit binding structures, change
+the initial typed code cell's arguments, or support branching/multiple
+outputs, numeric promotion, out/ref, or arbitrary wire expressions.
+Native Windows execution is still separate from the win-x64 build.

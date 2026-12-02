@@ -110,6 +110,7 @@ internal sealed class BlueprintScopeIndex
     public bool Valid(RevisionTarget target,JsonElement value)=>Insertion(target)?.Valid(target,value)??false;
     public BlueprintInsertion.Slot? Find(RevisionTarget target)=>Insertion(target)?.Find(target);
     public BlueprintInsertion.Cell? FindCell(RevisionTarget target)=>Insertion(target)?.FindCell(target);
+    public BlueprintInsertion.Binding? FindBinding(RevisionTarget target)=>Insertion(target)?.FindBinding(target);
     public bool IsSerialGroup(RevisionTarget target)=>Insertion(target)?.SerialGroup==target;
     public IEnumerable<BlueprintInsertion.Slot> Slots(string id,RevisionJournal journal)=>FindScope(id)?.Insertion?.VisibleSlots(id,journal)??[];
     public RevisionTarget? SerialGroup(string id)=>FindScope(id)?.Insertion?.SerialGroup;

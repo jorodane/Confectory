@@ -11,6 +11,7 @@ internal sealed class BlueprintInsertion
 {
     public const string Type="insert-code";
     public const string PresenceType="cell-presence";
+    public const string BindingType="call-binding";
     public sealed record SourceRecord(RevisionTarget Target,string Node,string Key,string Path,string Hash)
     {
         public string File=>System.IO.Path.GetFileName(Path);
@@ -50,6 +51,13 @@ internal sealed class BlueprintInsertion
     // edge. They become writable only after the compound receipt commits.
     readonly Dictionary<RevisionTarget,Slot> initialChildren=new();
     readonly Dictionary<string,Slot> compounds=new(StringComparer.Ordinal);
+    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial);
+    public sealed record BindingOption(string Key,string Label);
+    readonly Dictionary<RevisionTarget,Binding> bindings=new();
+    // These are pure topology indices for the current committed expanded
+    // graph. Visibility and literal values are always read from the journal.
+    readonly Dictionary<RevisionTarget,string[]> priorOutputIndex=new();
+    readonly Dictionary<RevisionTarget,RevisionTarget[]> dependentIndex=new();
     BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null,string graphDir="")
     {
         this.compound=compound;this.serial=serial;
@@ -65,6 +73,15 @@ internal sealed class BlueprintInsertion
             .Concat(existing).ToDictionary(cell=>cell.Presence);
         cellsBySource=cells.Values.ToDictionary(cell=>cell.Source);
         foreach(var slot in ordered){IndexEdge(slot);IndexChildren(slot);}
+        // The generated root contract has exactly one native return exit.
+        // Leave arbitrary imported exit forms and other typed pins unchanged.
+        if(serial is not null&&expanded["exits"] is JsonObject {Count:1} exits&&
+            exits["return"] is JsonObject initial&&
+            new Parser(observed.FeatureSource,"<return-contract>").ParseElement().Signature is { } signature&&Primitive(signature.Return))
+        {
+            var target=new RevisionTarget(observed.Implementation,"$return-binding");
+            bindings.Add(target,new(target,null,"return",signature.Return,JsonSerializer.SerializeToElement(initial)));
+        }
 
     }
     public static BlueprintInsertion? Admit(OverlayCompound? compound,ReconstructionInputs? inputs,string? graphPath=null)
@@ -369,7 +386,7 @@ internal sealed class BlueprintInsertion
         }
         nodes.Insert(nodes.IndexOf(source)+1,node);
     }
-    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(serialGroup is null?[]:new[]{serialGroup})
+    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(bindings.Keys).Concat(serialGroup is null?[]:new[]{serialGroup})
         .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
     public IEnumerable<Slot> Slots(string objectId)=>ordered.Where(slot=>slot.Target.ObjectId==objectId);
     public IEnumerable<Slot> VisibleSlots(string objectId,RevisionJournal journal)=>Slots(objectId);
@@ -405,11 +422,114 @@ internal sealed class BlueprintInsertion
         new RevisionTarget(slot.Target.ObjectId,"cell:presence:"+path));
     static bool Descendant(Slot child,Slot ancestor)=>child.Parent==ancestor.Key||
         child.Parent.StartsWith(ancestor.Key+"/",StringComparison.Ordinal);
+    IEnumerable<Binding> OwnBindings(Slot slot)=>bindings.Values.Where(binding=>binding.Owner?.Key==slot.Key);
+    public Binding? FindBinding(RevisionTarget target)=>bindings.GetValueOrDefault(target);
+    public IEnumerable<Binding> Bindings()=>bindings.Values;
+    public RevisionValue BindingValue(Binding binding,RevisionJournal journal)=>journal.Contains(binding.Target)?
+        journal.Get(binding.Target):new(0,binding.Initial);
+
+    // Qualified ownership is fixed. Only a strictly earlier node in the
+    // same native serial frame can supply a single exact-type return.
+    string[] PriorOutputs(Binding binding)
+    {
+        if(!priorOutputIndex.TryGetValue(binding.Target,out var outputs))
+            priorOutputIndex.Add(binding.Target,outputs=ComputePriorOutputs(binding));
+        return outputs;
+    }
+    string[] ComputePriorOutputs(Binding binding)
+    {
+        string parent=binding.Owner?.Parent??"";
+        var graph=GraphAt(expanded,parent);
+        var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToDictionary(node=>node["id"]!.GetValue<string>(),StringComparer.Ordinal);
+        var next=graph["edges"]!.AsArray().OfType<JsonObject>().ToDictionary(edge=>edge["from"]!.GetValue<string>(),edge=>edge["to"]!.GetValue<string>(),StringComparer.Ordinal);
+        string current=graph["entry"]!.GetValue<string>();
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        var candidates=new List<string>();
+        for(;nodes.TryGetValue(current,out var node)&&seen.Add(current);)
+        {
+            if(current==binding.Owner?.Name)return candidates.ToArray();
+            if(node["signature"]?["return"]?.ToString()==binding.ValueType)candidates.Add(current);
+            if(!next.TryGetValue(current,out var successor))return [];
+            current=successor;
+        }
+        return binding.Owner is null&&current=="exit:return"?candidates.ToArray():[];
+    }
+    Cell? Producer(Binding binding,string name)=>cellsBySource.GetValueOrDefault(new(binding.Target.ObjectId,
+        "node:"+Qualified(binding.Owner?.Parent??"",name)));
+    IEnumerable<RevisionTarget> ProducerGuards(Binding binding)=>PriorOutputs(binding)
+        .Select(name=>Producer(binding,name)).OfType<Cell>().Select(cell=>cell.Presence);
+    IEnumerable<RevisionTarget> PotentialDependents(Cell cell)
+    {
+        if(!dependentIndex.TryGetValue(cell.Presence,out var targets))
+            dependentIndex.Add(cell.Presence,targets=bindings.Values.Where(binding=>
+                PriorOutputs(binding).Any(name=>Producer(binding,name)?.Presence==cell.Presence)).Select(binding=>binding.Target).ToArray());
+        return targets;
+    }
+    public RevisionTarget[] BindingGuards(Binding binding)=>binding.Owner is not { } owner?[]:
+        (serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup})
+        .Concat(ParentBasis(owner)).Append(PresenceTarget(owner)).ToArray();
+    bool ProducerVisible(Binding binding,string name,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(Producer(binding,name) is not { } producer)return true; // mandatory original node
+        return Present(producer,get)&&(producer.Inserted is null||GroupPresent(get)&&ParentPresent(producer.Inserted,get));
+    }
+    public BindingOption[] BindingOptions(Binding binding,RevisionJournal journal)
+    {
+        RevisionValue? Get(RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
+        return new[]{new BindingOption("constant","상수")}
+            .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
+                CallerInputs().Where(input=>input.Type==binding.ValueType).Select(input=>new BindingOption("input:"+input.Name,"함수 입력: "+input.Name)):[])
+            .Concat(PriorOutputs(binding).Where(name=>ProducerVisible(binding,name,Get))
+                .Select(name=>new BindingOption("node:"+name,"셀 반환: "+Qualified(binding.Owner?.Parent??"",name)))).ToArray();
+    }
+    bool BindingValid(Binding binding,JsonElement value)
+    {
+        if(ConstantValid(binding.ValueType,value))return true;
+        if(ExactKeys(value,"input")&&value.GetProperty("input").ValueKind==JsonValueKind.String)
+            return (binding.Owner is null||binding.Owner.Parent.Length==0)&&CallerInputs().Any(input=>
+                input.Name==value.GetProperty("input").GetString()&&input.Type==binding.ValueType);
+        return ExactKeys(value,"node")&&value.GetProperty("node").ValueKind==JsonValueKind.String&&
+            PriorOutputs(binding).Contains(value.GetProperty("node").GetString(),StringComparer.Ordinal);
+    }
+    JsonObject ApplyBindings(JsonObject graph,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(bindings.Count==0)return graph;
+        var nodes=BlueprintTree.Nodes(graph).ToDictionary(entry=>entry.Key,entry=>entry.Node,StringComparer.Ordinal);
+        foreach(var binding in bindings.Values)
+        {
+            var value=JsonNode.Parse((get(binding.Target)?.Value??binding.Initial).GetRawText());
+            if(binding.Owner is null)graph["exits"]!["return"]=value;
+            else if(nodes.TryGetValue(binding.Owner.Key,out var owner))owner["arguments"]![binding.Name]=value;
+        }
+        return graph;
+    }
+    bool VerifyBindingChange(RevisionChange change,Func<RevisionTarget,RevisionValue?> get)
+    {
+        RevisionValue? Changed(RevisionTarget target)=>target==change.Target?new(change.BaseVersion+1,change.Value):get(target);
+        try
+        {
+            var verifier=Verifier(active);
+            var full=ApplyBindings(expanded.DeepClone().AsObject(),Changed);
+            _=verifier.Lower(full);
+            var removed=compound is null?null:ApplyBindings(WithoutOriginalCompound(active),Changed);
+            if(removed is not null)_=verifier.Lower(removed);
+            var visible=ProjectView(expanded,CompoundPresent(Changed),Changed);
+            if(!JsonNode.DeepEquals(visible,full)&&(removed is null||!JsonNode.DeepEquals(visible,removed)))
+                _=verifier.Lower(visible);
+            return true;
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return false;}
+    }
+
     IEnumerable<RevisionTarget> SlotFields(Slot slot,Func<RevisionTarget,bool> contains)=>
-        contains(slot.Target)?new[]{slot.Target,PresenceTarget(slot)}.Concat(slot.Records.Select(record=>record.Target)):[slot.Target];
+        contains(slot.Target)?new[]{slot.Target,PresenceTarget(slot)}.Concat(slot.Records.Select(record=>record.Target)).Concat(OwnBindings(slot).Select(binding=>binding.Target)):[slot.Target];
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,Func<RevisionTarget,bool> contains)
     {
-        if(target==serialGroup)return ordered.SelectMany(slot=>SlotFields(slot,contains)).ToArray();
+        if(target==serialGroup)return ordered.SelectMany(slot=>SlotFields(slot,contains))
+            .Concat(bindings.Values.Where(binding=>binding.Owner is null&&ProducerGuards(binding).Any()).Select(binding=>binding.Target)).Distinct().ToArray();
+        if(bindings.TryGetValue(target,out var binding))
+            return BindingGuards(binding).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
+                .Concat(ProducerGuards(binding)).Distinct().ToArray();
         var group=serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup};
         if(slots.TryGetValue(target,out var slot))
             return group.Concat(ParentBasis(slot)).Concat(Endpoints(slot).Select(cell=>cell.Presence)).Distinct().ToArray();
@@ -419,7 +539,8 @@ internal sealed class BlueprintInsertion
             if(own?.IsCompound==true)
                 return group.Concat(ParentBasis(own)).Concat(own.Records.Select(record=>record.Target)).Concat(Incident(cell,contains))
                     .Concat(ordered.Where(child=>Descendant(child,own)).SelectMany(child=>SlotFields(child,contains))).Distinct().ToArray();
-            return group.Concat(own is null?[]:ParentBasis(own)).Concat(own?.IsCall==true?Array.Empty<RevisionTarget>():new[]{cell.Source}).Concat(Incident(cell,contains)).Distinct().ToArray();
+            return group.Concat(own is null?[]:ParentBasis(own)).Concat(own?.IsCall==true?OwnBindings(own).Select(binding=>binding.Target):new[]{cell.Source})
+                .Concat(PotentialDependents(cell)).Concat(Incident(cell,contains)).Distinct().ToArray();
         }
         if(cellsBySource.TryGetValue(target,out cell))
             return group.Concat(cell.Inserted is null?[]:ParentBasis(cell.Inserted)).Append(cell.Presence).Distinct().ToArray();
@@ -431,6 +552,8 @@ internal sealed class BlueprintInsertion
     {
         bool Has(RevisionTarget key)=>get(key) is not null;
         if(target==serialGroup)return HasPresentCell(get);
+        if(bindings.TryGetValue(target,out var binding))return binding.Owner is null||
+            GroupPresent(get)&&ParentPresent(binding.Owner,get)&&get(PresenceTarget(binding.Owner))?.Value.GetBoolean()!=false;
         if(slots.TryGetValue(target,out var slot))
         {
             if(!GroupPresent(get)||!ParentPresent(slot,get)||Has(target)||nodeCount>=256||!edges.Contains((slot.Parent,slot.From,slot.To)))return false;
@@ -471,6 +594,14 @@ internal sealed class BlueprintInsertion
         .Where(arg=>arg.Mode is null&&Primitive(arg.Type)).Select(arg=>new CallParameter(arg.Name,arg.Type)).ToArray();
     static bool ExactKeys(JsonElement v,params string[] keys)=>v.ValueKind==JsonValueKind.Object&&
         v.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(keys.Order(StringComparer.Ordinal));
+    static bool ConstantValid(string type,JsonElement binding)
+    {
+        if(!ExactKeys(binding,"constant"))return false;
+        var constant=binding.GetProperty("constant");
+        return type=="int"?constant.ValueKind==JsonValueKind.Number&&constant.TryGetInt32(out _):
+            type=="bool"?constant.ValueKind is JsonValueKind.True or JsonValueKind.False:
+            type=="string"&&constant.ValueKind==JsonValueKind.String&&constant.GetString()!.Length<=4096;
+    }
     public static bool IsCallValue(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("kind",out var kind)&&
         kind.ValueKind==JsonValueKind.String&&kind.GetString()=="call";
     JsonObject? CallNode(Slot slot,JsonElement value)
@@ -488,10 +619,7 @@ internal sealed class BlueprintInsertion
             var binding=args.GetProperty(arg.Name);
             if(ExactKeys(binding,"constant"))
             {
-                var constant=binding.GetProperty("constant");
-                if(arg.Type=="int"?constant.ValueKind!=JsonValueKind.Number||!constant.TryGetInt32(out _):
-                    arg.Type=="bool"?constant.ValueKind is not (JsonValueKind.True or JsonValueKind.False):
-                    constant.ValueKind!=JsonValueKind.String||constant.GetString()!.Length>4096)return null;
+                if(!ConstantValid(arg.Type,binding))return null;
             }
             else if(!ExactKeys(binding,"input")||slot.Parent.Length!=0||binding.GetProperty("input").ValueKind!=JsonValueKind.String||
                 !CallerInputs().Any(input=>input.Name==binding.GetProperty("input").GetString()&&input.Type==arg.Type))return null;
@@ -514,6 +642,7 @@ internal sealed class BlueprintInsertion
         return children.Select(child=>child.GetString()!.Length==0?"return;":child.GetString()!).ToArray();
     }
     public bool Valid(RevisionTarget target,JsonElement value)=>
+        bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         slots.TryGetValue(target,out var slot)?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!)||
             slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null:
@@ -521,10 +650,17 @@ internal sealed class BlueprintInsertion
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal,Func<string,bool> reserved)
     {
         if(!Valid(target,value)||!Available(target,journal))return null;
+        RevisionValue? Get(RevisionTarget key)=>journal.Contains(key)?journal.Get(key):null;
+        if(bindings.TryGetValue(target,out var binding))
+        {
+            var prior=BindingValue(binding,journal);var change=new RevisionChange(target,prior.Version,value);
+            return !JsonElement.DeepEquals(prior.Value,value)&&VerifyBindingChange(change,Get)?[change]:null;
+        }
         if(target==serialGroup)
         {
             var prior=GroupValue(journal);
-            return value.GetBoolean()!=prior.Value.GetBoolean()?[new(target,prior.Version,value)]:null;
+            var change=new RevisionChange(target,prior.Version,value);
+            return value.GetBoolean()!=prior.Value.GetBoolean()&&VerifyPresenceChange(change,Get)?[change]:null;
         }
         if(slots.TryGetValue(target,out var slot))
         {
@@ -548,7 +684,8 @@ internal sealed class BlueprintInsertion
         if(cells.TryGetValue(target,out var cell))
         {
             var prior=Presence(cell,journal);
-            return value.GetBoolean()!=prior.Value.GetBoolean()?[new(target,prior.Version,value)]:null;
+            var change=new RevisionChange(target,prior.Version,value);
+            return value.GetBoolean()!=prior.Value.GetBoolean()&&VerifyPresenceChange(change,Get)?[change]:null;
         }
         return null;
     }
@@ -556,6 +693,13 @@ internal sealed class BlueprintInsertion
     {
         prepared=null;
         RevisionValue? Get(RevisionTarget target)=>state.TryGetValue(target,out var value)?value:null;
+        var bound=commit.Changes.Where(change=>bindings.ContainsKey(change.Target)).ToArray();
+        if(bound.Length!=0)
+        {
+            if(bound is not [var change]||commit.Changes.Length!=1||!Available(change.Target,Get)||!Valid(change.Target,change.Value))return false;
+            var prior=Get(change.Target)?.Value??bindings[change.Target].Initial;
+            return !JsonElement.DeepEquals(prior,change.Value)&&VerifyBindingChange(change,Get);
+        }
         if(serialGroup is not null&&commit.Changes.Any(change=>change.Target==serialGroup))
             return commit.Changes is [var grouped]&&grouped.Target==serialGroup&&Available(grouped.Target,Get)&&Valid(grouped.Target,grouped.Value)&&
                 grouped.Value.GetBoolean()!=GroupPresent(Get)&&VerifyPresenceChange(grouped,Get);
@@ -615,7 +759,7 @@ internal sealed class BlueprintInsertion
     public string[] ObserveApplied(RevisionCommit commit)
     {
         if(prepared is not { } accepted||accepted.Commit!=commit.Id)return [];
-        prepared=null;expanded=accepted.Graph;active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?3:1;
+        prepared=null;expanded=accepted.Graph;priorOutputIndex.Clear();dependentIndex.Clear();active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?3:1;
         var slot=accepted.Slot;
         edges.Remove((slot.Parent,slot.From,slot.To));
         edges.Add((slot.Parent,slot.From,slot.Name));edges.Add((slot.Parent,slot.Name,slot.To));
@@ -627,6 +771,13 @@ internal sealed class BlueprintInsertion
             var cell=cells[PresenceTarget(slot)] with {Inserted=slot};
             cells[cell.Presence]=cell;cellsBySource[cell.Source]=cell;
             if(slot.IsCompound){edges.Add((slot.Key,"first","second"));edges.Add((slot.Key,"second","exit:return"));}
+            if(slot.Call is { } call)
+                foreach(var arg in call["signature"]!["args"]!.AsArray())
+                {
+                    string name=arg!["name"]!.GetValue<string>(),type=arg["type"]!.GetValue<string>();
+                    var target=new RevisionTarget(slot.Target.ObjectId,"arg:"+slot.Key+":"+name);
+                    bindings.Add(target,new(target,slot,name,type,JsonSerializer.SerializeToElement(call["arguments"]![name])));
+                }
         }
         foreach(var next in accepted.Next)AddSlot(next);
         return accepted.Next.Select(next=>next.Path).Concat(slot.IsCompound?slot.Records.Select(record=>record.Path):[]).ToArray();
@@ -635,7 +786,7 @@ internal sealed class BlueprintInsertion
         ProjectView(expanded,present,target=>journal.Contains(target)?journal.Get(target):null);
     JsonObject ProjectView(JsonObject source,bool present,Func<RevisionTarget,RevisionValue?> get,IEnumerable<Slot>? inserted=null)
     {
-        if(serial is not null&&!GroupPresent(get))return ObservedBlueprint.ParseObject(serial.GraphBytes);
+        if(serial is not null&&!GroupPresent(get))return ApplyBindings(ObservedBlueprint.ParseObject(serial.GraphBytes),get);
         // Native removal was admitted against the original graph. Every inserted edge is invariant in both states.
         // Replay those same native insertions instead of widening the legacy
         // deletion predicate to arbitrary graphs containing calls.
@@ -650,6 +801,6 @@ internal sealed class BlueprintInsertion
             string to=edges.Single(edge=>edge?["from"]?.ToString()==slot.Name)!["to"]!.GetValue<string>();
             RemoveOrdinary(local,new(new(slot.Target.ObjectId,"cell:presence:"+slot.Key),slot.Source,slot.Name,slot,from,to));
         }
-        return graph;
+        return ApplyBindings(graph,get);
     }
 }
