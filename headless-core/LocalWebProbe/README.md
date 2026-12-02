@@ -2102,21 +2102,26 @@ same admission in journal order. No extra journal or source writes
 are introduced. Existing creation receipts retain the five targets;
 no migration of stored initial graphs is required.
 
-The initial typed result cell is mandatory. A created graph admits
-up to four serial parameterless void side-effect slots appended
-between that cell and the native return exit. The next position
-appears after confirmation of its predecessor. Slot/node identity
-uses the namespace-qualified implementation and stable logical edge
-identity. The initial topology and every admitted subset of cells
-are checked by the original native lowering/definition machinery at
-scope admission with neutral source bodies. Ordinary insertion uses
-the same two-target receipt (slot marker and node source) and
-ordinary cell deletion/Undo uses the same individual presence
-receipt as imported graphs. When a predecessor is hidden, the
-visible serial chain reconnects to the preceding present cell;
-the required result and input/output bindings remain untouched.
-Slots are retained with their original identities and are not
-reallocated after deletion.
+The initial typed result cell is mandatory. Created and admitted
+imported graphs now share a dynamic index of invariant native root
+serial edges. Inserting a parameterless void code cell splits one
+eligible edge and publishes the two resulting insertion positions only
+after the journal commit. Slot/node identity uses the namespace-qualified
+implementation and stable semantic edge endpoints. Each edge can be
+consumed once; the two new edges have distinct identities. The native
+graph's 256-node bound (including retained cells), rather than a fixed
+four-cell tail or fixed demo slot count, limits the number of insertions.
+The existing native lowering and definition generator check the
+changed graph and retained node hashes locally at structural admission;
+source bodies are neutral for generated cells and are not compiled.
+Ordinary insertion uses the same two-target receipt (slot marker and
+node source), and ordinary cell deletion/Undo uses the same presence
+receipt as imported graphs. When a cell is hidden, the visible serial
+chain reconnects across it; result and typed input/output bindings
+remain untouched. A bypass edge created only by deletion is not an
+insertion target, because inserting there could make Undo order
+ambiguous. Original edge identities remain available upon restore
+with fresh endpoint versions.
 
 The scope additionally offers one serial side-effect group
 presence target, not a native nested compound. Group removal hides
@@ -2138,7 +2143,42 @@ the serial group across restarts. Both graphs are lowered and built
 by the native Builder, with their original result values and
 latest retained source records observed in actual execution. No
 ordinary Save compiles or opens a project DLL, rereads original
-source or publishes unconfirmed text. This bounded tail-editing
-slice does not yet support arbitrary insertion positions, unlimited
-slot allocation, native nested compound/branch creation or
-rerouting typed data connections.
+source or publishes unconfirmed text. This slice does not yet admit insertion before the native entry,
+across a removable compound's incident edges, inside nested graphs
+or on ambiguous bypass edges. It also does not add native compound
+or branch creation, arbitrary typed ports, or rerouting typed data
+connections.
+
+#### Dynamic native serial insertion positions
+
+The graph scope keeps the fully expanded original native graph plus
+the existing journaled cell-presence state. An indexed exact edge
+is split in that graph during receipt validation; its two successors
+are prepared with native definitions and retained record hashes.
+Only the confirmed journal Apply installs the new graph/index entries.
+Replay uses the same ordered receipts; prior fixed-slot receipts retain
+their endpoint-derived IDs and source records. No parallel graph file
+format or second journal is used.
+
+Before a structural receipt is persisted, the affected graph's native
+lowerer verifies the full candidate, the admitted compound removal
+where applicable, and the actual visible projection. It does not
+access original source files, open project DLLs or invoke the compiler.
+Ordinary text Save still does not perform graph lowering. Distinct
+live edges can be edited concurrently; the exact endpoint presence
+versions in proposal basis reject a draft whose edge was hidden and
+restored, even if its local endpoint names are identical. A consumed
+edge cannot be reused. The native count bound includes hidden/retained
+cells; alternative initial positions near that bound are checked
+independently, with the actual committed node count enforced.
+
+The cumulative approved integration inserts six cells into a newly
+created typed graph (including before/between already inserted cells)
+and three into an imported graph. Two writers negotiate both sides
+of a split edge concurrently. The test rejects consumed and stale
+edges and deletion-only bypass positions, exercises the existing
+compound removal/Undo, restarts, and verifies both exact reconstructed
+native graph order and actual compiled output. A second imported graph
+is unchanged. This increment prioritizes position-independent serial
+editing; creating a new nested compound with an ordered child sequence
+remains a separate unimplemented operation.

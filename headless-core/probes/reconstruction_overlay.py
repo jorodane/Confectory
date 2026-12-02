@@ -2122,7 +2122,8 @@ def blueprint_lifecycle_acceptance(root,pw):
                 assert propose(p,tokens["writerA"],"insert:tailRoot:finish",0)[0]==409
                 assert propose(p,tokens["writerA"],ta,2)[0]==409
                 lifecycle=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="cell:presence:"+node_a)
-                assert {(item["id"],item["field"]) for item in lifecycle["affected"]}=={(graph_id,ta),(graph_id,"cell:presence:"+node_a)}
+                assert {(item["id"],item["field"]) for item in lifecycle["affected"]}=={
+                    (graph_id,ta),(graph_id,"cell:presence:"+node_a),(graph_id,"insert:after:"+node_a),(graph_id,"insert:"+node_a+":middle")}
                 assert all(set(item)=={"id","field","version"} for item in lifecycle["affected"])
                 assert all(set(body)<={"id","field","version","basis"} for route,body in posts if route=="propose")
                 assert snapshot(source)==original
@@ -3210,6 +3211,178 @@ def created_blueprint_structure_acceptance(root,pw):
     finally:browser.close()
 
 
+def dynamic_blueprint_edges_acceptance(root,pw):
+    global approval
+    source=root/"dynamic-edges-source";store=root/"dynamic-edges-store"
+    scratch=root/"dynamic-edges-builds";scratch.mkdir()
+    env={**os.environ,"TMPDIR":str(scratch),"TEMP":str(scratch),"TMP":str(scratch)}
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]))["approval"]
+    def id(name):return "Integrated.App::"+name
+    caller=id("StartBody");created=id("Dynamic_Body");imported=id("FirstBody");independent=id("SecondBody")
+    first_slot="insert:result:exit:return";texts={}
+    text=lambda label:f'Console.WriteLine("{label}"); return;'
+    main='Console.WriteLine("dynamic=" + calls.Dynamic.Invoke(10)); Console.WriteLine("first=" + calls.First.Invoke()); Console.WriteLine("second=" + calls.Second.Invoke()); return 0;'
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+        page.locator("#workspace").wait_for();return context,page
+    def open_id(page,target):
+        page.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+        page.locator("#objects").select_option(target);page.locator("#open").click()
+        page.locator(f'.window[data-id="{target}"]').wait_for()
+    def graph(page,target):
+        return page.evaluate("""([id,key])=>{const saved=windows.get(id).fields.get(key).saved;return {revision:saved.graphRevision,graph:saved.graph}}""",
+            [target,"$graph" if target==created else "group"])
+    def wait_graph(page,target,revision):
+        page.wait_for_function("""([id,key,revision])=>windows.get(id)?.fields.get(key).saved.graphRevision===revision""",
+            arg=[target,"$graph" if target==created else "group",revision])
+        return graph(page,target)
+    def order(view):
+        graph=view["graph"];edges={edge["from"]:edge["to"] for edge in graph["edges"]};out=[];node=graph["entry"]
+        while node!="exit:return":
+            assert node not in out;out.append(node);node=edges[node]
+        return out
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,target,field_name,value):confirmed(page,target,field_name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def draft(page,target,slot,label):
+        row=field(page,target,slot);row.locator("textarea").fill(text(label));return row
+    def insert(page,reader,target,from_,to,label,revision):
+        slot=f"insert:{from_}:{to}";row=draft(page,target,slot,label);save(row);confirm(reader,target,slot,text(label))
+        view=wait_graph(reader,target,revision)
+        node=next(edge["to"] for edge in view["graph"]["edges"] if edge["from"]==from_)
+        texts[node]=text(label);return node
+    def propose(page,token,target,slot,version=0,basis=None):
+        body={"id":target,"field":slot,"version":version}
+        if basis is not None:body["basis"]=basis
+        return page.evaluate("""async ([token,body])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},body:JSON.stringify(body)});
+            return [response.status,(await response.json().catch(()=>({}))).code??null]}""",[token,body])
+    def presence(page,target,node,present):
+        row=field(page,target,"cell:presence:"+node);row.locator("select").select_option("true" if present else "false")
+        row.get_by_role("button",name="셀 Undo 저장" if present else "셀 삭제 저장",exact=True).click()
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                for page in(p,q,r):
+                    open_id(page,caller);open_id(page,imported);open_id(page,independent)
+                independent_view=graph(r,independent)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                form=field(p,caller,"function:new");form.locator('[data-part="function-kind"]').select_option("blueprint")
+                form.locator('[data-part="function-name"]').fill("Dynamic");form.locator('[data-parameter-name="0"]').fill("value")
+                form.locator('[data-part="function-source"]').fill("return value + 1;");save(form)
+                for page in(p,q,r):open_id(page,created)
+                assert order(wait_graph(r,created,1))==["result"]
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                aa=insert(p,r,created,"result","exit:return","A",2)
+                assert propose(p,tokens["writerA"],created,first_slot)==[409,"stale_revision"]
+                # The actual left and right split edges can be negotiated
+                # concurrently in the same graph, not just appended.
+                left=f"insert:result:{aa}";right=f"insert:{aa}:exit:return"
+                before_posts=len(posts);x=draft(p,created,left,"B");y=draft(q,created,right,"C")
+                assert len(posts)==before_posts;save(x);save(y)
+                confirm(r,created,left,text("B"));confirm(r,created,right,text("C"))
+                view=wait_graph(r,created,4);bb,cc=order(view)[1],order(view)[3]
+                assert order(view)==["result",bb,aa,cc]
+                texts[bb]=text("B");texts[cc]=text("C")
+                # Captured endpoint versions make a draft stale across
+                # removal/Undo even when the same edge becomes visible again.
+                stale_slot=f"insert:{bb}:{aa}";stale=draft(q,created,stale_slot,"STALE")
+                presence(p,created,aa,False)
+                field(q,created,"cell:presence:"+aa).get_by_role("button",name="승인").click()
+                confirmed(r,created,"cell:presence:"+aa,"셀 제거")
+                assert order(wait_graph(r,created,5))==["result",bb,cc]
+                assert field(q,created,stale_slot).locator("textarea").is_disabled()
+                assert propose(p,tokens["writerA"],created,f"insert:{bb}:{cc}")[0]==403
+                presence(p,created,aa,True)
+                field(q,created,"cell:presence:"+aa).get_by_role("button",name="승인").click()
+                confirmed(r,created,"cell:presence:"+aa,"셀 포함")
+                assert order(wait_graph(r,created,6))==["result",bb,aa,cc]
+                before=snapshot(store);save(stale);stale.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                assert snapshot(store)==before and stale.locator("textarea").input_value()==text("STALE")
+                stale.get_by_role("button",name="초안 취소").click()
+                dd=insert(p,r,created,cc,"exit:return","D",7)
+                ee=insert(q,r,created,"result",bb,"E",8)
+                ff=insert(p,r,created,cc,dd,"F",9)
+                expected_created=["result",ee,bb,aa,cc,ff,dd]
+                assert order(graph(r,created))==expected_created and len(expected_created)-1==6
+                assert graph(r,created)["graph"]["exits"]=={"return":{"node":"result"}}
+                assert graph(r,created)["graph"]["nodes"][0]["arguments"]=={"value":{"input":"value"}}
+                # Original imported graph uses exactly the same split-edge
+                # mechanism after its admitted invariant root edge.
+                pp=insert(p,r,imported,"after","exit:return","P",2)
+                left=f"insert:after:{pp}";right=f"insert:{pp}:exit:return"
+                x=draft(p,imported,left,"Q");y=draft(q,imported,right,"R");save(x);save(y)
+                confirm(r,imported,left,text("Q"));confirm(r,imported,right,text("R"))
+                view=wait_graph(r,imported,4);ordered=order(view)
+                qq,rr=ordered[-3],ordered[-1];texts[qq]=text("Q");texts[rr]=text("R")
+                expected_imported=["before","group","after",qq,pp,rr];assert ordered==expected_imported
+                # Existing compound delete/Undo still preserves the new
+                # root cells and original return source.
+                row=field(p,imported,"group");row.locator("select").select_option("false");row.get_by_role("button",name="복합 셀 삭제 저장").click()
+                confirmed(r,imported,"group","복합 셀 제거");assert order(wait_graph(r,imported,5))==["before","after",qq,pp,rr]
+                row.locator("select").select_option("true");row.get_by_role("button",name="그룹 Undo 저장").click()
+                confirmed(r,imported,"group","복합 셀 포함");assert order(wait_graph(r,imported,6))==expected_imported
+                assert graph(r,independent)==independent_view
+                row=field(p,caller,"body:common");row.locator("textarea").fill(main);save(row);confirm(r,caller,"body:common",main)
+                assert all(set(body)<= {"id","field","version","basis"} for route,body in posts if route=="propose")
+                assert all("value" not in event and all(item["id"]==event["id"] for item in event.get("affected",[]))
+                    for event in notices if event.get("kind")=="proposal" and event.get("id") in (created,imported))
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"dynamic-edges-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                for target in(created,imported,independent):open_id(p,target)
+                assert order(wait_graph(p,created,9))==expected_created
+                assert order(wait_graph(p,imported,6))==expected_imported
+                assert graph(p,independent)==independent_view
+                for node in expected_created[1:]:confirm(p,created,"node:"+node,texts[node])
+                for node in expected_imported[3:]:confirm(p,imported,"node:"+node,texts[node])
+            finally:a.close()
+        # One creation, nine insertions, two presence changes, two
+        # compound changes, one caller body save.
+        revision=15
+        before=snapshot(store)
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180,env=env)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==["E","B","A","C","F","D","dynamic=11","Q","P","R","first=11","second=11"],receipt["stdout"]
+            out=Path(receipt["output"])
+            native_created=json.loads((out/"overlay-function-Dynamic.graph.json").read_text(encoding="utf-8"))
+            native_imported=json.loads((out/"alpha/graph.json").read_text(encoding="utf-8"))
+            assert order({"graph":native_created})==expected_created and order({"graph":native_imported})==expected_imported
+            for directory,order_ids in ((out,expected_created[1:]),(out/"alpha",expected_imported[3:])):
+                for node in order_ids:
+                    record=json.loads((directory/f"overlay-cell-{node}.node.json").read_text(encoding="utf-8"))
+                    assert record["source"]==texts[node] and record["node"]==node
+            for target in (created,imported):
+                lower=json.loads(subprocess.check_output([dotnet,str(dll),"--lower-overlay-blueprint-test",str(store),str(revision),target]))
+                assert all(node in lower["nodes"] for node in (expected_created if target==created else expected_imported[3:]))
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+        print("PASS dynamic Blueprint serial edges: six created cells, imported split edges, concurrent distinct positions, stale edge basis and bypass refusal, replay and native Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -3424,6 +3597,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         auto_integrated_acceptance(root,pw)
         blueprint_creation_acceptance(root,pw)
         created_blueprint_structure_acceptance(root,pw)
+        dynamic_blueprint_edges_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -3440,7 +3614,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

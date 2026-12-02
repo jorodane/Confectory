@@ -49,7 +49,6 @@ function relatedFields(field){
 function available(field){
   if(field.name==='$serial-group')
     return !field.removed&&relatedFields(field).some(other=>other.type==='cell-presence'&&other.saved.value===true);
-  if(field.type==='insert-code'&&field.row.fields.has('$serial-group')&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value===null))return false;
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function currentBasis(field){
@@ -79,8 +78,7 @@ function render(field){
 function renderRow(row){for(const field of row.fields.values())render(field)}
 function renderAffected(field){
   render(field);for(const other of relatedFields(field))render(other);
-  if(field.row.fields.has('$serial-group'))
-    for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
+  for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
 }
 function schemaDraft(field){
   const {name,type,value}=field.schema;
@@ -243,8 +241,7 @@ function setSaved(field,saved){
   field.saved=saved;
   if(!field.dirty||matchesInput(field,saved.value))clean(field)
   for(const peer of relatedFields(field))if(!peer.dirty)peer.baseBasis=currentBasis(peer);
-  if(field.row.fields.has('$serial-group'))
-    for(const peer of field.row.fields.values())if(!peer.dirty&&peer.related.includes(field.name))peer.baseBasis=currentBasis(peer);
+  for(const peer of field.row.fields.values())if(!peer.dirty&&peer.related.includes(field.name))peer.baseBasis=currentBasis(peer);
   renderAffected(field);
 }
 function addField(row,name,saved){

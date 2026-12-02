@@ -77,7 +77,7 @@ internal sealed class BlueprintScopeIndex
         var affected=commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal)
             .Select(FindScope).OfType<Scope>().ToArray();
         if(affected.Length>1||!affected.All(scope=>scope.Relations.ValidateCommit(commit,state)&&
-            (scope.Insertion?.ValidateCommit(commit,state)??true)))return false;
+            (scope.Insertion?.ValidateCommit(commit,state,Reserved)??true)))return false;
         if(functions?.BlueprintScope(commit) is { } admitted)
         {
             if(scopes.ContainsKey(admitted.ViewTarget.ObjectId)||affected.Length!=0)return false;
@@ -95,6 +95,9 @@ internal sealed class BlueprintScopeIndex
             foreach(var slot in candidate.Scope.Insertion?.Slots(candidate.Scope.Id)??[])Reserve(slot.Path);
         }
         pending=null;
+        foreach(string id in commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal))
+            if(FindScope(id)?.Insertion is { } insertion)
+                foreach(var slot in insertion.ObserveApplied(commit))Reserve(slot.Path);
     }
     public bool Valid(RevisionTarget target,JsonElement value)=>Insertion(target)?.Valid(target,value)??false;
     public BlueprintInsertion.Slot? Find(RevisionTarget target)=>Insertion(target)?.Find(target);

@@ -611,17 +611,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         new {field=cell.Presence.FieldId,presence.Version,presence.Value,type=BlueprintInsertion.PresenceType,
                             related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()}
                     };
+                    foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
+                        addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,
+                            related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
+                    var relations=blueprints.VisibleCells(target.ObjectId,journal).ToDictionary(item=>item.Presence.FieldId,
+                        item=>Related(item.Presence).Select(key=>key.FieldId).ToArray(),StringComparer.Ordinal);
                     if(blueprints.SerialGroup(target.ObjectId) is { } serial)
-                    {
-                        foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
-                            addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,
-                                related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
-                        foreach(var recipient in Viewers(p))
-                            EmitProposal(recipient,p,new {kind="cell-inserted",id=target.ObjectId,fields=addedFields,
-                                relations=new Dictionary<string,string[]>{{serial.FieldId,Related(serial).Select(item=>item.FieldId).ToArray()}}});
-                    }
-                    else foreach(var recipient in Viewers(p))
-                        EmitProposal(recipient,p,new {kind="cell-inserted",id=target.ObjectId,fields=addedFields});
+                        relations.Add(serial.FieldId,Related(serial).Select(item=>item.FieldId).ToArray());
+                    foreach(var recipient in Viewers(p))
+                        EmitProposal(recipient,p,new {kind="cell-inserted",id=target.ObjectId,fields=addedFields,relations});
+
                 }
                 var view=blueprints.FindScope(target.ObjectId)!.ViewTarget;
                 var viewValue=journal.Get(view);
