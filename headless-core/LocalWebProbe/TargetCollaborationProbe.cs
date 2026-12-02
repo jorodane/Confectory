@@ -21,6 +21,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly RevisionJournal journal;
     readonly bool projectOverlay;
     readonly OverlayCompound? compound;
+    readonly CompoundTargets relations;
     readonly string projectName;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
@@ -41,19 +42,23 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public Queue<Notice> Events { get; } = new();
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters)
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis)
     {
         public string Id { get; } = id;
         public RevisionTarget Target { get; } = target;
         public long Version { get; } = version;
         public Session Author { get; } = author;
+        public TargetBasis[] Basis { get; } = basis;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record OpenRequest([property: JsonRequired] string Id);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record ProposeRequest([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
+    internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ProposeRequest([property: JsonRequired] string Id, [property: JsonRequired] string Field,
+        [property: JsonRequired] long Version, TargetBasis[]? Basis = null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record VoteRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] bool Approve);
@@ -88,6 +93,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             objectFields = baseline.Objects.ToDictionary(item=>item.Id,item=>item.Fields,StringComparer.Ordinal);
             descriptors = baseline.Objects.SelectMany(item=>item.Fields.Select(field=>(new RevisionTarget(item.Id,field.Name),field)))
                 .ToDictionary(pair=>pair.Item1,pair=>pair.field);
+            relations = new CompoundTargets(compound, descriptors.Keys);
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
@@ -103,7 +109,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    });
+                    }, validateCommit: relations.ValidateCommit);
                 if (create) directory.CompleteInitialization();
             }
             catch { journalFile.Dispose(); throw; }
@@ -164,11 +170,23 @@ internal sealed class TargetCollaborationProbe : IDisposable
         session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
         while(session.Events.Count>128)session.ReplayFloor=session.Events.Dequeue().Cursor;
     }
-    object Metadata(Proposal p,string kind,bool vote=false) => new
+    TargetBasis[] Basis(RevisionTarget target) => relations.Related(target)
+        .Select(item => new TargetBasis(item.ObjectId, item.FieldId, journal.Get(item).Version)).ToArray();
+
+    object Metadata(Proposal p,string kind,bool vote=false)
     {
-        kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
-        participant=p.Author.Role.Name, vote
-    };
+        if (p.Basis.Length == 0) return new
+        {
+            kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
+            participant=p.Author.Role.Name, vote
+        };
+        return new
+        {
+            kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
+            participant=p.Author.Role.Name, vote,
+            affected = new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).ToArray()
+        };
+    }
     void ChangeMembership(string id)
     {
         foreach(var p in proposals.Values.Where(p=>p.Target.ObjectId==id).ToArray())Cancel(p);
@@ -196,9 +214,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         return Results.Json(new { id=input.Id, fields=objectFields[input.Id].ToDictionary(field=>field.Name, field=>
         {
-            var saved=journal.Get(new(input.Id,field.Name));
+            var target = new RevisionTarget(input.Id, field.Name);
+            var saved=journal.Get(target);
+            var related = relations.Related(target);
+            if (related.Count == 0)
+                return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
+                    graph=Graph(target,saved.Value)};
             return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
-                graph=Graph(new(input.Id,field.Name),saved.Value)};
+                graph=Graph(target,saved.Value), related=related.Select(item => item.FieldId).ToArray()};
         },StringComparer.Ordinal) });
     }
     IResult Close(Session session,OpenRequest input)
@@ -239,10 +262,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(journal.Get(target).Version!=input.Version)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
-        if(pending.ContainsKey(target))
+        if(!relations.Available(target, journal.Get))
+            return Results.Conflict(new {error="Compound is removed; source is retained",code="compound_removed"});
+        var basis = Basis(target);
+        if(!basis.SequenceEqual(input.Basis ?? []))
+            return Results.Conflict(new {error="Stale structural dependency revision",code="stale_revision"});
+        if(pending.ContainsKey(target) || relations.Related(target).Any(pending.ContainsKey))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
-            Viewers(target).Where(s=>s!=author&&s.Role.Write));
+            Viewers(target).Where(s=>s!=author&&s.Role.Write),basis);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
         foreach(var recipient in Viewers(target).Where(s=>s!=author))
             Emit(recipient,target,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
@@ -250,7 +278,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&journal.Get(p.Target).Version==version;
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&journal.Get(p.Target).Version==version &&
+        relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis);
     IResult Vote(Session voter,VoteRequest input)
     {
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||

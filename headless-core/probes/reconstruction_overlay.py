@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False):
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -46,6 +46,8 @@ def server(source, store, resume=False, selection=None, project=None, authored=F
                 approval, port, *(selection if selection is not None else [graph_id, "group"])]
         if authored:
             args.append("--authored")
+        if children:
+            args.append("--compound-children")
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
@@ -147,10 +149,10 @@ def authored_acceptance(root, pw):
     shutil.copytree(root / "offline-source", source)
     store = root / "authored-store"
     inspect = [dotnet, str(dll), "--inspect-overlay-reconstruction", str(source),
-               str(source / project_name), str(store), graph_id, "group", "--authored"]
+               str(source / project_name), str(store), graph_id, "group", "--authored", "--compound-children"]
     info = json.loads(subprocess.check_output(inspect))
     approval = info["approval"]
-    assert info["authored"] and not store.exists()
+    assert info["authored"] and info["compoundChildren"] and not store.exists()
     refused = subprocess.run([dotnet,str(dll),"--project-overlay-approved-test",str(source),
         str(source / project_name),str(store),approval,"8765",graph_id,"group"],capture_output=True,timeout=30)
     assert refused.returncode != 0 and b"approval digest differs" in refused.stderr and not store.exists()
@@ -187,7 +189,7 @@ def authored_acceptance(root, pw):
         return subprocess.run(args,capture_output=True,text=True,timeout=180)
 
     try:
-        with server(source, store, authored=True) as (url,tokens,trace):
+        with server(source, store, authored=True, children=True) as (url,tokens,trace):
             a,p = connect(browser,url,tokens["writerA"])
             b,q = connect(browser,url,tokens["writerB"])
             c,r = connect(browser,url,tokens["reader"])
@@ -196,12 +198,9 @@ def authored_acceptance(root, pw):
                 assert body_r.locator("textarea").is_disabled()
                 assert p.locator('#objects option[value="Sample.Math::DoubleBody"]').count() == 0
                 for page in (p,q,r):
-                    assert field(page,graph_id,"node:group/inner").count() == 0
-                    assert field(page,graph_id,"node:group/tail").count() == 0
-                denied = p.evaluate("""async ([token,id]) => (await fetch('/api/propose',{method:'POST',
-                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
-                    body:JSON.stringify({id,field:'node:group/inner',version:1})})).status""",[tokens["writerA"],graph_id])
-                assert denied == 403
+                    assert field(page,graph_id,"node:group/inner").count() == 1
+                    assert field(page,graph_id,"node:group/tail").count() == 1
+                assert field(r,graph_id,"node:group/inner").locator("textarea").is_disabled()
                 posted = []
                 p.on("request", lambda request: posted.append((request.url.rsplit("/",1)[-1],request.post_data_json))
                      if request.method == "POST" else None)
@@ -295,6 +294,114 @@ def authored_acceptance(root, pw):
                 assert receipt["stdout"].splitlines() == ["count=27; pair=21; code=initial"]
                 assert snapshot(offline)==original
             finally:shutil.rmtree(receipt["output"])
+
+            retained = 'Console.WriteLine("child retained"); return;'
+            tail = 'Console.WriteLine("tail retained"); return;'
+            parked = 'Console.WriteLine("parked draft"); return;'
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p = connect(browser,url,tokens["writerA"])
+                b,q = connect(browser,url,tokens["writerB"])
+                c,r = connect(browser,url,tokens["reader"])
+                try:
+                    gp,gq = field(p,graph_id,"group"),field(q,graph_id,"group")
+                    cp,cq = field(p,graph_id,"node:group/inner"),field(q,graph_id,"node:group/inner")
+                    tq = field(q,graph_id,"node:group/tail")
+                    assert cp.locator("textarea").is_disabled()
+                    gp.locator("select").select_option("true")
+                    gp.get_by_role("button",name="그룹 Undo 저장").click()
+                    confirmed(r,graph_id,"group","복합 셀 포함")  # rev 6
+                    # Sibling source changes have a common structural guard
+                    # but do not reserve each other's target.
+                    cp.locator("textarea").fill(retained)
+                    tq.locator("textarea").fill(tail)
+                    cp.get_by_role("button",name="저장",exact=True).click()
+                    tq.get_by_role("button",name="저장",exact=True).click()
+                    confirmed(r,graph_id,"node:group/inner","확정값 "+json.dumps(retained,ensure_ascii=False))
+                    confirmed(r,graph_id,"node:group/tail","확정값 "+json.dumps(tail,ensure_ascii=False))  # rev 7/8
+                    # A deletion sees the other client's local child draft
+                    # without disclosing that draft or its value to the server.
+                    cq.locator("textarea").fill(parked)
+                    posted = []
+                    notices = []
+                    p.on("request",lambda request:posted.append((request.url.rsplit("/",1)[-1],request.post_data_json))
+                         if request.method=="POST" else None)
+                    def observe_notice(response):
+                        if "/api/events?" in response.url and response.ok:
+                            notices.extend(response.json().get("events", []))
+                    q.on("response",observe_notice)
+                    before = snapshot(store)
+                    gp.locator("select").select_option("false")
+                    gp.get_by_role("button",name="복합 셀 삭제 저장").click()
+                    gq.get_by_role("button",name="반박").click()
+                    gp.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                    assert snapshot(store)==before and cq.locator("textarea").input_value()==parked
+                    assert posted and all(route=="propose" and set(body)=={"id","field","version","basis"} for route,body in posted)
+                    assert {item["field"] for item in posted[0][1]["basis"]}=={"node:group/inner","node:group/tail"}
+                    assert all(set(item)=={"id","field","version"} for item in posted[0][1]["basis"])
+                    proposal = next(event for event in notices if event["kind"]=="proposal" and event["field"]=="group")
+                    assert set(proposal)=={"kind","proposal","id","field","version","participant","vote","affected"}
+                    assert {item["field"] for item in proposal["affected"]}=={"group","node:group/inner","node:group/tail"}
+                    assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                    gp.get_by_role("button",name="복합 셀 삭제 저장").click()
+                    gq.get_by_role("button",name="승인").click()
+                    confirmed(r,graph_id,"group","복합 셀 제거")  # rev 9
+                    assert cq.locator("textarea").is_disabled() and cq.locator("textarea").input_value()==parked
+                    denied = p.evaluate("""async ([token,id]) => (await fetch('/api/propose',{method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                        body:JSON.stringify({id,field:'node:group/inner',version:2})})).status""",[tokens["writerA"],graph_id])
+                    assert denied == 409
+                    gp.locator("select").select_option("true")
+                    gp.get_by_role("button",name="그룹 Undo 저장").click()
+                    gq.get_by_role("button",name="승인").click()
+                    confirmed(r,graph_id,"group","복합 셀 포함")  # rev 10
+                    assert cq.locator("textarea").input_value()==parked
+                    cq.get_by_role("button",name="저장",exact=True).click()
+                    cq.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                    cq.get_by_role("button",name="기준 갱신").click()
+                    assert cq.locator("textarea").input_value()==parked
+                    cq.get_by_role("button",name="초안 취소").click()
+                    assert cq.locator("textarea").input_value()==retained
+                    gp.locator("select").select_option("false")
+                    gp.get_by_role("button",name="복합 셀 삭제 저장").click()
+                    confirmed(r,graph_id,"group","복합 셀 제거")  # rev 11
+                finally:a.close();b.close();c.close()
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p = connect(browser,url,tokens["writerA"])
+                b,r = connect(browser,url,tokens["reader"])
+                try:
+                    child = field(p,graph_id,"node:group/inner")
+                    assert child.locator("textarea").is_disabled()
+                    assert child.locator("textarea").input_value()==retained
+                    group = field(p,graph_id,"group")
+                    group.locator("select").select_option("true")
+                    group.get_by_role("button",name="그룹 Undo 저장").click()
+                    confirmed(r,graph_id,"group","복합 셀 포함")  # rev 12
+                    assert child.locator("textarea").input_value()==retained
+                finally:a.close();b.close()
+            # Each structural operation is exactly one journal frame, and
+            # neither delete nor Undo modifies the confirmed child fields.
+            import struct
+            data=(store/"confirmed.journal").read_bytes()
+            pos=len(b"CFCT-DELTA-1\n")+32
+            commits=[]
+            while pos<len(data):
+                size,inverse=struct.unpack_from("<ii",data,pos)
+                assert inverse==~size
+                commits.append(json.loads(data[pos+8:pos+8+size]))
+                pos+=8+size+32
+            assert [commit["Revision"] for commit in commits]==list(range(1,13))
+            for revision in (6,9,10,11,12):
+                changes=commits[revision-1]["Changes"]
+                assert len(changes)==1 and changes[0]["Target"]=={"ObjectId":graph_id,"FieldId":"group"}
+            restored=review(12)
+            result=command(12,restored["sourceApproval"],run=True)
+            assert result.returncode==0,result.stderr
+            receipt=json.loads(result.stdout)
+            try:
+                assert receipt["stdout"].splitlines()==["child retained","tail retained","count=27; pair=21; code=initial"]
+                assert snapshot(offline)==original
+            finally:shutil.rmtree(receipt["output"])
+            print("PASS overlapping child rebuttal/consent, parked draft, sibling merge, stale guard, retained confirmed child across grouped Undo and restart")
         finally:shutil.rmtree(first_output)
         print("PASS authored body/node: local-only drafts, conflict/stale, group boundary, exact review, invalid compile, previous artifact and restart")
     finally:

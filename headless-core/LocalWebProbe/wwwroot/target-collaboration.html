@@ -42,17 +42,31 @@ function status(text){$('status').textContent=text}
 function button(text,action){
   const value=document.createElement('button');value.textContent=text;value.onclick=action;return value;
 }
+function relatedFields(field){
+  return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
+}
+function available(field){return relatedFields(field).every(other=>other.type!=='compound'||other.saved.value===true)}
+function currentBasis(field){
+  return relatedFields(field).map(other=>({id:field.row.id,field:other.name,version:other.saved.version}));
+}
+function staleBasis(field){return JSON.stringify(field.baseBasis)!==JSON.stringify(currentBasis(field))}
 function render(field){
-  const locked=Boolean(field.pending||field.incoming);
-  field.input.disabled=!field.canWrite||locked||!connected;
-  field.save.disabled=!field.canWrite||!field.dirty||locked||!connected;
+  const locked=Boolean(field.pending||field.incoming||relatedFields(field).some(other=>other.pending||other.incoming));
+  const active=available(field);
+  field.input.disabled=!field.canWrite||locked||!connected||!active;
+  field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
   field.reset.disabled=!field.dirty||locked||!connected;
+  field.rebase.hidden=!(field.related.length&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
+  field.rebase.disabled=locked||!connected||!field.canWrite;
+  field.availability.textContent=active?'':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.confirmed.textContent=field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
   if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':'복합 셀 삭제 저장';
 }
+function renderRow(row){for(const field of row.fields.values())render(field)}
+function renderAffected(field){render(field);for(const other of relatedFields(field))render(other)}
 function matchesInput(field,value){
   if(field.type==='source')return field.input.value===String(value).replace(/\r\n?/g,'\n');
   if(field.type!=='int')return field.input.value===String(value);
@@ -62,13 +76,15 @@ function clean(field){
   field.dirty=false;
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
+  field.baseBasis=currentBasis(field);
   field.input.value=String(field.saved.value);
 }
 function setSaved(field,saved){
   if(saved.version<field.saved.version)return;
   field.saved=saved;
   if(!field.dirty||matchesInput(field,saved.value))clean(field)
-  render(field);
+  for(const peer of relatedFields(field))if(!peer.dirty)peer.baseBasis=currentBasis(peer);
+  renderAffected(field);
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
@@ -81,24 +97,30 @@ function addField(row,name,saved){
   input.value=String(saved.value);label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
-  field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';render(field)});
+  field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';renderAffected(field)});
+  field.rebase=button('기준 갱신',()=>{
+    field.base=field.saved.version;field.baseValue=field.saved.value;field.baseBasis=currentBasis(field);
+    if(matchesInput(field,field.saved.value))clean(field);
+    field.state.textContent='현재 확정 기준으로 초안 유지';renderAffected(field);
+  });
+  field.availability=document.createElement('small');
   field.approve=button('승인',()=>vote(field,true));
   field.deny=button('반박',()=>vote(field,false));
   input.oninput=()=>{
     if(matchesInput(field,field.baseValue)||matchesInput(field,field.saved.value))clean(field);
     else field.dirty=true;
     field.state.textContent=field.dirty?'미저장 초안':'';
-    render(field);
+    renderAffected(field);
   };
-  section.append(label,confirmed,field.save,field.reset,field.approve,field.deny,state);
+  section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
   if(saved.type==='compound'){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
     field.graph.style.cssText='max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
     section.append(field.graph);
   }
-  row.card.append(section);row.fields.set(name,field);render(field);
+  row.card.append(section);row.fields.set(name,field);renderAffected(field);
 }
 async function openObject(id){
   if(!connected||windows.has(id)||openingIds.has(id))return;
@@ -114,6 +136,8 @@ async function openObject(id){
     });
     card.append(title,close);
     for(const [name,saved] of Object.entries(response.fields))addField(row,name,saved);
+    for(const field of row.fields.values())clean(field);
+    renderRow(row);
     windows.set(id,row);$('grid').append(card);
   }catch(error){status(error.message)}
   finally{
@@ -137,7 +161,11 @@ $('open').onclick=()=>openObject($('objects').value);
 $('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};
 function target(field,version){return {id:field.row.id,field:field.name,version}}
 async function propose(field){
-  if(field.pending||field.incoming||!field.dirty)return;
+  if(field.pending||field.incoming||!field.dirty||!available(field))return;
+  if(field.type==='compound'&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
+    field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
+    return;
+  }
   const text=field.input.value;
   const value=field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
@@ -145,18 +173,20 @@ async function propose(field){
   }
   // The actual value stays in the local pending object until a grant arrives.
   const local={value,version:field.base,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
-  field.pending=local;field.state.textContent='대상 제안 중';render(field);
+  field.pending=local;field.state.textContent='대상 제안 중';renderAffected(field);
   try{
-    const response=await call('/api/propose',target(field,local.version));
+    const request=target(field,local.version);
+    if(field.related.length)request.basis=field.baseBasis;
+    const response=await call('/api/propose',request);
     if(field.pending!==local)return;
     local.id=response.proposal;
     if(local.cancelledIds.has(local.id)){
-      field.pending=null;field.state.textContent='제안 취소 · 초안 보존';render(field);return;
+      field.pending=null;field.state.textContent='제안 취소 · 초안 보존';renderAffected(field);return;
     }
     if(response.ready||local.readyIds.has(local.id))submit(field,local);
     else if(!local.sent)field.state.textContent='참여자 응답 대기';
   }catch(error){
-    if(field.pending===local){field.pending=null;field.state.textContent=error.message;render(field)}
+    if(field.pending===local){field.pending=null;field.state.textContent=error.message;renderAffected(field)}
   }
 }
 async function submit(field,local){
@@ -168,13 +198,13 @@ async function submit(field,local){
     field.pending=null;field.dirty=false;setSaved(field,saved);field.state.textContent='확정 저장';
   }catch(error){
     // Retain the draft; an event may still establish a confirmed result.
-    if(field.pending===local){field.pending=null;field.state.textContent=error.message;render(field)}
+    if(field.pending===local){field.pending=null;field.state.textContent=error.message;renderAffected(field)}
   }
 }
 async function vote(field,approve){
   const incoming=field.incoming;
   if(!incoming||incoming.sent)return;
-  incoming.sent=true;incoming.needsDecision=false;render(field);
+  incoming.sent=true;incoming.needsDecision=false;renderAffected(field);
   try{
     await call('/api/vote',{proposal:incoming.id,...target(field,incoming.version),approve});
     if(field.incoming===incoming)field.state.textContent=approve?'승인 · 확정 대기':'반박 · 취소 대기';
@@ -189,10 +219,12 @@ function handle(event){
   if(event.kind==='proposal'){
     if(!event.vote){field.state.textContent=event.participant+' · 대상 제안';return}
     // Only this browser knows if its own unsaved field overlaps.
-    field.incoming={id:event.proposal,version:event.version,needsDecision:field.dirty,sent:false};
-    field.state.textContent=event.participant+' · '+(field.dirty?'겹치는 초안':'자동 통과');
-    render(field);
-    if(!field.dirty)vote(field,true);
+    const affected=event.affected||[{field:event.field}];
+    const dirty=affected.some(item=>field.row.fields.get(item.field)?.dirty);
+    field.incoming={id:event.proposal,version:event.version,needsDecision:dirty,sent:false};
+    field.state.textContent=event.participant+' · '+(dirty?'겹치는 초안':'자동 통과');
+    renderAffected(field);
+    if(!dirty)vote(field,true);
   }else if(event.kind==='ready'){
     const local=field.pending;
     if(local&&local.version===event.version){
@@ -208,7 +240,7 @@ function handle(event){
     }
     if(field.incoming?.id===event.proposal){field.incoming=null;matched=true}
     if(matched||!canWrite)field.state.textContent='제안 취소 · 초안 보존';
-    render(field);
+    renderAffected(field);
   }else if(event.kind==='committed'){
     if(field.pending?.id===event.proposal){field.pending=null;field.dirty=false}
     if(field.incoming?.id===event.proposal)field.incoming=null;
@@ -226,7 +258,7 @@ async function poll(){
     }catch(error){
       connected=false;
       status(error.message+' · 초안 유지, 재접속 필요');
-      for(const row of windows.values())for(const field of row.fields.values())render(field);
+      for(const row of windows.values())renderRow(row);
       break;
     }
     await new Promise(resolve=>setTimeout(resolve,200));

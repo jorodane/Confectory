@@ -28,12 +28,13 @@ internal static class OverlayBuild
             var descriptors = baseline.Objects.SelectMany(item => item.Fields.Select(field =>
                 (Target: new RevisionTarget(item.Id, field.Name), Field: field)))
                 .ToDictionary(pair => pair.Target, pair => pair.Field);
+            var relations = new CompoundTargets(baseline.Compound, descriptors.Keys);
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => descriptors.TryGetValue(target, out var field) && field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field.Type, data),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false);
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: relations.ValidateCommit);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);

@@ -19,7 +19,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false, bool compoundChildren = false)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -36,8 +36,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             Contains(source, Path.GetFullPath(Path.GetTempPath()))))
             throw new IOException("Approved root project and disjoint temporary build location required");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored) :
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored, compoundChildren) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored, compoundChildren) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -56,13 +56,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     static string ProjectRelative(string root, string project) => Path.GetRelativePath(root, Path.GetFullPath(project)).Replace(Path.DirectorySeparatorChar, '/');
 
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren)
     {
         ReconstructionInputs? inputs = null;
         DeclarationInventory Admit(Func<string, byte[]> observe)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored, compoundChildren)
                 : ReconstructionInputs.Admit(observe);
             inputs = admitted.Inputs;
             return admitted.Inventory;
@@ -74,7 +74,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren)
     {
         using var files = new WindowsProjectSource(source, destination);
         ReconstructionInputs? inputs = null;
@@ -82,7 +82,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (reconstruction || approved)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored, compoundChildren)
                 : ReconstructionInputs.Admit(files.Observe);
             inventory = admitted.Inventory;
             inputs = admitted.Inputs;

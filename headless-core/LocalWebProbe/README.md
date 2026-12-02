@@ -1204,10 +1204,9 @@ The browser exposes targets using the real implementation ID and
 `body:<variant>` for each direct local C# body, or
 `node:<qualified-node-id>` for an existing authored node in the
 selected Blueprint. Each text target has its own confirmed version.
-Foreign packs remain read-only. The selected compound and all of its
-descendant code nodes are deliberately excluded from the editable
-target set: deletion cannot silently consume an overlapping child
-draft. Nodes outside that compound retain their exact source identity
+Foreign packs remain read-only. Without the additional compound-child scope below, the selected
+compound and all of its descendant code nodes are excluded from the
+editable target set. Nodes outside that compound retain their exact source identity
 through deletion and Undo.
 
 The current editor accepts UTF-8 text up to 64 KiB without a leading
@@ -1248,8 +1247,55 @@ trusting the local authored code; this is not a sandbox.
 
 The existing `reconstruction_overlay.py --approved` acceptance now
 also covers authored text proposals and rejection, local dirty
-tracking, conflicting/stale drafts, out-of-scope descendant refusal,
+tracking, conflicting/stale drafts,
 independent compound removal, confirmed source inspection and
 explicit approval, invalid code persistence and compile diagnostics,
 last-good executable preservation, correction and restart. Native
 Windows runtime of this extension remains unverified here.
+
+### Compound child text and structural overlap
+
+For the selected Blueprint, add `--compound-children` after
+`--authored` to both the inspect and approved-import commands.
+This capability is included in the approval digest. Older authored
+stores retain their original non-child editing scope.
+
+The selected compound's structural target and its descendant text
+targets form a semantic overlap relation. A structural proposal
+includes the group ID and affected child target IDs with their
+confirmed versions; a child proposal includes its own ID and the
+ancestor group's confirmed version. No proposed values, hashes of
+drafts or dirty lists enter preflight. Each browser compares those
+targets with its own local drafts. An overlap requires an explicit
+approve/rebut decision; unrelated targets pass automatically.
+
+The server reserves overlapping proposals and rechecks the exact
+target and structural dependency versions at vote and commit.
+Sibling child edits remain independent. Removal and group Undo
+each append one group presence change. They do not overwrite or
+increment the child text fields. Replay rejects a child write while
+the group's confirmed presence is false, as does the live protocol.
+
+Approving removal while a child has a local draft parks that draft
+in the current browser. The text is visible but its input and Save
+are disabled until the group is restored. Undo restores the retained
+confirmed child source; the local draft remains in that same browser.
+A draft based on an earlier ancestor version is stale. The editor
+offers an explicit `기준 갱신` action that keeps its text and updates
+its basis, or the user can cancel the draft. An own group deletion
+with a local dirty child must settle that child first. Browser reload
+does not currently persist parked local drafts.
+
+After a server restart, the removed graph and the last confirmed
+child text are both replayed. Group Undo restores the exact graph
+with the last confirmed child bodies. Reconstruction and the
+explicit source-approval digest consume those confirmed texts,
+including retained records. No compile or whole-project source
+observation takes place on ordinary Save.
+
+The existing `reconstruction_overlay.py --approved` acceptance
+includes two-writer child rebuttal and consent, sibling text commits,
+parked draft preservation, stale ancestor version refusal, grouped
+journal entries, removal/restart/Undo and actual approved execution
+of the retained child bodies. Native Windows runtime remains
+unverified here.

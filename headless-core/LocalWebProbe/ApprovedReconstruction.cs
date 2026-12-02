@@ -5,7 +5,8 @@ using Confectory.Headless.Core;
 
 internal sealed record ApprovedProjectSelection(string Project, string TargetDirectory,
     string? Implementation, string? Cell, string? GraphPath,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Authored = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Authored = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CompoundChildren = false);
 
 internal sealed partial record ReconstructionInputs
 {
@@ -57,9 +58,9 @@ internal sealed partial record ReconstructionInputs
     }
 
     public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) AdmitApproved(
-        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected, bool authored = false)
+        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected, bool authored = false, bool compoundChildren = false)
     {
-        var (inventory, selection, files, _) = Capture(project, implementation, cell, observe, authored);
+        var (inventory, selection, files, _) = Capture(project, implementation, cell, observe, authored, compoundChildren);
         var tools = ToolNames.ToDictionary(name => name, name => JsonData.HashBytes(Resource(name)), StringComparer.Ordinal);
         string digest = ApprovalDigest(selection, files, tools);
         if (expected is not null && expected != digest)
@@ -81,7 +82,7 @@ internal sealed partial record ReconstructionInputs
         var selection = Selection!;
         var (_, actual, files, _) = Capture(selection.Project, selection.Implementation, selection.Cell,
             path => Files.TryGetValue(Canonical(path), out var bytes) ? bytes :
-                throw new InvalidDataException("Missing approved input"), selection.Authored);
+                throw new InvalidDataException("Missing approved input"), selection.Authored, selection.CompoundChildren);
         if (actual != selection || files.Count != Files.Count ||
             ToolHashes.Count != ToolNames.Length || ToolNames.Any(name => !ToolHashes.TryGetValue(name, out var hash) || hash.Length != 64) ||
             Approval != ApprovalDigest(actual, files, ToolHashes))
@@ -89,9 +90,11 @@ internal sealed partial record ReconstructionInputs
     }
 
     static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files, AuthoredSourceTarget[] Authored)
-        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored)
+        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored, bool compoundChildren)
     {
         projectFile = ApprovedPath("", projectFile, ".cproj");
+        if (compoundChildren && (!authored || implementation is null))
+            throw new InvalidDataException("Compound child editing requires authored and selected Blueprint scope");
         if ((implementation is null) != (cell is null))
             throw new InvalidDataException("Both Blueprint implementation and compound cell are required");
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -187,9 +190,7 @@ internal sealed partial record ReconstructionInputs
                     string recordPath = ApprovedPath(Parent(graphPath), path, ".json");
                     byte[] bytes = Read(recordPath);
                     records.Add(node.Key, bytes);
-                    // The selected compound and every descendant remain read-only
-                    // for text edits, so structure removal cannot discard a draft.
-                    if (authored && !node.Key.StartsWith(cell! + "/", StringComparison.Ordinal))
+                    if (authored && (compoundChildren || !node.Key.StartsWith(cell! + "/", StringComparison.Ordinal)))
                         authoredTargets.Add(new(new(id, "node:" + node.Key), recordPath, node.Key,
                             DirectNodeSave.SourceLiteral(bytes).Text));
                 }
@@ -205,12 +206,12 @@ internal sealed partial record ReconstructionInputs
             declarations.Values.Where(row => row.Element.Kind == "schema").Select(row => row.Element.Id).Order(StringComparer.Ordinal).ToArray(), blueprint);
         if (authoredTargets.Any(target => !AuthoredSourceTarget.Valid(target.Text)))
             throw new InvalidDataException("Authored source exceeds text editing limits");
-        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored), files, authoredTargets.ToArray());
+        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren), files, authoredTargets.ToArray());
     }
     public AuthoredSourceTarget[] AuthoredTargets()
     {
         if (Selection is not { Authored: true } selection) return [];
         return Capture(selection.Project, selection.Implementation, selection.Cell,
-            path => Files[Canonical(path)], true).Authored;
+            path => Files[Canonical(path)], true, selection.CompoundChildren).Authored;
     }
 }

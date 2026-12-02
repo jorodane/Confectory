@@ -18,6 +18,7 @@ public sealed class RevisionJournal
     readonly FileStream stream;
     readonly Action verifyFile;
     readonly Func<RevisionTarget, JsonElement, bool> validate;
+    readonly Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit;
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
     long end, revision;
@@ -25,10 +26,12 @@ public sealed class RevisionJournal
 
     public RevisionJournal(FileStream stream, bool create, string schemaIdentity,
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
-        Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true)
+        Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true,
+        Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null)
     {
         this.stream = stream;
         this.validate = validate;
+        this.validateCommit = validateCommit;
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
         byte[] header = Encoding.ASCII.GetBytes("CFCT-DELTA-1\n").Concat(
@@ -98,7 +101,7 @@ public sealed class RevisionJournal
             if (change?.Target is null || !targets.Add(change.Target) || !state.TryGetValue(change.Target, out var prior) ||
                 prior.Version == long.MaxValue || prior.Version != change.BaseVersion || !validate(change.Target, change.Value) ||
                 JsonElement.DeepEquals(prior.Value, change.Value)) return false;
-        return true;
+        return validateCommit?.Invoke(commit, state) ?? true;
     }
 
     void Apply(RevisionCommit commit)

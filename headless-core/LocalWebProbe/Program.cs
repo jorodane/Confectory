@@ -9,25 +9,27 @@ using Confectory.Headless.Legacy;
 if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-overlay-approved-test")
 {
     bool inspect = args[0] == "--inspect-overlay-reconstruction";
+    bool childMode = args.LastOrDefault() == "--compound-children";
+    if (childMode) args = args[..^1];
     bool authoredMode = args.LastOrDefault() == "--authored";
     if (authoredMode) args = args[..^1];
     int required = inspect ? 4 : 6;
     if (args.Length != required && args.Length != required + 2)
-        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored]");
+        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children]");
     string? implementation = args.Length == required + 2 ? args[required] : null;
     string? cell = args.Length == required + 2 ? args[required + 1] : null;
     int approvedPort = 0;
     if (!inspect && (!int.TryParse(args[5], out approvedPort) || approvedPort is < 1024 or > 65535))
         throw new ArgumentException("Invalid loopback port");
     byte[] baseline = TargetProjectBaseline.Import(args[1], args[2], args[3], implementation: implementation,
-        cell: cell, approved: true, approval: inspect ? null : args[4], authored: authoredMode);
+        cell: cell, approved: true, approval: inspect ? null : args[4], authored: authoredMode, compoundChildren: childMode);
     if (inspect)
     {
         var captured = JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!;
         string[] targets = captured.ApprovedTargets();
         Console.WriteLine(JsonSerializer.Serialize(new { approval = captured.Approval,
             files = captured.Files.Keys.Order(StringComparer.Ordinal).ToArray(),
-            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets, authored = authoredMode }));
+            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets, authored = authoredMode, compoundChildren = childMode }));
     }
     else await TargetCollaborationProbe.Run(args[3], approvedPort, 0, create: true, overlay: true, imported: baseline);
     return;
