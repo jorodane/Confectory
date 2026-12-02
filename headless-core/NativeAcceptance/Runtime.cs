@@ -11,6 +11,9 @@ static class Check
 {
     public static void That(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
     public static string J(object? value)=>JsonSerializer.Serialize(value);
+    // HTML textarea API values normalize CRLF and lone CR to LF. Do
+    // not normalize actual confirmed values, journal records, or file bytes.
+    public static string TextareaValue(string text)=>text.Replace("\r\n","\n",StringComparison.Ordinal).Replace('\r','\n');
     public static JsonNode Parse(string text)=>JsonNode.Parse(text)??throw new InvalidDataException("Missing JSON");
     public static string S(this JsonNode? node)=>node?.GetValue<string>()??throw new InvalidDataException("Missing string");
     public static int I(this JsonNode? node)=>node?.GetValue<int>()??throw new InvalidDataException("Missing integer");
@@ -246,7 +249,9 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
     {
         await Eval("window.__nativeNavigationSentinel=true");
         await browser.Send("Page.navigate",new{url},session);
-        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.querySelector('#connect')!==null");
+        // The connect element exists before the inline script has bound
+        // its handler. A click during that interval is silently lost.
+        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.readyState!=='loading'&&typeof document.querySelector('#connect')?.onclick==='function'");
     }
     public async Task Wait(string condition,int seconds=25)
     {
@@ -272,7 +277,18 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
     }
     public async Task Button(string id,string name,string text="저장")=>await Click("[...("+Field(id,name)+"?.querySelectorAll('button')??[])].find(b=>b.textContent==="+Check.J(text)+")");
     public const string WorkspaceReady="!document.querySelector('#workspace').hidden";
-    public async Task Login(string token){await Fill("document.querySelector('#token')",token);await Click("document.querySelector('#connect')");await Wait(WorkspaceReady);}
+    public async Task Login(string token)
+    {
+        await Fill("document.querySelector('#token')",token);await Click("document.querySelector('#connect')");
+        try{await Wait(WorkspaceReady);}
+        catch(TimeoutException error)
+        {
+            // Retain only the UI status and handler/disabled state, not the
+            // bearer token or the contents of the project.
+            var state=await Eval("({status:document.querySelector('#status')?.textContent,handler:typeof document.querySelector('#connect')?.onclick,disabled:document.querySelector('#connect')?.disabled})");
+            throw new TimeoutException("Login did not reach workspace: "+state,error);
+        }
+    }
     public static string OpenAction(string id)=>"document.querySelector('#objects').value="+Check.J(id)+";document.querySelector('#open').click()";
     public async Task Open(string id){await Wait("[...document.querySelector('#objects').options].some(o=>o.value==="+Check.J(id)+")");await Eval(OpenAction(id));await Wait("windows.has("+Check.J(id)+")");}
     public async Task Close(string id){await Click("[...windows.get("+Check.J(id)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')");await Wait("!windows.has("+Check.J(id)+")");}

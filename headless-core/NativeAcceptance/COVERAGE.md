@@ -95,3 +95,36 @@ are expected, not yet observed).
 These are one full Linux acceptance run's synthetic timing samples,
 not a throughput guarantee or a comparison to the old Windows GUI.
 The full JSON contains the distributions and p95 samples.
+
+### Windows checkout newline regression
+
+The first native Windows run of the expanded harness stopped in
+`new-project` when a multiline C# raw literal contained CRLF (Windows
+checkout), but the HTML textarea submitted LF. The old assertion waited
+for the raw literal's CRLF rather than the browser's actual value.
+
+Both `new-project` and `legacy-authored` now deliberately use CRLF on
+every host. The first asserts the actual DOM LF value, the single
+approved submit payload, exact LF confirmed values on two clients,
+the exact journal value, restart/reopen and Build/Run. The latter
+admits a CRLF source file, checks the original confirmed raw source
+and LF textarea separately, verifies that editing and reverting is
+clean and sends nothing, confirms the exact edited LF value and
+journal record, and checks the original source bytes remain intact.
+No actual confirmed values, journal hashes or file bytes are
+normalized during comparison. Other multiline fixture text is
+used as source/build input, and all authored textarea expectations
+not already covered by these two scenarios use single-line strings.
+The product/core behavior is unchanged.
+
+The subsequent full Linux verification completed **31 PASS, two PERF,
+441.1 seconds**, with the forced CRLF inputs. During preceding full-run
+attempts, an unrelated login timeout and typed-call negative-test timeout
+were observed. The harness now waits for the document and actual connect
+handler before clicking, and waits for both writers' graph revisions
+before testing an invalid argument. The negative test checks the exact
+targeted HTTP 400/error response, settled retained draft, and unchanged
+journal/store bytes instead of relying on UI status text that another
+live event can overwrite. No product change or automatic retry is
+introduced. Both win-x64 builds succeeded; the Windows runtime rerun
+remains the user's outstanding verification.

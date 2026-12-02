@@ -149,8 +149,20 @@ sealed partial class Scenarios
     static async Task RejectSubmit(Page p,string id,string field,object invalid,string store,string expected)
     {
         var before=Snapshot(store);
-        await p.Eval("(()=>{const original=window.fetch;window.fetch=async(path,options)=>{if(path==='/api/submit'){const body=JSON.parse(options.body);body.value="+J(invalid)+";options={...options,body:JSON.stringify(body)};window.fetch=original}return original(path,options)}})()");
-        await p.Button(id,field);await p.Wait(Page.State(id,field)+".state.textContent.includes("+J(expected)+")");Same(store,before);
+        // Wait for the actual targeted submission and capture its response.
+        // An unrelated live event may overwrite the status text afterwards;
+        // an earlier status string by itself is not rejection evidence.
+        await p.Eval("(()=>{const original=window.fetch;window.nativeInvalidResponse=null;window.fetch=async(path,options)=>{if(path==='/api/submit'){const body=JSON.parse(options.body);if(body.id==="+J(id)+"&&body.field==="+J(field)+"){body.value="+J(invalid)+";options={...options,body:JSON.stringify(body)};window.fetch=original;const response=await original(path,options);window.nativeInvalidResponse={status:response.status,body:await response.clone().json()};return response}}return original(path,options)}})()");
+        await p.Button(id,field);
+        try{await p.Wait("window.nativeInvalidResponse!==null");}
+        catch(TimeoutException error)
+        {
+            var state=await p.Eval("({status:"+Page.State(id,field)+"?.state.textContent,pending:Boolean("+Page.State(id,field)+"?.pending)})");
+            throw new TimeoutException("Expected invalid submission was not delivered: "+state,error);
+        }
+        var response=(await p.Eval("window.nativeInvalidResponse"))!;
+        That(response["status"].I()==400&&response["body"]!["error"].S()==expected,"Wrong invalid submission response: "+response);
+        await p.Wait("!"+Page.State(id,field)+".pending&&"+Page.State(id,field)+".dirty");Same(store,before);
     }
 
     public async Task TypedCalls()
@@ -188,6 +200,7 @@ sealed partial class Scenarios
             await RejectSubmit(p,created,left,new{kind="call",feature=bonus,arguments=new{n=new{input="missing"}}},store,"Invalid field value");
             await p.Button(created,left);await q.Button(created,right);await r.Confirm(created,left,first);await r.Confirm(created,right,second);
             cg=await Graph(r,created,"$graph",4);
+            await Graph(p,created,"$graph",4);await Graph(q,created,"$graph",4);
             var calls=cg["nodes"]!.AsArray().Where(n=>n?["kind"].S()=="call").ToArray();
             callOne=calls.Single(n=>n!["feature"].S()==bonus)!["id"].S();callTwo=calls.Single(n=>n!["feature"].S()==external)!["id"].S();
             That(calls.All(x=>x!["implementation"] is null),"Native calls unexpectedly have code records");

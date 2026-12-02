@@ -120,6 +120,11 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
                     Console.WriteLine("result="+calls.Calculate.Invoke(element.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32()));
             return 0;
             """;
+        // Always send Windows-style source text through the actual textarea,
+        // even on Linux. Its DOM value, not the C# raw literal's checkout
+        // line endings, is what the editor submits.
+        string expectedMain=TextareaValue(main),crlfMain=expectedMain.Replace("\n","\r\n",StringComparison.Ordinal);
+        That(crlfMain!=expectedMain,"Multiline source fixture required");
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
@@ -139,16 +144,26 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
             foreach(var page in new[]{p,q,r}){await page.Open(obj);await page.Open(impl);await page.Confirm(obj,"Count",3);await page.Confirm(impl,"body:common","return n * 2;");}
             await p.Save(obj,"Count","11",11);await r.Confirm(obj,"Count",11);
             await q.Save(impl,"body:windows","return n * 3;","return n * 3;");await r.Confirm(impl,"body:windows","return n * 3;");
-            await p.Save(caller,"body:common",main,main);await r.Confirm(caller,"body:common",main);
+            await p.Input(caller,"body:common",crlfMain);
+            That((await p.Eval(Page.State(caller,"body:common")+".input.value")).S()==expectedMain,"Textarea did not canonicalize CRLF to LF");
+            await p.Button(caller,"body:common");
+            await p.Confirm(caller,"body:common",expectedMain);await r.Confirm(caller,"body:common",expectedMain);
+            await p.Wait("!"+Page.State(caller,"body:common")+".dirty&&!"+Page.State(caller,"body:common")+".pending");
+            var submitted=(await p.Eval("recorded.filter(x=>x.path==='/api/submit'&&x.body.id==="+J(caller)+"&&x.body.field==='body:common').map(x=>x.body.value)"))!.AsArray();
+            That(submitted.Count==1&&submitted[0].S()==expectedMain,"Exact LF source was not submitted after approval");
             await TargetOnly(p);await TargetOnly(q);Same(source,original);
         }
-        That(Frames(store).Count==5,"Expected five independent confirmed revisions");
+        var frames=Frames(store);
+        That(frames.Count==5,"Expected five independent confirmed revisions");
+        var sourceCommit=frames.SelectMany(x=>x.Commit["Changes"]!.AsArray()).Single(c=>c!["Target"]!["ObjectId"].S()==caller&&c["Target"]!["FieldId"].S()=="body:common");
+        That(sourceCommit!["Value"].S()==expectedMain,"Journal failed exact LF source persistence");
         pass("native shared entry creation, target-only cross-kind rebuttal, typed field and source Save");
         string offline=source+"-offline";Directory.Move(source,offline);
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
             await using var p=await Login(server,"reader");await p.Open(obj);await p.Open(impl);
             await p.Confirm(obj,"Count",11);await p.Confirm(impl,"body:windows","return n * 3;");
+            await p.Open(caller);await p.Confirm(caller,"body:common",expectedMain);
         }
         foreach(var target in OperatingSystem.IsWindows()?new[]{"portable","windows"}:new[]{"portable","windows","linux"})
         {
