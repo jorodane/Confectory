@@ -33,29 +33,37 @@ internal static class OverlayBuild
             var dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
             var creation = baseline.Reconstruction?.ObjectCreation();
             var insertion=BlueprintInsertion.Admit(baseline.Compound,baseline.Reconstruction);
+            var functions=FunctionCreation.Admit(baseline.Reconstruction);
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field.Type, data) &&
-                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || insertion?.Valid(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true) && (insertion?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
+                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || insertion?.Valid(target,data)==true || functions?.ValidBody(target,data)==true),
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true) && (insertion?.ValidateCommit(commit,state) ?? true) && (functions?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true || functions?.CanInitialize(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);
         }
     }
 
-    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text,BlueprintInsertion.Slot? Inserted=null);
+    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text,BlueprintInsertion.Slot? Inserted=null,bool CreatedFunction=false);
 
     static AuthoredChange[] AuthoredChanges(TargetProjectBaseline baseline, RevisionJournal journal)
     {
         return (baseline.Reconstruction?.AuthoredTargets() ?? []).Select(source =>
             new AuthoredChange(source, journal.Get(source.Target).Value.GetString()!))
             .Where(change => change.Source.Text != change.Text)
-            .Concat(InsertedChanges())
+            .Concat(InsertedChanges()).Concat(FunctionChanges())
             .OrderBy(change => change.Source.Target.ObjectId, StringComparer.Ordinal)
             .ThenBy(change => change.Source.Target.FieldId, StringComparer.Ordinal).ToArray();
+        IEnumerable<AuthoredChange> FunctionChanges()
+        {
+            var functions=FunctionCreation.Admit(baseline.Reconstruction);
+            if(functions is null)yield break;
+            foreach(var function in functions.Created(journal))
+                yield return new(new(functions.BodyTarget(function.Name),functions.BodyPath(function.Name),null,""),function.Text,CreatedFunction:true);
+        }
         IEnumerable<AuthoredChange> InsertedChanges()
         {
             var insertion=BlueprintInsertion.Admit(baseline.Compound,baseline.Reconstruction);
@@ -79,15 +87,21 @@ internal static class OverlayBuild
 
     public static void InspectAuthored(string store, long revision, string approval)
     {
-        var (identity, changes, digest) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, changes, digest, declarations) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             if (baseline.Reconstruction?.Selection is not { Authored: true } || baseline.Reconstruction.Approval != approval)
                 throw new InvalidOperationException("Exact authored project approval required");
             var changed = AuthoredChanges(baseline, journal);
-            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed));
+            var functions=FunctionCreation.Admit(baseline.Reconstruction);
+            var declarations=functions?.Created(journal).Select(function=>new {
+                id=functions.ContractTarget(function.Name).ObjectId,implementation=functions.BodyTarget(function.Name).ObjectId,
+                signature=function.Definition.Signature.Format(),caller=functions.Anchor,
+                import=journal.Get(functions.ImportTarget(function.Name)).Value.GetString()
+            }).ToArray()??[];
+            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed),declarations);
         });
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision,
-            sourceApproval = digest,
+            sourceApproval = digest,functionDeclarations=declarations,
             changes = changes.Select(change => new { change.Source.Target, change.Text }) },
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
@@ -139,7 +153,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -176,7 +190,9 @@ internal static class OverlayBuild
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
             var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name, Present:creation.Present(journal,name), Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects, creation?.ImportedAdditions(journal).ToArray() ?? [], deleted);
+            var functions=FunctionCreation.Admit(captured);
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects,
+                creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[]);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -238,8 +254,10 @@ internal static class OverlayBuild
             }
             foreach (var item in createdObjects)
                 creationSpec!.Materialize(manifest,item.Name,item.Definition,item.Values,files,item.Present);
+            functionSpec?.Materialize(root,manifest,createdFunctions,files);
             foreach (var edit in authoredChanges)
             {
+                if(edit.CreatedFunction)continue;
                 string path = Destination(edit.Source.Path);
                 byte[] bytes;
                 if(edit.Inserted is { } inserted)

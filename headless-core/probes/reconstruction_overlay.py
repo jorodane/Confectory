@@ -2157,6 +2157,166 @@ def blueprint_lifecycle_acceptance(root,pw):
     finally:browser.close()
 
 
+def function_creation_acceptance(root,pw):
+    global approval
+    source=root/"function-creation-source";store=root/"function-creation-store"
+    shutil.copytree(root/"offline-source",source);project=source/project_name;original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(project),str(store),graph_id,"group","--authored"]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    caller="Sample.Warehouse::MainBody"
+    def id(name):return "Sample.Warehouse::"+name
+    def open_id(page,object_id):
+        page.locator("#objects option").get_by_text(object_id,exact=True).wait_for(state="attached")
+        page.locator("#objects").select_option(object_id);page.locator("#open").click()
+        page.locator(f'.window[data-id="{object_id}"]').wait_for()
+    def form(page):return field(page,caller,"function:new")
+    def draft(page,name,parameters,returns,text):
+        row=form(page);row.locator('[data-part="function-name"]').fill(name)
+        row.locator('[data-part="return-type"]').select_option(returns)
+        for i,(param,kind) in enumerate(parameters):
+            row.locator(f'[data-parameter-name="{i}"]').fill(param)
+            row.locator(f'[data-parameter-type="{i}"]').select_option(kind)
+        row.locator('[data-part="function-source"]').fill(text);return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def ready(page):page.wait_for_function("""()=>document.querySelector('.field[data-field="function:new"] [data-part="function-name"]').value===''""")
+    def confirm(page,object_id,name,text):confirmed(page,object_id,name,"확정값 "+json.dumps(text,ensure_ascii=False))
+    def propose(page,token,target,version=0):
+        return page.evaluate("""async ([token,id,field,version])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+            body:JSON.stringify({id,field,version})});return [response.status,(await response.json().catch(()=>({}))).code??null]}""",
+            [token,caller,target,version])
+    def review(revision):
+        data=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        assert data["revision"]==revision and data["sourceApproval"]
+        assert {(row["id"],row["implementation"],row["signature"],row["caller"]) for row in data["functionDeclarations"]}=={
+            (id("Adjust"),id("Adjust_Body"),"(int value, int amount) -> int",caller),
+            (id("Choose"),id("Choose_Body"),"(bool flag, string name) -> string",caller)}
+        return data
+    def command(revision,digest=None,run=True):
+        args=[dotnet,str(dll),"--run-overlay-approved-test" if run else "--build-overlay-approved-test",str(store),str(revision),approval,"portable"]
+        if digest:args.append(digest)
+        return subprocess.run(args,capture_output=True,text=True,timeout=180)
+    add="return value + amount;";multiply="return value * amount;"
+    choose='return flag ? name : "no";'
+    main='Console.WriteLine(calls.Adjust.Invoke(4, 3)); Console.WriteLine(calls.Choose.Invoke(true, "hello")); return 0;'
+    try:
+        with server(source,store,authored=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"]);c,r=connect(browser,url,tokens["reader"])
+            try:
+                for page in(p,q,r):open_id(page,caller)
+                assert form(r).locator('[data-part="function-name"]').is_disabled()
+                before=snapshot(store)
+                for denied in ("function:create:Main","function:create:Double","function:create:Adjust_Body","function:create:lower"):
+                    assert propose(p,tokens["writerA"],denied)[0]==403
+                assert propose(r,tokens["reader"],"function:create:Denied")[0]==403
+                # The native parser rejects a reserved C# parameter even
+                # after target-only negotiation. It writes no journal frame.
+                invalid=draft(p,"Invalid",[("for","int")],"int","return 0;")
+                save(invalid);invalid.locator(".state").get_by_text("Invalid field value",exact=False).wait_for()
+                assert snapshot(store)==before
+                invalid.get_by_role("button",name="초안 취소").click()
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                x=draft(p,"Adjust",[("value","int"),("amount","int")],"int",add)
+                y=draft(q,"Adjust",[("value","int")],"int","return value;")
+                assert not posts;save(x);y.get_by_role("button",name="반박").click()
+                x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert x.locator('[data-part="function-source"]').input_value()==add and y.locator('[data-part="function-source"]').input_value()=="return value;"
+                y.get_by_role("button",name="초안 취소").click()
+                y=draft(q,"Choose",[("flag","bool"),("name","string")],"string",choose)
+                save(x);save(y);ready(p);ready(q)
+                for page in(p,q,r):
+                    for name in ("Adjust","Choose","Adjust_Body","Choose_Body"):
+                        page.locator("#objects option").get_by_text(id(name),exact=True).wait_for(state="attached")
+                    confirm(page,caller,"import:Adjust",f"import {id('Adjust')} as Adjust (int, int) -> int;")
+                    confirm(page,caller,"import:Choose",f"import {id('Choose')} as Choose (bool, string) -> string;")
+                    assert field(page,caller,"import:Adjust").locator("input").is_disabled()
+                proposal=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="function:create:Adjust")
+                assert {(item["id"],item["field"]) for item in proposal["affected"]}=={
+                    (caller,"function:create:Adjust"),(id("Adjust"),"$contract"),(id("Adjust_Body"),"body:common"),(caller,"import:Adjust")}
+                assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                assert propose(p,tokens["writerA"],"function:create:Adjust")==[409,"stale_revision"]
+                limited_context=browser.new_context();limited=limited_context.new_page()
+                try:
+                    limited.goto(url);limited.locator("#token").fill(tokens["limited"]);limited.locator("#connect").click()
+                    limited.locator("#scope").get_by_text("브라우저 전용 오버레이",exact=False).wait_for()
+                    assert limited.locator('#objects option[value="Sample.Warehouse::Adjust"]').count()==0
+                    denied=limited.evaluate("""async ([token,id])=>{const response=await fetch('/api/open',{method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},body:JSON.stringify({id})});
+                        return response.status}""",[tokens["limited"],id("Adjust_Body")])
+                    assert denied==403
+                finally:limited_context.close()
+                for page in(p,q,r):
+                    open_id(page,id("Adjust"));confirm(page,id("Adjust"),"$contract","(int value, int amount) -> int")
+                    assert field(page,id("Adjust"),"$contract").locator("input").is_disabled()
+                    open_id(page,id("Adjust_Body"));confirm(page,id("Adjust_Body"),"body:common",add)
+                assert field(r,id("Adjust_Body"),"body:common").locator("textarea").is_disabled()
+                row=field(p,id("Adjust_Body"),"body:common");row.locator("textarea").fill(multiply);save(row);confirm(r,id("Adjust_Body"),"body:common",multiply)
+                body=field(q,caller,"body:common");body.locator("textarea").fill(main);save(body);confirm(r,caller,"body:common",main)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"function-creation-offline";source.rename(offline)
+        verified=review(4);assert command(4).returncode!=0
+        result=command(4,verified["sourceApproval"]);assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==["12","hello"]
+            output=Path(receipt["output"])
+            assert f"function {id('Adjust')} (int value, int amount) -> int" in (output/"overlay-function-Adjust.celem").read_text(encoding="utf-8")
+            assert f"implementation {id('Adjust_Body')} for {id('Adjust')}" in (output/"overlay-function-Adjust-body.celem").read_text(encoding="utf-8")
+            assert "import Sample.Warehouse::Adjust as Adjust (int, int) -> int;" in (output/"main-body.celem").read_text(encoding="utf-8")
+            assert (output/"overlay-function-Adjust.csbody").read_text(encoding="utf-8")==multiply
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"])
+                try:
+                    for page in(p,q):
+                        open_id(page,caller);open_id(page,id("Adjust_Body"));confirm(page,id("Adjust_Body"),"body:common",multiply)
+                        confirm(page,caller,"body:common",main)
+                    row=field(p,id("Adjust_Body"),"body:common");row.locator("textarea").fill("return DefinitelyMissingSymbol;");save(row);confirm(q,id("Adjust_Body"),"body:common","return DefinitelyMissingSymbol;")
+                finally:a.close();b.close()
+            invalid=review(5);bad=command(5,invalid["sourceApproval"],run=False)
+            assert bad.returncode!=0 and "error CS" in bad.stderr,(bad.stderr,bad.stdout)
+            old=subprocess.run(receipt["report"]["run"],capture_output=True,text=True,timeout=30,check=True)
+            assert old.stdout==receipt["stdout"] and snapshot(offline)==original
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p=connect(browser,url,tokens["writerA"])
+                try:
+                    open_id(p,id("Adjust_Body"));row=field(p,id("Adjust_Body"),"body:common");row.locator("textarea").fill(add);save(row)
+                    confirm(p,id("Adjust_Body"),"body:common",add)
+                finally:a.close()
+            final=review(6);result=command(6,final["sourceApproval"]);assert result.returncode==0,result.stderr
+            last=json.loads(result.stdout)
+            try:assert last["stdout"].splitlines()==["7","hello"] and snapshot(offline)==original
+            finally:shutil.rmtree(last["output"])
+        finally:shutil.rmtree(receipt["output"])
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        assert len(commits)==6
+        for commit in commits[:2]:
+            changes=commit["Changes"];name=changes[0]["Target"]["FieldId"].split(":")[-1]
+            assert len(changes)==4 and [(row["Target"]["ObjectId"],row["Target"]["FieldId"]) for row in changes]==[
+                (caller,"function:create:"+name),(id(name),"$contract"),(id(name+"_Body"),"body:common"),(caller,"import:"+name)]
+            assert all(row["BaseVersion"]==0 for row in changes)
+        print("PASS native local typed function/implementation/entry import atomic creation, disjoint merge, target-only conflict, body edits, restart and actual Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -2365,6 +2525,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         assert snapshot(bad_store) == before
         print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
         authored_acceptance(root,pw)
+        function_creation_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -2381,7 +2542,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

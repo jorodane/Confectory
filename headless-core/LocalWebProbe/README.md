@@ -1761,3 +1761,58 @@ migration. Arbitrary nested cells, typed/data-connected nodes, branch
 editing, adjacent original-cell removal, repeated insertion of a new
 ID at an already claimed slot and native Windows execution are not
 supported by this proof.
+
+
+#### Create a local typed function and common implementation
+
+In the existing exact-approved `--authored` mode (without the separate
+schema/object declaration-edit scopes), the probe exposes a **new
+function + common implementation + entry import** form on the admitted
+local entry implementation. The existing entry must have a direct
+local self-provided function contract and a single common C# body.
+The command explicitly adds an import to that caller; it does not
+silently change the entry body or choose a new entry. The common body
+uses the existing target/common selection rules. The original project,
+registered external packs and their source files are never modified.
+
+The new function name is a restricted simple local ID. The generated
+implementation uses the disjoint `<Name>_Body` ID, with both IDs and
+the caller's import alias checked against the exact admission
+reservations and fixed source paths. Up to four named by-value
+`int`, `bool` or `string` inputs and those return types or `void`
+are supported. The original declaration parser checks the signature,
+reserved identifiers and parameter uniqueness; body text has the
+existing UTF-8 size/envelope limits and need not compile on Save.
+The contract and import are read-only after creation.
+
+Local typing is not transmitted. Proposal and vote identify only the
+creation, contract, body and import targets with revisions. An exact
+four-target journal transaction confirms the contract, editable common
+body and import together. Same-name proposals collide; independently
+named creations can coexist. The full project roles receive both new
+catalog identities, while the limited role cannot open them. The
+caller receives the confirmed read-only import separately, preserving
+its own dirty body. Replay recreates the catalog and body fields
+from the validated journal, without opening original files.
+
+Explicit inspection of the confirmed revision shows the new
+declarations, signatures, caller imports and authored text. The
+existing exact source-approval digest covers the entire confirmed
+state and new body text; no automatic execution or approval follows
+Save. Explicit Build reconstructs the native `.celem` function and
+implementation, `.csbody`, manifest registrations and caller import
+in a private tree, then uses the original Builder and target. Editing
+the entry body can invoke the new contract through its declared
+`calls.<Name>.Invoke(...)` import. Failed explicit compilation
+does not replace prior artifacts.
+
+The cumulative approved harness creates two independent typed functions,
+rejects reserved/duplicate/invalid declarations and unprivileged
+access, edits a new body and invokes both through the original entry
+using the actual Builder. Restart, invalid source, prior artifact
+execution and corrected Build/Run are verified on Linux. Native Windows
+execution remains pending; win-x64 build is checked separately.
+Arbitrary caller choice, contract mutation or deletion, imported
+function creation, standalone unlinked functions, nominal/ref/out/array
+contracts and authored Blueprint function declaration are outside this
+narrow slice.

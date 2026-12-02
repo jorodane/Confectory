@@ -78,6 +78,19 @@ function schemaDraft(field){
   if(kind==='bool'&&text!=='true'&&text!=='false')return null;
   return {name:name.value,type:kind,value:kind==='int'?Number(text):kind==='bool'?text==='true':text};
 }
+function functionDraft(field){
+  const form=field.functionForm;
+  if(!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
+  const parameters=[],names=new Set();
+  for(const row of form.parameters){
+    const name=row.name.value;
+    if(!name)continue;
+    if(!/^[a-z][A-Za-z0-9_]{0,31}$/.test(name)||names.has(name)||name==='calls')return null;
+    names.add(name);parameters.push({name,type:row.type.value});
+  }
+  return {parameters,returns:form.returns.value,source:form.source.value};
+}
+function functionTarget(field){return 'function:create:'+field.functionForm.name.value}
 function isSchema(type){return type==='schema-add'||type==='schema-create'}
 function objectDraft(field){
   const form=field.objectForm;
@@ -169,6 +182,10 @@ function configureObjectForm(form,row){
 }
 function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
 function matchesInput(field,value){
+  if(field.type==='function-create'){
+    const form=field.functionForm;
+    return form.name.value===''&&form.returns.value==='int'&&form.source.value===''&&form.parameters.every(row=>!row.name.value&&row.type.value==='int');
+  }
   if(field.type==='object-create'){
     const form=field.objectForm;
     return form.name.value===''&&(form.pair?form.mode.value==='pair'&&form.schemaName.value===''&&form.rows.every(row=>!row.name.value&&row.type.value==='int'&&row.value.value==='0'):
@@ -188,7 +205,10 @@ function clean(field){
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
-  if(field.type==='object-create'){
+  if(field.type==='function-create'){
+    const form=field.functionForm;form.name.value='';form.returns.value='int';form.source.value='';
+    for(const row of form.parameters){row.name.value='';row.type.value='int'}
+  }else if(field.type==='object-create'){
     field.objectForm.name.value='';
     if(field.objectForm.pair){
       field.objectForm.mode.value='pair';
@@ -212,7 +232,7 @@ function setSaved(field,saved){
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
-  const group=isSchema(saved.type)||saved.type==='object-create';
+  const group=isSchema(saved.type)||['object-create','function-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
   if(saved.type==='insert-code'){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
@@ -224,8 +244,24 @@ function addField(row,name,saved){
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','insert-code'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group)input.type=saved.type==='int'?'number':'text';
-  let schema=null,objectForm=null;
-  if(saved.type==='object-create'){
+  let schema=null,objectForm=null,functionForm=null;
+  if(saved.type==='function-create'){
+    label.textContent='새 함수 + 공통 구현 + 진입점 import 추가';
+    const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
+    const name=document.createElement('input');name.dataset.part='function-name';add('함수 이름 (import 이름과 동일)',name);
+    const returns=document.createElement('select');returns.dataset.part='return-type';
+    for(const type of ['int','bool','string','void'])returns.append(new Option(type,type));
+    add('반환 타입',returns);
+    const parameters=[];
+    for(let i=0;i<4;i++){
+      const key=document.createElement('input');key.dataset.parameterName=String(i);
+      const type=document.createElement('select');type.dataset.parameterType=String(i);
+      for(const kind of ['int','bool','string'])type.append(new Option(kind,kind));
+      add('입력 '+(i+1)+' 이름 (선택)',key);add('입력 타입',type);parameters.push({name:key,type});
+    }
+    const source=document.createElement('textarea');source.dataset.part='function-source';source.rows=6;
+    add('공통 C# 본문',source);functionForm={name,returns,parameters,source};
+  }else if(saved.type==='object-create'){
     const name=document.createElement('input');name.dataset.part='name';
     const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
     add('새 객체 이름',name);
@@ -275,7 +311,7 @@ function addField(row,name,saved){
   label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,schema,objectForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,objectForm,functionForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -359,15 +395,15 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
-  if((isSchema(field.type)||field.type==='object-create')&&value===null){
+  const value=field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  if((isSchema(field.type)||['object-create','function-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
   // The actual value stays in the local pending object until a grant arrives.
-  const local={value,version:field.type==='object-create'&&evolutionTarget(objectTarget(field))?field.objectForm.schemaVersion:['schema-create','object-create'].includes(field.type)?0:field.base,targetField:field.type==='object-create'?objectTarget(field):field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
+  const local={value,version:field.type==='object-create'&&evolutionTarget(objectTarget(field))?field.objectForm.schemaVersion:['schema-create','object-create','function-create'].includes(field.type)?0:field.base,targetField:field.type==='function-create'?functionTarget(field):field.type==='object-create'?objectTarget(field):field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
   field.pending=local;field.state.textContent='대상 제안 중';renderAffected(field);
   try{
     const request={...target(field,local.version),field:local.targetField};
@@ -392,6 +428,7 @@ async function submit(field,local){
     if(field.pending!==local)return;
     field.pending=null;field.dirty=false;
     if(field.type==='schema-create'){publishDynamic(field.row,local.targetField,saved);clean(field);renderAffected(field)}
+    else if(field.type==='function-create'){addCatalogObject(saved.createdId);addCatalogObject(saved.implementationId);clean(field);renderAffected(field)}
     else if(field.type==='object-create'){addCatalogObject(saved.createdId);if(saved.schema)applySchemaView(field.row,saved.schema);clean(field);renderAffected(field)}
     else setSaved(field,saved);
     field.state.textContent='확정 저장';
@@ -415,7 +452,7 @@ async function vote(field,approve){
 function publishDynamic(row,name,saved){
   let field=row.fields.get(name);
   if(!field){
-    addField(row,name,{...saved,canWrite,graph:null});
+    addField(row,name,{...saved,canWrite:saved.canWrite??canWrite,graph:null});
     field=row.fields.get(name);
     clean(field);
   }else{if(field.removed){field.removed=false;field.restored=true}setSaved(field,saved)}
@@ -498,6 +535,25 @@ function handle(event){
     applySchemaView(row,event.schema);
     return;
   }
+  const functionForm=row.fields.get('function:new');
+  if(functionForm&&event.field?.startsWith('function:create:')){
+    if(event.kind==='function-committed'){
+      addCatalogObject(event.createdId);addCatalogObject(event.implementationId);
+      const own=functionForm.pending?.id===event.proposal;
+      if(own){functionForm.pending=null;clean(functionForm)}
+      if(functionForm.incoming?.id===event.proposal)functionForm.incoming=null;
+      functionForm.state.textContent=own?'확정 저장':functionForm.dirty?'함수 생성 확정 · 초안 보존':'함수 생성 확정';
+      renderAffected(functionForm);return;
+    }
+    if(event.kind==='proposal'){
+      if(!event.vote)return;
+      if(functionForm.dirty&&functionTarget(functionForm)===event.field){
+        functionForm.incoming={id:event.proposal,version:event.version,targetField:event.field,needsDecision:true,sent:false};
+        functionForm.state.textContent=event.participant+' · 겹치는 초안';renderAffected(functionForm);
+      }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));
+      return;
+    }
+  }
   const form=[...row.fields.values()].find(f=>f.type==='schema-create'||
     f.type==='object-create'&&creationTarget(event.field));
   if(form?.type==='object-create'&&event.kind==='creation-committed'){
@@ -510,6 +566,7 @@ function handle(event){
     return;
   }
   let field=row.fields.get(event.field);
+  if(!field&&functionForm&&(functionForm.pending?.targetField===event.field||functionForm.incoming?.targetField===event.field))field=functionForm;
   if(form&&event.kind==='committed'&&event.type){
     const own=form.pending?.targetField===event.field&&form.pending?.id===event.proposal;
     if(own){form.pending=null;clean(form)}

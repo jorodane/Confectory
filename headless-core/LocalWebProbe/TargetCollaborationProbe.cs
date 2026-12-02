@@ -26,6 +26,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly DynamicSchemaTargets dynamicSchemas;
     readonly ObjectCreationSpec? creation;
     readonly BlueprintInsertion? insertion;
+    readonly FunctionCreation? functions;
     readonly string projectName;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
@@ -106,6 +107,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
             creation = baseline.Reconstruction?.ObjectCreation();
             insertion = BlueprintInsertion.Admit(compound,baseline.Reconstruction);
+            functions = FunctionCreation.Admit(baseline.Reconstruction);
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
@@ -121,8 +123,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true) && (insertion?.ValidateCommit(commit,state) ?? true),
-                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
+                    }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true) && (insertion?.ValidateCommit(commit,state) ?? true) && (functions?.ValidateCommit(commit,state) ?? true),
+                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true || functions?.CanInitialize(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
                 if (creation is not null)
                 {
                     foreach(string id in creation.ImportedDeleted(journal))
@@ -141,11 +143,26 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 }
                 if(insertion is not null)
                     foreach(var slot in insertion.Active(journal))PublishInsertedSource(slot);
+                if(functions is not null)
+                    foreach(var function in functions.Created(journal))PublishFunction(function.Name);
                 if (create) directory.CompleteInitialization();
             }
             catch { journalFile.Dispose(); throw; }
         }
         catch { directory.Dispose(); throw; }
+    }
+
+    void PublishFunction(string name)
+    {
+        foreach(var item in new[]{functions!.ContractView(name,journal),functions.BodyView(name,journal)})
+        {
+            objectFields.Add(item.Id,item.Fields);
+            foreach(var field in item.Fields)descriptors.Add(new(item.Id,field.Name),field);
+            foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader"))role.Read.Add(item.Id);
+        }
+        var import=functions!.ImportView(name,journal);
+        descriptors.Add(functions.ImportTarget(name),import);
+        objectFields[functions.Anchor]=[..objectFields[functions.Anchor],import];
     }
 
     void PublishInsertedSource(BlueprintInsertion.Slot slot)
@@ -214,8 +231,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         foreach(var proposal in proposals.Values.Where(p=>p.Expires<=now).ToArray())Cancel(proposal);
     }
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&
-        (creation?.MarkerName(target) is null || s.Role.Name is "writerA" or "writerB" or "reader"));
-    TargetBasis[] Affected(RevisionTarget target)=>(creation?.AffectedFields(target,journal)??[])
+        ((creation?.MarkerName(target) is null && functions?.MarkerName(target) is null) || s.Role.Name is "writerA" or "writerB" or "reader"));
+    TargetBasis[] Affected(RevisionTarget target)=>functions?.MarkerName(target) is { } function?
+        functions.Affected(function).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)).ToArray():
+        (creation?.AffectedFields(target,journal)??[])
         .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,creation!.AffectedVersion(target,item,journal))).ToArray();
     IEnumerable<Session> Viewers(RevisionTarget target,TargetBasis[] affected) => affected.Length==0?Viewers(target):
         sessions.Values.Where(s=>s.Role.Name is "writerA" or "writerB" or "reader")
@@ -279,7 +298,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             PurgeNotices(session,input.Id);
             session.Open.Add(input.Id);
         }
-        var fields=objectFields[input.Id].ToDictionary(field=>field.Name, field=>
+        var fields=objectFields[input.Id].Where(field=>functions?.ImportName(new(input.Id,field.Name)) is null||
+            session.Role.Name is "writerA" or "writerB" or "reader").ToDictionary(field=>field.Name, field=>
         {
             var target = new RevisionTarget(input.Id, field.Name);
             var saved=journal.Get(target);
@@ -290,6 +310,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
                 graph=Graph(target,saved.Value), related=related.Select(item => item.FieldId).ToArray()};
         },StringComparer.Ordinal);
+        if(functions is not null&&input.Id==functions.Anchor&&session.Role.Name is "writerA" or "writerB" or "reader")
+            fields.Add(FunctionCreation.Form,new {version=0,value=(object?)null,type=FunctionCreation.Type,canWrite=session.Role.Write,graph=(object?)null});
         if(insertion is not null)
             foreach(var slot in insertion.Slots(input.Id))
             {
@@ -362,7 +384,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
-            insertion?.Find(t) is not null || insertion?.FindCell(t) is not null || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
+            insertion?.Find(t) is not null || insertion?.FindCell(t) is not null || functions?.MarkerName(t) is not null || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
     long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
     IResult Propose(Session author,ProposeRequest input)
     {
@@ -372,6 +394,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(creation?.BlockReason(target,journal) is { } blocked)
             return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
+        if(functions?.Available(target,journal)==false)return Results.Conflict(new {error="Function declaration or import already exists",code="stale_revision"});
         if(insertion?.Available(target,journal)==false)
             return Results.Conflict(new {error="Cell or adjacent execution position unavailable",
                 code=insertion.Find(target) is not null&&journal.Contains(target)?"stale_revision":"cell_unavailable"});
@@ -399,7 +422,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && insertion?.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && functions?.Available(p.Target,journal)!=false && insertion?.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
         relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) && Affected(p.Target).SequenceEqual(p.Affected) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)
@@ -419,10 +442,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         descriptors.TryGetValue(target,out var field)
             ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
-            : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || insertion?.Valid(target,value)==true;
+            : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || insertion?.Valid(target,value)==true || functions?.ValidBody(target,value)==true;
 
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision)
     {
+        if(functions?.MarkerName(target) is { } function)return new {createdId=functions.ContractTarget(function).ObjectId,
+            implementationId=functions.BodyTarget(function).ObjectId,revision,saved.Version};
         if (creation?.MarkerName(target) is { } name) return new {saved.Version,
             createdId=creation.IsField(name)||!creation.Present(journal,name)?null:creation.Id(name),revision,schema=creation.Pair?creation.SchemaViewFor(name,journal):null};
         if (!dynamicSchemas.IsDynamic(target)) return new {saved.Version,saved.Value,revision,graph=Graph(target,saved.Value)};
@@ -462,7 +487,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Submission unavailable"});
         var insertedSlot=insertion?.Find(target);
         var lifecycleCell=insertion?.FindCell(target);
-        var planned=insertedSlot is not null||lifecycleCell is not null?insertion!.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
+        var functionName=functions?.MarkerName(target);
+        var planned=functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null?insertion!.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
             creation!.Plan(target,stored,journal);
         if(planned is null){Cancel(p);return Results.BadRequest(new {error="Invalid field value"});}
         if(journal.Contains(target) && JsonElement.DeepEquals(journal.Get(target).Value,stored))
@@ -475,7 +501,23 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var commit=journal.Commit(id,author.Role.Name,planned);
             var saved=journal.Get(target);
             object notice;
-            if(insertedSlot is not null||lifecycleCell is not null)
+            if(functionName is not null)
+            {
+                PublishFunction(functionName);
+                string feature=functions!.ContractTarget(functionName).ObjectId,implementation=functions.BodyTarget(functionName).ObjectId;
+                foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(feature)))
+                {
+                    Emit(recipient,new(feature,""),new ObjectCreatedNotice("object-created",feature));
+                    Emit(recipient,new(implementation,""),new ObjectCreatedNotice("object-created",implementation));
+                }
+                var import=functions.ImportView(functionName,journal);
+                foreach(var recipient in Viewers(p))
+                    EmitProposal(recipient,p,new {kind="field-created",id=target.ObjectId,field=import.Name,
+                        version=journal.Get(functions.ImportTarget(functionName)).Version,value=import.Value,type=import.Type,canWrite=false});
+                notice=new {kind="function-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
+                    version=saved.Version,createdId=feature,implementationId=implementation,revision=commit.Revision,participant=author.Role.Name};
+            }
+            else if(insertedSlot is not null||lifecycleCell is not null)
             {
                 if(insertedSlot is not null)
                 {
