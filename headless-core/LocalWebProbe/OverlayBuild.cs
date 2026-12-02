@@ -40,26 +40,39 @@ internal static class OverlayBuild
         }
     }
 
-    public static void Reconstruct(string store, long revision)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true)
     {
-        var (identity, inputs, count, graph) = ReadExact(store, revision, (baseline, scope, journal, _) =>
+        var (identity, inputs, values, graph, graphPath, count) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
-            var compound = baseline.Compound;
-            if (compound?.Imported is not { } imported || compound.ObjectId != ReconstructionInputs.Implementation ||
-                compound.TargetCell != ReconstructionInputs.Cell ||
-                !imported.GraphBytes.AsSpan().SequenceEqual(captured.Files["graph.json"]))
-                throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
-            var value = journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone();
-            bool present = journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean();
-            return (scope, captured, value, compound.View(present));
+            if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
+                throw new InvalidOperationException("Exact host input approval required");
+            string? implementation = captured.Selection is null ? ReconstructionInputs.Implementation : captured.Selection.Implementation;
+            string? cell = captured.Selection is null ? ReconstructionInputs.Cell : captured.Selection.Cell;
+            string? relativeGraph = captured.Selection is null ? "graph.json" : captured.Selection.GraphPath;
+            System.Text.Json.Nodes.JsonObject? confirmedGraph = null;
+            if (implementation is not null)
+            {
+                var compound = baseline.Compound;
+                if (relativeGraph is null || compound?.Imported is not { } imported || compound.ObjectId != implementation ||
+                    compound.TargetCell != cell || !imported.GraphBytes.AsSpan().SequenceEqual(captured.Files[relativeGraph]))
+                    throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
+                bool present = journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean();
+                confirmedGraph = compound.View(present);
+            }
+            else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
+            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type != OverlayCompound.Type)
+                .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone()))
+                .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
+            JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
         // at import, never from a project-specified DLL or path.
         var tool = inputs.MaterializeTool();
         string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "confectory-reconstruction-" + Guid.NewGuid().ToString("N")));
-        string manifest = Path.Combine(root, ReconstructionInputs.ProjectFile);
+        string manifest = Path.GetFullPath(Path.Combine(root, inputs.Selection?.Project ?? ReconstructionInputs.ProjectFile));
         string Destination(string relative) => Path.GetFullPath(Path.Combine(root, relative));
         var files = inputs.Files.ToDictionary(pair => Destination(pair.Key), pair => pair.Value,
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -74,17 +87,23 @@ internal static class OverlayBuild
             }
             byte[] ReadCaptured(string path) => files.TryGetValue(path, out var bytes)
                 ? bytes : throw new IOException("Unapproved reconstruction input");
-            var read = new LegacyRead(manifest, rawReader: ReadCaptured);
-            var (objectPath, objectBytes) = LegacyScalarEdit.Prepare(read, ReconstructionInputs.ObjectId, "Count", count);
-            var changes = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [objectPath] = objectBytes };
-            var candidate = new LegacyRead(manifest, changes, ReadCaptured);
-            LegacyScalarEdit.VerifyEdits(candidate, changes);
-            File.WriteAllBytes(objectPath, objectBytes);
-            files[objectPath] = objectBytes;
-            string graphPath = Path.Combine(root, "graph.json");
-            byte[] graphBytes = Encoding.UTF8.GetBytes(graph.ToJsonString());
-            File.WriteAllBytes(graphPath, graphBytes);
-            files[graphPath] = graphBytes;
+            foreach (var edit in values)
+            {
+                var read = new LegacyRead(manifest, rawReader: ReadCaptured);
+                var (objectPath, objectBytes) = LegacyScalarEdit.Prepare(read, edit.Key.ObjectId, edit.Key.FieldId, edit.After);
+                var changes = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [objectPath] = objectBytes };
+                var candidate = new LegacyRead(manifest, changes, ReadCaptured);
+                LegacyScalarEdit.VerifyEdits(candidate, changes);
+                File.WriteAllBytes(objectPath, objectBytes);
+                files[objectPath] = objectBytes;
+            }
+            if (graph is not null)
+            {
+                string path = Destination(graphPath!);
+                byte[] graphBytes = Encoding.UTF8.GetBytes(graph.ToJsonString());
+                File.WriteAllBytes(path, graphBytes);
+                files[path] = graphBytes;
+            }
 
             void VerifyFiles()
             {
@@ -97,18 +116,24 @@ internal static class OverlayBuild
             }
             VerifyFiles();
             var snapshot = new LegacyRead(manifest, rawReader: ReadCaptured);
-            if (!JsonElement.DeepEquals(snapshot.Registry!.Get(ReconstructionInputs.ObjectId, "object").Data["Count"].Scalar!.Value, count))
-                throw new InvalidDataException("Reconstructed scalar does not match confirmed revision");
-            RegistryValidation.Validate(snapshot.Registry, "portable");
+            foreach (var edit in values)
+                if (!JsonElement.DeepEquals(snapshot.Registry!.Get(edit.Key.ObjectId, "object").Data[edit.Key.FieldId].Scalar!.Value, edit.After))
+                    throw new InvalidDataException("Reconstructed scalar does not match confirmed revision");
+            RegistryValidation.Validate(snapshot.Registry!, "portable");
             // Actual old pack planner / compiler / linker. The isolated
             // temporary project is the sole source and build destination.
             var report = new Builder(manifest, "portable").Build("");
             VerifyFiles();
-            var command = report["run"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray();
-            var run = Processes.Run(command);
-            if (run.ExitCode != 0) throw new InvalidOperationException("Reconstructed fixture execution failed");
-            VerifyFiles();
-            var receipt = new { identity, revision, count, stdout = run.Stdout, output = root,
+            string? stdout = null;
+            if (execute)
+            {
+                var command = report["run"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray();
+                var run = Processes.Run(command);
+                if (run.ExitCode != 0) throw new InvalidOperationException("Reconstructed project execution failed");
+                stdout = run.Stdout;
+                VerifyFiles();
+            }
+            var receipt = new { identity, revision, count, approval = inputs.Approval, executed = execute, stdout, output = root,
                 report = report.DeepClone(), reconstructedSourceRevision = snapshot.Snapshot.Revision };
             string json = JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);

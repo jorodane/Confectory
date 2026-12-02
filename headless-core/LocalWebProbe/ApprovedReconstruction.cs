@@ -1,0 +1,161 @@
+using Confectory.Core;
+using Confectory.Headless.Legacy;
+
+internal sealed record ApprovedProjectSelection(string Project, string TargetDirectory,
+    string? Implementation, string? Cell, string? GraphPath);
+
+internal sealed partial record ReconstructionInputs
+{
+    static string Canonical(string path) => path.Replace(Path.DirectorySeparatorChar, '/');
+
+    static string ApprovedPath(string parent, string path, string extension)
+    {
+        string relative = Canonical(DeclarationInventory.OwnedRelative(parent, path, extension));
+        if (relative.Split('/').Any(part => !DeclarationInventory.WindowsComponent(part) ||
+            part.Equals(".confectory", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Build inputs must be outside editor metadata");
+        return relative;
+    }
+
+    public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) AdmitApproved(
+        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected)
+    {
+        var (inventory, selection, files) = Capture(project, implementation, cell, observe);
+        var tools = ToolNames.ToDictionary(name => name, name => JsonData.HashBytes(Resource(name)), StringComparer.Ordinal);
+        string digest = ApprovalDigest(selection, files, tools);
+        if (expected is not null && expected != digest)
+            throw new InvalidDataException("Host input approval digest differs from observed project");
+        return (inventory, new(files, tools, selection, digest));
+    }
+
+    static string ApprovalDigest(ApprovedProjectSelection selection, Dictionary<string, byte[]> files, Dictionary<string, string> tools) =>
+        JsonData.Digest(new
+        {
+            format = "approved-overlay-project-v1", selection,
+            files = files.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
+                new { path = pair.Key, hash = JsonData.HashBytes(pair.Value) }).ToArray(),
+            tools = tools.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray()
+        });
+
+    void VerifyApprovedSources()
+    {
+        var selection = Selection!;
+        var (_, actual, files) = Capture(selection.Project, selection.Implementation, selection.Cell,
+            path => Files.TryGetValue(Canonical(path), out var bytes) ? bytes :
+                throw new InvalidDataException("Missing approved input"));
+        if (actual != selection || files.Count != Files.Count ||
+            ToolHashes.Count != ToolNames.Length || ToolNames.Any(name => !ToolHashes.TryGetValue(name, out var hash) || hash.Length != 64) ||
+            Approval != ApprovalDigest(actual, files, ToolHashes))
+            throw new InvalidDataException("Approved reconstruction input identity changed");
+    }
+
+    static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files)
+        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe)
+    {
+        projectFile = ApprovedPath("", projectFile, ".cproj");
+        if ((implementation is null) != (cell is null))
+            throw new InvalidDataException("Both Blueprint implementation and compound cell are required");
+        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        byte[] Read(string path)
+        {
+            if (!paths.Add(path)) throw new InvalidDataException("Duplicate or shared build input path");
+            byte[] bytes = observe(path.Replace('/', Path.DirectorySeparatorChar));
+            files.Add(path, bytes);
+            return bytes;
+        }
+        Manifest ReadManifest(string path, string kind)
+        {
+            var manifest = new Parser(LegacyRead.Decode(Read(path)), path).ParseManifest();
+            if (manifest.Kind != kind) throw new InvalidDataException("Unexpected manifest kind");
+            return manifest;
+        }
+        string Parent(string path) => DeclarationInventory.DirectoryPart(path);
+        var project = ReadManifest(projectFile, "project");
+        if (!project.SupportsStandalone || project.Entry is null ||
+            project.Targets.Count != 1 || !project.Targets.TryGetValue("portable", out var target) ||
+            target.Id != "Confectory.Build.DotNet::Portable")
+            throw new InvalidDataException("Standalone project with the original portable target required");
+        var manifests = new List<(string Path, Manifest Value)> { (projectFile, project) };
+        string? toolDirectory = null;
+        foreach (var (name, locator) in project.Registry)
+        {
+            string path = ApprovedPath(Parent(projectFile), locator.Path, ".cpack");
+            var pack = ReadManifest(path, "pack");
+            if (pack.Namespace != name) throw new InvalidDataException("Registered pack identity mismatch");
+            if (name == "Confectory.Build.DotNet")
+            {
+                if (!files[path].AsSpan().SequenceEqual(Resource("pack.cpack")))
+                    throw new InvalidDataException("Original embedded target manifest required");
+                toolDirectory = Canonical(Parent(path));
+                foreach (var (elementName, element) in pack.Elements)
+                {
+                    string elementPath = ApprovedPath(Parent(path), element.Path, ".celem");
+                    if (elementName is not ("Portable" or "Linux") ||
+                        !Read(elementPath).AsSpan().SequenceEqual(Resource(element.Path)))
+                        throw new InvalidDataException("Original embedded target declaration required");
+                }
+            }
+            else manifests.Add((path, pack));
+        }
+        if (string.IsNullOrEmpty(toolDirectory))
+            throw new InvalidDataException("A registered local target directory is required");
+        var declarations = new Dictionary<string, (Element Element, string Text, string OwnerDirectory)>(StringComparer.Ordinal);
+        foreach (var (manifestPath, manifest) in manifests)
+        foreach (var (name, locator) in manifest.Elements)
+        {
+            if (locator.Kind is not ("schema" or "object" or "function" or "implementation"))
+                throw new InvalidDataException("Unsupported approved project declaration kind");
+            string path = ApprovedPath(Parent(manifestPath), locator.Path, ".celem");
+            string text = LegacyRead.Decode(Read(path));
+            var element = new Parser(text, path).ParseElement();
+            if (element.Id != manifest.Namespace + "::" + name || element.Kind != locator.Kind || element.Tool is not null)
+                throw new InvalidDataException("Registered declaration identity differs");
+            declarations.Add(element.Id, (element, text, Parent(manifestPath)));
+        }
+        ObservedBlueprint? blueprint = null;
+        string? graphPath = null;
+        foreach (var (id, row) in declarations)
+        {
+            var element = row.Element;
+            if (element.Kind != "implementation") continue;
+            if (element.Parent is not null || element.Bodies.Count == 0)
+                throw new InvalidDataException("Direct implementation bodies required");
+            foreach (var (variant, body) in element.Bodies)
+            {
+                if (variant is not ("common" or "portable") || body.Origin != id)
+                    throw new InvalidDataException("Unsupported implementation target variant");
+                if (body.SourceKind == "csharp")
+                {
+                    _ = Read(ApprovedPath(row.OwnerDirectory, body.Path, ".csbody"));
+                    continue;
+                }
+                if (body.SourceKind != "blueprint" || id != implementation ||
+                    !id.StartsWith(project.Namespace + "::", StringComparison.Ordinal) ||
+                    variant != "common" || blueprint is not null || element.Function is null ||
+                    !declarations.TryGetValue(element.Function, out var feature))
+                    throw new InvalidDataException("Only the explicitly selected owned Blueprint is supported");
+                graphPath = ApprovedPath(row.OwnerDirectory, body.Path, ".json");
+                byte[] graphBytes = Read(graphPath);
+                var graph = ObservedBlueprint.ParseObject(graphBytes);
+                var records = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+                foreach (var node in BlueprintTree.Nodes(graph).Where(node => node.Node["kind"]?.ToString() == "code"))
+                {
+                    string path = node.Node["implementation"]?.GetValue<string>() ?? throw new InvalidDataException("Missing node record");
+                    if (!path.EndsWith(".node.json", StringComparison.Ordinal))
+                        throw new InvalidDataException("Expected authored node record");
+                    records.Add(node.Key, Read(ApprovedPath(Parent(graphPath), path, ".json")));
+                }
+                blueprint = new(id, cell!, feature.Text, row.Text, graphBytes, records);
+                blueprint.Verify();
+            }
+        }
+        if (implementation is not null && blueprint is null)
+            throw new InvalidDataException("Selected Blueprint was not found");
+        var inventory = new DeclarationInventory(projectFile,
+            string.IsNullOrWhiteSpace(project.Description) ? project.Namespace : project.Description,
+            declarations.Values.Where(row => row.Element.Kind == "object").Select(row => row.Element.Id).Order(StringComparer.Ordinal).ToArray(),
+            declarations.Values.Where(row => row.Element.Kind == "schema").Select(row => row.Element.Id).Order(StringComparer.Ordinal).ToArray(), blueprint);
+        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath), files);
+    }
+}

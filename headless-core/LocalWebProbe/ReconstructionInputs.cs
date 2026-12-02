@@ -6,7 +6,7 @@ using Confectory.Headless.Legacy;
 
 // Explicitly approved, exact-byte executable fixture. No caller-authored code
 // or arbitrary target/tool is admitted to this executable reconstruction mode.
-internal sealed record ReconstructionInputs(Dictionary<string, byte[]> Files, Dictionary<string, string> ToolHashes)
+internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> Files, Dictionary<string, string> ToolHashes, ApprovedProjectSelection? Selection = null, string? Approval = null)
 {
     public const string ProjectFile = "project.cproj";
     public const string ObjectId = "Sample.Warehouse::Settings";
@@ -106,6 +106,11 @@ internal sealed record ReconstructionInputs(Dictionary<string, byte[]> Files, Di
 
     public void VerifySources()
     {
+        if (Selection is not null)
+        {
+            VerifyApprovedSources();
+            return;
+        }
         var approved = ApprovedFiles();
         if (Files.Count != approved.Count || approved.Any(pair =>
             !Files.TryGetValue(pair.Key, out var bytes) || !bytes.AsSpan().SequenceEqual(pair.Value)) ||
@@ -118,6 +123,7 @@ internal sealed record ReconstructionInputs(Dictionary<string, byte[]> Files, Di
         var tool = ToolNames.ToDictionary(name => name, Resource, StringComparer.Ordinal);
         if (tool.Any(pair => JsonData.HashBytes(pair.Value) != ToolHashes[pair.Key]))
             throw new InvalidDataException("Approved embedded target changed since import");
-        return tool.ToDictionary(pair => "target/bin/Release/net10.0/" + pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        string directory = Selection?.TargetDirectory ?? "target";
+        return tool.ToDictionary(pair => directory + "/bin/Release/net10.0/" + pair.Key, pair => pair.Value, StringComparer.Ordinal);
     }
 }

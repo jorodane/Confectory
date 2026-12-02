@@ -59,6 +59,7 @@ public sealed class ReadOnlyProjectImport : IDisposable
                     sources.TryGetValue(Path.GetRelativePath(root, path), out var fact) ? fact.Bytes :
                         throw new IOException("Unobserved import source"))
                 : LegacyLoadedProject.Open(Path.Combine(copy.FullName, ProjectFile));
+            if (admit is not null) loaded.ValidateForBuild("portable");
             objects = inventory.ProjectObjects(loaded);
             Schemas = inventory.SchemaIds.Select(loaded.ReadSchema).ToArray();
             ObjectIds = inventory.ObjectIds;

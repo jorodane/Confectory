@@ -1090,3 +1090,78 @@ python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('rec
 
 Linux runs use the isolated browser runner. Native Windows runtime
 of this reconstruction extension has not been verified here.
+
+### Host-approved project reconstruction
+
+The host-selected mode removes the fixture content comparison for a
+bounded class of projects. It still uses the original parser,
+registry, scalar token editor, compound removal, and final Builder.
+The operator must trust the authored source. This is a local host
+command, not a code-execution sandbox or a browser execution API.
+
+1. Inspect the selected inputs without building, running, or creating
+   a store. The output lists the observed relative paths and an
+   approval digest that includes their exact byte hashes, the selected
+   project/graph, and the embedded target resource hashes.
+
+   ```powershell
+   dotnet $probe --inspect-overlay-reconstruction $source $project $fixture 'App.Pack::Body' group
+   ```
+
+2. Review the trusted inputs and supply the digest explicitly to
+   start the loopback overlay. The server re-observes the original
+   inputs and rejects a changed digest before creating the store.
+
+   ```powershell
+   dotnet $probe --project-overlay-approved-test $source $project $fixture $digest 8765 'App.Pack::Body' group
+   ```
+
+   For a C#-only project omit both trailing Blueprint selection
+   arguments. Save and resume use the existing confirmed journal;
+   the original project stays read-only.
+
+3. Stop the server and select the current confirmed global revision.
+   Build-only does not run the application. The separate explicit
+   Run command reconstructs and builds the same revision and runs its
+   trusted packaged entry. Both require the exact approval digest.
+
+   ```powershell
+   dotnet $probe --build-overlay-approved-test $fixture $revision $digest
+   dotnet $probe --run-overlay-approved-test $fixture $revision $digest
+   ```
+
+Supported inputs are one standalone `.cproj`, in-root registered
+local packs, schema/object/function/implementation declarations,
+direct C# common/portable bodies, the original embedded portable .NET
+target declaration and, optionally, one explicitly selected
+project-owned serial compound Blueprint. All registered bodies in
+this slice must be present. Other graph profiles, executable targets,
+external registry paths, duplicate/shared paths, inheritance of
+implementation bodies, unsupported declaration kinds, links and
+missing inputs refuse admission. The existing scalar policy exposes
+only eligible local leaf fields. Target binaries are supplied from
+the probe, with exact hashes checked at build. The host SDK identity
+is reported by the actual Builder; it is not pinned at import.
+
+The stored baseline retains the approved input bytes. Build replays
+the exact current revision, reconstructs only in a new private
+workspace and applies changed scalar tokens and the selected graph
+projection before invoking the original final Builder. Browser Save
+continues to append target deltas only. Neither the source nor the
+confirmed store is rewritten by Build, and no code from the browser
+is executed. Same-account noncooperating processes and arbitrary
+authored-code sandboxing are outside this trust boundary.
+
+The existing reconstruction acceptance also exercises this mode:
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('approved-evidence-' + [guid]::NewGuid().ToString('N'))) --approved
+```
+
+It changes the original fixture's project/target paths, authored
+cross-pack calculation, initial scalar and schema, checks approval
+drift rejection, build-only vs explicit Run, two changed scalar
+fields, compound removal and restoration, source-offline restart,
+and a separate C#-only project with another namespace. Native Windows
+execution of the new mode remains unverified here.

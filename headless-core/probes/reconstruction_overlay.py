@@ -21,6 +21,9 @@ repo = Path(__file__).resolve().parents[2]
 dll = repo / "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
 dotnet = os.environ["CONFECTORY_DOTNET"]
 windows = os.name == "nt"
+approved = "--approved" in sys.argv[2:]
+approval = None
+project_name = "selected.cproj" if approved else "project.cproj"
 evidence = Path(sys.argv[1]).resolve()
 evidence.mkdir(parents=True, exist_ok=False)
 object_id = "Sample.Warehouse::Settings"
@@ -32,14 +35,17 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False):
+def server(source, store, resume=False, selection=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
     args = ["--resume-project-overlay-test", str(store), port] if resume else [
         "--project-overlay-reconstruction-test", str(source), str(source / "project.cproj"), str(store), port]
+    if approved and not resume:
+        args = ["--project-overlay-approved-test", str(source), str(source / project_name), str(store),
+                approval, port, *(selection if selection is not None else [graph_id, "group"])]
     command = [dotnet, str(dll), *args]
-    trace = evidence / f"server-{time.monotonic_ns()}.strace"
+    trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
         command = ["strace", "-f", "-e", "trace=execve,openat,openat2,open", "-o", str(trace), *command]
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -100,16 +106,27 @@ def confirmed(page, id, name, text):
     field(page, id, name).locator(".confirmed").get_by_text(text, exact=True).wait_for()
 
 
-def build(store, revision, expected, count):
+def build(store, revision, expected, count, execute=True):
     before = snapshot(store)
-    result = subprocess.run([dotnet, str(dll), "--build-overlay-reconstruction-test", str(store), str(revision)],
+    args = [dotnet, str(dll), "--build-overlay-reconstruction-test", str(store), str(revision)]
+    if approved:
+        args = [dotnet, str(dll), "--run-overlay-approved-test" if execute else "--build-overlay-approved-test",
+                str(store), str(revision), approval]
+    result = subprocess.run(args,
                             capture_output=True, text=True, timeout=180)
     assert result.returncode == 0, result.stderr
     receipt = json.loads(result.stdout)
     output = Path(receipt["output"])
     try:
-        assert receipt["revision"] == revision and receipt["count"] == count
-        assert receipt["stdout"].splitlines() == expected, receipt["stdout"]
+        assert receipt["revision"] == revision and receipt["executed"] == execute
+        if approved:
+            assert receipt["approval"] == approval and receipt["count"] is None
+        else:
+            assert receipt["count"] == count
+        if execute:
+            assert receipt["stdout"].splitlines() == expected, receipt["stdout"]
+        else:
+            assert receipt["stdout"] is None
         assert receipt["report"]["artifactLayout"] == "pack-assemblies-v2"
         assert set(receipt["report"]["includedPacks"]) == {"Sample.Math", "Sample.Warehouse"}
         assert receipt["report"]["statistics"]["targetInvocations"]["compile-pack"] == 2
@@ -130,16 +147,43 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         path = source / filename
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(base64.b64decode(content))
+    if approved:
+        project = source / "project.cproj"
+        text = project.read_text(encoding="utf-8").replace("target/pack.cpack", "compiler/pack.cpack")
+        (source / project_name).write_text(text, encoding="utf-8")
+        project.unlink()
+        (source / "target").rename(source / "compiler")
+        (source / "math/double.csbody").write_text("return checked(n * 3);", encoding="utf-8")
+        schema = source / "settings-schema.celem"
+        schema.write_text(schema.read_text(encoding="utf-8").replace("int;", "int; field Label single general string;"), encoding="utf-8")
+        settings = source / "settings.celem"
+        settings.write_text(settings.read_text(encoding="utf-8").replace("7;", '9; data Label = "initial";'), encoding="utf-8")
+        main = source / "main.csbody"
+        main.write_text(main.read_text(encoding="utf-8").replace("int count = -1;", 'int count = -1; string label = "";')
+            .replace('count = element.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32();',
+                '{ count = element.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32(); label = element.GetProperty("typedData").GetProperty("Label").GetProperty("scalar").GetString()!; }')
+            .replace('calls.Pair.Invoke());','calls.Pair.Invoke() + "; label=" + label);'), encoding="utf-8")
+        inspect = [dotnet, str(dll), "--inspect-overlay-reconstruction", str(source), str(source / project_name),
+                   str(store), graph_id, "group"]
+        info = json.loads(subprocess.check_output(inspect))
+        approval = info["approval"]
+        assert "compiler/pack.cpack" in info["files"] and project_name in info["files"] and not store.exists()
+        assert json.loads(subprocess.check_output(inspect)) == info
     original = snapshot(source)
     changed = source / "main.csbody"
     changed.write_bytes(changed.read_bytes() + b"\n// unapproved edit")
-    refused = subprocess.run([dotnet, str(dll), "--project-overlay-reconstruction-test", str(source),
-                              str(source / "project.cproj"), str(store), "8765"], capture_output=True, timeout=30)
-    assert refused.returncode != 0 and not store.exists() and b"exact approved fixture inputs" in refused.stderr
+    args = [dotnet, str(dll), "--project-overlay-reconstruction-test", str(source),
+            str(source / project_name), str(store), "8765"]
+    if approved:
+        args = [dotnet, str(dll), "--project-overlay-approved-test", str(source), str(source / project_name),
+                str(store), approval, "8765", graph_id, "group"]
+    refused = subprocess.run(args, capture_output=True, timeout=30)
+    assert refused.returncode != 0 and not store.exists()
+    assert (b"approval digest differs" if approved else b"exact approved fixture inputs") in refused.stderr
     changed.write_bytes(original[Path("main.csbody")])
     with server(source, store):
         pass
-    build(store, 0, ["compound child", "count=14; pair=11"], 7)
+    build(store, 0, ["compound child", "count=27; pair=11; label=initial"] if approved else ["compound child", "count=14; pair=11"], 9 if approved else 7, execute=not approved)
     browser = pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
                                  (None if windows else "/usr/bin/chromium"), headless=True,
                                  args=[] if windows else ["--no-sandbox"])
@@ -151,6 +195,10 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
                 field(p, object_id, "Count").locator("input").fill("19")
                 field(p, object_id, "Count").get_by_role("button", name="저장", exact=True).click()
                 confirmed(q, object_id, "Count", "확정값 19")
+                if approved:
+                    field(p, object_id, "Label").locator("input").fill("changed")
+                    field(p, object_id, "Label").get_by_role("button", name="저장", exact=True).click()
+                    confirmed(q, object_id, "Label", '확정값 "changed"')
                 field(p, graph_id, "group").locator("select").select_option("false")
                 field(p, graph_id, "group").get_by_role("button", name="복합 셀 삭제 저장").click()
                 confirmed(q, graph_id, "group", "복합 셀 제거")
@@ -160,10 +208,16 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
                 a.close()
                 b.close()
         source.rename(root / "offline-source")
-        build(store, 2, ["count=38; pair=11"], 19)
+        revision = 3 if approved else 2
+        build(store, revision, ["count=57; pair=11; label=changed"] if approved else ["count=38; pair=11"], 19)
         before = snapshot(store)
-        stale = subprocess.run([dotnet, str(dll), "--build-overlay-reconstruction-test", str(store), "1"],
-                               capture_output=True, timeout=30)
+        stale_args = [dotnet, str(dll), "--build-overlay-reconstruction-test", str(store), "1"]
+        if approved:
+            stale_args = [dotnet, str(dll), "--build-overlay-approved-test", str(store), "1", approval]
+            wrong = subprocess.run([dotnet, str(dll), "--run-overlay-approved-test", str(store), str(revision), "wrong"],
+                capture_output=True, timeout=30)
+            assert wrong.returncode != 0 and b"Exact host input approval required" in wrong.stderr
+        stale = subprocess.run(stale_args, capture_output=True, timeout=30)
         assert stale.returncode != 0 and b"Exact current confirmed overlay revision required" in stale.stderr
         assert snapshot(store) == before
         with server(source, store, resume=True) as (url, tokens, trace):
@@ -178,14 +232,43 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             finally:
                 a.close()
                 b.close()
-        build(store, 3, ["compound child", "count=38; pair=11"], 19)
+        build(store, revision + 1, ["compound child", "count=57; pair=11; label=changed"] if approved else ["compound child", "count=38; pair=11"], 19)
         assert snapshot(root / "offline-source") == original
     finally:
         browser.close()
+    if approved:
+        second = root / "second-source"
+        second.mkdir()
+        for name, content in {
+            project_name: 'project Alt.App version "1" { standalone true; entry Alt.App::Main; registry Confectory.Build.DotNet "compiler/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0"; target portable Confectory.Build.DotNet::Portable; element Main function "entry.celem"; element Body implementation "entry-body.celem"; }',
+            "entry.celem": "function Alt.App::Main () -> int { provide Alt.App::Main with Alt.App::Body; }",
+            "entry-body.celem": 'implementation Alt.App::Body for Alt.App::Main () -> int { body common "entry.csbody"; }',
+            "entry.csbody": 'Console.WriteLine("independent C# project"); return 0;'
+        }.items():
+            (second / name).write_text(content, encoding="utf-8")
+        shutil.copytree(root / "offline-source" / "compiler", second / "compiler")
+        second_store = root / "second-store"
+        approval = json.loads(subprocess.check_output([dotnet, str(dll), "--inspect-overlay-reconstruction",
+            str(second), str(second / project_name), str(second_store)]))["approval"]
+        with server(second, second_store, selection=[]):
+            pass
+        second_original = snapshot(second)
+        second.rename(root / "second-offline")
+        result = json.loads(subprocess.check_output([dotnet, str(dll), "--run-overlay-approved-test",
+            str(second_store), "0", approval], timeout=180))
+        try:
+            assert result["stdout"].splitlines() == ["independent C# project"]
+            assert result["report"]["includedPacks"] == ["Alt.App"]
+            assert snapshot(root / "second-offline") == second_original
+            print("PASS independent C#-only project without a selected Blueprint")
+        finally:
+            shutil.rmtree(result["output"])
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
+            if trace.name.startswith("resume-"):
+                assert not any(str(source) + "/" in line for line in lines)
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

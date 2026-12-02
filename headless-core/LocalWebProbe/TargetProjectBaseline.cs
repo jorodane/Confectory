@@ -18,7 +18,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -30,12 +30,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (Contains(source, destination) || Contains(destination, source))
             throw new IOException("Project source and overlay store must be disjoint");
 
-        if (reconstruction && (Path.GetFullPath(project) != Path.Combine(source, ReconstructionInputs.ProjectFile) ||
+        if ((approved || reconstruction) && (!Contains(source, Path.GetFullPath(project)) ||
+            (!approved && Path.GetFullPath(project) != Path.Combine(source, ReconstructionInputs.ProjectFile)) ||
             Contains(source, Path.GetFullPath(Path.GetTempPath()))))
             throw new IOException("Approved root project and disjoint temporary build location required");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction) :
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -51,37 +52,44 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         return bytes;
     }
 
+    static string ProjectRelative(string root, string project) => Path.GetRelativePath(root, Path.GetFullPath(project)).Replace(Path.DirectorySeparatorChar, '/');
+
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval)
     {
         ReconstructionInputs? inputs = null;
         DeclarationInventory Admit(Func<string, byte[]> observe)
         {
-            var admitted = ReconstructionInputs.Admit(observe);
+            var admitted = approved
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval)
+                : ReconstructionInputs.Admit(observe);
             inputs = admitted.Inputs;
             return admitted.Inventory;
         }
         using var imported = new ReadOnlyProjectImport(source, project, inspection: true, implementation, cell,
-            reconstruction ? Admit : null);
+            reconstruction || approved ? Admit : null);
         return Project(imported.Name, imported.Namespace, imported.SourceAuthority,
             imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray(), imported.VerifyCurrent, imported.Blueprint, inputs);
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval)
     {
         using var files = new WindowsProjectSource(source, destination);
         ReconstructionInputs? inputs = null;
         DeclarationInventory inventory;
-        if (reconstruction)
+        if (reconstruction || approved)
         {
-            var admitted = ReconstructionInputs.Admit(files.Observe);
+            var admitted = approved
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval)
+                : ReconstructionInputs.Admit(files.Observe);
             inventory = admitted.Inventory;
             inputs = admitted.Inputs;
         }
         else inventory = DeclarationInventory.Read(source, project, files.Observe, implementation, cell);
         files.VerifyCurrent();
         var loaded = LegacyLoadedProject.OpenObserved(Path.GetFullPath(project), files.ReadObserved);
+        if (reconstruction || approved) loaded.ValidateForBuild("portable");
         var objects = inventory.ProjectObjects(loaded);
         foreach (string schema in inventory.SchemaIds) _ = loaded.ReadSchema(schema);
         return Project(inventory.Name, loaded.Namespace, files.Authority(inventory.ProjectFile),

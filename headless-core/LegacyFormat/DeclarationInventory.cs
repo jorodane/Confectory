@@ -101,9 +101,9 @@ internal sealed record DeclarationInventory(string ProjectFile, string Name,
         return objects;
     }
 
-    static string DirectoryPart(string path) => Path.GetDirectoryName(path) ?? "";
+    internal static string DirectoryPart(string path) => Path.GetDirectoryName(path) ?? "";
 
-    static string BlueprintPath(string parent, string path)
+    internal static string BlueprintPath(string parent, string path)
     {
         string relative = OwnedRelative(parent, path, ".json");
         if (relative.Split(Path.DirectorySeparatorChar).Any(part =>
@@ -112,7 +112,7 @@ internal sealed record DeclarationInventory(string ProjectFile, string Name,
         return relative;
     }
 
-    static string OwnedRelative(string parent, string path, string extension)
+    internal static string OwnedRelative(string parent, string path, string extension)
     {
         if (Path.IsPathRooted(path) || path.Contains('\\') ||
             path.Split('/').Any(part => part.Length == 0 || part is ".." or "." ||
@@ -122,9 +122,9 @@ internal sealed record DeclarationInventory(string ProjectFile, string Name,
         return Path.Combine(parent, path);
     }
 
-    static bool WindowsComponent(string component)
+    internal static bool WindowsComponent(string component)
     {
-        if (component.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+        if (component.Any(c => c < 32 || "<>:\"|?*".Contains(c)) ||
             component.EndsWith('.') || component.EndsWith(' ')) return false;
         string stem = component.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
         return stem is not ("CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$") &&
