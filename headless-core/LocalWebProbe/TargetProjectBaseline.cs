@@ -104,7 +104,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
-                (reconstruction?.Selection?.ObjectSchema!=ObjectCreationSpec.AutoScope||item.Parent is null);
+                (!ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)||item.Parent is null);
             var scalar = item.Fields
                 .Where(field => field is { Kind: "general", Cardinality: "single", HasValue: true } &&
                     field.Scalar is { } value && Valid(field.Type, value))
@@ -115,17 +115,21 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             return new TargetProjectObject(item.Id, scalar);
         }).ToArray();
         OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
-        if (graph is not null)
+        var graphs=reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope
+            ? reconstruction.EditableBlueprints().Select(row=>OverlayCompound.FromProject(row.Blueprint)).ToArray()
+            : graph is null?[]:new[]{graph};
+        var graphIds=graphs.Select(item=>item.ObjectId).ToHashSet(StringComparer.Ordinal);
+        foreach(var scope in graphs)
         {
-            if (projection.Any(item => item.Id == graph.ObjectId)) throw new InvalidDataException("Blueprint identity conflict");
-            projection = [.. projection, graph.Descriptor()];
+            if (projection.Any(item => item.Id == scope.ObjectId)) throw new InvalidDataException("Blueprint identity conflict");
+            projection = [.. projection, scope.Descriptor()];
         }
         foreach (var group in (reconstruction?.AuthoredTargets() ?? []).GroupBy(target => target.Target.ObjectId))
         {
             var fields = group.Select(target => target.Descriptor()).ToArray();
             int index = Array.FindIndex(projection, item => item.Id == group.Key);
             if (index < 0) projection = [.. projection, new TargetProjectObject(group.Key, fields)];
-            else if (graph?.ObjectId == group.Key)
+            else if (graphIds.Contains(group.Key))
                 projection[index] = projection[index] with { Fields = [.. projection[index].Fields, .. fields] };
             else throw new InvalidDataException("Authored implementation identity conflict");
         }
@@ -150,6 +154,37 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         return bytes;
     }
 
+    internal sealed record GraphScope(OverlayCompound Compound,string? Path);
+    internal GraphScope[] Graphs()
+    {
+        if(Reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope)
+        {
+            var graphs=Reconstruction.EditableBlueprints().Select(row=>new GraphScope(OverlayCompound.FromProject(row.Blueprint),row.Path)).ToArray();
+            var first=graphs.FirstOrDefault()?.Compound;
+            // Keep the legacy first-graph member for the original bootstrap
+            // contract, but verify it against the authoritative captured inputs.
+            if(!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(first),JsonSerializer.SerializeToElement(Compound)))
+                throw new InvalidDataException("First Blueprint scope does not match approved project");
+            return graphs;
+        }
+        if(Reconstruction is { } captured)
+        {
+            string? implementation=captured.Selection is null?ReconstructionInputs.Implementation:captured.Selection.Implementation;
+            string? cell=captured.Selection is null?ReconstructionInputs.Cell:captured.Selection.Cell;
+            string? path=captured.Selection is null?"graph.json":captured.Selection.GraphPath;
+            if(implementation is null)
+            {
+                if(Compound is not null)throw new InvalidDataException("Unexpected reconstruction graph");
+                return [];
+            }
+            if(Compound?.Imported is not { } imported||Compound.ObjectId!=implementation||Compound.TargetCell!=cell||
+                path is null||!captured.Files.TryGetValue(path,out var bytes)||!imported.GraphBytes.AsSpan().SequenceEqual(bytes))
+                throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
+            return [new(Compound,path)];
+        }
+        return Compound is null?[]:[new(Compound,null)];
+    }
+
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
@@ -161,8 +196,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             throw new IOException("Overlay baseline verification failed");
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes) ??
             throw new InvalidDataException("Missing overlay baseline");
-        if (baseline.Compound is { } compound)
+        baseline.Reconstruction?.VerifySources();
+        var graphs=baseline.Graphs();
+        var graphIds=graphs.Select(row=>row.Compound.ObjectId).ToHashSet(StringComparer.Ordinal);
+        if(graphIds.Count!=graphs.Length)throw new InvalidDataException("Duplicate Blueprint scope");
+        foreach(var scope in graphs)
         {
+            var compound=scope.Compound;
             compound.Verify();
             var descriptor = baseline.Objects.Single(item => item.Id == compound.ObjectId);
             var fields = descriptor.Fields.Where(field => field.Type != AuthoredSourceTarget.Type).ToArray();
@@ -170,9 +210,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True)
                 throw new InvalidDataException("Compound baseline descriptor mismatch");
         }
-        else if (baseline.Objects.Any(item => item.Fields.Any(field => field.Type == OverlayCompound.Type)))
+        if(baseline.Objects.Any(item=>!graphIds.Contains(item.Id)&&item.Fields.Any(field=>field.Type==OverlayCompound.Type)))
             throw new InvalidDataException("Missing compound baseline");
-        baseline.Reconstruction?.VerifySources();
         var expected = (baseline.Reconstruction?.AuthoredTargets() ?? []).ToDictionary(target => target.Target);
         var actual = baseline.Objects.SelectMany(item => item.Fields.Where(field => field.Type == AuthoredSourceTarget.Type)
             .Select(field => (Target: new RevisionTarget(item.Id, field.Name), Field: field))).ToDictionary(pair => pair.Target, pair => pair.Field);

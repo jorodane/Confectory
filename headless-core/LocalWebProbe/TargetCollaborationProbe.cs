@@ -21,12 +21,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly RevisionJournal journal;
     readonly bool projectOverlay;
     readonly bool integrated;
-    readonly OverlayCompound? compound;
-    readonly CompoundTargets relations;
+    readonly BlueprintScopeIndex blueprints;
     readonly Dictionary<RevisionTarget, SchemaAddTarget> schemaAdds;
     readonly DynamicSchemaTargets dynamicSchemas;
     readonly ObjectCreationSpec? creation;
-    readonly BlueprintInsertion? insertion;
     readonly FunctionCreation? functions;
     readonly TargetBodySpec? targetBodies;
     readonly DeclarationReservations reservations;
@@ -104,21 +102,19 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     ])).ToArray());
                 scope = $"target-synthetic-v1/{count}";
             }
-            integrated=baseline.Reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.AutoScope;
+            integrated=ObjectCreationSpec.Integrated(baseline.Reconstruction?.Selection?.ObjectSchema);
             projectName = baseline.Name;
-            compound = baseline.Compound;
             objectFields = baseline.Objects.ToDictionary(item=>item.Id,item=>item.Fields,StringComparer.Ordinal);
             descriptors = baseline.Objects.SelectMany(item=>item.Fields.Select(field=>(new RevisionTarget(item.Id,field.Name),field)))
                 .ToDictionary(pair=>pair.Item1,pair=>pair.field);
-            relations = new CompoundTargets(compound, descriptors.Keys);
+            blueprints = new BlueprintScopeIndex(baseline, descriptors.Keys);
             schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
             creation = baseline.Reconstruction?.ObjectCreation();
-            insertion = BlueprintInsertion.Admit(compound,baseline.Reconstruction);
             functions = FunctionCreation.Admit(baseline.Reconstruction);
             targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             reservations=new(creation,functions);
-            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,compound);
+            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound);
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
@@ -136,8 +132,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (insertion?.ValidateCommit(commit,state) ?? true) && (targetBodies?.ValidateCommit(commit,state) ?? true),
-                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
+                    }, validateCommit: (commit, state) => blueprints.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (targetBodies?.ValidateCommit(commit,state) ?? true),
+                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
                 if (creation is not null)
                 {
                     foreach(string id in creation.ImportedDeleted(journal))
@@ -156,8 +152,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     if(creation.Pair)
                         foreach(var schema in creation.Schemas(journal))PublishSchema(schema,false);
                 }
-                if(insertion is not null)
-                    foreach(var slot in insertion.Active(journal))PublishInsertedSource(slot);
+                foreach(var slot in blueprints.Active(journal))PublishInsertedSource(slot);
                 if(functions is not null)
                     foreach(var function in functions.Created(journal))PublishFunction(function.Name);
                 if(targetBodies is not null)
@@ -172,7 +167,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     static bool FullRole(Role role)=>role.Name is "writerA" or "writerB" or "reader";
     bool CatalogContains(string id)=>objectFields.ContainsKey(id)||catalog.ReadDefinition(id) is not null;
     SemanticProjectCatalog.Entry Describe(Role role,string id)=>catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
-        FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,compound?.ObjectId==id);
+        FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id) is not null);
     void Advertise(Session session,string id,bool present=true)
     {
         Emit(session,new(id,""),new ObjectCreatedNotice(present?"object-created":"object-removed",id));
@@ -313,7 +308,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
         while(session.Events.Count>128)session.ReplayFloor=session.Events.Dequeue().Cursor;
     }
-    RevisionTarget[] Related(RevisionTarget target)=>relations.Related(target).Concat(insertion?.Related(target)??[]).ToArray();
+    RevisionTarget[] Related(RevisionTarget target)=>blueprints.Related(target).ToArray();
     TargetBasis[] Basis(RevisionTarget target) => Related(target)
         .Select(item => new TargetBasis(item.ObjectId, item.FieldId, journal.Contains(item)?journal.Get(item).Version:0)).ToArray();
 
@@ -372,26 +367,24 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var related = Related(target);
             if (related.Length == 0)
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
-                    graph=Graph(target,saved.Value)};
+                    graph=Graph(target,saved.Value),graphRevision=GraphRevision(target)};
             return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
-                graph=Graph(target,saved.Value), related=related.Select(item => item.FieldId).ToArray()};
+                graph=Graph(target,saved.Value),graphRevision=GraphRevision(target), related=related.Select(item => item.FieldId).ToArray()};
         },StringComparer.Ordinal);
         if(targetBodies is not null)
             foreach(var slot in targetBodies.Slots(input.Id,journal).Where(slot=>!descriptors.ContainsKey(slot.Target)))
                 fields.Add(slot.Target.FieldId,new {version=0,value=(object?)null,type=TargetBodySpec.DraftType,canWrite=session.Role.Write,graph=(object?)null});
         if(functions is not null&&input.Id==functions.Anchor&&session.Role.Name is "writerA" or "writerB" or "reader")
             fields.Add(FunctionCreation.Form,new {version=0,value=(object?)null,type=FunctionCreation.Type,canWrite=session.Role.Write,graph=(object?)null});
-        if(insertion is not null)
-            foreach(var slot in insertion.Slots(input.Id))
+        foreach(var slot in blueprints.Slots(input.Id))
             {
                 var saved=journal.Contains(slot.Target)?journal.Get(slot.Target):new RevisionValue(0,JsonSerializer.SerializeToElement<object?>(null));
                 fields.Add(slot.Target.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.Type,
                     canWrite=session.Role.Write,graph=(object?)null,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
             }
-        if(insertion is not null)
-            foreach(var cell in insertion.VisibleCells(input.Id,journal))
+        foreach(var cell in blueprints.VisibleCells(input.Id,journal))
             {
-                var saved=insertion.Presence(cell,journal);
+                var saved=blueprints.Presence(cell,journal);
                 fields.Add(cell.Presence.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.PresenceType,
                     canWrite=session.Role.Write,graph=(object?)null,related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()});
             }
@@ -453,7 +446,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
-            insertion?.Find(t) is not null || insertion?.FindCell(t) is not null || functions?.MarkerName(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
+            blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || functions?.MarkerName(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
     long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
     IResult Propose(Session author,ProposeRequest input)
     {
@@ -465,14 +458,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
         if(!reservations.Available(target,journal.Contains))return Results.Conflict(new {error="Declaration name already claimed",code="stale_revision"});
         if(functions?.Available(target,journal)==false)return Results.Conflict(new {error="Function declaration or import already exists",code="stale_revision"});
-        if(insertion?.Available(target,journal)==false)
+        if(blueprints.Available(target,journal)==false)
             return Results.Conflict(new {error="Cell or adjacent execution position unavailable",
-                code=insertion.Find(target) is not null&&journal.Contains(target)?"stale_revision":"cell_unavailable"});
+                code=blueprints.Find(target) is not null&&journal.Contains(target)?"stale_revision":"cell_unavailable"});
         if(Version(target)!=input.Version || creation?.MarkerName(target) is { } key && !creation.IsEvolution(key) && input.Version!=0)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
             return Results.Conflict(new {error="Schema addition slot is already confirmed",code="schema_slot_used"});
-        if(!relations.Available(target, journal.Get))
+        if(!blueprints.CompoundAvailable(target, journal.Get))
             return Results.Conflict(new {error="Compound is removed; source is retained",code="compound_removed"});
         var basis = Basis(target);
         if(!basis.SequenceEqual(input.Basis ?? []))
@@ -493,8 +486,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && insertion?.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
-        relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) && Affected(p.Target).SequenceEqual(p.Affected) &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
+        blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) && Affected(p.Target).SequenceEqual(p.Affected) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)
     {
@@ -505,15 +498,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(p.Awaiting.Count==0)Ready(p);
         return Results.Ok();
     }
-    object? Graph(RevisionTarget target, JsonElement value) =>
-        compound is not null && target == new RevisionTarget(compound.ObjectId, compound.TargetCell)
-            ? insertion?.View(value.GetBoolean(),journal) ?? compound.View(value.GetBoolean()) : null;
+    object? Graph(RevisionTarget target, JsonElement value) =>blueprints.Graph(target,value,journal);
+    long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
     bool Valid(RevisionTarget target,JsonElement value) =>
         descriptors.TryGetValue(target,out var field)
             ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
-            : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || insertion?.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true;
+            : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true;
 
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision)
     {
@@ -521,7 +513,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             implementationId=functions.BodyTarget(function).ObjectId,revision,saved.Version};
         if (creation?.MarkerName(target) is { } name) return new {saved.Version,
             createdId=creation.IsField(name)||!creation.Present(journal,name)?null:creation.Id(name),revision,schema=creation.Pair?creation.SchemaViewFor(name,journal):null};
-        if (!dynamicSchemas.IsDynamic(target)) return new {saved.Version,saved.Value,revision,graph=Graph(target,saved.Value)};
+        if (!dynamicSchemas.IsDynamic(target))
+        {
+            long? graphRevision=GraphRevision(target);
+            // A repeated historical commit retains its exact receipt. Do
+            // not attach the current graph revision to an older group value.
+            bool currentGraph=graphRevision is not null&&journal.Get(target).Version==saved.Version;
+            return new {saved.Version,saved.Value,revision,graph=currentGraph?Graph(target,saved.Value):null,
+                graphRevision=currentGraph?graphRevision:null};
+        }
         var addition = SchemaAddTarget.Read(saved.Value);
         return new {saved.Version,addition.Value,addition.Type,revision};
     }
@@ -556,12 +556,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
             !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
-        var insertedSlot=insertion?.Find(target);
-        var lifecycleCell=insertion?.FindCell(target);
+        var insertedSlot=blueprints.Find(target);
+        var lifecycleCell=blueprints.FindCell(target);
         var functionName=functions?.MarkerName(target);
         var addedSpecialization=targetBodies?.Find(target);
         bool firstTargetBody=addedSpecialization is not null&&!journal.Contains(target);
-        var planned=functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null?insertion!.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
+        var planned=functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null?blueprints.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
             creation!.Plan(target,stored,journal);
         if(planned is null){Cancel(p);return Results.BadRequest(new {error="Invalid field value"});}
         if(journal.Contains(target) && JsonElement.DeepEquals(journal.Get(target).Value,stored))
@@ -596,8 +596,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 {
                     PublishInsertedSource(insertedSlot);
                     var source=journal.Get(insertedSlot.Source);
-                    var cell=insertion!.FindCell(new(insertedSlot.Source.ObjectId,"cell:presence:"+insertedSlot.Name))!;
-                    var presence=insertion.Presence(cell,journal);
+                    var cell=blueprints.FindCell(new(insertedSlot.Source.ObjectId,"cell:presence:"+insertedSlot.Name))!;
+                    var presence=blueprints.Presence(cell,journal);
                     foreach(var recipient in Viewers(p))
                         EmitProposal(recipient,p,new {kind="cell-inserted",id=target.ObjectId,fields=new[]{
                             new {field=insertedSlot.Source.FieldId,source.Version,source.Value,type=AuthoredSourceTarget.Type,
@@ -606,11 +606,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
                                 related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()}
                         }});
                 }
-                var group=new RevisionTarget(compound!.ObjectId,compound.TargetCell);
+                var group=blueprints.FindScope(target.ObjectId)!.Group;
                 var groupValue=journal.Get(group);
                 var graph=Graph(group,groupValue.Value);
                 foreach(var recipient in Viewers(p))
-                    EmitProposal(recipient,p,new {kind="graph-updated",id=group.ObjectId,field=group.FieldId,version=groupValue.Version,graph});
+                    EmitProposal(recipient,p,new {kind="graph-updated",id=group.ObjectId,field=group.FieldId,version=groupValue.Version,graph,graphRevision=GraphRevision(group)});
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=(object?)null};
             }
@@ -715,7 +715,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     version=saved.Version,value=addition.Value,type=addition.Type,participant=author.Role.Name,revision=commit.Revision};
             }
             else notice = new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
-                version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=Graph(target,saved.Value)};
+                version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=Graph(target,saved.Value),graphRevision=GraphRevision(target)};
             foreach(var recipient in Viewers(p)) EmitProposal(recipient,p,notice);
             Finish(p);
             return Results.Json(SavedResponse(target,saved,commit.Revision));

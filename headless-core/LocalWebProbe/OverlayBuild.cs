@@ -28,11 +28,10 @@ internal static class OverlayBuild
             var descriptors = baseline.Objects.SelectMany(item => item.Fields.Select(field =>
                 (Target: new RevisionTarget(item.Id, field.Name), Field: field)))
                 .ToDictionary(pair => pair.Target, pair => pair.Field);
-            var relations = new CompoundTargets(baseline.Compound, descriptors.Keys);
+            var blueprints = new BlueprintScopeIndex(baseline, descriptors.Keys);
             var schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             var dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
             var creation = baseline.Reconstruction?.ObjectCreation();
-            var insertion=BlueprintInsertion.Admit(baseline.Compound,baseline.Reconstruction);
             var functions=FunctionCreation.Admit(baseline.Reconstruction);
             var targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             var reservations=new DeclarationReservations(creation,functions);
@@ -41,8 +40,8 @@ internal static class OverlayBuild
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field.Type, data) &&
-                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || insertion?.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (insertion?.ValidateCommit(commit,state) ?? true) && (targetBodies?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
+                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true),
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => blueprints.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (targetBodies?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);
@@ -76,9 +75,8 @@ internal static class OverlayBuild
         }
         IEnumerable<AuthoredChange> InsertedChanges()
         {
-            var insertion=BlueprintInsertion.Admit(baseline.Compound,baseline.Reconstruction);
-            if(insertion is null)yield break;
-            foreach(var slot in insertion.Active(journal))
+            var blueprints=new BlueprintScopeIndex(baseline,[]);
+            foreach(var slot in blueprints.Active(journal))
                 yield return new(new(slot.Source,slot.Path,slot.Name,""),journal.Get(slot.Source).Value.GetString()!,slot);
         }
     }
@@ -165,7 +163,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -177,20 +175,18 @@ internal static class OverlayBuild
                 throw new InvalidOperationException("Target is not in the approved project mapping");
             if (target == "linux" && !OperatingSystem.IsLinux())
                 throw new PlatformNotSupportedException("Existing Linux launcher target requires a Linux host");
-            string? implementation = captured.Selection is null ? ReconstructionInputs.Implementation : captured.Selection.Implementation;
-            string? cell = captured.Selection is null ? ReconstructionInputs.Cell : captured.Selection.Cell;
-            string? relativeGraph = captured.Selection is null ? "graph.json" : captured.Selection.GraphPath;
-            System.Text.Json.Nodes.JsonObject? confirmedGraph = null;
-            if (implementation is not null)
+            var blueprints=new BlueprintScopeIndex(baseline,descriptors.Keys);
+            var confirmedGraphs=blueprints.Scopes.Select(scope=>
             {
-                var compound = baseline.Compound;
-                if (relativeGraph is null || compound?.Imported is not { } imported || compound.ObjectId != implementation ||
-                    compound.TargetCell != cell || !imported.GraphBytes.AsSpan().SequenceEqual(captured.Files[relativeGraph]))
+                if(scope.Path is not { } path||scope.Compound.Imported is not { } imported||
+                    !captured.Files.TryGetValue(path,out var bytes)||!imported.GraphBytes.AsSpan().SequenceEqual(bytes))
                     throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
-                bool present = journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean();
-                confirmedGraph = BlueprintInsertion.Admit(compound,captured)?.View(present,journal) ?? compound.View(present);
-            }
-            else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
+                bool present=journal.Get(scope.Group).Value.GetBoolean();
+                return (Path:path,Graph:scope.View(present,journal));
+            }).ToArray();
+            if(captured.Selection is null&&confirmedGraphs.Length!=1||
+               captured.Selection is { } selection&&((selection.Implementation is null)!=(confirmedGraphs.Length==0)))
+                throw new InvalidDataException("Unexpected reconstruction graph");
             var creation = captured.ObjectCreation();
             var deleted = creation?.ImportedDeleted(journal) ?? [];
             var deletedIds=deleted.ToHashSet(StringComparer.Ordinal);
@@ -204,7 +200,7 @@ internal static class OverlayBuild
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
             var functions=FunctionCreation.Admit(captured);
             var targetBodies=TargetBodySpec.Admit(captured,functions);
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects,
+            return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
                 targetBodies,targetBodies?.Created(journal).ToArray()??[]);
         });
@@ -288,9 +284,10 @@ internal static class OverlayBuild
                     File.WriteAllBytes(path,bytes);files[path]=bytes;
                 }
             }
-            if (graph is not null)
+            foreach(var confirmed in graphs)
             {
-                string path = Destination(graphPath!);
+                var graph=confirmed.Graph;
+                string path = Destination(confirmed.Path);
                 if (!System.Text.Json.Nodes.JsonNode.DeepEquals(graph, ObservedBlueprint.ParseObject(files[path])))
                 {
                     byte[] graphBytes = Encoding.UTF8.GetBytes(graph.ToJsonString());
@@ -368,13 +365,14 @@ internal static class OverlayBuild
     {
         var (identity, blueprint, graph) = ReadExact(store, revision, (baseline, scope, journal, _) =>
         {
-            var compound = baseline.Compound;
-            if (compound?.Imported is not { } imported || implementation != compound.ObjectId)
+            var scopeIndex=new BlueprintScopeIndex(baseline,[]);
+            var selected=scopeIndex.FindScope(implementation);
+            if (selected?.Compound.Imported is not { } imported)
                 throw new InvalidOperationException("Selected declared Blueprint required");
             var sources = new Dictionary<string, byte[]>(imported.Sources, StringComparer.Ordinal);
-            foreach (var edit in AuthoredChanges(baseline, journal).Where(edit => edit.Source.Target.ObjectId == compound.ObjectId && edit.Source.Node is not null))
-                sources[edit.Source.Node!] = edit.Source.Replace(sources[edit.Source.Node!], edit.Text);
-            return (scope, imported with { Sources = sources }, compound.View(journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean()));
+            foreach (var edit in AuthoredChanges(baseline, journal).Where(edit => edit.Source.Target.ObjectId == implementation && edit.Source.Node is not null))
+                sources[edit.Source.Node!] = edit.Inserted is { } inserted?inserted.Record(edit.Text):edit.Source.Replace(sources[edit.Source.Node!], edit.Text);
+            return (scope, imported with { Sources = sources }, selected.View(journal.Get(selected.Group).Value.GetBoolean(),journal));
         });
         var receipt = blueprint.Lower(graph);
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision, implementation, receipt.BodyHash, receipt.Nodes },

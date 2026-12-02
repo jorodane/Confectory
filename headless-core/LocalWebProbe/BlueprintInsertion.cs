@@ -38,16 +38,16 @@ internal sealed class BlueprintInsertion
             foreach(var target in adjacent)links[target]=[cell.Presence,..links.GetValueOrDefault(target,[])];
         }
     }
-    public static BlueprintInsertion? Admit(OverlayCompound? compound,ReconstructionInputs? inputs)
+    public static BlueprintInsertion? Admit(OverlayCompound? compound,ReconstructionInputs? inputs,string? graphPath=null)
     {
-        // Only explicit authored + child editing approval of a registered
-        // owned serial graph. Other graph and synthetic modes are unchanged.
+        // Only authored + child editing approval of a registered owned
+        // serial graph (explicit or derived from the integrated admission).
         if(compound?.Imported is not { } observed||inputs?.Selection is not
             {Authored:true,CompoundChildren:true,GraphPath:not null} selection)return null;
         var original=compound.View(true);var removed=compound.View(false);
         var nodeIds=BlueprintTree.Nodes(original).Select(row=>row.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var paths=inputs.Files.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string graphDir=DeclarationInventory.DirectoryPart(selection.GraphPath).Replace('\\','/');
+        string graphDir=DeclarationInventory.DirectoryPart(graphPath??selection.GraphPath).Replace('\\','/');
         var candidates=new List<Slot>();
         foreach(var edge in original["edges"]!.AsArray().OfType<JsonObject>())
         {
@@ -176,6 +176,8 @@ internal sealed class BlueprintInsertion
             ["arguments"]=new JsonObject()
         });
     }
+    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys)
+        .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
     public IEnumerable<Slot> Slots(string objectId)=>slots.Values.Where(slot=>slot.Target.ObjectId==objectId);
     public IEnumerable<Slot> Active(RevisionJournal journal)=>slots.Values.Where(slot=>journal.Contains(slot.Target));
     public Slot? Find(RevisionTarget target)=>slots.GetValueOrDefault(target);

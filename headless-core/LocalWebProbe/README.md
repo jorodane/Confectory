@@ -1964,15 +1964,18 @@ authored functions, and two serial compound Blueprints.
   read-only; pack metadata and external implementation descriptors
   contain no body text. The existing limited reader does not
   automatically gain schema/pack/function access.
-* The current journal still has one editable Blueprint graph scope.
-  The first eligible local direct common serial compound graph and
-  its compound are selected deterministically. Further admitted
-  graphs of that same proven shape are captured exactly for Build
-  and appear as read-only implementation descriptors (not a full
-  graph editor). Unproven graph shapes, inherited implementations,
-  unsupported declaration kinds or inputs outside the approved root
-  remain explicit admission failures. Opaque C# does not gain
-  reference-safe destructive operations through automatic selection.
+* Every eligible local direct common serial compound Blueprint now
+  has an independent editable scope under the same journal. Each
+  scope uses the namespace-qualified implementation ID plus its
+  existing local node, group and edge-slot IDs; equal local IDs in
+  different graphs cannot overlap. The first proven removable
+  compound within each graph and its separately admitted serial
+  insertion/deletion positions use the original graph model. External
+  pack implementations remain read-only. Unproven graph shapes,
+  inherited implementations, unsupported declaration kinds or
+  inputs outside the approved root remain explicit admission failures.
+  Opaque C# does not gain reference-safe destructive operations
+  through automatic selection.
 * Connect returns only authorized catalog IDs, capabilities,
   versioned schema descriptors and permitted schema-evolution
   metadata; not object values or function body contents. A schema
@@ -1985,14 +1988,47 @@ authored functions, and two serial compound Blueprints.
   only after consent and confirmed deltas are delivered after
   journal persistence.
 * The same cumulative approved acceptance exercises independent
-  object edits, body text edits, shared schema evolution, selected
-  Blueprint insertion, readonly external/inherited declarations,
-  schema cache reuse and closed-window cache updates, restart
-  without the original source, and explicit real Builder/Run
-  consuming both graphs. Save does not reread original source,
+  object edits, body text edits, shared schema evolution, two
+  independent Blueprint insertions with identical local edge IDs,
+  readonly external/inherited declarations, schema cache reuse and
+  closed-window cache updates, restart without the original source,
+  and explicit real Builder/Run consuming both graphs before and
+  after grouped removal/Undo of one. Save does not reread original source,
   compile or open project DLLs. Original source bytes stay intact.
 
 This remains a loopback, host-approved bounded adapter, not general
 project migration, arbitrary graph execution or production access
 control. Native Windows execution of this increment requires its
 own verification; win-x64 compilation is not that verification.
+
+#### Multiple editable Blueprint scopes
+
+The new integrated admission uses a distinct approved scope identity.
+Existing single-graph integrated stores remain bound to their original
+approval and journal; no implicit upgrade, new targets, or source
+migration occurs on resume. A new integrated inspection lists all
+editable implementations in `blueprints`; the legacy first-graph
+fields remain for compatibility.
+
+The scope index derives graph paths and editable targets from exact
+captured declarations and graph/node records. The server routes
+validation, proposals, source edits, independent insertion slots,
+group deletion/Undo, and confirmed graph notices by implementation
+ID. Every graph has a derived monotonic `graphRevision` (sum of its
+confirmed group, insertion-marker and cell-presence target versions).
+Normal source changes and structural changes in other graphs do not
+advance it. This is a view ordering guard, not a blanket lock: the
+existing exact affected-target version vector still governs overlap.
+
+The cumulative approved test uses two real-format local Blueprint
+implementations with identical local node and edge IDs. Two writers
+edit both child bodies and insert at both matching positions; a
+draft in the second graph does not trigger a review or modify the
+first graph's grouped removal. The test restarts with the first group
+removed, verifies both graphs through native lowering and explicit
+Build/Run, restores the group in one confirmed operation, restarts,
+and builds/runs both again. Original bytes remain untouched. This
+does not introduce arbitrary graph forms or allow removing every
+possible nested compound; only the existing proven serial shape,
+one admitted root compound per implementation, and independently
+admitted ordinary root cells/edges are writable.

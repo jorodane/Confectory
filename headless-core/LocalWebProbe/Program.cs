@@ -32,7 +32,7 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     {
         if(args.Length!=required||objectSchema is not null||authoredMode||childMode||schemaMode||dynamicMode)
             throw new ArgumentException("Integrated mode derives capabilities; do not specify individual scopes");
-        objectSchema=ObjectCreationSpec.AutoScope;authoredMode=true;
+        objectSchema=ObjectCreationSpec.MultiScope;authoredMode=true;
     }
     if (args.Length != required && args.Length != required + 2)
         throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated]");
@@ -53,7 +53,8 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
             authored=captured.Selection?.Authored??authoredMode,compoundChildren=captured.Selection?.CompoundChildren??childMode,
             schemaFields=schemaMode,dynamicFields=dynamicMode,objectSchema,
             integrated,derivedAnchor=integrated?captured.ObjectCreation()?.Anchor:null,
-            implementation=captured.Selection?.Implementation,cell=captured.Selection?.Cell }));
+            implementation=captured.Selection?.Implementation,cell=captured.Selection?.Cell,
+            blueprints=integrated?captured.EditableBlueprints().Select(row=>new {id=row.Blueprint.Implementation,cell=row.Blueprint.Cell}).ToArray():null }));
     }
     else await TargetCollaborationProbe.Run(args[3], approvedPort, 0, create: true, overlay: true, imported: baseline);
     return;

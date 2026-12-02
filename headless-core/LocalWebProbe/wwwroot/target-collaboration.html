@@ -225,7 +225,8 @@ function clean(field){
   }else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
 }
 function setSaved(field,saved){
-  if(saved.version<field.saved.version)return;
+  if(saved.version<field.saved.version||field.type==='compound'&&
+    (saved.graphRevision??0)<(field.saved.graphRevision??0))return;
   field.saved=saved;
   if(!field.dirty||matchesInput(field,saved.value))clean(field)
   for(const peer of relatedFields(field))if(!peer.dirty)peer.baseBasis=currentBasis(peer);
@@ -590,7 +591,9 @@ function handle(event){
   }
   if(event.kind==='graph-updated'){
     const group=row.fields.get(event.field);
-    if(group&&group.saved.version===event.version){group.saved={...group.saved,graph:event.graph};renderAffected(group)}
+    if(group&&group.saved.version===event.version&&(event.graphRevision??0)>=(group.saved.graphRevision??0)){
+      group.saved={...group.saved,graph:event.graph,graphRevision:event.graphRevision};renderAffected(group)
+    }
     return;
   }
   const functionForm=row.fields.get('function:new');
@@ -679,7 +682,7 @@ function handle(event){
   }else if(event.kind==='committed'){
     if(field.pending?.id===event.proposal){field.pending=null;field.dirty=false}
     if(field.incoming?.id===event.proposal)field.incoming=null;
-    setSaved(field,{version:event.version,value:event.value,graph:event.graph});
+    setSaved(field,{version:event.version,value:event.value,graph:event.graph,graphRevision:event.graphRevision});
     field.state.textContent=field.dirty?'확정값 변경 · 초안 보존':'확정 저장';
   }
 }

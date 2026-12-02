@@ -2641,8 +2641,9 @@ def auto_integrated_acceptance(root,pw):
     info=json.loads(subprocess.check_output(inspect));assert info==json.loads(subprocess.check_output(inspect))
     approval=info["approval"]
     def id(name):return "Integrated.App::"+name
-    anchor=id("Anchorone");other=id("Other");schema=id("PairSchema");graph=id("FirstBody");bonus=id("BonusBody")
+    anchor=id("Anchorone");other=id("Other");schema=id("PairSchema");graph=id("FirstBody");bonus=id("BonusBody");second=id("SecondBody")
     assert info["integrated"] and info["derivedAnchor"]==anchor and info["implementation"]==graph and info["cell"]=="group"
+    assert info["blueprints"]==[{"id":graph,"cell":"group"},{"id":second,"cell":"group"}]
     browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
         (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
     def enter(url,token):
@@ -2661,7 +2662,53 @@ def auto_integrated_acceptance(root,pw):
     def confirm(page,target,name,value):confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False))
     def save(row):row.get_by_role("button",name="저장",exact=True).click()
     def schema_view(page,target):return json.loads(field(page,target,"$definition").locator("textarea").input_value())
-    inserted='Console.WriteLine("auto integrated cell"); return;'
+    inserted='Console.WriteLine("first inserted"); return;'
+    inserted_second='Console.WriteLine("second inserted"); return;'
+    first_child='Console.WriteLine("first child"); return;'
+    second_child='Console.WriteLine("second child"); return;'
+    second_latest='Console.WriteLine("second latest"); return;'
+    slot_name="insert:after:exit:return";child_name="node:group/tail"
+    def graph_view(page,target):
+        return page.evaluate("""target=>{const saved=windows.get(target).fields.get('group').saved;
+            return {version:saved.graphRevision,graph:saved.graph}}""",target)
+    def wait_graph(page,target,version):
+        page.wait_for_function("""([target,version])=>windows.get(target)?.fields.get('group').saved.graphRevision===version""",arg=[target,version])
+        return graph_view(page,target)
+    def group_save(page,target,value):
+        row=field(page,target,"group");row.locator("select").select_option("true" if value else "false")
+        row.get_by_role("button",name="그룹 Undo 저장" if value else "복합 셀 삭제 저장").click()
+    def run_revision(revision,lines,first_present):
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==lines,receipt["stdout"]
+            elements={row["id"]:row for row in json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))["elements"]}
+            assert elements[anchor]["typedData"]["Count"]["scalar"]==17
+            assert elements[other]["typedData"]["Name"]["scalar"]=="한글 fixture"
+            assert all(elements[id(name)]["typedData"]["Extra"]["scalar"] is True for name in ("Anchorone","Anchortwo"))
+            out=Path(receipt["output"])
+            first_graph=json.loads((out/"alpha/graph.json").read_text(encoding="utf-8"))
+            second_graph=json.loads((out/"beta/graph.json").read_text(encoding="utf-8"))
+            assert any(node["id"]=="group" for node in first_graph["nodes"])==first_present
+            assert any(node["id"]=="group" for node in second_graph["nodes"])
+            first_node=next(node for node in first_graph["nodes"] if node.get("intent")=="Inserted code cell")
+            second_node=next(node for node in second_graph["nodes"] if node.get("intent")=="Inserted code cell")
+            assert first_node["id"]!=second_node["id"]
+            assert json.loads((out/"alpha"/first_node["implementation"]).read_text(encoding="utf-8"))["source"]==inserted
+            assert json.loads((out/"beta"/second_node["implementation"]).read_text(encoding="utf-8"))["source"]==inserted_second
+            assert json.loads((out/"alpha/other-tail.node.json").read_text(encoding="utf-8"))["source"]==first_child
+            assert json.loads((out/"beta/other-tail.node.json").read_text(encoding="utf-8"))["source"]==second_latest
+            for target in (graph,second):
+                lower=json.loads(subprocess.check_output([dotnet,str(dll),"--lower-overlay-blueprint-test",str(store),str(revision),target]))
+                assert (("group/tail" in lower["nodes"])==(target==second or first_present))
+                assert (first_node if target==graph else second_node)["id"] in lower["nodes"]
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+
     try:
         with server(source,store,project=project,integrated=True) as (url,tokens,trace):
             a,p,boot=enter(url,tokens["writerA"]);b,q,boot_b=enter(url,tokens["writerB"])
@@ -2677,20 +2724,23 @@ def auto_integrated_acceptance(root,pw):
                 assert not entries[id("Base")]["canWrite"] and entries[id("Child")]["inherited"] and not entries[id("Child")]["canWrite"]
                 assert entries["Integrated.Lib::External"]["ownership"]=="registered-pack" and not entries["Integrated.Lib::External"]["canWrite"]
                 assert entries["pack:Integrated.Lib"]["kind"]=="pack"
-                assert entries[graph]["kind"]==entries[id("SecondBody")]["kind"]=="blueprint" and not entries[id("SecondBody")]["canWrite"]
+                assert entries[graph]["kind"]==entries[id("SecondBody")]["kind"]=="blueprint" and entries[second]["canWrite"]
                 assert all(not item["canWrite"] for item in boot_r["catalog"])
                 assert len(boot_l["catalog"])==1
                 reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
                 assert open_id(p,schema)["schemaVersion"]==next(item["version"] for item in boot["schemas"] if item["id"]==schema)
                 assert schema_view(p,schema)["fields"][0]["name"]=="Count"
                 for target in (anchor,other,bonus,graph):open_id(p,target)
-                for target in (anchor,other,bonus,graph,id("Anchortwo")):open_id(r,target)
+                for target in (anchor,other,bonus,graph,second,id("Anchortwo")):open_id(r,target)
                 for target in (id("Child"),"Integrated.Lib::External","Integrated.Lib::ExternalBody","pack:Integrated.Lib",id("SecondBody")):open_id(q,target)
                 assert field(q,id("Child"),"Count").locator("input").is_disabled()
                 assert field(q,"Integrated.Lib::External","Count").locator("input").is_disabled()
                 assert field(q,"Integrated.Lib::ExternalBody","$definition").locator("textarea").is_disabled()
-                assert field(q,id("SecondBody"),"$definition").locator("textarea").is_disabled()
-                assert "blueprint"==schema_view(q,id("SecondBody"))["kind"]
+                assert not field(q,second,child_name).locator("textarea").is_disabled()
+                assert field(r,second,child_name).locator("textarea").is_disabled()
+                assert graph_view(p,graph)["version"]==graph_view(q,second)["version"]==1
+                assert graph_view(p,graph)["graph"]==json.loads(original[Path("alpha/graph.json")])
+                assert graph_view(q,second)["graph"]==json.loads(original[Path("beta/graph.json")])
                 open_id(q,other);open_id(q,bonus)
                 posts=[];notices=[]
                 for page in (p,q,r):
@@ -2716,7 +2766,32 @@ def auto_integrated_acceptance(root,pw):
                 assert "schemaVersion" in open_id(q,schema) and {f["name"] for f in schema_view(q,schema)["fields"]}=={"Count","Extra"}
                 open_id(q,anchor)
                 assert q.evaluate("schemaEditBootstrap.get('PairSchema').fields.Extra")=="bool"
-                slot=field(p,graph,"insert:after:exit:return");slot.locator("textarea").fill(inserted);save(slot);confirm(r,graph,"insert:after:exit:return",inserted)
+                # Coincident node and edge IDs are separate semantic targets.
+                x=field(p,graph,child_name);y=field(q,second,child_name)
+                before_posts=len(posts);x.locator("textarea").fill(first_child);y.locator("textarea").fill(second_child)
+                assert len(posts)==before_posts
+                save(x);save(y);confirm(r,graph,child_name,first_child);confirm(r,second,child_name,second_child)
+                assert graph_view(r,graph)["version"]==graph_view(r,second)["version"]==1
+                x=field(p,graph,slot_name);y=field(q,second,slot_name)
+                x.locator("textarea").fill(inserted);y.locator("textarea").fill(inserted_second);save(x);save(y)
+                confirm(r,graph,slot_name,inserted);confirm(r,second,slot_name,inserted_second)
+                first_view=wait_graph(r,graph,2);second_view=wait_graph(r,second,2)
+                assert first_view["graph"]["nodes"][-1]["id"]!=second_view["graph"]["nodes"][-1]["id"]
+                # Open both in the same client. A second-graph draft with the
+                # same child ID must not become an overlap of the first graph.
+                open_id(q,graph)
+                y=field(q,second,child_name);y.locator("textarea").fill(second_latest)
+                before_posts=len(posts);group_save(p,graph,False)
+                confirmed(r,graph,"group","복합 셀 제거")
+                deleted_view=wait_graph(r,graph,3)
+                assert not any(node["id"]=="group" for node in deleted_view["graph"]["nodes"])
+                assert graph_view(r,second)==second_view
+                assert y.locator("textarea").input_value()==second_latest
+                assert all(route!="submit" or body["id"]==graph for route,body in posts[before_posts:])
+                save(y);confirm(r,second,child_name,second_latest)
+                assert graph_view(r,second)==second_view
+                assert all(all(item["id"]==event["id"] for item in event.get("affected",[]))
+                    for event in notices if event.get("kind")=="proposal" and event.get("id") in (graph,second))
                 assert all(set(body)=={"id","field","version"} or set(body)=={"id","field","version","basis"} for route,body in posts if route=="propose")
                 assert all("value" not in event for event in notices if event.get("kind")=="proposal")
                 assert snapshot(source)==original
@@ -2727,27 +2802,44 @@ def auto_integrated_acceptance(root,pw):
             a,p,boot=enter(url,tokens["writerA"])
             try:
                 assert any(item["id"]==schema and any(f["name"]=="Extra" for f in item["definition"]["fields"]) for item in boot["schemas"])
-                for target in (anchor,other,bonus,graph,id("Anchortwo")):open_id(p,target)
+                for target in (anchor,other,bonus,graph,second,id("Anchortwo")):open_id(p,target)
                 confirm(p,anchor,"Count",17);confirm(p,other,"Name","한글 fixture")
                 confirm(p,anchor,"Extra",True);confirm(p,id("Anchortwo"),"Extra",True)
-                confirm(p,bonus,"body:common","return 7;");confirm(p,graph,"insert:after:exit:return",inserted)
+                confirm(p,bonus,"body:common","return 7;");confirm(p,graph,slot_name,inserted)
+                confirm(p,second,slot_name,inserted_second);confirm(p,graph,child_name,first_child);confirm(p,second,child_name,second_latest)
+                assert graph_view(p,graph)==deleted_view and graph_view(p,second)==second_view
+                assert field(p,graph,child_name).locator("textarea").is_disabled()
             finally:a.close()
-        revision=5
-        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
-        before=snapshot(store)
-        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
-            capture_output=True,text=True,timeout=180)
-        assert result.returncode==0,result.stderr
-        receipt=json.loads(result.stdout)
-        try:
-            assert receipt["stdout"].splitlines()==["auto integrated cell","first=11; second=11; bonus=7; external=30"]
-            elements={row["id"]:row for row in json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))["elements"]}
-            assert elements[anchor]["typedData"]["Count"]["scalar"]==17
-            assert elements[other]["typedData"]["Name"]["scalar"]=="한글 fixture"
-            assert all(elements[id(name)]["typedData"]["Extra"]["scalar"] is True for name in ("Anchorone","Anchortwo"))
-            assert snapshot(store)==before and snapshot(offline)==original
-        finally:shutil.rmtree(receipt["output"])
-        print("PASS integrated automatic admission: distinct project, local and imported descriptors, versioned schema bootstrap/reuse, selected graph and second read-only graph, independent values/body/schema/graph, restart and explicit Build/Run")
+        # Four non-graph saves, two child edits, two insertions, one
+        # compound deletion and one independent second-graph source edit.
+        run_revision(10,["first inserted","second latest","second inserted","first=11; second=11; bonus=7; external=30"],False)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p,boot=enter(url,tokens["writerA"]);b,q,boot_b=enter(url,tokens["writerB"])
+            try:
+                for page in (p,q):
+                    open_id(page,graph);open_id(page,second)
+                group_save(p,graph,True);confirmed(q,graph,"group","복합 셀 포함")
+                restored=wait_graph(q,graph,4)
+                assert restored["graph"]==first_view["graph"] and graph_view(q,second)==second_view
+                # An exact retry of the older removal is a receipt, not
+                # a graph view with the newer structural revision.
+                removal=next(body for route,body in posts if route=="submit" and body["id"]==graph and body["field"]=="group")
+                before=snapshot(store)
+                retry=p.evaluate("""async ([token,body])=>{const response=await fetch('/api/submit',{method:'POST',
+                    headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify(body)});return [response.status,await response.json()]}""",[tokens["writerA"],removal])
+                assert retry[0]==200 and retry[1]["value"] is False and retry[1]["graph"] is None and retry[1]["graphRevision"] is None
+                assert snapshot(store)==before and wait_graph(p,graph,4)==restored
+                confirm(q,graph,child_name,first_child);confirm(q,second,child_name,second_latest)
+            finally:a.close();b.close()
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p,boot=enter(url,tokens["writerA"])
+            try:
+                open_id(p,graph);open_id(p,second)
+                assert graph_view(p,graph)==restored and graph_view(p,second)==second_view
+            finally:a.close()
+        run_revision(11,["first child","first inserted","second latest","second inserted","first=11; second=11; bonus=7; external=30"],True)
+        print("PASS integrated automatic admission: two editable namespaced graphs, same node/edge IDs, disjoint drafts and structural revisions, grouped removal/Undo isolation, replay and explicit Build/Run of both")
     finally:browser.close()
 
 

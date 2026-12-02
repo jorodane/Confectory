@@ -63,7 +63,7 @@ internal sealed partial record ReconstructionInputs
     public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) AdmitApproved(
         string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false, string? objectSchema = null)
     {
-        var (inventory, selection, files, _, _, _) = Capture(project, implementation, cell, observe, authored, compoundChildren, schemaFields, dynamicFields, objectSchema);
+        var (inventory, selection, files, _, _, _, _) = Capture(project, implementation, cell, observe, authored, compoundChildren, schemaFields, dynamicFields, objectSchema);
         var tools = ToolNames.ToDictionary(name => name, name => JsonData.HashBytes(Resource(name)), StringComparer.Ordinal);
         string digest = ApprovalDigest(selection, files, tools);
         if (expected is not null && expected != digest)
@@ -83,7 +83,7 @@ internal sealed partial record ReconstructionInputs
     void VerifyApprovedSources()
     {
         var selection = Selection!;
-        var (_, actual, files, _, _, _) = Capture(selection.Project, selection.Implementation, selection.Cell,
+        var (_, actual, files, _, _, _, _) = Capture(selection.Project, selection.Implementation, selection.Cell,
             path => Files.TryGetValue(Canonical(path), out var bytes) ? bytes :
                 throw new InvalidDataException("Missing approved input"), selection.Authored, selection.CompoundChildren, selection.SchemaFields, selection.DynamicFields, selection.ObjectSchema);
         if (actual != selection || files.Count != Files.Count ||
@@ -92,11 +92,14 @@ internal sealed partial record ReconstructionInputs
             throw new InvalidDataException("Approved reconstruction input identity changed");
     }
 
-    static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files, AuthoredSourceTarget[] Authored, SchemaAddTarget[] Schemas, ObjectCreationSpec? Creation)
+    internal sealed record EditableBlueprint(ObservedBlueprint Blueprint,string Path);
+
+    static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files, AuthoredSourceTarget[] Authored, SchemaAddTarget[] Schemas, ObjectCreationSpec? Creation, EditableBlueprint[] Graphs)
         Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema)
     {
         projectFile = ApprovedPath("", projectFile, ".cproj");
-        bool auto=objectSchema==ObjectCreationSpec.AutoScope;
+        bool auto=ObjectCreationSpec.Integrated(objectSchema);
+        bool multiple=objectSchema==ObjectCreationSpec.MultiScope;
         if(auto)
         {
             // Replay derives the same selected anchor and Blueprint from
@@ -172,6 +175,7 @@ internal sealed partial record ReconstructionInputs
         bool removalProof = !authored && manifests.Count==1;
         var authoredTargets = new List<AuthoredSourceTarget>();
         ObservedBlueprint? blueprint = null;
+        var graphs=new List<EditableBlueprint>();
         string? graphPath = null;
         foreach (var (id, row) in (auto?declarations.OrderBy(pair=>pair.Key,StringComparer.Ordinal):declarations.AsEnumerable()))
         {
@@ -222,15 +226,20 @@ internal sealed partial record ReconstructionInputs
                 if(candidateCell is null)throw new InvalidDataException("Integrated admission supports proven serial compound Blueprints only");
                 var candidate=new ObservedBlueprint(id,candidateCell,feature.Text,row.Text,graphBytes,records);
                 candidate.Verify();
-                // Capture every admissible graph for the real Builder,
-                // but expose structural editing for one deterministic local
-                // graph under the existing single-graph journal model.
-                bool selected=!auto||blueprint is null&&id.StartsWith(project.Namespace+"::",StringComparison.Ordinal)&&
-                    feature.Element.Id.StartsWith(project.Namespace+"::",StringComparison.Ordinal);
+                // Capture every admissible graph for the real Builder.
+                // The new scope admits each owned implementation; the old
+                // scope must retain its exact first-graph approval and journal.
+                bool selected=!auto||(multiple||blueprint is null)&&id.StartsWith(project.Namespace+"::",StringComparison.Ordinal)&&
+                    feature.Element.Id.StartsWith(project.Namespace+"::",StringComparison.Ordinal)&&
+                    (!multiple||feature.Element.Parent is null);
                 if(selected)
                 {
-                    blueprint=candidate;graphPath=candidatePath;
-                    if(auto){implementation=id;cell=candidateCell;compoundChildren=true;}
+                    graphs.Add(new(candidate,candidatePath));
+                    if(blueprint is null)
+                    {
+                        blueprint=candidate;graphPath=candidatePath;
+                        if(auto){implementation=id;cell=candidateCell;compoundChildren=true;}
+                    }
                     if(authored)
                         foreach(var (key,bytes) in records)
                             if(compoundChildren||!key.StartsWith(candidateCell+"/",StringComparison.Ordinal))
@@ -258,7 +267,7 @@ internal sealed partial record ReconstructionInputs
         }
         var creation = creationScope is null ? null : ObjectCreationSpec.Admit(project, projectFile, creationScope, declarations.Values.Select(row => row.Element).ToArray(), files.Keys, removalProof);
         return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields, dynamicFields, objectSchema),
-            files, authoredTargets.ToArray(), schemaTargets, creation);
+            files, authoredTargets.ToArray(), schemaTargets, creation, graphs.ToArray());
     }
     internal IEnumerable<(Manifest Manifest,string Path)> CatalogManifests()
     {
@@ -277,6 +286,12 @@ internal sealed partial record ReconstructionInputs
     {
         string path=ApprovedPath(DeclarationInventory.DirectoryPart(manifestPath),locator.Path,".celem");
         return new Parser(LegacyRead.Decode(Files[path]),path).ParseElement();
+    }
+    internal EditableBlueprint[] EditableBlueprints()
+    {
+        if (Selection is not { } selection) return [];
+        return Capture(selection.Project,selection.Implementation,selection.Cell,path=>Files[Canonical(path)],
+            selection.Authored,selection.CompoundChildren,selection.SchemaFields,selection.DynamicFields,selection.ObjectSchema).Graphs;
     }
     public AuthoredSourceTarget[] AuthoredTargets()
     {

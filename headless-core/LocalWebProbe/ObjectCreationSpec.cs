@@ -32,6 +32,8 @@ internal sealed class ObjectCreationSpec
     sealed record RemovedField(string Type,Dictionary<string,JsonElement> Values);
     public const string PairScope = "@pair:";
     public const string AutoScope="@integrated";
+    public const string MultiScope="@integrated-multi";
+    public static bool Integrated(string? scope)=>scope is AutoScope or MultiScope;
     public bool Pair { get; }
     readonly HashSet<string> reserved;
     readonly HashSet<string> occupiedPaths;

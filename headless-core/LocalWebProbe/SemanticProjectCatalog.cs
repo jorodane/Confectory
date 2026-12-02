@@ -21,7 +21,7 @@ internal sealed class SemanticProjectCatalog
         var catalog=new SemanticProjectCatalog(inputs?.Selection is not null);
         if(inputs?.Selection is { } selection)
         {
-            bool integrated=selection.ObjectSchema==ObjectCreationSpec.AutoScope;
+            bool integrated=ObjectCreationSpec.Integrated(selection.ObjectSchema);
             foreach(var (manifest,path) in inputs.CatalogManifests())
             {
                 bool local=manifest.Kind=="project";
