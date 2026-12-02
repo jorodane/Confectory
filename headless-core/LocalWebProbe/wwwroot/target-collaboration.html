@@ -344,6 +344,7 @@ async function openObject(id){
     const response=await call('/api/open',{id});
     const card=document.createElement('section');card.className='window';card.dataset.id=id;
     const title=document.createElement('h3');title.textContent=id;
+    if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.textContent=' · '+response.entry.kind;title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
     const row={id,card,schema:response.schema,fields:new Map(),schemas:new Map((response.schemas||[]).map(schema=>[schema.name,schema]))};
     const close=button('닫기',async()=>{
@@ -366,7 +367,8 @@ $('connect').onclick=async()=>{
   try{
     const response=await call('/api/connect',{});
     session=response.session;canWrite=response.canWrite;connected=true;
-    $('objects').replaceChildren(...response.objects.map(id=>new Option(id,id)));
+    $('objects').replaceChildren();
+    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 브라우저 전용 오버레이 · 일반 프로젝트 읽기와 빌드는 원본을 사용합니다.';
     $('workspace').hidden=false;status('접속 완료 · '+response.participant);
@@ -459,8 +461,12 @@ function publishDynamic(row,name,saved){
   }else{if(field.removed){field.removed=false;field.restored=true}setSaved(field,saved)}
   renderAffected(field);
 }
-function addCatalogObject(id){
-  if(id&&![...$('objects').options].some(option=>option.value===id))$('objects').append(new Option(id,id));
+function addCatalogObject(id,entry){
+  if(id){
+    let option=[...$('objects').options].find(option=>option.value===id);
+    if(!option){option=new Option(id,id);$('objects').append(option)}
+    if(entry?.kind){option.dataset.kind=entry.kind;option.title=entry.kind+' · '+(entry.operations||[]).join(', ')}
+  }
   const row=windows.get(id);if(row){row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
 function removeCatalogObject(id){
@@ -480,7 +486,39 @@ function applySchemaView(row,schema){
   const form=[...row.fields.values()].find(field=>field.objectForm?.pair);
   if(form)refreshSchemaChoices(form.objectForm,row);
 }
+function declarationDraftClaims(field){
+  const ns=field.row.id.slice(0,field.row.id.lastIndexOf('::')+2);
+  if(field.type==='function-create')return field.functionForm.name.value?[ns+field.functionForm.name.value]:[];
+  if(field.type==='object-create'&&field.objectForm?.pair){
+    const form=field.objectForm,mode=form.mode.value;
+    if(mode==='pair')return [form.schemaName.value,form.name.value].filter(Boolean).map(name=>ns+name);
+    if(mode==='reuse')return form.name.value?[ns+form.name.value]:[];
+  }
+  return [];
+}
 function handle(event){
+  // Combined creation scopes share virtual declaration target identities.
+  // The server sends names/versions only, even to the other open creation
+  // window. Compare drafts here, never transmit their local values.
+  const claims=(event.affected||[]).filter(item=>item.field==='$declaration').map(item=>item.id);
+  if(event.kind==='proposal'&&claims.length){
+    if(!event.vote)return;
+    const forms=[...windows.values()].flatMap(row=>[...row.fields.values()]).filter(field=>field.dirty&&
+      (field.type==='function-create'||field.type==='object-create'));
+    const dirty=forms.find(field=>declarationDraftClaims(field).some(id=>claims.includes(id))||
+      field.type==='object-create'&&field.row.id===event.id&&creationTarget(event.field)&&objectOverlap(field,event.field));
+    if(dirty&&!dirty.incoming){
+      dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
+      dirty.state.textContent=event.participant+' · 겹치는 선언 초안';renderAffected(dirty);
+    }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:!dirty}).catch(e=>status(e.message));
+    return;
+  }
+  if(['cancelled','creation-committed','function-committed'].includes(event.kind)){
+    for(const row of windows.values())for(const field of row.fields.values())
+      if(field.incoming?.id===event.proposal&&field.incoming.targetId){
+        field.incoming=null;field.state.textContent=event.kind==='cancelled'?'제안 취소 · 초안 보존':'선언 확정 · 초안 보존';renderAffected(field);
+      }
+  }
   if(event.kind==='fields-removed'){
     for(const item of event.fields){
       const row=windows.get(item.id),field=row?.fields.get(item.field);
@@ -498,6 +536,12 @@ function handle(event){
   }
   if(event.kind==='field-created'){
     const row=windows.get(event.id);if(row&&!row.fields.has(event.field))publishDynamic(row,event.field,event);
+    return;
+  }
+  if(event.kind==='catalog-entry'){addCatalogObject(event.id,event.entry);return}
+  if(event.kind==='catalog-definition'){
+    const field=windows.get(event.id)?.fields.get(event.field);
+    if(field)setSaved(field,{version:event.version,value:event.value,graph:null});
     return;
   }
   if(event.kind==='object-created'){addCatalogObject(event.id);return}

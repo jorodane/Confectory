@@ -1765,8 +1765,7 @@ supported by this proof.
 
 #### Create a local typed function and common implementation
 
-In the existing exact-approved `--authored` mode (without the separate
-schema/object declaration-edit scopes), the probe exposes a **new
+In the existing exact-approved `--authored` mode (including the combined pair-creation scope described below), the probe exposes a **new
 function + common implementation + entry import** form on the admitted
 local entry implementation. The existing entry must have a direct
 local self-provided function contract and a single common C# body.
@@ -1871,3 +1870,63 @@ implementation; selecting a different caller needs a separate
 global declaration-claim/caller-authorization and overlap contract
 so two windows cannot claim the same function through different
 callers.
+
+
+#### Common admitted catalog and combined project editing
+
+The project connection and Open responses now include semantic catalog
+entries (`id`, declaration kind, permitted operation categories and
+write availability) derived from the admitted declaration inventory
+and actual editor descriptors, not demonstration IDs. Existing
+project-local schema and function declarations can be opened as
+read-only definition views; registered objects, authored implementations
+and the selected Blueprint continue to expose their authorized
+per-field editing controls through the same Open/Propose/Submit
+model. The existing object ID list remains compatible. Catalog
+publication is permission-filtered, including newly confirmed
+objects, functions, implementations and schemas. The limited role
+does not acquire new declaration access.
+
+A single approved project can now combine
+`--authored --compound-children --schema-object-create=<local anchor>`
+with the selected registered Blueprint. The explicit pair mode has a
+native declaration claim for every newly created schema/object;
+function creation already has an immutable contract receipt. A
+shared virtual declaration reservation identity connects these
+without changing their persisted receipt layouts. Each preflight
+checks exact claims in both namespaces of operation, and the journal
+replay performs the same contextual checks. A function command is
+validated by its exact four-target receipt, not by the unrelated
+object field validator; mixed or malformed receipts are rejected.
+Object creation and existing ordinary edit constraints are unchanged.
+
+Cross-kind proposals notify authorized writers with either creation
+anchor open, using only claimed declaration IDs and versions. Local
+forms compare their own draft names, not draft contents. A name
+shared by a function or schema/object draft requires local approval
+or rebuttal, and concurrent proposals for the same claim are
+refused. Disjoint names can be committed independently. The
+read-only schema view receives committed definition updates from
+the affected schema-state receipt. Authored projects do not acquire
+the closed-reference deletion proof merely by combining operations.
+
+The cumulative approved integration uses one normal-format
+disposable project and one journal: opens existing schema, object,
+function, implementation and Blueprint entries; checks cross-kind
+name rebuttal and exact claim refusal; creates a schema/object and
+function concurrently; edits their values and source independently;
+adds fields to a new schema and an existing local shared schema;
+inserts a native Blueprint code cell; edits the caller; restarts
+with the original source unavailable; then reconstructs the exact
+confirmed revision through the original Builder and runs it.
+Catalog metadata and definition updates are explicitly tested,
+including the limited role. No Save reads the original project or
+compiles/opens a project DLL. Original bytes remain unchanged.
+
+This is a composed, explicitly approved local editor subset, not
+a full editor migration. The host still selects a proven local
+pair anchor, a serial Blueprint and its compound, and the entry
+caller. The older single-consumer schema-edit/creation scope is
+not combined with this path; general inherited/foreign declarations,
+arbitrary callers/graphs, destructive reference migration, source
+export and native Windows verification remain outside this slice.

@@ -2465,6 +2465,168 @@ def target_body_acceptance(root,pw):
     finally:browser.close()
 
 
+def catalog_integration_acceptance(root,pw):
+    global approval
+    source=root/"catalog-integration-source";store=root/"catalog-integration-store"
+    shutil.copytree(root/"offline-source",source);project=source/project_name
+    text=project.read_text(encoding="utf-8").rstrip()
+    project.write_text(text[:-1]+'''
+        element SharedSchema schema "shared-schema.celem";
+        element SharedOne object "shared-one.celem"; element SharedTwo object "shared-two.celem";
+        always Sample.Warehouse::SharedOne; always Sample.Warehouse::SharedTwo;
+    }''',encoding="utf-8")
+    (source/"shared-schema.celem").write_text("schema Sample.Warehouse::SharedSchema { field Count single general int; }",encoding="utf-8")
+    (source/"shared-one.celem").write_text("object Sample.Warehouse::SharedOne { use schema Sample.Warehouse::SharedSchema; data Count = 3; }",encoding="utf-8")
+    (source/"shared-two.celem").write_text("object Sample.Warehouse::SharedTwo { use schema Sample.Warehouse::SharedSchema; data Count = 4; }",encoding="utf-8")
+    original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(project),str(store),graph_id,"group","--authored","--compound-children","--schema-object-create="+object_id]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def id(name):return "Sample.Warehouse::"+name
+    caller=id("MainBody");schema=id("Newkind");new_object=id("Newitem");function=id("Calculate");implementation=id("Calculate_Body")
+    def open_id(page,object_id,kind):
+        option=page.locator("#objects option").get_by_text(object_id,exact=True)
+        option.wait_for(state="attached")
+        if kind:page.wait_for_function("""([id,kind])=>[...document.querySelector('#objects').options].some(option=>option.value===id&&option.dataset.kind===kind)""",arg=[object_id,kind])
+        page.locator("#objects").select_option(object_id);page.locator("#open").click()
+        row=page.locator(f'.window[data-id="{object_id}"]');row.wait_for()
+        if kind:assert row.get_attribute("data-kind")==kind
+    def obj_form(page):return field(page,object_id,"object:new")
+    def function_form(page):return field(page,caller,"function:new")
+    def object_draft(page,mode,schema_name,name=None,field_name="Count",field_type="int",value="3"):
+        row=obj_form(page);row.locator('[data-part="mode"]').select_option(mode)
+        row.locator('[data-part="schema-name"]').fill(schema_name)
+        if name is not None:row.locator('[data-part="name"]').fill(name)
+        row.locator('[data-field-name="0"]').fill(field_name)
+        row.locator('[data-field-type="0"]').select_option(field_type)
+        row.locator('[data-field-value="0"]').fill(value);return row
+    def function_draft(page,name):
+        row=function_form(page);row.locator('[data-part="function-name"]').fill(name)
+        row.locator('[data-parameter-name="0"]').fill("value")
+        row.locator('[data-part="function-source"]').fill("return value + 1;");return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def ready(page,which):
+        page.wait_for_function("""selector=>document.querySelector(selector).value===''""",
+            arg='.field[data-field="object:new"] [data-part="schema-name"]' if which=="object" else '.field[data-field="function:new"] [data-part="function-name"]')
+    def confirm(page,object_id,name,text):confirmed(page,object_id,name,"확정값 "+json.dumps(text,ensure_ascii=False))
+    def definition(page,id):
+        return json.loads(field(page,id,"$definition").locator("textarea").input_value())
+    def propose(page,token,id,field,version=0):
+        return page.evaluate("""async ([token,id,field,version])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+            body:JSON.stringify({id,field,version})});return [response.status,(await response.json().catch(()=>({}))).code??null]}""",[token,id,field,version])
+    def catalog_assert(page):
+        for key,kind in ((object_id,"object"),(id("SettingsSchema"),"schema"),(id("Main"),"function"),(caller,"implementation"),(graph_id,"blueprint")):
+            assert page.locator(f'#objects option[value="{key}"]').get_attribute("data-kind")==kind
+    body='Console.WriteLine("calc=" + calls.Calculate.Invoke(4) + "; pair=" + calls.Pair.Invoke()); return 0;'
+    inserted='Console.WriteLine("integrated cell"); return;'
+    try:
+        with server(source,store,authored=True,children=True,pair_anchor=object_id) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"]);c,r=connect(browser,url,tokens["reader"])
+            try:
+                for page in(p,q,r):catalog_assert(page)
+                assert "create-schema-object" in p.locator(f'#objects option[value="{object_id}"]').get_attribute("title")
+                assert "create-function" in p.locator(f'#objects option[value="{caller}"]').get_attribute("title")
+                assert "blueprint-structure" in p.locator(f'#objects option[value="{graph_id}"]').get_attribute("title")
+                assert "create-function" not in r.locator(f'#objects option[value="{caller}"]').get_attribute("title")
+                open_id(p,id("SettingsSchema"),"schema");open_id(p,id("Main"),"function")
+                assert definition(p,id("SettingsSchema"))["fields"][0]["name"]=="Count"
+                assert definition(p,id("Main"))["signature"]=="() -> int"
+                assert field(p,id("SettingsSchema"),"$definition").locator("textarea").is_disabled()
+                open_id(q,caller,"implementation");open_id(r,caller,"implementation")
+                q.locator(f'.window[data-id="{object_id}"]').get_by_role("button",name="닫기",exact=True).click()
+                q.locator(f'.window[data-id="{object_id}"]').wait_for(state="detached")
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                x=object_draft(p,"pair","Newkind","Sharedname");y=function_draft(q,"Sharedname")
+                assert not posts;before=snapshot(store);save(x)
+                y.get_by_role("button",name="반박").wait_for()
+                assert propose(q,tokens["writerB"],caller,"function:create:Sharedname")==[409,"active_target_conflict"]
+                y.get_by_role("button",name="반박").click();x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert x.locator('[data-part="name"]').input_value()=="Sharedname" and y.locator('[data-part="function-name"]').input_value()=="Sharedname"
+                x.locator('[data-part="name"]').fill("Newitem");y.locator('[data-part="function-name"]').fill("Calculate")
+                save(x);save(y);ready(p,"object");ready(q,"function")
+                proposal=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="pair:create:Newkind:Sharedname")
+                assert {(item["id"],item["field"]) for item in proposal["affected"] if item["field"]=="$declaration"}=={(id("Newkind"),"$declaration"),(id("Sharedname"),"$declaration")}
+                assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                assert propose(q,tokens["writerB"],caller,"function:create:Newitem")==[409,"stale_revision"]
+                assert propose(p,tokens["writerA"],object_id,"pair:create:Calculate:Other")==[409,"stale_revision"]
+                for page in(p,q,r):
+                    open_id(page,new_object,"object");confirm(page,new_object,"Count",3)
+                    open_id(page,schema,"schema");assert definition(page,schema)["fields"]==[{"name":"Count","type":"int","kind":"general","cardinality":"single"}]
+                    open_id(page,function,"function");confirm(page,function,"$contract","(int value) -> int")
+                    open_id(page,implementation,"implementation");confirm(page,implementation,"body:common","return value + 1;")
+                x=field(p,new_object,"Count");y=field(q,implementation,"body:common")
+                x.locator("input").fill("17");y.locator("textarea").fill("return value * 2;");save(x);save(y)
+                confirm(r,new_object,"Count",17);confirm(r,implementation,"body:common","return value * 2;")
+                row=field(p,object_id,"Count");row.locator("input").fill("16");save(row);confirm(r,object_id,"Count",16)
+                row=object_draft(p,"field","Newkind",field_name="Flag",field_type="bool",value="true");save(row)
+                confirm(r,new_object,"Flag",True);ready(p,"object")
+                r.wait_for_function("""id=>JSON.parse(document.querySelector('.window[data-id="'+id+'"] .field[data-field="$definition"] textarea').value).fields.some(f=>f.name==='Flag')""",arg=schema)
+                assert propose(p,tokens["writerA"],object_id,"object:presence:Newkind:Newitem",1)==[409,"reference_unverified"]
+                open_id(p,id("SharedSchema"),"schema");open_id(r,id("SharedOne"),"object");open_id(r,id("SharedTwo"),"object")
+                row=object_draft(p,"field","SharedSchema",field_name="Extra",value="5");save(row)
+                confirm(r,id("SharedOne"),"Extra",5);confirm(r,id("SharedTwo"),"Extra",5);ready(p,"object")
+                p.wait_for_function("""id=>JSON.parse(document.querySelector('.window[data-id="'+id+'"] .field[data-field="$definition"] textarea').value).fields.some(f=>f.name==='Extra')""",arg=id("SharedSchema"))
+                slot=field(p,graph_id,"insert:after:exit:return");slot.locator("textarea").fill(inserted);save(slot)
+                confirm(r,graph_id,"insert:after:exit:return",inserted)
+                row=field(q,caller,"body:common");row.locator("textarea").fill(body);save(row);confirm(r,caller,"body:common",body)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"catalog-integration-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            try:
+                catalog_assert(p);open_id(p,new_object,"object");confirm(p,new_object,"Count",17);confirm(p,new_object,"Flag",True)
+                open_id(p,schema,"schema");assert {row["name"] for row in definition(p,schema)["fields"]}=={"Count","Flag"}
+                open_id(p,implementation,"implementation");confirm(p,implementation,"body:common","return value * 2;")
+                open_id(p,caller,"implementation");confirm(p,caller,"body:common",body)
+                confirm(p,graph_id,"insert:after:exit:return",inserted)
+                limited_context=browser.new_context();limited=limited_context.new_page()
+                try:
+                    limited.goto(url);limited.locator("#token").fill(tokens["limited"]);limited.locator("#connect").click()
+                    limited.locator("#scope").get_by_text("브라우저 전용 오버레이",exact=False).wait_for()
+                    assert all(limited.locator(f'#objects option[value="{key}"]').count()==0 for key in (new_object,schema,function,implementation))
+                finally:limited_context.close()
+            finally:a.close()
+        # One semantic history, one exact explicit reconstruction.
+        import struct
+        raw=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(raw):
+            size,inverse=struct.unpack_from("<ii",raw,pos);assert inverse==~size
+            commits.append(json.loads(raw[pos+8:pos+8+size]));pos+=8+size+32
+        assert [commit["Revision"] for commit in commits]==list(range(1,10))
+        revision=commits[-1]["Revision"]
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==["compound child","integrated cell","calc=8; pair=11"]
+            elements={row["id"]:row for row in json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))["elements"]}
+            assert elements[new_object]["typedData"]["Count"]["scalar"]==17 and elements[new_object]["typedData"]["Flag"]["scalar"] is True
+            assert elements[object_id]["typedData"]["Count"]["scalar"]==16
+            assert all(elements[id(name)]["typedData"]["Extra"]["scalar"]==5 for name in ("SharedOne","SharedTwo"))
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+        print("PASS common catalog: existing schema/function/object/Blueprint, cross-kind declaration claim, independent creation/edits, shared schema evolution, replay and actual Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -2675,6 +2837,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         authored_acceptance(root,pw)
         function_creation_acceptance(root,pw)
         target_body_acceptance(root,pw)
+        catalog_integration_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -2691,7 +2854,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

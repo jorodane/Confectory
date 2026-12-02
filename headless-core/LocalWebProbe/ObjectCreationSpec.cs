@@ -253,6 +253,7 @@ internal sealed class ObjectCreationSpec
     string? ObjectName(string id) => id?.StartsWith(projectNamespace + "::", StringComparison.Ordinal) == true &&
         CanName(id[(projectNamespace.Length + 2)..]) ? id[(projectNamespace.Length + 2)..] : null;
     RevisionTarget Marker(string key) => new(Anchor,IsReuse(key)?UsePrefix+key[4..]:IsPresence(key)?PresencePrefix+key[9..]:IsRemove(key)?RemovePrefix+key[7..]:IsRestore(key)?RestorePrefix+key[8..]:IsAddField(key)?FieldPrefix+key[6..]:MarkerPrefix+key);
+    public RevisionTarget[] DeclarationClaims(RevisionTarget target)=>Pair&&MarkerName(target) is { } key?Claims(key):[];
     RevisionTarget[] Claims(string key) => IsField(key)||IsPresence(key)?[]:IsReuse(key)?[new(Id(key),Claim)]:[new(SchemaFor(key),Claim),new(Id(key),Claim)];
     RevisionTarget EvolutionTarget(string key)=>new(SchemaFor(key),Evolution);
     static RevisionValue? Read(RevisionJournal journal,RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;

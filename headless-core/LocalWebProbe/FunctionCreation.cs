@@ -32,9 +32,11 @@ internal sealed class FunctionCreation
     }
     public static FunctionCreation? Admit(ReconstructionInputs? inputs)
     {
-        // Keep the declaration reservation boundary independent from other
-        // structural creation modes; authored Blueprint editing can coexist.
-        if(inputs?.Selection is not {Authored:true,ObjectSchema:null,SchemaFields:false} selection)return null;
+        // Pair mode has explicit declaration claims, which the shared
+        // reservation validator composes with this function receipt.
+        // The older sole-schema creation scope is not yet composable.
+        if(inputs?.Selection is not {Authored:true,SchemaFields:false} selection||
+            selection.ObjectSchema is { } scope&&!scope.StartsWith(ObjectCreationSpec.PairScope,StringComparison.Ordinal))return null;
         var project=new Parser(LegacyRead.Decode(inputs.Files[selection.Project]),selection.Project).ParseManifest();
         string prefix=project.Namespace+"::";
         string dir=DeclarationInventory.DirectoryPart(selection.Project).Replace('\\','/');

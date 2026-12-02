@@ -28,6 +28,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly BlueprintInsertion? insertion;
     readonly FunctionCreation? functions;
     readonly TargetBodySpec? targetBodies;
+    readonly DeclarationReservations reservations;
+    readonly SemanticProjectCatalog catalog;
     readonly string projectName;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
@@ -40,6 +42,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     sealed record Role(string Name, HashSet<string> Read, bool Write);
     sealed record ObjectCreatedNotice(string Kind,string Id);
+    sealed record CatalogEntryNotice(string Kind,string Id,SemanticProjectCatalog.Entry Entry);
     sealed record CreatedField(string Id,string Field,long Version,string Type,JsonElement Value);
     sealed record FieldsCreatedNotice(string Kind,CreatedField[] Fields);
     sealed record Notice(long Cursor, string Id, object Payload);
@@ -110,12 +113,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
             insertion = BlueprintInsertion.Admit(compound,baseline.Reconstruction);
             functions = FunctionCreation.Admit(baseline.Reconstruction);
             targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
+            reservations=new(creation,functions);
+            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,compound);
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
             AddRole("writerB",ids,true);
             AddRole("reader",ids,false);
             AddRole("limited",overlay ? ids.Skip(1).Take(1).ToArray() : [Id(1)],false);
+            foreach(var role in roles.Values.Where(FullRole))
+                role.Read.UnionWith(catalog.DefinitionIds);
 
             journalFile = directory.OpenJournal(create);
             try
@@ -125,7 +132,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true) && (insertion?.ValidateCommit(commit,state) ?? true) && (functions?.ValidateCommit(commit,state) ?? true) && (targetBodies?.ValidateCommit(commit,state) ?? true),
+                    }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (insertion?.ValidateCommit(commit,state) ?? true) && (targetBodies?.ValidateCommit(commit,state) ?? true),
                     createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
                 if (creation is not null)
                 {
@@ -142,6 +149,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         objectFields[id]=[..objectFields[id],field];
                     }
                     foreach (string name in creation.Created(journal).Where(name=>creation.Present(journal,name))) PublishObject(name);
+                    if(creation.Pair)
+                        foreach(var schema in creation.Schemas(journal))PublishSchema(schema,false);
                 }
                 if(insertion is not null)
                     foreach(var slot in insertion.Active(journal))PublishInsertedSource(slot);
@@ -156,6 +165,29 @@ internal sealed class TargetCollaborationProbe : IDisposable
         catch { directory.Dispose(); throw; }
     }
 
+    static bool FullRole(Role role)=>role.Name is "writerA" or "writerB" or "reader";
+    bool CatalogContains(string id)=>objectFields.ContainsKey(id)||catalog.ReadDefinition(id) is not null;
+    SemanticProjectCatalog.Entry Describe(Role role,string id)=>catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
+        FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,compound?.ObjectId==id);
+    void Advertise(Session session,string id,bool present=true)
+    {
+        Emit(session,new(id,""),new ObjectCreatedNotice(present?"object-created":"object-removed",id));
+        if(present)Emit(session,new(id,""),new CatalogEntryNotice("catalog-entry",id,Describe(session.Role,id)));
+    }
+    void PublishSchema(ObjectCreationSpec.SchemaView schema,bool notify)
+    {
+        bool added=catalog.SetSchema(schema);
+        if(catalog.ReadDefinition(schema.Id) is not { } definition)return;
+        foreach(var role in roles.Values.Where(FullRole))role.Read.Add(schema.Id);
+        if(!notify)return;
+        foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(schema.Id)))
+        {
+            if(added)Advertise(recipient,schema.Id);
+            if(recipient.Open.Contains(schema.Id))
+                Emit(recipient,new(schema.Id,"$definition"),new {kind="catalog-definition",id=schema.Id,field="$definition",definition.Version,definition.Value});
+        }
+    }
+
     void PublishTargetBody(TargetBodySpec.Slot slot)
     {
         var field=new TargetProjectField(slot.Target.FieldId,AuthoredSourceTarget.Type,true,journal.Get(slot.Target).Value);
@@ -167,6 +199,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         foreach(var item in new[]{functions!.ContractView(name,journal),functions.BodyView(name,journal)})
         {
+            catalog.Register(item.Id,item.Id==functions.ContractTarget(name).ObjectId?"function":"implementation");
             objectFields.Add(item.Id,item.Fields);
             foreach(var field in item.Fields)descriptors.Add(new(item.Id,field.Name),field);
             foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader"))role.Read.Add(item.Id);
@@ -186,6 +219,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     void PublishObject(string name)
     {
         string id = creation!.Id(name);
+        catalog.Register(id,"object");
         var fields = creation.ObjectFields(journal,name);
         objectFields.Add(id,fields);
         foreach(var field in fields) descriptors.Add(new(id,field.Name),field);
@@ -216,7 +250,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var session=new Session(NewId(),role);
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
-                objects=role.Read.Where(objectFields.ContainsKey).Order(StringComparer.Ordinal).ToArray(), projectOverlay, projectName });
+                objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName });
         }
     }
     IResult WithSession(HttpContext c,Func<Session,IResult> operation)
@@ -243,20 +278,27 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&
         ((creation?.MarkerName(target) is null && functions?.MarkerName(target) is null) || s.Role.Name is "writerA" or "writerB" or "reader"));
-    TargetBasis[] Affected(RevisionTarget target)=>functions?.MarkerName(target) is { } function?
-        functions.Affected(function).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)).ToArray():
-        (creation?.AffectedFields(target,journal)??[])
-        .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,creation!.AffectedVersion(target,item,journal))).ToArray();
+    TargetBasis[] Affected(RevisionTarget target)
+    {
+        var ordinary=functions?.MarkerName(target) is { } function?
+            functions.Affected(function).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)):
+            (creation?.AffectedFields(target,journal)??[]).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,creation!.AffectedVersion(target,item,journal)));
+        return ordinary.Concat(reservations.Claims(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,
+            journal.Contains(item)?journal.Get(item).Version:0))).Distinct().ToArray();
+    }
+    bool CreationViewer(Session session,RevisionTarget target)=>reservations.Claims(target).Length!=0&&
+        reservations.Anchors.Any(id=>session.Open.Contains(id)&&session.Role.Read.Contains(id));
     IEnumerable<Session> Viewers(RevisionTarget target,TargetBasis[] affected) => affected.Length==0?Viewers(target):
         sessions.Values.Where(s=>s.Role.Name is "writerA" or "writerB" or "reader")
             .Where(s=>s.Role.Read.Contains(target.ObjectId)&&
-                (s.Open.Contains(target.ObjectId)||affected.Any(item=>s.Open.Contains(item.Id)&&s.Role.Read.Contains(item.Id))));
+                (s.Open.Contains(target.ObjectId)||CreationViewer(s,target)||affected.Any(item=>s.Open.Contains(item.Id)&&s.Role.Read.Contains(item.Id))));
     IEnumerable<Session> Viewers(Proposal p)=>Viewers(p.Target,p.Affected);
     void EmitProposal(Session session,Proposal p,object payload)
     {
         // Route to a window the recipient is authorized to have open, while
         // retaining the exact anchor/semantic targets in the notice payload.
         string route=session.Open.Contains(p.Target.ObjectId)?p.Target.ObjectId:
+            CreationViewer(session,p.Target)?reservations.Anchors.First(id=>session.Open.Contains(id)&&session.Role.Read.Contains(id)):
             p.Affected.First(item=>session.Open.Contains(item.Id)&&session.Role.Read.Contains(item.Id)).Id;
         Emit(session,new(route,p.Target.FieldId),payload);
     }
@@ -285,7 +327,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     void ChangeMembership(string id)
     {
-        foreach(var p in proposals.Values.Where(p=>p.Target.ObjectId==id||p.Affected.Any(item=>item.Id==id)).ToArray())Cancel(p);
+        foreach(var p in proposals.Values.Where(p=>p.Target.ObjectId==id||p.Affected.Any(item=>item.Id==id)||reservations.Claims(p.Target).Length!=0&&reservations.Anchors.Contains(id,StringComparer.Ordinal)).ToArray())Cancel(p);
     }
     void Finish(Proposal p)
     {
@@ -302,13 +344,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
         if(journal.IsUncertain)return Results.Conflict(new {error="Stored state uncertain"});
-        if(!objectFields.ContainsKey(input.Id))return Results.Conflict(new {error="Object removed",code="object_removed"});
+        if(!CatalogContains(input.Id))return Results.Conflict(new {error="Object removed",code="object_removed"});
         if(!session.Open.Contains(input.Id))
         {
             if(session.Role.Write)ChangeMembership(input.Id);
             PurgeNotices(session,input.Id);
             session.Open.Add(input.Id);
         }
+        if(catalog.ReadDefinition(input.Id) is { } definition&&!objectFields.ContainsKey(input.Id))
+            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields=new Dictionary<string,object>{
+                ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}}});
         var fields=objectFields[input.Id].Where(field=>functions?.ImportName(new(input.Id,field.Name)) is null||
             session.Role.Name is "writerA" or "writerB" or "reader").ToDictionary(field=>field.Name, field=>
         {
@@ -347,9 +392,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             fields.Add(target.FieldId, new { saved.Version, addition.Value, addition.Type, canWrite = session.Role.Write, graph = (object?)null });
         }
         if(creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
-            return Results.Json(new {id=input.Id,fields,schemas=creation.Schemas(journal).ToArray()});
+            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
-        return schema is null ? Results.Json(new {id=input.Id,fields}) : Results.Json(new {id=input.Id,fields,schema});
+        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schema});
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -391,7 +436,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var fields=batch.Fields.Where(field=>session.Open.Contains(field.Id)&&session.Role.Read.Contains(field.Id)).ToArray();
                 if(fields.Length!=0)events.Add(new FieldsCreatedNotice(batch.Kind,fields));
             }
-            else if(session.Role.Read.Contains(notice.Id)&&(session.Open.Contains(notice.Id)||notice.Payload is ObjectCreatedNotice))
+            else if(session.Role.Read.Contains(notice.Id)&&(session.Open.Contains(notice.Id)||notice.Payload is ObjectCreatedNotice or CatalogEntryNotice))
                 events.Add(notice.Payload);
         }
         return Results.Json(new {cursor=session.Cursor,events});
@@ -408,6 +453,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(creation?.BlockReason(target,journal) is { } blocked)
             return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
+        if(!reservations.Available(target,journal.Contains))return Results.Conflict(new {error="Declaration name already claimed",code="stale_revision"});
         if(functions?.Available(target,journal)==false)return Results.Conflict(new {error="Function declaration or import already exists",code="stale_revision"});
         if(insertion?.Available(target,journal)==false)
             return Results.Conflict(new {error="Cell or adjacent execution position unavailable",
@@ -424,6 +470,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var affected=Affected(target);
         if(pending.ContainsKey(target) || Related(target).Any(pending.ContainsKey) ||
             creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)) ||
+            pending.Keys.Any(other=>reservations.Overlaps(target,other)) ||
             affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
             proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
@@ -436,7 +483,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && functions?.Available(p.Target,journal)!=false && insertion?.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && insertion?.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
         relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) && Affected(p.Target).SequenceEqual(p.Affected) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)
@@ -524,8 +571,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 string feature=functions!.ContractTarget(functionName).ObjectId,implementation=functions.BodyTarget(functionName).ObjectId;
                 foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(feature)))
                 {
-                    Emit(recipient,new(feature,""),new ObjectCreatedNotice("object-created",feature));
-                    Emit(recipient,new(implementation,""),new ObjectCreatedNotice("object-created",implementation));
+                    Advertise(recipient,feature);Advertise(recipient,implementation);
                 }
                 var import=functions.ImportView(functionName,journal);
                 foreach(var recipient in Viewers(p))
@@ -591,7 +637,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     // object cannot be opened or written, and is not listed.
                     foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(objectId)))
                     {
-                        Emit(recipient,new(objectId,""),new ObjectCreatedNotice(present?"object-created":"object-removed",objectId));
+                        Advertise(recipient,objectId,present);
                         if(recipient.Open.Contains(objectId))
                             Emit(recipient,new(objectId,""),new FieldsCreatedNotice(present?"fields-created":"fields-removed",changedFields.ToArray()));
                     }
@@ -635,11 +681,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     PublishObject(createdName);
                     createdId=creation.Id(createdName);
                     foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(createdId)))
-                        Emit(recipient,new(createdId,""),new ObjectCreatedNotice("object-created",createdId));
+                        Advertise(recipient,createdId);
                 }
                 if(creation.Pair)
                 {
                     var schema=creation.SchemaViewFor(createdName,journal)!;
+                    PublishSchema(schema,true);
                     foreach(var recipient in Viewers(target))
                         Emit(recipient,target,new {kind="schema-updated",id=target.ObjectId,schema});
                 }
