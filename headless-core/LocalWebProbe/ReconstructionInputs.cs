@@ -80,6 +80,62 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return bytes;
     }
 
+    public static void EmitIntegratedFixture()
+    {
+        var files=DeclaredBlueprintFixture.Files(false,"Integrated.App","First","FirstBody","alpha");
+        foreach(var pair in DeclaredBlueprintFixture.Files(false,"Integrated.App","Second","SecondBody","beta"))files.Add(pair.Key,pair.Value);
+        files.Add(ProjectFile, """
+            project Integrated.App version "1" {
+              standalone true; entry Integrated.App::Start;
+              registry Integrated.Lib "lib/pack.cpack"; dependency Integrated.Lib version "1";
+              registry Confectory.Build.DotNet "target/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+              target portable Confectory.Build.DotNet::Portable;
+              element BaseSchema schema "base-schema.celem"; element Base object "base.celem"; element Child object "child.celem";
+              element PairSchema schema "pair-schema.celem"; element Anchorone object "anchorone.celem"; element Anchortwo object "anchortwo.celem";
+              element OtherSchema schema "other-schema.celem"; element Other object "other.celem";
+              always Integrated.App::Base; always Integrated.App::Child; always Integrated.App::Anchorone;
+              always Integrated.App::Anchortwo; always Integrated.App::Other; always Integrated.Lib::External;
+              element Start function "start.celem"; element StartBody implementation "start-body.celem";
+              element Bonus function "bonus.celem"; element BonusBody implementation "bonus-body.celem";
+              element First function "alpha/pair.celem"; element FirstBody implementation "alpha/pair-body.celem";
+              element Second function "beta/pair.celem"; element SecondBody implementation "beta/pair-body.celem";
+            }
+            """);
+        files.Add("base-schema.celem","schema Integrated.App::BaseSchema { field Count single general int; }");
+        files.Add("base.celem","object Integrated.App::Base { use schema Integrated.App::BaseSchema; data Count = 5; }");
+        files.Add("child.celem","object Integrated.App::Child extends Integrated.App::Base { data Count = 6; }");
+        files.Add("pair-schema.celem","schema Integrated.App::PairSchema { field Count single general int; }");
+        files.Add("anchorone.celem","object Integrated.App::Anchorone { use schema Integrated.App::PairSchema; data Count = 3; }");
+        files.Add("anchortwo.celem","object Integrated.App::Anchortwo { use schema Integrated.App::PairSchema; data Count = 4; }");
+        files.Add("other-schema.celem","schema Integrated.App::OtherSchema { field Name single general string; field Flag single general bool; }");
+        files.Add("other.celem","object Integrated.App::Other { use schema Integrated.App::OtherSchema; data Name = \"initial\"; data Flag = false; }");
+        files.Add("bonus.celem","function Integrated.App::Bonus () -> int { provide Integrated.App::Bonus with Integrated.App::BonusBody; }");
+        files.Add("bonus-body.celem","implementation Integrated.App::BonusBody for Integrated.App::Bonus () -> int { body common \"bonus.csbody\"; }");
+        files.Add("bonus.csbody","return 2;");
+        files.Add("start.celem","function Integrated.App::Start () -> int { provide Integrated.App::Start with Integrated.App::StartBody; }");
+        files.Add("start-body.celem", """
+            implementation Integrated.App::StartBody for Integrated.App::Start () -> int {
+              import Integrated.App::First as First () -> int;
+              import Integrated.App::Second as Second () -> int;
+              import Integrated.App::Bonus as Bonus () -> int;
+              import Integrated.Lib::Externalfn as Externalfn () -> int;
+              body common "start.csbody";
+            }
+            """);
+        files.Add("start.csbody", """
+            Console.WriteLine("first=" + calls.First.Invoke() + "; second=" + calls.Second.Invoke() + "; bonus=" + calls.Bonus.Invoke() + "; external=" + calls.Externalfn.Invoke()); return 0;
+            """);
+        files.Add("lib/pack.cpack","pack Integrated.Lib version \"1\" { element ExternalSchema schema \"schema.celem\"; element External object \"object.celem\"; element Externalfn function \"function.celem\"; element ExternalBody implementation \"body.celem\"; }");
+        files.Add("lib/schema.celem","schema Integrated.Lib::ExternalSchema { field Count single general int; }");
+        files.Add("lib/object.celem","object Integrated.Lib::External { use schema Integrated.Lib::ExternalSchema; data Count = 9; }");
+        files.Add("lib/function.celem","function Integrated.Lib::Externalfn () -> int { provide Integrated.Lib::Externalfn with Integrated.Lib::ExternalBody; }");
+        files.Add("lib/body.celem","implementation Integrated.Lib::ExternalBody for Integrated.Lib::Externalfn () -> int { body common \"external.csbody\"; }");
+        files.Add("lib/external.csbody","return 30;");
+        var bytes=files.ToDictionary(pair=>pair.Key,pair=>Encoding.UTF8.GetBytes(pair.Value),StringComparer.Ordinal);
+        foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})bytes.Add("target/"+name,Resource(name));
+        Console.WriteLine(JsonSerializer.Serialize(bytes));
+    }
+
     public static void EmitFixture(bool expanded=false) =>
         Console.WriteLine(JsonSerializer.Serialize(ApprovedFiles(expanded)));
 

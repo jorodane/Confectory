@@ -26,6 +26,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 const $=id=>document.getElementById(id);
 let token='',session='',cursor=0,canWrite=false,connected=false,opening=0;
 const windows=new Map(),deferred=[],openingIds=new Set();
+const schemaBootstrap=new Map(),schemaEditBootstrap=new Map();
 async function call(path,body){
   const headers={Authorization:'Bearer '+token,'X-Target-Session':session};
   const options={headers,cache:'no-store'};
@@ -341,12 +342,17 @@ async function openObject(id){
   if(!connected||windows.has(id)||openingIds.has(id))return;
   openingIds.add(id);opening++;
   try{
-    const response=await call('/api/open',{id});
+    const cached=schemaBootstrap.get(id);
+    const response=await call('/api/open',cached?{id,schemaVersion:cached.version}:{id});
+    if(response.schemaVersion!==undefined){
+      if(!cached||cached.version!==response.schemaVersion)throw Error('Schema revision mismatch');
+      response.fields={'$definition':{version:cached.version,value:JSON.stringify(cached.definition,null,2),type:'source',canWrite:false,graph:null}};
+    }
     const card=document.createElement('section');card.className='window';card.dataset.id=id;
     const title=document.createElement('h3');title.textContent=id;
-    if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.textContent=' · '+response.entry.kind;title.append(kind)}
+    if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.textContent=' · '+response.entry.kind+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,schema:response.schema,fields:new Map(),schemas:new Map((response.schemas||[]).map(schema=>[schema.name,schema]))};
+    const row={id,card,schema:response.schema,fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const close=button('닫기',async()=>{
       if([...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)){status('초안을 먼저 취소하거나 제안 완료를 기다리세요.');return}
       try{await call('/api/close',{id});windows.delete(id);card.remove()}catch(e){status(e.message)}
@@ -367,6 +373,9 @@ $('connect').onclick=async()=>{
   try{
     const response=await call('/api/connect',{});
     session=response.session;canWrite=response.canWrite;connected=true;
+    schemaBootstrap.clear();schemaEditBootstrap.clear();
+    for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
+    for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     $('objects').replaceChildren();
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);
     if(response.projectOverlay)
@@ -497,6 +506,12 @@ function declarationDraftClaims(field){
   return [];
 }
 function handle(event){
+  if(event.kind==='schema-updated'){
+    if((schemaEditBootstrap.get(event.schema.name)?.version??-1)<=event.schema.version)
+      schemaEditBootstrap.set(event.schema.name,event.schema);
+    const row=windows.get(event.id);if(row)applySchemaView(row,event.schema);
+    return;
+  }
   // Combined creation scopes share virtual declaration target identities.
   // The server sends names/versions only, even to the other open creation
   // window. Compare drafts here, never transmit their local values.
@@ -540,6 +555,8 @@ function handle(event){
   }
   if(event.kind==='catalog-entry'){addCatalogObject(event.id,event.entry);return}
   if(event.kind==='catalog-definition'){
+    if(!schemaBootstrap.has(event.id)||schemaBootstrap.get(event.id).version<=event.version)
+      schemaBootstrap.set(event.id,{id:event.id,version:event.version,definition:JSON.parse(event.value)});
     const field=windows.get(event.id)?.fields.get(event.field);
     if(field)setSaved(field,{version:event.version,value:event.value,graph:null});
     return;
@@ -574,10 +591,6 @@ function handle(event){
   if(event.kind==='graph-updated'){
     const group=row.fields.get(event.field);
     if(group&&group.saved.version===event.version){group.saved={...group.saved,graph:event.graph};renderAffected(group)}
-    return;
-  }
-  if(event.kind==='schema-updated'){
-    applySchemaView(row,event.schema);
     return;
   }
   const functionForm=row.fields.get('function:new');

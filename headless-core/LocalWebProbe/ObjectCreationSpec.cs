@@ -31,6 +31,7 @@ internal sealed class ObjectCreationSpec
     sealed record RemovedObject(long Cycle,string Schema,Dictionary<string,string> Fields,Dictionary<string,JsonElement> Values);
     sealed record RemovedField(string Type,Dictionary<string,JsonElement> Values);
     public const string PairScope = "@pair:";
+    public const string AutoScope="@integrated";
     public bool Pair { get; }
     readonly HashSet<string> reserved;
     readonly HashSet<string> occupiedPaths;

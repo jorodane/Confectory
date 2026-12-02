@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None):
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None, integrated=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -56,6 +56,9 @@ def server(source, store, resume=False, selection=None, project=None, authored=F
             args.append("--object-create="+object_schema)
         if pair_anchor:
             args.append("--schema-object-create="+pair_anchor)
+    if integrated and not resume:
+        assert approved
+        args = ["--project-overlay-approved-test", str(source), str(project or source / project_name), str(store), approval, port, "--integrated"]
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
@@ -2627,6 +2630,127 @@ def catalog_integration_acceptance(root,pw):
     finally:browser.close()
 
 
+def auto_integrated_acceptance(root,pw):
+    global approval
+    source=root/"auto-integrated-source";store=root/"auto-integrated-store"
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        target=source/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    inspect=[dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]
+    info=json.loads(subprocess.check_output(inspect));assert info==json.loads(subprocess.check_output(inspect))
+    approval=info["approval"]
+    def id(name):return "Integrated.App::"+name
+    anchor=id("Anchorone");other=id("Other");schema=id("PairSchema");graph=id("FirstBody");bonus=id("BonusBody")
+    assert info["integrated"] and info["derivedAnchor"]==anchor and info["implementation"]==graph and info["cell"]=="group"
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token)
+        with page.expect_response(lambda response:response.url.endswith("/api/connect")) as response:
+            page.locator("#connect").click()
+        payload=response.value.json();page.locator("#workspace").wait_for()
+        return context,page,payload
+    def open_id(page,target):
+        page.locator("#objects").select_option(target)
+        with page.expect_response(lambda response:response.url.endswith("/api/open")) as response:
+            page.locator("#open").click()
+        payload=response.value.json();page.locator(f'.window[data-id="{target}"]').wait_for()
+        assert payload["id"]==target and "schemas" not in payload and "schemaEdits" not in payload
+        return payload
+    def confirm(page,target,name,value):confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def schema_view(page,target):return json.loads(field(page,target,"$definition").locator("textarea").input_value())
+    inserted='Console.WriteLine("auto integrated cell"); return;'
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p,boot=enter(url,tokens["writerA"]);b,q,boot_b=enter(url,tokens["writerB"])
+            c,r,boot_r=enter(url,tokens["reader"]);d,limited,boot_l=enter(url,tokens["limited"])
+            try:
+                assert all(boot["integrated"] and set(item)=={"id","version","definition"} for item in boot["schemas"])
+                assert {item["id"] for item in boot["schemas"]}=={id("BaseSchema"),schema,id("OtherSchema"),"Integrated.Lib::ExternalSchema"}
+                assert {item["id"] for item in boot["schemaEdits"]}=={schema}
+                assert not boot_l["schemas"] and not boot_l["schemaEdits"]
+                assert all("fields" not in item and "value" not in item for item in boot["catalog"])
+                entries={entry["id"]:entry for entry in boot["catalog"]}
+                assert entries[anchor]["canWrite"] and entries[anchor]["owner"]=="Integrated.App"
+                assert not entries[id("Base")]["canWrite"] and entries[id("Child")]["inherited"] and not entries[id("Child")]["canWrite"]
+                assert entries["Integrated.Lib::External"]["ownership"]=="registered-pack" and not entries["Integrated.Lib::External"]["canWrite"]
+                assert entries["pack:Integrated.Lib"]["kind"]=="pack"
+                assert entries[graph]["kind"]==entries[id("SecondBody")]["kind"]=="blueprint" and not entries[id("SecondBody")]["canWrite"]
+                assert all(not item["canWrite"] for item in boot_r["catalog"])
+                assert len(boot_l["catalog"])==1
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                assert open_id(p,schema)["schemaVersion"]==next(item["version"] for item in boot["schemas"] if item["id"]==schema)
+                assert schema_view(p,schema)["fields"][0]["name"]=="Count"
+                for target in (anchor,other,bonus,graph):open_id(p,target)
+                for target in (anchor,other,bonus,graph,id("Anchortwo")):open_id(r,target)
+                for target in (id("Child"),"Integrated.Lib::External","Integrated.Lib::ExternalBody","pack:Integrated.Lib",id("SecondBody")):open_id(q,target)
+                assert field(q,id("Child"),"Count").locator("input").is_disabled()
+                assert field(q,"Integrated.Lib::External","Count").locator("input").is_disabled()
+                assert field(q,"Integrated.Lib::ExternalBody","$definition").locator("textarea").is_disabled()
+                assert field(q,id("SecondBody"),"$definition").locator("textarea").is_disabled()
+                assert "blueprint"==schema_view(q,id("SecondBody"))["kind"]
+                open_id(q,other);open_id(q,bonus)
+                posts=[];notices=[]
+                for page in (p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                x=field(p,anchor,"Count");y=field(q,other,"Name")
+                x.locator("input").fill("17");y.locator("input").fill("한글 fixture")
+                assert not posts;save(x);save(y);confirm(r,anchor,"Count",17);confirm(r,other,"Name","한글 fixture")
+                x=field(p,bonus,"body:common");x.locator("textarea").fill("return 7;");save(x);confirm(r,bonus,"body:common","return 7;")
+                form=field(p,anchor,"object:new");form.locator('[data-part="mode"]').select_option("field")
+                form.locator('[data-part="schema-name"]').fill("PairSchema")
+                form.locator('[data-field-name="0"]').fill("Extra");form.locator('[data-field-type="0"]').select_option("bool")
+                form.locator('[data-field-value="0"]').fill("true");save(form)
+                confirm(r,anchor,"Extra",True);confirm(r,id("Anchortwo"),"Extra",True)
+                # q had neither the anchor nor this schema open. It must see
+                # the new schema descriptor and structural editor metadata.
+                q.wait_for_function("""id=>schemaBootstrap.get(id)?.definition.fields.some(f=>f.name==='Extra')""",arg=schema)
+                assert "schemaVersion" in open_id(q,schema) and {f["name"] for f in schema_view(q,schema)["fields"]}=={"Count","Extra"}
+                open_id(q,anchor)
+                assert q.evaluate("schemaEditBootstrap.get('PairSchema').fields.Extra")=="bool"
+                slot=field(p,graph,"insert:after:exit:return");slot.locator("textarea").fill(inserted);save(slot);confirm(r,graph,"insert:after:exit:return",inserted)
+                assert all(set(body)=={"id","field","version"} or set(body)=={"id","field","version","basis"} for route,body in posts if route=="propose")
+                assert all("value" not in event for event in notices if event.get("kind")=="proposal")
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close();d.close()
+        offline=root/"auto-integrated-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p,boot=enter(url,tokens["writerA"])
+            try:
+                assert any(item["id"]==schema and any(f["name"]=="Extra" for f in item["definition"]["fields"]) for item in boot["schemas"])
+                for target in (anchor,other,bonus,graph,id("Anchortwo")):open_id(p,target)
+                confirm(p,anchor,"Count",17);confirm(p,other,"Name","한글 fixture")
+                confirm(p,anchor,"Extra",True);confirm(p,id("Anchortwo"),"Extra",True)
+                confirm(p,bonus,"body:common","return 7;");confirm(p,graph,"insert:after:exit:return",inserted)
+            finally:a.close()
+        revision=5
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==["auto integrated cell","first=11; second=11; bonus=7; external=30"]
+            elements={row["id"]:row for row in json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))["elements"]}
+            assert elements[anchor]["typedData"]["Count"]["scalar"]==17
+            assert elements[other]["typedData"]["Name"]["scalar"]=="한글 fixture"
+            assert all(elements[id(name)]["typedData"]["Extra"]["scalar"] is True for name in ("Anchorone","Anchortwo"))
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+        print("PASS integrated automatic admission: distinct project, local and imported descriptors, versioned schema bootstrap/reuse, selected graph and second read-only graph, independent values/body/schema/graph, restart and explicit Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -2838,6 +2962,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         function_creation_acceptance(root,pw)
         target_body_acceptance(root,pw)
         catalog_integration_acceptance(root,pw)
+        auto_integrated_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -2854,7 +2979,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

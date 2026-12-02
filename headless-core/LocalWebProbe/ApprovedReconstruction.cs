@@ -96,6 +96,13 @@ internal sealed partial record ReconstructionInputs
         Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema)
     {
         projectFile = ApprovedPath("", projectFile, ".cproj");
+        bool auto=objectSchema==ObjectCreationSpec.AutoScope;
+        if(auto)
+        {
+            // Replay derives the same selected anchor and Blueprint from
+            // exact captured bytes, rather than trusting caller-supplied IDs.
+            authored=true;compoundChildren=false;implementation=null;cell=null;
+        }
         if (objectSchema is not null && schemaFields)
             throw new InvalidDataException("Object creation and sole-consumer schema edits require separate approval scopes");
         if (dynamicFields && !schemaFields)
@@ -166,7 +173,7 @@ internal sealed partial record ReconstructionInputs
         var authoredTargets = new List<AuthoredSourceTarget>();
         ObservedBlueprint? blueprint = null;
         string? graphPath = null;
-        foreach (var (id, row) in declarations)
+        foreach (var (id, row) in (auto?declarations.OrderBy(pair=>pair.Key,StringComparer.Ordinal):declarations.AsEnumerable()))
         {
             var element = row.Element;
             if (element.Kind != "implementation") continue;
@@ -183,34 +190,52 @@ internal sealed partial record ReconstructionInputs
                     if(!System.Text.RegularExpressions.Regex.IsMatch(LegacyRead.Decode(bytes).Trim(),
                         @"\Areturn(?: (?:-?[0-9]{1,9}|true|false))?;\z",
                         System.Text.RegularExpressions.RegexOptions.CultureInvariant))removalProof=false;
-                    if (authored && id.StartsWith(project.Namespace + "::", StringComparison.Ordinal))
+                    if (authored && id.StartsWith(project.Namespace + "::", StringComparison.Ordinal) &&
+                        (!auto||element.Function is { } function&&function.StartsWith(project.Namespace+"::",StringComparison.Ordinal)&&
+                            declarations.TryGetValue(function,out var contract)&&contract.Element.Parent is null))
                         authoredTargets.Add(new(new(id, "body:" + variant), path, null, LegacyRead.Decode(bytes)));
                     continue;
                 }
-                if (body.SourceKind != "blueprint" || id != implementation ||
-                    !id.StartsWith(project.Namespace + "::", StringComparison.Ordinal) ||
-                    variant != "common" || blueprint is not null || element.Function is null ||
+                if (body.SourceKind != "blueprint" || (!auto&&(id != implementation ||
+                    !id.StartsWith(project.Namespace + "::", StringComparison.Ordinal) || blueprint is not null)) ||
+                    variant != "common" || element.Function is null ||
                     !declarations.TryGetValue(element.Function, out var feature))
-                    throw new InvalidDataException("Only the explicitly selected owned Blueprint is supported");
+                    throw new InvalidDataException("Only admitted direct common Blueprint bodies are supported");
                 removalProof=false;
-                graphPath = ApprovedPath(row.OwnerDirectory, body.Path, ".json");
-                byte[] graphBytes = Read(graphPath);
+                string candidatePath=ApprovedPath(row.OwnerDirectory, body.Path, ".json");
+                byte[] graphBytes = Read(candidatePath);
                 var graph = ObservedBlueprint.ParseObject(graphBytes);
                 var records = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+                var nodePaths=new Dictionary<string,string>(StringComparer.Ordinal);
                 foreach (var node in BlueprintTree.Nodes(graph).Where(node => node.Node["kind"]?.ToString() == "code"))
                 {
                     string path = node.Node["implementation"]?.GetValue<string>() ?? throw new InvalidDataException("Missing node record");
                     if (!path.EndsWith(".node.json", StringComparison.Ordinal))
                         throw new InvalidDataException("Expected authored node record");
-                    string recordPath = ApprovedPath(Parent(graphPath), path, ".json");
+                    string recordPath = ApprovedPath(Parent(candidatePath), path, ".json");
                     byte[] bytes = Read(recordPath);
-                    records.Add(node.Key, bytes);
-                    if (authored && (compoundChildren || !node.Key.StartsWith(cell! + "/", StringComparison.Ordinal)))
-                        authoredTargets.Add(new(new(id, "node:" + node.Key), recordPath, node.Key,
-                            DirectNodeSave.SourceLiteral(bytes).Text));
+                    records.Add(node.Key, bytes);nodePaths.Add(node.Key,recordPath);
                 }
-                blueprint = new(id, cell!, feature.Text, row.Text, graphBytes, records);
-                blueprint.Verify();
+                string? candidateCell=auto?BlueprintCellRemoval.Options(graph)
+                    .Where(key=>graph["nodes"]!.AsArray().Any(node=>node?["id"]?.ToString()==key&&node?["kind"]?.ToString()=="graph"))
+                    .Order(StringComparer.Ordinal).FirstOrDefault():cell;
+                if(candidateCell is null)throw new InvalidDataException("Integrated admission supports proven serial compound Blueprints only");
+                var candidate=new ObservedBlueprint(id,candidateCell,feature.Text,row.Text,graphBytes,records);
+                candidate.Verify();
+                // Capture every admissible graph for the real Builder,
+                // but expose structural editing for one deterministic local
+                // graph under the existing single-graph journal model.
+                bool selected=!auto||blueprint is null&&id.StartsWith(project.Namespace+"::",StringComparison.Ordinal)&&
+                    feature.Element.Id.StartsWith(project.Namespace+"::",StringComparison.Ordinal);
+                if(selected)
+                {
+                    blueprint=candidate;graphPath=candidatePath;
+                    if(auto){implementation=id;cell=candidateCell;compoundChildren=true;}
+                    if(authored)
+                        foreach(var (key,bytes) in records)
+                            if(compoundChildren||!key.StartsWith(candidateCell+"/",StringComparison.Ordinal))
+                                authoredTargets.Add(new(new(id,"node:"+key),nodePaths[key],key,DirectNodeSave.SourceLiteral(bytes).Text));
+                }
             }
         }
         if (implementation is not null && blueprint is null)
@@ -222,9 +247,36 @@ internal sealed partial record ReconstructionInputs
         if (authoredTargets.Any(target => !AuthoredSourceTarget.Valid(target.Text)))
             throw new InvalidDataException("Authored source exceeds text editing limits");
         var schemaTargets = schemaFields ? SchemaAddTarget.Eligible(project.Namespace, declarations.Values.Select(row => row.Element).ToArray()) : [];
-        var creation = objectSchema is null ? null : ObjectCreationSpec.Admit(project, projectFile, objectSchema, declarations.Values.Select(row => row.Element).ToArray(), files.Keys, removalProof);
+        string? creationScope=objectSchema;
+        if(auto)
+        {
+            string? anchor=declarations.Values.Select(row=>row.Element).Where(element=>element.Kind=="object"&&
+                PackPaths.Namespace(element.Id)==project.Namespace&&element.Parent is null&&
+                !declarations.Values.Any(row=>row.Element.Parent==element.Id))
+                .Select(element=>element.Id).Order(StringComparer.Ordinal).FirstOrDefault();
+            creationScope=anchor is null?null:ObjectCreationSpec.PairScope+anchor;
+        }
+        var creation = creationScope is null ? null : ObjectCreationSpec.Admit(project, projectFile, creationScope, declarations.Values.Select(row => row.Element).ToArray(), files.Keys, removalProof);
         return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields, dynamicFields, objectSchema),
             files, authoredTargets.ToArray(), schemaTargets, creation);
+    }
+    internal IEnumerable<(Manifest Manifest,string Path)> CatalogManifests()
+    {
+        if(Selection is not { } selection)yield break;
+        var project=new Parser(LegacyRead.Decode(Files[selection.Project]),selection.Project).ParseManifest();
+        yield return (project,selection.Project);
+        foreach(var (name,locator) in project.Registry.OrderBy(row=>row.Key,StringComparer.Ordinal))
+        {
+            string path=RegistryPath(DeclarationInventory.DirectoryPart(selection.Project),locator.Path);
+            var pack=new Parser(LegacyRead.Decode(Files[path]),path).ParseManifest();
+            if(pack.Namespace!=name)throw new InvalidDataException("Catalog pack identity mismatch");
+            yield return (pack,path);
+        }
+    }
+    internal Element CatalogDeclaration(string manifestPath,Locator locator)
+    {
+        string path=ApprovedPath(DeclarationInventory.DirectoryPart(manifestPath),locator.Path,".celem");
+        return new Parser(LegacyRead.Decode(Files[path]),path).ParseElement();
     }
     public AuthoredSourceTarget[] AuthoredTargets()
     {

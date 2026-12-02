@@ -36,7 +36,7 @@ internal sealed class FunctionCreation
         // reservation validator composes with this function receipt.
         // The older sole-schema creation scope is not yet composable.
         if(inputs?.Selection is not {Authored:true,SchemaFields:false} selection||
-            selection.ObjectSchema is { } scope&&!scope.StartsWith(ObjectCreationSpec.PairScope,StringComparison.Ordinal))return null;
+            selection.ObjectSchema is { } scope&&scope!=ObjectCreationSpec.AutoScope&&!scope.StartsWith(ObjectCreationSpec.PairScope,StringComparison.Ordinal))return null;
         var project=new Parser(LegacyRead.Decode(inputs.Files[selection.Project]),selection.Project).ParseManifest();
         string prefix=project.Namespace+"::";
         string dir=DeclarationInventory.DirectoryPart(selection.Project).Replace('\\','/');

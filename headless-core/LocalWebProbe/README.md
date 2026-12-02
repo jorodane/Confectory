@@ -1930,3 +1930,69 @@ caller. The older single-consumer schema-edit/creation scope is
 not combined with this path; general inherited/foreign declarations,
 arbitrary callers/graphs, destructive reference migration, source
 export and native Windows verification remain outside this slice.
+
+#### Automatically derived integrated admission
+
+The opt-in `--integrated` scope removes the per-object/function/compound
+ID list from host admission. Choose a **trusted disposable** project
+root and its exact .cproj on the host, not in the browser. Inspect
+first, then start with the printed approval digest:
+
+```powershell
+dotnet $probe --inspect-overlay-reconstruction $source $project $store --integrated
+dotnet $probe --project-overlay-approved-test $source $project $store $digest 8765 --integrated
+```
+
+Do not combine this scope with the older explicit selection flags.
+The digest covers the exact captured source and existing approved
+tool inputs plus the derived selection. Restart derives the same
+capabilities from the captured bytes and confirmed journal, not from
+an external live tree. The new acceptance fixture is available from
+`--emit-overlay-integrated-fixture`; it contains a separate project,
+a registered pack, inherited objects, multiple local schemas and
+authored functions, and two serial compound Blueprints.
+
+* Local direct primitive values and direct local C# implementation
+  bodies with a local contract use the existing verified per-target
+  edit paths. A deterministic first parentless local leaf object,
+  when present, supplies the existing schema/object creation command
+  anchor; safe shared-schema evolution still uses the existing
+  explicit consumer/dependency proof. The direct common entry caller,
+  when eligible, exposes the existing function creation command.
+* All admitted project and registered pack declarations have catalog
+  identity/provenance. Registered pack and inherited object data are
+  read-only; pack metadata and external implementation descriptors
+  contain no body text. The existing limited reader does not
+  automatically gain schema/pack/function access.
+* The current journal still has one editable Blueprint graph scope.
+  The first eligible local direct common serial compound graph and
+  its compound are selected deterministically. Further admitted
+  graphs of that same proven shape are captured exactly for Build
+  and appear as read-only implementation descriptors (not a full
+  graph editor). Unproven graph shapes, inherited implementations,
+  unsupported declaration kinds or inputs outside the approved root
+  remain explicit admission failures. Opaque C# does not gain
+  reference-safe destructive operations through automatic selection.
+* Connect returns only authorized catalog IDs, capabilities,
+  versioned schema descriptors and permitted schema-evolution
+  metadata; not object values or function body contents. A schema
+  window with the exact cached definition version reuses that
+  descriptor, otherwise the server returns its current definition.
+  Other opens get only the requested declaration's current fields.
+  Confirmed schema changes update authorized cached descriptors even
+  if the schema/creation window is closed. Local drafts and
+  target-ID-only proposals remain separate; values are submitted
+  only after consent and confirmed deltas are delivered after
+  journal persistence.
+* The same cumulative approved acceptance exercises independent
+  object edits, body text edits, shared schema evolution, selected
+  Blueprint insertion, readonly external/inherited declarations,
+  schema cache reuse and closed-window cache updates, restart
+  without the original source, and explicit real Builder/Run
+  consuming both graphs. Save does not reread original source,
+  compile or open project DLLs. Original source bytes stay intact.
+
+This remains a loopback, host-approved bounded adapter, not general
+project migration, arbitrary graph execution or production access
+control. Native Windows execution of this increment requires its
+own verification; win-x64 compilation is not that verification.

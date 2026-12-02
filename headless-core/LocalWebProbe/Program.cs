@@ -9,6 +9,8 @@ using Confectory.Headless.Legacy;
 if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-overlay-approved-test")
 {
     bool inspect = args[0] == "--inspect-overlay-reconstruction";
+    bool integrated=args.LastOrDefault()=="--integrated";
+    if(integrated)args=args[..^1];
     string? objectSchema = args.LastOrDefault() is string opt && opt.StartsWith("--object-create=", StringComparison.Ordinal) ? opt["--object-create=".Length..] : null;
     if (objectSchema is not null) args = args[..^1];
     if (args.LastOrDefault() is string pairOpt && pairOpt.StartsWith("--schema-object-create=",StringComparison.Ordinal))
@@ -26,8 +28,14 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     bool authoredMode = args.LastOrDefault() == "--authored";
     if (authoredMode) args = args[..^1];
     int required = inspect ? 4 : 6;
+    if(integrated)
+    {
+        if(args.Length!=required||objectSchema is not null||authoredMode||childMode||schemaMode||dynamicMode)
+            throw new ArgumentException("Integrated mode derives capabilities; do not specify individual scopes");
+        objectSchema=ObjectCreationSpec.AutoScope;authoredMode=true;
+    }
     if (args.Length != required && args.Length != required + 2)
-        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR]");
+        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated]");
     string? implementation = args.Length == required + 2 ? args[required] : null;
     string? cell = args.Length == required + 2 ? args[required + 1] : null;
     int approvedPort = 0;
@@ -41,7 +49,11 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
         string[] targets = captured.ApprovedTargets();
         Console.WriteLine(JsonSerializer.Serialize(new { approval = captured.Approval,
             files = captured.Files.Keys.Order(StringComparer.Ordinal).ToArray(),
-            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets, authored = authoredMode, compoundChildren = childMode, schemaFields = schemaMode, dynamicFields = dynamicMode, objectSchema }));
+            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets,
+            authored=captured.Selection?.Authored??authoredMode,compoundChildren=captured.Selection?.CompoundChildren??childMode,
+            schemaFields=schemaMode,dynamicFields=dynamicMode,objectSchema,
+            integrated,derivedAnchor=integrated?captured.ObjectCreation()?.Anchor:null,
+            implementation=captured.Selection?.Implementation,cell=captured.Selection?.Cell }));
     }
     else await TargetCollaborationProbe.Run(args[3], approvedPort, 0, create: true, overlay: true, imported: baseline);
     return;
@@ -59,6 +71,11 @@ if (args.FirstOrDefault() is "--build-overlay-approved-test" or "--run-overlay-a
         throw new ArgumentException("Usage: --build-overlay-approved-test (or --run-overlay-approved-test) STORE REVISION DIGEST [TARGET] [SOURCE_DIGEST]");
     OverlayBuild.Reconstruct(args[1], revision, args[3], execute: args[0] == "--run-overlay-approved-test",
         target: args.Length >= 5 ? args[4] : "portable", sourceApproval: args.Length == 6 ? args[5] : null);
+    return;
+}
+if(args is ["--emit-overlay-integrated-fixture"])
+{
+    ReconstructionInputs.EmitIntegratedFixture();
     return;
 }
 if (args is ["--emit-overlay-reconstruction-fixture"] or ["--emit-overlay-blueprint-lifecycle-fixture"])

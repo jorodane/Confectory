@@ -20,6 +20,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly FileStream journalFile;
     readonly RevisionJournal journal;
     readonly bool projectOverlay;
+    readonly bool integrated;
     readonly OverlayCompound? compound;
     readonly CompoundTargets relations;
     readonly Dictionary<RevisionTarget, SchemaAddTarget> schemaAdds;
@@ -41,6 +42,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     public Dictionary<string,string> Tokens { get; } = new();
 
     sealed record Role(string Name, HashSet<string> Read, bool Write);
+    sealed record CatalogDefinitionNotice(string Kind,string Id,string Field,long Version,JsonElement Value);
+    sealed record SchemaEditNotice(string Kind,string Id,ObjectCreationSpec.SchemaView Schema);
     sealed record ObjectCreatedNotice(string Kind,string Id);
     sealed record CatalogEntryNotice(string Kind,string Id,SemanticProjectCatalog.Entry Entry);
     sealed record CreatedField(string Id,string Field,long Version,string Type,JsonElement Value);
@@ -66,7 +69,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record OpenRequest([property: JsonRequired] string Id);
+    internal sealed record OpenRequest([property: JsonRequired] string Id,long? SchemaVersion=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -101,6 +104,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     ])).ToArray());
                 scope = $"target-synthetic-v1/{count}";
             }
+            integrated=baseline.Reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.AutoScope;
             projectName = baseline.Name;
             compound = baseline.Compound;
             objectFields = baseline.Objects.ToDictionary(item=>item.Id,item=>item.Fields,StringComparer.Ordinal);
@@ -183,8 +187,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(schema.Id)))
         {
             if(added)Advertise(recipient,schema.Id);
-            if(recipient.Open.Contains(schema.Id))
-                Emit(recipient,new(schema.Id,"$definition"),new {kind="catalog-definition",id=schema.Id,field="$definition",definition.Version,definition.Value});
+            if(integrated||recipient.Open.Contains(schema.Id))
+                Emit(recipient,new(schema.Id,"$definition"),new CatalogDefinitionNotice("catalog-definition",schema.Id,"$definition",definition.Version,definition.Value));
         }
     }
 
@@ -251,7 +255,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
-                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName });
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated,
+                schemas=integrated?catalog.SchemaDescriptors(role.Read):[],
+                schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[] });
         }
     }
     IResult WithSession(HttpContext c,Func<Session,IResult> operation)
@@ -352,8 +358,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
             session.Open.Add(input.Id);
         }
         if(catalog.ReadDefinition(input.Id) is { } definition&&!objectFields.ContainsKey(input.Id))
+        {
+            if(integrated && input.SchemaVersion==definition.Version && catalog.IsSchema(input.Id))
+                return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),schemaVersion=definition.Version});
             return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields=new Dictionary<string,object>{
                 ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}}});
+        }
         var fields=objectFields[input.Id].Where(field=>functions?.ImportName(new(input.Id,field.Name)) is null||
             session.Role.Name is "writerA" or "writerB" or "reader").ToDictionary(field=>field.Name, field=>
         {
@@ -391,7 +401,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var addition = SchemaAddTarget.Read(saved.Value);
             fields.Add(target.FieldId, new { saved.Version, addition.Value, addition.Type, canWrite = session.Role.Write, graph = (object?)null });
         }
-        if(creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
+        if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
             return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
         return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schema});
@@ -416,7 +426,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var fields=batch.Fields.Where(field=>field.Id!=id).ToArray();
                 if(fields.Length!=0)retained.Add(notice with {Payload=new FieldsCreatedNotice(batch.Kind,fields)});
             }
-            else if(notice.Id!=id)retained.Add(notice);
+            else if(notice.Id!=id||notice.Payload is SchemaEditNotice or CatalogDefinitionNotice)retained.Add(notice);
         }
         session.Events.Clear();
         foreach(var notice in retained)session.Events.Enqueue(notice);
@@ -436,7 +446,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var fields=batch.Fields.Where(field=>session.Open.Contains(field.Id)&&session.Role.Read.Contains(field.Id)).ToArray();
                 if(fields.Length!=0)events.Add(new FieldsCreatedNotice(batch.Kind,fields));
             }
-            else if(session.Role.Read.Contains(notice.Id)&&(session.Open.Contains(notice.Id)||notice.Payload is ObjectCreatedNotice or CatalogEntryNotice))
+            else if(session.Role.Read.Contains(notice.Id)&&(session.Open.Contains(notice.Id)||notice.Payload is ObjectCreatedNotice or CatalogEntryNotice or SchemaEditNotice || integrated && notice.Payload is CatalogDefinitionNotice))
                 events.Add(notice.Payload);
         }
         return Results.Json(new {cursor=session.Cursor,events});
@@ -687,7 +697,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 {
                     var schema=creation.SchemaViewFor(createdName,journal)!;
                     PublishSchema(schema,true);
-                    foreach(var recipient in Viewers(target))
+                    if(integrated)
+                    {
+                        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
+                            Emit(recipient,target,new SchemaEditNotice("schema-updated",target.ObjectId,schema));
+                    }
+                    else foreach(var recipient in Viewers(target))
                         Emit(recipient,target,new {kind="schema-updated",id=target.ObjectId,schema});
                 }
                 notice = new {kind="creation-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,

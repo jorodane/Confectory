@@ -7,12 +7,13 @@ internal static class DeclaredBlueprintFixture
 {
     public static void Write() => Console.WriteLine(JsonSerializer.Serialize(Files()));
 
-    internal static Dictionary<string, string> Files(bool expanded=false)
+    internal static Dictionary<string, string> Files(bool expanded=false,string ns="Sample.Warehouse",string featureName="Pair",string implementationName="PairBody",string directory="")
     {
-        const string featureId = "Sample.Warehouse::Pair";
-        const string implementationId = "Sample.Warehouse::PairBody";
-        const string feature = "function " + featureId + " () -> int { provide " + featureId + " with " + implementationId + "; }";
-        const string implementation = "implementation " + implementationId + " for " + featureId + " () -> int { blueprint common \"graph.json\"; }";
+        string featureId = ns+"::"+featureName;
+        string implementationId = ns+"::"+implementationName;
+        string prefix=directory.Length==0?"":directory+"/";
+        string feature = "function " + featureId + " () -> int { provide " + featureId + " with " + implementationId + "; }";
+        string implementation = "implementation " + implementationId + " for " + featureId + " () -> int { blueprint common \""+prefix+"graph.json\"; }";
         var graph = CompoundDraft.Read();
         graph["feature"] = featureId;
         graph["contractHash"] = FeatureBlueprint.ContractHash(new Parser(feature, "<fixture>").ParseElement());
@@ -48,14 +49,14 @@ internal static class DeclaredBlueprintFixture
         var nodes = definitions["nodes"]!.AsArray().Concat(definitions["nestedNodes"]?.AsArray() ?? new JsonArray());
         var files = new Dictionary<string, string>
         {
-            ["pair.celem"] = feature,
-            ["pair-body.celem"] = implementation,
-            ["graph.json"] = graph.ToJsonString()
+            [prefix+"pair.celem"] = feature,
+            [prefix+"pair-body.celem"] = implementation,
+            [prefix+"graph.json"] = graph.ToJsonString()
         };
         foreach (var item in BlueprintTree.Nodes(graph).Where(item => item.Node["kind"]?.ToString() == "code"))
         {
             var definition = nodes.Single(node => node?["id"]?.ToString() == item.Key);
-            files.Add(item.Node["implementation"]!.GetValue<string>(), new JsonObject
+            files.Add(prefix+item.Node["implementation"]!.GetValue<string>(), new JsonObject
             {
                 ["schema"] = 1, ["node"] = item.Node["id"]!.DeepClone(),
                 ["definitionHash"] = definition!["definitionHash"]!.DeepClone(),

@@ -103,7 +103,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var projection = objects.Select(item =>
         {
-            bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id);
+            bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
+                (reconstruction?.Selection?.ObjectSchema!=ObjectCreationSpec.AutoScope||item.Parent is null);
             var scalar = item.Fields
                 .Where(field => field is { Kind: "general", Cardinality: "single", HasValue: true } &&
                     field.Scalar is { } value && Valid(field.Type, value))
