@@ -9,6 +9,7 @@ public sealed record RevisionTarget(string ObjectId, string FieldId);
 public sealed record RevisionValue(long Version, JsonElement Value);
 public sealed record RevisionChange(RevisionTarget Target, long BaseVersion, JsonElement Value);
 public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes);
+public sealed class RevisionFrameLimitException() : InvalidOperationException("Commit exceeds journal frame limit");
 
 /// <summary>Single-writer confirmed-delta journal. The host owns path admission and the writer lease.</summary>
 public sealed class RevisionJournal
@@ -20,6 +21,7 @@ public sealed class RevisionJournal
     readonly Func<RevisionTarget, JsonElement, bool> validate;
     readonly Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit;
     readonly Func<RevisionTarget, JsonElement, bool>? createTarget;
+    readonly Action<RevisionCommit>? onApplied;
     readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
@@ -30,12 +32,13 @@ public sealed class RevisionJournal
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
         Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true,
         Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null,
-        Func<RevisionTarget, JsonElement, bool>? createTarget = null)
+        Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null)
     {
         this.stream = stream;
         this.validate = validate;
         this.validateCommit = validateCommit;
         this.createTarget = createTarget;
+        this.onApplied = onApplied;
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
         foreach (var target in state.Keys) Index(target);
@@ -133,6 +136,8 @@ public sealed class RevisionJournal
         }
         commits.Add(commit.Id, commit);
         revision = commit.Revision;
+        try { onApplied?.Invoke(commit); }
+        catch { uncertain = true; throw; }
     }
 
     // The caller serializes access. Authorization and proposal negotiation take place before this boundary.
@@ -152,7 +157,7 @@ public sealed class RevisionJournal
             change with { Value = change.Value.Clone() }).ToArray());
         if (!Valid(commit)) throw new InvalidOperationException("Stale or invalid change");
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(commit);
-        if (payload.Length > MaxFrame) throw new InvalidOperationException("Commit exceeds journal frame limit");
+        if (payload.Length > MaxFrame) throw new RevisionFrameLimitException();
         byte[] frame = new byte[FrameHeader + payload.Length + 32];
         BinaryPrimitives.WriteInt32LittleEndian(frame, payload.Length);
         BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(4), ~payload.Length);

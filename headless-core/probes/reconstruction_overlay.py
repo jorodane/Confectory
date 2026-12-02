@@ -1029,6 +1029,10 @@ def schema_reuse_acceptance(root,pw):
     source=root/"reuse-source"
     shutil.copytree(root/"offline-source",source)
     project=source/project_name
+    manifest=project.read_text(encoding="utf-8").rstrip()
+    project.write_text(manifest[:-1]+' element Original schema "original-schema.celem"; element Localobject object "localobject.celem"; }',encoding="utf-8")
+    (source/"original-schema.celem").write_text("schema Sample.Warehouse::Original { field Existing single general int; }",encoding="utf-8")
+    (source/"localobject.celem").write_text("object Sample.Warehouse::Localobject { use schema Sample.Warehouse::Original; data Existing = 7; }",encoding="utf-8")
     main=source/"main.csbody"
     main.write_text(main.read_text(encoding="utf-8").replace("return 0;",
         'foreach (var element in catalog.RootElement.GetProperty("elements").EnumerateArray()) '
@@ -1072,6 +1076,12 @@ def schema_reuse_acceptance(root,pw):
                                 if "has been closed" not in str(error):raise
                     page.on("response",receive)
                 source_reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                for target in ("schema:field:Original:Extra","schema:field:Sample.Math::Foreign:Extra"):
+                    refused=p.evaluate("""async ([token,id,target])=>{const response=await fetch('/api/propose',{method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                        body:JSON.stringify({id,field:target,version:0})});return response.status}""",[tokens["writerA"],object_id,target])
+                    assert refused==403
+                posts.clear()
                 row=draft(p,"pair","Newschema","Firstobject");definition(row,0,"Count","int",3);definition(row,1,"Name","string","첫번째")
                 assert not posts;save(row);listed(r,"Firstobject");ready(p)
                 for page in(p,q,r):open_new(page,"Firstobject");confirm(page,"Firstobject","Count",3)
@@ -1101,7 +1111,7 @@ def schema_reuse_acceptance(root,pw):
                 save(row);other.get_by_role("button",name="승인").click();listed(r,"Secondobject");ready(p)
                 assert other.locator('[data-field-name="0"]').input_value()=="Extra"
                 confirmed_store=snapshot(store)
-                save(other);other.locator(".state").get_by_text("shared_schema",exact=False).wait_for()
+                save(other);other.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
                 assert snapshot(store)==confirmed_store and confirmed_store!=before
                 other.get_by_role("button",name="초안 취소").click()
                 # Additional unrelated creation can proceed independently.
@@ -1111,11 +1121,44 @@ def schema_reuse_acceptance(root,pw):
                 unrelated=draft(q,"pair","Otherkind","Otherobject");definition(unrelated,0,"Flag","bool",True)
                 save(row);save(unrelated)
                 listed(r,"Thirdobject");listed(r,"Otherobject");ready(p);ready(q)
+                # Existing consumers have independent values and dirty input.
+                for page in(p,q,r):
+                    for name,count in (("Secondobject",7),("Thirdobject",8)):
+                        open_new(page,name);confirm(page,name,"Count",count);confirm(page,name,"Bonus",False)
+                q.locator(f'.window[data-id="{object_id}"]').get_by_role("button",name="닫기",exact=True).click()
+                q.locator(f'.window[data-id="{object_id}"]').wait_for(state="detached")
+                first=field(p,id("Firstobject"),"Count");first.locator("input").fill("11")
+                second=field(q,id("Secondobject"),"Count");second.locator("input").fill("22")
+                # A shared schema field is one atomic change covering all three,
+                # even when a writer has only a consumer window open.
+                row=draft(p,"field","Newschema");definition(row,0,"Extra","int",5)
+                before_shared=snapshot(store)
+                save(row)
+                for page in(p,q,r):
+                    for name in ("Firstobject","Secondobject","Thirdobject"):confirm(page,name,"Extra",5)
+                ready(p)
+                assert first.locator("input").input_value()=="11" and second.locator("input").input_value()=="22"
+                assert snapshot(store)!=before_shared
+                expected={(object_id,"schema:field:Newschema:Extra"),(id("Newschema"),"Extra"),
+                    *((id(name),"Extra") for name in ("Firstobject","Secondobject","Thirdobject"))}
+                proposal=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="schema:field:Newschema:Extra")
+                assert {(item["id"],item["field"]) for item in proposal["affected"]}==expected
+                batches=[event["fields"] for event in notices if event["kind"]=="fields-created" and
+                    any(item["field"]=="Extra" for item in event["fields"])]
+                assert batches and all({(item["id"],item["field"],item["value"]) for item in batch}==
+                    {(id(name),"Extra",5) for name in ("Firstobject","Secondobject","Thirdobject")} for batch in batches)
+                assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                assert any(route=="vote" and body.get("field")=="schema:field:Newschema:Extra" and body.get("approve") for route,body in posts)
                 assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
-                assert all(set(event)=={"kind","proposal","id","field","version","participant","vote"} for event in notices if event["kind"] in ("proposal","ready","cancelled"))
-                for page in(p,q,r):open_new(page,"Secondobject");confirm(page,"Secondobject","Count",7);confirm(page,"Secondobject","Bonus",False)
-                row=field(p,id("Firstobject"),"Count");row.locator("input").fill("11");save(row)
-                row=field(q,id("Secondobject"),"Count");row.locator("input").fill("22");save(row)
+                assert all(set(event)==({"kind","proposal","id","field","version","participant","vote","affected"} if event.get("field","").startswith("schema:field:") else
+                    {"kind","proposal","id","field","version","participant","vote"}) for event in notices if event["kind"] in ("proposal","ready","cancelled"))
+                # Old schema-view creation must fail without writing.
+                stale=p.evaluate("""async ([token,id])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'reuse:create:Newschema:Staleobject',version:3})});
+                    return [response.status,(await response.json()).code]}""",[tokens["writerA"],object_id])
+                assert stale==[409,"stale_revision"]
+                save(first);save(second)
                 confirm(r,"Firstobject","Count",11);confirm(r,"Secondobject","Count",22)
                 assert snapshot(source)==original
                 if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==source_reads
@@ -1125,28 +1168,37 @@ def schema_reuse_acceptance(root,pw):
             a,p=connect(browser,url,tokens["writerA"])
             try:
                 for name,count,bonus in (("Firstobject",11,True),("Secondobject",22,False),("Thirdobject",8,False)):
-                    open_new(p,name);confirm(p,name,"Count",count);confirm(p,name,"Bonus",bonus)
-                row=draft(p,"field","Newschema");definition(row,0,"Extra","int",5);save(row)
-                row.locator(".state").get_by_text("shared_schema",exact=False).wait_for()
-                row.get_by_role("button",name="초안 취소").click()
+                    open_new(p,name);confirm(p,name,"Count",count);confirm(p,name,"Bonus",bonus);confirm(p,name,"Extra",5)
                 row=field(p,id("Firstobject"),"Bonus");row.locator("select").select_option("false");save(row)
                 confirm(p,"Firstobject","Bonus",False)
+                row=field(p,id("Secondobject"),"Extra");row.locator("input").fill("12");save(row)
+                confirm(p,"Secondobject","Extra",12)
             finally:a.close()
         before=snapshot(store)
-        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"8",approval,"portable"],
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"10",approval,"portable"],
             capture_output=True,text=True,timeout=180)
         assert result.returncode==0,result.stderr
         receipt=json.loads(result.stdout)
         try:
             catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
             elements={row["id"]:row for row in catalog["elements"]}
-            assert set(elements[id("Newschema")]["schemaFields"])=={"Count","Name","Bonus"}
+            assert set(elements[id("Newschema")]["schemaFields"])=={"Count","Name","Bonus","Extra"}
             for name,count in (("Firstobject",11),("Secondobject",22),("Thirdobject",8)):
                 assert elements[id(name)]["typedData"]["Count"]["scalar"]==count and elements[id(name)]["typedData"]["Bonus"]["scalar"] is False
+                assert elements[id(name)]["typedData"]["Extra"]["scalar"]==(12 if name=="Secondobject" else 5)
             assert "Sample.Warehouse::Firstobject=11" in receipt["stdout"] and "Sample.Warehouse::Secondobject=22" in receipt["stdout"]
             assert snapshot(offline)==original and snapshot(store)==before
         finally:shutil.rmtree(receipt["output"])
-        print("PASS created schema reuse, sole-consumer field evolution, shared-schema refusal, target-only overlap, restart and actual Build/Run")
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        extra=next(commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]=="schema:field:Newschema:Extra")
+        assert len(extra["Changes"])==5
+        assert {change["Target"]["ObjectId"] for change in extra["Changes"] if change["Target"]["FieldId"]=="Extra"}=={id(name) for name in ("Firstobject","Secondobject","Thirdobject")}
+        assert all(change["Value"]==5 and change["BaseVersion"]==0 for change in extra["Changes"] if change["Target"]["FieldId"]=="Extra")
+        print("PASS shared schema field transaction, exact consumer targets, consumer-only vote, independent drafts, stale creation, restart and actual Build/Run")
     finally:browser.close()
 
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:

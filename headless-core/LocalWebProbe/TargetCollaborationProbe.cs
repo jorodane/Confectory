@@ -37,6 +37,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     sealed record Role(string Name, HashSet<string> Read, bool Write);
     sealed record ObjectCreatedNotice(string Kind,string Id);
+    sealed record CreatedField(string Id,string Field,long Version,string Type,JsonElement Value);
+    sealed record FieldsCreatedNotice(string Kind,CreatedField[] Fields);
     sealed record Notice(long Cursor, string Id, object Payload);
     sealed class Session(string id, Role role)
     {
@@ -46,13 +48,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public Queue<Notice> Events { get; } = new();
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis)
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected)
     {
         public string Id { get; } = id;
         public RevisionTarget Target { get; } = target;
         public long Version { get; } = version;
         public Session Author { get; } = author;
         public TargetBasis[] Basis { get; } = basis;
+        public TargetBasis[] Affected { get; } = affected;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
@@ -117,7 +120,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true),
-                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true);
+                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true, onApplied: creation is null ? null : creation.ObserveApplied);
                 if (creation is not null) foreach (string name in creation.Created(journal)) PublishObject(name);
                 if (create) directory.CompleteInitialization();
             }
@@ -185,6 +188,21 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&
         (creation?.MarkerName(target) is null || s.Role.Name is "writerA" or "writerB" or "reader"));
+    TargetBasis[] Affected(RevisionTarget target)=>(creation?.AffectedFields(target,journal)??[])
+        .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)).ToArray();
+    IEnumerable<Session> Viewers(RevisionTarget target,TargetBasis[] affected) => affected.Length==0?Viewers(target):
+        sessions.Values.Where(s=>s.Role.Name is "writerA" or "writerB" or "reader")
+            .Where(s=>s.Role.Read.Contains(target.ObjectId)&&
+                (s.Open.Contains(target.ObjectId)||affected.Any(item=>s.Open.Contains(item.Id)&&s.Role.Read.Contains(item.Id))));
+    IEnumerable<Session> Viewers(Proposal p)=>Viewers(p.Target,p.Affected);
+    void EmitProposal(Session session,Proposal p,object payload)
+    {
+        // Route to a window the recipient is authorized to have open, while
+        // retaining the exact anchor/semantic targets in the notice payload.
+        string route=session.Open.Contains(p.Target.ObjectId)?p.Target.ObjectId:
+            p.Affected.First(item=>session.Open.Contains(item.Id)&&session.Role.Read.Contains(item.Id)).Id;
+        Emit(session,new(route,p.Target.FieldId),payload);
+    }
     void Emit(Session session,RevisionTarget target,object payload)
     {
         session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
@@ -195,7 +213,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     object Metadata(Proposal p,string kind,bool vote=false)
     {
-        if (p.Basis.Length == 0) return new
+        if (p.Basis.Length == 0 && p.Affected.Length==0) return new
         {
             kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
             participant=p.Author.Role.Name, vote
@@ -204,12 +222,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
             participant=p.Author.Role.Name, vote,
-            affected = new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).ToArray()
+            affected = new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).Concat(p.Affected).ToArray()
         };
     }
     void ChangeMembership(string id)
     {
-        foreach(var p in proposals.Values.Where(p=>p.Target.ObjectId==id).ToArray())Cancel(p);
+        foreach(var p in proposals.Values.Where(p=>p.Target.ObjectId==id||p.Affected.Any(item=>item.Id==id)).ToArray())Cancel(p);
     }
     void Finish(Proposal p)
     {
@@ -218,10 +236,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     void Cancel(Proposal p)
     {
-        foreach(var session in Viewers(p.Target))Emit(session,p.Target,Metadata(p,"cancelled"));
+        foreach(var session in Viewers(p))EmitProposal(session,p,Metadata(p,"cancelled"));
         Finish(p);
     }
-    void Ready(Proposal p) => Emit(p.Author,p.Target,Metadata(p,"ready"));
+    void Ready(Proposal p) => EmitProposal(p.Author,p,Metadata(p,"ready"));
     IResult Open(Session session,OpenRequest input)
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
@@ -266,7 +284,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     static void PurgeNotices(Session session,string id)
     {
-        var retained=session.Events.Where(e=>e.Id!=id).ToArray();
+        var retained=new List<Notice>();
+        foreach(var notice in session.Events)
+        {
+            if(notice.Payload is FieldsCreatedNotice batch)
+            {
+                var fields=batch.Fields.Where(field=>field.Id!=id).ToArray();
+                if(fields.Length!=0)retained.Add(notice with {Payload=new FieldsCreatedNotice(batch.Kind,fields)});
+            }
+            else if(notice.Id!=id)retained.Add(notice);
+        }
         session.Events.Clear();
         foreach(var notice in retained)session.Events.Enqueue(notice);
     }
@@ -277,8 +304,17 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if(session.Role.Write)foreach(var id in session.Open.ToArray())ChangeMembership(id);
             return Results.Conflict(new {error="Reconnect required"});
         }
-        var events=session.Events.Where(e=>e.Cursor>after&&session.Role.Read.Contains(e.Id)&&(session.Open.Contains(e.Id)||e.Payload is ObjectCreatedNotice))
-            .Select(e=>e.Payload).ToArray();
+        var events=new List<object>();
+        foreach(var notice in session.Events.Where(e=>e.Cursor>after))
+        {
+            if(notice.Payload is FieldsCreatedNotice batch)
+            {
+                var fields=batch.Fields.Where(field=>session.Open.Contains(field.Id)&&session.Role.Read.Contains(field.Id)).ToArray();
+                if(fields.Length!=0)events.Add(new FieldsCreatedNotice(batch.Kind,fields));
+            }
+            else if(session.Role.Read.Contains(notice.Id)&&(session.Open.Contains(notice.Id)||notice.Payload is ObjectCreatedNotice))
+                events.Add(notice.Payload);
+        }
         return Results.Json(new {cursor=session.Cursor,events});
     }
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
@@ -292,7 +328,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(creation?.BlockReason(target,journal) is { } blocked)
-            return Results.Conflict(new {error=blocked=="shared_schema"?"Shared schema field addition is not supported":"Unavailable declaration",code=blocked});
+            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":"Unavailable declaration",code=blocked});
         if(Version(target)!=input.Version || creation?.MarkerName(target) is { } key && !creation.IsEvolution(key) && input.Version!=0)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
@@ -304,22 +340,23 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Stale structural dependency revision",code="stale_revision"});
         if(pending.ContainsKey(target) || relations.Related(target).Any(pending.ContainsKey) || creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
+        var affected=Affected(target);
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
-            Viewers(target).Where(s=>s!=author&&s.Role.Write),basis);
+            Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
-        foreach(var recipient in Viewers(target).Where(s=>s!=author))
-            Emit(recipient,target,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
+        foreach(var recipient in Viewers(p).Where(s=>s!=author))
+            EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
         if(p.Awaiting.Count==0)Ready(p);
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
         p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && creation?.Available(p.Target,journal)!=false &&
-        relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
+        relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) && Affected(p.Target).SequenceEqual(p.Affected) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)
     {
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||
-            !Match(p,input.Id,input.Field,input.Version)||!MayWrite(voter,p.Target)||!p.Awaiting.Remove(voter.Id))
+            !Match(p,input.Id,input.Field,input.Version)||!voter.Role.Write||!Viewers(p).Contains(voter)||!p.Awaiting.Remove(voter.Id))
             return Results.Conflict(new {error="Vote unavailable"});
         if(!input.Approve)Cancel(p);
         else if(p.Awaiting.Count==0)Ready(p);
@@ -392,15 +429,25 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 string? createdId=null;
                 if(creation!.IsField(createdName))
                 {
-                    var schema=creation.SchemaViewFor(createdName,journal)!;
                     var addition=SchemaAddTarget.Read(stored);
-                    var addedTarget=new RevisionTarget(schema.Owner,addition.Name);
-                    var field=new TargetProjectField(addition.Name,addition.Type,true,journal.Get(addedTarget).Value);
-                    objectFields[schema.Owner]=[..objectFields[schema.Owner],field];
-                    descriptors.Add(addedTarget,field);
-                    foreach(var recipient in Viewers(addedTarget))
-                        Emit(recipient,addedTarget,new {kind="field-created",id=schema.Owner,field=addition.Name,
-                            version=journal.Get(addedTarget).Version,type=addition.Type,value=field.Value});
+                    // Every object field in the validated transaction becomes
+                    // visible only after the durable grouped append.
+                    var addedFields=new List<CreatedField>();
+                    foreach(var added in p.Affected.Skip(1))
+                    {
+                        var addedTarget=new RevisionTarget(added.Id,added.Field);
+                        var field=new TargetProjectField(addition.Name,addition.Type,true,journal.Get(addedTarget).Value);
+                        objectFields[added.Id]=[..objectFields[added.Id],field];
+                        descriptors.Add(addedTarget,field);
+                        addedFields.Add(new(added.Id,addition.Name,journal.Get(addedTarget).Version,addition.Type,field.Value));
+                    }
+                    // One notice per session avoids overrunning the bounded
+                    // event queue when many opened objects share one schema.
+                    foreach(var recipient in sessions.Values)
+                    {
+                        var visible=addedFields.Where(field=>recipient.Open.Contains(field.Id)&&recipient.Role.Read.Contains(field.Id)).ToArray();
+                        if(visible.Length!=0)Emit(recipient,new(visible[0].Id,addition.Name),new FieldsCreatedNotice("fields-created",visible));
+                    }
                 }
                 else
                 {
@@ -426,9 +473,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
             }
             else notice = new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                 version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=Graph(target,saved.Value)};
-            foreach(var recipient in Viewers(target)) Emit(recipient,target,notice);
+            foreach(var recipient in Viewers(p)) EmitProposal(recipient,p,notice);
             Finish(p);
             return Results.Json(SavedResponse(target,saved,commit.Revision));
+        }
+        catch(RevisionFrameLimitException)
+        {
+            Cancel(p);
+            return Results.Json(new {error="Atomic transaction exceeds journal frame limit",code="transaction_limit"},statusCode:413);
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException)
         {

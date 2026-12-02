@@ -24,6 +24,27 @@ internal sealed class ObjectCreationSpec
     readonly HashSet<string> reserved;
     readonly HashSet<string> occupiedPaths;
     readonly string projectNamespace;
+    // Replayed exclusively from already validated, applied declaration commits.
+    // No source, project inventory or unrelated schema scan during Save.
+    readonly Dictionary<string,List<string>> consumersBySchema = new(StringComparer.Ordinal);
+    public void ObserveApplied(RevisionCommit commit)
+    {
+        if(!Pair||MarkerName(commit.Changes[0].Target) is not { } key||IsField(key))return;
+        string schema=SchemaFor(key);
+        if(!consumersBySchema.TryGetValue(schema,out var members))
+            consumersBySchema.Add(schema,members=[]);
+        members.Add(Id(key));
+    }
+    string[]? Consumers(string key,SchemaView schema) =>
+        consumersBySchema.TryGetValue(schema.Id,out var members)&&members.Count==schema.Consumers&&members.Contains(schema.Owner,StringComparer.Ordinal)
+            ? members.Order(StringComparer.Ordinal).ToArray():null;
+    public RevisionTarget[] AffectedFields(RevisionTarget target,RevisionJournal journal)
+    {
+        if(MarkerName(target) is not { } key||!IsField(key)||SchemaViewFor(key,journal) is not { } schema||
+            Consumers(key,schema) is not { } members)return [];
+        string field=Parts(key)[^1];
+        return [new(schema.Id,field),..members.Select(id=>new RevisionTarget(id,field))];
+    }
     public string Anchor { get; }
     public string Schema { get; }
     public IReadOnlyDictionary<string,string> Fields { get; }
@@ -129,7 +150,7 @@ internal sealed class ObjectCreationSpec
         if(!IsEvolution(key))return null;
         var schema=SchemaViewFor(key,journal);
         if(schema is null)return "unknown_schema";
-        if(IsField(key)&&schema.Consumers!=1)return "shared_schema";
+        if(IsField(key)&&Consumers(key,schema) is null)return "unverified_consumers";
         if(IsField(key)&&(schema.Fields.Count>=32||schema.Fields.Keys.Contains(Parts(key)[^1],StringComparer.OrdinalIgnoreCase)))return "stale_revision";
         return null;
     }
@@ -210,11 +231,19 @@ internal sealed class ObjectCreationSpec
         else
         {
             var field=SchemaAddTarget.Read(value);
-            if(consumers!=1||fields.Count>=32||fields.Keys.Contains(field.Name,StringComparer.OrdinalIgnoreCase))return null;
+            if(Consumers(key,schema) is not { } members||fields.Count>=32||fields.Keys.Contains(field.Name,StringComparer.OrdinalIgnoreCase))return null;
             try{DirectSchemaSave.ValidateField(schema.Id,field.Name,field.Type);}
             catch(Exception error) when(error is BuildError or InvalidOperationException or ArgumentException){return null;}
             fields.Add(field.Name,field.Type);
-            changes.Add(new(new(schema.Owner,field.Name),0,field.Value));
+            foreach(string member in members)
+            {
+                // Each consumer must be a locally created object with the exact
+                // confirmed schema claim, and the field must not exist locally.
+                if(get(new(member,Claim))?.Value.GetString() is not { } objectKey||!CanKey(objectKey)||IsField(objectKey)||
+                    Id(objectKey)!=member||SchemaFor(objectKey)!=schema.Id||get(Marker(objectKey)) is null||
+                    get(new(member,field.Name)) is not null)return null;
+                changes.Add(new(new(member,field.Name),0,field.Value));
+            }
         }
         changes.Add(new(EvolutionTarget(key),schema.Version,JsonSerializer.SerializeToElement(new EvolutionState(consumers,fields))));
         return changes.ToArray();

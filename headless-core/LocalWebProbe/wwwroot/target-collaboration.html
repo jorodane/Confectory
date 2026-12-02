@@ -372,7 +372,7 @@ async function vote(field,approve){
   if(!incoming||incoming.sent)return;
   incoming.sent=true;incoming.needsDecision=false;renderAffected(field);
   try{
-    await call('/api/vote',{proposal:incoming.id,...target(field,incoming.version),field:incoming.targetField||field.name,approve});
+    await call('/api/vote',{proposal:incoming.id,...target(field,incoming.version),id:incoming.targetId||field.row.id,field:incoming.targetField||field.name,approve});
     if(field.incoming===incoming)field.state.textContent=approve?'승인 · 확정 대기':'반박 · 취소 대기';
   }catch(error){
     // Unknown vote outcome: keep the field locked until terminal event.
@@ -401,13 +401,32 @@ function applySchemaView(row,schema){
   if(form)refreshSchemaChoices(form.objectForm,row);
 }
 function handle(event){
+  if(event.kind==='fields-created'){
+    for(const field of event.fields){const row=windows.get(field.id);if(row&&!row.fields.has(field.field))publishDynamic(row,field.field,field)}
+    return;
+  }
   if(event.kind==='field-created'){
     const row=windows.get(event.id);if(row&&!row.fields.has(event.field))publishDynamic(row,event.field,event);
     return;
   }
   if(event.kind==='object-created'){addCatalogObject(event.id);return}
   const row=windows.get(event.id);
-  if(!row)return;
+  if(!row){
+    // A schema proposal also reaches clients with an affected object open
+    // but without the creation anchor. Compare only semantic target IDs.
+    if(event.field?.startsWith('schema:field:')&&event.kind==='proposal'&&event.vote){
+      const dirty=(event.affected||[]).map(item=>windows.get(item.id)?.fields.get(item.field)).find(field=>field?.dirty);
+      if(dirty){
+        dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
+        dirty.state.textContent=event.participant+' · 겹치는 초안';renderAffected(dirty);
+      }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));
+    }
+    if(event.kind==='cancelled'||event.kind==='creation-committed'){
+      for(const open of windows.values())for(const field of open.fields.values())
+        if(field.incoming?.id===event.proposal){field.incoming=null;renderAffected(field)}
+    }
+    return;
+  }
   if(event.kind==='schema-updated'){
     applySchemaView(row,event.schema);
     return;
@@ -439,7 +458,8 @@ function handle(event){
       if(!event.vote)return;
       // Only the local name is compared. Independent creations do not lock
       // this form and do not disclose their local initial value/type.
-      if(form.dirty&&(form.type==='object-create'?objectOverlap(form,event.field):form.schema.name.value===event.field)){
+      if((form.dirty&&(form.type==='object-create'?objectOverlap(form,event.field):form.schema.name.value===event.field))||
+        (event.affected||[]).some(item=>windows.get(item.id)?.fields.get(item.field)?.dirty)){
         form.incoming={id:event.proposal,version:event.version,targetField:event.field,needsDecision:true,sent:false};
         form.state.textContent=event.participant+' · 겹치는 초안';
         renderAffected(form);

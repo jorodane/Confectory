@@ -1461,7 +1461,7 @@ individual field targets at version one. The claims prevent cross-kind
 reuse and conflicting pairs after restart as well as during live sessions.
 Only full-project roles receive creation proposal and confirmed catalog identities, even if a limited reader can open the anchor. An authorized open displays the schema ID, field types and current
 values. Ordinary editing uses the actual object/field target. Reuse and
-sole-consumer field evolution are described below. General schema browsing,
+local field evolution are described below. General schema browsing,
 rename, removal, grouped creation Undo and arbitrary namespace creation
 remain unsupported. These limitations do not alter
 the original source or existing legacy editor.
@@ -1478,8 +1478,8 @@ Chromium is verified; native Windows execution is pending.
 The same `--schema-object-create` scope now exposes its confirmed schemas
 in the anchor's creation form. Select **reuse** to create another local
 object using a confirmed schema and supply the current typed fields.
-Select **field addition** to add one primitive field and its explicit
-initial value to the sole consumer. No legacy declaration or unrelated
+Select **field addition** to add one primitive field and the explicit
+initial value to every current consumer. No legacy declaration or unrelated
 schema is mutated.
 
 The schema's immutable declaration claim identifies its original owner;
@@ -1496,17 +1496,29 @@ Proposal keys `reuse:create:<schema>:<object>` and
 schema-state version, never draft values. Same-schema structural changes
 are conservatively serialized: a stale definition is rejected and the
 local draft is retained. Independent schemas and ordinary value edits
-remain separate targets. Successful confirmation updates the authorized
-schema catalog and adds a field to its open owner window; limited roles
-do not receive creation catalog information.
+remain separate targets. A field proposal announces the schema field and
+every affected object field ID/version, including to authorized writers
+with only a consumer window open. No initial values are sent in proposals.
+Successful confirmation updates the authorized schema catalog and publishes
+one batch of newly created fields to each session, filtered to permitted
+open object windows. Limited roles do not receive creation information.
 
-**Dependency rule:** once a schema has two or more confirmed consumers,
-new field additions are rejected with `shared_schema`, rather than
-silently modifying multiple objects. Existing typed fields remain
-independently editable; further object reuse remains supported. The
-validation slice supports only schemas created in this approved overlay
-and primitive single fields. No schema rename, type change, deletion,
-cross-namespace references, shared-schema field migration or Undo is
-introduced. The approved cumulative acceptance includes reuse, field
-addition before reuse, shared rejection, stale/overlapping proposals,
-restart and actual Build/Run. Native Windows must still be verified.
+**Dependency rule:** a field addition is admitted only if the exact indexed
+consumer set matches the confirmed schema-state count, all consumers are
+locally created objects with matching immutable schema claims, and the new
+field is absent from each. The same explicit initial value is stored as an
+individual version-one value for each consumer in that atomic journal
+record; there is no implicit schema default or rewrite of existing data.
+Any uncertainty is refused. A concurrent reuse changes the schema-state
+version, so a stale proposal must be retried, and pending structural
+operations for that schema cannot overlap. Transactions exceeding the
+existing 1 MiB journal frame limit fail before any append; no partial
+migration is attempted.
+
+Only schemas created within this approved overlay are admitted. Existing
+external/inherited or imported schemas are not changed by this path.
+Rename, removal, type migration, arbitrary references and grouped Undo
+remain unsupported. The cumulative approved acceptance checks multiple
+consumers, target-only notification to an affected-window-only writer,
+preserved independent drafts, stale reuse refusal, exact atomic journal
+fields, replay and actual Build/Run. Native Windows remains unverified.
