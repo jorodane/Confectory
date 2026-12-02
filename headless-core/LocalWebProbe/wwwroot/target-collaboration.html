@@ -91,7 +91,9 @@ function functionDraft(field){
   }
   return {parameters,returns:form.returns.value,source:form.source.value};
 }
-function functionTarget(field){return 'function:create:'+field.functionForm.name.value}
+function functionTarget(field){return (field.functionForm.mode?.value==='blueprint'?'function:create-blueprint:':'function:create:')+field.functionForm.name.value}
+function functionCreationTarget(value){return value?.startsWith('function:create:')||value?.startsWith('function:create-blueprint:')}
+function functionTargetName(value){return value.split(':').at(-1)}
 function isSchema(type){return type==='schema-add'||type==='schema-create'}
 function objectDraft(field){
   const form=field.objectForm;
@@ -185,7 +187,7 @@ function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':
 function matchesInput(field,value){
   if(field.type==='function-create'){
     const form=field.functionForm;
-    return form.name.value===''&&form.returns.value==='int'&&form.source.value===''&&form.parameters.every(row=>!row.name.value&&row.type.value==='int');
+    return form.name.value===''&&(!form.mode||form.mode.value==='csharp')&&form.returns.value==='int'&&form.source.value===''&&form.parameters.every(row=>!row.name.value&&row.type.value==='int');
   }
   if(field.type==='object-create'){
     const form=field.objectForm;
@@ -207,7 +209,7 @@ function clean(field){
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
   if(field.type==='function-create'){
-    const form=field.functionForm;form.name.value='';form.returns.value='int';form.source.value='';
+    const form=field.functionForm;form.name.value='';if(form.mode)form.mode.value='csharp';form.returns.value='int';form.source.value='';
     for(const row of form.parameters){row.name.value='';row.type.value='int'}
   }else if(field.type==='object-create'){
     field.objectForm.name.value='';
@@ -236,6 +238,7 @@ function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const group=isSchema(saved.type)||['object-create','function-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
+  if(name==='$graph')label.textContent='Blueprint 초기 그래프 (구조 읽기 전용)';
   if(saved.type==='target-body')label.textContent='전용 구현 추가 · '+name.slice('body:'.length)+' (공통 계약 유지)';
   if(saved.type==='insert-code'){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
@@ -252,6 +255,11 @@ function addField(row,name,saved){
     label.textContent='새 함수 + 공통 구현 + 진입점 import 추가';
     const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
     const name=document.createElement('input');name.dataset.part='function-name';add('함수 이름 (import 이름과 동일)',name);
+    let mode=null;
+    if(saved.allowBlueprint){
+      mode=document.createElement('select');mode.dataset.part='function-kind';mode.append(new Option('C# 공통 구현','csharp'),new Option('Blueprint 초기 코드 셀','blueprint'));
+      add('구현 형식',mode);
+    }
     const returns=document.createElement('select');returns.dataset.part='return-type';
     for(const type of ['int','bool','string','void'])returns.append(new Option(type,type));
     add('반환 타입',returns);
@@ -263,7 +271,7 @@ function addField(row,name,saved){
       add('입력 '+(i+1)+' 이름 (선택)',key);add('입력 타입',type);parameters.push({name:key,type});
     }
     const source=document.createElement('textarea');source.dataset.part='function-source';source.rows=6;
-    add('공통 C# 본문',source);functionForm={name,returns,parameters,source};
+    add(mode?'C# 본문 / Blueprint 첫 셀 본문 (Blueprint만 빈 칸이면 기본 반환값)':'공통 C# 본문',source);functionForm={name,returns,parameters,source,mode};
   }else if(saved.type==='object-create'){
     const name=document.createElement('input');name.dataset.part='name';
     const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
@@ -597,7 +605,7 @@ function handle(event){
     return;
   }
   const functionForm=row.fields.get('function:new');
-  if(functionForm&&event.field?.startsWith('function:create:')){
+  if(functionForm&&functionCreationTarget(event.field)){
     if(event.kind==='function-committed'){
       addCatalogObject(event.createdId);addCatalogObject(event.implementationId);
       const own=functionForm.pending?.id===event.proposal;
@@ -608,7 +616,7 @@ function handle(event){
     }
     if(event.kind==='proposal'){
       if(!event.vote)return;
-      if(functionForm.dirty&&functionTarget(functionForm)===event.field){
+      if(functionForm.dirty&&functionTargetName(functionTarget(functionForm))===functionTargetName(event.field)){
         functionForm.incoming={id:event.proposal,version:event.version,targetField:event.field,needsDecision:true,sent:false};
         functionForm.state.textContent=event.participant+' · 겹치는 초안';renderAffected(functionForm);
       }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));

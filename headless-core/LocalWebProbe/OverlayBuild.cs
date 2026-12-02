@@ -71,7 +71,9 @@ internal static class OverlayBuild
             var functions=FunctionCreation.Admit(baseline.Reconstruction);
             if(functions is null)yield break;
             foreach(var function in functions.Created(journal))
-                yield return new(new(functions.BodyTarget(function.Name),functions.BodyPath(function.Name),null,""),function.Text,CreatedFunction:true);
+                yield return new(new(functions.SourceTarget(function.Name,function.Definition.Blueprint),
+                    function.Definition.Blueprint?functions.NodePath(function.Name):functions.BodyPath(function.Name),
+                    function.Definition.Blueprint?CreatedBlueprint.Node:null,""),function.Text,CreatedFunction:true);
         }
         IEnumerable<AuthoredChange> InsertedChanges()
         {
@@ -104,6 +106,7 @@ internal static class OverlayBuild
             var declarations=functions?.Created(journal).Select(function=>new {
                 id=functions.ContractTarget(function.Name).ObjectId,implementation=functions.BodyTarget(function.Name).ObjectId,
                 signature=function.Definition.Signature.Format(),caller=functions.Anchor,
+                sourceKind=function.Definition.Blueprint?"blueprint":"csharp",
                 import=journal.Get(functions.ImportTarget(function.Name)).Value.GetString()
             }).ToArray()??[];
             var specializations=TargetBodySpec.Admit(baseline.Reconstruction,functions)?.Created(journal).Select(addition=>new{
@@ -363,18 +366,24 @@ internal static class OverlayBuild
 
     public static void LowerBlueprint(string store, long revision, string implementation)
     {
-        var (identity, blueprint, graph) = ReadExact(store, revision, (baseline, scope, journal, _) =>
+        var (identity, receipt) = ReadExact(store, revision, (baseline, scope, journal, _) =>
         {
             var scopeIndex=new BlueprintScopeIndex(baseline,[]);
             var selected=scopeIndex.FindScope(implementation);
-            if (selected?.Compound.Imported is not { } imported)
-                throw new InvalidOperationException("Selected declared Blueprint required");
+            if(selected?.Compound.Imported is not { } imported)
+            {
+                var functions=FunctionCreation.Admit(baseline.Reconstruction);
+                var created=functions?.Created(journal).SingleOrDefault(item=>item.Definition.Blueprint&&
+                    functions.SourceTarget(item.Name,true).ObjectId==implementation);
+                if(created is null)throw new InvalidOperationException("Selected declared Blueprint required");
+                return (scope,functions!.Lower(created));
+            }
             var sources = new Dictionary<string, byte[]>(imported.Sources, StringComparer.Ordinal);
             foreach (var edit in AuthoredChanges(baseline, journal).Where(edit => edit.Source.Target.ObjectId == implementation && edit.Source.Node is not null))
                 sources[edit.Source.Node!] = edit.Inserted is { } inserted?inserted.Record(edit.Text):edit.Source.Replace(sources[edit.Source.Node!], edit.Text);
-            return (scope, imported with { Sources = sources }, selected.View(journal.Get(selected.Group).Value.GetBoolean(),journal));
+            var graph=selected.View(journal.Get(selected.Group).Value.GetBoolean(),journal);
+            return (scope,(imported with { Sources = sources }).Lower(graph));
         });
-        var receipt = blueprint.Lower(graph);
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision, implementation, receipt.BodyHash, receipt.Nodes },
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }

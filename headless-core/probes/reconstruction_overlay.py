@@ -2843,6 +2843,198 @@ def auto_integrated_acceptance(root,pw):
     finally:browser.close()
 
 
+def blueprint_creation_acceptance(root,pw):
+    global approval
+    source=root/"created-blueprint-source";store=root/"created-blueprint-store"
+    scratch=root/"created-blueprint-builds";scratch.mkdir()
+    build_env={**os.environ,"TMPDIR":str(scratch),"TEMP":str(scratch),"TMP":str(scratch)}
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]))["approval"]
+    def id(name):return "Integrated.App::"+name
+    caller=id("StartBody");node="node:result"
+    initial="return enabled ? value * 2 : 0;"
+    changed="return enabled ? value + 10 : -1;"
+    label_changed='return name + "!";'
+    main='Console.WriteLine("compute=" + calls.Compute.Invoke(7,true)); Console.WriteLine("skip=" + calls.Compute.Invoke(7,false)); Console.WriteLine("label=" + calls.Label.Invoke("hello")); Console.WriteLine("flag=" + calls.Toggle.Invoke()); calls.Pulse.Invoke(); return 0;'
+    signatures={"Compute":"(int value, bool enabled) -> int","Label":"(string name) -> string","Toggle":"() -> bool","Pulse":"() -> void"}
+    initial_text={"Compute":initial,"Label":'return "";',"Toggle":"return false;","Pulse":"return;"}
+    edited_text={**initial_text,"Compute":changed,"Label":label_changed}
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+        page.locator("#workspace").wait_for();return context,page
+    def open_id(page,target):
+        page.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+        page.locator("#objects").select_option(target);page.locator("#open").click()
+        page.locator(f'.window[data-id="{target}"]').wait_for()
+    def form(page):return field(page,caller,"function:new")
+    def draft(page,name,params,returns,text="",mode="blueprint"):
+        row=form(page);row.locator('[data-part="function-kind"]').select_option(mode)
+        row.locator('[data-part="function-name"]').fill(name);row.locator('[data-part="return-type"]').select_option(returns)
+        for index,(param,kind) in enumerate(params):
+            row.locator(f'[data-parameter-name="{index}"]').fill(param);row.locator(f'[data-parameter-type="{index}"]').select_option(kind)
+        row.locator('[data-part="function-source"]').fill(text);return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def ready(page):page.wait_for_function("""()=>document.querySelector('.field[data-field="function:new"] [data-part="function-name"]').value===''""")
+    def confirm(page,target,name,value):confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def propose(page,token,target,field_name,version=0):
+        return page.evaluate("""async ([token,id,field,version])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+            body:JSON.stringify({id,field,version})});return [response.status,(await response.json().catch(()=>({}))).code??null]}""",
+            [token,target,field_name,version])
+    def graph_check(graph,name):
+        assert graph["feature"]==id(name) and graph["profile"]=="sync-acyclic-nested-v1"
+        assert graph["entry"]=="result" and graph["edges"]==[{"from":"result","to":"exit:return","port":"next"}]
+        assert graph["exits"]=={"return":None if name=="Pulse" else {"node":"result"}}
+        assert len(graph["nodes"])==1 and graph["nodes"][0]["id"]=="result" and graph["nodes"][0]["kind"]=="code"
+        expected_args={"Compute":{"value":{"input":"value"},"enabled":{"input":"enabled"}},"Label":{"name":{"input":"name"}},"Toggle":{},"Pulse":{}}
+        assert graph["nodes"][0]["arguments"]==expected_args[name]
+        assert graph["nodes"][0]["implementation"]==f"overlay-function-{name}.node.json"
+    def opened(page,name,text,writer=True):
+        open_id(page,id(name));confirm(page,id(name),"$contract",signatures[name])
+        assert field(page,id(name),"$contract").locator("input").is_disabled()
+        body=id(name+"_Body");open_id(page,body)
+        assert page.locator(f'.window[data-id="{body}"]').get_attribute("data-kind")=="blueprint"
+        graph_check(json.loads(field(page,body,"$graph").locator("textarea").input_value()),name)
+        assert field(page,body,"$graph").locator("textarea").is_disabled()
+        assert field(page,body,"body:common").count()==0
+        confirm(page,body,node,text)
+        assert field(page,body,node).locator("textarea").is_disabled()==(not writer)
+    def inspect(revision):
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        assert review["sourceApproval"] and {row["id"]:row["signature"] for row in review["functionDeclarations"]}=={id(name):sig for name,sig in signatures.items()}
+        assert all(row["sourceKind"]=="blueprint" and row["caller"]==caller for row in review["functionDeclarations"])
+        assert any(change["target"]["fieldId"]==node and change["target"]["objectId"]==id("Compute_Body") for change in review["changes"])
+        return review["sourceApproval"]
+    def command(revision,digest,run=True):
+        args=[dotnet,str(dll),"--run-overlay-approved-test" if run else "--build-overlay-approved-test",str(store),str(revision),approval,"portable"]
+        if digest:args.append(digest)
+        return subprocess.run(args,capture_output=True,text=True,timeout=180,env=build_env)
+    def build(revision,texts,lines):
+        before=snapshot(store);digest=inspect(revision)
+        result=command(revision,digest);assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==lines,receipt["stdout"]
+            out=Path(receipt["output"]);manifest=(out/"project.cproj").read_text(encoding="utf-8")
+            for name,signature in signatures.items():
+                feature=(out/f"overlay-function-{name}.celem").read_text(encoding="utf-8")
+                implementation=(out/f"overlay-function-{name}-body.celem").read_text(encoding="utf-8")
+                assert f"function {id(name)} {signature}" in feature
+                assert f'blueprint common "overlay-function-{name}.graph.json";' in implementation
+                assert f'element {name} function "overlay-function-{name}.celem";' in manifest
+                assert f'element {name}_Body implementation "overlay-function-{name}-body.celem";' in manifest
+                graph_check(json.loads((out/f"overlay-function-{name}.graph.json").read_text(encoding="utf-8")),name)
+                record=json.loads((out/f"overlay-function-{name}.node.json").read_text(encoding="utf-8"))
+                assert record["node"]=="result" and record["source"]==texts[name] and record["definitionHash"]
+                lower=json.loads(subprocess.check_output([dotnet,str(dll),"--lower-overlay-blueprint-test",str(store),str(revision),id(name+"_Body")]))
+                assert lower["nodes"]==["result"] and lower["bodyHash"]
+            assert snapshot(store)==before and snapshot(offline)==original
+            return receipt
+        except:
+            shutil.rmtree(receipt["output"]);raise
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"]);d,limited=enter(url,tokens["limited"])
+            try:
+                for page in (p,q,r):open_id(page,caller)
+                assert form(r).locator('[data-part="function-kind"]').is_disabled()
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                posts=[];notices=[]
+                for page in (p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                before=snapshot(store)
+                x=draft(p,"Compute",[("value","int"),("enabled","bool")],"int",initial)
+                y=draft(q,"Compute",[("value","int")],"int","return value;",mode="csharp")
+                assert not posts;save(x);y.get_by_role("button",name="반박").wait_for()
+                assert propose(q,tokens["writerB"],caller,"function:create:Compute")==[409,"active_target_conflict"]
+                y.get_by_role("button",name="반박").click();x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert x.locator('[data-part="function-source"]').input_value()==initial and y.locator('[data-part="function-source"]').input_value()=="return value;"
+                y.get_by_role("button",name="초안 취소").click();y=draft(q,"Label",[("name","string")],"string")
+                save(x);save(y);ready(p);ready(q)
+                x=draft(p,"Toggle",[],"bool");y=draft(q,"Pulse",[],"void")
+                save(x);save(y);ready(p);ready(q)
+                for name in signatures:
+                    opened(r,name,initial_text[name],False)
+                    assert limited.locator(f'#objects option[value="{id(name+"_Body")}"]').count()==0
+                opened(p,"Compute",initial,True);opened(q,"Label",'return "";',True)
+                assert propose(p,tokens["writerA"],id("Compute_Body"),"$graph",1)[0]==403
+                assert propose(r,tokens["reader"],id("Compute_Body"),node,1)[0]==403
+                assert propose(p,tokens["writerA"],caller,"function:create:Compute")==[409,"stale_revision"]
+                assert propose(p,tokens["writerA"],caller,"function:create-blueprint:Compute")==[409,"stale_revision"]
+                proposal=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="function:create-blueprint:Compute")
+                assert {(item["id"],item["field"]) for item in proposal["affected"]}=={
+                    (caller,"function:create-blueprint:Compute"),(id("Compute"),"$contract"),(id("Compute_Body"),"$graph"),(id("Compute_Body"),node),(caller,"import:Compute"),(id("Compute"),"$declaration")}
+                assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                assert all("value" not in event for event in notices if event.get("kind")=="proposal")
+                row=field(p,caller,"body:common");row.locator("textarea").fill(main);save(row);confirm(r,caller,"body:common",main)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close();d.close()
+        offline=root/"created-blueprint-offline";source.rename(offline)
+        receipt=build(5,initial_text,["compute=14","skip=0","label=","flag=False"])
+        try:
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+                try:
+                    for name in signatures:opened(r,name,initial_text[name],False)
+                    opened(p,"Compute",initial);opened(q,"Label",initial_text["Label"])
+                    posts=[]
+                    for page in(p,q):page.on("request",lambda req:posts.append(req.post_data_json) if req.method=="POST" else None)
+                    x=field(p,id("Compute_Body"),node);y=field(q,id("Label_Body"),node)
+                    x.locator("textarea").fill(changed);y.locator("textarea").fill(label_changed)
+                    assert not posts;save(x);save(y);confirm(r,id("Compute_Body"),node,changed);confirm(r,id("Label_Body"),node,label_changed)
+                    assert propose(p,tokens["writerA"],id("Compute_Body"),node,1)==[409,"stale_revision"]
+                finally:a.close();b.close();c.close()
+            edited=build(7,edited_text,["compute=17","skip=-1","label=hello!","flag=False"])
+            try:
+                with server(source,store,resume=True) as (url,tokens,trace):
+                    a,p=enter(url,tokens["writerA"])
+                    try:
+                        opened(p,"Compute",changed);opened(p,"Label",label_changed)
+                        row=field(p,id("Compute_Body"),node);row.locator("textarea").fill("return DefinitelyMissingSymbol;");save(row)
+                        confirm(p,id("Compute_Body"),node,"return DefinitelyMissingSymbol;")
+                    finally:a.close()
+                bad=command(8,inspect(8),False)
+                assert bad.returncode!=0 and "error CS" in bad.stderr,(bad.stderr,bad.stdout)
+                old=subprocess.run(edited["report"]["run"],capture_output=True,text=True,timeout=30,check=True)
+                assert old.stdout==edited["stdout"] and snapshot(offline)==original
+                with server(source,store,resume=True) as (url,tokens,trace):
+                    a,p=enter(url,tokens["writerA"])
+                    try:
+                        opened(p,"Compute","return DefinitelyMissingSymbol;");row=field(p,id("Compute_Body"),node)
+                        row.locator("textarea").fill(changed);save(row);confirm(p,id("Compute_Body"),node,changed)
+                    finally:a.close()
+                final=build(9,edited_text,["compute=17","skip=-1","label=hello!","flag=False"]);shutil.rmtree(final["output"])
+            finally:shutil.rmtree(edited["output"])
+        finally:shutil.rmtree(receipt["output"])
+        import struct
+        raw=(store/"confirmed.journal").read_bytes();offset=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while offset<len(raw):
+            size,inverse=struct.unpack_from("<ii",raw,offset);assert inverse==~size
+            commits.append(json.loads(raw[offset+8:offset+8+size]));offset+=size+40
+        assert [commit["Revision"] for commit in commits]==list(range(1,10))
+        for commit in commits[:4]:
+            changes=commit["Changes"];name=changes[0]["Target"]["FieldId"].split(":")[-1]
+            assert [(row["Target"]["ObjectId"],row["Target"]["FieldId"]) for row in changes]==[
+                (caller,"function:create-blueprint:"+name),(id(name),"$contract"),(id(name+"_Body"),"$graph"),(id(name+"_Body"),node),(caller,"import:"+name)]
+            assert all(row["BaseVersion"]==0 for row in changes)
+        print("PASS created native typed Blueprint functions: atomic five-target registration, default entry/return graph, cross-kind conflict, independent node edits, permissions, restart, actual Build/Run and failed compile retention")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -3055,6 +3247,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         target_body_acceptance(root,pw)
         catalog_integration_acceptance(root,pw)
         auto_integrated_acceptance(root,pw)
+        blueprint_creation_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -3071,7 +3264,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

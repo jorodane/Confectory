@@ -198,7 +198,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         foreach(var item in new[]{functions!.ContractView(name,journal),functions.BodyView(name,journal)})
         {
-            catalog.Register(item.Id,item.Id==functions.ContractTarget(name).ObjectId?"function":"implementation");
+            catalog.Register(item.Id,item.Id==functions.ContractTarget(name).ObjectId?"function":functions.IsBlueprint(name,journal)?"blueprint":"implementation");
             objectFields.Add(item.Id,item.Fields);
             foreach(var field in item.Fields)descriptors.Add(new(item.Id,field.Name),field);
             foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader"))role.Read.Add(item.Id);
@@ -282,7 +282,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     TargetBasis[] Affected(RevisionTarget target)
     {
         var ordinary=functions?.MarkerName(target) is { } function?
-            functions.Affected(function).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)):
+            functions.Affected(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)):
             (creation?.AffectedFields(target,journal)??[]).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,creation!.AffectedVersion(target,item,journal)));
         return ordinary.Concat(reservations.Claims(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,
             journal.Contains(item)?journal.Get(item).Version:0))).Distinct().ToArray();
@@ -375,7 +375,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             foreach(var slot in targetBodies.Slots(input.Id,journal).Where(slot=>!descriptors.ContainsKey(slot.Target)))
                 fields.Add(slot.Target.FieldId,new {version=0,value=(object?)null,type=TargetBodySpec.DraftType,canWrite=session.Role.Write,graph=(object?)null});
         if(functions is not null&&input.Id==functions.Anchor&&session.Role.Name is "writerA" or "writerB" or "reader")
-            fields.Add(FunctionCreation.Form,new {version=0,value=(object?)null,type=FunctionCreation.Type,canWrite=session.Role.Write,graph=(object?)null});
+            fields.Add(FunctionCreation.Form,new {version=0,value=(object?)null,type=FunctionCreation.Type,canWrite=session.Role.Write,graph=(object?)null,allowBlueprint=functions.SupportsBlueprint});
         foreach(var slot in blueprints.Slots(input.Id))
             {
                 var saved=journal.Contains(slot.Target)?journal.Get(slot.Target):new RevisionValue(0,JsonSerializer.SerializeToElement<object?>(null));
@@ -473,7 +473,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var affected=Affected(target);
         if(pending.ContainsKey(target) || Related(target).Any(pending.ContainsKey) ||
             creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)) ||
-            pending.Keys.Any(other=>reservations.Overlaps(target,other)) ||
+            pending.Keys.Any(other=>reservations.Overlaps(target,other)||functions?.Overlaps(target,other)==true) ||
             affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
             proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});

@@ -2032,3 +2032,61 @@ does not introduce arbitrary graph forms or allow removing every
 possible nested compound; only the existing proven serial shape,
 one admitted root compound per implementation, and independently
 admitted ordinary root cells/edges are writable.
+
+#### Creating a typed Blueprint-backed function
+
+In the automatically derived integrated project scope, the existing
+entry-caller function creation form now offers a Blueprint implementation
+alongside common C#. The host still admits the exact project and an
+eligible local direct C# entry caller. The creation form accepts a local
+function name, zero to four named by-value primitive parameters
+(`int`, `bool`, `string`), and one primitive or void return type.
+
+One confirmed journal frame registers the function contract, common
+Blueprint implementation's immutable initial native graph, editable
+authored result cell, and typed import in the existing entry caller.
+These five targets, including the command receipt, are reserved as one
+operation. The function/implementation identities are namespace-qualified;
+the graph-local `result` node may repeat in other newly created functions.
+A C# and Blueprint draft claiming the same declaration conflict even
+though their creation command IDs differ. The pre-confirmation messages
+contain only semantic target IDs and versions, never the contract payload,
+graph, or authored text.
+
+The initial graph uses the original `sync-acyclic-nested-v1` shape:
+entry at the single typed code cell and a `next` edge to the native return
+exit. Its parameter bindings refer to the original function inputs;
+its non-void exit refers to the cell result. The native Blueprint
+definition generator validates the graph and supplies the record's
+definition hash without compiling C#. Empty initial source in Blueprint
+mode supplies the appropriate return default (`0`, `false`, empty
+string, or void). Other text, including invalid C#, is persisted as
+text and only checked by explicit Build. This implementation is not a
+new graph grammar or interpreter.
+
+On confirmation the common catalog exposes a function and a Blueprint
+implementation. The contract and initial topology are readable, and the
+result-cell source is independently editable through the existing
+collaboration and journal path. The registered typed import lets the
+admitted caller invoke it after the caller's own source edit. Explicit
+approved reconstruction generates the actual native manifest entries,
+function/implementation declarations, graph JSON and node record in the
+private build tree. The original Builder/lowering and compiler consume
+those files. The exact confirmed authored-source approval remains
+required. No source files are changed or opened again on ordinary Save.
+
+The cumulative approved acceptance creates and calls four functions
+covering the primitive/void result types, zero/multiple inputs, initial
+default values, simultaneous creations and independent cell edits,
+same-name C#/Blueprint rebuttal, permissions/stale refusal, restart,
+explicit native lowering/Build/Run, and failed C# compile retention.
+The original project stays byte-identical. Existing C# function
+creation receipts and older approved scopes are unchanged.
+
+This first creation slice intentionally fixes the initial graph topology.
+It does not yet expose insertion/removal/branch/port editing of newly
+created graphs, compound creation, signature edits, arbitrary caller
+selection, nominal/ref/out/array contracts, or target-specific Blueprint
+variants. Admitted existing serial compound graphs retain their prior
+structural editing support. Native Windows runtime verification is
+separate from the win-x64 build.

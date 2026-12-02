@@ -6,24 +6,28 @@ using Confectory.Headless.Legacy;
 
 // An explicit local function + common implementation + entry import command.
 // Exact baseline admission supplies namespace, reservations and caller identity.
-// Save only validates the small declaration and appends the four targets.
+// Save validates a small declaration and the exact four-target C# or
+// five-target initial native Blueprint receipt; no compilation or source IO.
 internal sealed class FunctionCreation
 {
     public const string Type="function-create";
     public const string Form="function:new";
     const string Prefix="function:create:";
+    const string BlueprintPrefix="function:create-blueprint:";
+    const string GraphField="$graph";
     const string ImportPrefix="import:";
     const string Contract="$contract";
-    public sealed record Definition(FunctionSignature Signature,string Text);
+    public sealed record Definition(FunctionSignature Signature,string Text,bool Blueprint=false);
     public sealed record NewFunction(string Name,Definition Definition,string Text);
     public string Anchor { get; }
+    public bool SupportsBlueprint { get; }
     readonly string projectNamespace,projectDirectory,anchorPath;
     readonly HashSet<string> names,aliases,paths;
     FunctionCreation(string projectNamespace,string projectDirectory,string anchor,string anchorPath,
-        IEnumerable<string> names,IEnumerable<string> aliases,IEnumerable<string> paths)
+        IEnumerable<string> names,IEnumerable<string> aliases,IEnumerable<string> paths,bool supportsBlueprint)
     {
         this.projectNamespace=projectNamespace;this.projectDirectory=projectDirectory;
-        Anchor=anchor;this.anchorPath=anchorPath;
+        Anchor=anchor;this.anchorPath=anchorPath;SupportsBlueprint=supportsBlueprint;
         this.names=names.ToHashSet(StringComparer.OrdinalIgnoreCase);
         this.aliases=aliases.ToHashSet(StringComparer.OrdinalIgnoreCase);
         string prefix=string.IsNullOrEmpty(projectDirectory)?"":projectDirectory+"/";
@@ -51,12 +55,20 @@ internal sealed class FunctionCreation
         if(caller.Parent is not null||caller.Function!=feature.Id||caller.Bodies.Count!=1||
             !caller.Bodies.TryGetValue("common",out var body)||body.SourceKind!="csharp"||
             !inputs.AuthoredTargets().Any(target=>target.Target==new RevisionTarget(caller.Id,"body:common")))return null;
-        return new(project.Namespace,dir,caller.Id,anchorPath,project.Elements.Keys,caller.Imports.Keys,inputs.Files.Keys);
+        return new(project.Namespace,dir,caller.Id,anchorPath,project.Elements.Keys,caller.Imports.Keys,inputs.Files.Keys,selection.ObjectSchema==ObjectCreationSpec.MultiScope);
     }
     string Qualified(string name)=>projectNamespace+"::"+name;
     string FileName(string name,string suffix)=>"overlay-function-"+name+suffix;
     string Relative(string name,string suffix)=>string.IsNullOrEmpty(projectDirectory)?FileName(name,suffix):projectDirectory+"/"+FileName(name,suffix);
-    public RevisionTarget Marker(string name)=>new(Anchor,Prefix+name);
+    public RevisionTarget Marker(string name,bool blueprint=false)=>new(Anchor,(blueprint?BlueprintPrefix:Prefix)+name);
+    bool BlueprintMarker(RevisionTarget target)=>target.FieldId?.StartsWith(BlueprintPrefix,StringComparison.Ordinal)==true;
+    public RevisionTarget GraphTarget(string name)=>new(Qualified(name+"_Body"),GraphField);
+    public RevisionTarget NodeTarget(string name)=>new(Qualified(name+"_Body"),"node:"+CreatedBlueprint.Node);
+    public RevisionTarget SourceTarget(string name,bool blueprint)=>blueprint?NodeTarget(name):BodyTarget(name);
+    public string NodePath(string name)=>Relative(name,".node.json");
+    public string GraphPath(string name)=>Relative(name,".graph.json");
+    bool CanBlueprintName(string? name)=>SupportsBlueprint&&CanName(name)&&
+        !paths.Contains(FileName(name!,".graph.json"))&&!paths.Contains(FileName(name!,".node.json"));
     public RevisionTarget ContractTarget(string name)=>new(Qualified(name),Contract);
     public RevisionTarget BodyTarget(string name)=>new(Qualified(name+"_Body"),"body:common");
     public RevisionTarget ImportTarget(string name)=>new(Anchor,ImportPrefix+name);
@@ -77,19 +89,31 @@ internal sealed class FunctionCreation
         }
         return true;
     }
-    public string? MarkerName(RevisionTarget target)=>target.ObjectId==Anchor&&target.FieldId?.StartsWith(Prefix,StringComparison.Ordinal)==true&&
-        CanName(target.FieldId[Prefix.Length..])?target.FieldId[Prefix.Length..]:null;
+    public string? MarkerName(RevisionTarget target)
+    {
+        if(target.ObjectId!=Anchor||target.FieldId is not { } field)return null;
+        if(field.StartsWith(Prefix,StringComparison.Ordinal)&&CanName(field[Prefix.Length..]))
+            return field[Prefix.Length..];
+        if(BlueprintMarker(target)&&CanBlueprintName(field[BlueprintPrefix.Length..]))
+            return field[BlueprintPrefix.Length..];
+        return null;
+    }
     public string? ImportName(RevisionTarget target)=>target.ObjectId==Anchor&&target.FieldId?.StartsWith(ImportPrefix,StringComparison.Ordinal)==true&&
         CanName(target.FieldId[ImportPrefix.Length..])?target.FieldId[ImportPrefix.Length..]:null;
     string? NewContract(RevisionTarget target)=>target.FieldId==Contract&&target.ObjectId.StartsWith(projectNamespace+"::",StringComparison.Ordinal)&&
         CanName(target.ObjectId[(projectNamespace.Length+2)..])?target.ObjectId[(projectNamespace.Length+2)..]:null;
-    string? NewBody(RevisionTarget target)=>target.FieldId=="body:common"&&target.ObjectId.StartsWith(projectNamespace+"::",StringComparison.Ordinal)&&
+    string? NewImplementation(RevisionTarget target,string field,bool blueprint)=>
+        target.FieldId==field&&target.ObjectId.StartsWith(projectNamespace+"::",StringComparison.Ordinal)&&
         target.ObjectId.EndsWith("_Body",StringComparison.Ordinal)&&target.ObjectId.Length>projectNamespace.Length+7&&
-        CanName(target.ObjectId[(projectNamespace.Length+2)..^5])?target.ObjectId[(projectNamespace.Length+2)..^5]:null;
+        (blueprint?CanBlueprintName(target.ObjectId[(projectNamespace.Length+2)..^5]):CanName(target.ObjectId[(projectNamespace.Length+2)..^5]))
+        ?target.ObjectId[(projectNamespace.Length+2)..^5]:null;
+    string? NewBody(RevisionTarget target)=>NewImplementation(target,"body:common",false);
+    string? NewNode(RevisionTarget target)=>NewImplementation(target,"node:"+CreatedBlueprint.Node,true);
+    string? NewGraph(RevisionTarget target)=>NewImplementation(target,GraphField,true);
     static bool Shape(JsonElement value,params string[] keys)=>value.ValueKind==JsonValueKind.Object&&
         value.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(keys.Order(StringComparer.Ordinal));
     static bool Primitive(string? type)=>type is "int" or "bool" or "string";
-    static Definition? Read(string id,JsonElement value)
+    static Definition? Read(string id,JsonElement value,bool blueprint=false)
     {
         if(!Shape(value,"parameters","returns","source")||value.GetProperty("source").ValueKind!=JsonValueKind.String||
             value.GetProperty("returns").ValueKind!=JsonValueKind.String||value.GetProperty("parameters").ValueKind!=JsonValueKind.Array||
@@ -115,24 +139,48 @@ internal sealed class FunctionCreation
             if(parsed.Signature?.Format()!=signature.Format())return null;
         }
         catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException){return null;}
-        return new(signature,source);
+        return new(signature,blueprint&&source.Length==0?CreatedBlueprint.InitialSource(returns):source,blueprint);
     }
     string ImportText(string name,FunctionSignature signature)=>$"import {Qualified(name)} as {name} {signature.Format(false)};";
-    public RevisionTarget[] Affected(string name)=>[ContractTarget(name),BodyTarget(name),ImportTarget(name)];
-    public bool Available(RevisionTarget target,RevisionJournal journal)=>MarkerName(target) is not { } name||
-        !journal.Contains(target)&&Affected(name).All(key=>!journal.Contains(key));
+    public RevisionTarget[] Affected(RevisionTarget target)
+    {
+        if(MarkerName(target) is not { } name)return [];
+        return BlueprintMarker(target)?[ContractTarget(name),GraphTarget(name),NodeTarget(name),ImportTarget(name)]:
+            [ContractTarget(name),BodyTarget(name),ImportTarget(name)];
+    }
+    public bool Overlaps(RevisionTarget left,RevisionTarget right)=>MarkerName(left) is { } name&&MarkerName(right)==name;
+    bool Unclaimed(string name,Func<RevisionTarget,bool> contains)=>!contains(Marker(name))&&!contains(Marker(name,true))&&
+        !contains(ContractTarget(name))&&!contains(BodyTarget(name))&&!contains(GraphTarget(name))&&
+        !contains(NodeTarget(name))&&!contains(ImportTarget(name));
+    public bool Available(RevisionTarget target,RevisionJournal journal)=>MarkerName(target) is not { } name||Unclaimed(name,journal.Contains);
+    string FeatureSource(string name,FunctionSignature signature)=>$"function {Qualified(name)} {signature.Format()} {{ provide {Qualified(name)} with {Qualified(name+"_Body")}; }}\n";
+    string ImplementationSource(string name,Definition definition)=>
+        $"implementation {Qualified(name+"_Body")} for {Qualified(name)} {definition.Signature.Format()} {{ "+
+        (definition.Blueprint?$"blueprint common {JsonSerializer.Serialize(FileName(name,".graph.json"))}; }}\n":
+            $"body common {JsonSerializer.Serialize(FileName(name,".csbody"))}; }}\n");
+    CreatedBlueprint Blueprint(string name,Definition definition)=>CreatedBlueprint.Create(FeatureSource(name,definition.Signature),
+        ImplementationSource(name,definition),FileName(name,".node.json"));
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,bool> contains)
     {
-        if(MarkerName(target) is not { } name||contains(target)||Affected(name).Any(contains)||Read(Qualified(name),value) is not { } definition)return null;
-        return [new(target,0,value),new(ContractTarget(name),0,JsonSerializer.SerializeToElement(definition.Signature.Format())),
-            new(BodyTarget(name),0,JsonSerializer.SerializeToElement(definition.Text)),
-            new(ImportTarget(name),0,JsonSerializer.SerializeToElement(ImportText(name,definition.Signature)))];
+        if(MarkerName(target) is not { } name||!Unclaimed(name,contains)||
+            Read(Qualified(name),value,BlueprintMarker(target)) is not { } definition)return null;
+        var contract=new RevisionChange(ContractTarget(name),0,JsonSerializer.SerializeToElement(definition.Signature.Format()));
+        var source=new RevisionChange(SourceTarget(name,definition.Blueprint),0,JsonSerializer.SerializeToElement(definition.Text));
+        var import=new RevisionChange(ImportTarget(name),0,JsonSerializer.SerializeToElement(ImportText(name,definition.Signature)));
+        if(!definition.Blueprint)return [new(target,0,value),contract,source,import];
+        try
+        {
+            var graph=Blueprint(name,definition);
+            return [new(target,0,value),contract,new(GraphTarget(name),0,JsonSerializer.SerializeToElement(graph.Graph.ToJsonString())),source,import];
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or InvalidDataException){return null;}
     }
     public bool CanInitialize(RevisionTarget target,JsonElement value)=>
-        MarkerName(target) is { } name?Read(Qualified(name),value) is not null:
-        NewBody(target) is not null?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!):
-        (NewContract(target) is not null||ImportName(target) is not null)&&value.ValueKind==JsonValueKind.String;
-    public bool ValidBody(RevisionTarget target,JsonElement value)=>NewBody(target) is not null&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
+        MarkerName(target) is { } name?Read(Qualified(name),value,BlueprintMarker(target)) is not null:
+        NewBody(target) is not null||NewNode(target) is not null?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!):
+        (NewContract(target) is not null||ImportName(target) is not null||NewGraph(target) is not null)&&value.ValueKind==JsonValueKind.String;
+    public bool ValidBody(RevisionTarget target,JsonElement value)=>(NewBody(target) is not null||NewNode(target) is not null)&&
+        value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         var markers=commit.Changes.Where(change=>MarkerName(change.Target) is not null).ToArray();
@@ -143,18 +191,49 @@ internal sealed class FunctionCreation
                 pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
         }
         return commit.Changes.All(change=>
-            NewContract(change.Target) is null&&ImportName(change.Target) is null&&
-            (NewBody(change.Target) is not { } name||ValidBody(change.Target,change.Value)&&state.ContainsKey(change.Target)&&
-                state.ContainsKey(Marker(name))&&state.ContainsKey(ContractTarget(name))&&state.ContainsKey(ImportTarget(name))));
+            NewContract(change.Target) is null&&ImportName(change.Target) is null&&NewGraph(change.Target) is null&&
+            ValidSourceChange(change,state));
     }
-    public IEnumerable<NewFunction> Created(RevisionJournal journal)=>journal.Targets(Anchor).Select(MarkerName).OfType<string>()
-        .Order(StringComparer.Ordinal).Select(name=>new NewFunction(name,Read(Qualified(name),journal.Get(Marker(name)).Value)!,
-            journal.Get(BodyTarget(name)).Value.GetString()!));
+    bool ValidSourceChange(RevisionChange change,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+    {
+        string? body=NewBody(change.Target),node=NewNode(change.Target);
+        if(body is null&&node is null)return true;
+        string name=body??node!;
+        return ValidBody(change.Target,change.Value)&&state.ContainsKey(change.Target)&&
+            state.ContainsKey(Marker(name,node is not null))&&state.ContainsKey(ContractTarget(name))&&state.ContainsKey(ImportTarget(name))&&
+            (node is null||state.ContainsKey(GraphTarget(name)));
+    }
+    public IEnumerable<NewFunction> Created(RevisionJournal journal)=>journal.Targets(Anchor).Where(target=>MarkerName(target) is not null)
+        .OrderBy(target=>MarkerName(target),StringComparer.Ordinal).Select(target=>
+        {
+            string name=MarkerName(target)!;bool blueprint=BlueprintMarker(target);
+            return new NewFunction(name,Read(Qualified(name),journal.Get(target).Value,blueprint)!,
+                journal.Get(SourceTarget(name,blueprint)).Value.GetString()!);
+        });
+    public bool IsBlueprint(string name,RevisionJournal journal)=>journal.Contains(Marker(name,true));
     public TargetProjectObject ContractView(string name,RevisionJournal journal)=>new(Qualified(name),
         [new(Contract,"string",false,journal.Get(ContractTarget(name)).Value)]);
     public TargetProjectObject BodyView(string name,RevisionJournal journal)=>new(Qualified(name+"_Body"),
+        IsBlueprint(name,journal)?[new(GraphField,AuthoredSourceTarget.Type,false,journal.Get(GraphTarget(name)).Value),
+            new(NodeTarget(name).FieldId,AuthoredSourceTarget.Type,true,journal.Get(NodeTarget(name)).Value)]:
         [new("body:common",AuthoredSourceTarget.Type,true,journal.Get(BodyTarget(name)).Value)]);
     public TargetProjectField ImportView(string name,RevisionJournal journal)=>new(ImportTarget(name).FieldId,"string",false,journal.Get(ImportTarget(name)).Value);
+
+    public (string BodyHash,string[] Nodes) Lower(NewFunction item)
+    {
+        if(!item.Definition.Blueprint)throw new InvalidOperationException("Created Blueprint required");
+        var native=Blueprint(item.Name,item.Definition);
+        var implementation=new Parser(ImplementationSource(item.Name,item.Definition),"<created-blueprint>").ParseElement();
+        var result=FeatureBlueprint.Execute(new System.Text.Json.Nodes.JsonObject
+        {
+            ["operation"]="featureBlueprintAssemble",["featureSource"]=FeatureSource(item.Name,item.Definition.Signature),
+            ["graph"]=native.Graph.DeepClone(),["featureContracts"]=new System.Text.Json.Nodes.JsonObject(),
+            ["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]="common",
+            ["implementations"]=new System.Text.Json.Nodes.JsonObject{[CreatedBlueprint.Node]=System.Text.Json.Nodes.JsonNode.Parse(native.Record(item.Text))}
+        });
+        if(result["state"]?.ToString()!="source-assembled")throw new InvalidDataException("Created Blueprint cannot be lowered");
+        return (result["bodyHash"]!.GetValue<string>(),[CreatedBlueprint.Node]);
+    }
 
     public void Materialize(string root,string manifest,NewFunction[] functions,Dictionary<string,byte[]> files)
     {
@@ -167,17 +246,24 @@ internal sealed class FunctionCreation
         {
             string name=item.Name,id=Qualified(name),impl=Qualified(name+"_Body");
             var signature=item.Definition.Signature;
-            string feature=$"function {id} {signature.Format()} {{ provide {id} with {impl}; }}\n";
-            string body=$"implementation {impl} for {id} {signature.Format()} {{ body common {JsonSerializer.Serialize(FileName(name,".csbody"))}; }}\n";
+            string feature=FeatureSource(name,signature);
+            string body=ImplementationSource(name,item.Definition);
             var parsedFeature=new Parser(feature,"<new-function>").ParseElement();
             var parsedBody=new Parser(body,"<new-implementation>").ParseElement();
             if(parsedFeature.Id!=id||parsedFeature.Signature?.Format()!=signature.Format()||parsedFeature.Provides[id].Id!=impl||
                 parsedBody.Id!=impl||parsedBody.Function!=id||parsedBody.Signature?.Format()!=signature.Format()||
-                parsedBody.Bodies["common"].Path!=FileName(name,".csbody"))
+                parsedBody.Bodies["common"].Path!=FileName(name,item.Definition.Blueprint?".graph.json":".csbody")||
+                parsedBody.Bodies["common"].SourceKind!=(item.Definition.Blueprint?"blueprint":"csharp"))
                 throw new InvalidDataException("Function creation reconstruction mismatch");
             WriteNew(dest(Relative(name,".celem")),LegacyRead.Encode(feature,false));
             WriteNew(dest(Relative(name,"-body.celem")),LegacyRead.Encode(body,false));
-            WriteNew(dest(BodyPath(name)),LegacyRead.Encode(item.Text,false));
+            if(item.Definition.Blueprint)
+            {
+                var graph=Blueprint(name,item.Definition);
+                WriteNew(dest(GraphPath(name)),LegacyRead.Encode(graph.Graph.ToJsonString(),false));
+                WriteNew(dest(NodePath(name)),graph.Record(item.Text));
+            }
+            else WriteNew(dest(BodyPath(name)),LegacyRead.Encode(item.Text,false));
             text=LegacyDirectDataEdit.InsertStatement(text,$"element {name} function {JsonSerializer.Serialize(FileName(name,".celem"))};");
             text=LegacyDirectDataEdit.InsertStatement(text,$"element {name}_Body implementation {JsonSerializer.Serialize(FileName(name,"-body.celem"))};");
             caller=LegacyDirectDataEdit.InsertStatement(caller,ImportText(name,signature));
