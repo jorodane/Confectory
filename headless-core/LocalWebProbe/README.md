@@ -1460,10 +1460,10 @@ immutable declaration claims for both qualified IDs, and the object's
 individual field targets at version one. The claims prevent cross-kind
 reuse and conflicting pairs after restart as well as during live sessions.
 Only full-project roles receive creation proposal and confirmed catalog identities, even if a limited reader can open the anchor. An authorized open displays the schema ID, field types and current
-values. Ordinary editing uses the actual object/field target. General
-schema browsing, adding a second object to a newly created schema,
-schema evolution, rename, removal, grouped creation Undo and arbitrary
-namespace creation remain unsupported. These limitations do not alter
+values. Ordinary editing uses the actual object/field target. Reuse and
+sole-consumer field evolution are described below. General schema browsing,
+rename, removal, grouped creation Undo and arbitrary namespace creation
+remain unsupported. These limitations do not alter
 the original source or existing legacy editor.
 
 Explicit Build reconstructs both declarations, verifies the schema and
@@ -1472,3 +1472,41 @@ Builder. The cumulative approved acceptance checks real catalog and Run
 output, independent and overlapping pairs, cross-kind and namespace
 rejection, invalid definitions, replay and ordinary edits. Linux
 Chromium is verified; native Windows execution is pending.
+
+#### Reuse and evolve confirmed local schemas
+
+The same `--schema-object-create` scope now exposes its confirmed schemas
+in the anchor's creation form. Select **reuse** to create another local
+object using a confirmed schema and supply the current typed fields.
+Select **field addition** to add one primitive field and its explicit
+initial value to the sole consumer. No legacy declaration or unrelated
+schema is mutated.
+
+The schema's immutable declaration claim identifies its original owner;
+a versioned schema-state target records its current field definition and
+consumer count. A structural transaction checks that exact schema version,
+writes its marker, affected object fields, any new immutable object claim
+and the schema-state update in one journal commit. On Save the server uses
+only this affected schema's state, not the full project registry. Replay
+and explicit Build use the same validation rules and current definition.
+The schema is reconstructed once, before any of its additional objects.
+
+Proposal keys `reuse:create:<schema>:<object>` and
+`schema:field:<schema>:<field>` carry only target identities and the
+schema-state version, never draft values. Same-schema structural changes
+are conservatively serialized: a stale definition is rejected and the
+local draft is retained. Independent schemas and ordinary value edits
+remain separate targets. Successful confirmation updates the authorized
+schema catalog and adds a field to its open owner window; limited roles
+do not receive creation catalog information.
+
+**Dependency rule:** once a schema has two or more confirmed consumers,
+new field additions are rejected with `shared_schema`, rather than
+silently modifying multiple objects. Existing typed fields remain
+independently editable; further object reuse remains supported. The
+validation slice supports only schemas created in this approved overlay
+and primitive single fields. No schema rename, type change, deletion,
+cross-namespace references, shared-schema field migration or Undo is
+introduced. The approved cumulative acceptance includes reuse, field
+addition before reuse, shared rejection, stale/overlapping proposals,
+restart and actual Build/Run. Native Windows must still be verified.

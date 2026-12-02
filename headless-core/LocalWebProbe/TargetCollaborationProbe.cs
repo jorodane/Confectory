@@ -249,6 +249,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var addition = SchemaAddTarget.Read(saved.Value);
             fields.Add(target.FieldId, new { saved.Version, addition.Value, addition.Type, canWrite = session.Role.Write, graph = (object?)null });
         }
+        if(creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
+            return Results.Json(new {id=input.Id,fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
         return schema is null ? Results.Json(new {id=input.Id,fields}) : Results.Json(new {id=input.Id,fields,schema});
     }
@@ -282,14 +284,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
             creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
-    long Version(RevisionTarget target) => journal.Contains(target) ? journal.Get(target).Version : 0;
+    long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
     IResult Propose(Session author,ProposeRequest input)
     {
         var target=new RevisionTarget(input.Id,input.Field);
         if(!MayWrite(author,target))return Results.StatusCode(403);
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
-        if(Version(target)!=input.Version || creation?.MarkerName(target) is not null && input.Version!=0 || creation?.Available(target,journal)==false)
+        if(creation?.BlockReason(target,journal) is { } blocked)
+            return Results.Conflict(new {error=blocked=="shared_schema"?"Shared schema field addition is not supported":"Unavailable declaration",code=blocked});
+        if(Version(target)!=input.Version || creation?.MarkerName(target) is { } key && !creation.IsEvolution(key) && input.Version!=0)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
             return Results.Conflict(new {error="Schema addition slot is already confirmed",code="schema_slot_used"});
@@ -333,7 +337,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision)
     {
-        if (creation?.MarkerName(target) is { } name) return new {saved.Version,createdId=creation.Id(name),revision};
+        if (creation?.MarkerName(target) is { } name) return new {saved.Version,
+            createdId=creation.IsField(name)?null:creation.Id(name),revision,schema=creation.Pair?creation.SchemaViewFor(name,journal):null};
         if (!dynamicSchemas.IsDynamic(target)) return new {saved.Version,saved.Value,revision,graph=Graph(target,saved.Value)};
         var addition = SchemaAddTarget.Read(saved.Value);
         return new {saved.Version,addition.Value,addition.Type,revision};
@@ -354,20 +359,24 @@ internal sealed class TargetCollaborationProbe : IDisposable
             stored = DynamicSchemaTargets.Update(journal.Get(target).Value, input.Value);
         }
         string? createdName = creation?.MarkerName(target);
-        bool valid = createdName is null ? Valid(target,stored) : input.Version==0 && creation!.ValidMarker(target,stored);
         if(journal.Find(id) is { } prior)
         {
-            var expected = valid ? (createdName is null ? new RevisionChange[]{new(target,input.Version,stored)} : creation!.Changes(target,stored)) : [];
-            if(prior.Author!=author.Role.Name || prior.Changes.Length!=expected.Length ||
-                !prior.Changes.Zip(expected).All(pair=>pair.First.Target==pair.Second.Target &&
-                    pair.First.BaseVersion==pair.Second.BaseVersion && JsonElement.DeepEquals(pair.First.Value,pair.Second.Value)))
+            // A validated prior structural transaction may refer to an older
+            // schema definition. Exact retry binds the original marker and
+            // schema-state base version, not the current definition.
+            var first=prior.Changes[0];
+            long expectedVersion=createdName is not null&&creation!.IsEvolution(createdName)?prior.Changes[^1].BaseVersion:first.BaseVersion;
+            if(prior.Author!=author.Role.Name||first.Target!=target||expectedVersion!=input.Version||
+                !JsonElement.DeepEquals(first.Value,stored))
                 return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
             return Results.Json(SavedResponse(target,new(input.Version+1,stored),prior.Revision));
         }
         if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
             !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
-        if(!valid){Cancel(p);return Results.BadRequest(new {error="Invalid field value"});}
+        var planned=createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
+            creation!.Plan(target,stored,journal);
+        if(planned is null){Cancel(p);return Results.BadRequest(new {error="Invalid field value"});}
         if(journal.Contains(target) && JsonElement.DeepEquals(journal.Get(target).Value,stored))
         {
             Cancel(p);
@@ -375,17 +384,37 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         try
         {
-            var commit=journal.Commit(id,author.Role.Name,createdName is null ? [new(target,input.Version,stored)] : creation!.Changes(target,stored));
+            var commit=journal.Commit(id,author.Role.Name,planned);
             var saved=journal.Get(target);
             object notice;
             if (createdName is not null)
             {
-                PublishObject(createdName);
-                string createdId = creation!.Id(createdName);
-                // Catalog notifications contain only the confirmed identity. The
-                // new values are retrieved by an authorized object open.
-                foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(createdId)))
-                    Emit(recipient,new(createdId,""),new ObjectCreatedNotice("object-created",createdId));
+                string? createdId=null;
+                if(creation!.IsField(createdName))
+                {
+                    var schema=creation.SchemaViewFor(createdName,journal)!;
+                    var addition=SchemaAddTarget.Read(stored);
+                    var addedTarget=new RevisionTarget(schema.Owner,addition.Name);
+                    var field=new TargetProjectField(addition.Name,addition.Type,true,journal.Get(addedTarget).Value);
+                    objectFields[schema.Owner]=[..objectFields[schema.Owner],field];
+                    descriptors.Add(addedTarget,field);
+                    foreach(var recipient in Viewers(addedTarget))
+                        Emit(recipient,addedTarget,new {kind="field-created",id=schema.Owner,field=addition.Name,
+                            version=journal.Get(addedTarget).Version,type=addition.Type,value=field.Value});
+                }
+                else
+                {
+                    PublishObject(createdName);
+                    createdId=creation.Id(createdName);
+                    foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(createdId)))
+                        Emit(recipient,new(createdId,""),new ObjectCreatedNotice("object-created",createdId));
+                }
+                if(creation.Pair)
+                {
+                    var schema=creation.SchemaViewFor(createdName,journal)!;
+                    foreach(var recipient in Viewers(target))
+                        Emit(recipient,target,new {kind="schema-updated",id=target.ObjectId,schema});
+                }
                 notice = new {kind="creation-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,createdId,participant=author.Role.Name,revision=commit.Revision};
             }

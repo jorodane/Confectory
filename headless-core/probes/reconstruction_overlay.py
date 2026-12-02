@@ -1023,6 +1023,132 @@ def schema_object_creation_acceptance(root,pw):
         print("PASS atomic new schema+object: independent pairs, overlapping declaration IDs, typed edits, restart and real Build/Run")
     finally:browser.close()
 
+
+def schema_reuse_acceptance(root,pw):
+    global approval
+    source=root/"reuse-source"
+    shutil.copytree(root/"offline-source",source)
+    project=source/project_name
+    main=source/"main.csbody"
+    main.write_text(main.read_text(encoding="utf-8").replace("return 0;",
+        'foreach (var element in catalog.RootElement.GetProperty("elements").EnumerateArray()) '
+        'if (element.GetProperty("id").GetString() == "Sample.Warehouse::Firstobject" || element.GetProperty("id").GetString() == "Sample.Warehouse::Secondobject") '
+        'Console.WriteLine(element.GetProperty("id").GetString() + "=" + element.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32()); return 0;'),encoding="utf-8")
+    original=snapshot(source);store=root/"reuse-store"
+    args=[dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),graph_id,"group"]
+    approval=json.loads(subprocess.check_output([*args,"--schema-object-create="+object_id]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def id(name):return "Sample.Warehouse::"+name
+    def form(page):return field(page,object_id,"object:new")
+    def draft(page,mode,schema,name=None):
+        row=form(page);row.locator('[data-part="mode"]').select_option(mode)
+        row.locator('[data-part="schema-name"]').fill(schema)
+        if name is not None:row.locator('[data-part="name"]').fill(name)
+        return row
+    def definition(row,index,name,kind,value):
+        row.locator(f'[data-field-name="{index}"]').fill(name)
+        row.locator(f'[data-field-type="{index}"]').select_option(kind)
+        row.locator(f'[data-field-value="{index}"]').fill(str(value).lower() if isinstance(value,bool) else str(value))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def ready(page):page.wait_for_function("""()=>document.querySelector('.field[data-field="object:new"] [data-part="schema-name"]').value===''""")
+    def listed(page,name):page.locator("#objects option").get_by_text(id(name),exact=True).wait_for(state="attached")
+    def open_new(page,name):
+        listed(page,name);page.locator("#objects").select_option(id(name));page.locator("#open").click()
+        page.locator(f'.window[data-id="{id(name)}"]').wait_for()
+    def confirm(page,name,field_name,value):
+        confirmed(page,id(name),field_name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    try:
+        with server(source,store,pair_anchor=object_id) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"]);c,r=connect(browser,url,tokens["reader"])
+            try:
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda request:posts.append((request.url.rsplit("/",1)[-1],request.post_data_json)) if request.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                source_reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                row=draft(p,"pair","Newschema","Firstobject");definition(row,0,"Count","int",3);definition(row,1,"Name","string","첫번째")
+                assert not posts;save(row);listed(r,"Firstobject");ready(p)
+                for page in(p,q,r):open_new(page,"Firstobject");confirm(page,"Firstobject","Count",3)
+                # Sole-consumer field addition is atomic, and already-open object updates.
+                row=draft(p,"field","Newschema");definition(row,0,"Bonus","bool",True)
+                save(row);confirm(q,"Firstobject","Bonus",True);confirm(r,"Firstobject","Bonus",True);ready(p)
+                # A stale schema definition cannot authorize a reuse.
+                stale=p.evaluate("""async ([token,id])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'reuse:create:Newschema:Staleobject',version:0})});
+                    return [response.status,(await response.json()).code]}""",[tokens["writerA"],object_id])
+                assert stale==[409,"stale_revision"]
+                # A competing schema evolution and reuse of that schema overlap.
+                row=draft(p,"reuse","Newschema","Secondobject")
+                row.locator('[data-initial-field="Count"]').fill("7");row.locator('[data-initial-field="Name"]').fill("두번째")
+                row.locator('[data-initial-field="Bonus"]').select_option("false")
+                other=draft(q,"field","Newschema");definition(other,0,"Extra","int",5)
+                before=snapshot(store);posts.clear();save(row)
+                other.get_by_role("button",name="반박").wait_for()
+                conflict=q.evaluate("""async ([token,id])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'schema:field:Newschema:Extra',version:1})});
+                    return [response.status,(await response.json()).code]}""",[tokens["writerB"],object_id])
+                assert conflict==[409,"active_target_conflict"]
+                other.get_by_role("button",name="반박").click();row.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                save(row);other.get_by_role("button",name="승인").click();listed(r,"Secondobject");ready(p)
+                assert other.locator('[data-field-name="0"]').input_value()=="Extra"
+                confirmed_store=snapshot(store)
+                save(other);other.locator(".state").get_by_text("shared_schema",exact=False).wait_for()
+                assert snapshot(store)==confirmed_store and confirmed_store!=before
+                other.get_by_role("button",name="초안 취소").click()
+                # Additional unrelated creation can proceed independently.
+                row=draft(p,"reuse","Newschema","Thirdobject")
+                row.locator('[data-initial-field="Count"]').fill("8")
+                row.locator('[data-initial-field="Name"]').fill("third")
+                unrelated=draft(q,"pair","Otherkind","Otherobject");definition(unrelated,0,"Flag","bool",True)
+                save(row);save(unrelated)
+                listed(r,"Thirdobject");listed(r,"Otherobject");ready(p);ready(q)
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                assert all(set(event)=={"kind","proposal","id","field","version","participant","vote"} for event in notices if event["kind"] in ("proposal","ready","cancelled"))
+                for page in(p,q,r):open_new(page,"Secondobject");confirm(page,"Secondobject","Count",7);confirm(page,"Secondobject","Bonus",False)
+                row=field(p,id("Firstobject"),"Count");row.locator("input").fill("11");save(row)
+                row=field(q,id("Secondobject"),"Count");row.locator("input").fill("22");save(row)
+                confirm(r,"Firstobject","Count",11);confirm(r,"Secondobject","Count",22)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==source_reads
+            finally:a.close();b.close();c.close()
+        offline=root/"reuse-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            try:
+                for name,count,bonus in (("Firstobject",11,True),("Secondobject",22,False),("Thirdobject",8,False)):
+                    open_new(p,name);confirm(p,name,"Count",count);confirm(p,name,"Bonus",bonus)
+                row=draft(p,"field","Newschema");definition(row,0,"Extra","int",5);save(row)
+                row.locator(".state").get_by_text("shared_schema",exact=False).wait_for()
+                row.get_by_role("button",name="초안 취소").click()
+                row=field(p,id("Firstobject"),"Bonus");row.locator("select").select_option("false");save(row)
+                confirm(p,"Firstobject","Bonus",False)
+            finally:a.close()
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"8",approval,"portable"],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+            elements={row["id"]:row for row in catalog["elements"]}
+            assert set(elements[id("Newschema")]["schemaFields"])=={"Count","Name","Bonus"}
+            for name,count in (("Firstobject",11),("Secondobject",22),("Thirdobject",8)):
+                assert elements[id(name)]["typedData"]["Count"]["scalar"]==count and elements[id(name)]["typedData"]["Bonus"]["scalar"] is False
+            assert "Sample.Warehouse::Firstobject=11" in receipt["stdout"] and "Sample.Warehouse::Secondobject=22" in receipt["stdout"]
+            assert snapshot(offline)==original and snapshot(store)==before
+        finally:shutil.rmtree(receipt["output"])
+        print("PASS created schema reuse, sole-consumer field evolution, shared-schema refusal, target-only overlap, restart and actual Build/Run")
+    finally:browser.close()
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -1235,12 +1361,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         dynamic_schema_acceptance(root,pw)
         object_creation_acceptance(root,pw)
         schema_object_creation_acceptance(root,pw)
+        schema_reuse_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")
