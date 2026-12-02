@@ -88,8 +88,8 @@ internal static class OverlayBuild
             .ThenBy(target => target.FieldId, StringComparer.Ordinal)
             .Select(target => new { target, saved = journal.Get(target) }).ToArray());
 
-    static string? AuthoredDigest(string identity, long revision, string state, AuthoredChange[] changes) =>
-        changes.Length == 0 ? null : JsonData.Digest(new
+    static string? AuthoredDigest(string identity, long revision, string state, AuthoredChange[] changes,bool calls) =>
+        changes.Length == 0&&!calls ? null : JsonData.Digest(new
         {
             format = "confirmed-authored-v1", identity, revision, state,
             changes = changes.Select(change => new { change.Source.Target, change.Text }).ToArray()
@@ -111,7 +111,7 @@ internal static class OverlayBuild
             }).ToArray()??[];
             var specializations=TargetBodySpec.Admit(baseline.Reconstruction,functions)?.Created(journal).Select(addition=>new{
                 implementation=addition.Slot.Target.ObjectId,target=addition.Slot.Variant,path=addition.Slot.BodyPath}).ToArray()??[];
-            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed),declarations,specializations);
+            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed,blueprints.Active(journal).Any(slot=>slot.IsCall)),declarations,specializations);
         });
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision,
             sourceApproval = digest,functionDeclarations=declarations,targetBodies=specializations,
@@ -172,7 +172,7 @@ internal static class OverlayBuild
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
                 throw new InvalidOperationException("Exact host input approval required");
             var authored = AuthoredChanges(baseline, journal,blueprints);
-            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), authored) != sourceApproval)
+            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), authored,blueprints.Active(journal).Any(slot=>slot.IsCall)) != sourceApproval)
                 throw new InvalidOperationException("Exact confirmed authored source approval required");
             if (!captured.ApprovedTargets().Contains(target, StringComparer.Ordinal))
                 throw new InvalidOperationException("Target is not in the approved project mapping");
@@ -186,7 +186,9 @@ internal static class OverlayBuild
                     captured.Files.TryGetValue(path,out var original)?original:throw new InvalidDataException("Graph input missing");
                 if(!observed.GraphBytes.AsSpan().SequenceEqual(bytes))
                     throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
-                return (Path:path,Graph:scope.View(journal));
+                var graph=scope.View(journal);
+                string implementation=observed.ImplementationWithCalls(graph);
+                return (Path:path,Graph:graph,Implementation:scope.Id,Before:observed.ImplementationSource,After:implementation);
             }).ToArray();
             int importedCount=blueprints.Scopes.Count(scope=>!scope.Created);
             if(captured.Selection is null&&importedCount!=1||
@@ -287,6 +289,27 @@ internal static class OverlayBuild
                 {
                     bytes=edit.Source.Replace(files[path],edit.Text);
                     File.WriteAllBytes(path,bytes);files[path]=bytes;
+                }
+            }
+            // Canonical imports are reconstructed from the exact visible call
+            // graph only in the private explicit Build tree. Verify the owning
+            // declaration still matches its admitted/materialized prior text.
+            if(graphs.Any(graph=>graph.Before!=graph.After))
+            {
+                var read=new LegacyRead(manifest,rawReader:ReadCaptured);
+                var registry=read.Registry??throw new InvalidDataException("Call build registry missing");
+                foreach(var confirmed in graphs.Where(graph=>graph.Before!=graph.After))
+                {
+                    var implementation=registry.Get(confirmed.Implementation,"implementation");
+                    if(PackPaths.Namespace(implementation.Id)!=registry.Project.Namespace||
+                        !files.TryGetValue(implementation.Loc.File,out var prior)||LegacyRead.Decode(prior)!=confirmed.Before)
+                        throw new InvalidDataException("Call implementation ownership or source changed");
+                    var parsed=new Parser(confirmed.After,implementation.Loc.File).ParseElement();
+                    if(parsed.Id!=implementation.Id||parsed.Function!=implementation.Function||
+                        parsed.Signature?.Format()!=implementation.Signature?.Format())
+                        throw new InvalidDataException("Reconstructed call import changed implementation contract");
+                    byte[] bytes=LegacyRead.Encode(confirmed.After,LegacyRead.HasBom(prior));
+                    File.WriteAllBytes(implementation.Loc.File,bytes);files[implementation.Loc.File]=bytes;
                 }
             }
             foreach(var confirmed in graphs)

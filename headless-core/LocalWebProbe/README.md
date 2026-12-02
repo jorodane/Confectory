@@ -2230,3 +2230,65 @@ It does not support arbitrary typed child bindings, branches, editing the intern
 an imported original compound, or independent deletion of the two initial
 anchor children. Native Windows execution remains separate from the
 win-x64 build.
+
+#### Native typed function-call cells
+
+The same semantic insertion-edge target now supports a native call cell.
+When opening an admitted editable Blueprint the server supplies the
+authorized function catalog (once for that window), with input names and
+types and the declared return type. It derives the choices from the exact
+approved project declarations, direct registered dependency packs with the
+declared version, and confirmed local function creation receipts. A
+function must have a direct compatible default implementation with a
+common body. The current bounded selection is synchronous by-value
+functions with zero to four `int`, `bool`, or `string` parameters and a
+primitive or void return. The native public execution and async forms,
+inherited or ambiguous providers, and direct self-calls are not admitted.
+Reopen the graph to pick up a newly confirmed function if it was already
+open when that function was created.
+
+The user selects a contract and typed constant arguments; on a root
+insertion edge an exact-type input of the enclosing function is also
+selectable. A nested private compound accepts constants (its current
+generated contract has no inputs). The server obtains the native signature
+from the canonical contract, validates the exact argument keys and binding
+shapes, and checks the existing native lowering against the affected
+graph. It refuses mismatched or unknown declarations, types, input names,
+or an unproved native graph. It does not accept raw signatures, import
+text, or arbitrary ports or wires from the browser. The single typed
+return is shown as metadata; connecting returned values or changing a
+confirmed call's argument bindings in place is not implemented yet.
+
+Preflight still transmits only the insertion target and structural
+revision basis; neither the selected function nor its argument values are
+included before consent. The receipt is one confirmed insertion marker
+with the validated call identity and bindings. No authored `.node.json`
+is created for a native call. Call presence/Undo and enclosing compound
+operations use the same graph and recursive related-target index.
+Independent edges and source edits merge. Function choices are restricted
+to contracts all roles permitted to view the graph can see, so a call
+cannot reveal an unauthorized contract through a committed graph/marker.
+
+During explicit Build, the same confirmed native `kind: "call"` graph
+is reconstructed, with the exact canonical typed import aliases derived
+from its visible calls in the private implementation declaration.
+Original inputs remain unchanged. The old Builder and native lowerer
+validate and link those imports normally. A call-only journal also
+requires the exact confirmed state source-approval digest, rather than
+quietly using the baseline approval for changed execution flow.
+There is no source file access, compile or project DLL access on ordinary
+Save. For an admitted original compound, its prevalidated native removal
+is replayed together with the invariant edge insertions so the already
+proved removal/Undo remains available after adding native call cells.
+
+The cumulative approved acceptance runs a real same-pack call using a
+root function input, a direct dependency-pack call using string
+(Unicode), bool and int constants, and a newly created function called
+from a generated private compound. It observes actual invocation order
+and values in the output of the existing Builder, including after replay.
+It checks invalid binding and contract rejection, independent insertion,
+local draft rebuttal, call removal/Undo, original compound removal/Undo,
+and source bytes. Existing imported graphs containing preexisting call
+nodes are not newly admitted by this slice; only the prior editable
+graph admission plus these new confirmed native call insertions is
+supported. Native Windows execution is separate from the win-x64 build.

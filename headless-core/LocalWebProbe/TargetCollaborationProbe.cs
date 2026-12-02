@@ -383,7 +383,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             {
                 var saved=journal.Contains(slot.Target)?journal.Get(slot.Target):new RevisionValue(0,JsonSerializer.SerializeToElement<object?>(null));
                 fields.Add(slot.Target.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.Type,
-                    canWrite=session.Role.Write,graph=(object?)null,allowCompound=slot.AllowsCompound,
+                    canWrite=session.Role.Write,graph=(object?)null,allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,
                     related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
             }
         if(blueprints.SerialGroup(input.Id) is { } serialGroup)
@@ -407,7 +407,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
             return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
-        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schema});
+        var insertion=blueprints.FindScope(input.Id)?.Insertion;
+        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,
+            callCatalog=insertion?.CallChoices(id=>CallVisible(input.Id,id))??[],
+            callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schema});
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -454,6 +457,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         return Results.Json(new {cursor=session.Cursor,events});
     }
+    // A call's confirmed graph and marker include its contract identity.
+    // Do not admit a call that would disclose an unauthorized declaration
+    // to any of the configured roles permitted to view that graph.
+    bool CallVisible(string graph,string feature)=>roles.Values.Where(role=>role.Read.Contains(graph))
+        .All(role=>role.Read.Contains(feature));
+
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
             blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
@@ -566,6 +575,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
             !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
+        if(blueprints.Find(target) is not null&&BlueprintInsertion.IsCallValue(stored)&&
+            (!stored.TryGetProperty("feature",out var callee)||callee.ValueKind!=JsonValueKind.String||
+                !author.Role.Read.Contains(callee.GetString()!)||!CallVisible(target.ObjectId,callee.GetString()!)))
+        {Cancel(p);return Results.StatusCode(403);}
         var insertedSlot=blueprints.Find(target);
         var lifecycleCell=blueprints.FindCell(target);
         bool grouped=blueprints.IsSerialGroup(target);
@@ -622,7 +635,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()});
                     foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
                         addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,
-                            allowCompound=slot.AllowsCompound,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
+                            allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
                     var relations=blueprints.VisibleCells(target.ObjectId,journal).ToDictionary(item=>item.Presence.FieldId,
                         item=>Related(item.Presence).Select(key=>key.FieldId).ToArray(),StringComparer.Ordinal);
                     if(blueprints.SerialGroup(target.ObjectId) is { } serial)

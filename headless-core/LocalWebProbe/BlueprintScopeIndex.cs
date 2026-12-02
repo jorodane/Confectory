@@ -22,15 +22,21 @@ internal sealed class BlueprintScopeIndex
     }
     readonly Dictionary<string,Scope> scopes;
     readonly FunctionCreation? functions;
+    readonly Dictionary<string,string> callContracts;
     readonly HashSet<string> files=new(StringComparer.OrdinalIgnoreCase),directories=new(StringComparer.OrdinalIgnoreCase);
     (Guid Commit,Scope Scope)? pending;
     public BlueprintScopeIndex(TargetProjectBaseline baseline,IEnumerable<RevisionTarget> targets,FunctionCreation? functions=null)
     {
         this.functions=functions;
+        callContracts=baseline.Reconstruction?.CallContracts()??new(StringComparer.Ordinal);
         var byObject=targets.ToLookup(target=>target.ObjectId,StringComparer.Ordinal);
-        scopes=baseline.Graphs().Select(row=>new Scope(new(row.Compound.ObjectId,row.Compound.TargetCell),row.Compound,row.Compound.Imported,row.Path,
-            new CompoundTargets(row.Compound,byObject[row.Compound.ObjectId]),
-            BlueprintInsertion.Admit(row.Compound,baseline.Reconstruction,row.Path)))
+        scopes=baseline.Graphs().Select(row=>
+        {
+            var compound=row.Compound.Imported is { } observation?row.Compound with {Imported=observation with {CallContracts=callContracts}}:row.Compound;
+            return new Scope(new(compound.ObjectId,compound.TargetCell),compound,compound.Imported,row.Path,
+                new CompoundTargets(compound,byObject[compound.ObjectId]),
+                BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path));
+        })
             .ToDictionary(row=>row.Id,StringComparer.Ordinal);
         foreach(string path in baseline.Reconstruction?.Files.Keys.AsEnumerable()??[])Reserve(path);
         foreach(var scope in scopes.Values)
@@ -81,14 +87,16 @@ internal sealed class BlueprintScopeIndex
         if(functions?.BlueprintScope(commit) is { } admitted)
         {
             if(scopes.ContainsKey(admitted.ViewTarget.ObjectId)||affected.Length!=0)return false;
-            var insertion=BlueprintInsertion.AdmitCreated(admitted.Observation,admitted.Path,Reserved);
-            pending=(commit.Id,new(admitted.ViewTarget,null,admitted.Observation,admitted.Path,
+            var observation=admitted.Observation with {CallContracts=callContracts};
+            var insertion=BlueprintInsertion.AdmitCreated(observation,admitted.Path,Reserved);
+            pending=(commit.Id,new(admitted.ViewTarget,null,observation,admitted.Path,
                 new CompoundTargets(null,[]),insertion,true));
         }
         return true;
     }
     public void ObserveApplied(RevisionCommit commit)
     {
+        if(functions?.ConfirmedCallContract(commit) is { } contract)callContracts.Add(contract.Id,contract.Source);
         if(pending is { } candidate&&candidate.Commit==commit.Id)
         {
             scopes.Add(candidate.Scope.Id,candidate.Scope);

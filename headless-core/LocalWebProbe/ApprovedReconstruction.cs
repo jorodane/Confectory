@@ -282,6 +282,34 @@ internal sealed partial record ReconstructionInputs
             yield return (pack,path);
         }
     }
+    // Only local/direct registered dependencies with an exact declared version
+    // and a direct default provider. The actual Builder still owns selection.
+    internal Dictionary<string,string> CallContracts()
+    {
+        var result=new Dictionary<string,string>(StringComparer.Ordinal);
+        var manifests=CatalogManifests().ToArray();
+        if(manifests.Length==0)return result;
+        var project=manifests[0].Manifest;
+        foreach(var (manifest,path) in manifests)
+        {
+            if(manifest.Namespace=="Confectory.Build.DotNet"||
+                manifest!=project&&(!project.Dependencies.TryGetValue(manifest.Namespace,out var dependency)||dependency.Version!=manifest.Version))continue;
+            foreach(var (name,locator) in manifest.Elements.Where(item=>item.Value.Kind=="function"))
+            {
+                string relative=ApprovedPath(DeclarationInventory.DirectoryPart(path),locator.Path,".celem");
+                string source=LegacyRead.Decode(Files[relative]);
+                var feature=new Parser(source,relative).ParseElement();
+                if(!BlueprintInsertion.EligibleCall(feature)||!feature.Provides.TryGetValue(feature.Id,out var provider)||
+                    PackPaths.Namespace(provider.Id)!=manifest.Namespace||
+                    !manifest.Elements.TryGetValue(provider.Id.Split("::")[1],out var registered)||registered.Kind!="implementation")continue;
+                var body=CatalogDeclaration(path,registered);
+                if(body.Parent is not null||body.Function!=feature.Id||!feature.Signature!.Matches(body.Signature)||!body.Bodies.ContainsKey("common"))continue;
+                result.Add(feature.Id,source);
+            }
+        }
+        return result;
+    }
+
     internal Element CatalogDeclaration(string manifestPath,Locator locator)
     {
         string path=ApprovedPath(DeclarationInventory.DirectoryPart(manifestPath),locator.Path,".celem");

@@ -10,6 +10,45 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     string FeatureSource, string ImplementationSource, byte[] GraphBytes,
     Dictionary<string, byte[]> Sources)
 {
+    // Runtime-only catalog derived from the approved baseline and validated
+    // function creation receipts. It never changes the stored baseline format.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string,string>? CallContracts { get; init; }
+
+    public JsonObject Contracts(JsonObject graph)
+    {
+        var contracts=new JsonObject();
+        foreach(string id in BlueprintTree.Nodes(graph).Where(entry=>entry.Node["kind"]?.ToString()=="call")
+            .Select(entry=>entry.Node["feature"]!.GetValue<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            if(CallContracts is null||!CallContracts.TryGetValue(id,out var source))
+                throw new InvalidDataException("Unknown admitted Blueprint call contract");
+            contracts[id]=source;
+        }
+        return contracts;
+    }
+
+    // Builder requires the canonical typed imports in the physical implementation
+    // declaration. Derive them exclusively from the visible confirmed native graph.
+    public string ImplementationWithCalls(JsonObject graph)
+    {
+        string source=ImplementationSource;
+        var implementation=new Parser(source,"<observed-implementation>").ParseElement();
+        foreach(var (id,contract) in Contracts(graph))
+        {
+            var feature=new Parser(contract!.GetValue<string>(),"<admitted-call>").ParseElement();
+            string alias=FeatureBlueprint.ImportAlias(id);
+            if(implementation.Imports.TryGetValue(alias,out var prior))
+            {
+                if(prior.Id!=id||prior.Scope is not null||!prior.Signature.Matches(feature.Signature))
+                    throw new InvalidDataException("Conflicting canonical Blueprint import");
+                continue;
+            }
+            source=LegacyDirectDataEdit.InsertStatement(source,$"import {id} as {alias} {feature.Signature!.Format(false)};");
+        }
+        return source;
+    }
+
     internal static JsonObject ParseObject(byte[] bytes)
     {
         using var doc = JsonDocument.Parse(bytes);
@@ -33,14 +72,14 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
 
     public (string BodyHash, string[] Nodes) Lower(JsonObject graph)
     {
-        var implementation = new Parser(ImplementationSource, "<observed-implementation>").ParseElement();
+        var implementation = new Parser(ImplementationWithCalls(graph), "<observed-implementation>").ParseElement();
         var records = new JsonObject();
         var nodes = BlueprintTree.Nodes(graph).Where(item => item.Node["kind"]?.ToString() == "code").ToArray();
         foreach (var item in nodes) records[item.Key] = ParseObject(Sources[item.Key]);
         var result = FeatureBlueprint.Execute(new JsonObject
         {
             ["operation"] = "featureBlueprintAssemble", ["featureSource"] = FeatureSource,
-            ["graph"] = graph.DeepClone(), ["featureContracts"] = new JsonObject(),
+            ["graph"] = graph.DeepClone(), ["featureContracts"] = Contracts(graph),
             ["implementationContext"] = FeatureBlueprint.ImplementationContext(implementation),
             ["bodyTarget"] = "common", ["implementations"] = records
         });

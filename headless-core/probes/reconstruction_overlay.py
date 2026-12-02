@@ -3637,6 +3637,204 @@ def native_compound_creation_acceptance(root,pw):
     finally:browser.close()
 
 
+def native_call_cell_acceptance(root,pw):
+    global approval
+    source=root/"call-cell-source";store=root/"call-cell-store"
+    scratch=root/"call-cell-builds";scratch.mkdir()
+    env={**os.environ,"TMPDIR":str(scratch),"TEMP":str(scratch),"TMP":str(scratch)}
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj"
+    def write(name,text):(source/name).write_text(text,encoding="utf-8")
+    app="Integrated.App::";lib="Integrated.Lib::"
+    bonus=app+"Bonus";external=lib+"Externalfn";caller=app+"StartBody";created=app+"Compose_Body";imported=app+"FirstBody"
+    write("bonus.celem",f"function {bonus} (int n) -> int {{ provide {bonus} with {app}BonusBody; }}")
+    write("bonus-body.celem",f'implementation {app}BonusBody for {bonus} (int n) -> int {{ body common "bonus.csbody"; }}')
+    write("bonus.csbody",'Console.WriteLine("bonus=" + n); return n + 2;')
+    write("lib/function.celem",f"function {external} (string label, bool ready, int n) -> int {{ provide {external} with {lib}ExternalBody; }}")
+    write("lib/body.celem",f'implementation {lib}ExternalBody for {external} (string label, bool ready, int n) -> int {{ body common "external.csbody"; }}')
+    write("lib/external.csbody",'Console.WriteLine("external:" + label + ":" + ready + ":" + n); return n;')
+    write("start-body.celem",(source/"start-body.celem").read_text().replace("as Bonus ()","as Bonus (int)").replace("as Externalfn ()","as Externalfn (string, bool, int)"))
+    write("start.csbody",'return calls.Bonus.Invoke(2) + calls.Externalfn.Invoke("initial", false, 0);')
+    original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+        page.locator("#workspace").wait_for();return context,page
+    def open_id(page,target):
+        page.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+        page.locator("#objects").select_option(target);page.locator("#open").click()
+        page.locator(f'.window[data-id="{target}"]').wait_for()
+    def graph(page,target,revision):
+        key="$graph" if target==created else "group"
+        page.wait_for_function("([id,key,rev])=>windows.get(id)?.fields.get(key).saved.graphRevision===rev",arg=[target,key,revision])
+        return page.evaluate("([id,key])=>windows.get(id).fields.get(key).saved.graph",[target,key])
+    def confirm(page,target,name,value):
+        confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False,separators=(",",":")))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def call(page,target,slot,feature,bindings):
+        row=field(page,target,slot);row.locator('[data-part="insert-kind"]').select_option("call")
+        row.locator('[data-part="call-feature"]').select_option(feature)
+        for name,binding in bindings.items():
+            if "input" in binding:row.locator(f'[data-arg-binding="{name}"]').select_option("input:"+binding["input"])
+            else:
+                control=row.locator(f'[data-arg-value="{name}"]')
+                if isinstance(binding["constant"],bool):control.select_option(str(binding["constant"]).lower())
+                else:control.fill(str(binding["constant"]))
+        assert row.locator('[data-part="call-return"]').inner_text()=="반환: int (읽기 전용 계약)"
+        return row,{"kind":"call","feature":feature,"arguments":bindings}
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                for page in (p,q,r):
+                    open_id(page,caller);open_id(page,imported)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                # An imported graph can call an admitted same-pack function;
+                # no C# source or node record is needed for a native call.
+                imported_slot="insert:after:exit:return"
+                row,value=call(p,imported,imported_slot,bonus,{"n":{"constant":4}});save(row)
+                confirm(r,imported,imported_slot,value);ig=graph(r,imported,2)
+                assert any(node.get("kind")=="call" and node["feature"]==bonus for node in ig["nodes"])
+                # The original compound removal uses the already-proved
+                # original native removal + the exact invariant insertion.
+                group=field(p,imported,"group");group.locator("select").select_option("false")
+                group.get_by_role("button",name="복합 셀 삭제 저장",exact=True).click()
+                confirmed(r,imported,"group","복합 셀 제거")
+                assert any(node.get("kind")=="call" for node in graph(r,imported,3)["nodes"])
+                group.locator("select").select_option("true")
+                group.get_by_role("button",name="그룹 Undo 저장",exact=True).click()
+                confirmed(r,imported,"group","복합 셀 포함")
+                assert graph(r,imported,4)==ig
+                # New function receipts also publish an immutable contract.
+                helper=app+"Helper"
+                form=field(p,caller,"function:new")
+                form.locator('[data-part="function-name"]').fill("Helper")
+                form.locator('[data-part="function-source"]').fill('Console.WriteLine("helper=5"); return 5;');save(form)
+                r.locator(f'#objects option[value="{helper}"]').wait_for(state="attached")
+                # Create a new typed caller and establish two independent
+                # insertion positions. All ordinary edits stay in the journal.
+                form=field(p,caller,"function:new");form.locator('[data-part="function-kind"]').select_option("blueprint")
+                form.locator('[data-part="function-name"]').fill("Compose");form.locator('[data-parameter-name="0"]').fill("value")
+                form.locator('[data-part="function-source"]').fill("return value + 1;");save(form)
+                for page in (p,q,r):open_id(page,created)
+                slot="insert:result:exit:return";row=field(p,created,slot)
+                row.locator("textarea").fill('Console.WriteLine("anchor"); return;');save(row)
+                cg=graph(r,created,2);anchor=next(node["id"] for node in cg["nodes"] if node["id"]!="result")
+                left=f"insert:result:{anchor}";right=f"insert:{anchor}:exit:return"
+                assert field(r,created,left).locator('[data-part="insert-kind"]').is_disabled()
+                posts=[];notices=[]
+                for page in (p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                x,local=call(p,created,left,bonus,{"n":{"input":"value"}})
+                y,dep=call(q,created,right,external,{"label":{"constant":"한글"},"ready":{"constant":True},"n":{"constant":7}})
+                assert not posts
+                before=snapshot(store)
+                peer=field(q,created,left);peer.locator("textarea").fill("return;")
+                save(x);peer.get_by_role("button",name="반박").click();x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert x.locator('[data-arg-binding="n"]').input_value()=="input:value"
+                peer.get_by_role("button",name="초안 취소").click()
+                # Exact contract derives server-side; malformed binding and
+                # forged signature cannot persist a marker or new source.
+                for mutation in ("type","input","signature","feature"):
+                    def invalid(route):
+                        body=route.request.post_data_json
+                        if mutation=="type":body["value"]["arguments"]["n"]={"constant":"wrong"}
+                        elif mutation=="input":body["value"]["arguments"]["n"]={"input":"missing"}
+                        elif mutation=="signature":body["value"]["signature"]={"args":[],"return":"void"}
+                        else:body["value"]["feature"]="Unknown.Pack::Missing"
+                        route.continue_(post_data=json.dumps(body))
+                    p.route("**/api/submit",invalid);save(x)
+                    x.locator(".state").get_by_text("거부 403" if mutation=="feature" else "Invalid field value",exact=False).wait_for()
+                    p.unroute("**/api/submit",invalid)
+                    assert snapshot(store)==before
+                    assert x.locator('[data-arg-binding="n"]').input_value()=="input:value"
+                # Calls on distinct edges merge; a separate authored cell
+                # can continue to change without rewriting a call record.
+                save(x);save(y)
+                confirm(r,created,left,local);confirm(r,created,right,dep)
+                cg=graph(r,created,4)
+                calls=[node for node in cg["nodes"] if node["kind"]=="call"]
+                assert [(node["feature"],node["signature"]["return"]) for node in calls]==[(bonus,"int"),(external,"int")]
+                assert calls[0]["signature"]["args"]==[{"name":"n","type":"int"}]
+                assert calls[0]["arguments"]==local["arguments"] and calls[1]["arguments"]==dep["arguments"]
+                assert all("implementation" not in node for node in calls)
+                assert all(field(r,created,"node:"+node["id"]).count()==0 for node in calls)
+                body=field(p,created,"node:"+anchor);body.locator("textarea").fill('Console.WriteLine("anchor edited"); return;');save(body)
+                confirm(r,created,"node:"+anchor,'Console.WriteLine("anchor edited"); return;')
+                body=field(p,caller,"body:common")
+                main='Console.WriteLine("compose=" + calls.Compose.Invoke(10)); Console.WriteLine("first=" + calls.First.Invoke()); return 0;'
+                body.locator("textarea").fill(main);save(body);confirm(r,caller,"body:common",main)
+                # Presence is an ordinary grouped/lifecycle target; removal
+                # reconnects the edge without damaging the typed result.
+                presence=field(p,created,"cell:presence:"+calls[0]["id"])
+                presence.locator("select").select_option("false")
+                presence.get_by_role("button",name="셀 삭제 저장",exact=True).click()
+                confirmed(r,created,"cell:presence:"+calls[0]["id"],"셀 제거")
+                assert all(node["id"]!=calls[0]["id"] for node in graph(r,created,5)["nodes"])
+                presence.locator("select").select_option("true")
+                presence.get_by_role("button",name="셀 Undo 저장",exact=True).click()
+                confirmed(r,created,"cell:presence:"+calls[0]["id"],"셀 포함")
+                assert graph(r,created,6)==cg
+                # Native call inside a generated private compound selects a
+                # newly confirmed function contract, not an invented body.
+                slot=f"insert:{calls[1]['id']}:exit:return"
+                row=field(p,created,slot);row.locator('[data-part="insert-kind"]').select_option("compound")
+                row.locator('[data-part="compound-first"]').fill("return;")
+                row.locator('[data-part="compound-second"]').fill("return;");save(row)
+                cg=graph(r,created,7);compound=next(node for node in cg["nodes"] if node["kind"]=="graph")
+                key=compound["id"];nested_slot=f"insert:{key}/first:{key}/second"
+                row,value=call(q,created,nested_slot,helper,{})
+                save(row);confirm(r,created,nested_slot,value);cg=graph(r,created,8)
+                nested=next(node for node in cg["nodes"] if node["id"]==key)
+                nested_call=next(node for node in nested["graph"]["nodes"] if node["kind"]=="call")
+                assert nested_call["feature"]==helper and nested_call["signature"]["return"]=="int"
+                assert all(set(body)<={"id","field","version","basis"} for route,body in posts if route=="propose")
+                assert all("value" not in event and "arguments" not in event for event in notices if event.get("kind")=="proposal")
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"call-cell-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,created);open_id(p,imported)
+                assert graph(p,created,8)==cg and graph(p,imported,4)==ig
+                confirm(p,created,left,local);confirm(p,created,right,dep)
+            finally:a.close()
+        before=snapshot(store)
+        revision=14
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        assert review["sourceApproval"]
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180,env=env)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==["bonus=10","anchor edited","external:한글:True:7","helper=5","compose=11","bonus=4","first=11"],receipt["stdout"]
+            output=Path(receipt["output"])
+            assert json.loads((output/"overlay-function-Compose.graph.json").read_text(encoding="utf-8"))==cg
+            assert json.loads((output/"alpha/graph.json").read_text(encoding="utf-8"))==ig
+            implementation=(output/"overlay-function-Compose-body.celem").read_text(encoding="utf-8")
+            assert f"import {bonus} as fg_call_" in implementation and f"import {external} as fg_call_" in implementation and f"import {helper} as fg_call_" in implementation
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+        print("PASS native typed call cells: local/dependency catalog, root input/typed constants, invalid contract/binding refusal, distinct-edge merge, lifecycle, replay and actual Build/Run")
+    finally:browser.close()
+
+
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -3853,6 +4051,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         created_blueprint_structure_acceptance(root,pw)
         dynamic_blueprint_edges_acceptance(root,pw)
         native_compound_creation_acceptance(root,pw)
+        native_call_cell_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -3869,7 +4068,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

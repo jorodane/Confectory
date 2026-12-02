@@ -219,6 +219,15 @@ internal sealed class FunctionCreation
         [new("body:common",AuthoredSourceTarget.Type,true,journal.Get(BodyTarget(name)).Value)]);
     public TargetProjectField ImportView(string name,RevisionJournal journal)=>new(ImportTarget(name).FieldId,"string",false,journal.Get(ImportTarget(name)).Value);
 
+    internal (string Id,string Source)? ConfirmedCallContract(RevisionCommit commit)
+    {
+        var marker=commit.Changes.FirstOrDefault(change=>MarkerName(change.Target) is not null);
+        if(marker is null)return null;
+        string name=MarkerName(marker.Target)!;
+        var definition=Read(Qualified(name),marker.Value,BlueprintMarker(marker.Target))!;
+        return (Qualified(name),FeatureSource(name,definition.Signature));
+    }
+
     internal (ObservedBlueprint Observation,string Path,RevisionTarget ViewTarget)? BlueprintScope(RevisionCommit commit)
     {
         var marker=commit.Changes.FirstOrDefault(change=>BlueprintMarker(change.Target)&&MarkerName(change.Target) is not null);
