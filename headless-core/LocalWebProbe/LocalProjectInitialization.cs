@@ -1,0 +1,85 @@
+using System.Runtime.Versioning;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Confectory.Headless.Legacy;
+using Microsoft.Win32.SafeHandles;
+
+// Host-only creation, using the existing ProjectManager's fresh destination
+// convention. The directory is published as a unit; existing contents are
+// never replaced. Ordinary Save still belongs to the confirmed overlay.
+internal static class LocalProjectInitialization
+{
+    public static void Create(string directory,string name)
+    {
+        if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))
+            throw new ArgumentException("Project name must be a bounded identifier");
+        string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        string parent=Path.GetDirectoryName(root)??throw new IOException("Select a new project directory under an existing parent");
+        if(Directory.Exists(root)||File.Exists(root)||new DirectoryInfo(root).LinkTarget is not null)
+            throw new IOException("New project directory must not exist");
+        if(!DeclarationInventory.WindowsComponent(Path.GetFileName(root)))
+            throw new IOException("Project directory name must be portable");
+        string ns="Project."+name;
+        var files=ReconstructionInputs.InitialProjectFiles(ns);
+        // Validate the fixed native declarations through the same approved
+        // admission before creating anything. Never compile to initialize.
+        _=ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
+            path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+        string stage=Path.Combine(parent,".confectory-creating-"+Guid.NewGuid().ToString("N"));
+        if(OperatingSystem.IsLinux())CreateLinux(parent,root,stage,files);
+        else if(OperatingSystem.IsWindows())CreateWindows(root,stage,files);
+        else throw new PlatformNotSupportedException("Project initialization requires Linux or Windows");
+        Console.WriteLine(JsonSerializer.Serialize(new {project=Path.Combine(root,ReconstructionInputs.ProjectFile),
+            projectNamespace=ns,targets=new[]{"portable","windows","linux"}}));
+    }
+
+    static void WriteFiles(string stage,Dictionary<string,byte[]> files)
+    {
+        foreach(var (relative,bytes) in files)
+        {
+            var path=Path.Combine(stage,relative.Replace('/',Path.DirectorySeparatorChar));
+            using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            file.Write(bytes);
+            file.Flush(true);
+        }
+    }
+
+    [SupportedOSPlatform("linux")]
+    static void CreateLinux(string parent,string root,string stage,Dictionary<string,byte[]> files)
+    {
+        LinuxSourceFiles.RequireDirectories(parent);
+        LinuxSourceFiles.CreatePrivateDirectory(stage);
+        // Preserve a failed stage for inspection, never delete an uncertain
+        // occupant or publish a partially written project.
+        LinuxSourceFiles.CreatePrivateDirectory(Path.Combine(stage,"build"));
+        WriteFiles(stage,files);
+        LinuxSourceFiles.FlushDirectory(Path.Combine(stage,"build"));
+        LinuxSourceFiles.FlushDirectory(stage);
+        LinuxSourceFiles.PublishDirectory(stage,root);
+        LinuxSourceFiles.FlushDirectory(parent);
+    }
+
+    [SupportedOSPlatform("windows")]
+    static void CreateWindows(string root,string stage,Dictionary<string,byte[]> files)
+    {
+        var pins=new List<SafeFileHandle>();
+        try
+        {
+            WindowsFixtureFiles.PinNtfsParent(root,pins,pinDirectory:true);
+            using var identity=WindowsIdentity.GetCurrent();
+            WindowsFixtureFiles.CreatePrivateDirectory(stage,identity.User??throw new IOException("Windows account has no SID"));
+            using(var stagePin=WindowsFixtureFiles.Open(stage,true,pinDirectory:true))
+            {
+                string build=Path.Combine(stage,"build");
+                WindowsFixtureFiles.CreateFreshDirectory(build);
+                using var buildPin=WindowsFixtureFiles.Open(build,true,pinDirectory:true);
+                WriteFiles(stage,files);
+            }
+            // Same parent/volume; Directory.Move refuses an existing
+            // destination. Keep the existing parent pins until publication.
+            Directory.Move(stage,root);
+        }
+        finally { foreach(var pin in pins)pin.Dispose(); }
+    }
+}

@@ -1166,6 +1166,59 @@ fields, compound removal and restoration, source-offline restart,
 and a separate C#-only project with another namespace. Native Windows
 execution of the new mode remains unverified here.
 
+#### Initialize a new local project
+
+The host can now create a native local standalone ProjectPack without an
+existing template project or fixture. The name is an identifier (up to 64
+ASCII letters/digits/underscores, not starting with a digit), following the
+existing ProjectManager's `Project.<Name>` namespace convention. Select a
+**new, not-yet-existing** project directory under an existing unlinked local
+parent; even an existing empty directory is refused, just as by the existing
+ProjectManager. The host command is not exposed to the browser.
+
+For example, after the Release build, on PowerShell:
+
+```powershell
+$probe = 'headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll'
+$source = Join-Path $env:LOCALAPPDATA ('Confectory-Project-' + [guid]::NewGuid().ToString('N'))
+$store = Join-Path $env:LOCALAPPDATA ('Confectory-Revision-' + [guid]::NewGuid().ToString('N'))
+dotnet $probe --initialize-local-project $source MyProject
+$project = Join-Path $source 'project.cproj'
+$inspection = dotnet $probe --inspect-overlay-reconstruction $source $project $store --integrated | ConvertFrom-Json
+dotnet $probe --project-overlay-approved-test $source $project $store $inspection.approval 8765 --integrated
+```
+
+The new directory contains only the native manifest, minimal `Main` contract
+and common implementation returning zero, and exact original .NET target
+pack declarations. It declares portable, Windows and Linux targets; no
+compiler tool binary is written or invoked. It is published from a fresh
+private sibling directory with no-replace publication, not merged into
+existing files. A failed stage may remain for host inspection. Linux uses
+the existing no-replace rename and directory flush; Windows uses the
+existing fixed-NTFS/parent-pin/private-ACL boundary and same-parent move.
+This is not a guarantee against an arbitrary noncooperating same-account
+process or power loss; Windows runtime remains unverified in this increment.
+
+Open the `Project.MyProject::MainBody` catalog entry with the server-issued
+writer token. In an object-free integrated project, an admitted local
+common C# entry implementation hosts both the first schema/object and
+function creation forms: no dummy schema or object is introduced. The
+same target-only negotiation and exact confirmed declaration claims apply
+even when the two forms share a window. Other projects retain the existing
+local leaf-object anchor. The confirmed history, not the starter source
+directory, owns subsequent changes. New declarations are visible through
+the common catalog and are reconstructed only on explicit Build. Restart
+uses `--resume-project-overlay-test STORE PORT` and does not require the
+starter source to be present. To build or execute authored revisions use
+the existing exact-revision `--inspect-overlay-authored` and separately
+approved explicit Build/Run commands, not ordinary Save.
+
+The cumulative `--approved` acceptance includes a new initialized project,
+no-overwrite refusal, simultaneous cross-kind creation drafts and resolution,
+ordinary field Save, target-specific implementation, source-offline replay,
+and actual explicit Build/Run with the confirmed value. The focused
+`--initialization-only` option runs just this case.
+
 #### Integrated project performance acceptance
 
 The same `--approved` command now includes a bounded performance scenario.

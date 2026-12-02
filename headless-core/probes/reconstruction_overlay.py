@@ -4233,6 +4233,155 @@ Console.WriteLine("relay="+(int)calls.Relay.Invoke({kind_a}Ids.FromId("ready"),{
 
 
 
+def initialized_project_acceptance(root,pw):
+    """Host-created native blank project, no fixture or dummy object anchor."""
+    global approval
+    source=root/"new-project-source";store=root/"new-project-store"
+    command=[dotnet,str(dll),"--initialize-local-project",str(source),"Fresh"]
+    trace=evidence/"initialize-project.strace"
+    actual=command if windows else ["strace","-f","-e","trace=execve,openat,openat2,open","-o",str(trace),*command]
+    created=json.loads(subprocess.check_output(actual,timeout=60))
+    project=source/"project.cproj";ns="Project.Fresh::"
+    assert Path(created["project"])==project and created["projectNamespace"]=="Project.Fresh"
+    assert created["targets"]==["portable","windows","linux"]
+    original=snapshot(source)
+    assert set(map(str,original))=={str(Path(p)) for p in ("project.cproj","main.celem","main_body.celem","main.csbody",
+        "build/pack.cpack","build/portable.celem","build/linux.celem")}
+    if not windows:
+        lines=trace.read_text().splitlines()
+        assert sum("execve(" in line for line in lines)==1
+        assert not any("csc.dll" in line or ".dll" in line and str(source) in line for line in lines)
+    # Existing destinations are never replaced, whether empty or populated.
+    refused=subprocess.run(command,capture_output=True,timeout=30)
+    assert refused.returncode!=0 and snapshot(source)==original
+    empty=root/"init-existing-empty";empty.mkdir()
+    refused=subprocess.run([dotnet,str(dll),"--initialize-local-project",str(empty),"Fresh"],capture_output=True,timeout=30)
+    assert refused.returncode!=0 and not list(empty.iterdir())
+    invalid=root/"init-invalid-name"
+    refused=subprocess.run([dotnet,str(dll),"--initialize-local-project",str(invalid),"bad/name"],capture_output=True,timeout=30)
+    assert refused.returncode!=0 and not invalid.exists()
+    if not windows:
+        linked=root/"init-linked";linked.symlink_to(empty,target_is_directory=True)
+        refused=subprocess.run([dotnet,str(dll),"--initialize-local-project",str(linked/"child"),"Fresh"],capture_output=True,timeout=30)
+        assert refused.returncode!=0 and not list(empty.iterdir())
+    info=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",
+        str(source),str(project),str(store),"--integrated"]))
+    approval=info["approval"]
+    caller=ns+"MainBody";schema=ns+"Counter";obj=ns+"State";function=ns+"Calculate";impl=ns+"Calculate_Body"
+    assert info["derivedAnchor"]==caller and info["targets"]==["linux","portable","windows"] and info["blueprints"]==[]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token)
+        page.locator("#connect").click();page.locator("#workspace").wait_for()
+        return context,page
+    def open_id(page,id,kind):
+        page.locator("#objects option").get_by_text(id,exact=True).wait_for(state="attached")
+        page.locator("#objects").select_option(id);page.locator("#open").click()
+        row=page.locator(f'.window[data-id="{id}"]');row.wait_for()
+        assert row.get_attribute("data-kind")==kind
+    def object_draft(page,name):
+        row=field(page,caller,"object:new")
+        row.locator('[data-part="schema-name"]').fill("Counter")
+        row.locator('[data-part="name"]').fill(name)
+        row.locator('[data-field-name="0"]').fill("Count")
+        row.locator('[data-field-value="0"]').fill("3")
+        return row
+    def function_draft(page,name):
+        row=field(page,caller,"function:new")
+        row.locator('[data-part="function-name"]').fill(name)
+        row.locator('[data-parameter-name="0"]').fill("n")
+        row.locator('[data-part="function-source"]').fill("return n * 2;")
+        return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,id,name,value):confirmed(page,id,name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    body="""
+        using var catalog=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(
+            System.IO.Path.Combine(System.AppContext.BaseDirectory,"public-linkage.json")));
+        foreach(var element in catalog.RootElement.GetProperty("elements").EnumerateArray())
+            if(element.GetProperty("id").GetString()=="Project.Fresh::State")
+                Console.WriteLine("result="+calls.Calculate.Invoke(element.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32()));
+        return 0;
+    """.strip()
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                for page in (p,q,r):open_id(page,caller,"implementation")
+                assert field(r,caller,"object:new").locator('[data-part="name"]').is_disabled()
+                assert field(r,caller,"function:new").locator('[data-part="function-name"]').is_disabled()
+                assert all(p.locator(f'#objects option[value="{id}"]').count()==0 for id in (schema,obj,function))
+                before=snapshot(store)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                # Both creation forms share the same *real* entry implementation
+                # and must still negotiate declaration identity across kinds.
+                x=object_draft(p,"Calculate");y=function_draft(q,"Calculate")
+                posts=[]
+                for page in (p,q,r):
+                    page.on("request",lambda request:posts.append((request.url.rsplit("/",1)[-1],request.post_data_json)) if request.method=="POST" else None)
+                save(x);y.get_by_role("button",name="반박").click()
+                x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert x.locator('[data-part="name"]').input_value()=="Calculate"
+                assert y.locator('[data-part="function-name"]').input_value()=="Calculate"
+                assert snapshot(store)==before and not any(route=="submit" for route,_ in posts)
+                y.get_by_role("button",name="초안 취소").click()
+                posts.clear()
+                x.locator('[data-part="name"]').fill("State");y=function_draft(q,"Calculate")
+                assert not posts
+                save(x);save(y)
+                for page in (p,q,r):
+                    open_id(page,obj,"object");open_id(page,schema,"schema")
+                    open_id(page,function,"function");open_id(page,impl,"implementation")
+                    confirm(page,obj,"Count",3)
+                    confirm(page,function,"$contract","(int n) -> int")
+                    confirm(page,impl,"body:common","return n * 2;")
+                proposals=[value for route,value in posts if route=="propose"]
+                assert proposals and all(set(value)<= {"id","field","version","basis"} for value in proposals)
+                x=field(p,obj,"Count");x.locator("input").fill("11");save(x);confirm(r,obj,"Count",11)
+                x=field(q,impl,"body:windows");x.locator("textarea").fill("return n * 3;");save(x)
+                confirm(r,impl,"body:windows","return n * 3;")
+                x=field(p,caller,"body:common");x.locator("textarea").fill(body);save(x);confirm(r,caller,"body:common",body)
+                assert snapshot(source)==original and (store/"confirmed.journal").stat().st_size>45
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"new-project-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,caller,"implementation");confirm(p,caller,"body:common",body)
+                open_id(p,obj,"object");confirm(p,obj,"Count",11)
+                open_id(p,impl,"implementation");confirm(p,impl,"body:windows","return n * 3;")
+                open_id(p,schema,"schema")
+                assert json.loads(field(p,schema,"$definition").locator("textarea").input_value())["fields"][0]["name"]=="Count"
+            finally:a.close()
+        import struct
+        raw=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(raw):
+            size,inverse=struct.unpack_from("<ii",raw,pos);assert inverse==~size
+            commits.append(json.loads(raw[pos+8:pos+8+size]));pos+=size+40
+        assert [c["Revision"] for c in commits]==list(range(1,6)),commits
+        assert sorted(len(c["Changes"]) for c in commits[:2])==[4,4],commits[:2]
+        assert len(commits[2]["Changes"])==1 and commits[2]["Changes"][0]["Target"]=={"ObjectId":obj,"FieldId":"Count"}
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),"5",approval]))
+        before=snapshot(store)
+        for target,expected,variant in (("portable","result=22","common"),("windows","result=33","windows"),("linux","result=22","common")):
+            if windows and target=="linux":continue
+            result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"5",approval,target,review["sourceApproval"]],
+                capture_output=True,text=True,timeout=180)
+            assert result.returncode==0,result.stderr
+            receipt=json.loads(result.stdout)
+            try:
+                assert receipt["stdout"].splitlines()==[expected] and receipt["revision"]==5
+                catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+                elements={row["id"]:row for row in catalog["elements"]}
+                assert elements[obj]["typedData"]["Count"]["scalar"]==11
+                assert next(row for row in catalog["implementations"] if row["id"]==impl)["bodySelection"]==variant
+                assert snapshot(offline)==original and snapshot(store)==before
+            finally:shutil.rmtree(receipt["output"])
+        print("PASS host-created native empty project: no overwrite, shared entry anchor, schema/object and typed function, target-only collision/independent merge, exact replay and explicit target Build/Run")
+    finally:browser.close()
+
+
 def integrated_performance_acceptance(root, pw):
     """Same real-format admission, same six windows, same field changes; no Build."""
     global approval
@@ -4488,6 +4637,13 @@ def integrated_performance_acceptance(root, pw):
     print("PASS integrated performance: real-format admission, six editable windows, single-field durable journal deltas and restart; "+("Linux syscall audit" if not windows else "Windows syscall audit unavailable"), flush=True)
 
 
+if "--initialization-only" in sys.argv[2:]:
+    assert approved, "--initialization-only requires --approved"
+    with tempfile.TemporaryDirectory(prefix="confectory-project-init-") as folder, sync_playwright() as pw:
+        initialized_project_acceptance(Path(folder),pw)
+    sys.exit(0)
+
+
 if "--performance-only" in sys.argv[2:]:
     assert approved, "--performance-only requires --approved"
     with tempfile.TemporaryDirectory(prefix="confectory-integrated-perf-") as folder, sync_playwright() as pw:
@@ -4724,13 +4880,14 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         schema_removal_acceptance(root,pw)
         object_removal_acceptance(root,pw)
         imported_object_removal_acceptance(root,pw)
+        initialized_project_acceptance(root,pw)
         integrated_performance_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source",root/"new-project-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

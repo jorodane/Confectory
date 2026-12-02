@@ -118,14 +118,6 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
     byte[]? journalSecurity;
     FileStream? baselineHandle;
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct SecurityAttributes
-    {
-        public int Length;
-        public IntPtr Descriptor;
-        public int InheritHandle;
-    }
-
     public WindowsTargetJournalDirectory(string root, bool create) : base(root)
     {
         try
@@ -133,28 +125,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
             WindowsFixtureFiles.PinNtfsParent(root, directories, pinDirectory: true);
             using var user = WindowsIdentity.GetCurrent();
             var sid = user.User ?? throw new IOException("Windows account has no SID");
-            if (create)
-            {
-                var acl = new DirectorySecurity();
-                acl.SetOwner(sid);
-                acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-                acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                byte[] descriptor = acl.GetSecurityDescriptorBinaryForm();
-                var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
-                try
-                {
-                    var native = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = pinned.AddrOfPinnedObject() };
-                    IntPtr pointer = Marshal.AllocHGlobal(native.Length);
-                    try
-                    {
-                        Marshal.StructureToPtr(native, pointer, false);
-                        WindowsFixtureFiles.CreateFreshDirectory(root, pointer);
-                    }
-                    finally { Marshal.FreeHGlobal(pointer); }
-                }
-                finally { pinned.Free(); }
-            }
+            if (create) WindowsFixtureFiles.CreatePrivateDirectory(root, sid);
             var handle = WindowsFixtureFiles.Open(root, true, pinDirectory: true);
             directories.Add(handle);
             identity = WindowsFixtureFiles.DirectoryIdentity(handle);

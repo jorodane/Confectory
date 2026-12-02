@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using static SaveTiming.Phase;
 
@@ -140,6 +141,37 @@ internal static class WindowsFixtureFiles
     internal static void CreateFreshDirectory(string path, IntPtr security = default)
     {
         if (!CreateDirectoryW(path, security)) throw Error("Fresh Windows fixture directory required");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SecurityAttributes
+    {
+        public int Length;
+        public IntPtr Descriptor;
+        public int InheritHandle;
+    }
+
+    internal static void CreatePrivateDirectory(string path, SecurityIdentifier sid)
+    {
+        var acl = new DirectorySecurity();
+        acl.SetOwner(sid);
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        byte[] descriptor = acl.GetSecurityDescriptorBinaryForm();
+        var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+        try
+        {
+            var native = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = pinned.AddrOfPinnedObject() };
+            IntPtr pointer = Marshal.AllocHGlobal(native.Length);
+            try
+            {
+                Marshal.StructureToPtr(native, pointer, false);
+                CreateFreshDirectory(path, pointer);
+            }
+            finally { Marshal.FreeHGlobal(pointer); }
+        }
+        finally { pinned.Free(); }
     }
 
     internal static void PinNtfsParent(string root, List<SafeFileHandle> handles, bool pinDirectory = false)

@@ -186,7 +186,7 @@ internal sealed class ObjectCreationSpec
     }
 
     public static ObjectCreationSpec Admit(Manifest project, string path, string schemaId,
-        Element[] declarations, IEnumerable<string> paths, bool removalProof=false)
+        Element[] declarations, IEnumerable<string> paths, bool removalProof=false, bool allowEntryAnchor=false)
     {
         // Captured paths use slash separators on both host OSes.
         string parent = path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
@@ -196,9 +196,13 @@ internal sealed class ObjectCreationSpec
         if (schemaId.StartsWith(PairScope,StringComparison.Ordinal))
         {
             string anchor = schemaId[PairScope.Length..];
-            if (!declarations.Any(row=>row.Id==anchor && row.Kind=="object" && row.Parent is null &&
-                PackPaths.Namespace(row.Id)==project.Namespace) || declarations.Any(row=>row.Parent==anchor))
-                throw new InvalidDataException("Pair creation requires an explicit local leaf object anchor");
+            bool leaf=declarations.Any(row=>row.Id==anchor && row.Kind=="object" && row.Parent is null &&
+                PackPaths.Namespace(row.Id)==project.Namespace) && !declarations.Any(row=>row.Parent==anchor);
+            // Empty integrated projects have no object to host the authoring
+            // form. The existing local entry implementation is a stable,
+            // registered target, not a fabricated object or schema.
+            if (!leaf && !(allowEntryAnchor && anchor==InitialEntryAnchor(project,declarations)))
+                throw new InvalidDataException("Pair creation requires a local leaf object or the admitted initial entry anchor");
             var result=new ObjectCreationSpec(project.Namespace,anchor,"",new(StringComparer.Ordinal),project.Elements.Keys,occupied,true,removalProof);
             result.AdmitImportedSchemas(project,declarations);
             return result;
@@ -210,6 +214,20 @@ internal sealed class ObjectCreationSpec
             throw new InvalidDataException("Object creation requires 1–32 existing single primitive fields");
         return new(project.Namespace, eligible.Owner, schemaId, schema.Fields.ToDictionary(pair => pair.Key, pair => pair.Value.Type, StringComparer.Ordinal),
             project.Elements.Keys, occupied);
+    }
+
+    internal static string? InitialEntryAnchor(Manifest project,Element[] declarations)
+    {
+        bool Local(Element row)=>PackPaths.Namespace(row.Id)==project.Namespace;
+        if(declarations.Any(row=>Local(row)&&row.Kind=="object"))return null;
+        var feature=declarations.SingleOrDefault(row=>row.Id==project.Entry&&Local(row)&&row.Kind=="function");
+        if(feature is null||feature.Parent is not null||feature.Provides.Count!=1||
+            !feature.Provides.TryGetValue(feature.Id,out var provider))return null;
+        var body=declarations.SingleOrDefault(row=>row.Id==provider.Id&&Local(row)&&row.Kind=="implementation");
+        return body is not null&&body.Parent is null&&body.Function==feature.Id&&
+            feature.Signature!.Matches(body.Signature)&&body.Bodies.Count==1&&
+            body.Bodies.TryGetValue("common",out var source)&&source.SourceKind=="csharp"&&
+            !declarations.Any(row=>row.Parent==body.Id) ? body.Id : null;
     }
 
     public TargetProjectField Descriptor() => new(Form, Type, true,

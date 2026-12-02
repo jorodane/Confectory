@@ -257,15 +257,22 @@ internal sealed partial record ReconstructionInputs
             throw new InvalidDataException("Authored source exceeds text editing limits");
         var schemaTargets = schemaFields ? SchemaAddTarget.Eligible(project.Namespace, declarations.Values.Select(row => row.Element).ToArray()) : [];
         string? creationScope=objectSchema;
+        var elements=declarations.Values.Select(row=>row.Element).ToArray();
+        bool entryAnchor=false;
         if(auto)
         {
-            string? anchor=declarations.Values.Select(row=>row.Element).Where(element=>element.Kind=="object"&&
+            string? anchor=elements.Where(element=>element.Kind=="object"&&
                 PackPaths.Namespace(element.Id)==project.Namespace&&element.Parent is null&&
                 !declarations.Values.Any(row=>row.Element.Parent==element.Id))
                 .Select(element=>element.Id).Order(StringComparer.Ordinal).FirstOrDefault();
+            if(anchor is null&&multiple&&ObjectCreationSpec.InitialEntryAnchor(project,elements) is { } entry&&
+                authoredTargets.Any(target=>target.Target.ObjectId==entry&&target.Target.FieldId=="body:common"))
+            {
+                anchor=entry;entryAnchor=true;
+            }
             creationScope=anchor is null?null:ObjectCreationSpec.PairScope+anchor;
         }
-        var creation = creationScope is null ? null : ObjectCreationSpec.Admit(project, projectFile, creationScope, declarations.Values.Select(row => row.Element).ToArray(), files.Keys, removalProof);
+        var creation = creationScope is null ? null : ObjectCreationSpec.Admit(project, projectFile, creationScope, elements, files.Keys, removalProof, entryAnchor);
         return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields, dynamicFields, objectSchema),
             files, authoredTargets.ToArray(), schemaTargets, creation, graphs.ToArray());
     }

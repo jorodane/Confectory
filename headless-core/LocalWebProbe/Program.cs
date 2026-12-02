@@ -6,6 +6,13 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if(args.FirstOrDefault()=="--initialize-local-project")
+{
+    if(args is not [_,var directory,var name])
+        throw new ArgumentException("Usage: --initialize-local-project NEW_DIRECTORY NAME");
+    LocalProjectInitialization.Create(directory,name);
+    return;
+}
 if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-overlay-approved-test")
 {
     bool inspect = args[0] == "--inspect-overlay-reconstruction";

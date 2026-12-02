@@ -28,6 +28,33 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return output.ToArray();
     }
 
+    // Same entry, version and portable/windows/linux declarations as the
+    // existing ProjectManager creation template; local exact target metadata
+    // follows the approved reconstruction boundary. No tool DLL is written.
+    internal static Dictionary<string,byte[]> InitialProjectFiles(string ns)
+    {
+        var declarations=new Dictionary<string,string>(StringComparer.Ordinal)
+        {
+            [ProjectFile]=$$"""
+                project {{ns}} version "0.1.0" {
+                  standalone true; entry {{ns}}::Main;
+                  registry Confectory.Build.DotNet "build/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+                  target portable Confectory.Build.DotNet::Portable;
+                  target windows Confectory.Build.DotNet::Portable;
+                  target linux Confectory.Build.DotNet::Linux;
+                  element Main function "main.celem";
+                  element MainBody implementation "main_body.celem";
+                }
+                """,
+            ["main.celem"]=$"function {ns}::Main () -> int {{ provide {ns}::Main with {ns}::MainBody; }}\n",
+            ["main_body.celem"]=$"implementation {ns}::MainBody for {ns}::Main () -> int {{ body common \"main.csbody\"; }}\n",
+            ["main.csbody"]="return 0;\n"
+        };
+        var files=declarations.ToDictionary(pair=>pair.Key,pair=>Encoding.UTF8.GetBytes(pair.Value),StringComparer.Ordinal);
+        foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})files.Add("build/"+name,Resource(name));
+        return files;
+    }
+
     static Dictionary<string, byte[]> ApprovedFiles(bool expanded=false)
     {
         var files = DeclaredBlueprintFixture.Files(expanded);
