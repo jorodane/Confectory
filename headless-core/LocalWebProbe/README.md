@@ -1152,19 +1152,50 @@ confirmed store is rewritten by Build, and no code from the browser
 is executed. Same-account noncooperating processes and arbitrary
 authored-code sandboxing are outside this trust boundary.
 
-The existing reconstruction acceptance also exercises this mode:
+#### Consolidated native Windows acceptance
+
+From the repository root, in the same PowerShell/Python environment used
+for the existing browser acceptance, run **one command**:
 
 ```powershell
-$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
-python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('approved-evidence-' + [guid]::NewGuid().ToString('N'))) --approved
+python headless-core/probes/approved_local_acceptance.py
 ```
 
-It changes the original fixture's project/target paths, authored
-cross-pack calculation, initial scalar and schema, checks approval
-drift rejection, build-only vs explicit Run, two changed scalar
-fields, compound removal and restoration, source-offline restart,
-and a separate C#-only project with another namespace. Native Windows
-execution of the new mode remains unverified here.
+This is a checked-in launcher for the existing complete
+`reconstruction_overlay.py --approved` suite. It resolves the existing
+.NET SDK (honoring an already set `CONFECTORY_DOTNET`), builds
+`LocalWebProbe` in Release, and only on build success runs all functional
+and performance scenarios. It uses the already installed Python,
+Playwright and Chromium. No WSL, new dependency installation, actual
+user project path or separate build step is needed. On Linux the launcher
+automatically uses the repository's isolated browser supervisor.
+
+The launcher prints the exact unique temporary evidence directory
+before starting, the PASS/PERF summaries as they arrive, and elapsed
+time and paths on completion. The directory contains:
+
+- `build.log`: complete Release build output.
+- `acceptance.log`: complete functional and timing output, including errors.
+- `status.json`: phase, exit code, success flag, count and elapsed time.
+- `probe/integrated-performance.json`: detailed timing samples on success.
+
+A nonzero build/test exit or missing final performance evidence fails the
+launcher and retains its evidence. The printed report path is the exact
+file to inspect (for example with `Get-Content -LiteralPath ... -Raw`).
+The fixtures and builds are disposable and independent of actual user
+projects; do not pass project files to this launcher.
+
+The cumulative suite includes approval drift rejection, actual explicit
+Build/Run with target selection and transitive dependencies, scalar and
+structural changes, client-only drafts/target-only proposals and conflicts,
+group Undo and restart, namespace-qualified types, new project creation,
+independent panel restoration and 15/405-object timing. The actual
+consolidated launcher passed 35 PASS lines and two PERF lines in 777.2
+seconds (about 13 minutes including the build) on Linux. Native Windows
+omits the Linux-host target execution and Linux-only syscall audit (33
+PASS lines are expected; native duration is not yet measured).
+Windows runtime and performance for the accumulated integrated project
+features remain unverified here; a `win-x64` build is not that evidence.
 
 #### Initialize a new local project
 
@@ -1176,17 +1207,41 @@ existing ProjectManager's `Project.<Name>` namespace convention. Select a
 parent; even an existing empty directory is refused, just as by the existing
 ProjectManager. The host command is not exposed to the browser.
 
-For example, after the Release build, on PowerShell:
+For a **separate interactive browser session**, from the repository root
+on native Windows PowerShell, use a fresh project and fresh private
+revision store on the local NTFS volume (not the automated test data):
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+dotnet build headless-core/LocalWebProbe -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
 $probe = 'headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll'
 $source = Join-Path $env:LOCALAPPDATA ('Confectory-Project-' + [guid]::NewGuid().ToString('N'))
 $store = Join-Path $env:LOCALAPPDATA ('Confectory-Revision-' + [guid]::NewGuid().ToString('N'))
 dotnet $probe --initialize-local-project $source MyProject
+if ($LASTEXITCODE -ne 0) { throw 'Project initialization failed' }
 $project = Join-Path $source 'project.cproj'
 $inspection = dotnet $probe --inspect-overlay-reconstruction $source $project $store --integrated | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $inspection.approval) { throw 'Project admission inspection failed' }
+Write-Host "Starter project: $project"
+Write-Host "Confirmed revision store: $store"
+Write-Host 'Browser: http://127.0.0.1:8765/'
 dotnet $probe --project-overlay-approved-test $source $project $store $inspection.approval 8765 --integrated
 ```
+
+Keep the terminal running. When it prints `READY`, open
+`http://127.0.0.1:8765/` in the local browser and paste the locally
+printed `writerA` token into the connection field; click **접속**.
+Use a separate browser context with the `reader` or `writerB` token
+to observe confirmed changes. These tokens are session-local credentials:
+do not share them. If the port is already occupied, select another free
+loopback port consistently in the command and browser URL.
+After saving or cancelling drafts, stop the host with Ctrl+C. For the same
+confirmed store, start again with
+`dotnet $probe --resume-project-overlay-test $store 8765` and use the
+newly emitted token. A fresh initialization is not needed for reopening.
+This is the local integrated probe, not a replacement launcher for the
+legacy desktop editor or an arbitrary-project execution service.
 
 The new directory contains only the native manifest, minimal `Main` contract
 and common implementation returning zero, and exact original .NET target
@@ -1302,10 +1357,19 @@ test fails on incorrect state, extra journal changes or size-dependent
 record/selected-object response growth. The raw timings expose scaling
 and outliers for comparison rather than masking them.
 
-To run only this performance scenario using the same existing harness,
-append `--performance-only` to the command above. The consolidated
-`--approved` invocation already runs it; no second invocation is needed.
-On Linux use the repository's isolated browser runner for either command.
+The consolidated launcher already runs this scenario; no second
+invocation is needed. For a focused diagnostic only (after a successful
+Release build), the original harness also accepts `--performance-only`:
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('perf-evidence-' + [guid]::NewGuid().ToString('N'))) --approved --performance-only
+```
+
+The other focused options such as `--initialization-only` and
+`--panels-only` belong to the original harness as well, not the consolidated
+launcher. On Linux use the repository's isolated browser runner for
+direct harness invocations.
 
 The optional final target argument defaults to `portable` for existing
 callers. It must be one of the project's approved mappings. Windows
