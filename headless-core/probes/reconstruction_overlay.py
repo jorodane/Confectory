@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None):
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -54,6 +54,8 @@ def server(source, store, resume=False, selection=None, project=None, authored=F
             args.append("--dynamic-fields")
         if object_schema:
             args.append("--object-create="+object_schema)
+        if pair_anchor:
+            args.append("--schema-object-create="+pair_anchor)
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
@@ -849,6 +851,178 @@ def object_creation_acceptance(root,pw):
         print("PASS object creation: concurrent independent IDs, target-only same-ID rebuttal/consent, typed atomic fields, permissions, restart and actual Build/Run")
     finally:browser.close()
 
+
+def schema_object_creation_acceptance(root,pw):
+    global approval
+    source=root/"pair-source"
+    shutil.copytree(root/"offline-source",source)
+    project=source/project_name
+    manifest=project.read_text(encoding="utf-8").rstrip()
+    project.write_text(manifest[:-1]+' element Aanchor object "aanchor.celem"; }',encoding="utf-8")
+    (source/"aanchor.celem").write_text("object Sample.Warehouse::Aanchor { }",encoding="utf-8")
+    main=source/"main.csbody"
+    main.write_text(main.read_text(encoding="utf-8").replace("return 0;",
+        'foreach (var element in catalog.RootElement.GetProperty("elements").EnumerateArray()) '
+        'if (element.GetProperty("id").GetString() == "Sample.Warehouse::Newobject") '
+        'Console.WriteLine("newobject=" + element.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32()); return 0;'),encoding="utf-8")
+    original=snapshot(source)
+    store=root/"pair-store"
+    args=[dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),graph_id,"group"]
+    refused=subprocess.run([*args,"--schema-object-create=Sample.Math::Double"],capture_output=True,timeout=30)
+    assert refused.returncode!=0 and not store.exists()
+    approval=json.loads(subprocess.check_output([*args,"--schema-object-create="+object_id]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def id(name):return "Sample.Warehouse::"+name
+    def form(page):return field(page,object_id,"object:new")
+    def draft(page,schema,name,fields):
+        row=form(page);row.locator('[data-part="schema-name"]').fill(schema);row.locator('[data-part="name"]').fill(name)
+        for index,(field_name,kind,value) in enumerate(fields):
+            row.locator(f'[data-field-name="{index}"]').fill(field_name)
+            row.locator(f'[data-field-type="{index}"]').select_option(kind)
+            row.locator(f'[data-field-value="{index}"]').fill(str(value).lower() if isinstance(value,bool) else str(value))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def listed(page,name):page.locator("#objects option").get_by_text(id(name),exact=True).wait_for(state="attached")
+    def open_new(page,name,schema):
+        listed(page,name);page.locator("#objects").select_option(id(name));page.locator("#open").click()
+        page.locator(f'.window[data-id="{id(name)}"] .schema-id').get_by_text(id(schema),exact=True).wait_for()
+    def confirm(page,name,field_name,value):
+        confirmed(page,id(name),field_name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    first=[("Count","int",4),("Label","string","한글"),("Enabled","bool",True)]
+    second=[("Other","bool",False)]
+    try:
+        with server(source,store,pair_anchor=object_id) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"]);c,r=connect(browser,url,tokens["reader"])
+            l=browser.new_context();limited=l.new_page();limited.goto(url)
+            limited.locator("#token").fill(tokens["limited"]);limited.locator("#connect").click()
+            limited.locator("#workspace").wait_for()
+            assert limited.locator("#objects option").get_by_text(object_id,exact=True).count()==1
+            limited.locator("#objects").select_option(object_id);limited.locator("#open").click();form(limited).wait_for()
+            try:
+                posts=[];notices=[];limited_notices=[]
+                def receive_limited(response):
+                    if "/api/events?" in response.url and response.ok:
+                        try:limited_notices.extend(response.json()["events"])
+                        except Exception as error:
+                            if "has been closed" not in str(error):raise
+                limited.on("response",receive_limited)
+                def receive(response):
+                    if "/api/events?" in response.url and response.ok:
+                        try:notices.extend(response.json()["events"])
+                        except Exception as error:
+                            if "has been closed" not in str(error):raise
+                for page in(p,q,r):
+                    page.on("response",receive)
+                    page.on("request",lambda request:posts.append((request.url.rsplit("/",1)[-1],request.post_data_json)) if request.method=="POST" else None)
+                source_reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                draft(p,"Newschema","Newobject",first);draft(q,"Otherschema","Otherobject",second)
+                assert not posts
+                save(form(p));save(form(q))
+                for page in(p,q,r):
+                    for name in ("Newobject","Otherobject"):listed(page,name)
+                for page in(p,q):page.wait_for_function("""()=>document.querySelector('.field[data-field="object:new"] [data-part="name"]').value===''""")
+                assert {body["field"] for route,body in posts if route=="propose"}=={"pair:create:Newschema:Newobject","pair:create:Otherschema:Otherobject"}
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                # Different pair keys still overlap when either declaration ID coincides.
+                draft(p,"Sharedname","Thirdobject",first);draft(q,"Sharedname","Fourthobject",second)
+                before=snapshot(store);posts.clear();save(form(p))
+                form(q).get_by_role("button",name="반박").wait_for()
+                for target in ("pair:create:Sharedname:Fourthobject","pair:create:Another:Sharedname"):
+                    status=q.evaluate("""async ([token,id,target])=>{const response=await fetch('/api/propose',{method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                        body:JSON.stringify({id,field:target,version:0})});return response.status}""",[tokens["writerB"],object_id,target])
+                    assert status==409
+                form(q).get_by_role("button",name="반박").click()
+                form(p).locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                save(form(p));form(q).get_by_role("button",name="승인").click()
+                listed(r,"Thirdobject");listed(q,"Thirdobject")
+                assert form(q).locator('[data-part="name"]').input_value()=="Fourthobject"
+                save(form(q));form(q).locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                form(q).get_by_role("button",name="초안 취소").click()
+                # Exact retry must never create an extra schema, object or field.
+                original_submit=next(body for route,body in posts if route=="submit")
+                before=snapshot(store)
+                def replay(body):
+                    return p.evaluate("""async ([token,body])=>{const response=await fetch('/api/submit',{method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                        body:JSON.stringify(body)});return response.status}""",[tokens["writerA"],body])
+                assert replay(original_submit)==200
+                rejected={**original_submit,"value":[{**original_submit["value"][0],"value":999},*original_submit["value"][1:]]}
+                assert replay(rejected)==409 and snapshot(store)==before
+                # Cross-kind reuse of either confirmed name is also stale.
+                for schema,name in (("Newobject","Another"),("Another","Newschema")):
+                    draft(p,schema,name,second);save(form(p))
+                    form(p).locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                    form(p).get_by_role("button",name="초안 취소").click()
+                # No malformed or duplicate definitions may create any declaration.
+                before=snapshot(store)
+                draft(p,"Invalidschema","Invalidobject",first)
+                def invalid(route):
+                    body=route.request.post_data_json;body["value"][1]["name"]="Count"
+                    route.continue_(post_data=json.dumps(body))
+                p.route("**/api/submit",invalid);save(form(p))
+                form(p).locator(".state").get_by_text("Invalid field value",exact=False).wait_for()
+                p.unroute("**/api/submit",invalid)
+                assert snapshot(store)==before
+                form(p).get_by_role("button",name="초안 취소").click()
+                # Namespace and registered element names cannot be forged.
+                for target in ("pair:create:Sample.Math::Injected:Newname","pair:create:Settings:Newname","pair:create:Injected\n:Newname"):
+                    code=p.evaluate("""async ([token,id,target])=>{const response=await fetch('/api/propose',{method:'POST',
+                        headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                        body:JSON.stringify({id,field:target,version:0})});return response.status}""",[tokens["writerA"],object_id,target])
+                    assert code==403
+                assert not limited_notices
+                assert limited.locator("#objects option").get_by_text(id("Newobject"),exact=True).count()==0
+                assert all(set(event)=={"kind","proposal","id","field","version","participant","vote"}
+                    for event in notices if event["kind"] in ("proposal","ready","cancelled"))
+                for page in(p,q,r):open_new(page,"Newobject","Newschema");confirm(page,"Newobject","Count",4)
+                confirm(r,"Newobject","Label","한글");confirm(r,"Newobject","Enabled",True)
+                assert field(r,id("Newobject"),"Count").locator("input").is_disabled()
+                open_new(q,"Otherobject","Otherschema");confirm(q,"Otherobject","Other",False)
+                row=field(p,id("Newobject"),"Count");row.locator("input").fill("9");save(row)
+                confirm(q,"Newobject","Count",9);confirm(r,"Newobject","Count",9)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==source_reads
+            finally:a.close();b.close();c.close();l.close()
+        offline=root/"pair-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            try:
+                open_new(p,"Newobject","Newschema");confirm(p,"Newobject","Count",9)
+                open_new(p,"Otherobject","Otherschema");confirm(p,"Otherobject","Other",False)
+                open_new(p,"Thirdobject","Sharedname");confirm(p,"Thirdobject","Count",4)
+                row=field(p,id("Newobject"),"Count");row.locator("input").fill("11");save(row);confirm(p,"Newobject","Count",11)
+            finally:a.close()
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"5",approval,"portable"],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+            elements={row["id"]:row for row in catalog["elements"]}
+            for schema,name,rows in (("Newschema","Newobject",[("Count","int",11),*first[1:]]),
+                ("Otherschema","Otherobject",second),("Sharedname","Thirdobject",first)):
+                for field_name,kind,value in rows:
+                    assert elements[id(schema)]["schemaFields"][field_name]["type"]==kind
+                    assert elements[id(name)]["typedData"][field_name]["scalar"]==value
+            assert "newobject=11" in receipt["stdout"] and snapshot(offline)==original and snapshot(store)==before
+        finally:shutil.rmtree(receipt["output"])
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        assert len(commits)==5
+        for commit in commits[:3]:
+            changes=commit["Changes"];assert changes[0]["Target"]["FieldId"].startswith("pair:create:")
+            assert len(changes)==3+len(changes[0]["Value"]) and all(change["BaseVersion"]==0 for change in changes)
+            assert [change["Target"]["FieldId"] for change in changes[1:3]]==["$declaration","$declaration"]
+        assert all(len(commit["Changes"])==1 for commit in commits[3:])
+        print("PASS atomic new schema+object: independent pairs, overlapping declaration IDs, typed edits, restart and real Build/Run")
+    finally:browser.close()
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -1060,12 +1234,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         schema_acceptance(root,pw)
         dynamic_schema_acceptance(root,pw)
         object_creation_acceptance(root,pw)
+        schema_object_creation_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

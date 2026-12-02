@@ -118,7 +118,7 @@ internal static class OverlayBuild
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
             var creation = captured.ObjectCreation();
-            var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name,
+            var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name, Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal))).ToArray();
             return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects);
         });
@@ -169,7 +169,7 @@ internal static class OverlayBuild
                 files[objectPath] = objectBytes;
             }
             foreach (var item in createdObjects)
-                creationSpec!.Materialize(manifest,item.Name,item.Values,files);
+                creationSpec!.Materialize(manifest,item.Name,item.Definition,item.Values,files);
             foreach (var edit in authoredChanges)
             {
                 string path = Destination(edit.Source.Path);
@@ -205,7 +205,11 @@ internal static class OverlayBuild
             foreach (var item in createdObjects)
             {
                 var declaration = snapshot.Registry!.Get(creationSpec!.Id(item.Name),"object");
-                if (declaration.Uses is not [var use] || use.Id != creationSpec.Schema ||
+                var schema=snapshot.Registry.Get(creationSpec.SchemaFor(item.Name),"schema");
+                if(schema.Fields.Count!=item.Definition.Count || item.Definition.Any(row=>
+                    !schema.Fields.TryGetValue(row.Key,out var field)||field.Type!=row.Value||field.Kind!="general"||field.Cardinality!="single"))
+                    throw new InvalidDataException("Reconstructed schema does not match confirmed revision");
+                if (declaration.Uses is not [var use] || use.Id != creationSpec.SchemaFor(item.Name) ||
                     declaration.Data.Count != item.Values.Count || item.Values.Any(pair =>
                     !JsonElement.DeepEquals(declaration.Data[pair.Key].Scalar!.Value,pair.Value)))
                     throw new InvalidDataException("Reconstructed object does not match confirmed revision");

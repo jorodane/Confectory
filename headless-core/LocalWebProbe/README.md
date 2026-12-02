@@ -1431,3 +1431,44 @@ cumulative `reconstruction_overlay.py --approved` test verifies concurrent
 creation, same-ID rebuttal/approval, stale and unauthorized rejection,
 zero source reads on Save, replay and packaged Run consuming the new
 object. Native Windows execution of this increment remains pending.
+
+### Atomic new schema plus object (opt-in)
+
+Append `--schema-object-create=Pack.Namespace::ExistingLocalLeaf` to
+the approved inspection and import commands. The selected existing local
+leaf is only the collaboration anchor; its schema and data are not changed.
+This is a distinct approval scope from existing-schema creation and schema
+mutation. The new declarations are independently owned by the admitted
+project namespace. The two names use the same narrow ASCII local identifier
+boundary as object creation. Both must be different and must not collide
+with captured element IDs or source paths.
+
+The creation form supports up to three typed int/string/bool field rows
+(the validated journal contract supports 1–32). Enter both new names and
+one or more definitions with explicit initial values. No UI input leaves
+the browser before a proposal. The preflight target is
+`(anchor ID, pair:create:<schema-name>:<object-name>, version 0)`:
+both names are semantic identities, not field definitions or values.
+Receiving clients compare either name against their own drafts, even if
+one draft uses an ID for a schema and the other for an object. Independent
+pairs can proceed concurrently. A pending overlap is rejected without
+changing either draft; the first proposal still requires applicable local
+approval/rebuttal.
+
+One confirmed journal transaction contains the definition/initial values,
+immutable declaration claims for both qualified IDs, and the object's
+individual field targets at version one. The claims prevent cross-kind
+reuse and conflicting pairs after restart as well as during live sessions.
+Only full-project roles receive creation proposal and confirmed catalog identities, even if a limited reader can open the anchor. An authorized open displays the schema ID, field types and current
+values. Ordinary editing uses the actual object/field target. General
+schema browsing, adding a second object to a newly created schema,
+schema evolution, rename, removal, grouped creation Undo and arbitrary
+namespace creation remain unsupported. These limitations do not alter
+the original source or existing legacy editor.
+
+Explicit Build reconstructs both declarations, verifies the schema and
+object against the exact confirmed revision, then uses the original pack
+Builder. The cumulative approved acceptance checks real catalog and Run
+output, independent and overlapping pairs, cross-kind and namespace
+rejection, invalid definitions, replay and ordinary edits. Linux
+Chromium is verified; native Windows execution is pending.

@@ -183,7 +183,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         foreach(var proposal in proposals.Values.Where(p=>p.Expires<=now).ToArray())Cancel(proposal);
     }
-    IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId));
+    IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&
+        (creation?.MarkerName(target) is null || s.Role.Name is "writerA" or "writerB" or "reader"));
     void Emit(Session session,RevisionTarget target,object payload)
     {
         session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
@@ -248,7 +249,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var addition = SchemaAddTarget.Read(saved.Value);
             fields.Add(target.FieldId, new { saved.Version, addition.Value, addition.Type, canWrite = session.Role.Write, graph = (object?)null });
         }
-        return Results.Json(new { id=input.Id, fields });
+        string? schema=creation?.SchemaForObject(journal,input.Id);
+        return schema is null ? Results.Json(new {id=input.Id,fields}) : Results.Json(new {id=input.Id,fields,schema});
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -287,7 +289,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(!MayWrite(author,target))return Results.StatusCode(403);
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
-        if(Version(target)!=input.Version || creation?.MarkerName(target) is not null && input.Version!=0)
+        if(Version(target)!=input.Version || creation?.MarkerName(target) is not null && input.Version!=0 || creation?.Available(target,journal)==false)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
             return Results.Conflict(new {error="Schema addition slot is already confirmed",code="schema_slot_used"});
@@ -296,7 +298,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var basis = Basis(target);
         if(!basis.SequenceEqual(input.Basis ?? []))
             return Results.Conflict(new {error="Stale structural dependency revision",code="stale_revision"});
-        if(pending.ContainsKey(target) || relations.Related(target).Any(pending.ContainsKey))
+        if(pending.ContainsKey(target) || relations.Related(target).Any(pending.ContainsKey) || creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
             Viewers(target).Where(s=>s!=author&&s.Role.Write),basis);
@@ -307,7 +309,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && creation?.Available(p.Target,journal)!=false &&
         relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)

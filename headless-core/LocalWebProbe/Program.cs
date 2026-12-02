@@ -11,6 +11,12 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     bool inspect = args[0] == "--inspect-overlay-reconstruction";
     string? objectSchema = args.LastOrDefault() is string opt && opt.StartsWith("--object-create=", StringComparison.Ordinal) ? opt["--object-create=".Length..] : null;
     if (objectSchema is not null) args = args[..^1];
+    if (args.LastOrDefault() is string pairOpt && pairOpt.StartsWith("--schema-object-create=",StringComparison.Ordinal))
+    {
+        if(objectSchema is not null)throw new ArgumentException("Select one creation capability");
+        objectSchema=ObjectCreationSpec.PairScope+pairOpt["--schema-object-create=".Length..];
+        args=args[..^1];
+    }
     bool dynamicMode = args.LastOrDefault() == "--dynamic-fields";
     if (dynamicMode) args = args[..^1];
     bool schemaMode = args.LastOrDefault() == "--schema-fields";
@@ -21,7 +27,7 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     if (authoredMode) args = args[..^1];
     int required = inspect ? 4 : 6;
     if (args.Length != required && args.Length != required + 2)
-        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA]");
+        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR]");
     string? implementation = args.Length == required + 2 ? args[required] : null;
     string? cell = args.Length == required + 2 ? args[required + 1] : null;
     int approvedPort = 0;
