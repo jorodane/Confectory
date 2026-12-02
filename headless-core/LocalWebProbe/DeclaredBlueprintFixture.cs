@@ -5,7 +5,9 @@ using Confectory.Core;
 // Emits a disposable normal-format fixture for the acceptance harness.
 internal static class DeclaredBlueprintFixture
 {
-    public static void Write()
+    public static void Write() => Console.WriteLine(JsonSerializer.Serialize(Files()));
+
+    internal static Dictionary<string, string> Files()
     {
         const string featureId = "Sample.Warehouse::Pair";
         const string implementationId = "Sample.Warehouse::PairBody";
@@ -46,6 +48,6 @@ internal static class DeclaredBlueprintFixture
                 ["source"] = item.Key == "before" ? "return 11;" : "return;"
             }.ToJsonString());
         }
-        Console.WriteLine(JsonSerializer.Serialize(files));
+        return files;
     }
 }

@@ -37,12 +37,16 @@ public sealed class ReadOnlyProjectImport : IDisposable
     public ReadOnlyProjectImport(string projectRoot, string selectedFile)
         : this(projectRoot, selectedFile, inspection: false) { }
 
-    internal ReadOnlyProjectImport(string projectRoot, string selectedFile, bool inspection, string? implementation = null, string? cell = null)
+    internal ReadOnlyProjectImport(string projectRoot, string selectedFile, bool inspection, string? implementation = null, string? cell = null,
+        Func<Func<string, byte[]>, DeclarationInventory>? admit = null)
     {
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectRoot));
         LinuxSourceFiles.RequireDirectories(root);
         string selected = Path.GetFullPath(selectedFile);
-        var inventory = DeclarationInventory.Read(root, selected, path => Observe(path).Bytes, implementation, cell);
+        byte[] ObserveBytes(string path) => Observe(path).Bytes;
+        var inventory = admit is null
+            ? DeclarationInventory.Read(root, selected, ObserveBytes, implementation, cell)
+            : admit(ObserveBytes);
         Blueprint = inventory.Blueprint;
         ProjectFile = inventory.ProjectFile;
         VerifySources();

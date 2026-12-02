@@ -6,7 +6,7 @@ using Confectory.Headless.Legacy;
 
 internal sealed record TargetProjectField(string Name, string Type, bool Writable, JsonElement Value);
 internal sealed record TargetProjectObject(string Id, TargetProjectField[] Fields);
-internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null)
+internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -18,7 +18,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -30,8 +30,12 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (Contains(source, destination) || Contains(destination, source))
             throw new IOException("Project source and overlay store must be disjoint");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell) :
+        if (reconstruction && (Path.GetFullPath(project) != Path.Combine(source, ReconstructionInputs.ProjectFile) ||
+            Contains(source, Path.GetFullPath(Path.GetTempPath()))))
+            throw new IOException("Approved root project and disjoint temporary build location required");
+
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -48,27 +52,43 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
 
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project, string? implementation, string? cell)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction)
     {
-        using var imported = new ReadOnlyProjectImport(source, project, inspection: true, implementation, cell);
+        ReconstructionInputs? inputs = null;
+        DeclarationInventory Admit(Func<string, byte[]> observe)
+        {
+            var admitted = ReconstructionInputs.Admit(observe);
+            inputs = admitted.Inputs;
+            return admitted.Inventory;
+        }
+        using var imported = new ReadOnlyProjectImport(source, project, inspection: true, implementation, cell,
+            reconstruction ? Admit : null);
         return Project(imported.Name, imported.Namespace, imported.SourceAuthority,
-            imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray(), imported.VerifyCurrent, imported.Blueprint);
+            imported.ObjectIds.Select(id => imported.ReadObject(id)!).ToArray(), imported.VerifyCurrent, imported.Blueprint, inputs);
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction)
     {
         using var files = new WindowsProjectSource(source, destination);
-        var inventory = DeclarationInventory.Read(source, project, files.Observe, implementation, cell);
+        ReconstructionInputs? inputs = null;
+        DeclarationInventory inventory;
+        if (reconstruction)
+        {
+            var admitted = ReconstructionInputs.Admit(files.Observe);
+            inventory = admitted.Inventory;
+            inputs = admitted.Inputs;
+        }
+        else inventory = DeclarationInventory.Read(source, project, files.Observe, implementation, cell);
         files.VerifyCurrent();
         var loaded = LegacyLoadedProject.OpenObserved(Path.GetFullPath(project), files.ReadObserved);
         var objects = inventory.ProjectObjects(loaded);
         foreach (string schema in inventory.SchemaIds) _ = loaded.ReadSchema(schema);
         return Project(inventory.Name, loaded.Namespace, files.Authority(inventory.ProjectFile),
-            objects.Values.ToArray(), files.VerifyCurrent, inventory.Blueprint);
+            objects.Values.ToArray(), files.VerifyCurrent, inventory.Blueprint, inputs);
     }
 
-    static byte[] Project(string name, string projectNamespace, string authority, LoadedObject[] objects, Action verify, ObservedBlueprint? blueprint)
+    static byte[] Project(string name, string projectNamespace, string authority, LoadedObject[] objects, Action verify, ObservedBlueprint? blueprint, ReconstructionInputs? reconstruction)
     {
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var projection = objects.Select(item =>
@@ -90,7 +110,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             projection = [.. projection, graph.Descriptor()];
         }
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -116,6 +136,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         else if (baseline.Objects.Any(item => item.Fields.Any(field => field.Type == OverlayCompound.Type)))
             throw new InvalidDataException("Missing compound baseline");
+        baseline.Reconstruction?.VerifySources();
         return (baseline, "project-overlay-v1/" + Convert.ToHexString(SHA256.HashData(bytes)), verify);
     }
 }

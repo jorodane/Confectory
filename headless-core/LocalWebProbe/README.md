@@ -1009,3 +1009,84 @@ and Undo through independent browser sessions, checks exact source
 bytes, and compares confirmed lowering before and after Undo. The
 original project is never edited. Native Windows runtime of this
 extension has not been verified here.
+
+### Confirmed revision reconstruction and final pack Build
+
+`--project-overlay-reconstruction-test` is a separate explicit import
+mode for the exact approved executable fixture. It captures the
+project manifest, schema/object declarations, two packs' function and
+implementation declarations, C# bodies, nested Blueprint and node
+records, and the registered .NET target declarations. The target
+executable and its bundled dependencies are supplied only from this
+probe's embedded target resources; their exact hashes are recorded at
+import and rechecked before build. No DLL is loaded from the selected
+source. Unapproved edits, links and missing input files refuse import.
+
+Emit the fixture with `--emit-overlay-reconstruction-fixture` (JSON
+mapping of relative file names to base64 bytes). For a manual test
+with native PowerShell and .NET 10:
+
+```powershell
+$probe = 'headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll'
+$root = Join-Path $env:TEMP ('confectory-reconstruct-' + [guid]::NewGuid().ToString('N'))
+$source = Join-Path $root 'source'
+$fixture = Join-Path $root 'store'
+$files = dotnet $probe --emit-overlay-reconstruction-fixture | ConvertFrom-Json -AsHashtable
+foreach ($file in $files.Keys) {
+    $path = Join-Path $source $file
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+    [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($files[$file]))
+}
+dotnet $probe --project-overlay-reconstruction-test $source (Join-Path $source 'project.cproj') $fixture 8765
+```
+
+Connect to the probe with the printed writer token, open Settings and
+the PairBody compound graph, and explicitly save Count=19 and remove
+the group. Stop the server, then run:
+
+```powershell
+dotnet $probe --build-overlay-reconstruction-test $fixture 2
+```
+
+The command accepts only the current confirmed global revision.
+It exclusively opens and verifies the store, detaches the exact inputs
+and confirmed values, and creates a new private temporary workspace.
+It uses the existing scalar token editor and compound removal rule to
+reconstruct object and graph source. It then invokes the original
+registry validator and Builder for the portable target, including actual
+contract assembly, implementation pack assembly and executable linking.
+An explicit packaged Run reads the actual linked object's data from
+the public linkage catalog and calls the other pack's function.
+The receipt includes the selected revision, baseline identity,
+reconstructed declaration revision, actual build report and runtime
+output, with build artifacts kept in the new workspace. Failed builds
+publish no receipt. No original source path is needed for Build or
+resume; the source and confirmed store remain unchanged by Build.
+The compiler/toolchain fingerprint is included in the actual Builder
+report; this proof pins the embedded target bytes, not the host SDK at
+import.
+
+The fixture starts at 7 and includes the child marker, producing
+`compound child` then `count=14; pair=11`. At revision 2 the result
+is `count=38; pair=11` with no child marker. Restart with
+`--resume-project-overlay-test` and save the group Undo at revision 3
+to restore the marker.
+
+This supports only the emitted, exact-byte approved fixture, its two
+linked packs, one portable target, one integer data field and one
+owned nested compound. General project Build/Run, arbitrary authored
+code approval, other targets and full project import are not enabled.
+The workspace uses the existing private single-owner directory guards.
+Same-account noncooperating processes and power-loss guarantees remain
+outside this prototype.
+
+Run the end-to-end acceptance using the previously installed browser
+test dependencies (native PowerShell or Linux):
+
+```powershell
+$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
+python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('reconstruction-evidence-' + [guid]::NewGuid().ToString('N')))
+```
+
+Linux runs use the isolated browser runner. Native Windows runtime
+of this reconstruction extension has not been verified here.
