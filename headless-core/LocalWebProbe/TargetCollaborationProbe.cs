@@ -212,6 +212,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     void PublishInsertedSource(BlueprintInsertion.Slot slot)
     {
+        if(slot.IsKindValue)return;
         foreach(var record in slot.Records)
         {
             var field=new TargetProjectField(record.Target.FieldId,AuthoredSourceTarget.Type,true,journal.Get(record.Target).Value);
@@ -390,6 +391,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var saved=journal.Contains(slot.Target)?journal.Get(slot.Target):new RevisionValue(0,JsonSerializer.SerializeToElement<object?>(null));
                 fields.Add(slot.Target.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.Type,
                     canWrite=session.Role.Write,graph=(object?)null,allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,
+                    slotOutputs=blueprints.Insertion(slot.Target)!.SlotOutputs(slot,journal),
+                    guards=blueprints.Insertion(slot.Target)!.SlotGuards(slot).Select(item=>item.FieldId).ToArray(),
                     related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
             }
         if(blueprints.SerialGroup(input.Id) is { } serialGroup)
@@ -419,6 +422,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 fields.Add(binding.Target.FieldId,BindingField(insertion,binding,session.Role.Write));
         return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,
             callCatalog=insertion?.CallChoices(id=>CallVisible(input.Id,id))??[],
+            kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
             callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schema});
     }
     IResult Close(Session session,OpenRequest input)
@@ -595,7 +599,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Submission unavailable"});
         if(blueprints.Find(target) is not null&&BlueprintInsertion.IsCallValue(stored)&&
             (!stored.TryGetProperty("feature",out var callee)||callee.ValueKind!=JsonValueKind.String||
-                !author.Role.Read.Contains(callee.GetString()!)||!CallVisible(target.ObjectId,callee.GetString()!)))
+                !author.Role.Read.Contains(callee.GetString()!)||!blueprints.Insertion(target)!.CallChoices(id=>CallVisible(target.ObjectId,id)).Any(choice=>choice.Id==callee.GetString())))
+        {Cancel(p);return Results.StatusCode(403);}
+        if(blueprints.Find(target) is not null&&BlueprintInsertion.IsKindValue(stored)&&
+            (!stored.TryGetProperty("definition",out var kind)||kind.ValueKind!=JsonValueKind.String||
+                !author.Role.Read.Contains(kind.GetString()!)||!blueprints.Insertion(target)!.KindChoices(id=>CallVisible(target.ObjectId,id)).Any(choice=>choice.Id==kind.GetString())))
         {Cancel(p);return Results.StatusCode(403);}
         var insertedSlot=blueprints.Find(target);
         var lifecycleCell=blueprints.FindCell(target);
@@ -649,7 +657,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     var cell=blueprints.FindCell(new(insertedSlot.Target.ObjectId,"cell:presence:"+insertedSlot.Key))!;
                     var presence=blueprints.Presence(cell,journal);
                     var addedFields=new List<object>();
-                    foreach(var record in insertedSlot.Records)
+                    foreach(var record in insertedSlot.IsKindValue?Array.Empty<BlueprintInsertion.SourceRecord>():insertedSlot.Records)
                     {
                         var source=journal.Get(record.Target);
                         addedFields.Add(new {field=record.Target.FieldId,source.Version,source.Value,type=AuthoredSourceTarget.Type,
@@ -660,12 +668,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()});
                     foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
                         addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,
-                            allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
+                            allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,
+                            slotOutputs=blueprints.Insertion(slot.Target)!.SlotOutputs(slot,journal),
+                            guards=blueprints.Insertion(slot.Target)!.SlotGuards(slot).Select(item=>item.FieldId).ToArray(),related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
                     var insertion=blueprints.Insertion(target)!;
                     var relations=blueprints.VisibleCells(target.ObjectId,journal).ToDictionary(item=>item.Presence.FieldId,
                         item=>Related(item.Presence).Select(key=>key.FieldId).ToArray(),StringComparer.Ordinal);
                     if(blueprints.SerialGroup(target.ObjectId) is { } serial)
                         relations.Add(serial.FieldId,Related(serial).Select(item=>item.FieldId).ToArray());
+                    foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
+                        relations[slot.Target.FieldId]=Related(slot.Target).Select(key=>key.FieldId).ToArray();
                     foreach(var entry in insertion.Bindings())
                         relations[entry.Target.FieldId]=Related(entry.Target).Select(key=>key.FieldId).ToArray();
                     foreach(var recipient in Viewers(p))
@@ -677,10 +689,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var viewValue=journal.Get(view);
                 var graph=Graph(view,viewValue.Value);
                 var scopeInsertion=blueprints.Insertion(target)!;
+                var slotOptions=binding is not null?null:scopeInsertion.Slots(target.ObjectId).Where(slot=>!journal.Contains(slot.Target))
+                    .ToDictionary(slot=>slot.Target.FieldId,slot=>scopeInsertion.SlotOutputs(slot,journal),StringComparer.Ordinal);
                 var options=binding is not null?null:scopeInsertion.Bindings().ToDictionary(entry=>entry.Target.FieldId,
                     entry=>scopeInsertion.BindingOptions(entry,journal),StringComparer.Ordinal);
                 foreach(var recipient in Viewers(p))
-                    EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph,graphRevision=GraphRevision(view),bindingOptions=options});
+                    EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph,graphRevision=GraphRevision(view),bindingOptions=options,slotOptions});
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=(object?)null};
             }

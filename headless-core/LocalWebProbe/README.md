@@ -2240,9 +2240,10 @@ types and the declared return type. It derives the choices from the exact
 approved project declarations, direct registered dependency packs with the
 declared version, and confirmed local function creation receipts. A
 function must have a direct compatible default implementation with a
-common body. The current bounded selection is synchronous by-value
-functions with zero to four `int`, `bool`, or `string` parameters and a
-primitive or void return. The native public execution and async forms,
+common body. The initial bounded selection was synchronous by-value
+functions with zero to four primitive parameters and a primitive or void
+return; the nominal binding extension below also admits exact known
+nominal types. The native public execution and async forms,
 inherited or ambiguous providers, and direct self-calls are not admitted.
 Reopen the graph to pick up a newly confirmed function if it was already
 open when that function was created.
@@ -2417,6 +2418,74 @@ not live ObjectModel handle binding or provider lifetime.
 
 The current scope does not add enum definition editing, nominal schema
 field creation, inherited or collection enum mutation, Module selection
-editing, live Information reference editing or nominal Blueprint
-argument selection. Those remain separate requirements. Native Windows
+editing, live Information reference editing or arbitrary nominal Blueprint
+authoring. The exact nominal call/return subset is described below. Native Windows
 execution is separate from the win-x64 build.
+
+
+#### Native nominal Blueprint call and return bindings
+
+The call catalog recognizes the canonical registered CLR identities from
+the existing nominal generator, not structural resemblance. It admits
+by-value synchronous signatures (up to four inputs) with the existing
+primitive types, native mapped Kind enums and generator-supported
+Information value/reference structs or Module interfaces. The selected
+definition must be in the project or an approved direct dependency,
+and the callee's nominal contract must have the appropriate dependency
+visibility. A type's stable registered identity and representation
+determine its exact CLR type, never its display name, member list,
+numeric value or field layout. Native lowering and actual Builder
+selection remain the independent checks.
+
+Native Blueprint literals do not accept nominal enum/reference/module
+constants. A separate explicit **Kind member value cell** therefore
+selects a mapped Kind and stable member ID and generates one native
+zero-argument code cell with that very enum return type. Its immutable
+source record returns the exact existing generated enum member
+(`Unselected` or the original `InformationEnums.Member` symbol).
+The creation marker is a single confirmed edge operation; no arbitrary
+source, inferred numeric constant, extra editable record or fabricated
+nominal value is accepted. Explicit Build materializes its known source
+record and includes it in the exact authored approval. The Kind must
+already occur in the enclosing function signature, since the original
+Builder selects generated type assemblies from function contracts;
+this avoids introducing an unselected nominal type solely in a node.
+Changing a member cell in place is not implemented.
+
+When creating a call, an exact nominal argument selects a matching
+enclosing root input or an earlier compatible cell return in the same
+private frame. Subsequent independent argument edits use the existing
+native binding model and typed selectors. No constants for references
+or interfaces, generic-object substitute, numeric cast, same-shaped
+definition conversion or cross-frame connection are inferred. The
+single nominal return exit of an admitted original serial Blueprint
+is also editable with the same exact type/ordering checks. Native
+primitive call insertion remains unchanged.
+
+Preflight includes candidate nominal producer presence revisions and
+potential later insertion/argument targets, without the proposed member,
+contract selection or binding value. Selection uses only authorized
+metadata, and the confirmed marker or argument delta becomes public
+only after persistence. A producer deletion is blocked when its native
+value remains in use; group lifecycle, stale basis, replay and original
+source preservation use the prior verified mechanisms. Ordinary Save
+validates only the in-memory affected graph; it neither compiles nor
+opens project DLLs or rewrites source files.
+
+The cumulative fixture imports a native serial Blueprint with two
+identical-shaped but different enum definitions, two Information
+reference definitions with equal fields, and a Module interface.
+It selects two actual Kind members, forwards caller-supplied typed
+reference/interface inputs through native calls and binds their outputs
+to two independently editable arguments. A further call returns a
+Kind value, which becomes the Blueprint function's own exact typed
+return. Wrong enum type, wrong reference identity and invented
+interface constants are rejected before append. The actual packaged
+Build/Run prints the selected enum's original number 23 and returns
+23 through the native call chain. The reference/interface values in
+this fixture are explicitly caller-provided unbound structs and null
+interface; this proves typed forwarding and CLR compatibility, **not**
+binding live ObjectModel handles or constructing a Module provider.
+Those lifetimes, nominal signature creation in the browser, arbitrary
+nominal constants and nonserial/complex port bindings remain deferred.
+Native Windows execution remains separate from the win-x64 build.

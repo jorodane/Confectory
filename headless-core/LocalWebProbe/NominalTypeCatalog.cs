@@ -18,6 +18,10 @@ internal sealed class NominalTypeCatalog
     readonly Dictionary<string,Kind> kinds=new(StringComparer.Ordinal);
     readonly Dictionary<string,Element> declarations=new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget,OwnedField> owned=new();
+    readonly Dictionary<string,string> typeOwners=new(StringComparer.Ordinal);
+    readonly Dictionary<string,bool> supported=new(StringComparer.Ordinal);
+    readonly HashSet<string> directPacks=new(StringComparer.Ordinal);
+    readonly Dictionary<string,HashSet<string>> accessible=new(StringComparer.Ordinal);
 
     public static NominalTypeCatalog Admit(ReconstructionInputs inputs)
     {
@@ -25,11 +29,24 @@ internal sealed class NominalTypeCatalog
         var manifests=inputs.CatalogManifests().ToArray();
         if(manifests.Length==0)return result;
         string project=manifests[0].Manifest.Namespace;
+        result.directPacks.Add(project);
+        foreach(var (manifest,path) in manifests.Skip(1))
+            if(manifests[0].Manifest.Dependencies.TryGetValue(manifest.Namespace,out var dependency)&&dependency.Version==manifest.Version)
+                result.directPacks.Add(manifest.Namespace);
         foreach(var (manifest,path) in manifests)
+        {
+            result.accessible.Add(manifest.Namespace,manifests.Where(row=>row.Manifest.Namespace==manifest.Namespace||
+                manifest.Dependencies.TryGetValue(row.Manifest.Namespace,out var dep)&&dep.Version==row.Manifest.Version)
+                .Select(row=>row.Manifest.Namespace).ToHashSet(StringComparer.Ordinal));
             foreach(var locator in manifest.Elements.Values)
             {
                 var element=inputs.CatalogDeclaration(path,locator);
                 result.declarations.Add(element.Id,element);
+                if(element.Kind is "schema" or "enum" or "module")
+                {
+                    result.typeOwners.Add(InformationStructs.Type(element.Id),element.Id);
+                    if(element.Kind=="schema")result.typeOwners.Add(InformationReferences.Type(element.Id),element.Id);
+                }
                 if(element.Kind!="enum")continue;
                 var members=EnumDefinition.Members(element);
                 InformationStructs.Definition? generated=null;
@@ -45,6 +62,7 @@ internal sealed class NominalTypeCatalog
                 }
                 result.kinds.Add(element.Id,new(element.Id,InformationStructs.Type(element.Id),generated?.ShapeHash,choices.ToArray()));
             }
+        }
         // The writable slice is an existing explicit local leaf value in a
         // single direct schema, with the original native member reservations.
         // No schema/manifest edits, inheritance flattening or enum migration.
@@ -61,6 +79,29 @@ internal sealed class NominalTypeCatalog
         }
         return result;
     }
+    public string? TypeOwner(string type)=>typeOwners.GetValueOrDefault(type);
+    public bool Accessible(string type,string source)=>TypeOwner(type) is { } id&&
+        accessible.TryGetValue(PackPaths.Namespace(source),out var packs)&&packs.Contains(PackPaths.Namespace(id));
+    public bool SupportsBinding(string type)
+    {
+        if(supported.TryGetValue(type,out bool proved))return proved;
+        if(!typeOwners.TryGetValue(type,out var id)||!directPacks.Contains(PackPaths.Namespace(id)))return false;
+        try
+        {
+            if(declarations[id].Kind=="enum")proved=kinds[id].Mapped&&kinds[id].ClrType==type;
+            else
+            {
+                var request=new Element {Kind="function",Id=id,Signature=new([],type)};
+                var shape=InformationStructs.ForDeclarations([request],declarations).Single(row=>row.ClrType==type);
+                proved=shape.Id==id&&shape.Kind is "reference" or "schema" or "module";
+            }
+        }
+        catch(BuildError){proved=false;}
+        supported.Add(type,proved);return proved;
+    }
+    public Kind[] BindingKinds(Func<string,bool> permit)=>kinds.Values.Where(kind=>permit(kind.Id)&&SupportsBinding(kind.ClrType))
+        .OrderBy(kind=>kind.Id,StringComparer.Ordinal).ToArray();
+
     public Kind? Find(string id)=>kinds.GetValueOrDefault(id);
     public bool Writable(RevisionTarget target,string enumId,JsonElement original)=>
         owned.TryGetValue(target,out var field)&&field.EnumId==enumId&&JsonElement.DeepEquals(field.Initial,original);

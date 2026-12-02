@@ -74,6 +74,11 @@ if (args.FirstOrDefault() is "--build-overlay-approved-test" or "--run-overlay-a
         target: args.Length >= 5 ? args[4] : "portable", sourceApproval: args.Length == 6 ? args[5] : null);
     return;
 }
+if(args is ["--emit-overlay-nominal-blueprint-fixture"])
+{
+    DeclaredBlueprintFixture.WriteNominal();
+    return;
+}
 if(args is ["--emit-overlay-integrated-fixture"])
 {
     ReconstructionInputs.EmitIntegratedFixture();

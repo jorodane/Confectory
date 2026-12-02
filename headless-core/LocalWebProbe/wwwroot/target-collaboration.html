@@ -47,6 +47,8 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
+  if(field.type==='insert-code')
+    return !field.removed&&field.saved.value===null&&field.slotGuards.every(name=>field.row.fields.get(name)?.saved.value===true);
   if(field.bindingForm)
     return !field.removed&&field.bindingForm.guards.every(name=>field.row.fields.get(name)?.saved.value===true);
   if(field.name==='$serial-group')
@@ -65,7 +67,7 @@ function render(field){
   field.input.disabled=!field.canWrite||locked||!connected||!active;
   if(field.bindingForm)field.bindingForm.choice.disabled=field.input.disabled;
   if(field.compoundForm){field.compoundForm.mode.disabled=field.input.disabled;field.compoundForm.second.disabled=field.input.disabled;
-    for(const control of field.compoundForm.callPanel.querySelectorAll("input,select"))control.disabled=field.input.disabled;}
+    for(const control of [...field.compoundForm.callPanel.querySelectorAll("input,select"),...field.compoundForm.kindPanel.querySelectorAll("select")])control.disabled=field.input.disabled;}
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
@@ -200,27 +202,63 @@ function configureObjectForm(form,row){
   form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.addOnly?' · imported, field addition'+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
 function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
+function callArgumentOptions(field,arg){
+  const form=field.compoundForm,options=[];
+  if(['int','bool','string'].includes(arg.type))options.push(new Option('상수','constant'));
+  if(form.callInput)for(const input of field.row.callInputs.filter(item=>item.type===arg.type))
+    options.push(new Option('함수 입력: '+input.name,'input:'+input.name));
+  for(const output of form.slotOutputs.filter(item=>item.type===arg.type))
+    options.push(new Option('셀 반환: '+output.label,'node:'+output.name));
+  return options;
+}
+function setCallBindingOptions(field,arg,binding,value,preserve=null){
+  const selected=preserve??binding.value,options=callArgumentOptions(field,arg);
+  binding.replaceChildren(...options);
+  if(selected&&!options.some(option=>option.value===selected)){
+    const unavailable=new Option('이전 연결 (현재 사용 불가) '+selected,selected);unavailable.disabled=true;binding.append(unavailable);
+  }
+  if(selected)binding.value=selected;
+  value.hidden=binding.value!=='constant';
+}
+function refreshSlotOutputs(field,outputs){
+  const form=field.compoundForm;if(!form)return;
+  form.slotOutputs=outputs;
+  for(const {arg,binding,value} of form.bindings)setCallBindingOptions(field,arg,binding,value);
+}
+function syncKindForm(field,member=null){
+  const form=field.compoundForm;
+  const kind=field.row.kindCatalog.find(item=>item.id===form.kindDefinition.value);
+  if(!kind)return;
+  if(form.loadedKind!==kind.id||member!==null){
+    form.loadedKind=kind.id;
+    form.kindMember.replaceChildren(...kind.members.map(item=>new Option(item.name,item.id)));
+    if(member!==null)form.kindMember.value=member;
+  }
+}
+function kindDraft(field){
+  const form=field.compoundForm;
+  const kind=field.row.kindCatalog.find(item=>item.id===form.kindDefinition.value);
+  return kind?.members.some(member=>member.id===form.kindMember.value)?
+    {kind:'kind-value',definition:kind.id,member:form.kindMember.value}:null;
+}
 function syncCallForm(field,restore=null){
   const form=field.compoundForm;
   const choice=field.row.callCatalog.find(item=>item.id===form.callee.value);
   if(!choice)return;
   if(form.callChoice===choice.id&&!restore)return;
   form.callChoice=choice.id;form.args.replaceChildren();form.bindings=[];
-  form.returns.textContent='반환: '+choice.returns+' (읽기 전용 계약)';
+  form.returns.textContent='반환: '+(choice.returnOwner||choice.returns)+' (읽기 전용 계약)';
   for(const arg of choice.inputs){
-    const label=document.createElement('label');label.textContent=arg.name+' · '+arg.type;
+    const label=document.createElement('label');label.textContent=arg.name+' · '+(arg.owner||arg.type);
     const binding=document.createElement('select');binding.dataset.argBinding=arg.name;
-    binding.append(new Option('상수','constant'));
-    if(form.callInput)for(const input of field.row.callInputs.filter(item=>item.type===arg.type))
-      binding.append(new Option('함수 입력: '+input.name,'input:'+input.name));
+
     let value;
     if(arg.type==='bool'){value=document.createElement('select');value.append(new Option('false','false'),new Option('true','true'))}
     else{value=document.createElement('input');value.type=arg.type==='int'?'number':'text';value.value=arg.type==='int'?'0':'';}
     value.dataset.argValue=arg.name;
     const previous=restore?.[arg.name];
-    if(previous?.input)binding.value='input:'+previous.input;
-    else if(previous&&'constant' in previous)value.value=String(previous.constant);
-    value.hidden=binding.value!=='constant';
+    setCallBindingOptions(field,arg,binding,value,previous?bindingKey(previous):null);
+    if(previous&&'constant' in previous)value.value=String(previous.constant);
     binding.oninput=()=>{value.hidden=binding.value!=='constant';field.input.oninput()};
     value.oninput=()=>field.input.oninput();
     label.append(binding,value);form.args.append(label);form.bindings.push({arg,binding,value});
@@ -231,7 +269,10 @@ function callDraft(field){
   if(!form.callee.value)return null;
   const args=Object.create(null);
   for(const {arg,binding,value} of form.bindings){
-    if(binding.value!=='constant'){args[arg.name]={input:binding.value.slice(6)};continue}
+    if(!binding.value||binding.selectedOptions[0]?.disabled)return null;
+    if(binding.value.startsWith('input:')){args[arg.name]={input:binding.value.slice(6)};continue}
+    if(binding.value.startsWith('node:')){args[arg.name]={node:binding.value.slice(5)};continue}
+    if(binding.value!=='constant')return null;
     const text=value.value;
     if(arg.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
     args[arg.name]={constant:arg.type==='int'?Number(text):arg.type==='bool'?text==='true':text};
@@ -243,11 +284,15 @@ function syncCompoundForm(field){
   if(form.mode.value==='compound'){
     if(!form.secondLabel.isConnected)form.holder.append(form.secondLabel);
   }else form.secondLabel.remove();
-  field.input.hidden=form.mode.value==='call';
+  field.input.hidden=['call','kind-value'].includes(form.mode.value);
   if(form.mode.value==='call'){
     if(!form.callPanel.isConnected)form.holder.append(form.callPanel);
     syncCallForm(field);
   }else form.callPanel.remove();
+  if(form.mode.value==='kind-value'){
+    if(!form.kindPanel.isConnected)form.holder.append(form.kindPanel);
+    syncKindForm(field);
+  }else form.kindPanel.remove();
 }
 function bindingKey(value){
   return value&&'input' in value?'input:'+value.input:value&&'node' in value?'node:'+value.node:'constant';
@@ -276,6 +321,7 @@ function matchesInput(field,value){
   if(field.bindingForm)return JSON.stringify(bindingDraft(field))===JSON.stringify(value);
   if(field.compoundForm){
     const form=field.compoundForm;
+    if(form.mode.value==='kind-value')return JSON.stringify(kindDraft(field))===JSON.stringify(value);
     if(form.mode.value==='call'){
       const draft=callDraft(field);
       return draft!==null&&value?.kind==='call'&&draft.feature===value.feature&&
@@ -313,8 +359,9 @@ function clean(field){
     field.input.value='constant' in value?String(value.constant):initialObjectValue(field.bindingForm.type);
   }else if(field.compoundForm){
     const form=field.compoundForm,value=field.saved.value;
-    form.mode.value=value?.kind==='compound'?'compound':value?.kind==='call'?'call':'code';
-    field.input.value=value?.kind==='compound'?value.children[0]:value?.kind==='call'?'':String(value??'');
+    form.mode.value=value?.kind==='compound'?'compound':value?.kind==='call'?'call':value?.kind==='kind-value'?'kind-value':'code';
+    field.input.value=value?.kind==='compound'?value.children[0]:['call','kind-value'].includes(value?.kind)?'':String(value??'');
+    if(value?.kind==='kind-value'){form.kindDefinition.value=value.definition;syncKindForm(field,value.member)}
     if(value?.kind==='call'){form.callee.value=value.feature;syncCallForm(field,value.arguments)}
     form.second.value=value?.kind==='compound'?value.children[1]:'';
     syncCompoundForm(field);
@@ -447,11 +494,12 @@ function addField(row,name,saved){
   }else input.value=String(['insert-code','target-body'].includes(saved.type)?(saved.value??''):saved.value);
   label.append(input);
   let compoundForm=null;
-  if(saved.type==='insert-code'&&(saved.allowCompound||row.callCatalog.length)){
+  if(saved.type==='insert-code'&&(saved.allowCompound||row.callCatalog.length||row.kindCatalog.length)){
     const mode=document.createElement('select');mode.dataset.part='insert-kind';
     mode.append(new Option('코드 셀','code'));
     if(saved.allowCompound)mode.append(new Option('복합 셀 (자식 2개)','compound'));
     if(row.callCatalog.length)mode.append(new Option('함수 호출 셀','call'));
+    if(row.kindCatalog.length)mode.append(new Option('Kind 멤버 값 셀','kind-value'));
     label.insertBefore(mode,input);
     const second=document.createElement('textarea');second.dataset.part='compound-second';second.rows=5;second.style.width='100%';
     input.dataset.part='compound-first';
@@ -461,11 +509,17 @@ function addField(row,name,saved){
     for(const item of row.callCatalog)callee.append(new Option(item.id,item.id));
     const returns=document.createElement('small');returns.dataset.part='call-return';
     const args=document.createElement('div');callPanel.append(callee,returns,args);
-    compoundForm={mode,second,secondLabel,holder:label,callPanel,callee,returns,args,callInput:saved.callInput,bindings:[],callChoice:null};
+    const kindPanel=document.createElement('div');kindPanel.dataset.part='kind-form';
+    const kindDefinition=document.createElement('select');kindDefinition.dataset.part='kind-definition';
+    for(const item of row.kindCatalog)kindDefinition.append(new Option(item.id,item.id));
+    const kindMember=document.createElement('select');kindMember.dataset.part='kind-member';
+    kindPanel.append(kindDefinition,kindMember);
+    compoundForm={mode,second,secondLabel,holder:label,callPanel,callee,returns,args,callInput:saved.callInput,bindings:[],callChoice:null,
+      slotOutputs:saved.slotOutputs||[],kindPanel,kindDefinition,kindMember,loadedKind:null};
   }
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,schema,objectForm,functionForm,compoundForm,bindingForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,objectForm,functionForm,compoundForm,bindingForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -484,7 +538,7 @@ function addField(row,name,saved){
     renderAffected(field);
   };
   if(bindingForm)bindingForm.choice.oninput=()=>{input.hidden=bindingForm.choice.value!=='constant';input.oninput()};
-  if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;compoundForm.callee.oninput=input.oninput;}
+  if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;compoundForm.callee.oninput=input.oninput;compoundForm.kindDefinition.oninput=input.oninput;compoundForm.kindMember.oninput=input.oninput;}
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
   if(saved.type==='compound'&&name!=='$serial-group'&&!name.startsWith('cell:presence:')){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
@@ -507,7 +561,7 @@ async function openObject(id){
     const title=document.createElement('h3');title.textContent=id;
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.textContent=' · '+response.entry.kind+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,schema:response.schema,callCatalog:response.callCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
+    const row={id,card,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const close=button('닫기',async()=>{
       if([...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)){status('초안을 먼저 취소하거나 제안 완료를 기다리세요.');return}
       try{await call('/api/close',{id});windows.delete(id);card.remove()}catch(e){status(e.message)}
@@ -562,8 +616,8 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
-  if((field.bindingForm||field.compoundForm?.mode.value==='call'||isSchema(field.type)||['object-create','function-create'].includes(field.type))&&value===null){
+  const value=field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  if((field.bindingForm||['call','kind-value'].includes(field.compoundForm?.mode.value)||isSchema(field.type)||['object-create','function-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
@@ -753,6 +807,9 @@ function handle(event){
       group.saved={...group.saved,graph:event.graph,graphRevision:event.graphRevision};
       for(const [name,options] of Object.entries(event.bindingOptions||{})){
         const field=row.fields.get(name);if(field?.bindingForm)updateBindingOptions(field,options);
+      }
+      for(const [name,outputs] of Object.entries(event.slotOptions||{})){
+        const field=row.fields.get(name);if(field?.compoundForm)refreshSlotOutputs(field,outputs);
       }
       renderRow(row)
     }

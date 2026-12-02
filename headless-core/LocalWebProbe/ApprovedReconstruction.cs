@@ -299,7 +299,7 @@ internal sealed partial record ReconstructionInputs
                 string relative=ApprovedPath(DeclarationInventory.DirectoryPart(path),locator.Path,".celem");
                 string source=LegacyRead.Decode(Files[relative]);
                 var feature=new Parser(source,relative).ParseElement();
-                if(!BlueprintInsertion.EligibleCall(feature)||!feature.Provides.TryGetValue(feature.Id,out var provider)||
+                if(!BlueprintInsertion.EligibleCall(feature,NominalTypes())||!feature.Provides.TryGetValue(feature.Id,out var provider)||
                     PackPaths.Namespace(provider.Id)!=manifest.Namespace||
                     !manifest.Elements.TryGetValue(provider.Id.Split("::")[1],out var registered)||registered.Kind!="implementation")continue;
                 var body=CatalogDeclaration(path,registered);

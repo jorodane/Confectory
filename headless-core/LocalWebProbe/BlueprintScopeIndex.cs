@@ -23,11 +23,13 @@ internal sealed class BlueprintScopeIndex
     readonly Dictionary<string,Scope> scopes;
     readonly FunctionCreation? functions;
     readonly Dictionary<string,string> callContracts;
+    readonly NominalTypeCatalog? nominal;
     readonly HashSet<string> files=new(StringComparer.OrdinalIgnoreCase),directories=new(StringComparer.OrdinalIgnoreCase);
     (Guid Commit,Scope Scope)? pending;
     public BlueprintScopeIndex(TargetProjectBaseline baseline,IEnumerable<RevisionTarget> targets,FunctionCreation? functions=null)
     {
         this.functions=functions;
+        nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
         callContracts=baseline.Reconstruction?.CallContracts()??new(StringComparer.Ordinal);
         var byObject=targets.ToLookup(target=>target.ObjectId,StringComparer.Ordinal);
         scopes=baseline.Graphs().Select(row=>
@@ -88,7 +90,7 @@ internal sealed class BlueprintScopeIndex
         {
             if(scopes.ContainsKey(admitted.ViewTarget.ObjectId)||affected.Length!=0)return false;
             var observation=admitted.Observation with {CallContracts=callContracts};
-            var insertion=BlueprintInsertion.AdmitCreated(observation,admitted.Path,Reserved);
+            var insertion=BlueprintInsertion.AdmitCreated(observation,admitted.Path,Reserved,nominal);
             pending=(commit.Id,new(admitted.ViewTarget,null,observation,admitted.Path,
                 new CompoundTargets(null,[]),insertion,true));
         }
