@@ -61,9 +61,9 @@ if (args.FirstOrDefault() is "--build-overlay-approved-test" or "--run-overlay-a
         target: args.Length >= 5 ? args[4] : "portable", sourceApproval: args.Length == 6 ? args[5] : null);
     return;
 }
-if (args is ["--emit-overlay-reconstruction-fixture"])
+if (args is ["--emit-overlay-reconstruction-fixture"] or ["--emit-overlay-blueprint-lifecycle-fixture"])
 {
-    ReconstructionInputs.EmitFixture();
+    ReconstructionInputs.EmitFixture(args[0]=="--emit-overlay-blueprint-lifecycle-fixture");
     return;
 }
 if (args.FirstOrDefault() == "--build-overlay-reconstruction-test")

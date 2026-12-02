@@ -28,9 +28,9 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return output.ToArray();
     }
 
-    static Dictionary<string, byte[]> ApprovedFiles()
+    static Dictionary<string, byte[]> ApprovedFiles(bool expanded=false)
     {
-        var files = DeclaredBlueprintFixture.Files();
+        var files = DeclaredBlueprintFixture.Files(expanded);
         files.Add(ProjectFile, """
             project Sample.Warehouse version "1" {
               standalone true; entry Sample.Warehouse::Main;
@@ -80,8 +80,8 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return bytes;
     }
 
-    public static void EmitFixture() =>
-        Console.WriteLine(JsonSerializer.Serialize(ApprovedFiles()));
+    public static void EmitFixture(bool expanded=false) =>
+        Console.WriteLine(JsonSerializer.Serialize(ApprovedFiles(expanded)));
 
     public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) Admit(Func<string, byte[]> observe)
     {

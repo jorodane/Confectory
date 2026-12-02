@@ -46,7 +46,7 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
-  return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>other.type!=='compound'||other.saved.value===true);
+  return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function currentBasis(field){
   return relatedFields(field).map(other=>({id:field.row.id,field:other.name,version:other.saved.version}));
@@ -62,9 +62,10 @@ function render(field){
   field.rebase.disabled=locked||!connected||!field.canWrite;
   field.availability.textContent=active?'':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
-  field.confirmed.textContent=field.removed?'필드 제거됨':field.type==='compound'
+  field.confirmed.textContent=field.removed?'필드 제거됨':field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
   if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
+  if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':'복합 셀 삭제 저장';
 }
 function renderRow(row){for(const field of row.fields.values())render(field)}
@@ -217,8 +218,9 @@ function addField(row,name,saved){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code'].includes(saved.type)?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
-  if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
+  const input=document.createElement(group?'fieldset':['source','insert-code'].includes(saved.type)?'textarea':['bool','compound','cell-presence'].includes(saved.type)?'select':'input');
+  if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
+  else if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','insert-code'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group)input.type=saved.type==='int'?'number':'text';
@@ -339,7 +341,7 @@ $('open-six').onclick=async()=>{for(const option of $('objects').options)await o
 function target(field,version){return {id:field.row.id,field:field.name,version}}
 async function propose(field){
   if(field.pending||field.incoming||!field.dirty||!available(field))return;
-  if(field.type==='compound'&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
+  if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false')&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
   }
@@ -357,7 +359,7 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
+  const value=field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
   if((isSchema(field.type)||field.type==='object-create')&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
@@ -478,6 +480,14 @@ function handle(event){
         if(field.incoming?.id===event.proposal){field.incoming=null;renderAffected(field)}
     }
     return;
+  }
+  if(event.kind==='cell-inserted'){
+    const added=[];
+    for(const item of event.fields)if(!row.fields.has(item.field)){
+      publishDynamic(row,item.field,item);added.push(row.fields.get(item.field));
+    }
+    for(const field of added)clean(field);
+    renderRow(row);return;
   }
   if(event.kind==='graph-updated'){
     const group=row.fields.get(event.field);

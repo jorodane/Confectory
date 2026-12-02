@@ -2008,6 +2008,155 @@ def blueprint_insertion_acceptance(root,pw):
     finally:browser.close()
 
 
+def blueprint_lifecycle_acceptance(root,pw):
+    global approval
+    source=root/"cell-lifecycle-source";store=root/"cell-lifecycle-store"
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-blueprint-lifecycle-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    (source/"project.cproj").rename(source/project_name)
+    project=source/project_name;original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(project),str(store),graph_id,"group","--authored","--compound-children"]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    slot_a="insert:after:middle";slot_b="insert:middle:tailRoot"
+    text_a='Console.WriteLine("cell A"); return;';text_b='Console.WriteLine("cell B"); return;'
+    a_latest='Console.WriteLine("A latest"); return;';b_latest='Console.WriteLine("B latest"); return;'
+    a_second='Console.WriteLine("A second"); return;';finish='Console.WriteLine("finish latest"); return;'
+    def f(page,name):return field(page,graph_id,name)
+    def confirm(page,name,text):confirmed(page,graph_id,name,"확정값 "+json.dumps(text,ensure_ascii=False))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def presence(page,node,value):
+        row=f(page,"cell:presence:"+node);row.locator("select").select_option("true" if value else "false")
+        row.get_by_role("button",name="셀 Undo 저장" if value else "셀 삭제 저장").click();return row
+    def confirm_presence(page,node,present):
+        confirmed(page,graph_id,"cell:presence:"+node,"셀 포함" if present else "셀 제거")
+    def view(page):return json.loads(f(page,"group").locator("pre").inner_text())
+    def sequence(graph):
+        links={edge["from"]:edge["to"] for edge in graph["edges"]}
+        result=[];next=graph["entry"]
+        while next in links:
+            assert next not in result;result.append(next);next=links[next]
+        assert next=="exit:return" and len(result)==len(graph["nodes"])
+        return result
+    def check(page,node_a,node_b,include_a,include_finish):
+        expected=["before","group","after"]+([node_a] if include_a else [])+["middle",node_b,"tailRoot"]+(["finish"] if include_finish else [])
+        page.wait_for_function("""expected=>{const g=JSON.parse(document.querySelector('.compound-graph').textContent);
+            const links=new Map(g.edges.map(e=>[e.from,e.to]));let result=[],n=g.entry;
+            while(links.has(n)&&result.length<=g.nodes.length){result.push(n);n=links.get(n)}
+            return JSON.stringify(result)===JSON.stringify(expected)}""",arg=expected)
+        assert sequence(view(page))==expected
+    def propose(page,token,target,version,basis=None):
+        body={"id":graph_id,"field":target,"version":version}
+        if basis is not None:body["basis"]=basis
+        return page.evaluate("""async ([token,body])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+            body:JSON.stringify(body)});return [response.status,(await response.json().catch(()=>({}))).code??null]}""",[token,body])
+    def build_state(revision,node_a,node_b,deleted):
+        before=snapshot(store)
+        reviewed=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",reviewed["sourceApproval"]],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["executed"]
+            expected=["compound child"]+(["B latest"] if deleted else ["A second","B latest","finish latest"])
+            assert receipt["stdout"].splitlines()[:-1]==expected,receipt["stdout"]
+            graph=json.loads((Path(receipt["output"])/"graph.json").read_text(encoding="utf-8"))
+            assert sequence(graph)==["before","group","after"]+([] if deleted else [node_a])+["middle",node_b,"tailRoot"]+([] if deleted else ["finish"])
+            # Removed nodes keep their authored records in the private tree.
+            assert json.loads((Path(receipt["output"])/("overlay-cell-"+node_a+".node.json")).read_text(encoding="utf-8"))["source"]==(a_latest if deleted else a_second)
+            assert json.loads((Path(receipt["output"])/"finish.node.json").read_text(encoding="utf-8"))["source"]==finish
+            assert snapshot(offline)==original and snapshot(store)==before
+        finally:shutil.rmtree(receipt["output"])
+    try:
+        with server(source,store,authored=True,children=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"]);c,r=connect(browser,url,tokens["reader"])
+            try:
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                ins=f(p,slot_a);middle=f(q,"cell:presence:middle")
+                middle.locator("select").select_option("false");ins.locator("textarea").fill(text_a)
+                assert not posts;before=snapshot(store);save(ins)
+                f(q,slot_a).get_by_role("button",name="반박").click()
+                ins.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert middle.locator("select").input_value()=="false"
+                middle.get_by_role("button",name="초안 취소").click()
+                other=f(q,slot_b);other.locator("textarea").fill(text_b)
+                save(ins);save(other);confirm(r,slot_a,text_a);confirm(r,slot_b,text_b)
+                p.wait_for_function("""()=>JSON.parse(document.querySelector('.compound-graph').textContent).nodes.filter(n=>n.intent==='Inserted code cell').length===2""")
+                graph=view(p);links={edge["from"]:edge["to"] for edge in graph["edges"]}
+                node_a=links["after"];node_b=links["middle"];assert node_a!=node_b and links[node_a]=="middle" and links[node_b]=="tailRoot"
+                ta,tb="node:"+node_a,"node:"+node_b
+                for page in(p,q,r):
+                    confirm(page,ta,text_a);confirm(page,tb,text_b);check(page,node_a,node_b,True,True)
+                before=snapshot(store)
+                assert propose(p,tokens["writerA"],"cell:presence:middle",0)[0]==409 and snapshot(store)==before
+                aa=f(p,ta);aa.locator("textarea").fill(a_latest);save(aa);confirm(r,ta,a_latest)
+                ff=f(q,"node:finish");ff.locator("textarea").fill(finish);save(ff);confirm(r,"node:finish",finish)
+                dirty=f(q,ta);dirty.locator("textarea").fill("return;")
+                independent=f(q,tb);independent.locator("textarea").fill(b_latest)
+                row=presence(p,node_a,False);f(q,"cell:presence:"+node_a).get_by_role("button",name="반박").click()
+                row.locator(".state").get_by_text("제안 취소",exact=False).wait_for();assert dirty.locator("textarea").input_value()=="return;"
+                row.get_by_role("button",name="셀 삭제 저장").click()
+                f(q,"cell:presence:"+node_a).get_by_role("button",name="승인").click()
+                confirm_presence(r,node_a,False);check(r,node_a,node_b,False,True)
+                assert dirty.locator("textarea").input_value()=="return;" and dirty.locator("textarea").is_disabled()
+                assert independent.locator("textarea").input_value()==b_latest
+                save(independent);confirm(r,tb,b_latest)
+                presence(p,"finish",False);confirm_presence(r,"finish",False);check(r,node_a,node_b,False,False)
+                assert propose(p,tokens["writerA"],"insert:tailRoot:finish",0)[0]==409
+                assert propose(p,tokens["writerA"],ta,2)[0]==409
+                lifecycle=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="cell:presence:"+node_a)
+                assert {(item["id"],item["field"]) for item in lifecycle["affected"]}=={(graph_id,ta),(graph_id,"cell:presence:"+node_a)}
+                assert all(set(item)=={"id","field","version"} for item in lifecycle["affected"])
+                assert all(set(body)<={"id","field","version","basis"} for route,body in posts if route=="propose")
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"cell-lifecycle-offline";source.rename(offline)
+        build_state(7,node_a,node_b,True)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"])
+            try:
+                check(p,node_a,node_b,False,False);confirm(p,ta,a_latest);confirm(p,"node:finish",finish)
+                assert f(p,ta).locator("textarea").is_disabled() and f(p,"node:finish").locator("textarea").is_disabled()
+                presence(p,node_a,True);confirm_presence(q,node_a,True);confirm(q,ta,a_latest)
+                presence(p,"finish",True);confirm_presence(q,"finish",True);check(q,node_a,node_b,True,True)
+                aa=f(p,ta);aa.locator("textarea").fill(a_second);save(aa);confirm(q,ta,a_second)
+                dirty=f(q,ta);dirty.locator("textarea").fill("return;")
+                presence(p,node_a,False);f(q,"cell:presence:"+node_a).get_by_role("button",name="승인").click()
+                confirm_presence(q,node_a,False)
+                presence(p,node_a,True);f(q,"cell:presence:"+node_a).get_by_role("button",name="승인").click()
+                confirm_presence(q,node_a,True);check(q,node_a,node_b,True,True)
+                assert dirty.locator("textarea").input_value()=="return;"
+                save(dirty);dirty.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                dirty.get_by_role("button",name="초안 취소").click();assert dirty.locator("textarea").input_value()==a_second
+            finally:a.close();b.close()
+        build_state(12,node_a,node_b,False)
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        lifecycle=[commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]=="cell:presence:"+node_a]
+        assert [(commit["Changes"][0]["BaseVersion"],commit["Changes"][0]["Value"]) for commit in lifecycle]==[(0,False),(1,True),(2,False),(3,True)]
+        assert all(len(commit["Changes"])==1 for commit in lifecycle)
+        print("PASS two independent native insertion positions, inserted and existing serial cell delete/repeated Undo, adjacent overlap, retained latest text, stale draft and actual Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -2217,6 +2366,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
         authored_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
+        blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
         dynamic_schema_acceptance(root,pw)
         object_creation_acceptance(root,pw)
@@ -2231,7 +2381,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

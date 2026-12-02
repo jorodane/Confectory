@@ -1700,12 +1700,64 @@ reconstruction tree. It requires a separately requested exact confirmed
 authored-source approval for the inserted text, including later edits;
 invalid C# fails the explicit Build and does not replace prior artifacts.
 No original declaration or node file is changed. Existing group removal
-and Undo preserve insertions on invariant edges. Deletion/Undo of the
-new inserted cell itself, repeated insertion at an already consumed
-position and other structural editing remain unimplemented.
+and Undo preserve insertions on invariant edges. Inserted cells can now
+be deleted and restored by the lifecycle operation below. Repeated
+insertion at an already consumed position remains unsupported; Undo
+restores the stable cell instead.
 
 The cumulative approved test exercises one root insertion position,
 same-target rebuttal/approval, independent source edit, confirmed
 editable new cell, restart, original compound removal/Undo and actual
 Build/Run before and after invalid-code correction. Native Windows
 execution remains pending; the win-x64 build is checked separately.
+
+
+#### Serial code cell deletion and grouped Undo
+
+An inserted code cell has a separate stable `cell:presence:<id>`
+semantic target in addition to its retained `node:<id>` source target.
+Initial presence is implicitly true at version zero, preserving the
+original two-target insertion record and compatibility with earlier
+journals. A deletion or Undo is one confirmed revision which changes
+only presence; it never clears or reverts source text. The private
+reconstruction graph either splits the admitted edge through the
+cell or reconnects it to the original successor. Repeated deletion
+and restoration advance the same presence revision.
+
+The same scope admits a narrowly proven subset of original ordinary
+root code cells: parameterless void action, no extra node metadata,
+no value references, non-entry, one plain next edge in and out, both
+edges invariant under selected-compound removal. Existing candidates
+are nonadjacent, and the native lowerer verifies admitted combinations
+with both compound states and nonoverlapping insertions at open/replay.
+No new data pins, branches or compound semantics are inferred. An
+existing cell and an incident insertion slot are versioned related
+targets: they cannot race, and deletion is refused after the adjacent
+slot has been claimed, even if that inserted cell is temporarily absent.
+Conversely that slot cannot be inserted while the existing cell is
+absent. Independent positions remain available.
+
+The lifecycle and source targets carry each other's current revisions
+in target-only preflight; a client compares its own local dirty state
+and may approve or rebut. While a cell is absent, the retained source
+is displayed but not writable. Restore preserves an overlapping dirty
+draft without silently rebasing it: the old presence basis cannot
+authorize a later source Save. There is no compiler, lowering, source
+access or full project scan in ordinary Save. Explicit reconstruction
+keeps the authored record (and current exact-source approval requirement)
+even when the node is absent from the executable graph. On Undo the
+current confirmed source is attached to the same stable ID and edges.
+
+The expanded approved fixture tests two independent insertion positions
+on the same native serial chain, insertion versus existing-cell
+deletion overlap, an eligible original cell and an inserted cell
+removed together with independent edits surviving, restart and repeated
+Undo, stale dirty draft rejection, and actual Build/Run with correct
+execution order and retained authored records. The original approved
+compound and insertion tests remain unchanged. The expanded fixture is
+a disposable test input emitted by
+`--emit-overlay-blueprint-lifecycle-fixture`, not a real-project
+migration. Arbitrary nested cells, typed/data-connected nodes, branch
+editing, adjacent original-cell removal, repeated insertion of a new
+ID at an already claimed slot and native Windows execution are not
+supported by this proof.

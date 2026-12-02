@@ -7,7 +7,7 @@ internal static class DeclaredBlueprintFixture
 {
     public static void Write() => Console.WriteLine(JsonSerializer.Serialize(Files()));
 
-    internal static Dictionary<string, string> Files()
+    internal static Dictionary<string, string> Files(bool expanded=false)
     {
         const string featureId = "Sample.Warehouse::Pair";
         const string implementationId = "Sample.Warehouse::PairBody";
@@ -20,6 +20,20 @@ internal static class DeclaredBlueprintFixture
         graph["edges"]!.AsArray()[0]!["to"] = "group";
         graph["edges"]!.AsArray()[1]!["from"] = "group";
 
+        if(expanded)
+        {
+            var rootNodes=graph["nodes"]!.AsArray();var edges=graph["edges"]!.AsArray();
+            edges.RemoveAt(edges.Count-1);
+            string prior="after";
+            foreach(string name in new[]{"middle","tailRoot","finish"})
+            {
+                rootNodes.Add(new JsonObject{["id"]=name,["kind"]="code",["control"]="next",
+                    ["implementation"]=name+".node.json",["signature"]=new JsonObject{["args"]=new JsonArray(),["return"]="void"},
+                    ["arguments"]=new JsonObject()});
+                edges.Add(new JsonObject{["from"]=prior,["to"]=name,["port"]="next"});prior=name;
+            }
+            edges.Add(new JsonObject{["from"]=prior,["to"]="exit:return",["port"]="next"});
+        }
         foreach (var item in BlueprintTree.Nodes(graph)) item.Node["intent"] = "Fixture " + item.Key;
 
         var definitions = FeatureBlueprint.Execute(new JsonObject
