@@ -50,7 +50,7 @@ function available(field){
   if(field.name==='$serial-group')
     return !field.removed&&relatedFields(field).some(other=>(other.type==='cell-presence'||other.type==='compound'&&other.name.startsWith('cell:presence:'))&&other.saved.value===true);
   if(field.type==='compound'&&field.name.startsWith('cell:presence:'))
-    return !field.removed&&relatedFields(field).every(other=>other.name!=='$serial-group'||other.saved.value===true);
+    return !field.removed&&relatedFields(field).every(other=>(other.name!=='$serial-group'&&!(other.name.startsWith('cell:presence:')&&field.name.startsWith(other.name+'/')))||other.saved.value===true);
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function currentBasis(field){

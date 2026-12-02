@@ -2181,13 +2181,13 @@ edges and deletion-only bypass positions, exercises the existing
 compound removal/Undo, restarts, and verifies both exact reconstructed
 native graph order and actual compiled output. A second imported graph
 is unchanged. This increment prioritizes position-independent serial
-editing; creating a new nested compound with an ordered child sequence
-remains a separate unimplemented operation.
+editing. The next section extends the same native edge index to
+new compound graphs and their descendants.
 
 
 #### Native compound creation and child editing
 
-A root insertion position in the common graph catalog offers either a
+An admitted serial insertion position in the common graph catalog offers either a
 parameterless void code cell or a native compound cell. Both choices
 consume the **same** stable execution-edge target, so conflicting drafts
 are compared locally without revealing the choice or its authored bodies.
@@ -2203,10 +2203,15 @@ Only after confirmation does the compound publish its editable children,
 group presence and eligible child execution edges. The existing serial
 edge index now also accepts these qualified child positions; inserting
 another code child uses the same two-target receipt as root insertion.
-Sibling source saves merge independently. Group presence changes include
-affected child/edge targets in target-only preflight, retain every
+A nested compound uses the identical native graph and three-target receipt.
+Each generated private graph is selected by its full qualified owning path,
+with the same indexed serial edges regardless of nesting depth.
+Sibling source saves merge independently. All ancestor presence versions
+participate in child proposal basis; group presence changes include affected
+recursive descendant/edge targets in target-only preflight, retain every
 confirmed child source and structure, and hide or restore the entire
-compound in one journal change. The current graph projection and explicit
+compound subtree in one journal change. Inner presence decisions remain
+independent and are not overwritten by outer deletion/Undo. The current graph projection and explicit
 Build consume the same journal, including after process restart. A hidden
 child is not editable until its group is restored. Native graph validation
 runs against the admitted graph in memory for structure changes; ordinary
@@ -2214,13 +2219,14 @@ Save neither rereads original sources nor compiles or opens project DLLs.
 
 The cumulative approved browser acceptance covers generated and admitted
 imported root positions, same-edge code/compound rebuttal, concurrent
-sibling body edits and independent inner insertions, group/child-draft
-rebuttal and consent, hidden-child refusal, ordered grouped restoration
+sibling body edits and independent inner insertions, two levels of generated
+compound nesting, innermost insertion and editing, group/descendant-draft
+rebuttal and consent, hidden-descendant refusal, ordered grouped restoration
 across restart, an unaffected second graph, and actual native Build/Run.
-The original project files remain byte-identical. This slice supports one
-level of newly generated compound nesting, within the existing 256-node
-retained bound. It does not support compound-in-compound creation,
-arbitrary typed child bindings, branches, editing the internal topology of
+The original project files remain byte-identical. Newly generated compounds may nest recursively within the existing native
+private graph depth budget (8) and 256-node retained bound, subject to native
+validation. Two levels are verified end-to-end, not every depth limit.
+It does not support arbitrary typed child bindings, branches, editing the internal topology of
 an imported original compound, or independent deletion of the two initial
 anchor children. Native Windows execution remains separate from the
 win-x64 build.

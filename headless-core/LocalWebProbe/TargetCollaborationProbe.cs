@@ -383,7 +383,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             {
                 var saved=journal.Contains(slot.Target)?journal.Get(slot.Target):new RevisionValue(0,JsonSerializer.SerializeToElement<object?>(null));
                 fields.Add(slot.Target.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.Type,
-                    canWrite=session.Role.Write,graph=(object?)null,allowCompound=slot.Parent.Length==0,
+                    canWrite=session.Role.Write,graph=(object?)null,allowCompound=slot.AllowsCompound,
                     related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
             }
         if(blueprints.SerialGroup(input.Id) is { } serialGroup)
@@ -622,7 +622,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()});
                     foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
                         addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,
-                            allowCompound=slot.Parent.Length==0,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
+                            allowCompound=slot.AllowsCompound,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
                     var relations=blueprints.VisibleCells(target.ObjectId,journal).ToDictionary(item=>item.Presence.FieldId,
                         item=>Related(item.Presence).Select(key=>key.FieldId).ToArray(),StringComparer.Ordinal);
                     if(blueprints.SerialGroup(target.ObjectId) is { } serial)

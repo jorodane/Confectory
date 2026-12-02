@@ -3450,7 +3450,10 @@ def native_compound_creation_acceptance(root,pw):
             assert cg["exits"]=={"return":{"node":"result"}}
             assert cg["nodes"][0]["arguments"]=={"value":{"input":"value"}}
             assert order(ig)==["before","group","after",import_group]
-            if present:assert order(compound(cg,group)["graph"])==["first",mid,"second",tail]
+            if present:
+                child=compound(cg,group)["graph"]
+                assert order(child)==["first",mid,"second",tail]
+                assert order(compound(child,mid)["graph"])==["first",leaf,"second"]
             assert order(compound(ig,import_group)["graph"])==["first",import_mid,"second"]
             for directory,records in ((out,created_records),(out/"alpha",imported_records)):
                 for key,file in records.items():
@@ -3459,7 +3462,8 @@ def native_compound_creation_acceptance(root,pw):
             for target in (created,imported):
                 lower=json.loads(subprocess.check_output([dotnet,str(dll),"--lower-overlay-blueprint-test",str(store),str(revision),target]))
                 if target==created:
-                    assert any(node==group+"/first" for node in lower["nodes"])==present
+                    assert any(node==inner_first for node in lower["nodes"])==present
+                    assert any(node==inner_leaf for node in lower["nodes"])==present
                     assert outside in lower["nodes"]
                 else:assert import_group+"/first" in lower["nodes"] and import_group+"/"+import_mid in lower["nodes"]
             assert snapshot(store)==before and snapshot(offline)==original
@@ -3508,32 +3512,62 @@ def native_compound_creation_acceptance(root,pw):
                 confirm(r,created,"node:"+first,text("A edited"));confirm(r,created,"node:"+second,text("B edited"))
                 texts[first]=text("A edited");texts[second]=text("B edited")
                 mid_slot=f"insert:{group}/first:{group}/second";tail_slot=f"insert:{group}/second:{group}/exit:return"
-                x=field(p,created,mid_slot);y=field(q,created,tail_slot)
-                assert x.locator('[data-part="insert-kind"]').count()==0
-                x.locator("textarea").fill(text("mid"));y.locator("textarea").fill(text("tail"));save(x);save(y)
-                confirm(r,created,mid_slot,text("mid"));confirm(r,created,tail_slot,text("tail"))
+                x=compound_draft(p,created,mid_slot,text("inner A"),text("inner B"));y=field(q,created,tail_slot)
+                y.locator("textarea").fill(text("tail"));save(x);save(y)
+                confirm(r,created,mid_slot,{"kind":"compound","children":[text("inner A"),text("inner B")]})
+                confirm(r,created,tail_slot,text("tail"))
                 child=compound(wait_graph(r,created,4),group)["graph"];ordered=order(child);mid,tail=ordered[1],ordered[-1]
                 assert ordered==["first",mid,"second",tail]
-                texts[group+"/"+mid]=text("mid edited");texts[group+"/"+tail]=text("tail")
-                save(source_edit(p,created,group+"/"+mid,text("mid edited")));confirm(r,created,"node:"+group+"/"+mid,text("mid edited"))
+                nested=group+"/"+mid
+                inner_first=nested+"/first";inner_second=nested+"/second"
+                x=source_edit(p,created,inner_first,text("inner A edited"))
+                y=source_edit(q,created,inner_second,text("inner B edited"))
+                save(x);save(y)
+                confirm(r,created,"node:"+inner_first,text("inner A edited"));confirm(r,created,"node:"+inner_second,text("inner B edited"))
+                texts[inner_first]=text("inner A edited");texts[inner_second]=text("inner B edited")
+                texts[group+"/"+tail]=text("tail")
+                leaf_slot=f"insert:{inner_first}:{inner_second}"
+                row=field(p,created,leaf_slot);row.locator('[data-part="compound-first"]').fill(text("leaf"));save(row)
+                confirm(r,created,leaf_slot,text("leaf"))
+                child=compound(wait_graph(r,created,5),group)["graph"]
+                leaf=order(compound(child,mid)["graph"])[1];inner_leaf=nested+"/"+leaf
+                texts[inner_leaf]=text("leaf edited")
+                save(source_edit(p,created,inner_leaf,text("leaf edited")));confirm(r,created,"node:"+inner_leaf,text("leaf edited"))
                 # Adjacent root sibling stays executable while group hidden.
-                root_slot=f"insert:{group}:exit:return";row=field(p,created,root_slot);row.locator("textarea").fill(text("outside"));save(row)
-                confirm(r,created,root_slot,text("outside"));cg=wait_graph(r,created,5);outside=order(cg)[-1];texts[outside]=text("outside")
-                created_records={node:next(item["implementation"] for item in compound(cg,group)["graph"]["nodes"] if item["id"]==node.split("/")[-1])
-                    for node in (first,second,group+"/"+mid,group+"/"+tail)}
-                created_records[outside]=cg["nodes"][-1]["implementation"]
+                root_slot=f"insert:{group}:exit:return";row=field(p,created,root_slot);row.locator('[data-part="compound-first"]').fill(text("outside"));save(row)
+                confirm(r,created,root_slot,text("outside"));cg=wait_graph(r,created,6);outside=order(cg)[-1];texts[outside]=text("outside")
+                def records(graph,prefix=""):
+                    result={}
+                    for node in graph["nodes"]:
+                        key=prefix+node["id"]
+                        if node.get("kind")=="graph":result.update(records(node["graph"],key+"/"))
+                        elif key in texts:result[key]=node["implementation"]
+                    return result
+                created_records=records(cg)
+                # Nested group can be removed/restored without touching outer
+                # anchors; all deeper descendants are gated during removal.
+                group_save(p,created,nested,False)
+                confirmed(r,created,"cell:presence:"+nested,"복합 셀 제거")
+                assert order(compound(wait_graph(r,created,7),group)["graph"])==["first","second",tail]
+                assert field(r,created,"node:"+inner_leaf).locator("textarea").is_disabled()
+                assert raw_propose(p,tokens["writerA"],created,"node:"+inner_first,2)==409
+                group_save(p,created,nested,True)
+                confirmed(r,created,"cell:presence:"+nested,"복합 셀 포함")
+                assert order(compound(compound(wait_graph(r,created,8),group)["graph"],mid)["graph"])==["first",leaf,"second"]
                 # Same native compound operation on imported invariant root edge.
                 row=compound_draft(q,imported,"insert:after:exit:return",text("import A"),text("import B"));save(row)
                 confirm(r,imported,"insert:after:exit:return",{"kind":"compound","children":[text("import A"),text("import B")]})
                 ig=wait_graph(r,imported,2);import_group=compound(ig)["id"]
-                slot=f"insert:{import_group}/first:{import_group}/second";row=field(q,imported,slot);row.locator("textarea").fill(text("import mid"));save(row)
+                slot=f"insert:{import_group}/first:{import_group}/second";row=field(q,imported,slot);row.locator('[data-part="compound-first"]').fill(text("import mid"));save(row)
                 confirm(r,imported,slot,text("import mid"));ig=wait_graph(r,imported,3);import_mid=order(compound(ig,import_group)["graph"])[1]
                 imported_records={import_group+"/"+node["id"]:node["implementation"] for node in compound(ig,import_group)["graph"]["nodes"]}
                 texts[import_group+"/first"]=text("import A");texts[import_group+"/second"]=text("import B");texts[import_group+"/"+import_mid]=text("import mid")
                 row=field(p,caller,"body:common");row.locator("textarea").fill(main);save(row);confirm(r,caller,"body:common",main)
                 # Group/child conflict is local: reject, then explicitly
                 # approve while preserving the other client's draft.
-                dirty=source_edit(q,created,group+"/"+mid,"return;")
+                dirty=source_edit(q,created,inner_leaf,"return;")
+                old_leaf_basis=q.evaluate("""([id,name])=>{const field=windows.get(id).fields.get(name);return {id,field:name,version:field.saved.version,basis:currentBasis(field)}}""",
+                    [created,"node:"+inner_leaf])
                 before=snapshot(store);before_posts=len(posts)
                 group_save(p,created,group,False);decision=field(q,created,"cell:presence:"+group)
                 decision.get_by_role("button",name="반박").click()
@@ -3543,15 +3577,18 @@ def native_compound_creation_acceptance(root,pw):
                 field(p,created,"cell:presence:"+group).get_by_role("button",name="복합 셀 삭제 저장",exact=True).click()
                 decision.get_by_role("button",name="승인").click()
                 confirmed(r,created,"cell:presence:"+group,"복합 셀 제거")
-                assert order(wait_graph(r,created,6))==["result",outside]
+                assert order(wait_graph(r,created,9))==["result",outside]
                 assert dirty.locator("textarea").input_value()=="return;" and dirty.locator("textarea").is_disabled()
                 assert raw_propose(p,tokens["writerA"],created,"node:"+first,2)==409
+                assert raw_propose(p,tokens["writerA"],created,"node:"+inner_first,2)==409
+                assert field(p,created,"cell:presence:"+nested).locator("select").is_disabled()
+                assert raw_propose(p,tokens["writerA"],created,"cell:presence:"+nested,2)==409
                 assert graph(r,imported)["graph"]==ig and graph(r,independent)==independent_view
                 assert all(set(body)<= {"id","field","version","basis"} for route,body in posts if route=="propose")
                 proposals=[event for event in notices if event.get("kind")=="proposal" and event.get("id")==created]
                 assert all("value" not in event for event in proposals)
                 group_notice=next(event for event in proposals if event["field"]=="cell:presence:"+group)
-                assert {(item["id"],item["field"]) for item in group_notice["affected"]}.issuperset({(created,"node:"+key) for key in (first,second,group+"/"+mid,group+"/"+tail)})
+                assert {(item["id"],item["field"]) for item in group_notice["affected"]}.issuperset({(created,"node:"+key) for key in (first,second,inner_first,inner_second,inner_leaf,group+"/"+tail)})
                 assert snapshot(source)==original
                 if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
             finally:a.close();b.close();c.close()
@@ -3559,38 +3596,44 @@ def native_compound_creation_acceptance(root,pw):
         with server(source,store,resume=True) as (url,tokens,trace):
             a,p=enter(url,tokens["writerA"])
             try:
-                open_id(p,created);open_id(p,imported);assert order(wait_graph(p,created,6))==["result",outside]
-                for key in (first,second,group+"/"+mid,group+"/"+tail):
+                open_id(p,created);open_id(p,imported);assert order(wait_graph(p,created,9))==["result",outside]
+                for key in (first,second,inner_first,inner_second,inner_leaf,group+"/"+tail):
                     confirm(p,created,"node:"+key,texts[key]);assert field(p,created,"node:"+key).locator("textarea").is_disabled()
                 assert order(compound(graph(p,imported)["graph"],import_group)["graph"])==["first",import_mid,"second"]
             finally:a.close()
-        build(12,["outside","compose=11","import A","import mid","import B","first=11","second=11"],False)
+        build(17,["outside","compose=11","import A","import mid","import B","first=11","second=11"],False)
         with server(source,store,resume=True) as (url,tokens,trace):
             a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"])
             try:
                 open_id(p,created);open_id(q,created);group_save(p,created,group,True)
                 confirmed(q,created,"cell:presence:"+group,"복합 셀 포함")
-                restored=wait_graph(q,created,7);assert order(compound(restored,group)["graph"])==["first",mid,"second",tail]
-                for key in (first,second,group+"/"+mid,group+"/"+tail):confirm(q,created,"node:"+key,texts[key])
+                restored=wait_graph(q,created,10);assert order(compound(restored,group)["graph"])==["first",mid,"second",tail]
+                assert order(compound(compound(restored,group)["graph"],mid)["graph"])==["first",leaf,"second"]
+                for key in (first,second,inner_first,inner_second,inner_leaf,group+"/"+tail):confirm(q,created,"node:"+key,texts[key])
+                stale=q.evaluate("""async ([token,body])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify(body)});return {status:response.status,code:(await response.json()).code}}""",
+                    [tokens["writerB"],old_leaf_basis])
+                assert stale=={"status":409,"code":"stale_revision"},stale
             finally:a.close();b.close()
         with server(source,store,resume=True) as (url,tokens,trace):
             a,p=enter(url,tokens["writerA"])
             try:
-                open_id(p,created);assert order(compound(wait_graph(p,created,7),group)["graph"])==["first",mid,"second",tail]
+                open_id(p,created);assert order(compound(wait_graph(p,created,10),group)["graph"])==["first",mid,"second",tail]
             finally:a.close()
-        build(13,["A edited","mid edited","B edited","tail","outside","compose=11","import A","import mid","import B","first=11","second=11"],True)
+        build(18,["A edited","inner A edited","leaf edited","inner B edited","B edited","tail","outside","compose=11","import A","import mid","import B","first=11","second=11"],True)
         import struct
         raw=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
         while pos<len(raw):
             size,inverse=struct.unpack_from("<ii",raw,pos);assert inverse==~size
             commits.append(json.loads(raw[pos+8:pos+8+size]));pos+=40+size
-        assert len(commits)==13
+        assert len(commits)==18
         groups=[commit for commit in commits if isinstance(commit["Changes"][0]["Value"],dict) and commit["Changes"][0]["Value"].get("kind")=="compound"]
-        assert len(groups)==2 and all(len(commit["Changes"])==3 for commit in groups)
+        assert len(groups)==3 and all(len(commit["Changes"])==3 for commit in groups)
         assert {commit["Changes"][0]["Target"]["ObjectId"] for commit in groups}=={created,imported}
         lifecycle=[commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]=="cell:presence:"+group]
         assert len(lifecycle)==2 and all(len(commit["Changes"])==1 for commit in lifecycle)
-        print("PASS native compound creation: ordered children, nested serial insertion and independent body edits, group/child conflict, retained group Undo across restart and actual Build/Run")
+        print("PASS recursive native compound creation: two levels, innermost insertion and sibling edits, descendant overlap, subtree Undo across restart and actual Build/Run")
     finally:browser.close()
 
 
