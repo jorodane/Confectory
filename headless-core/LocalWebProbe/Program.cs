@@ -9,6 +9,8 @@ using Confectory.Headless.Legacy;
 if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-overlay-approved-test")
 {
     bool inspect = args[0] == "--inspect-overlay-reconstruction";
+    string? objectSchema = args.LastOrDefault() is string opt && opt.StartsWith("--object-create=", StringComparison.Ordinal) ? opt["--object-create=".Length..] : null;
+    if (objectSchema is not null) args = args[..^1];
     bool dynamicMode = args.LastOrDefault() == "--dynamic-fields";
     if (dynamicMode) args = args[..^1];
     bool schemaMode = args.LastOrDefault() == "--schema-fields";
@@ -19,21 +21,21 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     if (authoredMode) args = args[..^1];
     int required = inspect ? 4 : 6;
     if (args.Length != required && args.Length != required + 2)
-        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields]");
+        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA]");
     string? implementation = args.Length == required + 2 ? args[required] : null;
     string? cell = args.Length == required + 2 ? args[required + 1] : null;
     int approvedPort = 0;
     if (!inspect && (!int.TryParse(args[5], out approvedPort) || approvedPort is < 1024 or > 65535))
         throw new ArgumentException("Invalid loopback port");
     byte[] baseline = TargetProjectBaseline.Import(args[1], args[2], args[3], implementation: implementation,
-        cell: cell, approved: true, approval: inspect ? null : args[4], authored: authoredMode, compoundChildren: childMode, schemaFields: schemaMode, dynamicFields: dynamicMode);
+        cell: cell, approved: true, approval: inspect ? null : args[4], authored: authoredMode, compoundChildren: childMode, schemaFields: schemaMode, dynamicFields: dynamicMode, objectSchema: objectSchema);
     if (inspect)
     {
         var captured = JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!;
         string[] targets = captured.ApprovedTargets();
         Console.WriteLine(JsonSerializer.Serialize(new { approval = captured.Approval,
             files = captured.Files.Keys.Order(StringComparer.Ordinal).ToArray(),
-            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets, authored = authoredMode, compoundChildren = childMode, schemaFields = schemaMode, dynamicFields = dynamicMode }));
+            target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets, authored = authoredMode, compoundChildren = childMode, schemaFields = schemaMode, dynamicFields = dynamicMode, objectSchema }));
     }
     else await TargetCollaborationProbe.Run(args[3], approvedPort, 0, create: true, overlay: true, imported: baseline);
     return;

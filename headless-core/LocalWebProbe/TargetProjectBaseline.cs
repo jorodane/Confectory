@@ -20,7 +20,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false, string? objectSchema = null)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -37,8 +37,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             Contains(source, Path.GetFullPath(Path.GetTempPath()))))
             throw new IOException("Approved root project and disjoint temporary build location required");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields) :
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -57,13 +57,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     static string ProjectRelative(string root, string project) => Path.GetRelativePath(root, Path.GetFullPath(project)).Replace(Path.DirectorySeparatorChar, '/');
 
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema)
     {
         ReconstructionInputs? inputs = null;
         DeclarationInventory Admit(Func<string, byte[]> observe)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored, compoundChildren, schemaFields, dynamicFields)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema)
                 : ReconstructionInputs.Admit(observe);
             inputs = admitted.Inputs;
             return admitted.Inventory;
@@ -75,7 +75,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema)
     {
         using var files = new WindowsProjectSource(source, destination);
         ReconstructionInputs? inputs = null;
@@ -83,7 +83,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (reconstruction || approved)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored, compoundChildren, schemaFields, dynamicFields)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema)
                 : ReconstructionInputs.Admit(files.Observe);
             inventory = admitted.Inventory;
             inputs = admitted.Inputs;
@@ -135,6 +135,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 throw new InvalidDataException("Schema addition target identity conflict");
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, target.Descriptor(reconstruction?.Selection?.DynamicFields == true)] };
         }
+        if (reconstruction?.ObjectCreation() is { } creation)
+        {
+            int index = Array.FindIndex(projection, item => item.Id == creation.Anchor);
+            if (index < 0 || projection[index].Fields.Any(field => field.Name == ObjectCreationSpec.Form))
+                throw new InvalidDataException("Object creation anchor mismatch");
+            projection[index] = projection[index] with { Fields = [.. projection[index].Fields, creation.Descriptor()] };
+        }
         verify();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
@@ -177,6 +184,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (schemas.Count != schemaFields.Count || schemas.Any(pair => !schemaFields.TryGetValue(pair.Key, out var field) ||
             !field.Writable || field.Type != schemaType || field.Value.ValueKind != JsonValueKind.Null))
             throw new InvalidDataException("Schema addition descriptors do not match approved targets");
+        var creation = baseline.Reconstruction?.ObjectCreation();
+        var forms = baseline.Objects.SelectMany(item => item.Fields.Where(field => field.Type == ObjectCreationSpec.Type)
+            .Select(field => (item.Id, Field: field))).ToArray();
+        if (creation is null ? forms.Length != 0 : forms is not [var form] || form.Id != creation.Anchor ||
+            form.Field.Name != ObjectCreationSpec.Form || !form.Field.Writable ||
+            !JsonElement.DeepEquals(form.Field.Value, creation.Descriptor().Value))
+            throw new InvalidDataException("Object creation descriptor mismatch");
         return (baseline, "project-overlay-v1/" + Convert.ToHexString(SHA256.HashData(bytes)), verify);
     }
 }

@@ -78,7 +78,21 @@ function schemaDraft(field){
   return {name:name.value,type:kind,value:kind==='int'?Number(text):kind==='bool'?text==='true':text};
 }
 function isSchema(type){return type==='schema-add'||type==='schema-create'}
+function objectDraft(field){
+  const form=field.objectForm;
+  if(!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
+  const values=Object.create(null);
+  for(const [name,{control,type}] of form.values){
+    const text=control.value;
+    if(type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
+    values[name]=type==='int'?Number(text):type==='bool'?text==='true':text;
+  }
+  return values;
+}
+function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
 function matchesInput(field,value){
+  if(field.type==='object-create')return field.objectForm.name.value===''&&
+    [...field.objectForm.values.values()].every(({control,type})=>control.value===initialObjectValue(type));
   if(isSchema(field.type)){
     if(value===null)return field.schema.name.value===''&&field.schema.type.value==='int'&&field.schema.value.value==='0';
     const draft=schemaDraft(field);
@@ -93,7 +107,10 @@ function clean(field){
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
-  if(isSchema(field.type)){
+  if(field.type==='object-create'){
+    field.objectForm.name.value='';
+    for(const {control,type} of field.objectForm.values.values())control.value=initialObjectValue(type);
+  }else if(isSchema(field.type)){
     const value=field.saved.value;
     field.schema.name.value=value?.name||'';
     field.schema.type.value=value?.type||'int';
@@ -109,14 +126,28 @@ function setSaved(field,saved){
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
-  const label=document.createElement(isSchema(saved.type)?'div':'label');label.textContent=name;
-  const input=document.createElement(isSchema(saved.type)?'fieldset':saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
+  const group=isSchema(saved.type)||saved.type==='object-create';
+  const label=document.createElement(group?'div':'label');label.textContent=name;
+  const input=document.createElement(group?'fieldset':saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
   if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(saved.type==='source'){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
-  else if(!isSchema(saved.type))input.type=saved.type==='int'?'number':'text';
-  let schema=null;
-  if(isSchema(saved.type)){
+  else if(!group)input.type=saved.type==='int'?'number':'text';
+  let schema=null,objectForm=null;
+  if(saved.type==='object-create'){
+    const name=document.createElement('input');name.dataset.part='name';
+    const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
+    add('새 객체 이름',name);
+    const values=new Map();
+    for(const [key,type] of Object.entries(saved.value.fields)){
+      const control=document.createElement(type==='bool'?'select':'input');
+      if(type==='bool')control.append(new Option('true','true'),new Option('false','false'));
+      else control.type=type==='int'?'number':'text';
+      control.dataset.initialField=key;control.value=initialObjectValue(type);
+      values.set(key,{control,type});add(key,control);
+    }
+    objectForm={name,values};
+  }else if(isSchema(saved.type)){
     const nameInput=document.createElement('input');nameInput.type='text';nameInput.dataset.part='name';
     const type=document.createElement('select');type.dataset.part='type';
     type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'));
@@ -129,7 +160,7 @@ function addField(row,name,saved){
   label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,schema,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,objectForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -199,15 +230,15 @@ async function propose(field){
     return;
   }
   const text=field.input.value;
-  const value=isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
-  if(isSchema(field.type)&&value===null){
+  const value=field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
+  if((isSchema(field.type)||field.type==='object-create')&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
   // The actual value stays in the local pending object until a grant arrives.
-  const local={value,version:field.type==='schema-create'?0:field.base,targetField:field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
+  const local={value,version:['schema-create','object-create'].includes(field.type)?0:field.base,targetField:field.type==='object-create'?'object:create:'+field.objectForm.name.value:field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
   field.pending=local;field.state.textContent='대상 제안 중';renderAffected(field);
   try{
     const request={...target(field,local.version),field:local.targetField};
@@ -232,6 +263,7 @@ async function submit(field,local){
     if(field.pending!==local)return;
     field.pending=null;field.dirty=false;
     if(field.type==='schema-create'){publishDynamic(field.row,local.targetField,saved);clean(field);renderAffected(field)}
+    else if(field.type==='object-create'){addCatalogObject(saved.createdId);clean(field);renderAffected(field)}
     else setSaved(field,saved);
     field.state.textContent='확정 저장';
   }catch(error){
@@ -260,10 +292,24 @@ function publishDynamic(row,name,saved){
   }else setSaved(field,saved);
   renderAffected(field);
 }
+function addCatalogObject(id){
+  if(id&&![...$('objects').options].some(option=>option.value===id))$('objects').append(new Option(id,id));
+}
 function handle(event){
+  if(event.kind==='object-created'){addCatalogObject(event.id);return}
   const row=windows.get(event.id);
   if(!row)return;
-  const form=[...row.fields.values()].find(f=>f.type==='schema-create');
+  const form=[...row.fields.values()].find(f=>f.type==='schema-create'||
+    f.type==='object-create'&&event.field?.startsWith('object:create:'));
+  if(form?.type==='object-create'&&event.kind==='creation-committed'){
+    addCatalogObject(event.createdId);
+    const own=form.pending?.targetField===event.field&&form.pending?.id===event.proposal;
+    if(own){form.pending=null;clean(form)}
+    if(form.incoming?.id===event.proposal)form.incoming=null;
+    renderAffected(form);
+    form.state.textContent=own?'확정 저장':form.dirty?'객체 생성 확정 · 초안 보존':'객체 생성 확정';
+    return;
+  }
   let field=row.fields.get(event.field);
   if(form&&event.kind==='committed'&&event.type){
     const own=form.pending?.targetField===event.field&&form.pending?.id===event.proposal;
@@ -280,7 +326,7 @@ function handle(event){
       if(!event.vote)return;
       // Only the local name is compared. Independent creations do not lock
       // this form and do not disclose their local initial value/type.
-      if(form.dirty&&form.schema.name.value===event.field){
+      if(form.dirty&&(form.type==='object-create'?'object:create:'+form.objectForm.name.value:form.schema.name.value)===event.field){
         form.incoming={id:event.proposal,version:0,targetField:event.field,needsDecision:true,sent:false};
         form.state.textContent=event.participant+' · 겹치는 초안';
         renderAffected(form);

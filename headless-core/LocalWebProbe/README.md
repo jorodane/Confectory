@@ -1383,3 +1383,51 @@ ordinary value editing, stale creation, read-only controls, no source
 reads during Save, unchanged original bytes and actual Build catalog.
 Linux Chromium is tested; native Windows execution of this increment
 remains pending.
+
+### Confirmed object creation (opt-in)
+
+Append `--object-create=Pack.Namespace::ExistingSchema` to the
+approved inspection and import commands. This separately digest-bound
+capability selects **one existing local schema**. It requires the
+independent-schema/sole-local-leaf eligibility described above, with 1–32
+single int/string/bool fields and no schema defaults. It cannot be combined
+with `--schema-fields`: creating another consumer invalidates the earlier
+sole-consumer proof for changing that schema. No schema is changed by object
+creation.
+
+Open the existing anchor object to find the `object:new` form. Enter an
+explicit new local name (uppercase initial, lowercase ASCII letters/digits
+thereafter, at most 32 characters) and an initial value for every field.
+Names are checked against all registered local IDs and captured
+reconstruction path collisions, including case-insensitive differences.
+Only the proposed anchor/target ID `object:create:<name>`, version zero
+and negotiation metadata leave the browser before agreement. Same-name
+drafts require local approval/rebuttal; different names are independent.
+
+A successful Save durably appends **one atomic commit** containing an
+immutable creation marker and every initial field at its actual qualified
+object/field identity, version one. No source tree read or write, compiler,
+or whole-project registry reconstruction occurs. The initial field set
+must exactly match the admitted schema. Subsequent edits use the ordinary
+individual field target and version; a second creation of the same name
+is stale. Full-project writer and reader roles receive a confirmed catalog
+identity and can open the new object; the limited role receives neither
+identity nor values. Unopened clients discover confirmed objects without
+receiving their unrequested values. Reconnect restores the catalog and
+values by replay.
+
+Explicit approved Build reconstructs the immutable source baseline in the
+private workspace, adds one declaration and manifest registration per new
+object (including an explicit `always` root for this probe so the linked
+catalog includes it), and verifies all reconstructed values using the
+legacy parser and registry before the original Builder. It uses each
+object's latest confirmed fields. Original files and the journal remain
+unchanged by Build.
+
+Scope remains a local trusted-project validation mode, not general project
+creation or source export. Object deletion, rename, reference-valued or
+inherited schemas, shared-schema mutation and Undo are deferred. The
+cumulative `reconstruction_overlay.py --approved` test verifies concurrent
+creation, same-ID rebuttal/approval, stale and unauthorized rejection,
+zero source reads on Save, replay and packaged Run consuming the new
+object. Native Windows execution of this increment remains pending.

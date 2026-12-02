@@ -31,13 +31,14 @@ internal static class OverlayBuild
             var relations = new CompoundTargets(baseline.Compound, descriptors.Keys);
             var schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             var dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
+            var creation = baseline.Reconstruction?.ObjectCreation();
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field.Type, data) &&
-                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state), createTarget: dynamicSchemas.Valid);
+                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true,
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);
@@ -84,7 +85,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -110,13 +111,16 @@ internal static class OverlayBuild
                 confirmedGraph = compound.View(present);
             }
             else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
-            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType))
+            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone()))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas);
+            var creation = captured.ObjectCreation();
+            var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name,
+                Values:creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal))).ToArray();
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -164,6 +168,8 @@ internal static class OverlayBuild
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }
+            foreach (var item in createdObjects)
+                creationSpec!.Materialize(manifest,item.Name,item.Values,files);
             foreach (var edit in authoredChanges)
             {
                 string path = Destination(edit.Source.Path);
@@ -196,6 +202,14 @@ internal static class OverlayBuild
             foreach (var edit in values)
                 if (!JsonElement.DeepEquals(snapshot.Registry!.Get(edit.Key.ObjectId, "object").Data[edit.Key.FieldId].Scalar!.Value, edit.After))
                     throw new InvalidDataException("Reconstructed scalar does not match confirmed revision");
+            foreach (var item in createdObjects)
+            {
+                var declaration = snapshot.Registry!.Get(creationSpec!.Id(item.Name),"object");
+                if (declaration.Uses is not [var use] || use.Id != creationSpec.Schema ||
+                    declaration.Data.Count != item.Values.Count || item.Values.Any(pair =>
+                    !JsonElement.DeepEquals(declaration.Data[pair.Key].Scalar!.Value,pair.Value)))
+                    throw new InvalidDataException("Reconstructed object does not match confirmed revision");
+            }
             RegistryValidation.Validate(snapshot.Registry!, target);
             // Actual old pack planner / compiler / linker. The isolated
             // temporary project is the sole source and build destination.
