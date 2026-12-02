@@ -85,7 +85,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -120,7 +120,7 @@ internal static class OverlayBuild
             var creation = captured.ObjectCreation();
             var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name, Present:creation.Present(journal,name), Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects);
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects, creation?.ImportedAdditions(journal).ToArray() ?? []);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -152,21 +152,32 @@ internal static class OverlayBuild
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }
+            // Reuse the same exact schema/data validators, applying the
+            // new definition once and each confirmed consumer value once.
             foreach (var item in additions)
             {
                 var addition = SchemaAddTarget.Read(item.Value);
+                AddField(item.Target.Schema,addition.Name,addition.Type,new Dictionary<string,JsonElement>{{item.Target.Owner,addition.Value}});
+            }
+            foreach(var item in importedAdditions)
+                AddField(item.Schema,item.Name,item.Type,item.Values);
+            void AddField(string schema,string name,string type,IReadOnlyDictionary<string,JsonElement> consumerValues)
+            {
                 var read = new LegacyRead(manifest, rawReader: ReadCaptured);
-                var (schemaPath, schemaBytes) = DirectSchemaSave.Prepare(read, item.Target.Schema, addition.Name, addition.Type);
+                var (schemaPath, schemaBytes) = DirectSchemaSave.Prepare(read, schema, name, type);
                 var candidate = new LegacyRead(manifest, new Dictionary<string, byte[]> { [schemaPath] = schemaBytes }, ReadCaptured, candidateKind: "schema");
-                DirectSchemaSave.Verify(read, candidate, item.Target.Schema, addition.Name, addition.Type, schemaPath, schemaBytes);
+                DirectSchemaSave.Verify(read, candidate, schema, name, type, schemaPath, schemaBytes);
                 File.WriteAllBytes(schemaPath, schemaBytes);
                 files[schemaPath] = schemaBytes;
-                read = new LegacyRead(manifest, rawReader: ReadCaptured);
-                var (objectPath, objectBytes) = LegacyDirectDataEdit.Prepare(read, item.Target.Owner, addition.Name, addition.Value);
-                candidate = new LegacyRead(manifest, new Dictionary<string, byte[]> { [objectPath] = objectBytes }, ReadCaptured);
-                LegacyDirectDataEdit.Verify(read, candidate, item.Target.Owner, addition.Name, addition.Value, objectPath, objectBytes);
-                File.WriteAllBytes(objectPath, objectBytes);
-                files[objectPath] = objectBytes;
+                foreach(var (owner,value) in consumerValues)
+                {
+                    read = new LegacyRead(manifest, rawReader: ReadCaptured);
+                    var (objectPath, objectBytes) = LegacyDirectDataEdit.Prepare(read, owner, name, value);
+                    candidate = new LegacyRead(manifest, new Dictionary<string, byte[]> { [objectPath] = objectBytes }, ReadCaptured);
+                    LegacyDirectDataEdit.Verify(read, candidate, owner, name, value, objectPath, objectBytes);
+                    File.WriteAllBytes(objectPath, objectBytes);
+                    files[objectPath] = objectBytes;
+                }
             }
             foreach (var item in createdObjects)
                 creationSpec!.Materialize(manifest,item.Name,item.Definition,item.Values,files,item.Present);

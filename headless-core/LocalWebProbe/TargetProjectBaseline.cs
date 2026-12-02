@@ -137,6 +137,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         if (reconstruction?.ObjectCreation() is { } creation)
         {
+            creation.ValidateImportedProjection(projection);
             int index = Array.FindIndex(projection, item => item.Id == creation.Anchor);
             if (index < 0 || projection[index].Fields.Any(field => field.Name == ObjectCreationSpec.Form))
                 throw new InvalidDataException("Object creation anchor mismatch");
@@ -185,6 +186,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             !field.Writable || field.Type != schemaType || field.Value.ValueKind != JsonValueKind.Null))
             throw new InvalidDataException("Schema addition descriptors do not match approved targets");
         var creation = baseline.Reconstruction?.ObjectCreation();
+        creation?.ValidateImportedProjection(baseline.Objects);
         var forms = baseline.Objects.SelectMany(item => item.Fields.Where(field => field.Type == ObjectCreationSpec.Type)
             .Select(field => (item.Id, Field: field))).ToArray();
         if (creation is null ? forms.Length != 0 : forms is not [var form] || form.Id != creation.Anchor ||

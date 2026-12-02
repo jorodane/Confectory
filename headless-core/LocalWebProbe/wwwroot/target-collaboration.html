@@ -83,6 +83,7 @@ function objectDraft(field){
   const mode=form.mode?.value||'pair';
   if(!['field','remove','restore'].includes(mode)&&!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
   if(form.pair){
+    if(form.definition?.addOnly&&mode!=='field')return null;
     if(mode==='delete-object'||mode==='restore-object')
       return form.definition&&form.name.value!==form.schemaName.value?mode==='restore-object':null;
     if(mode==='remove'||mode==='restore'){
@@ -99,7 +100,7 @@ function objectDraft(field){
       }
       return values;
     }
-    if(!/^[A-Z][a-z0-9]{0,31}$/.test(form.schemaName.value)||(mode!=='field'&&form.schemaName.value===form.name.value))return null;
+    if(!(mode==='field'&&form.definition?.addOnly)&&(!/^[A-Z][a-z0-9]{0,31}$/.test(form.schemaName.value)||(mode!=='field'&&form.schemaName.value===form.name.value)))return null;
     const fields=[],names=new Set();
     for(const row of form.rows){
       const name=row.name.value,type=row.type.value,text=row.value.value;
@@ -162,7 +163,7 @@ function configureObjectForm(form,row){
       form.values.set(name,{control,type});
     }
   }
-  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
+  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.addOnly?' · imported, field addition only':'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
 function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
 function matchesInput(field,value){

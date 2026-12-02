@@ -121,7 +121,17 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true),
                     createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true, onApplied: creation is null ? null : creation.ObserveApplied);
-                if (creation is not null) foreach (string name in creation.Created(journal).Where(name=>creation.Present(journal,name))) PublishObject(name);
+                if (creation is not null)
+                {
+                    foreach(var addition in creation.ImportedAdditions(journal))
+                    foreach(var (id,value) in addition.Values)
+                    {
+                        var field=new TargetProjectField(addition.Name,addition.Type,true,value);
+                        descriptors.Add(new(id,addition.Name),field);
+                        objectFields[id]=[..objectFields[id],field];
+                    }
+                    foreach (string name in creation.Created(journal).Where(name=>creation.Present(journal,name))) PublishObject(name);
+                }
                 if (create) directory.CompleteInitialization();
             }
             catch { journalFile.Dispose(); throw; }

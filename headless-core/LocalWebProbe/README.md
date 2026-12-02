@@ -1504,9 +1504,9 @@ one batch of newly created fields to each session, filtered to permitted
 open object windows. Limited roles do not receive creation information.
 
 **Dependency rule:** a field addition is admitted only if the exact indexed
-consumer set matches the confirmed schema-state count, all consumers are
-locally created objects with matching immutable schema claims, and the new
-field is absent from each. The same explicit initial value is stored as an
+consumer set matches the confirmed schema-state count, all consumers have
+matching immutable local declaration claims or the admitted imported proof
+below, and the new field is absent from each. The same explicit initial value is stored as an
 individual version-one value for each consumer in that atomic journal
 record; there is no implicit schema default or rewrite of existing data.
 Any uncertainty is refused. A concurrent reuse changes the schema-state
@@ -1515,13 +1515,56 @@ operations for that schema cannot overlap. Transactions exceeding the
 existing 1 MiB journal frame limit fail before any append; no partial
 migration is attempted.
 
-Only schemas created within this approved overlay are admitted. Existing
-external/inherited or imported schemas are not changed by this path.
-Rename, type migration and arbitrary references remain unsupported; field
+New overlay-created schemas and the limited imported subset below are
+admitted. External/inherited or unproven schemas remain read-only for
+structural operations. Rename, type migration and arbitrary references remain unsupported; field
 removal/Undo is limited to the reference-closed scope below. The cumulative approved acceptance checks multiple
 consumers, target-only notification to an affected-window-only writer,
 preserved independent drafts, stale reuse refusal, exact atomic journal
 fields, replay and actual Build/Run. Native Windows remains unverified.
+
+#### Existing local shared schema additions
+
+The same opt-in approved project and `--schema-object-create` scope
+admits existing local shared schemas for **field addition only**. At
+admission/replay, exact captured declarations seed the existing semantic
+consumer index. A schema must have at least two consumers, 1–31 explicit
+single general `int`, `string` or `bool` fields, no parent or schema
+defaults, and only local direct leaf objects using that schema alone.
+Every consumer must have an explicit, admissible value for each field and
+no additional field/module/include/contain relationship. Schema descendants,
+consumer descendants, nominal schema references in fields/signatures/imports
+or containment, and external consumers exclude the candidate. The proof
+is bound to the actual authorized writable baseline projection; no original
+source is consulted or re-parsed during ordinary Save. The imported
+schema capability is reconstructed from identical pinned input bytes on
+restart rather than stored as a mutable client claim.
+
+The existing anchor form lists eligible imported schema names as
+`imported, field addition only`. The same target-only negotiation identifies
+the schema field and every consumer field; the other client's local draft
+comparison and explicit rebuttal behavior is unchanged. A successful
+atomic journal record adds the definition, independent initial values for
+every consumer and the schema-state revision; the existing objects
+immediately expose their own typed editable fields. Subsequent edits and
+a second addition after replay use the same revision system. No source
+file, manifest, registered external pack or build artifact is replaced by
+Save. Explicit Build reconstructs the original schema once per added
+field and inserts the latest confirmed values using the existing
+schema/data validators in a private build tree, then executes the original
+Builder. This is not a source export or a live code migration.
+
+The cumulative `--approved` test imports a shared schema with two original
+objects, rejects an inherited consumer graph and unsupported imported
+remove/reuse/delete commands, tests same-target rebuttal without writes,
+consumer-only target approval, independent dirty value saves, stale
+version refusal, exact journal grouping, restart with the original source
+unavailable, further addition and actual Build/Run. Linux Chromium and
+source-read/compiler/project-DLL trace checks apply. Native Windows
+execution of this increment is pending. Imported single-consumer schemas,
+inherited/mixed/external schema evolution, imported object creation/reuse,
+deletion/Undo, field removal and general reference migration are outside
+this slice; earlier direct/specialized paths are unchanged.
 
 #### Reference-closed field removal and grouped Undo
 
