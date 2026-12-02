@@ -30,13 +30,14 @@ internal static class OverlayBuild
                 .ToDictionary(pair => pair.Target, pair => pair.Field);
             var relations = new CompoundTargets(baseline.Compound, descriptors.Keys);
             var schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
+            var dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
-                (target, data) => descriptors.TryGetValue(target, out var field) && field.Writable &&
+                (target, data) => descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field.Type, data) &&
-                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds));
+                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data),
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state), createTarget: dynamicSchemas.Valid);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);
@@ -73,7 +74,7 @@ internal static class OverlayBuild
             if (baseline.Reconstruction?.Selection is not { Authored: true } || baseline.Reconstruction.Approval != approval)
                 throw new InvalidOperationException("Exact authored project approval required");
             var changed = AuthoredChanges(baseline, journal);
-            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, descriptors.Keys), changed));
+            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed));
         });
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision,
             sourceApproval = digest,
@@ -89,7 +90,7 @@ internal static class OverlayBuild
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
                 throw new InvalidOperationException("Exact host input approval required");
             var authored = AuthoredChanges(baseline, journal);
-            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, descriptors.Keys), authored) != sourceApproval)
+            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), authored) != sourceApproval)
                 throw new InvalidOperationException("Exact confirmed authored source approval required");
             if (!captured.ApprovedTargets().Contains(target, StringComparer.Ordinal))
                 throw new InvalidOperationException("Target is not in the approved project mapping");
@@ -109,11 +110,11 @@ internal static class OverlayBuild
                 confirmedGraph = compound.View(present);
             }
             else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
-            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type))
+            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType))
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone()))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
-            var schemas = captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
+            var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
             return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas);
         });

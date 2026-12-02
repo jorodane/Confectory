@@ -8,9 +8,10 @@ using Confectory.Headless.Legacy;
 internal sealed record SchemaAddTarget(string Schema, string Owner, string[] Reserved)
 {
     public const string Type = "schema-add";
+    public const string CreateType = "schema-create";
     readonly HashSet<string> reserved = Reserved.ToHashSet(StringComparer.Ordinal);
     public RevisionTarget Target => new(Owner, "schema:add:" + Schema);
-    public TargetProjectField Descriptor() => new(Target.FieldId, Type, true, JsonSerializer.SerializeToElement<object?>(null));
+    public TargetProjectField Descriptor(bool dynamic = false) => new(Target.FieldId, dynamic ? CreateType : Type, true, JsonSerializer.SerializeToElement<object?>(null));
 
     public sealed record Addition(string Name, string Type, JsonElement Value);
 
@@ -49,6 +50,13 @@ internal sealed record SchemaAddTarget(string Schema, string Owner, string[] Res
             value.GetProperty("name").GetString()!.Length is > 0 and <= 64 &&
             value.GetProperty("type").GetString() is "int" or "string" or "bool" &&
             TargetProjectBaseline.AdmissibleEdit(value.GetProperty("type").GetString()!, value.GetProperty("value"));
+    }
+
+    public bool CanName(string name)
+    {
+        if (name is null || name.Length is < 1 or > 64 || reserved.Contains(name)) return false;
+        try { DirectSchemaSave.ValidateField(Schema, name, "int"); return true; }
+        catch (Exception error) when (error is BuildError or InvalidOperationException or ArgumentException) { return false; }
     }
 
     public bool Valid(JsonElement value)

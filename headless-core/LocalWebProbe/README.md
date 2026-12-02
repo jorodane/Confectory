@@ -1326,12 +1326,11 @@ field grammar and primitive validator. Ordinary Save appends just
 the confirmed addition record, with no original file write or
 whole-project registry observation.
 
-The slot is currently single-use per eligible schema/object pair.
-After confirmation the new name/type/value are visible in that
-object's addition card. Subsequent edits of that newly added field,
-further additions to the same schema, rename, removal and Undo are
-deferred until a dynamic field-target and dependency-impact model
-can preserve those semantics. The slot rejects stale or repeated
+Without the additional dynamic-field capability below, this slot is
+single-use per eligible schema/object pair. After confirmation the new
+name/type/value are visible in that object's addition card. Subsequent
+edits and further additions require the dynamic-field capability.
+Rename, removal and Undo are not supported. The slot rejects stale or repeated
 requests and cannot be used to overwrite an existing field. Existing
 ordinary scalar targets remain editable.
 
@@ -1345,3 +1344,42 @@ string and boolean additions, conflicting and stale requests,
 shared/inherited/foreign ownership refusal, unrelated scalar edits,
 restart and actual linked catalog checks. Native Windows execution
 of this new scope has not been verified here.
+
+#### Dynamic field targets (opt-in)
+
+Add `--dynamic-fields` **after** `--schema-fields` to both host
+inspection and approved import. This is a separate digest-bound
+capability; existing single-slot stores retain their previous behavior
+and are not migrated.
+
+In dynamic mode the schema card is a reusable creation form, not a
+savable target. Each new field uses the actual `(object ID, field name)`
+identity at version zero. The client holds the definition and initial value
+until target-only negotiation succeeds. Independent names can commit
+concurrently; a matching unsaved name requires approval/rebuttal on the
+receiver. A grant is checked again against its exact target and revision.
+The first confirmed journal record contains the field definition and its
+initial value together. The server's loaded field index and open read
+projection then expose that immutable type and the editable actual field
+at version one. Later edits use its normal value control and retain the
+definition. An overlapped draft is retained; a duplicate creation at
+version zero is stale, not an implicit edit. A client that automatically
+approved before starting a new same-name draft retains that draft, but
+cannot commit it over the now-existing field.
+
+Explicit Build replays all confirmed dynamic definitions and latest values
+into the private reconstructed project using existing schema/data
+validators. The authored-source approval also binds every dynamic field.
+Save neither reloads nor rewrites the original project. This still admits
+only independently owned eligible schema/object pairs; shared or inherited
+schemas, rename/type migration, deletion and grouped field Undo require
+separate dependency proofs and are not supported. The legacy editor,
+ordinary legacy file reads and direct source Save do not consume this
+overlay automatically.
+
+The cumulative approved acceptance covers concurrent int/string creation,
+same-name boolean rejection and consent, immediate and post-restart
+ordinary value editing, stale creation, read-only controls, no source
+reads during Save, unchanged original bytes and actual Build catalog.
+Linux Chromium is tested; native Windows execution of this increment
+remains pending.

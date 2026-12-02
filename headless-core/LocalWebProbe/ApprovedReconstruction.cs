@@ -7,7 +7,8 @@ internal sealed record ApprovedProjectSelection(string Project, string TargetDir
     string? Implementation, string? Cell, string? GraphPath,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Authored = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CompoundChildren = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SchemaFields = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SchemaFields = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DynamicFields = false);
 
 internal sealed partial record ReconstructionInputs
 {
@@ -59,9 +60,9 @@ internal sealed partial record ReconstructionInputs
     }
 
     public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) AdmitApproved(
-        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected, bool authored = false, bool compoundChildren = false, bool schemaFields = false)
+        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false)
     {
-        var (inventory, selection, files, _, _) = Capture(project, implementation, cell, observe, authored, compoundChildren, schemaFields);
+        var (inventory, selection, files, _, _) = Capture(project, implementation, cell, observe, authored, compoundChildren, schemaFields, dynamicFields);
         var tools = ToolNames.ToDictionary(name => name, name => JsonData.HashBytes(Resource(name)), StringComparer.Ordinal);
         string digest = ApprovalDigest(selection, files, tools);
         if (expected is not null && expected != digest)
@@ -83,7 +84,7 @@ internal sealed partial record ReconstructionInputs
         var selection = Selection!;
         var (_, actual, files, _, _) = Capture(selection.Project, selection.Implementation, selection.Cell,
             path => Files.TryGetValue(Canonical(path), out var bytes) ? bytes :
-                throw new InvalidDataException("Missing approved input"), selection.Authored, selection.CompoundChildren, selection.SchemaFields);
+                throw new InvalidDataException("Missing approved input"), selection.Authored, selection.CompoundChildren, selection.SchemaFields, selection.DynamicFields);
         if (actual != selection || files.Count != Files.Count ||
             ToolHashes.Count != ToolNames.Length || ToolNames.Any(name => !ToolHashes.TryGetValue(name, out var hash) || hash.Length != 64) ||
             Approval != ApprovalDigest(actual, files, ToolHashes))
@@ -91,9 +92,11 @@ internal sealed partial record ReconstructionInputs
     }
 
     static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files, AuthoredSourceTarget[] Authored, SchemaAddTarget[] Schemas)
-        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored, bool compoundChildren, bool schemaFields)
+        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields)
     {
         projectFile = ApprovedPath("", projectFile, ".cproj");
+        if (dynamicFields && !schemaFields)
+            throw new InvalidDataException("Dynamic field targets require schema-field scope");
         if (compoundChildren && (!authored || implementation is null))
             throw new InvalidDataException("Compound child editing requires authored and selected Blueprint scope");
         if ((implementation is null) != (cell is null))
@@ -208,19 +211,19 @@ internal sealed partial record ReconstructionInputs
         if (authoredTargets.Any(target => !AuthoredSourceTarget.Valid(target.Text)))
             throw new InvalidDataException("Authored source exceeds text editing limits");
         var schemaTargets = schemaFields ? SchemaAddTarget.Eligible(project.Namespace, declarations.Values.Select(row => row.Element).ToArray()) : [];
-        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields),
+        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields, dynamicFields),
             files, authoredTargets.ToArray(), schemaTargets);
     }
     public AuthoredSourceTarget[] AuthoredTargets()
     {
         if (Selection is not { Authored: true } selection) return [];
         return Capture(selection.Project, selection.Implementation, selection.Cell,
-            path => Files[Canonical(path)], true, selection.CompoundChildren, selection.SchemaFields).Authored;
+            path => Files[Canonical(path)], true, selection.CompoundChildren, selection.SchemaFields, selection.DynamicFields).Authored;
     }
     public SchemaAddTarget[] SchemaAddTargets()
     {
         if (Selection is not { SchemaFields: true } selection) return [];
         return Capture(selection.Project, selection.Implementation, selection.Cell,
-            path => Files[Canonical(path)], selection.Authored, selection.CompoundChildren, true).Schemas;
+            path => Files[Canonical(path)], selection.Authored, selection.CompoundChildren, true, selection.DynamicFields).Schemas;
     }
 }

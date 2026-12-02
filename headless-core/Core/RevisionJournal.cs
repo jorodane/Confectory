@@ -19,6 +19,8 @@ public sealed class RevisionJournal
     readonly Action verifyFile;
     readonly Func<RevisionTarget, JsonElement, bool> validate;
     readonly Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit;
+    readonly Func<RevisionTarget, JsonElement, bool>? createTarget;
+    readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
     long end, revision;
@@ -27,13 +29,16 @@ public sealed class RevisionJournal
     public RevisionJournal(FileStream stream, bool create, string schemaIdentity,
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
         Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true,
-        Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null)
+        Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null,
+        Func<RevisionTarget, JsonElement, bool>? createTarget = null)
     {
         this.stream = stream;
         this.validate = validate;
         this.validateCommit = validateCommit;
+        this.createTarget = createTarget;
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
+        foreach (var target in state.Keys) Index(target);
         byte[] header = Encoding.ASCII.GetBytes("CFCT-DELTA-1\n").Concat(
             SHA256.HashData(Encoding.UTF8.GetBytes(schemaIdentity))).ToArray();
         verifyFile();
@@ -89,6 +94,15 @@ public sealed class RevisionJournal
     public bool IsUncertain => uncertain;
     public RevisionValue Get(RevisionTarget target) => state[target];
     public bool Contains(RevisionTarget target) => state.ContainsKey(target);
+    public RevisionTarget[] Targets(string objectId) => targetsByObject.TryGetValue(objectId, out var targets) ? targets.ToArray() : [];
+    public RevisionTarget[] Targets() => state.Keys.ToArray();
+
+    void Index(RevisionTarget target)
+    {
+        if (!targetsByObject.TryGetValue(target.ObjectId, out var targets))
+            targetsByObject.Add(target.ObjectId, targets = []);
+        targets.Add(target);
+    }
     public RevisionCommit? Find(Guid id) => commits.TryGetValue(id, out var commit)
         ? commit with { Changes = (RevisionChange[])commit.Changes.Clone() } : null;
 
@@ -98,16 +112,25 @@ public sealed class RevisionJournal
             revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
         var targets = new HashSet<RevisionTarget>();
         foreach (var change in commit.Changes)
-            if (change?.Target is null || !targets.Add(change.Target) || !state.TryGetValue(change.Target, out var prior) ||
-                prior.Version == long.MaxValue || prior.Version != change.BaseVersion || !validate(change.Target, change.Value) ||
-                JsonElement.DeepEquals(prior.Value, change.Value)) return false;
+        {
+            if (change?.Target is null || !targets.Add(change.Target)) return false;
+            if (!state.TryGetValue(change.Target, out var prior))
+            {
+                if (change.BaseVersion != 0 || createTarget?.Invoke(change.Target, change.Value) != true) return false;
+            }
+            else if (prior.Version == long.MaxValue || prior.Version != change.BaseVersion ||
+                !validate(change.Target, change.Value) || JsonElement.DeepEquals(prior.Value, change.Value)) return false;
+        }
         return validateCommit?.Invoke(commit, state) ?? true;
     }
 
     void Apply(RevisionCommit commit)
     {
         foreach (var change in commit.Changes)
+        {
+            if (!state.ContainsKey(change.Target)) Index(change.Target);
             state[change.Target] = new(checked(change.BaseVersion + 1), change.Value);
+        }
         commits.Add(commit.Id, commit);
         revision = commit.Revision;
     }

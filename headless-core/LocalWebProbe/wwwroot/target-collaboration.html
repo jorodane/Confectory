@@ -77,8 +77,9 @@ function schemaDraft(field){
   if(kind==='bool'&&text!=='true'&&text!=='false')return null;
   return {name:name.value,type:kind,value:kind==='int'?Number(text):kind==='bool'?text==='true':text};
 }
+function isSchema(type){return type==='schema-add'||type==='schema-create'}
 function matchesInput(field,value){
-  if(field.type==='schema-add'){
+  if(isSchema(field.type)){
     if(value===null)return field.schema.name.value===''&&field.schema.type.value==='int'&&field.schema.value.value==='0';
     const draft=schemaDraft(field);
     return draft!==null&&draft.name===value.name&&draft.type===value.type&&draft.value===value.value;
@@ -92,7 +93,7 @@ function clean(field){
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
-  if(field.type==='schema-add'){
+  if(isSchema(field.type)){
     const value=field.saved.value;
     field.schema.name.value=value?.name||'';
     field.schema.type.value=value?.type||'int';
@@ -108,14 +109,14 @@ function setSaved(field,saved){
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
-  const label=document.createElement(saved.type==='schema-add'?'div':'label');label.textContent=name;
-  const input=document.createElement(saved.type==='schema-add'?'fieldset':saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
+  const label=document.createElement(isSchema(saved.type)?'div':'label');label.textContent=name;
+  const input=document.createElement(isSchema(saved.type)?'fieldset':saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
   if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(saved.type==='source'){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
-  else if(saved.type!=='schema-add')input.type=saved.type==='int'?'number':'text';
+  else if(!isSchema(saved.type))input.type=saved.type==='int'?'number':'text';
   let schema=null;
-  if(saved.type==='schema-add'){
+  if(isSchema(saved.type)){
     const nameInput=document.createElement('input');nameInput.type='text';nameInput.dataset.part='name';
     const type=document.createElement('select');type.dataset.part='type';
     type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'));
@@ -198,18 +199,18 @@ async function propose(field){
     return;
   }
   const text=field.input.value;
-  const value=field.type==='schema-add'?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
-  if(field.type==='schema-add'&&value===null){
+  const value=isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
+  if(isSchema(field.type)&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
   // The actual value stays in the local pending object until a grant arrives.
-  const local={value,version:field.base,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
+  const local={value,version:field.type==='schema-create'?0:field.base,targetField:field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
   field.pending=local;field.state.textContent='대상 제안 중';renderAffected(field);
   try{
-    const request=target(field,local.version);
+    const request={...target(field,local.version),field:local.targetField};
     if(field.related.length)request.basis=field.baseBasis;
     const response=await call('/api/propose',request);
     if(field.pending!==local)return;
@@ -227,9 +228,12 @@ async function submit(field,local){
   if(field.pending!==local||local.sent||!local.id)return;
   local.sent=true;field.state.textContent='확정 저장 중';
   try{
-    const saved=await call('/api/submit',{proposal:local.id,...target(field,local.version),value:local.value});
+    const saved=await call('/api/submit',{proposal:local.id,...target(field,local.version),field:local.targetField,value:local.value});
     if(field.pending!==local)return;
-    field.pending=null;field.dirty=false;setSaved(field,saved);field.state.textContent='확정 저장';
+    field.pending=null;field.dirty=false;
+    if(field.type==='schema-create'){publishDynamic(field.row,local.targetField,saved);clean(field);renderAffected(field)}
+    else setSaved(field,saved);
+    field.state.textContent='확정 저장';
   }catch(error){
     // Retain the draft; an event may still establish a confirmed result.
     if(field.pending===local){field.pending=null;field.state.textContent=error.message;renderAffected(field)}
@@ -240,15 +244,51 @@ async function vote(field,approve){
   if(!incoming||incoming.sent)return;
   incoming.sent=true;incoming.needsDecision=false;renderAffected(field);
   try{
-    await call('/api/vote',{proposal:incoming.id,...target(field,incoming.version),approve});
+    await call('/api/vote',{proposal:incoming.id,...target(field,incoming.version),field:incoming.targetField||field.name,approve});
     if(field.incoming===incoming)field.state.textContent=approve?'승인 · 확정 대기':'반박 · 취소 대기';
   }catch(error){
     // Unknown vote outcome: keep the field locked until terminal event.
     if(field.incoming===incoming)field.state.textContent=error.message+' · 확정 결과 대기';
   }
 }
+function publishDynamic(row,name,saved){
+  let field=row.fields.get(name);
+  if(!field){
+    addField(row,name,{...saved,canWrite,graph:null});
+    field=row.fields.get(name);
+    clean(field);
+  }else setSaved(field,saved);
+  renderAffected(field);
+}
 function handle(event){
-  const field=windows.get(event.id)?.fields.get(event.field);
+  const row=windows.get(event.id);
+  if(!row)return;
+  const form=[...row.fields.values()].find(f=>f.type==='schema-create');
+  let field=row.fields.get(event.field);
+  if(form&&event.kind==='committed'&&event.type){
+    const own=form.pending?.targetField===event.field&&form.pending?.id===event.proposal;
+    if(own){form.pending=null;clean(form)}
+    if(form.incoming?.id===event.proposal)form.incoming=null;
+    publishDynamic(row,event.field,{version:event.version,value:event.value,type:event.type});
+    renderAffected(form);
+    if(own)form.state.textContent='확정 저장';
+    if(!field)return;
+    field=row.fields.get(event.field);
+  }
+  if(!field&&form&&event.version===0){
+    if(event.kind==='proposal'){
+      if(!event.vote)return;
+      // Only the local name is compared. Independent creations do not lock
+      // this form and do not disclose their local initial value/type.
+      if(form.dirty&&form.schema.name.value===event.field){
+        form.incoming={id:event.proposal,version:0,targetField:event.field,needsDecision:true,sent:false};
+        form.state.textContent=event.participant+' · 겹치는 초안';
+        renderAffected(form);
+      }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:0,approve:true}).catch(e=>status(e.message));
+      return;
+    }
+    if(form.pending?.targetField===event.field||form.incoming?.targetField===event.field)field=form;
+  }
   if(!field)return;
   if(event.kind==='proposal'){
     if(!event.vote){field.state.textContent=event.participant+' · 대상 제안';return}

@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False):
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -50,6 +50,8 @@ def server(source, store, resume=False, selection=None, project=None, authored=F
             args.append("--compound-children")
         if schema_fields:
             args.append("--schema-fields")
+        if dynamic_fields:
+            args.append("--dynamic-fields")
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
@@ -564,6 +566,129 @@ def schema_acceptance(root, pw):
     finally:browser.close()
 
 
+
+def dynamic_schema_acceptance(root, pw):
+    global approval
+    source=root/"dynamic-source"
+    shutil.copytree(root/"offline-source",source)
+    store=root/"dynamic-store"
+    original=snapshot(source)
+    info=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(source/project_name),str(store),graph_id,"group","--schema-fields","--dynamic-fields"]))
+    approval=info["approval"]
+    assert info["dynamicFields"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def form(page):return field(page,object_id,"schema:add:Sample.Warehouse::SettingsSchema")
+    def draft(row,name,kind,value):
+        row.locator('[data-part="name"]').fill(name)
+        row.locator('[data-part="type"]').select_option(kind)
+        row.locator('[data-part="value"]').fill(value)
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,name,value):
+        confirmed(page,object_id,name,"확정값 "+json.dumps(value,ensure_ascii=False,separators=(",",":")))
+    try:
+        with server(source,store,schema_fields=True,dynamic_fields=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            b,q=connect(browser,url,tokens["writerB"])
+            c,r=connect(browser,url,tokens["reader"])
+            try:
+                before=snapshot(store)
+                posted=[];notices=[]
+                def receive(response):
+                    if "/api/events?" in response.url and response.ok:
+                        try: notices.extend(response.json()["events"])
+                        except Exception as error:
+                            if "has been closed" not in str(error): raise
+                for page in (p,q,r):page.on("response",receive)
+                for page in (p,q):
+                    page.on("request",lambda request:posted.append((request.url.rsplit("/",1)[-1],request.post_data_json))
+                        if request.method=="POST" else None)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                draft(form(p),"Bonus","int","42")
+                draft(form(q),"Memo","string","한글")
+                assert not posted
+                save(form(p));save(form(q))
+                confirm(r,"Bonus",42);confirm(r,"Memo","한글")
+                confirm(p,"Bonus",42);confirm(q,"Memo","한글")
+                assert all(set(body)=={"id","field","version"} for route,body in posted if route=="propose")
+                assert {body["field"] for route,body in posted if route=="propose"}=={"Bonus","Memo"}
+                assert form(p).locator('[data-part="name"]').input_value()==""
+                assert form(q).locator('[data-part="name"]').input_value()==""
+                bonus=field(p,object_id,"Bonus")
+                peer_bonus=field(q,object_id,"Bonus")
+                bonus.locator("input").fill("43")
+                peer_bonus.locator("input").fill("99")
+                before=snapshot(store)
+                save(bonus)
+                peer_bonus.get_by_role("button",name="반박").click()
+                bonus.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before
+                save(bonus)
+                peer_bonus.get_by_role("button",name="승인").click()
+                confirm(q,"Bonus",43)
+                assert peer_bonus.locator("input").input_value()=="99"
+                save(peer_bonus)
+                peer_bonus.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                peer_bonus.get_by_role("button",name="초안 취소").click()
+                draft(form(p),"Enabled","bool","true")
+                draft(form(q),"Enabled","bool","false")
+                before=snapshot(store);posted.clear()
+                save(form(p))
+                form(q).get_by_role("button",name="반박").click()
+                form(p).locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before
+                assert not any(route=="submit" for route,body in posted)
+                assert form(q).locator('[data-part="value"]').input_value()=="false"
+                save(form(p))
+                form(q).get_by_role("button",name="승인").click()
+                confirm(r,"Enabled",True);confirm(q,"Enabled",True)
+                assert form(q).locator('[data-part="value"]').input_value()=="false"
+                save(form(q))
+                form(q).locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                form(q).get_by_role("button",name="초안 취소").click()
+                enabled=field(q,object_id,"Enabled")
+                enabled.locator("select").select_option("false");save(enabled)
+                confirm(p,"Enabled",False)
+                assert notices and all(set(event)=={"kind","proposal","id","field","version","participant","vote"}
+                    for event in notices if event["kind"]!="committed")
+                assert any(event["kind"]=="proposal" and event["field"]=="Enabled" for event in notices)
+                assert field(r,object_id,"Bonus").locator("input").is_disabled()
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"dynamic-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            try:
+                confirm(p,"Bonus",43);confirm(p,"Memo","한글");confirm(p,"Enabled",False)
+                bonus=field(p,object_id,"Bonus");bonus.locator("input").fill("44");save(bonus)
+                confirm(p,"Bonus",44)
+            finally:a.close()
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"6",approval,"portable"],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+            elements={row["id"]:row for row in catalog["elements"]}
+            for name,kind,value in (("Bonus","int",44),("Memo","string","한글"),("Enabled","bool",False)):
+                assert elements["Sample.Warehouse::SettingsSchema"]["schemaFields"][name]["type"]==kind
+                assert elements[object_id]["typedData"][name]["scalar"]==value
+            assert snapshot(offline)==original and snapshot(store)==before
+        finally:shutil.rmtree(receipt["output"])
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;changes=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commit=json.loads(data[pos+8:pos+8+size]);assert len(commit["Changes"])==1
+            changes.extend(commit["Changes"]);pos+=8+size+32
+        assert len(changes)==6
+        assert [(change["BaseVersion"],change["Value"]["value"]) for change in changes if change["Target"]["FieldId"]=="Bonus"]==[(0,42),(1,43),(2,44)]
+        print("PASS dynamic fields: concurrent distinct additions, same-name rebuttal/approval, editable values, stale/restart, actual Build catalog")
+    finally:browser.close()
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -773,12 +898,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
         authored_acceptance(root,pw)
         schema_acceptance(root,pw)
+        dynamic_schema_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")
