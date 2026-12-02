@@ -1152,50 +1152,70 @@ confirmed store is rewritten by Build, and no code from the browser
 is executed. Same-account noncooperating processes and arbitrary
 authored-code sandboxing are outside this trust boundary.
 
-#### Consolidated native Windows acceptance
+#### Native .NET Windows acceptance (no Python)
 
-From the repository root, in the same PowerShell/Python environment used
-for the existing browser acceptance, run **one command**:
+From the repository root, using the native .NET 10 SDK in PowerShell:
 
 ```powershell
-python headless-core/probes/approved_local_acceptance.py
+dotnet run --project headless-core/NativeAcceptance -c Release
 ```
 
-This is a checked-in launcher for the existing complete
-`reconstruction_overlay.py --approved` suite. It resolves the existing
-.NET SDK (honoring an already set `CONFECTORY_DOTNET`), builds
-`LocalWebProbe` in Release, and only on build success runs all functional
-and performance scenarios. It uses the already installed Python,
-Playwright and Chromium. No WSL, new dependency installation, actual
-user project path or separate build step is needed. On Linux the launcher
-automatically uses the repository's isolated browser supervisor.
+This is a C# console application, not a launcher for Python. It builds
+the existing `LocalWebProbe` in Release, creates isolated synthetic native
+projects, launches an installed Chromium-family browser with a private
+temporary profile, and drives the actual HTML editor via the browser's
+local DevTools protocol using .NET's HTTP/WebSocket APIs. The browser
+contexts are independent; inputs and clicks invoke the existing DOM
+handlers, rather than an alternative editor implementation. No external
+NuGet browser package, Python, Playwright runtime, WSL or extra manual
+build step is required. The runner detects installed Edge/Chrome on
+Windows and existing Chromium on Linux; `CONFECTORY_BROWSER` can select
+an already installed browser executable. Windows uses normal native
+.NET processes and the local fixed-NTFS requirements of the probe.
 
-The launcher prints the exact unique temporary evidence directory
-before starting, the PASS/PERF summaries as they arrive, and elapsed
-time and paths on completion. The directory contains:
+The command prints the exact temporary evidence directory, PASS/PERF
+results, elapsed time and the performance JSON path. The directory
+contains `build.log`, `acceptance.log`, `status.json` and
+`integrated-performance.json` (directly under the evidence directory).
+Linux additionally captures the existing syscall categories through
+`strace` and uses .NET-owned process cleanup/subreaping. The normal
+Windows run does not require `strace`, and does not claim equivalent
+syscall evidence. A failed run returns a nonzero exit and retains the
+synthetic evidence; successful runs remove only the private disposable
+work directory. Do not supply an actual project to this acceptance.
 
-- `build.log`: complete Release build output.
-- `acceptance.log`: complete functional and timing output, including errors.
-- `status.json`: phase, exit code, success flag, count and elapsed time.
-- `probe/integrated-performance.json`: detailed timing samples on success.
+**Coverage boundary:** this is the initial substantial native port,
+not a line-for-line replacement for all 36 historical PASS groups in
+`reconstruction_overlay.py --approved`. The core and original
+exhaustive regression are unchanged.
 
-A nonzero build/test exit or missing final performance evidence fails the
-launcher and retains its evidence. The printed report path is the exact
-file to inspect (for example with `Get-Content -LiteralPath ... -Raw`).
-The fixtures and builds are disposable and independent of actual user
-projects; do not pass project files to this launcher.
+| Area | Native .NET acceptance |
+| --- | --- |
+| Native blank project, permission and no-overwrite | Actual initialize, empty/existing-directory refusal, same-window cross-kind creation conflict |
+| Scalar, declaration and schema | Target-only rebuttal, local drafts, ordinary delta, first schema/object and typed C# function creation, shared imported schema field addition, inherited/external read-only |
+| Explicit Build/Run | Portable/Windows target choice, Linux launcher on Linux, registered pack dependency, approval/stale refusal, invalid authored source rejection and retained previous artifact, corrected build |
+| Blueprint | Typed new function and actual execution, same-ID distinct graphs, grouped existing child removal/Undo, two serial insertions, next edge, grouped inserted child Undo |
+| Nominal types | Distinct enum type/member identity, information reference/value structs, module interface; actual CLR execution, invalid foreign member refused |
+| Panels/history | Independent drafts, delayed unrelated open and lost close response, clean reopen and tab-layout reconnect, grouped before/after history and paging, limited history refusal |
+| Journal/restart | Original source unchanged and offline replay; frame checksum/length, baseline tamper, partial-tail refusal/recovery, full checksum failure |
+| Performance | Real 15/405-object native fixtures, reverse-order repeated measurements, browser DOM readiness and Resource Timing, exact journal sizes and Linux syscall audit |
 
-The cumulative suite includes approval drift rejection, actual explicit
-Build/Run with target selection and transitive dependencies, scalar and
-structural changes, client-only drafts/target-only proposals and conflicts,
-group Undo and restart, namespace-qualified types, new project creation,
-independent panel restoration, passive confirmed history and 15/405-object timing. The actual
-consolidated launcher passed 36 PASS lines and two PERF lines in 801.6
-seconds (about 13 minutes including the build) on Linux. Native Windows
-omits the Linux-host target execution and Linux-only syscall audit (34
-PASS lines are expected; native duration is not yet measured).
-Windows runtime and performance for the accumulated integrated project
-features remain unverified here; a `win-x64` build is not that evidence.
+Remaining historical cases not yet ported at equal depth include the
+full destructive schema/object removal and restoration permutations,
+concurrent schema reuse and dynamic field edge cases, multi-pack
+transitive/abstract-provider variants, nested compound and typed
+call/return binding (including all nominal graph compatibility
+cases), full workspace role/store restoration and race matrix, and
+additional failure/permission cases. The historical 36-group Python
+suite is retained for separate exhaustive comparison; no Python
+process is launched by the native command. Native Windows runtime and
+timings for this new test runner have not been executed here. Linux
+execution passed 16 PASS groups and two PERF summaries in 119.2 seconds
+including the probe build, with 18 adopted descendants reaped and zero
+remaining. Windows is expected to omit the Linux launcher execution and
+Linux syscall audit groups (14 PASS groups); native duration is not yet
+measured. Both the runner and probe built for `win-x64`; this is distinct
+from Windows runtime evidence.
 
 #### Initialize a new local project
 
@@ -1395,9 +1415,9 @@ test fails on incorrect state, extra journal changes or size-dependent
 record/selected-object response growth. The raw timings expose scaling
 and outliers for comparison rather than masking them.
 
-The consolidated launcher already runs this scenario; no second
-invocation is needed. For a focused diagnostic only (after a successful
-Release build), the original harness also accepts `--performance-only`:
+The native .NET command includes this timing scenario; no second
+invocation is needed. The historical Python regression remains available
+for separate comparison, including its direct `--performance-only` diagnostic:
 
 ```powershell
 $env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
@@ -1405,8 +1425,8 @@ python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('per
 ```
 
 The other focused options such as `--initialization-only`,
-`--panels-only` and `--history-only` belong to the original harness as well, not the consolidated
-launcher. On Linux use the repository's isolated browser runner for
+`--panels-only` and `--history-only` belong to the historical Python harness, not the native
+.NET application. On Linux use the repository's isolated browser runner for
 direct harness invocations.
 
 The optional final target argument defaults to `portable` for existing

@@ -1,0 +1,286 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+static class Check
+{
+    public static void That(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+    public static string J(object? value)=>JsonSerializer.Serialize(value);
+    public static JsonNode Parse(string text)=>JsonNode.Parse(text)??throw new InvalidDataException("Missing JSON");
+    public static string S(this JsonNode? node)=>node?.GetValue<string>()??throw new InvalidDataException("Missing string");
+    public static int I(this JsonNode? node)=>node?.GetValue<int>()??throw new InvalidDataException("Missing integer");
+    public static double D(this JsonNode? node)=>node?.GetValue<double>()??throw new InvalidDataException("Missing measurement");
+}
+sealed class OwnedProcesses
+{
+    [DllImport("libc",SetLastError=true)]static extern int prctl(int op,ulong value,ulong a,ulong b,ulong c);
+    [DllImport("libc",SetLastError=true)]static extern int waitpid(int pid,out int status,int options);
+    [DllImport("libc",SetLastError=true)]static extern int kill(int pid,int signal);
+    public static void Enable()
+    {
+        if(OperatingSystem.IsLinux())Check.That(prctl(36,1,0,0,0)==0,"Cannot enable Linux owned-child subreaping");
+    }
+    public static async Task Stop(Process process)
+    {
+        if(!process.HasExited){process.Kill(entireProcessTree:true);await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));}
+    }
+    public static async Task<int> Reap()
+    {
+        if(!OperatingSystem.IsLinux())return 0;
+        // All direct children now belong to this isolated console run.
+        // Reap only adopted descendants; do not search executable names.
+        var clock=Stopwatch.StartNew();int count=0;
+        while(clock.Elapsed.TotalSeconds<12)
+        {
+            int pid=waitpid(-1,out _,1);
+            if(pid>0){count++;continue;}
+            if(pid<0&&Marshal.GetLastPInvokeError()==10)return count;
+            if(clock.Elapsed.TotalSeconds>5)
+                foreach(var task in Directory.EnumerateDirectories($"/proc/{Environment.ProcessId}/task"))
+                    try{foreach(var child in File.ReadAllText(Path.Combine(task,"children")).Split(' ',StringSplitOptions.RemoveEmptyEntries))
+                        if(int.TryParse(child,out var id))kill(id,clock.Elapsed.TotalSeconds>9?9:15);}
+                    catch(IOException){}
+            await Task.Delay(50);
+        }
+        var remaining=new HashSet<int>();
+        foreach(var task in Directory.EnumerateDirectories($"/proc/{Environment.ProcessId}/task"))
+            try{foreach(var child in File.ReadAllText(Path.Combine(task,"children")).Split(' ',StringSplitOptions.RemoveEmptyEntries))
+                if(int.TryParse(child,out var id))remaining.Add(id);}catch(IOException){}
+        if(remaining.Count==0)return count;
+        throw new IOException("Owned Linux descendants remain after bounded cleanup: "+string.Join(",",remaining.Select(id=>id+":"+(File.Exists($"/proc/{id}/comm")?File.ReadAllText($"/proc/{id}/comm").Trim():"exited"))));
+    }
+}
+sealed class HostTools(string repo,string root,string evidence,string dotnet)
+{
+    public string Root=>root;
+    public string Evidence=>evidence;
+    public string Dll=>Path.Combine(repo,"headless-core","LocalWebProbe","bin","Release","net10.0","LocalWebProbe.dll");
+    public string Dotnet=>dotnet;
+    public string BuildTemp=Path.Combine(root,"buildtmp");
+    public Process Start(string executable,IEnumerable<string> args,bool useTemp=false)
+    {
+        var info=new ProcessStartInfo(executable){WorkingDirectory=repo,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+        foreach(var arg in args)info.ArgumentList.Add(arg);
+        info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
+        info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";
+        if(useTemp)foreach(var name in new[]{"TMPDIR","TEMP","TMP"})info.Environment[name]=BuildTemp;
+        return Process.Start(info)??throw new IOException("Process start failed");
+    }
+    public async Task<(int Code,string Out,string Err)> Command(string executable,IEnumerable<string> args,int timeout=180,bool useTemp=false)
+    {
+        using var p=Start(executable,args,useTemp);
+        var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();
+        try{await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(timeout));}
+        catch{await OwnedProcesses.Stop(p);throw;}
+        return(p.ExitCode,await stdout,await stderr);
+    }
+    public async Task<JsonNode> Probe(params string[] args)
+    {
+        var result=await Command(dotnet,new[]{Dll}.Concat(args),useTemp:true);
+        Check.That(result.Code==0,$"Probe {args[0]} failed ({result.Code}): {result.Err}");
+        return Check.Parse(result.Out);
+    }
+    public async Task Refuse(params string[] args)
+    {
+        var result=await Command(dotnet,new[]{Dll}.Concat(args),useTemp:true);
+        Check.That(result.Code!=0,"Expected refusal: "+args[0]);
+    }
+    public async Task Emit(string source,string command="--emit-overlay-integrated-fixture")
+    {
+        var fixture=(await Probe(command)).AsObject();
+        Directory.CreateDirectory(source);
+        foreach(var pair in fixture)
+        {
+            string path=Path.GetFullPath(Path.Combine(source,pair.Key));
+            Check.That(path.StartsWith(Path.GetFullPath(source)+Path.DirectorySeparatorChar,StringComparison.Ordinal),"Fixture path escaped");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllBytes(path,Convert.FromBase64String(pair.Value.S()));
+        }
+    }
+    public async Task<(string Digest,double Ms)> Inspect(string source,string store)
+    {
+        var sw=Stopwatch.StartNew();
+        var info=await Probe("--inspect-overlay-reconstruction",source,Path.Combine(source,"project.cproj"),store,"--integrated");
+        Check.That(info["integrated"]!.GetValue<bool>()&&!Directory.Exists(store),"Admission inspection unexpectedly wrote store");
+        return(info["approval"].S(),sw.Elapsed.TotalMilliseconds);
+    }
+    public async Task<ProbeServer> Server(string source,string store,string digest,bool resume=false,bool trace=false,int? port=null)
+    {
+        if(port is null){using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();port=((IPEndPoint)listener.LocalEndpoint).Port;}
+        string[] args=resume?["--resume-project-overlay-test",store,port.Value.ToString()]:
+            ["--project-overlay-approved-test",source,Path.Combine(source,"project.cproj"),store,digest,port.Value.ToString(),"--integrated"];
+        string? tracePath=trace&&OperatingSystem.IsLinux()?Path.Combine(evidence,"trace-"+Guid.NewGuid().ToString("N")+".log"):null;
+        var sw=Stopwatch.StartNew();
+        var command=new[]{dotnet,Dll}.Concat(args);
+        var p=tracePath is null?Start(dotnet,new[]{Dll}.Concat(args),true):
+            Start("strace",new[]{"-f","-e","trace=execve,openat,openat2,open","-o",tracePath}.Concat(command),true);
+        var stderr=p.StandardError.ReadToEndAsync();
+        try
+        {
+            var line=await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(180));
+            Check.That(line?.StartsWith("READY ",StringComparison.Ordinal)==true,"Probe failed to start: "+(p.HasExited?await stderr:"no READY"));
+            var tokens=Check.Parse(line![6..])["tokens"]!.AsObject().ToDictionary(x=>x.Key,x=>x.Value.S());
+            var url=$"http://127.0.0.1:{port}/";
+            using var client=new HttpClient(){Timeout=TimeSpan.FromSeconds(2)};
+            for(int i=0;;i++)
+            {
+                try{using var response=await client.GetAsync(url);if(response.IsSuccessStatusCode)break;}
+                catch(HttpRequestException){}
+                if(i==100)throw new IOException("Probe HTTP readiness timeout");
+                await Task.Delay(50);
+            }
+            return new ProbeServer(p,stderr,url,tokens,tracePath,sw.Elapsed.TotalMilliseconds,source);
+        }
+        catch{await OwnedProcesses.Stop(p);p.Dispose();throw;}
+    }
+}
+sealed class ProbeServer(Process p,Task<string> stderr,string url,Dictionary<string,string> tokens,string? trace,double admission,string source):IAsyncDisposable
+{
+    public string Url=>url;
+    public int Port=>new Uri(url).Port;
+    public string Token(string role)=>tokens[role];
+    public string? Trace=>trace;
+    readonly long traceOffset=trace is null?0:new FileInfo(trace).Length;
+    public double Admission=>admission;
+    public async ValueTask DisposeAsync()
+    {
+        await OwnedProcesses.Stop(p);await stderr;p.Dispose();
+        if(trace is not null)
+        {
+            var warm=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)traceOffset));
+            Check.That(!warm.Contains(source+"/",StringComparison.Ordinal)&&!warm.Contains(source+"\"",StringComparison.Ordinal)&&
+                !warm.Contains("execve(",StringComparison.Ordinal)&&!warm.Contains("csc.dll",StringComparison.Ordinal),
+                "Unexpected original source or compiler access after host readiness");
+        }
+    }
+}
+sealed class Browser: IAsyncDisposable
+{
+    readonly Process process;
+    readonly Task<string> stdout,stderr;
+    readonly ClientWebSocket socket=new();
+    int sequence;
+    Browser(Process p){process=p;stdout=p.StandardOutput.ReadToEndAsync();stderr=p.StandardError.ReadToEndAsync();}
+    public static string Executable()
+    {
+        var configured=Environment.GetEnvironmentVariable("CONFECTORY_BROWSER");
+        if(!string.IsNullOrEmpty(configured)){Check.That(File.Exists(configured),"Configured browser missing");return configured;}
+        var candidates=new List<string>();
+        if(OperatingSystem.IsWindows())
+        {
+            foreach(string folder in new[]{Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)})
+                if(!string.IsNullOrEmpty(folder)){candidates.Add(Path.Combine(folder,"Microsoft","Edge","Application","msedge.exe"));candidates.Add(Path.Combine(folder,"Google","Chrome","Application","chrome.exe"));}
+            string cache=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ms-playwright");
+            if(Directory.Exists(cache))foreach(var dir in Directory.GetDirectories(cache,"chromium-*").OrderDescending())
+                foreach(var name in new[]{"chrome-win64","chrome-win"})candidates.Add(Path.Combine(dir,name,"chrome.exe"));
+        }
+        else candidates.AddRange(["/usr/bin/chromium","/usr/bin/chromium-browser","/usr/bin/google-chrome"]);
+        return candidates.FirstOrDefault(File.Exists)??throw new IOException("No installed Chromium/Edge/Chrome found. Set CONFECTORY_BROWSER to an existing executable.");
+    }
+    public static async Task<Browser> Launch(HostTools tools)
+    {
+        string profile=Path.Combine(tools.Root,"browser-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(profile);
+        var args=new List<string>{"--headless=new","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,
+            "--no-first-run","--no-default-browser-check","--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","--disable-component-update","--disable-sync","--disable-extensions","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows","about:blank"};
+        if(OperatingSystem.IsLinux())args.Add("--no-sandbox");
+        var b=new Browser(tools.Start(Executable(),args));
+        try
+        {
+            string portFile=Path.Combine(profile,"DevToolsActivePort");
+            for(int i=0;!File.Exists(portFile);i++){if(i==200||b.process.HasExited)throw new IOException("Chromium did not start");await Task.Delay(50);}
+            var lines=File.ReadAllLines(portFile);
+            await b.socket.ConnectAsync(new Uri($"ws://127.0.0.1:{lines[0]}{lines[1]}"),CancellationToken.None);
+            return b;
+        }
+        catch{await b.DisposeAsync();throw;}
+    }
+    public async Task<JsonNode> Send(string method,object? parameters=null,string? session=null)
+    {
+        int id=++sequence;
+        var message=new Dictionary<string,object?>{{"id",id},{"method",method},{"params",parameters??new{}}};
+        if(session is not null)message["sessionId"]=session;
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        await socket.SendAsync(Encoding.UTF8.GetBytes(Check.J(message)),WebSocketMessageType.Text,true,timeout.Token);
+        var buffer=new byte[65536];
+        while(true)
+        {
+            using var data=new MemoryStream();
+            WebSocketReceiveResult part;
+            do{part=await socket.ReceiveAsync(new ArraySegment<byte>(buffer),timeout.Token);if(part.MessageType==WebSocketMessageType.Close)throw new IOException("Chromium connection closed");data.Write(buffer,0,part.Count);}while(!part.EndOfMessage);
+            var response=Check.Parse(Encoding.UTF8.GetString(data.ToArray()));
+            if(response["id"]?.GetValue<int>()!=id)continue;
+            if(response["error"] is { } error)throw new IOException("DevTools "+method+": "+error);
+            return response["result"]??new JsonObject();
+        }
+    }
+    public async Task<Page> NewPage(string url)
+    {
+        var context=(await Send("Target.createBrowserContext"))["browserContextId"].S();
+        var target=(await Send("Target.createTarget",new{url="about:blank",browserContextId=context}))["targetId"].S();
+        var session=(await Send("Target.attachToTarget",new{targetId=target,flatten=true}))["sessionId"].S();
+        var page=new Page(this,session,context);await page.Navigate(url);return page;
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if(socket.State==WebSocketState.Open)try{await Send("Browser.close");}catch(Exception e) when(e is IOException or WebSocketException or OperationCanceledException){}
+        socket.Dispose();
+        try{if(!process.HasExited)await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));}
+        catch(TimeoutException){await OwnedProcesses.Stop(process);}
+        await stdout;await stderr;process.Dispose();
+    }
+}
+sealed class Page(Browser browser,string session,string context): IAsyncDisposable
+{
+    public async Task<JsonNode?> Eval(string expression)
+    {
+        var response=await browser.Send("Runtime.evaluate",new{expression,awaitPromise=true,returnByValue=true},session);
+        if(response["exceptionDetails"] is { } error)throw new InvalidOperationException("Browser evaluation failed: "+error);
+        return response["result"]?["value"]?.DeepClone();
+    }
+    public async Task Navigate(string url)
+    {
+        await browser.Send("Page.navigate",new{url},session);
+        await Wait("document.querySelector('#connect')!==null");
+    }
+    public async Task Wait(string condition,int seconds=25)
+    {
+        var sw=Stopwatch.StartNew();
+        while(sw.Elapsed.TotalSeconds<seconds)
+        {
+            if((await Eval("Boolean("+condition+")"))?.GetValue<bool>()==true)return;
+            await Task.Delay(35);
+        }
+        throw new TimeoutException("UI condition: "+condition);
+    }
+    public static string Field(string id,string name)=>"document.querySelector("+Check.J(".window[data-id=\""+id+"\"] .field[data-field=\""+name+"\"]")+")";
+    public static string State(string id,string name)=>"windows.get("+Check.J(id)+")?.fields.get("+Check.J(name)+")";
+    public async Task Fill(string selector,string value)
+    {
+        await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.closest('fieldset:disabled')})()");
+        await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('fieldset:disabled'))throw Error('Input unavailable');el.value="+Check.J(value)+";el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    }
+    public async Task Click(string selector)
+    {
+        await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.closest('[inert]')})()");
+        await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
+    }
+    public async Task Button(string id,string name,string text="저장")=>await Click("[..."+Field(id,name)+".querySelectorAll('button')].find(b=>b.textContent==="+Check.J(text)+")");
+    public const string WorkspaceReady="!document.querySelector('#workspace').hidden";
+    public async Task Login(string token){await Fill("document.querySelector('#token')",token);await Click("document.querySelector('#connect')");await Wait(WorkspaceReady);}
+    public static string OpenAction(string id)=>"document.querySelector('#objects').value="+Check.J(id)+";document.querySelector('#open').click()";
+    public async Task Open(string id){await Wait("[...document.querySelector('#objects').options].some(o=>o.value==="+Check.J(id)+")");await Eval(OpenAction(id));await Wait("windows.has("+Check.J(id)+")");}
+    public async Task Close(string id){await Click("[...windows.get("+Check.J(id)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')");await Wait("!windows.has("+Check.J(id)+")");}
+    public async Task Confirm(string id,string field,object? value)=>await Wait(State(id,field)+"?.saved&&JSON.stringify("+State(id,field)+".saved.value)===JSON.stringify("+Check.J(value)+")");
+    public async Task Input(string id,string field,string value)=>await Fill(State(id,field)+".input",value);
+    public async Task Save(string id,string field,string value,object? expected)
+    {await Input(id,field,value);await Button(id,field);await Confirm(id,field,expected);await Wait("!"+State(id,field)+".dirty&&!"+State(id,field)+".pending");}
+    public async Task<JsonNode> Timed(string condition,string action)
+    {
+        return (await Eval("new Promise((resolve,reject)=>{const started=performance.now();let observer,timer;const check=()=>{if("+condition+"){observer.disconnect();clearTimeout(timer);resolve({ms:performance.now()-started,start:started,epoch:performance.timeOrigin+started})}};observer=new MutationObserver(check);observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});timer=setTimeout(()=>{observer.disconnect();reject(Error('UI timeout'))},30000);"+action+";check()})"))!;
+    }
+    public async ValueTask DisposeAsync(){await browser.Send("Target.disposeBrowserContext",new{browserContextId=context});}
+}
