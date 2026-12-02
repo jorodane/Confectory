@@ -14,11 +14,12 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     {
         "int" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
         "string" => value.ValueKind == JsonValueKind.String,
+        AuthoredSourceTarget.Type => value.ValueKind == JsonValueKind.String && AuthoredSourceTarget.Valid(value.GetString()!),
         "bool" or OverlayCompound.Type => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         _ => false
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -35,8 +36,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             Contains(source, Path.GetFullPath(Path.GetTempPath()))))
             throw new IOException("Approved root project and disjoint temporary build location required");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval) :
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -55,13 +56,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     static string ProjectRelative(string root, string project) => Path.GetRelativePath(root, Path.GetFullPath(project)).Replace(Path.DirectorySeparatorChar, '/');
 
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored)
     {
         ReconstructionInputs? inputs = null;
         DeclarationInventory Admit(Func<string, byte[]> observe)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored)
                 : ReconstructionInputs.Admit(observe);
             inputs = admitted.Inputs;
             return admitted.Inventory;
@@ -73,7 +74,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored)
     {
         using var files = new WindowsProjectSource(source, destination);
         ReconstructionInputs? inputs = null;
@@ -81,7 +82,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (reconstruction || approved)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored)
                 : ReconstructionInputs.Admit(files.Observe);
             inventory = admitted.Inventory;
             inputs = admitted.Inputs;
@@ -117,6 +118,15 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             if (projection.Any(item => item.Id == graph.ObjectId)) throw new InvalidDataException("Blueprint identity conflict");
             projection = [.. projection, graph.Descriptor()];
         }
+        foreach (var group in (reconstruction?.AuthoredTargets() ?? []).GroupBy(target => target.Target.ObjectId))
+        {
+            var fields = group.Select(target => target.Descriptor()).ToArray();
+            int index = Array.FindIndex(projection, item => item.Id == group.Key);
+            if (index < 0) projection = [.. projection, new TargetProjectObject(group.Key, fields)];
+            else if (graph?.ObjectId == group.Key)
+                projection[index] = projection[index] with { Fields = [.. projection[index].Fields, .. fields] };
+            else throw new InvalidDataException("Authored implementation identity conflict");
+        }
         verify();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
@@ -138,13 +148,20 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         {
             compound.Verify();
             var descriptor = baseline.Objects.Single(item => item.Id == compound.ObjectId);
-            if (descriptor.Fields is not [var field] || field.Name != compound.TargetCell ||
+            var fields = descriptor.Fields.Where(field => field.Type != AuthoredSourceTarget.Type).ToArray();
+            if (fields is not [var field] || field.Name != compound.TargetCell ||
                 field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True)
                 throw new InvalidDataException("Compound baseline descriptor mismatch");
         }
         else if (baseline.Objects.Any(item => item.Fields.Any(field => field.Type == OverlayCompound.Type)))
             throw new InvalidDataException("Missing compound baseline");
         baseline.Reconstruction?.VerifySources();
+        var expected = (baseline.Reconstruction?.AuthoredTargets() ?? []).ToDictionary(target => target.Target);
+        var actual = baseline.Objects.SelectMany(item => item.Fields.Where(field => field.Type == AuthoredSourceTarget.Type)
+            .Select(field => (Target: new RevisionTarget(item.Id, field.Name), Field: field))).ToDictionary(pair => pair.Target, pair => pair.Field);
+        if (expected.Count != actual.Count || expected.Any(pair => !actual.TryGetValue(pair.Key, out var field) ||
+            !field.Writable || field.Value.ValueKind != JsonValueKind.String || field.Value.GetString() != pair.Value.Text))
+            throw new InvalidDataException("Authored source descriptors do not match approved targets");
         return (baseline, "project-overlay-v1/" + Convert.ToHexString(SHA256.HashData(bytes)), verify);
     }
 }

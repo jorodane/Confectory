@@ -25,23 +25,27 @@ public static class DirectNodeSave
             manifest => { if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException(); return Observe(manifest, implementation, bodyTarget, node); }, original =>
             {
                 if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
-                if (text.Contains('\0')) throw new ArgumentException("Node text may not contain NUL");
-                _ = new UTF8Encoding(false, true).GetBytes(text);
-                var bytes = original.Fact.Bytes;
-                var literal = SourceLiteral(bytes);
-                if (literal.Text == text) return bytes;
-                byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(text);
-                byte[] candidate = [.. bytes.AsSpan(0, literal.Start), .. encoded, .. bytes.AsSpan(literal.End)];
-                if (SourceLiteral(candidate).Text != text)
-                    throw new InvalidDataException("Candidate node text does not round-trip");
-                return candidate;
+                return ReplaceSource(original.Fact.Bytes, text);
             });
         return new(result.Changed, result.Snapshot);
     }
 
+    internal static byte[] ReplaceSource(byte[] bytes, string text)
+    {
+        if (text.Contains('\0')) throw new ArgumentException("Node text may not contain NUL");
+        _ = new UTF8Encoding(false, true).GetBytes(text);
+        var literal = SourceLiteral(bytes);
+        if (literal.Text == text) return bytes;
+        byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(text);
+        byte[] candidate = [.. bytes.AsSpan(0, literal.Start), .. encoded, .. bytes.AsSpan(literal.End)];
+        if (SourceLiteral(candidate).Text != text)
+            throw new InvalidDataException("Candidate node text does not round-trip");
+        return candidate;
+    }
+
     // Strict JSON envelope and exact byte offsets. Never reserialize the
     // surrounding record, including escaped property names and formatting.
-    private static (int Start, int End, string Text) SourceLiteral(byte[] bytes)
+    internal static (int Start, int End, string Text) SourceLiteral(byte[] bytes)
     {
         _ = new UTF8Encoding(false, true).GetString(bytes);
         var reader = new Utf8JsonReader(bytes);

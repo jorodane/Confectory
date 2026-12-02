@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None):
+def server(source, store, resume=False, selection=None, project=None, authored=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -44,6 +44,8 @@ def server(source, store, resume=False, selection=None, project=None):
     if approved and not resume:
         args = ["--project-overlay-approved-test", str(source), str(project or source / project_name), str(store),
                 approval, port, *(selection if selection is not None else [graph_id, "group"])]
+        if authored:
+            args.append("--authored")
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
@@ -137,6 +139,166 @@ def build(store, revision, expected, count, execute=True):
     finally:
         shutil.rmtree(output)
     assert snapshot(store) == before
+
+
+def authored_acceptance(root, pw):
+    global approval
+    source = root / "authored-source"
+    shutil.copytree(root / "offline-source", source)
+    store = root / "authored-store"
+    inspect = [dotnet, str(dll), "--inspect-overlay-reconstruction", str(source),
+               str(source / project_name), str(store), graph_id, "group", "--authored"]
+    info = json.loads(subprocess.check_output(inspect))
+    approval = info["approval"]
+    assert info["authored"] and not store.exists()
+    refused = subprocess.run([dotnet,str(dll),"--project-overlay-approved-test",str(source),
+        str(source / project_name),str(store),approval,"8765",graph_id,"group"],capture_output=True,timeout=30)
+    assert refused.returncode != 0 and b"approval digest differs" in refused.stderr and not store.exists()
+    original = snapshot(source)
+    implementation = "Sample.Warehouse::MainBody"
+    main = (source / "main.csbody").read_text(encoding="utf-8")
+    edited = main.replace('"; label=" + label', '"; code=" + label')
+    assert edited != main
+    browser = pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+                                 (None if windows else "/usr/bin/chromium"), headless=True,
+                                 args=[] if windows else ["--no-sandbox"])
+
+    def open_body(page):
+        page.locator("#objects").select_option(implementation)
+        page.locator("#open").click()
+        page.locator(f'.window[data-id="{implementation}"]').wait_for()
+        return field(page, implementation, "body:common")
+
+    def save_text(row, text):
+        row.locator("textarea").fill(text)
+        row.get_by_role("button", name="저장", exact=True).click()
+
+    def review(revision):
+        result = json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",
+            str(store),str(revision),approval]))
+        assert result["revision"] == revision and result["sourceApproval"]
+        return result
+
+    def command(revision, code_digest=None, run=False):
+        args = [dotnet,str(dll),"--run-overlay-approved-test" if run else "--build-overlay-approved-test",
+                str(store),str(revision),approval,"portable"]
+        if code_digest is not None:
+            args.append(code_digest)
+        return subprocess.run(args,capture_output=True,text=True,timeout=180)
+
+    try:
+        with server(source, store, authored=True) as (url,tokens,trace):
+            a,p = connect(browser,url,tokens["writerA"])
+            b,q = connect(browser,url,tokens["writerB"])
+            c,r = connect(browser,url,tokens["reader"])
+            try:
+                body_p,body_q,body_r = (open_body(page) for page in (p,q,r))
+                assert body_r.locator("textarea").is_disabled()
+                assert p.locator('#objects option[value="Sample.Math::DoubleBody"]').count() == 0
+                for page in (p,q,r):
+                    assert field(page,graph_id,"node:group/inner").count() == 0
+                    assert field(page,graph_id,"node:group/tail").count() == 0
+                denied = p.evaluate("""async ([token,id]) => (await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'node:group/inner',version:1})})).status""",[tokens["writerA"],graph_id])
+                assert denied == 403
+                posted = []
+                p.on("request", lambda request: posted.append((request.url.rsplit("/",1)[-1],request.post_data_json))
+                     if request.method == "POST" else None)
+                before = snapshot(store)
+                body_p.locator("textarea").fill(edited)
+                body_p.locator("textarea").fill(main)
+                assert body_p.get_by_role("button",name="저장",exact=True).is_disabled() and not posted
+                body_q.locator("textarea").fill("return 0;")
+                body_p.locator("textarea").fill(edited)
+                assert not posted and body_r.locator("textarea").input_value() == main
+                body_p.get_by_role("button",name="저장",exact=True).click()
+                body_q.get_by_role("button",name="반박").click()
+                body_p.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store) == before and body_p.locator("textarea").input_value() == edited
+                assert body_q.locator("textarea").input_value() == "return 0;"
+                assert posted and all(route == "propose" and set(data) == {"id","field","version"} for route,data in posted)
+                body_p.get_by_role("button",name="저장",exact=True).click()
+                body_q.get_by_role("button",name="승인").click()
+                confirmed(r,implementation,"body:common","확정값 "+json.dumps(edited,ensure_ascii=False))
+                assert body_q.locator("textarea").input_value() == "return 0;"
+                body_q.get_by_role("button",name="저장",exact=True).click()
+                body_q.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                body_q.get_by_role("button",name="초안 취소").click()
+                # The unaffected node and the selected structural group are
+                # different targets. No descendant text target exists.
+                node_p = field(p,graph_id,"node:before")
+                group_q = field(q,graph_id,"group")
+                node_p.locator("textarea").fill("return 21;")
+                group_q.locator("select").select_option("false")
+                node_p.get_by_role("button",name="저장",exact=True).click()
+                group_q.get_by_role("button",name="복합 셀 삭제 저장").click()
+                confirmed(r,graph_id,"node:before",'확정값 "return 21;"')
+                confirmed(r,graph_id,"group","복합 셀 제거")
+                assert all(set(data) == {"id","field","version"} for route,data in posted if route == "propose")
+                assert snapshot(source)==original
+            finally:
+                a.close(); b.close(); c.close()
+        offline = root / "authored-offline"
+        source.rename(offline)
+        before = snapshot(store)
+        reviewed = review(3)
+        assert len(reviewed["changes"]) == 2
+        assert {row["text"] for row in reviewed["changes"]} == {edited,"return 21;"}
+        digest = reviewed["sourceApproval"]
+        rejected = command(3,run=True)
+        assert rejected.returncode != 0 and "Exact confirmed authored source approval required" in rejected.stderr
+        result = command(3,digest,run=True)
+        assert result.returncode == 0, result.stderr
+        first = json.loads(result.stdout)
+        first_output = Path(first["output"])
+        try:
+            assert first["stdout"].splitlines() == ["count=27; pair=21; code=initial"]
+            assert (first_output/"main.csbody").read_bytes() == edited.encode("utf-8")
+            assert (first_output/"before.node.json").read_bytes() == original[Path("before.node.json")].replace(b'"return 11;"',b'"return 21;"')
+            assert (first_output/"other-inner.node.json").read_bytes() == original[Path("other-inner.node.json")]
+            assert snapshot(store)==before
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p = connect(browser,url,tokens["writerA"])
+                b,r = connect(browser,url,tokens["reader"])
+                try:
+                    body_p,body_r = open_body(p),open_body(r)
+                    assert body_p.locator("textarea").input_value() == edited
+                    assert field(p,graph_id,"node:before").locator("textarea").input_value() == "return 21;"
+                    save_text(body_p,"return + ;")
+                    confirmed(r,implementation,"body:common",'확정값 "return + ;"')
+                finally:a.close(); b.close()
+            invalid = review(4)
+            before = snapshot(store)
+            failed = command(4,invalid["sourceApproval"])
+            assert failed.returncode != 0 and "error CS" in failed.stderr
+            assert snapshot(store)==before
+            old = subprocess.run(first["report"]["run"],capture_output=True,text=True,timeout=30,check=True)
+            assert old.stdout.splitlines() == ["count=27; pair=21; code=initial"]
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p = connect(browser,url,tokens["writerA"])
+                b,r = connect(browser,url,tokens["reader"])
+                try:
+                    body_p,body_r = open_body(p),open_body(r)
+                    assert body_p.locator("textarea").input_value() == "return + ;"
+                    save_text(body_p,edited)
+                    confirmed(r,implementation,"body:common","확정값 "+json.dumps(edited,ensure_ascii=False))
+                finally:a.close(); b.close()
+            corrected = review(5)
+            assert corrected["sourceApproval"] != digest
+            stale = command(5,digest,run=True)
+            assert stale.returncode != 0 and "Exact confirmed authored source approval required" in stale.stderr
+            result = command(5,corrected["sourceApproval"],run=True)
+            assert result.returncode == 0, result.stderr
+            receipt = json.loads(result.stdout)
+            try:
+                assert receipt["stdout"].splitlines() == ["count=27; pair=21; code=initial"]
+                assert snapshot(offline)==original
+            finally:shutil.rmtree(receipt["output"])
+        finally:shutil.rmtree(first_output)
+        print("PASS authored body/node: local-only drafts, conflict/stale, group boundary, exact review, invalid compile, previous artifact and restart")
+    finally:
+        browser.close()
 
 
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
@@ -346,12 +508,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         assert invalid.returncode != 0 and b"Target is not in the approved project mapping" in invalid.stderr
         assert snapshot(bad_store) == before
         print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
+        authored_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(source) + "/" in line for line in lines)
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

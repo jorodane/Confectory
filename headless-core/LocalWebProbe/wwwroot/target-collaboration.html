@@ -54,6 +54,7 @@ function render(field){
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':'복합 셀 삭제 저장';
 }
 function matchesInput(field,value){
+  if(field.type==='source')return field.input.value===String(value).replace(/\r\n?/g,'\n');
   if(field.type!=='int')return field.input.value===String(value);
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
 }
@@ -72,9 +73,10 @@ function setSaved(field,saved){
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const label=document.createElement('label');label.textContent=name;
-  const input=document.createElement(['bool','compound'].includes(saved.type)?'select':'input');
+  const input=document.createElement(saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
   if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
+  else if(saved.type==='source'){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else input.type=saved.type==='int'?'number':'text';
   input.value=String(saved.value);label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';

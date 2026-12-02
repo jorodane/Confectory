@@ -40,13 +40,54 @@ internal static class OverlayBuild
         }
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable")
+    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text);
+
+    static AuthoredChange[] AuthoredChanges(TargetProjectBaseline baseline, RevisionJournal journal)
     {
-        var (identity, inputs, values, graph, graphPath, count) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        return (baseline.Reconstruction?.AuthoredTargets() ?? []).Select(source =>
+            new AuthoredChange(source, journal.Get(source.Target).Value.GetString()!))
+            .Where(change => change.Source.Text != change.Text)
+            .OrderBy(change => change.Source.Target.ObjectId, StringComparer.Ordinal)
+            .ThenBy(change => change.Source.Target.FieldId, StringComparer.Ordinal).ToArray();
+    }
+
+    static string ConfirmedStateDigest(RevisionJournal journal, IEnumerable<RevisionTarget> targets) =>
+        JsonData.Digest(targets.OrderBy(target => target.ObjectId, StringComparer.Ordinal)
+            .ThenBy(target => target.FieldId, StringComparer.Ordinal)
+            .Select(target => new { target, saved = journal.Get(target) }).ToArray());
+
+    static string? AuthoredDigest(string identity, long revision, string state, AuthoredChange[] changes) =>
+        changes.Length == 0 ? null : JsonData.Digest(new
+        {
+            format = "confirmed-authored-v1", identity, revision, state,
+            changes = changes.Select(change => new { change.Source.Target, change.Text }).ToArray()
+        });
+
+    public static void InspectAuthored(string store, long revision, string approval)
+    {
+        var (identity, changes, digest) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        {
+            if (baseline.Reconstruction?.Selection is not { Authored: true } || baseline.Reconstruction.Approval != approval)
+                throw new InvalidOperationException("Exact authored project approval required");
+            var changed = AuthoredChanges(baseline, journal);
+            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, descriptors.Keys), changed));
+        });
+        Console.WriteLine(JsonSerializer.Serialize(new { identity, revision,
+            sourceApproval = digest,
+            changes = changes.Select(change => new { change.Source.Target, change.Text }) },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
+    {
+        var (identity, inputs, values, graph, graphPath, count, authoredChanges) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
                 throw new InvalidOperationException("Exact host input approval required");
+            var authored = AuthoredChanges(baseline, journal);
+            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, descriptors.Keys), authored) != sourceApproval)
+                throw new InvalidOperationException("Exact confirmed authored source approval required");
             if (!captured.ApprovedTargets().Contains(target, StringComparer.Ordinal))
                 throw new InvalidOperationException("Target is not in the approved project mapping");
             if (target == "linux" && !OperatingSystem.IsLinux())
@@ -65,11 +106,11 @@ internal static class OverlayBuild
                 confirmedGraph = compound.View(present);
             }
             else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
-            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type != OverlayCompound.Type)
+            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type))
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone()))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount);
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -101,12 +142,22 @@ internal static class OverlayBuild
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }
+            foreach (var edit in authoredChanges)
+            {
+                string path = Destination(edit.Source.Path);
+                byte[] bytes = edit.Source.Replace(files[path], edit.Text);
+                File.WriteAllBytes(path, bytes);
+                files[path] = bytes;
+            }
             if (graph is not null)
             {
                 string path = Destination(graphPath!);
-                byte[] graphBytes = Encoding.UTF8.GetBytes(graph.ToJsonString());
-                File.WriteAllBytes(path, graphBytes);
-                files[path] = graphBytes;
+                if (!System.Text.Json.Nodes.JsonNode.DeepEquals(graph, ObservedBlueprint.ParseObject(files[path])))
+                {
+                    byte[] graphBytes = Encoding.UTF8.GetBytes(graph.ToJsonString());
+                    File.WriteAllBytes(path, graphBytes);
+                    files[path] = graphBytes;
+                }
             }
 
             void VerifyFiles()
@@ -137,7 +188,7 @@ internal static class OverlayBuild
                 stdout = run.Stdout;
                 VerifyFiles();
             }
-            var receipt = new { identity, revision, count, approval = inputs.Approval, target, executed = execute, stdout, output = root,
+            var receipt = new { identity, revision, count, approval = inputs.Approval, sourceApproval, target, executed = execute, stdout, output = root,
                 report = report.DeepClone(), reconstructedSourceRevision = snapshot.Snapshot.Revision };
             string json = JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);
@@ -152,7 +203,10 @@ internal static class OverlayBuild
             var compound = baseline.Compound;
             if (compound?.Imported is not { } imported || implementation != compound.ObjectId)
                 throw new InvalidOperationException("Selected declared Blueprint required");
-            return (scope, imported, compound.View(journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean()));
+            var sources = new Dictionary<string, byte[]>(imported.Sources, StringComparer.Ordinal);
+            foreach (var edit in AuthoredChanges(baseline, journal).Where(edit => edit.Source.Target.ObjectId == compound.ObjectId && edit.Source.Node is not null))
+                sources[edit.Source.Node!] = edit.Source.Replace(sources[edit.Source.Node!], edit.Text);
+            return (scope, imported with { Sources = sources }, compound.View(journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean()));
         });
         var receipt = blueprint.Lower(graph);
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision, implementation, receipt.BodyHash, receipt.Nodes },

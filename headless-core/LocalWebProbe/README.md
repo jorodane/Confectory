@@ -1192,3 +1192,64 @@ refusal, wrong pack ID and escaping registry refusal, and a compile
 failure from an explicitly invalid Windows-specific body. On Linux
 it runs all three managed/launcher targets. On Windows the test runs
 portable and windows and checks the existing Linux-host restriction.
+
+### Confirmed authored text edits
+
+Add `--authored` to the existing inspect and approved-import
+commands to opt in to authored source editing. The approval digest
+includes this capability, so an approval for the declaration-only
+mode cannot authorize authored editing (and vice versa).
+
+The browser exposes targets using the real implementation ID and
+`body:<variant>` for each direct local C# body, or
+`node:<qualified-node-id>` for an existing authored node in the
+selected Blueprint. Each text target has its own confirmed version.
+Foreign packs remain read-only. The selected compound and all of its
+descendant code nodes are deliberately excluded from the editable
+target set: deletion cannot silently consume an overlapping child
+draft. Nodes outside that compound retain their exact source identity
+through deletion and Undo.
+
+The current editor accepts UTF-8 text up to 64 KiB without a leading
+BOM or embedded NUL. Browser textarea editing normalizes line endings
+to LF; an unchanged textarea does not create a delta. Reconstruction
+preserves the original body BOM and uses the existing lossless node
+source-token replacement, keeping its definition hash and surrounding
+JSON bytes. Reconstruction retains the exact graph bytes when there is
+no structural delta. Ordinary Save appends only the approved target text to the
+confirmed journal. It does not compile, modify a graph, or write the
+original source. Invalid C# is valid saved text.
+
+After stopping the server, an operator can inspect exact confirmed
+authored changes at the selected revision:
+
+```powershell
+dotnet $probe --inspect-overlay-authored $fixture $revision $digest
+```
+
+This local CLI returns the changed confirmed source texts and a
+separate `sourceApproval` digest binding the baseline identity, exact
+revision, all confirmed values/versions and source changes. Review
+the trusted text before supplying that digest explicitly:
+
+```powershell
+dotnet $probe --build-overlay-approved-test $fixture $revision $digest portable $sourceDigest
+dotnet $probe --run-overlay-approved-test $fixture $revision $digest portable $sourceDigest
+```
+
+The original approval alone cannot compile or run changed source.
+The source approval becomes stale when the confirmed state changes.
+Build-only does not run the application. Failed compilation creates
+no successful receipt and leaves previously successful artifacts
+intact. A text edit restored to the original approved bytes requires
+no additional source approval. There is no browser code-execution
+endpoint or automatic approval. The operator is responsible for
+trusting the local authored code; this is not a sandbox.
+
+The existing `reconstruction_overlay.py --approved` acceptance now
+also covers authored text proposals and rejection, local dirty
+tracking, conflicting/stale drafts, out-of-scope descendant refusal,
+independent compound removal, confirmed source inspection and
+explicit approval, invalid code persistence and compile diagnostics,
+last-good executable preservation, correction and restart. Native
+Windows runtime of this extension remains unverified here.

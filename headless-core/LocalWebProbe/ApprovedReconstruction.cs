@@ -1,8 +1,11 @@
 using Confectory.Core;
 using Confectory.Headless.Legacy;
+using System.Text.Json.Serialization;
+using Confectory.Headless.Core;
 
 internal sealed record ApprovedProjectSelection(string Project, string TargetDirectory,
-    string? Implementation, string? Cell, string? GraphPath);
+    string? Implementation, string? Cell, string? GraphPath,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Authored = false);
 
 internal sealed partial record ReconstructionInputs
 {
@@ -54,9 +57,9 @@ internal sealed partial record ReconstructionInputs
     }
 
     public static (DeclarationInventory Inventory, ReconstructionInputs Inputs) AdmitApproved(
-        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected)
+        string project, string? implementation, string? cell, Func<string, byte[]> observe, string? expected, bool authored = false)
     {
-        var (inventory, selection, files) = Capture(project, implementation, cell, observe);
+        var (inventory, selection, files, _) = Capture(project, implementation, cell, observe, authored);
         var tools = ToolNames.ToDictionary(name => name, name => JsonData.HashBytes(Resource(name)), StringComparer.Ordinal);
         string digest = ApprovalDigest(selection, files, tools);
         if (expected is not null && expected != digest)
@@ -76,17 +79,17 @@ internal sealed partial record ReconstructionInputs
     void VerifyApprovedSources()
     {
         var selection = Selection!;
-        var (_, actual, files) = Capture(selection.Project, selection.Implementation, selection.Cell,
+        var (_, actual, files, _) = Capture(selection.Project, selection.Implementation, selection.Cell,
             path => Files.TryGetValue(Canonical(path), out var bytes) ? bytes :
-                throw new InvalidDataException("Missing approved input"));
+                throw new InvalidDataException("Missing approved input"), selection.Authored);
         if (actual != selection || files.Count != Files.Count ||
             ToolHashes.Count != ToolNames.Length || ToolNames.Any(name => !ToolHashes.TryGetValue(name, out var hash) || hash.Length != 64) ||
             Approval != ApprovalDigest(actual, files, ToolHashes))
             throw new InvalidDataException("Approved reconstruction input identity changed");
     }
 
-    static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files)
-        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe)
+    static (DeclarationInventory Inventory, ApprovedProjectSelection Selection, Dictionary<string, byte[]> Files, AuthoredSourceTarget[] Authored)
+        Capture(string projectFile, string? implementation, string? cell, Func<string, byte[]> observe, bool authored)
     {
         projectFile = ApprovedPath("", projectFile, ".cproj");
         if ((implementation is null) != (cell is null))
@@ -146,6 +149,7 @@ internal sealed partial record ReconstructionInputs
                 throw new InvalidDataException("Registered declaration identity differs");
             declarations.Add(element.Id, (element, text, Parent(manifestPath)));
         }
+        var authoredTargets = new List<AuthoredSourceTarget>();
         ObservedBlueprint? blueprint = null;
         string? graphPath = null;
         foreach (var (id, row) in declarations)
@@ -160,7 +164,10 @@ internal sealed partial record ReconstructionInputs
                     throw new InvalidDataException("Unsupported implementation target variant");
                 if (body.SourceKind == "csharp")
                 {
-                    _ = Read(ApprovedPath(row.OwnerDirectory, body.Path, ".csbody"));
+                    string path = ApprovedPath(row.OwnerDirectory, body.Path, ".csbody");
+                    byte[] bytes = Read(path);
+                    if (authored && id.StartsWith(project.Namespace + "::", StringComparison.Ordinal))
+                        authoredTargets.Add(new(new(id, "body:" + variant), path, null, LegacyRead.Decode(bytes)));
                     continue;
                 }
                 if (body.SourceKind != "blueprint" || id != implementation ||
@@ -177,7 +184,14 @@ internal sealed partial record ReconstructionInputs
                     string path = node.Node["implementation"]?.GetValue<string>() ?? throw new InvalidDataException("Missing node record");
                     if (!path.EndsWith(".node.json", StringComparison.Ordinal))
                         throw new InvalidDataException("Expected authored node record");
-                    records.Add(node.Key, Read(ApprovedPath(Parent(graphPath), path, ".json")));
+                    string recordPath = ApprovedPath(Parent(graphPath), path, ".json");
+                    byte[] bytes = Read(recordPath);
+                    records.Add(node.Key, bytes);
+                    // The selected compound and every descendant remain read-only
+                    // for text edits, so structure removal cannot discard a draft.
+                    if (authored && !node.Key.StartsWith(cell! + "/", StringComparison.Ordinal))
+                        authoredTargets.Add(new(new(id, "node:" + node.Key), recordPath, node.Key,
+                            DirectNodeSave.SourceLiteral(bytes).Text));
                 }
                 blueprint = new(id, cell!, feature.Text, row.Text, graphBytes, records);
                 blueprint.Verify();
@@ -189,6 +203,14 @@ internal sealed partial record ReconstructionInputs
             string.IsNullOrWhiteSpace(project.Description) ? project.Namespace : project.Description,
             declarations.Values.Where(row => row.Element.Kind == "object").Select(row => row.Element.Id).Order(StringComparer.Ordinal).ToArray(),
             declarations.Values.Where(row => row.Element.Kind == "schema").Select(row => row.Element.Id).Order(StringComparer.Ordinal).ToArray(), blueprint);
-        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath), files);
+        if (authoredTargets.Any(target => !AuthoredSourceTarget.Valid(target.Text)))
+            throw new InvalidDataException("Authored source exceeds text editing limits");
+        return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored), files, authoredTargets.ToArray());
+    }
+    public AuthoredSourceTarget[] AuthoredTargets()
+    {
+        if (Selection is not { Authored: true } selection) return [];
+        return Capture(selection.Project, selection.Implementation, selection.Cell,
+            path => Files[Canonical(path)], true).Authored;
     }
 }
