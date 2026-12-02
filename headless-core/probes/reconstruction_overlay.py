@@ -35,10 +35,13 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None, integrated=False, trace_enabled=True, ready_timeout=30):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = str(sock.getsockname()[1])
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False, dynamic_fields=False, object_schema=None, pair_anchor=None, integrated=False, trace_enabled=True, ready_timeout=30, port_override=None):
+    if port_override is None:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = str(sock.getsockname()[1])
+    else:
+        port = str(port_override)
     args = ["--resume-project-overlay-test", str(store), port] if resume else [
         "--project-overlay-reconstruction-test", str(source), str(source / "project.cproj"), str(store), port]
     if approved and not resume:
@@ -353,6 +356,9 @@ def authored_acceptance(root, pw):
                     assert set(proposal)=={"kind","proposal","id","field","version","participant","vote","affected"}
                     assert {item["field"] for item in proposal["affected"]}=={"group","node:group/inner","node:group/tail"}
                     assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                    # The proof is complete; do not parse polling responses
+                    # after the context is intentionally closed.
+                    q.remove_listener("response",observe_notice)
                     gp.get_by_role("button",name="복합 셀 삭제 저장").click()
                     gq.get_by_role("button",name="승인").click()
                     confirmed(r,graph_id,"group","복합 셀 제거")  # rev 9
@@ -4233,6 +4239,203 @@ Console.WriteLine("relay="+(int)calls.Relay.Invoke({kind_a}Ids.FromId("ready"),{
 
 
 
+def panel_lifecycle_acceptance(root,pw):
+    """Independent real editor panels, delayed open/close, clean tab layout."""
+    global approval
+    source=root/"panel-lifecycle-source";store=root/"panel-lifecycle-store"
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",
+        str(source),str(project),str(store),"--integrated"]))["approval"]
+    ns="Integrated.App::";obj=ns+"Anchorone";func=ns+"BonusBody";graph=ns+"FirstBody";other=ns+"Other"
+    node="node:group/tail";graph_source='Console.WriteLine("panel cell"); return;'
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    a=browser.new_context();p=a.new_page();b=browser.new_context();q=b.new_page()
+    def login(page,url,token,navigate=True):
+        if navigate:page.goto(url)
+        page.locator("#token").fill(token);page.locator("#connect").click();page.locator("#workspace").wait_for()
+    def card(page,id):return page.locator(f'.window[data-id="{id}"]')
+    def open_id(page,id,wait=True):
+        page.locator("#objects").select_option(id);page.locator("#open").click()
+        if wait:card(page,id).wait_for()
+    def close_id(page,id,wait=True):
+        card(page,id).get_by_role("button",name="닫기",exact=True).click()
+        if wait:card(page,id).wait_for(state="detached")
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,id,name,value):confirmed(page,id,name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def layout(page):
+        return page.evaluate("()=>[...windows.values()].sort((a,b)=>a.order-b.order).map(row=>row.id)")
+    def verify_layout(page,ids):
+        page.wait_for_function("ids=>!openingIds.size&&ids.every(id=>windows.has(id))&&windows.size===ids.length",arg=ids)
+        assert layout(page)==ids
+    def disconnect(page):
+        page.locator("#disconnect").click();page.locator("#workspace").wait_for(state="hidden")
+    def post(page,path,token,session,body={}):
+        return page.evaluate("""async ([path,token,sid,body])=>(await fetch(path,{method:'POST',
+            headers:{Authorization:'Bearer '+token,'X-Target-Session':sid,'Content-Type':'application/json'},body:JSON.stringify(body)})).status""",
+            [path,token,session,body])
+    def held_route(page,path,id):
+        held=[]
+        def handler(route):
+            if route.request.post_data_json.get("id")==id:
+                response=route.fetch()
+                assert response.ok
+                held.append((route,response))
+            else:route.continue_()
+        page.route("**"+path,handler)
+        return held,handler
+    def release(page,path,held,handler):
+        assert len(held)==1
+        route,response=held.pop();route.fulfill(response=response);page.unroute("**"+path,handler)
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            port=int(url.rsplit(":",1)[1])
+            login(p,url,tokens["writerA"]);login(q,url,tokens["writerB"])
+            for page in(p,q):
+                for id in(obj,func,graph):open_id(page,id)
+                verify_layout(page,[obj,func,graph])
+            reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+            before=snapshot(store)
+            posts=[];events=[]
+            p.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+            def receive(response):
+                if "/api/events?" in response.url and response.ok:
+                    try:events.extend(response.json()["events"])
+                    except Exception as error:
+                        if "has been closed" not in str(error):raise
+            p.on("response",receive)
+            x=field(p,obj,"Count");y=field(p,func,"body:common");z=field(p,graph,node)
+            x.locator("input").fill("101");y.locator("textarea").fill("return 99;");z.locator("textarea").fill(graph_source)
+            assert not posts
+            # An actual open transaction has succeeded at the host, but its
+            # browser response is withheld. Unrelated notice/vote must progress.
+            held,handler=held_route(p,"/api/open",other)
+            open_id(p,other,False)
+            p.wait_for_function("id=>openingIds.has(id)",arg=other)
+            qrow=field(q,obj,"Count");qrow.locator("input").fill("202");save(qrow)
+            x.get_by_role("button",name="반박").wait_for(timeout=5000)
+            proposal=next(event for event in events if event.get("kind")=="proposal" and event.get("id")==obj)
+            assert proposal["field"]=="Count" and "value" not in proposal and "dirty" not in proposal
+            x.get_by_role("button",name="반박").click()
+            qrow.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+            assert snapshot(store)==before
+            assert x.locator("input").input_value()=="101" and qrow.locator("input").input_value()=="202"
+            assert y.locator("textarea").input_value()=="return 99;" and z.locator("textarea").input_value()==graph_source
+            # Still no response from the unrelated window. Another panel can
+            # actually confirm its own independent save now.
+            save(y);confirm(q,func,"body:common","return 99;")
+            assert x.locator("input").input_value()=="101" and z.locator("textarea").input_value()==graph_source
+            assert p.evaluate("id=>openingIds.has(id)",other)
+            release(p,"/api/open",held,handler);card(p,other).wait_for()
+            # Clean close must freeze this panel before waiting on the wire.
+            # Its subscription is gone on the server while another draft
+            # remains editable and savable in a different panel.
+            held,handler=held_route(p,"/api/close",other)
+            close_id(p,other,False)
+            p.wait_for_function("id=>windows.get(id)?.closing===true",arg=other)
+            assert field(p,other,"Name").locator("input").is_disabled()
+            assert x.locator("input").is_enabled() and z.locator("textarea").is_enabled()
+            open_id(q,other)
+            row=field(q,other,"Name");row.locator("input").fill("peer-only");save(row);confirm(q,other,"Name","peer-only")
+            save(z);confirm(q,graph,node,graph_source)
+            assert not any(event.get("id")==other and event.get("kind") in ("proposal","committed") for event in events)
+            assert x.locator("input").input_value()=="101"
+            release(p,"/api/close",held,handler);card(p,other).wait_for(state="detached")
+            # A lost close response must not leave an editable-but-unsubscribed
+            # panel. Retry the exact idempotent close, then fetch current data.
+            open_id(p,other);confirm(p,other,"Name","peer-only")
+            def lost_close(route):
+                if route.request.post_data_json.get("id")==other:
+                    assert route.fetch().ok
+                    route.abort()
+                else:route.continue_()
+            p.route("**/api/close",lost_close)
+            close_id(p,other,False)
+            p.wait_for_function("id=>windows.get(id)?.closeUncertain===true",arg=other)
+            assert field(p,other,"Name").locator("input").is_disabled()
+            assert x.locator("input").is_enabled() and x.locator("input").input_value()=="101"
+            p.unroute("**/api/close",lost_close);close_id(p,other)
+            open_id(p,other);confirm(p,other,"Name","peer-only");close_id(p,other)
+            # Dirty close and explicit disconnect are refused, preserving
+            # every draft and the session. Another clean panel can reopen.
+            close_id(p,obj,False);assert card(p,obj).is_visible() and x.locator("input").input_value()=="101"
+            p.locator("#disconnect").click();assert p.locator("#workspace").is_visible()
+            assert x.locator("input").input_value()=="101"
+            close_id(p,func);open_id(p,func);confirm(p,func,"body:common","return 99;")
+            qrow.get_by_role("button",name="초안 취소").click()
+            save(x);confirm(q,obj,"Count",101)
+            verify_layout(p,[obj,graph,func])
+            # Deliberate disconnect releases the live server membership; a
+            # new authentication restores only the same authorized layout.
+            old_session=p.evaluate("session")
+            saved_key=p.evaluate("layoutKey")
+            stored=p.evaluate("()=>JSON.parse(sessionStorage.getItem(layoutKey))")
+            assert stored==[obj,graph,func]
+            assert set(stored)==set(layout(p)) and all(isinstance(item,str) for item in stored)
+            disconnect(p)
+            assert post(p,"/api/close",tokens["writerA"],old_session,{"id":obj})==401
+            login(p,url,tokens["reader"],False)
+            verify_layout(p,[])
+            disconnect(p);login(p,url,tokens["limited"],False)
+            verify_layout(p,[])
+            allowed=p.locator("#objects option").first.get_attribute("value")
+            assert allowed!=graph
+            # Browser layout is not authority: even a stale or locally
+            # damaged list is filtered against the freshly authorized catalog.
+            # Disconnect remembers the current (empty) layout, so simulate
+            # a preexisting stale layout only after that clean release.
+            limited_key=p.evaluate("layoutKey")
+            disconnect(p);p.evaluate("([key,ids])=>sessionStorage.setItem(key,JSON.stringify(ids))",[limited_key,[graph,allowed]])
+            login(p,url,tokens["limited"],False);verify_layout(p,[allowed])
+            assert card(p,graph).count()==0 and not p.locator(f'#objects option[value="{graph}"]').count()
+            disconnect(p);login(p,url,tokens["writerA"],False)
+            verify_layout(p,[obj,graph,func])
+            confirm(p,obj,"Count",101);confirm(p,func,"body:common","return 99;");confirm(p,graph,node,graph_source)
+            assert p.evaluate("layoutKey")==saved_key
+            disconnect(p);disconnect(q)
+            assert snapshot(source)==original
+            if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+        # Same origin and tab, fresh server process, newly issued credentials.
+        # The panel set restores from browser metadata; values come from replay.
+        with server(source,store,resume=True,port_override=port) as (url,tokens,trace):
+            login(p,url,tokens["writerA"])
+            verify_layout(p,[obj,graph,func])
+            confirm(p,obj,"Count",101);confirm(p,func,"body:common","return 99;");confirm(p,graph,node,graph_source)
+            assert p.evaluate("layoutKey")==saved_key
+            disconnect(p)
+            # Clean page reload also preserves only the layout, not credentials.
+            p.reload();assert p.locator("#token").input_value()==""
+            login(p,url,tokens["writerA"],False);verify_layout(p,[obj,graph,func])
+            disconnect(p)
+        # Same project bytes but a different journal store and identical
+        # browser origin must not inherit the old store's workspace.
+        second=root/"panel-lifecycle-other-store"
+        approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",
+            str(source),str(project),str(second),"--integrated"]))["approval"]
+        with server(source,second,project=project,integrated=True,port_override=port) as (url,tokens,trace):
+            login(p,url,tokens["writerA"])
+            verify_layout(p,[])
+            assert p.evaluate("layoutKey")!=saved_key
+            disconnect(p)
+        assert snapshot(source)==original
+        import struct
+        raw=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(raw):
+            size,inverse=struct.unpack_from("<ii",raw,pos);assert inverse==~size
+            commits.append(json.loads(raw[pos+8:pos+8+size]));pos+=size+40
+        assert [c["Revision"] for c in commits]==[1,2,3,4]
+        changes=[c["Changes"] for c in commits]
+        assert all(len(item)==1 for item in changes)
+        assert {(c[0]["Target"]["ObjectId"],c[0]["Target"]["FieldId"]) for c in changes}=={
+            (obj,"Count"),(func,"body:common"),(graph,node),(other,"Name")}
+        print("PASS tab workspace: independent object/function/Blueprint drafts, delayed open and close, target-only rebuttal, unrelated confirmed saves, explicit release, role/store-scoped layout and restart")
+    finally:
+        a.close();b.close();browser.close()
+
+
 def initialized_project_acceptance(root,pw):
     """Host-created native blank project, no fixture or dummy object anchor."""
     global approval
@@ -4637,6 +4840,13 @@ def integrated_performance_acceptance(root, pw):
     print("PASS integrated performance: real-format admission, six editable windows, single-field durable journal deltas and restart; "+("Linux syscall audit" if not windows else "Windows syscall audit unavailable"), flush=True)
 
 
+if "--panels-only" in sys.argv[2:]:
+    assert approved, "--panels-only requires --approved"
+    with tempfile.TemporaryDirectory(prefix="confectory-panel-lifecycle-") as folder, sync_playwright() as pw:
+        panel_lifecycle_acceptance(Path(folder),pw)
+    sys.exit(0)
+
+
 if "--initialization-only" in sys.argv[2:]:
     assert approved, "--initialization-only requires --approved"
     with tempfile.TemporaryDirectory(prefix="confectory-project-init-") as folder, sync_playwright() as pw:
@@ -4881,13 +5091,14 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         object_removal_acceptance(root,pw)
         imported_object_removal_acceptance(root,pw)
         initialized_project_acceptance(root,pw)
+        panel_lifecycle_acceptance(root,pw)
         integrated_performance_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source",root/"new-project-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source",root/"new-project-source",root/"panel-lifecycle-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

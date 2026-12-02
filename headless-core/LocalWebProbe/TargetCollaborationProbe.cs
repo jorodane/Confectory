@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Confectory.Headless.Core;
@@ -31,6 +32,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly SemanticProjectCatalog catalog;
     readonly NominalTypeCatalog? nominal;
     readonly string projectName;
+    readonly string? workspaceKey;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
     readonly object gate = new();
@@ -105,6 +107,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
             }
             integrated=ObjectCreationSpec.Integrated(baseline.Reconstruction?.Selection?.ObjectSchema);
             projectName = baseline.Name;
+            // An opaque namespace for local panel layout only. Distinct
+            // private stores of the same baseline must not share a layout.
+            if(integrated)workspaceKey=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))+"\n"+scope)));
             objectFields = baseline.Objects.ToDictionary(item=>item.Id,item=>item.Fields,StringComparer.Ordinal);
             descriptors = baseline.Objects.SelectMany(item=>item.Fields.Select(field=>(new RevisionTarget(item.Id,field.Name),field)))
                 .ToDictionary(pair=>pair.Item1,pair=>pair.field);
@@ -256,7 +262,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
-                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated,
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey,
                 schemas=integrated?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[] });
         }
@@ -278,10 +284,19 @@ internal sealed class TargetCollaborationProbe : IDisposable
         long now=Now();
         foreach(var session in sessions.Values.Where(s=>now-s.LastSeen>=SessionSeconds*Stopwatch.Frequency).ToArray())
         {
-            if(session.Role.Write)foreach(var id in session.Open.ToArray())ChangeMembership(id);
-            sessions.Remove(session.Id);
+            ReleaseSession(session);
         }
         foreach(var proposal in proposals.Values.Where(p=>p.Expires<=now).ToArray())Cancel(proposal);
+    }
+    void ReleaseSession(Session session)
+    {
+        if(session.Role.Write)foreach(var id in session.Open.ToArray())ChangeMembership(id);
+        sessions.Remove(session.Id);
+    }
+    IResult Disconnect(Session session)
+    {
+        ReleaseSession(session);
+        return Results.Ok();
     }
     bool CanReadField(Role role,RevisionTarget target)=>descriptors.GetValueOrDefault(target)?.EnumId is not { } enumId||role.Read.Contains(enumId);
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&CanReadField(s.Role,target)&&
@@ -832,6 +847,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html"));
         app.MapPost("/api/connect",(HttpContext c)=>state.Connect(c));
+        app.MapPost("/api/disconnect",(HttpContext c)=>state.WithSession(c,state.Disconnect));
         app.MapPost("/api/open",(HttpContext c,OpenRequest request)=>state.WithSession(c,s=>state.Open(s,request)));
         app.MapPost("/api/close",(HttpContext c,OpenRequest request)=>state.WithSession(c,s=>state.Close(s,request)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));

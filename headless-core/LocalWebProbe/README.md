@@ -1219,6 +1219,48 @@ ordinary field Save, target-specific implementation, source-offline replay,
 and actual explicit Build/Run with the confirmed value. The focused
 `--initialization-only` option runs just this case.
 
+#### Independent editor panels and tab workspace restoration
+
+The integrated catalog already opens objects, schemas, implementations and
+Blueprints into independent subject panels in one session. A panel owns its
+own confirmed version, input and proposal state. The server records only
+authorized subject subscriptions; it does not receive a dirty list or draft
+values as part of opening/restoring a workspace.
+
+The local browser now remembers up to 64 open subject IDs in visual order
+in tab-scoped `sessionStorage`, keyed by the admitted private store identity
+and authenticated participant. After authenticating again at the same origin
+(port), only subjects present in the current authorized catalog are restored,
+using parallel ordinary open requests. Each panel gets a fresh confirmed
+snapshot, not cached values. The stored list contains **no input/source text,
+tokens, session IDs or revisions**. It is a tab layout rather than cross-device
+or durable project layout. Larger layouts report the 64-panel limit; a new
+store or another role does not inherit the previous layout.
+
+A clean panel freezes its input before starting a close request. An uncertain
+close response leaves that panel disabled until its idempotent close is retried;
+other panels remain usable. A dirty or negotiating panel cannot close.
+Incoming events wait only for opening subjects they affect, retaining order
+within overlapping subjects/proposals instead of pausing all other panels.
+A delayed unrelated open cannot hold an existing panel's vote or save.
+
+Use **접속 종료** to explicitly release the server session and retain its
+layout. This refuses if any panel contains a draft or unsettled proposal.
+After a clean reconnect the same tab restores its layout; server restart
+requires the newly issued token. Reload/navigation with unsaved work invokes
+the browser's best-effort leave warning. Draft text is deliberately not
+persisted across page reload or browser termination: keep the tab open or
+explicitly save/cancel first. Page-hide session release is best effort; an
+abruptly lost connection still uses the existing server session expiry and
+proposal cancellation. There is no automatic adoption of another active tab.
+
+The cumulative `--approved` acceptance includes actual object/function/
+Blueprint panels with simultaneous drafts, a held unrelated open response,
+target-only conflict/rebuttal and independent saves, held and lost close
+responses, dirty-close refusal, deliberate disconnect, permission-filtered
+layout restoration, same-origin server restart and disjoint store identity.
+The focused `--panels-only` option runs just this regression.
+
 #### Integrated project performance acceptance
 
 The same `--approved` command now includes a bounded performance scenario.
