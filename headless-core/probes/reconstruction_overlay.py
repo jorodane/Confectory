@@ -1700,6 +1700,181 @@ def object_removal_acceptance(root,pw):
         print("PASS object delete and repeated grouped Undo, original schema edge, consumer index, independent drafts, restart and actual Build/Run")
     finally:browser.close()
 
+def imported_object_removal_acceptance(root,pw):
+    global approval
+    source=root/"imported-removal-source";shutil.copytree(root/"offline-source",source)
+    project=source/project_name
+    tool="compiler" if (source/"compiler/pack.cpack").exists() else "target"
+    project.write_text(f"""project Sample.Warehouse version "1" {{
+      description "Imported removal acceptance";
+      standalone true; entry Sample.Warehouse::Main;
+      registry Confectory.Build.DotNet "{tool}/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+      target portable Confectory.Build.DotNet::Portable;
+      element SettingsSchema schema "settings-schema.celem"; element Settings object "settings.celem";
+      always Sample.Warehouse::Settings;
+      element Main function "main.celem"; element MainBody implementation "main-body.celem";
+      element SharedSchema schema "shared-schema.celem";
+      element SharedOne object "shared-one.celem"; element SharedTwo object "shared-two.celem";
+      always Sample.Warehouse::SharedOne; always Sample.Warehouse::SharedTwo;
+      element RefSchema schema "ref-schema.celem";
+      element RefOne object "ref-one.celem"; element RefTwo object "ref-two.celem";
+      element HolderSchema schema "holder-schema.celem"; element Holder object "holder.celem";
+      always Sample.Warehouse::Holder; always Sample.Warehouse::RefTwo;
+    }}""",encoding="utf-8")
+    (source/"main-body.celem").write_text('implementation Sample.Warehouse::MainBody for Sample.Warehouse::Main () -> int { body common "main.csbody"; }',encoding="utf-8")
+    (source/"main.csbody").write_text("return 0;",encoding="utf-8")
+    def id(name):return "Sample.Warehouse::"+name
+    for prefix in ("Shared","Ref"):
+        (source/(prefix.lower()+"-schema.celem")).write_text(f"schema {id(prefix+'Schema')} {{ field Count single general int; field Label single general string; }}",encoding="utf-8")
+        for suffix,count in (("One",3),("Two",7)):
+            (source/(prefix.lower()+"-"+suffix.lower()+".celem")).write_text(
+                f'object {id(prefix+suffix)} {{ use schema {id(prefix+"Schema")}; data Count = {count}; data Label = "{suffix}"; }}',encoding="utf-8")
+    (source/"holder-schema.celem").write_text(f"schema {id('HolderSchema')} {{ field Link single reference {id('RefSchema')}; }}",encoding="utf-8")
+    (source/"holder.celem").write_text(f"object {id('Holder')} {{ use schema {id('HolderSchema')}; data Link = {id('RefOne')}; }}",encoding="utf-8")
+    original=snapshot(source);store=root/"imported-removal-store"
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(project),str(store),"--schema-object-create="+object_id]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def listed(page,name):return page.locator("#objects option").get_by_text(id(name),exact=True)
+    def open_id(page,object_id):
+        page.locator("#objects option").get_by_text(object_id,exact=True).wait_for(state="attached")
+        page.locator("#objects").select_option(object_id);page.locator("#open").click()
+        page.locator(f'.window[data-id="{object_id}"]').wait_for()
+    def enter(url,token):
+        ctx=browser.new_context();page=ctx.new_page();page.goto(url);page.locator("#token").fill(token)
+        page.locator("#connect").click();page.locator("#scope").get_by_text("브라우저 전용 오버레이",exact=False).wait_for()
+        open_id(page,object_id);return ctx,page
+    def draft(page,mode,name):
+        row=field(page,object_id,"object:new");row.locator('[data-part="mode"]').select_option(mode)
+        row.locator('[data-part="schema-name"]').fill("SharedSchema")
+        if name is not None:row.locator('[data-part="name"]').fill(name)
+        return row
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def ready(page):page.wait_for_function("""()=>document.querySelector('.field[data-field="object:new"] [data-part="schema-name"]').value===''""")
+    def confirm(page,name,field_name,value):confirmed(page,id(name),field_name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def propose(page,token,target,version):
+        return page.evaluate("""async ([token,id,target,version])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+            body:JSON.stringify({id,field:target,version})});return [response.status,(await response.json().catch(()=>({}))).code??null]}""",
+            [token,object_id,target,version])
+    def build_state(revision,deleted,count):
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable"],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["executed"]
+            catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+            elements={row["id"]:row for row in catalog["elements"]}
+            assert set(elements[id("SharedSchema")]["schemaFields"])=={"Count","Label","Bonus"}
+            assert elements[id("SharedTwo")]["typedData"]["Count"]["scalar"]==22
+            assert elements[id("SharedTwo")]["typedData"]["Label"]["scalar"]=="independent"
+            assert elements[id("SharedTwo")]["typedData"]["Bonus"]["scalar"]==5
+            assert id("RefOne") in elements and id("Holder") in elements
+            if deleted:
+                assert id("SharedOne") not in elements
+                assert not (Path(receipt["output"])/"shared-one.celem").exists()
+                manifest=(Path(receipt["output"])/project_name).read_text(encoding="utf-8")
+                assert "element SharedOne " not in manifest and "always Sample.Warehouse::SharedOne;" not in manifest
+            else:
+                assert elements[id("SharedOne")]["typedData"]["Count"]["scalar"]==count
+                assert elements[id("SharedOne")]["typedData"]["Label"]["scalar"]=="One"
+                assert elements[id("SharedOne")]["typedData"]["Bonus"]["scalar"]==8
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+    try:
+        with server(source,store,selection=[],pair_anchor=object_id) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                for page in(p,q,r):
+                    for name in ("SharedOne","SharedTwo"):open_id(page,id(name))
+                before=snapshot(store)
+                for target in ("object:presence:RefSchema:RefOne","object:presence:SettingsSchema:Settings","object:presence:SharedSchema:RefOne"):
+                    assert propose(p,tokens["writerA"],target,0)[0]==403
+                assert snapshot(store)==before
+                row=draft(p,"field",None)
+                row.locator('[data-field-name="0"]').fill("Bonus");row.locator('[data-field-value="0"]').fill("5")
+                save(row);confirm(r,"SharedOne","Bonus",5);ready(p)
+                row=field(p,id("SharedOne"),"Bonus");row.locator("input").fill("8");save(row);confirm(r,"SharedOne","Bonus",8)
+                row=field(p,id("SharedOne"),"Count");row.locator("input").fill("11");save(row);confirm(r,"SharedOne","Count",11)
+                row=field(q,id("SharedTwo"),"Count");row.locator("input").fill("22");save(row);confirm(r,"SharedTwo","Count",22)
+                q.locator(f'.window[data-id="{object_id}"]').get_by_role("button",name="닫기",exact=True).click()
+                q.locator(f'.window[data-id="{object_id}"]').wait_for(state="detached")
+                dirty=field(q,id("SharedOne"),"Count");dirty.locator("input").fill("99")
+                independent=field(q,id("SharedTwo"),"Label");independent.locator("input").fill("independent")
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception:
+                                pass
+                    page.on("response",receive)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                row=draft(p,"delete-object","SharedOne")
+                before=snapshot(store);save(row);dirty.get_by_role("button",name="반박").click()
+                row.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                save(row);dirty.get_by_role("button",name="승인").click()
+                listed(r,"SharedOne").wait_for(state="detached");dirty.locator(".confirmed").get_by_text("필드 제거됨",exact=True).wait_for()
+                assert dirty.locator("input").input_value()=="99" and dirty.locator("input").is_disabled()
+                assert independent.locator("input").input_value()=="independent";ready(p)
+                proposal=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="object:presence:SharedSchema:SharedOne")
+                assert {(item["id"],item["field"]) for item in proposal["affected"]}=={
+                    (object_id,"object:presence:SharedSchema:SharedOne"),(id("SharedSchema"),"$consumer:"+id("SharedOne")),
+                    (id("SharedOne"),"$presence"),*((id("SharedOne"),name) for name in ("Count","Label","Bonus"))}
+                assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                save(independent);confirm(r,"SharedTwo","Label","independent")
+                assert propose(p,tokens["writerA"],"schema:field:SharedSchema:Extra",2)==[409,"pending_object_undo"]
+                assert propose(p,tokens["writerA"],"object:presence:SharedSchema:SharedOne",1)==[409,"stale_revision"]
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"imported-removal-offline";source.rename(offline)
+        build_state(6,True,11)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"])
+            try:
+                assert listed(p,"SharedOne").count()==0
+                open_id(p,id("SharedTwo"));confirm(p,"SharedTwo","Count",22);confirm(p,"SharedTwo","Label","independent")
+                row=draft(p,"restore-object","SharedOne");save(row);ready(p)
+                for page in(p,q):open_id(page,id("SharedOne"));confirm(page,"SharedOne","Count",11);confirm(page,"SharedOne","Bonus",8)
+                row=field(p,id("SharedOne"),"Count");row.locator("input").fill("33");save(row);confirm(q,"SharedOne","Count",33)
+                q.locator(f'.window[data-id="{object_id}"]').get_by_role("button",name="닫기",exact=True).click()
+                q.locator(f'.window[data-id="{object_id}"]').wait_for(state="detached")
+                dirty=field(q,id("SharedOne"),"Count");dirty.locator("input").fill("77")
+                row=draft(p,"delete-object","SharedOne");save(row);dirty.get_by_role("button",name="승인").click();ready(p)
+                listed(q,"SharedOne").wait_for(state="detached")
+                row=draft(p,"restore-object","SharedOne");save(row);dirty.get_by_role("button",name="승인").click();ready(p)
+                confirm(q,"SharedOne","Count",33);confirm(q,"SharedOne","Bonus",8)
+                assert dirty.locator("input").input_value()=="77"
+                save(dirty);dirty.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                dirty.get_by_role("button",name="초안 취소").click();assert dirty.locator("input").input_value()=="33"
+            finally:a.close();b.close()
+        build_state(10,False,33)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,id("SharedOne"));confirm(p,"SharedOne","Count",33);confirm(p,"SharedOne","Bonus",8)
+            finally:a.close()
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        lifecycle=[commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]=="object:presence:SharedSchema:SharedOne"]
+        assert [(commit["Changes"][0]["BaseVersion"],commit["Changes"][0]["Value"]) for commit in lifecycle]==[(0,False),(1,True),(2,False),(3,True)]
+        assert [next(change["Value"] for change in commit["Changes"] if change["Target"]["FieldId"]=="Count") for commit in lifecycle]==[None,11,None,33]
+        assert [len(commit["Changes"]) for commit in lifecycle]==[6,5,6,5]
+        assert [next(change["Value"]["Cycle"] for change in commit["Changes"] if change["Target"]["FieldId"]=="$object-archive") for commit in lifecycle[::2]]==[1,3]
+        print("PASS imported object delete/repeated grouped Undo, reference refusal, added fields, independent drafts, restart and actual Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -1916,12 +2091,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         imported_shared_schema_acceptance(root,pw)
         schema_removal_acceptance(root,pw)
         object_removal_acceptance(root,pw)
+        imported_object_removal_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

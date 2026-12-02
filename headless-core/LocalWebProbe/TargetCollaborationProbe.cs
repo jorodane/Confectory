@@ -123,6 +123,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true, onApplied: creation is null ? null : creation.ObserveApplied);
                 if (creation is not null)
                 {
+                    foreach(string id in creation.ImportedDeleted(journal))
+                    {
+                        foreach(var field in objectFields[id])descriptors.Remove(new(id,field.Name));
+                        objectFields.Remove(id);
+                    }
                     foreach(var addition in creation.ImportedAdditions(journal))
                     foreach(var (id,value) in addition.Values)
                     {
@@ -146,7 +151,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         objectFields.Add(id,fields);
         foreach(var field in fields) descriptors.Add(new(id,field.Name),field);
         // Only the existing full-project roles acquire the new declaration.
-        foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader")) role.Read.Add(id);
+        if(!creation.ImportedObject(id))
+            foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader")) role.Read.Add(id);
     }
 
     void AddRole(string name,string[] ids,bool write)

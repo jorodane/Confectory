@@ -1526,7 +1526,7 @@ fields, replay and actual Build/Run. Native Windows remains unverified.
 #### Existing local shared schema additions
 
 The same opt-in approved project and `--schema-object-create` scope
-admits existing local shared schemas for **field addition only**. At
+admits existing local shared schemas for **field addition** and, under the closed reference proof below, eligible existing object deletion/Undo. At
 admission/replay, exact captured declarations seed the existing semantic
 consumer index. A schema must have at least two consumers, 1–31 explicit
 single general `int`, `string` or `bool` fields, no parent or schema
@@ -1541,7 +1541,7 @@ schema capability is reconstructed from identical pinned input bytes on
 restart rather than stored as a mutable client claim.
 
 The existing anchor form lists eligible imported schema names as
-`imported, field addition only`. The same target-only negotiation identifies
+`imported, field addition only` or lists the exact eligible object delete/Undo IDs. The same target-only negotiation identifies
 the schema field and every consumer field; the other client's local draft
 comparison and explicit rebuttal behavior is unchanged. A successful
 atomic journal record adds the definition, independent initial values for
@@ -1556,14 +1556,13 @@ Builder. This is not a source export or a live code migration.
 
 The cumulative `--approved` test imports a shared schema with two original
 objects, rejects an inherited consumer graph and unsupported imported
-remove/reuse/delete commands, tests same-target rebuttal without writes,
+remove/reuse/delete commands in the opaque authored scope, tests same-target rebuttal without writes,
 consumer-only target approval, independent dirty value saves, stale
 version refusal, exact journal grouping, restart with the original source
 unavailable, further addition and actual Build/Run. Linux Chromium and
 source-read/compiler/project-DLL trace checks apply. Native Windows
 execution of this increment is pending. Imported single-consumer schemas,
-inherited/mixed/external schema evolution, imported object creation/reuse,
-deletion/Undo, field removal and general reference migration are outside
+inherited/mixed/external schema evolution, imported object creation/reuse, unsupported imported object deletion/Undo, field removal and general reference migration are outside
 this slice; earlier direct/specialized paths are unchanged.
 
 #### Reference-closed field removal and grouped Undo
@@ -1608,10 +1607,18 @@ schema/element deletion, type migration, or source export is introduced.
 #### Reference-closed object deletion and grouped Undo
 
 In the same closed reference-proof scope, objects created in the approved
-overlay can now be deleted and restored repeatedly. Imported/baseline
-objects (including the collaboration anchor), objects with opaque authored
-references, and external/inherited declarations are not admitted to this
-operation. The source project is never changed.
+overlay and eligible imported existing objects can now be deleted and
+restored repeatedly. Imported candidates must first satisfy the shared
+primitive schema admission above, and then the same closed execution
+proof plus absence of semantic incoming references in the admitted
+declarations: parent, uses/contains, module/provider/import edges, nominal
+types and nested typed reference data. Any opaque declaration metadata
+excludes imported deletion in this slice. The
+project entry, target and anchor identities are excluded. The original
+registration and schema use constitute the immutable imported declaration
+claim; neither is rewritten by Save. Objects referenced by other
+declarations, unproven schemas, opaque authored code or external packs
+remain refused. The source project is never changed.
 
 The anchor form offers explicit **object deletion** and **object deletion
 grouped Undo**. Both address the stable target
@@ -1637,10 +1644,20 @@ While an object is deleted, schema field changes are refused with
 unchanged schema remains possible. Object deletion is also blocked while
 a field Undo is outstanding. Explicit Build reconstructs the active
 objects only, retaining the schema declaration even if its original
-owner is deleted. No permanent destructive purge, reference migration or
-imported declaration deletion is performed.
+owner is deleted. For imported objects it omits the exact object
+registration, source and any matching always-include entries from the
+private Build tree; the manifest is reconstructed from the admitted parser
+model and checked for equivalent unrelated meaning. Undo reconstructs the
+original declaration and schema edge with the last confirmed typed values
+(including fields added before removal). No permanent destructive purge,
+source write-back, reference migration or arbitrary imported deletion is
+performed.
 
 The approved cumulative acceptance verifies repeated delete/Undo, actual
 Build/Run with the original schema owner omitted and then restored,
 independent edits, stale revisions, parked drafts and reference refusal.
+It also verifies existing shared objects, typed reference rejection,
+consumer-only rebuttal/approval, a field added before removal, repeated
+Undo using the newest archive, source/manifest byte preservation and
+actual Build/Run with the imported registration omitted and restored.
 Native Windows execution remains pending.

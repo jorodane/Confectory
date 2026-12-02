@@ -83,9 +83,54 @@ internal static class OverlayBuild
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
+    static void RemoveImportedObjects(string path,Dictionary<string,byte[]> files,string[] deleted)
+    {
+        // Private Build tree only. Reconstruct the entire known manifest
+        // grammar from the admitted parser model, not a regex or text diff.
+        byte[] original=files[path];
+        var project=new Parser(LegacyRead.Decode(original),path).ParseManifest();
+        foreach(string id in deleted)
+        {
+            string prefix=project.Namespace+"::";
+            if(!id.StartsWith(prefix,StringComparison.Ordinal)||project.Entry==id||
+                project.Targets.Values.Any(target=>target.Id==id)||
+                !project.Elements.Remove(id[prefix.Length..],out var locator)||locator.Kind!="object")
+                throw new InvalidDataException("Imported object removal registration mismatch");
+            string objectPath=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!,locator.Path));
+            if(!files.Remove(objectPath,out var bytes)||new Parser(LegacyRead.Decode(bytes),objectPath).ParseElement().Id!=id)
+                throw new InvalidDataException("Imported object removal source mismatch");
+            File.Delete(objectPath);
+            project.Always.RemoveAll(reference=>reference.Id==id);
+        }
+        string Q(string value)=>JsonSerializer.Serialize(value);
+        var text=new StringBuilder();
+        text.AppendLine($"project {project.Namespace} version {Q(project.Version)} {{");
+        if(project.Description.Length!=0)text.AppendLine($"description {Q(project.Description)};");
+        if(project.Standalone is bool standalone)text.AppendLine($"standalone {(standalone?"true":"false")};");
+        if(project.Entry is { } entry)text.AppendLine($"entry {entry};");
+        foreach(var (name,value) in project.Dependencies)text.AppendLine($"dependency {name} version {Q(value.Version)};");
+        foreach(var (name,value) in project.Registry)text.AppendLine($"registry {name} {Q(value.Path)};");
+        foreach(var (name,value) in project.Targets)text.AppendLine($"target {name} {value.Id};");
+        foreach(var (name,value) in project.Elements)text.AppendLine($"element {name} {value.Kind} {Q(value.Path)};");
+        foreach(var reference in project.Always)text.AppendLine($"always {reference.Id};");
+        text.AppendLine("}");
+        byte[] reconstructed=LegacyRead.Encode(text.ToString(),LegacyRead.HasBom(original));
+        var parsed=new Parser(LegacyRead.Decode(reconstructed),path).ParseManifest();
+        string SemanticManifest(Manifest value)=>JsonSerializer.Serialize(new{
+            value.Kind,value.Namespace,value.Version,value.Description,value.Standalone,value.Entry,
+            Elements=value.Elements.Select(row=>new{row.Key,row.Value.Kind,row.Value.Path}),
+            Dependencies=value.Dependencies.Select(row=>new{row.Key,row.Value.Version}),
+            Registry=value.Registry.Select(row=>new{row.Key,row.Value.Path}),
+            Targets=value.Targets.Select(row=>new{row.Key,row.Value.Id}),
+            Always=value.Always.Select(row=>row.Id)});
+        if(SemanticManifest(project)!=SemanticManifest(parsed))
+            throw new InvalidDataException("Imported object removal changed unrelated manifest meaning");
+        File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
+    }
+
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -111,16 +156,18 @@ internal static class OverlayBuild
                 confirmedGraph = compound.View(present);
             }
             else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
-            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
+            var creation = captured.ObjectCreation();
+            var deleted = creation?.ImportedDeleted(journal) ?? [];
+            var deletedIds=deleted.ToHashSet(StringComparer.Ordinal);
+            var edits = descriptors.Where(pair => !deletedIds.Contains(pair.Key.ObjectId) && pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone()))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
-            var creation = captured.ObjectCreation();
             var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name, Present:creation.Present(journal,name), Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects, creation?.ImportedAdditions(journal).ToArray() ?? []);
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas, creation, objects, creation?.ImportedAdditions(journal).ToArray() ?? [], deleted);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -142,6 +189,7 @@ internal static class OverlayBuild
             }
             byte[] ReadCaptured(string path) => files.TryGetValue(path, out var bytes)
                 ? bytes : throw new IOException("Unapproved reconstruction input");
+            if(importedDeleted.Length!=0)RemoveImportedObjects(manifest,files,importedDeleted);
             foreach (var edit in values)
             {
                 var read = new LegacyRead(manifest, rawReader: ReadCaptured);
@@ -213,6 +261,17 @@ internal static class OverlayBuild
             foreach (var edit in values)
                 if (!JsonElement.DeepEquals(snapshot.Registry!.Get(edit.Key.ObjectId, "object").Data[edit.Key.FieldId].Scalar!.Value, edit.After))
                     throw new InvalidDataException("Reconstructed scalar does not match confirmed revision");
+            foreach(string id in importedDeleted)
+                if(snapshot.Snapshot.Elements.Any(row=>row.Declaration.Id==id))
+                    throw new InvalidDataException("Removed imported object was reconstructed");
+            foreach(var item in importedAdditions)
+            {
+                var schema=snapshot.Registry!.Get(item.Schema,"schema");
+                if(!schema.Fields.TryGetValue(item.Name,out var field)||field.Type!=item.Type||
+                    field.Kind!="general"||field.Cardinality!="single"||item.Values.Any(pair=>
+                        !JsonElement.DeepEquals(snapshot.Registry.Get(pair.Key,"object").Data[item.Name].Scalar!.Value,pair.Value)))
+                    throw new InvalidDataException("Reconstructed imported field does not match confirmed revision");
+            }
             foreach (var item in createdObjects)
             {
                 var schema=snapshot.Registry!.Get(creationSpec!.SchemaFor(item.Name),"schema");

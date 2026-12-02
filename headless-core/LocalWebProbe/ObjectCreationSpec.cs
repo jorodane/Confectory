@@ -24,7 +24,7 @@ internal sealed class ObjectCreationSpec
     const string PresencePrefix = "object:presence:";
     const string ObjectArchive = "$object-archive";
     public bool RemovalProof { get; }
-    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false);
+    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null);
     sealed record EvolutionState(int Consumers,Dictionary<string,string> Fields,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,string>? Removed=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? Deleted=null);
@@ -40,6 +40,7 @@ internal sealed class ObjectCreationSpec
     readonly Dictionary<string,List<string>> consumersBySchema = new(StringComparer.Ordinal);
     readonly Dictionary<string,ImportedSchema> importedSchemas = new(StringComparer.Ordinal);
     readonly Dictionary<string,ImportedSchema> importedConsumers = new(StringComparer.Ordinal);
+    readonly HashSet<string> importedDeletable = new(StringComparer.Ordinal);
     sealed record ImportedSchema(string Id,string Name,string[] Members,Dictionary<string,string> Fields);
     public sealed record ImportedAddition(string Schema,string Name,string Type,Dictionary<string,JsonElement> Values);
 
@@ -71,9 +72,39 @@ internal sealed class ObjectCreationSpec
                 schema.Fields.ToDictionary(row=>row.Key,row=>row.Value.Type,StringComparer.Ordinal));
             importedSchemas.Add(schema.Id,imported);
             consumersBySchema.Add(schema.Id,imported.Members.ToList());
-            foreach(string member in imported.Members)importedConsumers.Add(member,imported);
+            foreach(string member in imported.Members)
+            {
+                importedConsumers.Add(member,imported);
+                // The same closed authored/pack proof used for overlay object
+                // removal, plus every original semantic reference edge.
+                if(RemovalProof&&member!=Anchor&&project.Entry!=member&&
+                    !declarations.Any(row=>row.Values.Count!=0)&&
+                    !project.Targets.Values.Any(target=>target.Id==member)&&
+                    !declarations.Any(row=>References(row,member)))
+                    importedDeletable.Add(member);
+            }
         }
     }
+    static bool References(Element row,string id)
+    {
+        bool Datum(SchemaDatum datum)=>datum.Reference==id||
+            (datum.Items?.Any(Datum)??false)||(datum.Members?.Values.Any(Datum)??false);
+        bool Signature(FunctionSignature? signature)=>signature is not null&&
+            InformationStructs.SignatureTypes(signature).Any(type=>InformationStructs.MatchesType(id,type));
+        return row.Parent==id||row.Function==id||
+            row.Modules.Concat(row.Includes).Concat(row.Uses).Concat(row.Contains)
+                .Concat(row.Defaults.Values).Concat(row.Provides.Values).Any(reference=>reference.Id==id)||
+            row.Requires.ContainsKey(id)||row.Defaults.ContainsKey(id)||row.Provides.ContainsKey(id)||
+            row.Fields.Values.Any(field=>field.Type==id)||
+            row.Imports.Values.Any(import=>import.Id==id||import.Scope==id||Signature(import.Signature))||
+            Signature(row.Signature)||row.Requires.Values.Any(required=>Signature(required.Signature))||
+            row.Data.Values.Any(Datum);
+    }
+    bool ImportedPresence(string key)=>IsPresence(key)&&importedDeletable.Contains(Id(key))&&
+        importedConsumers[Id(key)].Id==SchemaFor(key);
+    public bool ImportedObject(string id)=>importedConsumers.ContainsKey(id);
+    public string[] ImportedDeleted(RevisionJournal journal)=>importedSchemas.Values.SelectMany(schema=>
+        SchemaViewFor("field:"+schema.Name+":_",journal)!.Deleted??[]).Order(StringComparer.Ordinal).ToArray();
     // Bind the parsed proof to the actual published writable scalar projection.
     public void ValidateImportedProjection(IEnumerable<TargetProjectObject> projection)
     {
@@ -89,7 +120,7 @@ internal sealed class ObjectCreationSpec
         {
             var current=SchemaViewFor("field:"+schema.Name+":_",journal)!;
             foreach(var field in current.Fields.Where(row=>!schema.Fields.ContainsKey(row.Key)).OrderBy(row=>row.Key,StringComparer.Ordinal))
-                yield return new(schema.Id,field.Key,field.Value,schema.Members.ToDictionary(id=>id,
+                yield return new(schema.Id,field.Key,field.Value,schema.Members.Where(id=>!(current.Deleted?.Contains(id,StringComparer.Ordinal)??false)).ToDictionary(id=>id,
                     id=>journal.Get(new(id,field.Key)).Value.Clone(),StringComparer.Ordinal));
         }
     }
@@ -202,7 +233,7 @@ internal sealed class ObjectCreationSpec
         if(key is not {Length:>0 and <=104})return false;
         var parts=Parts(key);
         if(parts is [var schema,var obj])return schema!=obj&&CanName(schema)&&CanName(obj);
-        if(parts is [("use" or "presence"),var used,var added])return used!=added&&CanName(used)&&CanName(added);
+        if(parts is [("use" or "presence"),var used,var added])return used!=added&&CanName(used)&&CanName(added)||ImportedPresence(key);
         return parts is [("field" or "remove" or "restore"),var owner,var field]&&(CanName(owner)||parts[0]=="field"&&importedSchemas.ContainsKey(Qualified(owner)))&&field.Length<=64&&
             Regex.IsMatch(field,@"\A[A-Za-z_][A-Za-z_0-9]*\z",RegexOptions.CultureInvariant);
     }
@@ -233,8 +264,9 @@ internal sealed class ObjectCreationSpec
         {
             var entry=get(EvolutionTarget(key));
             var current=entry?.Value.Deserialize<EvolutionState>();
-            return new(imported.Name,schema,imported.Members[0],imported.Members.Length,entry?.Version??0,
-                current?.Fields??imported.Fields,AddOnly:true);
+            return new(imported.Name,schema,imported.Members[0],current?.Consumers??imported.Members.Length,entry?.Version??0,
+                current?.Fields??imported.Fields,Deleted:current?.Deleted,AddOnly:true,
+                Deletable:imported.Members.Where(importedDeletable.Contains).Select(id=>id[(projectNamespace.Length+2)..]).ToArray());
         }
         var claim=get(new(schema,Claim));
         if(claim?.Value.GetString() is not { } origin||!CanKey(origin)||IsEvolution(origin)||SchemaFor(origin)!=schema ||
@@ -261,7 +293,7 @@ internal sealed class ObjectCreationSpec
         if(IsPresence(key))
         {
             if(!RemovalProof)return "reference_unverified";
-            if(Consumers(key,schema) is null || !journal.Contains(new(Id(key),Claim)) ||
+            if(Consumers(key,schema) is null || (!ImportedPresence(key)&&!journal.Contains(new(Id(key),Claim))) ||
                 SchemaForObject(journal,Id(key))!=schema.Id)return "unverified_consumers";
         }
         if(IsField(key)&&Consumers(key,schema) is null)return "unverified_consumers";
@@ -328,7 +360,7 @@ internal sealed class ObjectCreationSpec
             Fields.TryGetValue(target.FieldId, out var type) && TargetProjectBaseline.AdmissibleEdit(type, value));
     public bool JournalSpecialValue(RevisionTarget target,JsonElement value)=>Pair&&RemovalProof&&
         (MarkerName(target) is { } key&&IsPresence(key)&&value.ValueKind is JsonValueKind.True or JsonValueKind.False ||
-         ObjectName(target.ObjectId) is not null&&((target.FieldId.StartsWith(ArchivePrefix,StringComparison.Ordinal)||target.FieldId==ObjectArchive)&&value.ValueKind==JsonValueKind.Object ||
+         (ObjectName(target.ObjectId) is not null||importedDeletable.Contains(target.ObjectId))&&((target.FieldId.StartsWith(ArchivePrefix,StringComparison.Ordinal)||target.FieldId==ObjectArchive)&&value.ValueKind==JsonValueKind.Object ||
          target.FieldId is not (Claim or Evolution)&&value.ValueKind==JsonValueKind.Null));
     public bool CanInitialize(RevisionTarget target, JsonElement value) => ValidMarker(target,value) || ValidField(target,value) || JournalSpecialValue(target,value) ||
         Pair && ObjectName(target.ObjectId) is not null && target.FieldId==Claim && value.ValueKind==JsonValueKind.String && CanKey(value.GetString());
@@ -354,8 +386,8 @@ internal sealed class ObjectCreationSpec
         if(IsPresence(key))
         {
             if(!RemovalProof||removed.Count!=0||Consumers(key,schema) is not { } members||
-                get(new(Id(key),Claim))?.Value.GetString() is not { } origin||!CanKey(origin)||IsField(origin)||IsPresence(origin)||
-                Id(origin)!=Id(key)||SchemaFor(origin)!=schema.Id||get(Marker(origin)) is null)return null;
+                (!ImportedPresence(key)&&(get(new(Id(key),Claim))?.Value.GetString() is not { } origin||!CanKey(origin)||IsField(origin)||IsPresence(origin)||
+                Id(origin)!=Id(key)||SchemaFor(origin)!=schema.Id||get(Marker(origin)) is null)))return null;
             string objectId=Id(key);
             bool present=!deleted.Contains(objectId);
             if(present!=members.Contains(objectId,StringComparer.Ordinal)||value.GetBoolean()==present)return null;
@@ -481,7 +513,7 @@ internal sealed class ObjectCreationSpec
             if(importedSchemas.ContainsKey(change.Target.ObjectId))return false;
             if(importedConsumers.TryGetValue(change.Target.ObjectId,out var imported))
                 return state.ContainsKey(change.Target)&&View("field:"+imported.Name+":_",item=>state.TryGetValue(item,out var found)?found:null) is { } current&&
-                    current.Fields.TryGetValue(change.Target.FieldId,out var importedType)&&TargetProjectBaseline.AdmissibleEdit(importedType,change.Value);
+                    !(current.Deleted?.Contains(change.Target.ObjectId,StringComparer.Ordinal)??false)&&current.Fields.TryGetValue(change.Target.FieldId,out var importedType)&&TargetProjectBaseline.AdmissibleEdit(importedType,change.Value);
             if(ObjectName(change.Target.ObjectId) is not { } name)return true;
             if(!Pair)return state.ContainsKey(Marker(name)) && state.ContainsKey(change.Target);
             if(change.Target.FieldId is Claim or Evolution or ObjectArchive || change.Target.FieldId.StartsWith(ArchivePrefix,StringComparison.Ordinal) || !state.ContainsKey(change.Target) ||
@@ -497,7 +529,9 @@ internal sealed class ObjectCreationSpec
         .Select(MarkerName).OfType<string>().Where(key=>!IsField(key)&&!IsPresence(key)).Order(StringComparer.Ordinal);
     public bool Present(RevisionJournal journal,string key)=>!Pair||!(SchemaViewFor(key,journal)?.Deleted?.Contains(Id(key),StringComparer.Ordinal)??false);
     public IReadOnlyDictionary<string,string> ConfirmedDefinition(RevisionJournal journal,string name) => Pair?SchemaViewFor(name,journal)!.Fields:Definition(journal.Get(Marker(name)).Value);
-    public string? SchemaForObject(RevisionJournal journal,string id) => Pair && journal.Contains(new(id,Claim)) &&
+    public string? SchemaForObject(RevisionJournal journal,string id) =>
+        importedConsumers.TryGetValue(id,out var imported)?imported.Id:
+        Pair && journal.Contains(new(id,Claim)) &&
         journal.Get(new(id,Claim)).Value.GetString() is { } key && Id(key)==id ? SchemaFor(key) : null;
     public TargetProjectField[] ObjectFields(RevisionJournal journal,string name) => ConfirmedDefinition(journal,name).Select(pair =>
         new TargetProjectField(pair.Key,pair.Value,true,journal.Get(new(Id(name),pair.Key)).Value)).ToArray();
