@@ -115,7 +115,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             try
             {
                 journal = new RevisionJournal(journalFile, create, scope, initial,
-                    Valid, () =>
+                    (target,value)=>Valid(target,value)||creation?.JournalSpecialValue(target,value)==true, () =>
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
@@ -328,7 +328,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(creation?.BlockReason(target,journal) is { } blocked)
-            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":"Unavailable declaration",code=blocked});
+            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before adding a consumer":"Unavailable declaration",code=blocked});
         if(Version(target)!=input.Version || creation?.MarkerName(target) is { } key && !creation.IsEvolution(key) && input.Version!=0)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
@@ -338,9 +338,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var basis = Basis(target);
         if(!basis.SequenceEqual(input.Basis ?? []))
             return Results.Conflict(new {error="Stale structural dependency revision",code="stale_revision"});
-        if(pending.ContainsKey(target) || relations.Related(target).Any(pending.ContainsKey) || creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)))
-            return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         var affected=Affected(target);
+        if(pending.ContainsKey(target) || relations.Related(target).Any(pending.ContainsKey) ||
+            creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)) ||
+            affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
+            proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)))
+            return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
             Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
@@ -429,24 +432,36 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 string? createdId=null;
                 if(creation!.IsField(createdName))
                 {
-                    var addition=SchemaAddTarget.Read(stored);
+                    bool removed=creation.IsRemove(createdName);
+                    string fieldName=p.Affected[0].Field;
+                    var schema=creation.SchemaViewFor(createdName,journal)!;
                     // Every object field in the validated transaction becomes
-                    // visible only after the durable grouped append.
+                    // visible/unavailable only after the durable grouped append.
                     var addedFields=new List<CreatedField>();
                     foreach(var added in p.Affected.Skip(1))
                     {
                         var addedTarget=new RevisionTarget(added.Id,added.Field);
-                        var field=new TargetProjectField(addition.Name,addition.Type,true,journal.Get(addedTarget).Value);
-                        objectFields[added.Id]=[..objectFields[added.Id],field];
-                        descriptors.Add(addedTarget,field);
-                        addedFields.Add(new(added.Id,addition.Name,journal.Get(addedTarget).Version,addition.Type,field.Value));
+                        var savedField=journal.Get(addedTarget);
+                        string type;
+                        if(removed)
+                        {
+                            type=descriptors[addedTarget].Type;
+                            descriptors.Remove(addedTarget);
+                            objectFields[added.Id]=objectFields[added.Id].Where(field=>field.Name!=fieldName).ToArray();
+                        }
+                        else
+                        {
+                            type=schema.Fields[fieldName];
+                            var field=new TargetProjectField(fieldName,type,true,savedField.Value);
+                            objectFields[added.Id]=[..objectFields[added.Id],field];
+                            descriptors.Add(addedTarget,field);
+                        }
+                        addedFields.Add(new(added.Id,fieldName,savedField.Version,type,savedField.Value));
                     }
-                    // One notice per session avoids overrunning the bounded
-                    // event queue when many opened objects share one schema.
                     foreach(var recipient in sessions.Values)
                     {
                         var visible=addedFields.Where(field=>recipient.Open.Contains(field.Id)&&recipient.Role.Read.Contains(field.Id)).ToArray();
-                        if(visible.Length!=0)Emit(recipient,new(visible[0].Id,addition.Name),new FieldsCreatedNotice("fields-created",visible));
+                        if(visible.Length!=0)Emit(recipient,new(visible[0].Id,fieldName),new FieldsCreatedNotice(removed?"fields-removed":"fields-created",visible));
                     }
                 }
                 else

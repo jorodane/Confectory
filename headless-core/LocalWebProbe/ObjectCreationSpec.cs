@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Confectory.Core;
 using Confectory.Headless.Core;
@@ -17,8 +18,14 @@ internal sealed class ObjectCreationSpec
     const string Evolution = "$schema-state";
     const string UsePrefix = "reuse:create:";
     const string FieldPrefix = "schema:field:";
-    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields);
-    sealed record EvolutionState(int Consumers,Dictionary<string,string> Fields);
+    const string RemovePrefix = "schema:remove:";
+    const string RestorePrefix = "schema:restore:";
+    const string ArchivePrefix = "$removed:";
+    public bool RemovalProof { get; }
+    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null);
+    sealed record EvolutionState(int Consumers,Dictionary<string,string> Fields,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,string>? Removed=null);
+    sealed record RemovedField(string Type,Dictionary<string,JsonElement> Values);
     public const string PairScope = "@pair:";
     public bool Pair { get; }
     readonly HashSet<string> reserved;
@@ -50,9 +57,10 @@ internal sealed class ObjectCreationSpec
     public IReadOnlyDictionary<string,string> Fields { get; }
 
     ObjectCreationSpec(string projectNamespace, string anchor, string schema,
-        Dictionary<string,string> fields, IEnumerable<string> names, IEnumerable<string> paths, bool pair = false)
+        Dictionary<string,string> fields, IEnumerable<string> names, IEnumerable<string> paths, bool pair = false, bool removalProof = false)
     {
         Pair = pair;
+        RemovalProof=removalProof;
         this.projectNamespace = projectNamespace;
         Anchor = anchor;
         Schema = schema;
@@ -62,7 +70,7 @@ internal sealed class ObjectCreationSpec
     }
 
     public static ObjectCreationSpec Admit(Manifest project, string path, string schemaId,
-        Element[] declarations, IEnumerable<string> paths)
+        Element[] declarations, IEnumerable<string> paths, bool removalProof=false)
     {
         // Captured paths use slash separators on both host OSes.
         string parent = path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
@@ -75,7 +83,7 @@ internal sealed class ObjectCreationSpec
             if (!declarations.Any(row=>row.Id==anchor && row.Kind=="object" && row.Parent is null &&
                 PackPaths.Namespace(row.Id)==project.Namespace) || declarations.Any(row=>row.Parent==anchor))
                 throw new InvalidDataException("Pair creation requires an explicit local leaf object anchor");
-            return new(project.Namespace,anchor,"",new(StringComparer.Ordinal),project.Elements.Keys,occupied,true);
+            return new(project.Namespace,anchor,"",new(StringComparer.Ordinal),project.Elements.Keys,occupied,true,removalProof);
         }
         var eligible = SchemaAddTarget.Eligible(project.Namespace, declarations).SingleOrDefault(row => row.Schema == schemaId)
             ?? throw new InvalidDataException("Object creation requires an independently owned local schema and sole local leaf anchor");
@@ -91,7 +99,10 @@ internal sealed class ObjectCreationSpec
         JsonSerializer.SerializeToElement(new { schema = Schema, fields = Fields }));
     string Qualified(string name) => projectNamespace + "::" + name;
     public bool IsReuse(string key)=>key.StartsWith("use:",StringComparison.Ordinal);
-    public bool IsField(string key)=>key.StartsWith("field:",StringComparison.Ordinal);
+    public bool IsAddField(string key)=>key.StartsWith("field:",StringComparison.Ordinal);
+    public bool IsRemove(string key)=>key.StartsWith("remove:",StringComparison.Ordinal);
+    public bool IsRestore(string key)=>key.StartsWith("restore:",StringComparison.Ordinal);
+    public bool IsField(string key)=>IsAddField(key)||IsRemove(key)||IsRestore(key);
     public bool IsEvolution(string key)=>IsReuse(key)||IsField(key);
     string[] Parts(string key)=>key.Split(':');
     string LocalSchema(string key)=>Parts(key)[IsEvolution(key)?1:0];
@@ -107,7 +118,7 @@ internal sealed class ObjectCreationSpec
         var parts=Parts(key);
         if(parts is [var schema,var obj])return schema!=obj&&CanName(schema)&&CanName(obj);
         if(parts is ["use",var used,var added])return used!=added&&CanName(used)&&CanName(added);
-        return parts is ["field",var owner,var field]&&CanName(owner)&&field.Length<=64&&
+        return parts is [("field" or "remove" or "restore"),var owner,var field]&&CanName(owner)&&field.Length<=64&&
             Regex.IsMatch(field,@"\A[A-Za-z_][A-Za-z_0-9]*\z",RegexOptions.CultureInvariant);
     }
     string MarkerPrefix => Pair ? PairPrefix : Prefix;
@@ -116,13 +127,15 @@ internal sealed class ObjectCreationSpec
         if(target.ObjectId!=Anchor||target.FieldId is not { } field)return null;
         string? key=field.StartsWith(MarkerPrefix,StringComparison.Ordinal)?field[MarkerPrefix.Length..]:
             Pair&&field.StartsWith(UsePrefix,StringComparison.Ordinal)?"use:"+field[UsePrefix.Length..]:
-            Pair&&field.StartsWith(FieldPrefix,StringComparison.Ordinal)?"field:"+field[FieldPrefix.Length..]:null;
+            Pair&&field.StartsWith(FieldPrefix,StringComparison.Ordinal)?"field:"+field[FieldPrefix.Length..]:
+            Pair&&field.StartsWith(RemovePrefix,StringComparison.Ordinal)?"remove:"+field[RemovePrefix.Length..]:
+            Pair&&field.StartsWith(RestorePrefix,StringComparison.Ordinal)?"restore:"+field[RestorePrefix.Length..]:null;
         // Prefix and key shape must agree.
         return CanKey(key)&&Marker(key!).FieldId==field?key:null;
     }
     string? ObjectName(string id) => id?.StartsWith(projectNamespace + "::", StringComparison.Ordinal) == true &&
         CanName(id[(projectNamespace.Length + 2)..]) ? id[(projectNamespace.Length + 2)..] : null;
-    RevisionTarget Marker(string key) => new(Anchor,IsReuse(key)?UsePrefix+key[4..]:IsField(key)?FieldPrefix+key[6..]:MarkerPrefix+key);
+    RevisionTarget Marker(string key) => new(Anchor,IsReuse(key)?UsePrefix+key[4..]:IsRemove(key)?RemovePrefix+key[7..]:IsRestore(key)?RestorePrefix+key[8..]:IsAddField(key)?FieldPrefix+key[6..]:MarkerPrefix+key);
     RevisionTarget[] Claims(string key) => IsField(key)?[]:IsReuse(key)?[new(Id(key),Claim)]:[new(SchemaFor(key),Claim),new(Id(key),Claim)];
     RevisionTarget EvolutionTarget(string key)=>new(SchemaFor(key),Evolution);
     static RevisionValue? Read(RevisionJournal journal,RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
@@ -136,7 +149,7 @@ internal sealed class ObjectCreationSpec
         var evolution=get(EvolutionTarget(key));
         if(evolution is null)return new(LocalSchema(key),schema,Id(origin),1,0,Definition(marker.Value));
         var state=evolution.Value.Deserialize<EvolutionState>()!;
-        return new(LocalSchema(key),schema,Id(origin),state.Consumers,evolution.Version,state.Fields);
+        return new(LocalSchema(key),schema,Id(origin),state.Consumers,evolution.Version,state.Fields,state.Removed);
     }
     public SchemaView? SchemaViewFor(string key,RevisionJournal journal)=>View(key,target=>Read(journal,target));
     public IEnumerable<SchemaView> Schemas(RevisionJournal journal)=>Created(journal).Where(key=>!IsReuse(key))
@@ -150,8 +163,17 @@ internal sealed class ObjectCreationSpec
         if(!IsEvolution(key))return null;
         var schema=SchemaViewFor(key,journal);
         if(schema is null)return "unknown_schema";
+        if(IsReuse(key)&&schema.Removed is {Count:>0})return "pending_field_undo";
         if(IsField(key)&&Consumers(key,schema) is null)return "unverified_consumers";
-        if(IsField(key)&&(schema.Fields.Count>=32||schema.Fields.Keys.Contains(Parts(key)[^1],StringComparer.OrdinalIgnoreCase)))return "stale_revision";
+        string field=Parts(key)[^1];
+        if(IsRemove(key)||IsRestore(key))
+        {
+            if(!RemovalProof)return "reference_unverified";
+            if(IsRemove(key)&&(!schema.Fields.ContainsKey(field)||schema.Fields.Count<=1))return "field_unavailable";
+            if(IsRestore(key)&&!(schema.Removed?.ContainsKey(field)??false))return "field_unavailable";
+        }
+        if(IsAddField(key)&&(schema.Fields.Count+(schema.Removed?.Count??0)>=32||schema.Fields.Keys.Contains(field,StringComparer.OrdinalIgnoreCase)||
+            (schema.Removed?.Keys.Contains(field,StringComparer.OrdinalIgnoreCase)??false)))return "stale_revision";
         return null;
     }
     public bool Available(RevisionTarget target,RevisionJournal journal)=>BlockReason(target,journal) is null;
@@ -187,7 +209,8 @@ internal sealed class ObjectCreationSpec
         if(Pair)
         {
             if(IsReuse(key))return value.ValueKind==JsonValueKind.Object;
-            if(IsField(key))return SchemaAddTarget.Shape(value)&&SchemaAddTarget.Read(value).Name==Parts(key)[^1];
+            if(IsRemove(key)||IsRestore(key))return value.ValueKind==JsonValueKind.True;
+            if(IsAddField(key))return SchemaAddTarget.Shape(value)&&SchemaAddTarget.Read(value).Name==Parts(key)[^1];
             return ValidPair(key,value);
         }
         if(value.ValueKind != JsonValueKind.Object)return false;
@@ -199,7 +222,10 @@ internal sealed class ObjectCreationSpec
     public bool ValidField(RevisionTarget target, JsonElement value) => ObjectName(target.ObjectId) is not null &&
         target.FieldId is not null && (Pair ? target.FieldId!=Claim && (target.FieldId==Evolution ? value.ValueKind==JsonValueKind.Object : new[]{"int","bool","string"}.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value))) :
             Fields.TryGetValue(target.FieldId, out var type) && TargetProjectBaseline.AdmissibleEdit(type, value));
-    public bool CanInitialize(RevisionTarget target, JsonElement value) => ValidMarker(target,value) || ValidField(target,value) ||
+    public bool JournalSpecialValue(RevisionTarget target,JsonElement value)=>Pair&&RemovalProof&&ObjectName(target.ObjectId) is not null&&
+        (target.FieldId.StartsWith(ArchivePrefix,StringComparison.Ordinal)&&value.ValueKind==JsonValueKind.Object ||
+         target.FieldId is not (Claim or Evolution)&&value.ValueKind==JsonValueKind.Null);
+    public bool CanInitialize(RevisionTarget target, JsonElement value) => ValidMarker(target,value) || ValidField(target,value) || JournalSpecialValue(target,value) ||
         Pair && ObjectName(target.ObjectId) is not null && target.FieldId==Claim && value.ValueKind==JsonValueKind.String && CanKey(value.GetString());
 
     public RevisionChange[] Changes(RevisionTarget target,JsonElement value)
@@ -218,9 +244,10 @@ internal sealed class ObjectCreationSpec
         var fields=schema.Fields.ToDictionary(row=>row.Key,row=>row.Value,StringComparer.Ordinal);
         var changes=new List<RevisionChange>{new(target,0,value)};
         int consumers=schema.Consumers;
+        var removed=schema.Removed?.ToDictionary(row=>row.Key,row=>row.Value,StringComparer.Ordinal)??new(StringComparer.Ordinal);
         if(IsReuse(key))
         {
-            if(get(new(Id(key),Claim))!=null||consumers==int.MaxValue)return null;
+            if(get(new(Id(key),Claim))!=null||consumers==int.MaxValue||removed.Count!=0)return null;
             var properties=value.EnumerateObject().ToArray();
             if(properties.Length!=fields.Count||!properties.Select(row=>row.Name).ToHashSet(StringComparer.Ordinal).SetEquals(fields.Keys)||
                 properties.Any(row=>!TargetProjectBaseline.AdmissibleEdit(fields[row.Name],row.Value)))return null;
@@ -230,22 +257,57 @@ internal sealed class ObjectCreationSpec
         }
         else
         {
-            var field=SchemaAddTarget.Read(value);
-            if(Consumers(key,schema) is not { } members||fields.Count>=32||fields.Keys.Contains(field.Name,StringComparer.OrdinalIgnoreCase))return null;
-            try{DirectSchemaSave.ValidateField(schema.Id,field.Name,field.Type);}
-            catch(Exception error) when(error is BuildError or InvalidOperationException or ArgumentException){return null;}
-            fields.Add(field.Name,field.Type);
+            if(Consumers(key,schema) is not { } members)return null;
+            string name=Parts(key)[^1];
+            var archiveTarget=new RevisionTarget(schema.Id,ArchivePrefix+name);
             foreach(string member in members)
-            {
-                // Each consumer must be a locally created object with the exact
-                // confirmed schema claim, and the field must not exist locally.
                 if(get(new(member,Claim))?.Value.GetString() is not { } objectKey||!CanKey(objectKey)||IsField(objectKey)||
-                    Id(objectKey)!=member||SchemaFor(objectKey)!=schema.Id||get(Marker(objectKey)) is null||
-                    get(new(member,field.Name)) is not null)return null;
-                changes.Add(new(new(member,field.Name),0,field.Value));
+                    Id(objectKey)!=member||SchemaFor(objectKey)!=schema.Id||get(Marker(objectKey)) is null)return null;
+            if(IsRemove(key))
+            {
+                if(!RemovalProof||fields.Count<=1||!fields.Remove(name,out string? type)||removed.ContainsKey(name)||get(archiveTarget)!=null)return null;
+                var archived=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
+                foreach(string member in members)
+                {
+                    var fieldTarget=new RevisionTarget(member,name);
+                    if(get(fieldTarget) is not { } prior||!TargetProjectBaseline.AdmissibleEdit(type,prior.Value))return null;
+                    archived.Add(member,prior.Value);
+                    changes.Add(new(fieldTarget,prior.Version,JsonSerializer.SerializeToElement<object?>(null)));
+                }
+                changes.Add(new(archiveTarget,0,JsonSerializer.SerializeToElement(new RemovedField(type,archived))));
+                removed.Add(name,type);
+            }
+            else if(IsRestore(key))
+            {
+                if(!RemovalProof||!removed.Remove(name,out string? type)||fields.ContainsKey(name)||fields.Count>=32||
+                    get(archiveTarget) is not { } archive)return null;
+                var archived=archive.Value.Deserialize<RemovedField>()!;
+                if(archived.Type!=type||!archived.Values.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(members))return null;
+                foreach(string member in members)
+                {
+                    var fieldTarget=new RevisionTarget(member,name);
+                    if(get(fieldTarget) is not { } prior||prior.Value.ValueKind!=JsonValueKind.Null||
+                        !TargetProjectBaseline.AdmissibleEdit(type,archived.Values[member]))return null;
+                    changes.Add(new(fieldTarget,prior.Version,archived.Values[member]));
+                }
+                fields.Add(name,type);
+            }
+            else
+            {
+                var field=SchemaAddTarget.Read(value);
+                if(fields.Count+removed.Count>=32||fields.Keys.Contains(field.Name,StringComparer.OrdinalIgnoreCase)||
+                    removed.Keys.Contains(field.Name,StringComparer.OrdinalIgnoreCase))return null;
+                try{DirectSchemaSave.ValidateField(schema.Id,field.Name,field.Type);}
+                catch(Exception error) when(error is BuildError or InvalidOperationException or ArgumentException){return null;}
+                fields.Add(field.Name,field.Type);
+                foreach(string member in members)
+                {
+                    if(get(new(member,field.Name)) is not null)return null;
+                    changes.Add(new(new(member,field.Name),0,field.Value));
+                }
             }
         }
-        changes.Add(new(EvolutionTarget(key),schema.Version,JsonSerializer.SerializeToElement(new EvolutionState(consumers,fields))));
+        changes.Add(new(EvolutionTarget(key),schema.Version,JsonSerializer.SerializeToElement(new EvolutionState(consumers,fields,removed.Count==0?null:removed))));
         return changes.ToArray();
     }
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>Plan(target,value,key=>Read(journal,key));
@@ -271,7 +333,7 @@ internal sealed class ObjectCreationSpec
         {
             if(ObjectName(change.Target.ObjectId) is not { } name)return true;
             if(!Pair)return state.ContainsKey(Marker(name)) && state.ContainsKey(change.Target);
-            if(change.Target.FieldId is Claim or Evolution || !state.ContainsKey(change.Target) ||
+            if(change.Target.FieldId is Claim or Evolution || change.Target.FieldId.StartsWith(ArchivePrefix,StringComparison.Ordinal) || !state.ContainsKey(change.Target) ||
                 !state.TryGetValue(new(change.Target.ObjectId,Claim),out var claim) ||
                 claim.Value.GetString() is not { } key || !CanKey(key) || Id(key)!=change.Target.ObjectId ||
                 !state.TryGetValue(Marker(key),out var marker))return false;

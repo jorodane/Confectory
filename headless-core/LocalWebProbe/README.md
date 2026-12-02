@@ -1462,8 +1462,8 @@ reuse and conflicting pairs after restart as well as during live sessions.
 Only full-project roles receive creation proposal and confirmed catalog identities, even if a limited reader can open the anchor. An authorized open displays the schema ID, field types and current
 values. Ordinary editing uses the actual object/field target. Reuse and
 local field evolution are described below. General schema browsing,
-rename, removal, grouped creation Undo and arbitrary namespace creation
-remain unsupported. These limitations do not alter
+rename, grouped creation Undo and arbitrary namespace creation
+remain unsupported; field removal is limited to the reference-closed scope below. These limitations do not alter
 the original source or existing legacy editor.
 
 Explicit Build reconstructs both declarations, verifies the schema and
@@ -1517,8 +1517,47 @@ migration is attempted.
 
 Only schemas created within this approved overlay are admitted. Existing
 external/inherited or imported schemas are not changed by this path.
-Rename, removal, type migration, arbitrary references and grouped Undo
-remain unsupported. The cumulative approved acceptance checks multiple
+Rename, type migration and arbitrary references remain unsupported; field
+removal/Undo is limited to the reference-closed scope below. The cumulative approved acceptance checks multiple
 consumers, target-only notification to an affected-window-only writer,
 preserved independent drafts, stale reuse refusal, exact atomic journal
 fields, replay and actual Build/Run. Native Windows remains unverified.
+
+#### Reference-closed field removal and grouped Undo
+
+Removal is intentionally much narrower than addition. For overlay-created
+local primitive fields, the capture must prove a closed execution scope:
+no authored editing, no Blueprint, no external project pack (apart from
+the embedded existing .NET target), and every admitted authored C# body
+must be a literal-only return statement. This conservative proof is
+computed from the exact approved captured inputs at open/replay, not by
+scanning source during Save. A project with a dynamic catalog read or any
+other opaque executable code receives `reference_unverified` instead.
+This is not a general-purpose C# dependency analysis or permission to
+remove fields from an imported schema.
+
+The anchor form has explicit **field removal** and **grouped Undo**
+operations. The proposal names the schema field and exact existing
+consumer-field IDs and revisions; the server derives the values to archive
+from confirmed state only. The client never sends other windows' drafts
+or supplies Undo values. Every consumer is verified using its immutable
+schema claim and the applied dependency index. The atomic removal record
+contains the schema definition update, tombstones at all existing field
+targets and one immutable archive of their last confirmed typed values.
+Undo restores that definition and each archived value in one transaction,
+advancing the same field revisions. Explicit Build uses only the current
+active schema and fields, not the archived values.
+
+Open clients with overlapping drafts can approve or rebut; independent
+drafts remain editable. An approved removal parks a dirty local value,
+disables its Save and preserves it until cancellation or restoration.
+Restoration does not silently rebase that draft. A stale Save is rejected,
+and an explicit base refresh or draft cancellation is required. Local
+drafts themselves do not persist across a discarded browser session.
+
+The current slice admits one remove/restore cycle per field. It refuses
+last-field removal, reuse of a schema with outstanding removal Undo,
+re-addition of an archived name, and operations crossing unknown
+references or ownership boundaries. This ensures exact restoration is
+not made ambiguous by a new consumer or reused field identity. No general
+schema/element deletion, type migration, or source export is introduced.

@@ -159,6 +159,10 @@ internal sealed partial record ReconstructionInputs
                 throw new InvalidDataException("Registered declaration identity differs");
             declarations.Add(element.Id, (element, text, Parent(manifestPath)));
         }
+        // Closed removal proof: no editable/opaque authored code, external
+        // pack input or Blueprint. Literal-return-only bodies cannot
+        // address a newly created schema or any of its fields.
+        bool removalProof = !authored && manifests.Count==1;
         var authoredTargets = new List<AuthoredSourceTarget>();
         ObservedBlueprint? blueprint = null;
         string? graphPath = null;
@@ -176,6 +180,9 @@ internal sealed partial record ReconstructionInputs
                 {
                     string path = ApprovedPath(row.OwnerDirectory, body.Path, ".csbody");
                     byte[] bytes = Read(path);
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(LegacyRead.Decode(bytes).Trim(),
+                        @"\Areturn(?: (?:-?[0-9]{1,9}|true|false))?;\z",
+                        System.Text.RegularExpressions.RegexOptions.CultureInvariant))removalProof=false;
                     if (authored && id.StartsWith(project.Namespace + "::", StringComparison.Ordinal))
                         authoredTargets.Add(new(new(id, "body:" + variant), path, null, LegacyRead.Decode(bytes)));
                     continue;
@@ -185,6 +192,7 @@ internal sealed partial record ReconstructionInputs
                     variant != "common" || blueprint is not null || element.Function is null ||
                     !declarations.TryGetValue(element.Function, out var feature))
                     throw new InvalidDataException("Only the explicitly selected owned Blueprint is supported");
+                removalProof=false;
                 graphPath = ApprovedPath(row.OwnerDirectory, body.Path, ".json");
                 byte[] graphBytes = Read(graphPath);
                 var graph = ObservedBlueprint.ParseObject(graphBytes);
@@ -214,7 +222,7 @@ internal sealed partial record ReconstructionInputs
         if (authoredTargets.Any(target => !AuthoredSourceTarget.Valid(target.Text)))
             throw new InvalidDataException("Authored source exceeds text editing limits");
         var schemaTargets = schemaFields ? SchemaAddTarget.Eligible(project.Namespace, declarations.Values.Select(row => row.Element).ToArray()) : [];
-        var creation = objectSchema is null ? null : ObjectCreationSpec.Admit(project, projectFile, objectSchema, declarations.Values.Select(row => row.Element).ToArray(), files.Keys);
+        var creation = objectSchema is null ? null : ObjectCreationSpec.Admit(project, projectFile, objectSchema, declarations.Values.Select(row => row.Element).ToArray(), files.Keys, removalProof);
         return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields, dynamicFields, objectSchema),
             files, authoredTargets.ToArray(), schemaTargets, creation);
     }

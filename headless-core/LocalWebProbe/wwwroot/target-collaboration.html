@@ -46,7 +46,7 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
-  return (field.type!=='schema-add'||field.saved.value===null)&&relatedFields(field).every(other=>other.type!=='compound'||other.saved.value===true);
+  return !field.removed&&(field.type!=='schema-add'||field.saved.value===null)&&relatedFields(field).every(other=>other.type!=='compound'||other.saved.value===true);
 }
 function currentBasis(field){
   return relatedFields(field).map(other=>({id:field.row.id,field:other.name,version:other.saved.version}));
@@ -58,11 +58,11 @@ function render(field){
   field.input.disabled=!field.canWrite||locked||!connected||!active;
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
   field.reset.disabled=!field.dirty||locked||!connected;
-  field.rebase.hidden=!(field.related.length&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
+  field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite;
-  field.availability.textContent=active?'':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
+  field.availability.textContent=active?'':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
-  field.confirmed.textContent=field.type==='compound'
+  field.confirmed.textContent=field.removed?'필드 제거됨':field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
   if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':'복합 셀 삭제 저장';
@@ -81,8 +81,12 @@ function isSchema(type){return type==='schema-add'||type==='schema-create'}
 function objectDraft(field){
   const form=field.objectForm;
   const mode=form.mode?.value||'pair';
-  if(mode!=='field'&&!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
+  if(!['field','remove','restore'].includes(mode)&&!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
   if(form.pair){
+    if(mode==='remove'||mode==='restore'){
+      const name=form.rows[0].name.value;
+      return form.definition&&/^[A-Za-z_][A-Za-z_0-9]{0,63}$/.test(name)?true:null;
+    }
     if(mode==='reuse'){
       if(!form.definition||form.schemaName.value!==form.definition.name)return null;
       const values=Object.create(null);
@@ -117,10 +121,11 @@ function objectTarget(field){
   const form=field.objectForm,mode=form.mode?.value||'pair';
   if(!form.pair)return 'object:create:'+form.name.value;
   if(mode==='reuse')return 'reuse:create:'+form.schemaName.value+':'+form.name.value;
-  if(mode==='field')return 'schema:field:'+form.schemaName.value+':'+form.rows.find(row=>row.name.value)?.name.value;
+  if(['field','remove','restore'].includes(mode))return 'schema:'+mode+':'+form.schemaName.value+':'+form.rows.find(row=>row.name.value)?.name.value;
   return 'pair:create:'+form.schemaName.value+':'+form.name.value;
 }
-function evolutionTarget(target){return target?.startsWith('reuse:create:')||target?.startsWith('schema:field:')}
+function schemaFieldTarget(target){return ['schema:field:','schema:remove:','schema:restore:'].some(prefix=>target?.startsWith(prefix))}
+function evolutionTarget(target){return target?.startsWith('reuse:create:')||schemaFieldTarget(target)}
 function creationTarget(target){return target?.startsWith('object:create:')||target?.startsWith('pair:create:')||evolutionTarget(target)}
 function objectOverlap(field,target){
   const local=objectTarget(field);
@@ -129,7 +134,7 @@ function objectOverlap(field,target){
   const parts=value=>value.split(':').slice(2);
   const [schema,name]=parts(local),[otherSchema,otherName]=parts(target);
   if(schema&&schema===otherSchema&&(evolutionTarget(local)||evolutionTarget(target)))return true;
-  const claims=value=>value.startsWith('schema:field:')?[]:value.startsWith('reuse:create:')?[parts(value)[1]]:parts(value);
+  const claims=value=>schemaFieldTarget(value)?[]:value.startsWith('reuse:create:')?[parts(value)[1]]:parts(value);
   return claims(local).filter(Boolean).some(name=>claims(target).includes(name));
 }
 function configureObjectForm(form,row){
@@ -138,8 +143,12 @@ function configureObjectForm(form,row){
   form.definition=definition||null;
   form.schemaVersion=definition?.version??0;
   form.reuse.replaceChildren();form.values.clear();
-  form.name.parentElement.hidden=mode==='field';
-  form.rows.forEach((part,index)=>part.group.hidden=mode==='reuse'||mode==='field'&&index!==0);
+  const lifecycle=mode==='remove'||mode==='restore';
+  form.name.parentElement.hidden=['field','remove','restore'].includes(mode);
+  form.rows.forEach((part,index)=>{
+    part.group.hidden=mode==='reuse'||['field','remove','restore'].includes(mode)&&index!==0;
+    part.type.parentElement.hidden=part.value.parentElement.hidden=lifecycle;
+  });
   if(mode==='reuse'&&definition){
     for(const [name,type] of Object.entries(definition.fields)){
       const control=document.createElement(type==='bool'?'select':'input');
@@ -150,7 +159,7 @@ function configureObjectForm(form,row){
       form.values.set(name,{control,type});
     }
   }
-  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version:'';
+  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):''):'';
 }
 function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
 function matchesInput(field,value){
@@ -212,7 +221,7 @@ function addField(row,name,saved){
     const values=new Map(),pair=Boolean(saved.value.pair);
     if(pair){
       const mode=document.createElement('select');mode.dataset.part='mode';
-      mode.append(new Option('새 스키마와 객체','pair'),new Option('기존 확정 스키마 재사용','reuse'),new Option('확정 스키마 필드 추가','field'));
+      mode.append(new Option('새 스키마와 객체','pair'),new Option('기존 확정 스키마 재사용','reuse'),new Option('확정 스키마 필드 추가','field'),new Option('필드 삭제 (전체 소비자)','remove'),new Option('삭제 그룹 Undo','restore'));
       add('작업',mode);
       const schemaName=document.createElement('input');schemaName.dataset.part='schema-name';
       const choices=document.createElement('datalist');choices.id='schemas-'+row.id.replace(/[^A-Za-z0-9]/g,'_');
@@ -257,7 +266,7 @@ function addField(row,name,saved){
   const state=document.createElement('small');state.className='state';
   const field={row,name,section,input,schema,objectForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
-  field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';renderAffected(field)});
+  field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
     field.base=field.saved.version;field.baseValue=field.saved.value;field.baseBasis=currentBasis(field);
     if(matchesInput(field,field.saved.value))clean(field);
@@ -288,7 +297,7 @@ async function openObject(id){
     const card=document.createElement('section');card.className='window';card.dataset.id=id;
     const title=document.createElement('h3');title.textContent=id;
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,fields:new Map(),schemas:new Map((response.schemas||[]).map(schema=>[schema.name,schema]))};
+    const row={id,card,schema:response.schema,fields:new Map(),schemas:new Map((response.schemas||[]).map(schema=>[schema.name,schema]))};
     const close=button('닫기',async()=>{
       if([...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)){status('초안을 먼저 취소하거나 제안 완료를 기다리세요.');return}
       try{await call('/api/close',{id});windows.delete(id);card.remove()}catch(e){status(e.message)}
@@ -324,6 +333,12 @@ async function propose(field){
   if(field.type==='compound'&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
+  }
+  if(field.objectForm?.mode?.value==='remove'){
+    const schema=field.objectForm.definition?.id,name=field.objectForm.rows[0].name.value;
+    if([...windows.values()].some(row=>row.schema===schema&&row.fields.get(name)?.dirty)){
+      field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';return;
+    }
   }
   const text=field.input.value;
   const value=field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
@@ -385,7 +400,7 @@ function publishDynamic(row,name,saved){
     addField(row,name,{...saved,canWrite,graph:null});
     field=row.fields.get(name);
     clean(field);
-  }else setSaved(field,saved);
+  }else{if(field.removed){field.removed=false;field.restored=true}setSaved(field,saved)}
   renderAffected(field);
 }
 function addCatalogObject(id){
@@ -401,8 +416,19 @@ function applySchemaView(row,schema){
   if(form)refreshSchemaChoices(form.objectForm,row);
 }
 function handle(event){
+  if(event.kind==='fields-removed'){
+    for(const item of event.fields){
+      const row=windows.get(item.id),field=row?.fields.get(item.field);
+      if(!field||field.saved.version>item.version)continue;
+      if(field.dirty){
+        field.removed=true;field.saved={...field.saved,version:item.version,value:null};
+        field.state.textContent='필드 제거됨 · 초안 보존';renderAffected(field);
+      }else{row.fields.delete(item.field);field.section.remove()}
+    }
+    return;
+  }
   if(event.kind==='fields-created'){
-    for(const field of event.fields){const row=windows.get(field.id);if(row&&!row.fields.has(field.field))publishDynamic(row,field.field,field)}
+    for(const field of event.fields){const row=windows.get(field.id);if(row&&(!row.fields.has(field.field)||row.fields.get(field.field).removed))publishDynamic(row,field.field,field)}
     return;
   }
   if(event.kind==='field-created'){
@@ -414,7 +440,7 @@ function handle(event){
   if(!row){
     // A schema proposal also reaches clients with an affected object open
     // but without the creation anchor. Compare only semantic target IDs.
-    if(event.field?.startsWith('schema:field:')&&event.kind==='proposal'&&event.vote){
+    if(schemaFieldTarget(event.field)&&event.kind==='proposal'&&event.vote){
       const dirty=(event.affected||[]).map(item=>windows.get(item.id)?.fields.get(item.field)).find(field=>field?.dirty);
       if(dirty){
         dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
