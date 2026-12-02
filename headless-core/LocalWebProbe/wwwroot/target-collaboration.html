@@ -48,7 +48,9 @@ function relatedFields(field){
 }
 function available(field){
   if(field.name==='$serial-group')
-    return !field.removed&&relatedFields(field).some(other=>other.type==='cell-presence'&&other.saved.value===true);
+    return !field.removed&&relatedFields(field).some(other=>(other.type==='cell-presence'||other.type==='compound'&&other.name.startsWith('cell:presence:'))&&other.saved.value===true);
+  if(field.type==='compound'&&field.name.startsWith('cell:presence:'))
+    return !field.removed&&relatedFields(field).every(other=>other.name!=='$serial-group'||other.saved.value===true);
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function currentBasis(field){
@@ -59,6 +61,7 @@ function render(field){
   const locked=Boolean(field.pending||field.incoming||relatedFields(field).some(other=>other.pending||other.incoming));
   const active=available(field);
   field.input.disabled=!field.canWrite||locked||!connected||!active;
+  if(field.compoundForm){field.compoundForm.mode.disabled=field.input.disabled;field.compoundForm.second.disabled=field.input.disabled;}
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
@@ -193,7 +196,18 @@ function configureObjectForm(form,row){
   form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.addOnly?' · imported, field addition'+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
 function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
+function syncCompoundForm(field){
+  const form=field.compoundForm;if(!form)return;
+  if(form.mode.value==='compound'){
+    if(!form.secondLabel.isConnected)form.holder.append(form.secondLabel);
+  }else form.secondLabel.remove();
+}
 function matchesInput(field,value){
+  if(field.compoundForm){
+    const form=field.compoundForm;
+    if(form.mode.value==='compound')return value?.kind==='compound'&&field.input.value===value.children[0]&&form.second.value===value.children[1];
+    return (typeof value==='string'||value===null)&&field.input.value===String(value??'').replace(/\r\n?/g,'\n');
+  }
   if(field.type==='function-create'){
     const form=field.functionForm;
     return form.name.value===''&&(!form.mode||form.mode.value==='csharp')&&form.returns.value==='int'&&form.source.value===''&&form.parameters.every(row=>!row.name.value&&row.type.value==='int');
@@ -217,7 +231,13 @@ function clean(field){
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
-  if(field.type==='function-create'){
+  if(field.compoundForm){
+    const form=field.compoundForm,value=field.saved.value;
+    form.mode.value=value?.kind==='compound'?'compound':'code';
+    field.input.value=value?.kind==='compound'?value.children[0]:String(value??'');
+    form.second.value=value?.kind==='compound'?value.children[1]:'';
+    syncCompoundForm(field);
+  }else if(field.type==='function-create'){
     const form=field.functionForm;form.name.value='';if(form.mode)form.mode.value='csharp';form.returns.value='int';form.source.value='';
     for(const row of form.parameters){row.name.value='';row.type.value='int'}
   }else if(field.type==='object-create'){
@@ -331,9 +351,19 @@ function addField(row,name,saved){
     schema={name:nameInput,type,value};
   }else input.value=String(['insert-code','target-body'].includes(saved.type)?(saved.value??''):saved.value);
   label.append(input);
+  let compoundForm=null;
+  if(saved.type==='insert-code'&&saved.allowCompound){
+    const mode=document.createElement('select');mode.dataset.part='insert-kind';
+    mode.append(new Option('코드 셀','code'),new Option('복합 셀 (자식 2개)','compound'));
+    label.insertBefore(mode,input);
+    const second=document.createElement('textarea');second.dataset.part='compound-second';second.rows=5;second.style.width='100%';
+    input.dataset.part='compound-first';
+    const secondLabel=document.createElement('label');secondLabel.textContent='두 번째 자식 본문';secondLabel.append(second);
+    compoundForm={mode,second,secondLabel,holder:label};
+  }
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,schema,objectForm,functionForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,objectForm,functionForm,compoundForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -345,13 +375,15 @@ function addField(row,name,saved){
   field.approve=button('승인',()=>vote(field,true));
   field.deny=button('반박',()=>vote(field,false));
   input.oninput=()=>{
+    syncCompoundForm(field);
     if(matchesInput(field,field.baseValue)||matchesInput(field,field.saved.value))clean(field);
     else field.dirty=true;
     field.state.textContent=field.dirty?'미저장 초안':'';
     renderAffected(field);
   };
+  if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;}
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
-  if(saved.type==='compound'&&name!=='$serial-group'){
+  if(saved.type==='compound'&&name!=='$serial-group'&&!name.startsWith('cell:presence:')){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
     field.graph.style.cssText='max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
     section.append(field.graph);
@@ -427,7 +459,7 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  const value=field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
   if((isSchema(field.type)||['object-create','function-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }

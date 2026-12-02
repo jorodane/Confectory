@@ -210,9 +210,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     void PublishInsertedSource(BlueprintInsertion.Slot slot)
     {
-        var field=new TargetProjectField(slot.Source.FieldId,AuthoredSourceTarget.Type,true,journal.Get(slot.Source).Value);
-        descriptors.Add(slot.Source,field);
-        objectFields[slot.Source.ObjectId]=[..objectFields[slot.Source.ObjectId],field];
+        foreach(var record in slot.Records)
+        {
+            var field=new TargetProjectField(record.Target.FieldId,AuthoredSourceTarget.Type,true,journal.Get(record.Target).Value);
+            descriptors.Add(record.Target,field);
+            objectFields[record.Target.ObjectId]=[..objectFields[record.Target.ObjectId],field];
+        }
     }
 
     void PublishObject(string name)
@@ -380,7 +383,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             {
                 var saved=journal.Contains(slot.Target)?journal.Get(slot.Target):new RevisionValue(0,JsonSerializer.SerializeToElement<object?>(null));
                 fields.Add(slot.Target.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.Type,
-                    canWrite=session.Role.Write,graph=(object?)null,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
+                    canWrite=session.Role.Write,graph=(object?)null,allowCompound=slot.Parent.Length==0,
+                    related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
             }
         if(blueprints.SerialGroup(input.Id) is { } serialGroup)
         {
@@ -391,7 +395,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         foreach(var cell in blueprints.VisibleCells(input.Id,journal))
             {
                 var saved=blueprints.Presence(cell,journal);
-                fields.Add(cell.Presence.FieldId,new {saved.Version,saved.Value,type=BlueprintInsertion.PresenceType,
+                fields.Add(cell.Presence.FieldId,new {saved.Version,saved.Value,type=cell.Inserted?.IsCompound==true?OverlayCompound.Type:BlueprintInsertion.PresenceType,
                     canWrite=session.Role.Write,graph=(object?)null,related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()});
             }
         foreach (var target in journal.Targets(input.Id).Where(dynamicSchemas.IsDynamic))
@@ -601,19 +605,24 @@ internal sealed class TargetCollaborationProbe : IDisposable
             {
                 if(insertedSlot is not null)
                 {
+                    // Apply installed the exact code or compound variant.
+                    insertedSlot=blueprints.Find(target)!;
                     PublishInsertedSource(insertedSlot);
-                    var source=journal.Get(insertedSlot.Source);
-                    var cell=blueprints.FindCell(new(insertedSlot.Source.ObjectId,"cell:presence:"+insertedSlot.Name))!;
+                    var cell=blueprints.FindCell(new(insertedSlot.Target.ObjectId,"cell:presence:"+insertedSlot.Key))!;
                     var presence=blueprints.Presence(cell,journal);
-                    var addedFields=new List<object>{
-                        new {field=insertedSlot.Source.FieldId,source.Version,source.Value,type=AuthoredSourceTarget.Type,
-                            related=Related(insertedSlot.Source).Select(item=>item.FieldId).ToArray()},
-                        new {field=cell.Presence.FieldId,presence.Version,presence.Value,type=BlueprintInsertion.PresenceType,
-                            related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()}
-                    };
+                    var addedFields=new List<object>();
+                    foreach(var record in insertedSlot.Records)
+                    {
+                        var source=journal.Get(record.Target);
+                        addedFields.Add(new {field=record.Target.FieldId,source.Version,source.Value,type=AuthoredSourceTarget.Type,
+                            related=Related(record.Target).Select(item=>item.FieldId).ToArray()});
+                    }
+                    addedFields.Add(new {field=cell.Presence.FieldId,presence.Version,presence.Value,
+                        type=insertedSlot.IsCompound?OverlayCompound.Type:BlueprintInsertion.PresenceType,
+                        related=Related(cell.Presence).Select(item=>item.FieldId).ToArray()});
                     foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
                         addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,
-                            related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
+                            allowCompound=slot.Parent.Length==0,related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
                     var relations=blueprints.VisibleCells(target.ObjectId,journal).ToDictionary(item=>item.Presence.FieldId,
                         item=>Related(item.Presence).Select(key=>key.FieldId).ToArray(),StringComparer.Ordinal);
                     if(blueprints.SerialGroup(target.ObjectId) is { } serial)

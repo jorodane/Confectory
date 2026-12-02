@@ -48,7 +48,7 @@ internal static class OverlayBuild
         }
     }
 
-    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text,BlueprintInsertion.Slot? Inserted=null,bool CreatedFunction=false,bool AddedTargetBody=false);
+    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text,BlueprintInsertion.SourceRecord? Inserted=null,bool CreatedFunction=false,bool AddedTargetBody=false);
 
     static AuthoredChange[] AuthoredChanges(TargetProjectBaseline baseline, RevisionJournal journal,BlueprintScopeIndex blueprints)
     {
@@ -78,7 +78,8 @@ internal static class OverlayBuild
         IEnumerable<AuthoredChange> InsertedChanges()
         {
             foreach(var slot in blueprints.Active(journal))
-                yield return new(new(slot.Source,slot.Path,slot.Name,""),journal.Get(slot.Source).Value.GetString()!,slot);
+                foreach(var record in slot.Records)
+                    yield return new(new(record.Target,record.Path,record.Key,""),journal.Get(record.Target).Value.GetString()!,record);
         }
     }
 

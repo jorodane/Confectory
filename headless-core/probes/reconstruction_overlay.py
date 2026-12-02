@@ -3383,6 +3383,217 @@ def dynamic_blueprint_edges_acceptance(root,pw):
     finally:browser.close()
 
 
+def native_compound_creation_acceptance(root,pw):
+    global approval
+    source=root/"native-compound-source";store=root/"native-compound-store"
+    scratch=root/"native-compound-builds";scratch.mkdir()
+    env={**os.environ,"TMPDIR":str(scratch),"TEMP":str(scratch),"TMP":str(scratch)}
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),str(store),"--integrated"]))["approval"]
+    def id(name):return "Integrated.App::"+name
+    caller=id("StartBody");created=id("Compose_Body");imported=id("FirstBody");independent=id("SecondBody")
+    texts={};text=lambda label:f'Console.WriteLine("{label}"); return;'
+    main='Console.WriteLine("compose=" + calls.Compose.Invoke(10)); Console.WriteLine("first=" + calls.First.Invoke()); Console.WriteLine("second=" + calls.Second.Invoke()); return 0;'
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url);page.locator("#token").fill(token);page.locator("#connect").click()
+        page.locator("#workspace").wait_for();return context,page
+    def open_id(page,target):
+        page.locator(f'#objects option[value="{target}"]').wait_for(state="attached")
+        page.locator("#objects").select_option(target);page.locator("#open").click()
+        page.locator(f'.window[data-id="{target}"]').wait_for()
+    def graph(page,target):
+        return page.evaluate("""([id,key])=>{const saved=windows.get(id).fields.get(key).saved;return {revision:saved.graphRevision,graph:saved.graph}}""",
+            [target,"$graph" if target==created else "group"])
+    def wait_graph(page,target,revision):
+        page.wait_for_function("""([id,key,revision])=>windows.get(id)?.fields.get(key).saved.graphRevision===revision""",
+            arg=[target,"$graph" if target==created else "group",revision])
+        return graph(page,target)["graph"]
+    def order(graph):
+        edges={edge["from"]:edge["to"] for edge in graph["edges"]};result=[];node=graph["entry"]
+        while node!="exit:return":
+            assert node not in result;result.append(node);node=edges[node]
+        return result
+    def compound(graph,name=None):
+        return next(node for node in graph["nodes"] if node.get("intent")=="Inserted compound cell" and (name is None or node["id"]==name))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,target,name,value):confirmed(page,target,name,"확정값 "+json.dumps(value,ensure_ascii=False,separators=(",",":")))
+    def compound_draft(page,target,slot,first,second):
+        row=field(page,target,slot);row.locator('[data-part="insert-kind"]').select_option("compound")
+        row.locator('[data-part="compound-first"]').fill(first);row.locator('[data-part="compound-second"]').fill(second);return row
+    def source_edit(page,target,key,value):
+        row=field(page,target,"node:"+key);row.locator("textarea").fill(value);return row
+    def group_save(page,target,name,present):
+        row=field(page,target,"cell:presence:"+name);row.locator("select").select_option("true" if present else "false")
+        row.get_by_role("button",name="그룹 Undo 저장" if present else "복합 셀 삭제 저장",exact=True).click()
+    def raw_propose(page,token,target,slot,version=0):
+        return page.evaluate("""async ([token,id,field,version])=>{const response=await fetch('/api/propose',{method:'POST',
+            headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+            body:JSON.stringify({id,field,version})});return response.status}""",[token,target,slot,version])
+    def build(revision,lines,present):
+        before=snapshot(store)
+        review=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable",review["sourceApproval"]],
+            capture_output=True,text=True,timeout=180,env=env)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()==lines,receipt["stdout"]
+            out=Path(receipt["output"])
+            cg=json.loads((out/"overlay-function-Compose.graph.json").read_text(encoding="utf-8"))
+            ig=json.loads((out/"alpha/graph.json").read_text(encoding="utf-8"))
+            assert order(cg)==(["result",group,outside] if present else ["result",outside])
+            assert cg["exits"]=={"return":{"node":"result"}}
+            assert cg["nodes"][0]["arguments"]=={"value":{"input":"value"}}
+            assert order(ig)==["before","group","after",import_group]
+            if present:assert order(compound(cg,group)["graph"])==["first",mid,"second",tail]
+            assert order(compound(ig,import_group)["graph"])==["first",import_mid,"second"]
+            for directory,records in ((out,created_records),(out/"alpha",imported_records)):
+                for key,file in records.items():
+                    record=json.loads((directory/file).read_text(encoding="utf-8"))
+                    assert record["source"]==texts[key] and record["node"]==key.split("/")[-1] and record["definitionHash"]
+            for target in (created,imported):
+                lower=json.loads(subprocess.check_output([dotnet,str(dll),"--lower-overlay-blueprint-test",str(store),str(revision),target]))
+                if target==created:
+                    assert any(node==group+"/first" for node in lower["nodes"])==present
+                    assert outside in lower["nodes"]
+                else:assert import_group+"/first" in lower["nodes"] and import_group+"/"+import_mid in lower["nodes"]
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                for page in(p,q,r):
+                    open_id(page,caller);open_id(page,imported);open_id(page,independent)
+                independent_view=graph(r,independent)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                form=field(p,caller,"function:new");form.locator('[data-part="function-kind"]').select_option("blueprint")
+                form.locator('[data-part="function-name"]').fill("Compose");form.locator('[data-parameter-name="0"]').fill("value")
+                form.locator('[data-part="function-source"]').fill("return value + 1;");save(form)
+                for page in(p,q,r):open_id(page,created)
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                slot="insert:result:exit:return";x=compound_draft(p,created,slot,text("A"),text("B"))
+                y=field(q,created,slot);y.locator("textarea").fill("return;")
+                assert not posts;before=snapshot(store);save(x)
+                y.get_by_role("button",name="반박").click();x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert x.locator('[data-part="compound-second"]').input_value()==text("B") and y.locator("textarea").input_value()=="return;"
+                y.get_by_role("button",name="초안 취소").click();save(x)
+                value={"kind":"compound","children":[text("A"),text("B")]}
+                confirm(r,created,slot,value)
+                cg=wait_graph(r,created,2);group=compound(cg)["id"]
+                assert order(cg)==["result",group] and order(compound(cg,group)["graph"])==["first","second"]
+                assert compound(cg,group)["signature"]=={"args":[],"return":"void"}
+                first=group+"/first";second=group+"/second"
+                confirm(r,created,"node:"+first,text("A"));confirm(r,created,"node:"+second,text("B"))
+                assert field(r,created,"node:"+first).locator("textarea").is_disabled()
+                assert field(p,created,"node:"+group).count()==0
+                assert raw_propose(p,tokens["writerA"],created,slot)==409
+                # Initial children are independent targets, despite sharing
+                # the same compound presence guard.
+                x=source_edit(p,created,first,text("A edited"));y=source_edit(q,created,second,text("B edited"));save(x);save(y)
+                confirm(r,created,"node:"+first,text("A edited"));confirm(r,created,"node:"+second,text("B edited"))
+                texts[first]=text("A edited");texts[second]=text("B edited")
+                mid_slot=f"insert:{group}/first:{group}/second";tail_slot=f"insert:{group}/second:{group}/exit:return"
+                x=field(p,created,mid_slot);y=field(q,created,tail_slot)
+                assert x.locator('[data-part="insert-kind"]').count()==0
+                x.locator("textarea").fill(text("mid"));y.locator("textarea").fill(text("tail"));save(x);save(y)
+                confirm(r,created,mid_slot,text("mid"));confirm(r,created,tail_slot,text("tail"))
+                child=compound(wait_graph(r,created,4),group)["graph"];ordered=order(child);mid,tail=ordered[1],ordered[-1]
+                assert ordered==["first",mid,"second",tail]
+                texts[group+"/"+mid]=text("mid edited");texts[group+"/"+tail]=text("tail")
+                save(source_edit(p,created,group+"/"+mid,text("mid edited")));confirm(r,created,"node:"+group+"/"+mid,text("mid edited"))
+                # Adjacent root sibling stays executable while group hidden.
+                root_slot=f"insert:{group}:exit:return";row=field(p,created,root_slot);row.locator("textarea").fill(text("outside"));save(row)
+                confirm(r,created,root_slot,text("outside"));cg=wait_graph(r,created,5);outside=order(cg)[-1];texts[outside]=text("outside")
+                created_records={node:next(item["implementation"] for item in compound(cg,group)["graph"]["nodes"] if item["id"]==node.split("/")[-1])
+                    for node in (first,second,group+"/"+mid,group+"/"+tail)}
+                created_records[outside]=cg["nodes"][-1]["implementation"]
+                # Same native compound operation on imported invariant root edge.
+                row=compound_draft(q,imported,"insert:after:exit:return",text("import A"),text("import B"));save(row)
+                confirm(r,imported,"insert:after:exit:return",{"kind":"compound","children":[text("import A"),text("import B")]})
+                ig=wait_graph(r,imported,2);import_group=compound(ig)["id"]
+                slot=f"insert:{import_group}/first:{import_group}/second";row=field(q,imported,slot);row.locator("textarea").fill(text("import mid"));save(row)
+                confirm(r,imported,slot,text("import mid"));ig=wait_graph(r,imported,3);import_mid=order(compound(ig,import_group)["graph"])[1]
+                imported_records={import_group+"/"+node["id"]:node["implementation"] for node in compound(ig,import_group)["graph"]["nodes"]}
+                texts[import_group+"/first"]=text("import A");texts[import_group+"/second"]=text("import B");texts[import_group+"/"+import_mid]=text("import mid")
+                row=field(p,caller,"body:common");row.locator("textarea").fill(main);save(row);confirm(r,caller,"body:common",main)
+                # Group/child conflict is local: reject, then explicitly
+                # approve while preserving the other client's draft.
+                dirty=source_edit(q,created,group+"/"+mid,"return;")
+                before=snapshot(store);before_posts=len(posts)
+                group_save(p,created,group,False);decision=field(q,created,"cell:presence:"+group)
+                decision.get_by_role("button",name="반박").click()
+                field(p,created,"cell:presence:"+group).locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and dirty.locator("textarea").input_value()=="return;"
+                assert not any(route=="submit" for route,body in posts[before_posts:])
+                field(p,created,"cell:presence:"+group).get_by_role("button",name="복합 셀 삭제 저장",exact=True).click()
+                decision.get_by_role("button",name="승인").click()
+                confirmed(r,created,"cell:presence:"+group,"복합 셀 제거")
+                assert order(wait_graph(r,created,6))==["result",outside]
+                assert dirty.locator("textarea").input_value()=="return;" and dirty.locator("textarea").is_disabled()
+                assert raw_propose(p,tokens["writerA"],created,"node:"+first,2)==409
+                assert graph(r,imported)["graph"]==ig and graph(r,independent)==independent_view
+                assert all(set(body)<= {"id","field","version","basis"} for route,body in posts if route=="propose")
+                proposals=[event for event in notices if event.get("kind")=="proposal" and event.get("id")==created]
+                assert all("value" not in event for event in proposals)
+                group_notice=next(event for event in proposals if event["field"]=="cell:presence:"+group)
+                assert {(item["id"],item["field"]) for item in group_notice["affected"]}.issuperset({(created,"node:"+key) for key in (first,second,group+"/"+mid,group+"/"+tail)})
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"native-compound-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,created);open_id(p,imported);assert order(wait_graph(p,created,6))==["result",outside]
+                for key in (first,second,group+"/"+mid,group+"/"+tail):
+                    confirm(p,created,"node:"+key,texts[key]);assert field(p,created,"node:"+key).locator("textarea").is_disabled()
+                assert order(compound(graph(p,imported)["graph"],import_group)["graph"])==["first",import_mid,"second"]
+            finally:a.close()
+        build(12,["outside","compose=11","import A","import mid","import B","first=11","second=11"],False)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"])
+            try:
+                open_id(p,created);open_id(q,created);group_save(p,created,group,True)
+                confirmed(q,created,"cell:presence:"+group,"복합 셀 포함")
+                restored=wait_graph(q,created,7);assert order(compound(restored,group)["graph"])==["first",mid,"second",tail]
+                for key in (first,second,group+"/"+mid,group+"/"+tail):confirm(q,created,"node:"+key,texts[key])
+            finally:a.close();b.close()
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"])
+            try:
+                open_id(p,created);assert order(compound(wait_graph(p,created,7),group)["graph"])==["first",mid,"second",tail]
+            finally:a.close()
+        build(13,["A edited","mid edited","B edited","tail","outside","compose=11","import A","import mid","import B","first=11","second=11"],True)
+        import struct
+        raw=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(raw):
+            size,inverse=struct.unpack_from("<ii",raw,pos);assert inverse==~size
+            commits.append(json.loads(raw[pos+8:pos+8+size]));pos+=40+size
+        assert len(commits)==13
+        groups=[commit for commit in commits if isinstance(commit["Changes"][0]["Value"],dict) and commit["Changes"][0]["Value"].get("kind")=="compound"]
+        assert len(groups)==2 and all(len(commit["Changes"])==3 for commit in groups)
+        assert {commit["Changes"][0]["Target"]["ObjectId"] for commit in groups}=={created,imported}
+        lifecycle=[commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]=="cell:presence:"+group]
+        assert len(lifecycle)==2 and all(len(commit["Changes"])==1 for commit in lifecycle)
+        print("PASS native compound creation: ordered children, nested serial insertion and independent body edits, group/child conflict, retained group Undo across restart and actual Build/Run")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -3598,6 +3809,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         blueprint_creation_acceptance(root,pw)
         created_blueprint_structure_acceptance(root,pw)
         dynamic_blueprint_edges_acceptance(root,pw)
+        native_compound_creation_acceptance(root,pw)
         blueprint_insertion_acceptance(root,pw)
         blueprint_lifecycle_acceptance(root,pw)
         schema_acceptance(root,pw)
@@ -3614,7 +3826,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

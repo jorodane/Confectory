@@ -11,11 +11,20 @@ internal sealed class BlueprintInsertion
 {
     public const string Type="insert-code";
     public const string PresenceType="cell-presence";
-    public sealed record Slot(RevisionTarget Target,RevisionTarget Source,string From,string To,string Name,string Path,string Hash)
+    public sealed record SourceRecord(RevisionTarget Target,string Node,string Key,string Path,string Hash)
     {
         public string File=>System.IO.Path.GetFileName(Path);
         public byte[] Record(string text)=>JsonSerializer.SerializeToUtf8Bytes(new
-            {schema=1,node=Name,definitionHash=Hash,source=text});
+            {schema=1,node=Node,definitionHash=Hash,source=text});
+    }
+    public sealed record Slot(RevisionTarget Target,RevisionTarget Source,string From,string To,string Name,string Path,string Hash,
+        string Parent="",SourceRecord[]? CompoundRecords=null)
+    {
+        public string Key=>Parent.Length==0?Name:Parent+"/"+Name;
+        public bool IsCompound=>CompoundRecords is not null;
+        public string File=>System.IO.Path.GetFileName(Path);
+        public SourceRecord[] Records=>CompoundRecords??[new(Source,Name,Key,Path,Hash)];
+        public byte[] Record(string text)=>Records.Single().Record(text);
     }
     public sealed record Cell(RevisionTarget Presence,RevisionTarget Source,string Name,Slot? Inserted,string? From=null,string? To=null);
     public const string SerialGroupField="$serial-group";
@@ -25,7 +34,7 @@ internal sealed class BlueprintInsertion
     readonly List<Slot> ordered;
     readonly ObservedBlueprint observed;
     JsonObject expanded;
-    readonly HashSet<(string From,string To)> edges=new();
+    readonly HashSet<(string Parent,string From,string To)> edges=new();
     readonly List<Slot> active=new();
     readonly string graphDir;
     int nodeCount;
@@ -34,6 +43,10 @@ internal sealed class BlueprintInsertion
     readonly Dictionary<RevisionTarget,Cell> cells;
     readonly Dictionary<RevisionTarget,Cell> cellsBySource;
     readonly Dictionary<string,List<Slot>> incident=new(StringComparer.Ordinal);
+    // Initial compound child IDs are deterministic for the reserved root
+    // edge. They become writable only after the compound receipt commits.
+    readonly Dictionary<RevisionTarget,Slot> initialChildren=new();
+    readonly Dictionary<string,Slot> compounds=new(StringComparer.Ordinal);
     BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null,string graphDir="")
     {
         this.compound=compound;this.serial=serial;
@@ -42,13 +55,13 @@ internal sealed class BlueprintInsertion
         this.graphDir=graphDir;expanded=serial is null?compound!.View(true):ObservedBlueprint.ParseObject(serial.GraphBytes);
         nodeCount=BlueprintTree.Nodes(expanded).Count();
         foreach(var edge in expanded["edges"]!.AsArray().OfType<JsonObject>())
-            edges.Add((edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>()));
+            edges.Add(("",edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>()));
         ordered=slots.ToList();
         this.slots=ordered.ToDictionary(slot=>slot.Target);
-        cells=this.slots.Values.Select(slot=>new Cell(new(slot.Target.ObjectId,"cell:presence:"+slot.Name),slot.Source,slot.Name,slot))
+        cells=this.slots.Values.Select(slot=>new Cell(new(slot.Target.ObjectId,"cell:presence:"+slot.Key),slot.Source,slot.Key,slot))
             .Concat(existing).ToDictionary(cell=>cell.Presence);
         cellsBySource=cells.Values.ToDictionary(cell=>cell.Source);
-        foreach(var slot in ordered)IndexEdge(slot);
+        foreach(var slot in ordered){IndexEdge(slot);IndexChildren(slot);}
 
     }
     public static BlueprintInsertion? Admit(OverlayCompound? compound,ReconstructionInputs? inputs,string? graphPath=null)
@@ -159,26 +172,70 @@ internal sealed class BlueprintInsertion
         result.AddSlot(admitted);
         return result;
     }
-    static Slot MakeSlot(string id,string dir,string from,string to)
+    static string Qualified(string parent,string name)=>parent.Length==0?name:parent+"/"+name;
+    static Slot MakeSlot(string id,string dir,string from,string to,string parent="")
     {
-        string name="overlay_"+JsonData.Digest(new{ObjectId=id,from,to})[..20].ToLowerInvariant();
+        string digest=parent.Length==0?JsonData.Digest(new{ObjectId=id,from,to}):JsonData.Digest(new{ObjectId=id,parent,from,to});
+        string name="overlay_"+digest[..20].ToLowerInvariant();
         string file="overlay-cell-"+name+".node.json",path=dir.Length==0?file:dir+"/"+file;
-        return new(new(id,"insert:"+from+":"+to),new(id,"node:"+name),from,to,name,path,"");
+        return new(new(id,"insert:"+Qualified(parent,from)+":"+Qualified(parent,to)),new(id,"node:"+Qualified(parent,name)),from,to,name,path,"",parent);
+    }
+    SourceRecord[] InitialRecords(Slot slot)=>new[]{"first","second"}.Select(name=>
+    {
+        string file="overlay-cell-"+slot.Name+"-"+name+".node.json",path=graphDir.Length==0?file:graphDir+"/"+file;
+        string key=slot.Name+"/"+name;
+        return new SourceRecord(new(slot.Target.ObjectId,"node:"+key),name,key,path,"");
+    }).ToArray();
+    void IndexChildren(Slot slot)
+    {
+        if(slot.Parent.Length==0)
+            foreach(var child in InitialRecords(slot))initialChildren.Add(child.Target,slot);
     }
     void AddSlot(Slot slot)
     {
         ordered.Add(slot);slots.Add(slot.Target,slot);
-        var cell=new Cell(new(slot.Target.ObjectId,"cell:presence:"+slot.Name),slot.Source,slot.Name,slot);
+        var cell=new Cell(new(slot.Target.ObjectId,"cell:presence:"+slot.Key),slot.Source,slot.Key,slot);
         cells.Add(cell.Presence,cell);cellsBySource.Add(cell.Source,cell);
-        IndexEdge(slot);
+        IndexEdge(slot);IndexChildren(slot);
     }
     void IndexEdge(Slot slot)
     {
-        foreach(string endpoint in new[]{slot.From,slot.To})
+        foreach(string endpoint in new[]{Qualified(slot.Parent,slot.From),Qualified(slot.Parent,slot.To)})
         {
             if(!incident.TryGetValue(endpoint,out var list))incident.Add(endpoint,list=[]);
             list.Add(slot);
         }
+    }
+    static JsonObject GraphAt(JsonObject graph,string parent)=>parent.Length==0?graph:
+        graph["nodes"]!.AsArray().Single(node=>node?["id"]?.ToString()==parent)!["graph"]!.AsObject();
+    static IEnumerable<JsonNode?> Definitions(JsonObject value)=>
+        value["nodes"]!.AsArray().Concat(value["nestedNodes"]?.AsArray()??new JsonArray());
+    JsonObject NativeDefinitions(JsonObject graph)
+    {
+        var implementation=new Parser(observed.ImplementationSource,"<edge-admission>").ParseElement();
+        return FeatureBlueprint.Execute(new JsonObject
+        {
+            ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=graph.DeepClone(),
+            ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
+            ["bodyTarget"]="common"
+        });
+    }
+    Slot? ProveCompound(Slot slot,Func<string,bool> reserved)
+    {
+        if(slot.Parent.Length!=0||nodeCount>253)return null;
+        var children=InitialRecords(slot);
+        if(children.Any(record=>reserved(record.Path))||children.Select(record=>record.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=2)return null;
+        try
+        {
+            var candidate=expanded.DeepClone().AsObject();Insert(candidate,slot with {CompoundRecords=children});
+            var definitions=NativeDefinitions(candidate);
+            if(definitions["state"]?.ToString()!="node-definitions")return null;
+            var result=slot with {CompoundRecords=children.Select(record=>record with
+            {Hash=Definitions(definitions).Single(node=>node?["id"]?.ToString()==record.Key)!["definitionHash"]!.GetValue<string>()}).ToArray()};
+            VerifyGraph(candidate,active.Append(result));
+            return result;
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return null;}
     }
     // Only generated parameterless void cells on a proven invariant root
     // edge. Check native definitions and retained hashes in the full graph
@@ -186,20 +243,14 @@ internal sealed class BlueprintInsertion
     Slot? ProveSlot(JsonObject original,Slot slot,IEnumerable<Slot> additional,Func<string,bool> reserved)
     {
         if(reserved(slot.Path)||slots.ContainsKey(slot.Target)||cellsBySource.ContainsKey(slot.Source)||
-           BlueprintTree.Nodes(original).Any(node=>node.Key.Equals(slot.Name,StringComparison.OrdinalIgnoreCase))||
+           BlueprintTree.Nodes(original).Any(node=>node.Key.Equals(slot.Key,StringComparison.OrdinalIgnoreCase))||
            BlueprintTree.Nodes(original).Count()>=256)return null;
         try
         {
             var candidate=original.DeepClone().AsObject();Insert(candidate,slot);
-            var implementation=new Parser(observed.ImplementationSource,"<edge-admission>").ParseElement();
-            var definitions=FeatureBlueprint.Execute(new JsonObject
-            {
-                ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=candidate.DeepClone(),
-                ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
-                ["bodyTarget"]="common"
-            });
+            var definitions=NativeDefinitions(candidate);
             if(definitions["state"]?.ToString()!="node-definitions")return null;
-            string hash=definitions["nodes"]!.AsArray().Single(node=>node?["id"]?.ToString()==slot.Name)!["definitionHash"]!.GetValue<string>();
+            string hash=Definitions(definitions).Single(node=>node?["id"]?.ToString()==slot.Key)!["definitionHash"]!.GetValue<string>();
             var admitted=slot with {Hash=hash};
             VerifyGraph(candidate,active.Concat(additional).Append(admitted));
             return admitted;
@@ -210,7 +261,7 @@ internal sealed class BlueprintInsertion
     ObservedBlueprint Verifier(IEnumerable<Slot> inserted)
     {
         var records=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
-        foreach(var slot in inserted)records.Add(slot.Name,slot.Record("return;"));
+        foreach(var slot in inserted)foreach(var record in slot.Records)records.Add(record.Key,record.Record("return;"));
         return observed with {Sources=records};
     }
     void VerifyGraph(JsonObject graph,IEnumerable<Slot> inserted)
@@ -279,8 +330,14 @@ internal sealed class BlueprintInsertion
         before["to"]=cell.To;edges.Remove(after);
         nodes.Remove(nodes.Single(node=>node?["id"]?.ToString()==cell.Name));
     }
-    static void Insert(JsonObject graph,Slot slot)
+    static JsonObject CodeNode(string name,string file)=>new()
     {
+        ["id"]=name,["kind"]="code",["control"]="next",["intent"]="Inserted code cell",
+        ["implementation"]=file,["signature"]=new JsonObject{["args"]=new JsonArray(),["return"]="void"},["arguments"]=new JsonObject()
+    };
+    static void Insert(JsonObject root,Slot slot)
+    {
+        var graph=GraphAt(root,slot.Parent);
         var edges=graph["edges"]!.AsArray();var nodes=graph["nodes"]!.AsArray();
         var edge=edges.Single(row=>row?["from"]?.ToString()==slot.From&&row?["to"]?.ToString()==slot.To&&row?["port"]?.ToString()=="next")!;
         var source=nodes.Single(row=>row?["id"]?.ToString()==slot.From)!;
@@ -288,12 +345,20 @@ internal sealed class BlueprintInsertion
         edges.RemoveAt(at);
         edges.Insert(at,new JsonObject{["from"]=slot.From,["to"]=slot.Name,["port"]="next"});
         edges.Insert(at+1,new JsonObject{["from"]=slot.Name,["to"]=slot.To,["port"]="next"});
-        nodes.Insert(nodes.IndexOf(source)+1,new JsonObject
+        JsonObject node=CodeNode(slot.Name,slot.File);
+        if(slot.CompoundRecords is { } children)
         {
-            ["id"]=slot.Name,["kind"]="code",["control"]="next",["intent"]="Inserted code cell",
-            ["implementation"]=slot.File,["signature"]=new JsonObject{["args"]=new JsonArray(),["return"]="void"},
-            ["arguments"]=new JsonObject()
-        });
+            node.Remove("implementation");node["kind"]="graph";node["intent"]="Inserted compound cell";
+            node["graph"]=new JsonObject
+            {
+                ["schema"]=1,["profile"]=FeatureBlueprint.NestedProfile,["entry"]="first",
+                ["nodes"]=new JsonArray(children.Select(record=>(JsonNode)CodeNode(record.Node,record.File)).ToArray()),
+                ["edges"]=new JsonArray(new JsonObject{["from"]="first",["to"]="second",["port"]="next"},
+                    new JsonObject{["from"]="second",["to"]="exit:return",["port"]="next"}),
+                ["exits"]=new JsonObject{["return"]=null}
+            };
+        }
+        nodes.Insert(nodes.IndexOf(source)+1,node);
     }
     public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(serialGroup is null?[]:new[]{serialGroup})
         .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
@@ -308,22 +373,35 @@ internal sealed class BlueprintInsertion
     public RevisionValue Presence(Cell cell,RevisionJournal journal)=>journal.Contains(cell.Presence)?journal.Get(cell.Presence):new(0,JsonSerializer.SerializeToElement(true));
     IEnumerable<Cell> Endpoints(Slot slot)
     {
-        if(cellsBySource.TryGetValue(new(slot.Target.ObjectId,"node:"+slot.From),out var from))yield return from;
-        if(cellsBySource.TryGetValue(new(slot.Target.ObjectId,"node:"+slot.To),out var to))yield return to;
+        if(cellsBySource.TryGetValue(new(slot.Target.ObjectId,"node:"+Qualified(slot.Parent,slot.From)),out var from))yield return from;
+        if(cellsBySource.TryGetValue(new(slot.Target.ObjectId,"node:"+Qualified(slot.Parent,slot.To)),out var to))yield return to;
     }
     IEnumerable<RevisionTarget> Incident(Cell cell,Func<RevisionTarget,bool> contains)=>
         incident.GetValueOrDefault(cell.Name,[]).Where(slot=>cell.Inserted is null||!contains(slot.Target)).Select(slot=>slot.Target);
+    RevisionTarget PresenceTarget(Slot slot)=>new(slot.Target.ObjectId,"cell:presence:"+slot.Key);
+    bool ParentPresent(Slot slot,Func<RevisionTarget,RevisionValue?> get)=>
+        slot.Parent.Length==0||compounds.TryGetValue(slot.Parent,out var parent)&&get(PresenceTarget(parent))?.Value.GetBoolean()!=false;
+    IEnumerable<RevisionTarget> ParentBasis(Slot slot)=>slot.Parent.Length==0?[]:[new(slot.Target.ObjectId,"cell:presence:"+slot.Parent)];
+    IEnumerable<RevisionTarget> SlotFields(Slot slot,Func<RevisionTarget,bool> contains)=>
+        contains(slot.Target)?new[]{slot.Target,PresenceTarget(slot)}.Concat(slot.Records.Select(record=>record.Target)):[slot.Target];
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,Func<RevisionTarget,bool> contains)
     {
-        if(target==serialGroup)
-            return ordered.SelectMany(slot=>contains(slot.Target)?
-                new[]{slot.Target,slot.Source,cellsBySource[slot.Source].Presence}:new[]{slot.Target}).ToArray();
+        if(target==serialGroup)return ordered.SelectMany(slot=>SlotFields(slot,contains)).ToArray();
         var group=serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup};
         if(slots.TryGetValue(target,out var slot))
-            return group.Concat(Endpoints(slot).Select(cell=>cell.Presence)).Distinct().ToArray();
+            return group.Concat(ParentBasis(slot)).Concat(Endpoints(slot).Select(cell=>cell.Presence)).Distinct().ToArray();
         if(cells.TryGetValue(target,out var cell))
-            return group.Concat(new[]{cell.Source}).Concat(Incident(cell,contains)).Distinct().ToArray();
-        if(cellsBySource.TryGetValue(target,out cell))return [..group,cell.Presence];
+        {
+            var own=cell.Inserted;
+            if(own?.IsCompound==true)
+                return group.Concat(own.Records.Select(record=>record.Target)).Concat(Incident(cell,contains))
+                    .Concat(ordered.Where(child=>child.Parent==own.Name).SelectMany(child=>SlotFields(child,contains))).Distinct().ToArray();
+            return group.Concat(own is null?[]:ParentBasis(own)).Concat(new[]{cell.Source}).Concat(Incident(cell,contains)).Distinct().ToArray();
+        }
+        if(cellsBySource.TryGetValue(target,out cell))
+            return group.Concat(cell.Inserted is null?[]:ParentBasis(cell.Inserted)).Append(cell.Presence).Distinct().ToArray();
+        if(initialChildren.TryGetValue(target,out var root)&&compounds.ContainsKey(root.Name))
+            return group.Append(PresenceTarget(root)).ToArray();
         return [];
     }
     bool Available(RevisionTarget target,Func<RevisionTarget,RevisionValue?> get,bool replay=false)
@@ -332,25 +410,37 @@ internal sealed class BlueprintInsertion
         if(target==serialGroup)return HasPresentCell(get);
         if(slots.TryGetValue(target,out var slot))
         {
-            if(!GroupPresent(get)||Has(target)||nodeCount>=256||!edges.Contains((slot.From,slot.To)))return false;
-            // Old serial-tail receipts could append after a hidden logical
-            // predecessor. They remain replayable; new live requests must
-            // use an actual visible invariant edge.
-            bool legacyTail=replay&&serial is not null&&slot.To=="exit:return";
+            if(!GroupPresent(get)||!ParentPresent(slot,get)||Has(target)||nodeCount>=256||!edges.Contains((slot.Parent,slot.From,slot.To)))return false;
+            bool legacyTail=replay&&serial is not null&&slot.Parent.Length==0&&slot.To=="exit:return";
             return legacyTail||Endpoints(slot).All(cell=>Present(cell,get));
         }
         if(cells.TryGetValue(target,out var cell))
-            return GroupPresent(get)&&Exists(cell,Has)&&Has(cell.Source)&&
+            return GroupPresent(get)&&(cell.Inserted is null||ParentPresent(cell.Inserted,get))&&Exists(cell,Has)&&
+                (cell.Inserted?.IsCompound==true?cell.Inserted.Records.All(record=>Has(record.Target)):Has(cell.Source))&&
                 (cell.Inserted is not null||Incident(cell,Has).All(key=>!Has(key)));
         if(cellsBySource.TryGetValue(target,out cell))
-            return GroupPresent(get)&&Exists(cell,Has)&&Present(cell,get);
+            return GroupPresent(get)&&(cell.Inserted is null||ParentPresent(cell.Inserted,get))&&Exists(cell,Has)&&Present(cell,get)&&
+                cell.Inserted?.IsCompound!=true;
+        if(initialChildren.TryGetValue(target,out var parent))
+            return GroupPresent(get)&&compounds.ContainsKey(parent.Name)&&Has(target)&&get(PresenceTarget(parent))?.Value.GetBoolean()!=false;
         return true;
     }
     public bool Available(RevisionTarget target,RevisionJournal journal)=>Available(target,key=>journal.Contains(key)?journal.Get(key):null);
+    static string[]? CompoundText(JsonElement value)
+    {
+        if(value.ValueKind!=JsonValueKind.Object||value.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(new[]{"children","kind"})==false||
+            value.GetProperty("kind").ValueKind!=JsonValueKind.String||value.GetProperty("kind").GetString()!="compound"||
+            value.GetProperty("children").ValueKind!=JsonValueKind.Array||value.GetProperty("children").GetArrayLength()!=2)return null;
+        var children=value.GetProperty("children").EnumerateArray().ToArray();
+        if(children.Any(child=>child.ValueKind!=JsonValueKind.String||!AuthoredSourceTarget.Valid(child.GetString()!)))return null;
+        return children.Select(child=>child.GetString()!.Length==0?"return;":child.GetString()!).ToArray();
+    }
     public bool Valid(RevisionTarget target,JsonElement value)=>
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
-        (slots.ContainsKey(target)||cellsBySource.ContainsKey(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
-    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)
+        slots.TryGetValue(target,out var slot)?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!)||
+            slot.Parent.Length==0&&CompoundText(value) is not null:
+        (cellsBySource.ContainsKey(target)||initialChildren.ContainsKey(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal,Func<string,bool> reserved)
     {
         if(!Valid(target,value)||!Available(target,journal))return null;
         if(target==serialGroup)
@@ -359,7 +449,14 @@ internal sealed class BlueprintInsertion
             return value.GetBoolean()!=prior.Value.GetBoolean()?[new(target,prior.Version,value)]:null;
         }
         if(slots.TryGetValue(target,out var slot))
+        {
+            if(CompoundText(value) is { } children)
+            {
+                if(ProveCompound(slot,reserved) is not { } variant||variant.Records.Any(record=>journal.Contains(record.Target)))return null;
+                return [new(target,0,value),..variant.Records.Select((record,index)=>new RevisionChange(record.Target,0,JsonSerializer.SerializeToElement(children[index])))];
+            }
             return !journal.Contains(slot.Source)?[new(target,0,value),new(slot.Source,0,value)]:null;
+        }
         if(cells.TryGetValue(target,out var cell))
         {
             var prior=Presence(cell,journal);
@@ -378,19 +475,33 @@ internal sealed class BlueprintInsertion
         if(markers.Length!=0)
         {
             if(!(markers is [var marker]&&slots.TryGetValue(marker.Target,out var slot)&&Available(marker.Target,Get,replay:true)&&
-                commit.Changes.Length==2&&commit.Changes[0]==marker&&marker.BaseVersion==0&&!state.ContainsKey(marker.Target)&&
-                commit.Changes[1].Target==slot.Source&&commit.Changes[1].BaseVersion==0&&!state.ContainsKey(slot.Source)&&
-                Valid(marker.Target,marker.Value)&&JsonElement.DeepEquals(marker.Value,commit.Changes[1].Value)))return false;
+                commit.Changes[0]==marker&&marker.BaseVersion==0&&!state.ContainsKey(marker.Target)&&Valid(marker.Target,marker.Value)))return false;
             try
             {
+                if(CompoundText(marker.Value) is { } children)
+                {
+                    if(ProveCompound(slot,reserved) is not { } variant||commit.Changes.Length!=3)return false;
+                    slot=variant;
+                    for(int index=0;index<children.Length;index++)
+                    {
+                        var record=slot.Records[index];var change=commit.Changes[index+1];
+                        if(change.Target!=record.Target||change.BaseVersion!=0||state.ContainsKey(record.Target)||
+                            change.Value.ValueKind!=JsonValueKind.String||change.Value.GetString()!=children[index])return false;
+                    }
+                }
+                else if(commit.Changes.Length!=2||commit.Changes[1].Target!=slot.Source||commit.Changes[1].BaseVersion!=0||
+                    state.ContainsKey(slot.Source)||!JsonElement.DeepEquals(marker.Value,commit.Changes[1].Value))return false;
                 var candidate=expanded.DeepClone().AsObject();Insert(candidate,slot);
                 VerifyGraph(candidate,active.Append(slot));
                 _=Verifier(active.Append(slot)).Lower(ProjectView(candidate,CompoundPresent(Get),Get));
                 var next=new List<Slot>();
-                foreach(var edge in new[]{(slot.From,slot.Name),(slot.Name,slot.To)})
+                var newEdges=new List<(string Parent,string From,string To)>{(slot.Parent,slot.From,slot.Name),(slot.Parent,slot.Name,slot.To)};
+                if(slot.IsCompound){newEdges.Add((slot.Name,"first","second"));newEdges.Add((slot.Name,"second","exit:return"));}
+                foreach(var edge in newEdges)
                 {
-                    var proposed=MakeSlot(slot.Target.ObjectId,graphDir,edge.Item1,edge.Item2);
-                    var admitted=ProveSlot(candidate,proposed,[slot],path=>reserved(path)||next.Any(item=>item.Path.Equals(path,StringComparison.OrdinalIgnoreCase)));
+                    var proposed=MakeSlot(slot.Target.ObjectId,graphDir,edge.From,edge.To,edge.Parent);
+                    var admitted=ProveSlot(candidate,proposed,[slot],path=>reserved(path)||next.Any(item=>item.Path.Equals(path,StringComparison.OrdinalIgnoreCase))||
+                        slot.IsCompound&&slot.Records.Any(record=>record.Path.Equals(path,StringComparison.OrdinalIgnoreCase)));
                     if(admitted is not null)next.Add(admitted);
                 }
                 prepared=(commit.Id,slot,candidate,next.ToArray());
@@ -405,17 +516,26 @@ internal sealed class BlueprintInsertion
                 change.Value.GetBoolean()!=Present(cells[change.Target],Get)&&VerifyPresenceChange(change,Get);
         if(compound is not null&&commit.Changes.FirstOrDefault(change=>change.Target==new RevisionTarget(compound.ObjectId,compound.TargetCell)) is { } group)
             if(!VerifyPresenceChange(group,Get))return false;
-        return commit.Changes.All(change=>!cellsBySource.ContainsKey(change.Target)||
+        return commit.Changes.All(change=>!cellsBySource.ContainsKey(change.Target)&&!initialChildren.ContainsKey(change.Target)||
             state.ContainsKey(change.Target)&&Available(change.Target,Get)&&Valid(change.Target,change.Value));
     }
-    public Slot[] ObserveApplied(RevisionCommit commit)
+    public string[] ObserveApplied(RevisionCommit commit)
     {
         if(prepared is not { } accepted||accepted.Commit!=commit.Id)return [];
-        prepared=null;expanded=accepted.Graph;active.Add(accepted.Slot);nodeCount++;
-        edges.Remove((accepted.Slot.From,accepted.Slot.To));
-        edges.Add((accepted.Slot.From,accepted.Slot.Name));edges.Add((accepted.Slot.Name,accepted.Slot.To));
-        foreach(var slot in accepted.Next)AddSlot(slot);
-        return accepted.Next;
+        prepared=null;expanded=accepted.Graph;active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?3:1;
+        var slot=accepted.Slot;
+        edges.Remove((slot.Parent,slot.From,slot.To));
+        edges.Add((slot.Parent,slot.From,slot.Name));edges.Add((slot.Parent,slot.Name,slot.To));
+        if(slot.IsCompound)
+        {
+            compounds.Add(slot.Name,slot);slots[slot.Target]=slot;
+            ordered[ordered.FindIndex(row=>row.Target==slot.Target)]=slot;
+            var cell=cells[PresenceTarget(slot)] with {Inserted=slot};
+            cells[cell.Presence]=cell;cellsBySource[cell.Source]=cell;
+            edges.Add((slot.Name,"first","second"));edges.Add((slot.Name,"second","exit:return"));
+        }
+        foreach(var next in accepted.Next)AddSlot(next);
+        return accepted.Next.Select(next=>next.Path).Concat(slot.IsCompound?slot.Records.Select(record=>record.Path):[]).ToArray();
     }
     public JsonObject View(bool present,RevisionJournal journal)=>
         ProjectView(expanded,present,target=>journal.Contains(target)?journal.Get(target):null);
@@ -426,12 +546,13 @@ internal sealed class BlueprintInsertion
         if(compound is not null&&!present)graph=BlueprintCellRemoval.Remove(graph,compound.TargetCell);
         foreach(var cell in cells.Values.Where(cell=>cell.Inserted is null&&!Present(cell,get)))
             RemoveOrdinary(graph,cell);
-        foreach(var slot in active.Where(slot=>!Present(cellsBySource[slot.Source],get)))
+        foreach(var slot in active.Where(slot=>!Present(cellsBySource[slot.Source],get)).OrderByDescending(slot=>slot.Parent.Length))
         {
-            var edges=graph["edges"]!.AsArray();
+            var local=GraphAt(graph,slot.Parent);
+            var edges=local["edges"]!.AsArray();
             string from=edges.Single(edge=>edge?["to"]?.ToString()==slot.Name)!["from"]!.GetValue<string>();
             string to=edges.Single(edge=>edge?["from"]?.ToString()==slot.Name)!["to"]!.GetValue<string>();
-            RemoveOrdinary(graph,new(new(slot.Target.ObjectId,"cell:presence:"+slot.Name),slot.Source,slot.Name,slot,from,to));
+            RemoveOrdinary(local,new(new(slot.Target.ObjectId,"cell:presence:"+slot.Key),slot.Source,slot.Name,slot,from,to));
         }
         return graph;
     }

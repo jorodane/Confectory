@@ -2086,7 +2086,7 @@ creation receipts and older approved scopes are unchanged.
 
 The creation slice keeps the typed result node and its input/return
 bindings fixed. It does not yet expose arbitrary edge/branch/port
-editing, native compound creation, signature edits, arbitrary caller
+editing beyond the bounded native compound described below, signature edits, arbitrary caller
 selection, nominal/ref/out/array contracts, or target-specific Blueprint
 variants. Admitted existing serial compound graphs retain their prior
 structural editing support. Native Windows runtime verification is
@@ -2144,10 +2144,11 @@ by the native Builder, with their original result values and
 latest retained source records observed in actual execution. No
 ordinary Save compiles or opens a project DLL, rereads original
 source or publishes unconfirmed text. This slice does not yet admit insertion before the native entry,
-across a removable compound's incident edges, inside nested graphs
-or on ambiguous bypass edges. It also does not add native compound
-or branch creation, arbitrary typed ports, or rerouting typed data
-connections.
+across an admitted original removable compound's incident edges, inside
+original nested graphs or on ambiguous bypass edges. The bounded generated
+native compound described below supports its own child insertion; branch
+creation, arbitrary typed ports and rerouting typed data connections remain
+unsupported.
 
 #### Dynamic native serial insertion positions
 
@@ -2182,3 +2183,44 @@ native graph order and actual compiled output. A second imported graph
 is unchanged. This increment prioritizes position-independent serial
 editing; creating a new nested compound with an ordered child sequence
 remains a separate unimplemented operation.
+
+
+#### Native compound creation and child editing
+
+A root insertion position in the common graph catalog offers either a
+parameterless void code cell or a native compound cell. Both choices
+consume the **same** stable execution-edge target, so conflicting drafts
+are compared locally without revealing the choice or its authored bodies.
+The compound starts with two ordered void C# children and a native void
+exit, represented by the existing native nested graph node. It preserves
+the surrounding execution chain and any previously bound typed result.
+Its atomic receipt contains the edge/creation marker and two qualified child
+source targets. Child IDs and source paths are deterministic from the
+owning implementation and the admitted edge; the original files never
+become write targets.
+
+Only after confirmation does the compound publish its editable children,
+group presence and eligible child execution edges. The existing serial
+edge index now also accepts these qualified child positions; inserting
+another code child uses the same two-target receipt as root insertion.
+Sibling source saves merge independently. Group presence changes include
+affected child/edge targets in target-only preflight, retain every
+confirmed child source and structure, and hide or restore the entire
+compound in one journal change. The current graph projection and explicit
+Build consume the same journal, including after process restart. A hidden
+child is not editable until its group is restored. Native graph validation
+runs against the admitted graph in memory for structure changes; ordinary
+Save neither rereads original sources nor compiles or opens project DLLs.
+
+The cumulative approved browser acceptance covers generated and admitted
+imported root positions, same-edge code/compound rebuttal, concurrent
+sibling body edits and independent inner insertions, group/child-draft
+rebuttal and consent, hidden-child refusal, ordered grouped restoration
+across restart, an unaffected second graph, and actual native Build/Run.
+The original project files remain byte-identical. This slice supports one
+level of newly generated compound nesting, within the existing 256-node
+retained bound. It does not support compound-in-compound creation,
+arbitrary typed child bindings, branches, editing the internal topology of
+an imported original compound, or independent deletion of the two initial
+anchor children. Native Windows execution remains separate from the
+win-x64 build.

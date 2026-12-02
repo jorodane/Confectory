@@ -97,7 +97,7 @@ internal sealed class BlueprintScopeIndex
         pending=null;
         foreach(string id in commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal))
             if(FindScope(id)?.Insertion is { } insertion)
-                foreach(var slot in insertion.ObserveApplied(commit))Reserve(slot.Path);
+                foreach(string path in insertion.ObserveApplied(commit))Reserve(path);
     }
     public bool Valid(RevisionTarget target,JsonElement value)=>Insertion(target)?.Valid(target,value)??false;
     public BlueprintInsertion.Slot? Find(RevisionTarget target)=>Insertion(target)?.Find(target);
@@ -109,7 +109,7 @@ internal sealed class BlueprintScopeIndex
     public IEnumerable<BlueprintInsertion.Cell> VisibleCells(string id,RevisionJournal journal)=>FindScope(id)?.Insertion?.VisibleCells(id,journal)??[];
     public IEnumerable<BlueprintInsertion.Slot> Active(RevisionJournal journal)=>Scopes.SelectMany(scope=>scope.Insertion?.Active(journal)??[]);
     public RevisionValue Presence(BlueprintInsertion.Cell cell,RevisionJournal journal)=>Insertion(cell.Presence)!.Presence(cell,journal);
-    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>Insertion(target)?.Plan(target,value,journal);
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>Insertion(target)?.Plan(target,value,journal,Reserved);
     public JsonObject? Graph(RevisionTarget target,RevisionJournal journal)=>
         FindScope(target.ObjectId) is { } scope&&target==scope.ViewTarget?scope.View(journal):null;
     public long? GraphRevision(RevisionTarget target,RevisionJournal journal)=>
