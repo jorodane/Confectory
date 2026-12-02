@@ -45,7 +45,9 @@ function button(text,action){
 function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
-function available(field){return relatedFields(field).every(other=>other.type!=='compound'||other.saved.value===true)}
+function available(field){
+  return (field.type!=='schema-add'||field.saved.value===null)&&relatedFields(field).every(other=>other.type!=='compound'||other.saved.value===true);
+}
 function currentBasis(field){
   return relatedFields(field).map(other=>({id:field.row.id,field:other.name,version:other.saved.version}));
 }
@@ -58,7 +60,7 @@ function render(field){
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!(field.related.length&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite;
-  field.availability.textContent=active?'':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
+  field.availability.textContent=active?'':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.confirmed.textContent=field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
@@ -67,7 +69,20 @@ function render(field){
 }
 function renderRow(row){for(const field of row.fields.values())render(field)}
 function renderAffected(field){render(field);for(const other of relatedFields(field))render(other)}
+function schemaDraft(field){
+  const {name,type,value}=field.schema;
+  const kind=type.value,text=value.value;
+  if(!name.value)return null;
+  if(kind==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
+  if(kind==='bool'&&text!=='true'&&text!=='false')return null;
+  return {name:name.value,type:kind,value:kind==='int'?Number(text):kind==='bool'?text==='true':text};
+}
 function matchesInput(field,value){
+  if(field.type==='schema-add'){
+    if(value===null)return field.schema.name.value===''&&field.schema.type.value==='int'&&field.schema.value.value==='0';
+    const draft=schemaDraft(field);
+    return draft!==null&&draft.name===value.name&&draft.type===value.type&&draft.value===value.value;
+  }
   if(field.type==='source')return field.input.value===String(value).replace(/\r\n?/g,'\n');
   if(field.type!=='int')return field.input.value===String(value);
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
@@ -77,7 +92,12 @@ function clean(field){
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
-  field.input.value=String(field.saved.value);
+  if(field.type==='schema-add'){
+    const value=field.saved.value;
+    field.schema.name.value=value?.name||'';
+    field.schema.type.value=value?.type||'int';
+    field.schema.value.value=String(value===null?0:value.value);
+  }else field.input.value=String(field.saved.value);
 }
 function setSaved(field,saved){
   if(saved.version<field.saved.version)return;
@@ -88,16 +108,27 @@ function setSaved(field,saved){
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
-  const label=document.createElement('label');label.textContent=name;
-  const input=document.createElement(saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
+  const label=document.createElement(saved.type==='schema-add'?'div':'label');label.textContent=name;
+  const input=document.createElement(saved.type==='schema-add'?'fieldset':saved.type==='source'?'textarea':['bool','compound'].includes(saved.type)?'select':'input');
   if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(saved.type==='source'){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
-  else input.type=saved.type==='int'?'number':'text';
-  input.value=String(saved.value);label.append(input);
+  else if(saved.type!=='schema-add')input.type=saved.type==='int'?'number':'text';
+  let schema=null;
+  if(saved.type==='schema-add'){
+    const nameInput=document.createElement('input');nameInput.type='text';nameInput.dataset.part='name';
+    const type=document.createElement('select');type.dataset.part='type';
+    type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'));
+    const value=document.createElement('input');value.type='text';value.dataset.part='value';
+    for(const [caption,control] of [['필드 이름',nameInput],['타입',type],['초기 값',value]]){
+      const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item);
+    }
+    schema={name:nameInput,type,value};
+  }else input.value=String(saved.value);
+  label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -167,7 +198,10 @@ async function propose(field){
     return;
   }
   const text=field.input.value;
-  const value=field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
+  const value=field.type==='schema-add'?schemaDraft(field):field.type==='int'?Number(text):['bool','compound'].includes(field.type)?text==='true':text;
+  if(field.type==='schema-add'&&value===null){
+    field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
+  }
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }

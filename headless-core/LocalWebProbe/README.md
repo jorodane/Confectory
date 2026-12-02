@@ -1299,3 +1299,49 @@ parked draft preservation, stale ancestor version refusal, grouped
 journal entries, removal/restart/Undo and actual approved execution
 of the retained child bodies. Native Windows runtime remains
 unverified here.
+
+### Schema-backed field addition
+
+Add `--schema-fields` as the final option to the inspect and
+approved-import commands (after any authored/compound-child flags).
+This capability is bound to the host approval digest. The initial
+supported slice is a local named schema with no parent, registered
+descendants, default metadata, or other known schema consumers,
+and exactly one directly applying local object with no parent or
+descendants and no competing schema. Foreign, shared, inherited,
+nominal-signature and compound/reference-consumed schemas are
+excluded from this operation.
+
+Eligible objects have an addition target
+`(object ID, schema:add:<schema ID>)`. The browser supplies a new
+field name, primitive type (int/string/bool) and explicit initial
+object value. The schema declaration and initial value are one
+atomic journal field addition; the operation does not create a schema
+default for other instances. Preflight carries only that stable
+object/schema target and its version. Conflicting additions to the
+same target require local approval/rebuttal; unrelated scalar
+targets and additions to other eligible schemas are independent.
+The server checks a precomputed reserved-name index and the existing
+field grammar and primitive validator. Ordinary Save appends just
+the confirmed addition record, with no original file write or
+whole-project registry observation.
+
+The slot is currently single-use per eligible schema/object pair.
+After confirmation the new name/type/value are visible in that
+object's addition card. Subsequent edits of that newly added field,
+further additions to the same schema, rename, removal and Undo are
+deferred until a dynamic field-target and dependency-impact model
+can preserve those semantics. The slot rejects stale or repeated
+requests and cannot be used to overwrite an existing field. Existing
+ordinary scalar targets remain editable.
+
+An explicit approved Build replays the pair addition into the
+private reconstructed source using the existing schema insertion
+and direct data insertion validators. The normal Builder validates
+the resulting registry and generates the pack outputs. The original
+declarations and confirmed store stay unchanged by Build. The
+`reconstruction_overlay.py --approved` acceptance includes integer,
+string and boolean additions, conflicting and stale requests,
+shared/inherited/foreign ownership refusal, unrelated scalar edits,
+restart and actual linked catalog checks. Native Windows execution
+of this new scope has not been verified here.

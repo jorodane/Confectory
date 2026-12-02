@@ -29,12 +29,14 @@ internal static class OverlayBuild
                 (Target: new RevisionTarget(item.Id, field.Name), Field: field)))
                 .ToDictionary(pair => pair.Target, pair => pair.Field);
             var relations = new CompoundTargets(baseline.Compound, descriptors.Keys);
+            var schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => descriptors.TryGetValue(target, out var field) && field.Writable &&
-                    TargetProjectBaseline.AdmissibleEdit(field.Type, data),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: relations.ValidateCommit);
+                    TargetProjectBaseline.AdmissibleEdit(field.Type, data) &&
+                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)),
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds));
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);
@@ -81,7 +83,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graph, graphPath, count, authoredChanges) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
+        var (identity, inputs, values, graph, graphPath, count, authoredChanges, additions) = ReadExact(store, revision, (baseline, scope, journal, descriptors) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -107,11 +109,13 @@ internal static class OverlayBuild
                 confirmedGraph = compound.View(present);
             }
             else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
-            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type))
+            var edits = descriptors.Where(pair => pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type))
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone()))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
-            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored);
+            var schemas = captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
+                .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
+            return (scope, captured, edits, confirmedGraph, relativeGraph, fixtureCount, authored, schemas);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -140,6 +144,22 @@ internal static class OverlayBuild
                 var changes = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [objectPath] = objectBytes };
                 var candidate = new LegacyRead(manifest, changes, ReadCaptured);
                 LegacyScalarEdit.VerifyEdits(candidate, changes);
+                File.WriteAllBytes(objectPath, objectBytes);
+                files[objectPath] = objectBytes;
+            }
+            foreach (var item in additions)
+            {
+                var addition = SchemaAddTarget.Read(item.Value);
+                var read = new LegacyRead(manifest, rawReader: ReadCaptured);
+                var (schemaPath, schemaBytes) = DirectSchemaSave.Prepare(read, item.Target.Schema, addition.Name, addition.Type);
+                var candidate = new LegacyRead(manifest, new Dictionary<string, byte[]> { [schemaPath] = schemaBytes }, ReadCaptured, candidateKind: "schema");
+                DirectSchemaSave.Verify(read, candidate, item.Target.Schema, addition.Name, addition.Type, schemaPath, schemaBytes);
+                File.WriteAllBytes(schemaPath, schemaBytes);
+                files[schemaPath] = schemaBytes;
+                read = new LegacyRead(manifest, rawReader: ReadCaptured);
+                var (objectPath, objectBytes) = LegacyDirectDataEdit.Prepare(read, item.Target.Owner, addition.Name, addition.Value);
+                candidate = new LegacyRead(manifest, new Dictionary<string, byte[]> { [objectPath] = objectBytes }, ReadCaptured);
+                LegacyDirectDataEdit.Verify(read, candidate, item.Target.Owner, addition.Name, addition.Value, objectPath, objectBytes);
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }

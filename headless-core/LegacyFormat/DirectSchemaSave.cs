@@ -16,12 +16,8 @@ public static class DirectSchemaSave
     public static void RemoveField(string source, string schema, string field, string expectedRevision) =>
         throw new NotSupportedException("Field removal requires complete consumer and value impact evidence; declaration metadata alone cannot prove absence of C# or external consumers");
 
-    private static (string Path, byte[] Bytes) Prepare(LegacyRead read, string schema, string field, string type)
+    internal static void ValidateField(string schema, string field, string type)
     {
-        var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required for schema Save");
-        if (PackPaths.Namespace(schema) != registry.Project.Namespace)
-            throw new InvalidOperationException("Registered pack is read-only");
-        _ = registry.Get(schema, "schema");
         if (type is not ("bool" or "int" or "long" or "float" or "double" or "string"))
             throw new InvalidOperationException("Single primitive field type required");
         // Existing grammar/field authoring validator checks the identifier;
@@ -33,6 +29,15 @@ public static class DirectSchemaSave
         if (!Regex.IsMatch(field, "^[A-Za-z_][A-Za-z_0-9]*$", RegexOptions.CultureInvariant) ||
             field == Generation.Symbol(schema))
             throw new InvalidOperationException("Field must be a supported information CLR member identifier");
+    }
+
+    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string schema, string field, string type)
+    {
+        var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required for schema Save");
+        if (PackPaths.Namespace(schema) != registry.Project.Namespace)
+            throw new InvalidOperationException("Registered pack is read-only");
+        _ = registry.Get(schema, "schema");
+        ValidateField(schema, field, type);
         if (registry.Effective(schema).Fields.ContainsKey(field))
             throw new InvalidOperationException("Field already exists in the effective schema");
 
@@ -54,7 +59,7 @@ public static class DirectSchemaSave
         return (path, LegacyRead.Encode(edited, LegacyRead.HasBom(bytes)));
     }
 
-    private static void Verify(LegacyRead baseline, LegacyRead candidate, string schema, string field,
+    internal static void Verify(LegacyRead baseline, LegacyRead candidate, string schema, string field,
         string type, string path, byte[] bytes)
     {
         var exact = Prepare(baseline, schema, field, type);

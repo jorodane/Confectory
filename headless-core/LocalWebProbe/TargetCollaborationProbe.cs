@@ -22,6 +22,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly bool projectOverlay;
     readonly OverlayCompound? compound;
     readonly CompoundTargets relations;
+    readonly Dictionary<RevisionTarget, SchemaAddTarget> schemaAdds;
     readonly string projectName;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
@@ -94,6 +95,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             descriptors = baseline.Objects.SelectMany(item=>item.Fields.Select(field=>(new RevisionTarget(item.Id,field.Name),field)))
                 .ToDictionary(pair=>pair.Item1,pair=>pair.field);
             relations = new CompoundTargets(compound, descriptors.Keys);
+            schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
@@ -109,7 +111,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: relations.ValidateCommit);
+                    }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds));
                 if (create) directory.CompleteInitialization();
             }
             catch { journalFile.Dispose(); throw; }
@@ -262,6 +264,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(journal.Get(target).Version!=input.Version)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
+        if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
+            return Results.Conflict(new {error="Schema addition slot is already confirmed",code="schema_slot_used"});
         if(!relations.Available(target, journal.Get))
             return Results.Conflict(new {error="Compound is removed; source is retained",code="compound_removed"});
         var basis = Basis(target);
@@ -279,7 +283,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     bool Match(Proposal p,string id,string field,long version)=>
         p.Target==new RevisionTarget(id,field)&&p.Version==version&&journal.Get(p.Target).Version==version &&
-        relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis);
+        relations.Available(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
+        (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)
     {
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||
@@ -294,7 +299,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             ? compound.View(value.GetBoolean()) : null;
 
     bool Valid(RevisionTarget target,JsonElement value) => descriptors.TryGetValue(target,out var field)&&
-        field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value);
+        field.Writable&&TargetProjectBaseline.AdmissibleEdit(field.Type,value) &&
+        (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value));
 
     IResult Submit(Session author,SubmitRequest input)
     {

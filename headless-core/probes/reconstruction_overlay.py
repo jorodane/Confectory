@@ -35,7 +35,7 @@ def snapshot(root):
 
 
 @contextlib.contextmanager
-def server(source, store, resume=False, selection=None, project=None, authored=False, children=False):
+def server(source, store, resume=False, selection=None, project=None, authored=False, children=False, schema_fields=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
@@ -48,6 +48,8 @@ def server(source, store, resume=False, selection=None, project=None, authored=F
             args.append("--authored")
         if children:
             args.append("--compound-children")
+        if schema_fields:
+            args.append("--schema-fields")
     command = [dotnet, str(dll), *args]
     trace = evidence / f"{'resume' if resume else 'import'}-{time.monotonic_ns()}.strace"
     if not windows:
@@ -408,6 +410,160 @@ def authored_acceptance(root, pw):
         browser.close()
 
 
+def schema_acceptance(root, pw):
+    global approval
+    source=root/"schema-source"
+    shutil.copytree(root/"offline-source",source)
+    project=source/project_name
+    manifest=project.read_text(encoding="utf-8").rstrip()
+    registrations=[]
+    for name,kind,body in [
+        ("AuxSchema","schema","field Existing single general string;"),
+        ("Aux","object",'use schema Sample.Warehouse::AuxSchema; data Existing = "old";'),
+        ("FlagSchema","schema","field Existing single general bool;"),
+        ("Flag","object","use schema Sample.Warehouse::FlagSchema; data Existing = true;"),
+        ("SharedSchema","schema","field Existing single general int;"),
+        ("SharedA","object","use schema Sample.Warehouse::SharedSchema; data Existing = 1;"),
+        ("SharedB","object","use schema Sample.Warehouse::SharedSchema; data Existing = 2;"),
+        ("ParentSchema","schema","field Existing single general int;"),
+        ("ParentObject","object","use schema Sample.Warehouse::ParentSchema; data Existing = 3;"),
+        ("ForeignSetting","object","use schema Sample.Math::ForeignSchema; data Existing = 4;")
+    ]:
+        filename="element-"+name+".celem"
+        (source/filename).write_text(f"{kind} Sample.Warehouse::{name} {{ {body} }}",encoding="utf-8")
+        registrations.append(f'element {name} {kind} "{filename}";')
+        if kind=="object":registrations.append(f"always Sample.Warehouse::{name};")
+    (source/"ChildObject.celem").write_text("object Sample.Warehouse::ChildObject extends Sample.Warehouse::ParentObject { }",encoding="utf-8")
+    registrations.append('element ChildObject object "ChildObject.celem";')
+    project.write_text(manifest[:-1]+"\n"+"\n".join(registrations)+"\n}",encoding="utf-8")
+    math=source/"math/pack.cpack"
+    math.write_text(math.read_text(encoding="utf-8").rstrip()[:-1]+' element ForeignSchema schema "foreign-schema.celem"; }',encoding="utf-8")
+    (source/"math/foreign-schema.celem").write_text("schema Sample.Math::ForeignSchema { field Existing single general int; }",encoding="utf-8")
+    original=snapshot(source)
+    store=root/"schema-store"
+    info=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),str(project),
+        str(store),graph_id,"group","--schema-fields"]))
+    approval=info["approval"]
+    assert info["schemaFields"] and not store.exists()
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    settings="Sample.Warehouse::Settings"
+    aux="Sample.Warehouse::Aux"
+    flag="Sample.Warehouse::Flag"
+    def slot(page,owner,schema):
+        return field(page,owner,"schema:add:Sample.Warehouse::"+schema)
+    def open_object(page,id):
+        page.locator("#objects").select_option(id)
+        page.locator("#open").click()
+        page.locator(f'.window[data-id="{id}"]').wait_for()
+    def draft(row,name,type,value):
+        row.locator('[data-part="name"]').fill(name)
+        row.locator('[data-part="type"]').select_option(type)
+        row.locator('[data-part="value"]').fill(value)
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def expect_added(page,owner,schema,name,type,value):
+        confirmed(page,owner,"schema:add:Sample.Warehouse::"+schema,
+            "확정값 "+json.dumps({"name":name,"type":type,"value":value},ensure_ascii=False,separators=(",",":")))
+    try:
+        with server(source,store,schema_fields=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            b,q=connect(browser,url,tokens["writerB"])
+            c,r=connect(browser,url,tokens["reader"])
+            try:
+                for page in (p,q,r):
+                    for id in (aux,flag):open_object(page,id)
+                for name in ("SharedA","SharedB","ParentObject","ChildObject","ForeignSetting"):
+                    id="Sample.Warehouse::"+name
+                    open_object(p,id)
+                    assert p.locator(f'.window[data-id="{id}"] .field[data-field^="schema:add:"]').count()==0
+                rowp,rowq=slot(p,settings,"SettingsSchema"),slot(q,settings,"SettingsSchema")
+                assert slot(r,settings,"SettingsSchema").locator('[data-part="name"]').is_disabled()
+                source_reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                before=snapshot(store)
+                draft(rowp,"Count","int","99");save(rowp)
+                rowp.locator(".state").get_by_text("Invalid field value",exact=False).wait_for()
+                assert snapshot(store)==before
+                rowp.get_by_role("button",name="초안 취소").click()
+                posted=[]
+                p.on("request",lambda request:posted.append((request.url.rsplit("/",1)[-1],request.post_data_json))
+                    if request.method=="POST" else None)
+                draft(rowp,"Bonus","int","42")
+                draft(rowq,"Other","int","99")
+                assert not posted
+                save(rowp)
+                rowq.get_by_role("button",name="반박").click()
+                rowp.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before
+                assert posted and all(route=="propose" and set(body)=={"id","field","version"} for route,body in posted)
+                assert posted[0][1]["id"]==settings and posted[0][1]["field"]=="schema:add:Sample.Warehouse::SettingsSchema"
+                save(rowp)
+                rowq.get_by_role("button",name="승인").click()
+                expect_added(r,settings,"SettingsSchema","Bonus","int",42)
+                assert rowq.locator('[data-part="name"]').input_value()=="Other" and rowq.locator('[data-part="name"]').is_disabled()
+                rowq.get_by_role("button",name="초안 취소").click()
+                # The fixed target is one atomic declaration+value addition.
+                # Existing scalar edits and additions to other schemas are disjoint.
+                field(q,settings,"Count").locator("input").fill("17")
+                draft(slot(p,aux,"AuxSchema"),"Memo","string","한글")
+                save(slot(p,aux,"AuxSchema"))
+                save(field(q,settings,"Count"))
+                expect_added(r,aux,"AuxSchema","Memo","string","한글")
+                confirmed(r,settings,"Count","확정값 17")
+                draft(slot(p,flag,"FlagSchema"),"Enabled","bool","false")
+                save(slot(p,flag,"FlagSchema"))
+                expect_added(r,flag,"FlagSchema","Enabled","bool",False)
+                for version,code in ((1,"stale_revision"),(2,"schema_slot_used")):
+                    result=p.evaluate("""async ([token,id,version]) => {const response=await fetch('/api/propose',{
+                        method:'POST',headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                        body:JSON.stringify({id,field:'schema:add:Sample.Warehouse::SettingsSchema',version})});
+                        return [response.status,(await response.json()).code]}""",[tokens["writerA"],settings,version])
+                    assert result==[409,code]
+                assert snapshot(source)==original
+                if not windows:
+                    assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==source_reads
+            finally:a.close();b.close();c.close()
+        offline=root/"schema-offline"
+        source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"])
+            try:
+                for id in(aux,flag):open_object(p,id)
+                expect_added(p,settings,"SettingsSchema","Bonus","int",42)
+                expect_added(p,aux,"AuxSchema","Memo","string","한글")
+                expect_added(p,flag,"FlagSchema","Enabled","bool",False)
+                confirmed(p,settings,"Count","확정값 17")
+                assert slot(p,settings,"SettingsSchema").locator('[data-part="name"]').is_disabled()
+            finally:a.close()
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),"4",approval,"portable"],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+            elements={row["id"]:row for row in catalog["elements"]}
+            for owner,schema,name,type,value in ((settings,"SettingsSchema","Bonus","int",42),
+                (aux,"AuxSchema","Memo","string","한글"),(flag,"FlagSchema","Enabled","bool",False)):
+                assert elements["Sample.Warehouse::"+schema]["schemaFields"][name]["type"]==type
+                assert elements[owner]["typedData"][name]["scalar"]==value
+            assert elements[settings]["typedData"]["Count"]["scalar"]==17
+            assert snapshot(offline)==original and snapshot(store)==before
+        finally:shutil.rmtree(receipt["output"])
+        import struct
+        data=(store/"confirmed.journal").read_bytes()
+        pos=len(b"CFCT-DELTA-1\n")+32
+        commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos)
+            assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]))
+            pos+=8+size+32
+        assert len(commits)==4 and all(len(commit["Changes"])==1 for commit in commits)
+        assert sum(change["Target"]["FieldId"].startswith("schema:add:") for commit in commits for change in commit["Changes"])==3
+        print("PASS schema and initial value atomic addition, int/string/bool, overlap/stale, shared/inherited/foreign scope, restart and actual Build catalog")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -616,12 +772,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         assert snapshot(bad_store) == before
         print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
         authored_acceptance(root,pw)
+        schema_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")
