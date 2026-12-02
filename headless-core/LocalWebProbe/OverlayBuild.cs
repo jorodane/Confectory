@@ -32,28 +32,37 @@ internal static class OverlayBuild
             var schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             var dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
             var creation = baseline.Reconstruction?.ObjectCreation();
+            var insertion=BlueprintInsertion.Admit(baseline.Compound,baseline.Reconstruction);
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field.Type, data) &&
-                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true, onApplied: creation is null ? null : creation.ObserveApplied);
+                    (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || insertion?.Valid(target,data)==true),
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true) && (insertion?.ValidateCommit(commit,state) ?? true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || insertion?.Valid(target,value)==true, onApplied: creation is null ? null : creation.ObserveApplied);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors);
         }
     }
 
-    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text);
+    sealed record AuthoredChange(AuthoredSourceTarget Source, string Text,BlueprintInsertion.Slot? Inserted=null);
 
     static AuthoredChange[] AuthoredChanges(TargetProjectBaseline baseline, RevisionJournal journal)
     {
         return (baseline.Reconstruction?.AuthoredTargets() ?? []).Select(source =>
             new AuthoredChange(source, journal.Get(source.Target).Value.GetString()!))
             .Where(change => change.Source.Text != change.Text)
+            .Concat(InsertedChanges())
             .OrderBy(change => change.Source.Target.ObjectId, StringComparer.Ordinal)
             .ThenBy(change => change.Source.Target.FieldId, StringComparer.Ordinal).ToArray();
+        IEnumerable<AuthoredChange> InsertedChanges()
+        {
+            var insertion=BlueprintInsertion.Admit(baseline.Compound,baseline.Reconstruction);
+            if(insertion is null)yield break;
+            foreach(var slot in insertion.Active(journal))
+                yield return new(new(slot.Source,slot.Path,slot.Name,""),journal.Get(slot.Source).Value.GetString()!,slot);
+        }
     }
 
     static string ConfirmedStateDigest(RevisionJournal journal, IEnumerable<RevisionTarget> targets) =>
@@ -153,7 +162,7 @@ internal static class OverlayBuild
                     compound.TargetCell != cell || !imported.GraphBytes.AsSpan().SequenceEqual(captured.Files[relativeGraph]))
                     throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
                 bool present = journal.Get(new(compound.ObjectId, compound.TargetCell)).Value.GetBoolean();
-                confirmedGraph = compound.View(present);
+                confirmedGraph = BlueprintInsertion.Admit(compound,captured)?.View(present,journal) ?? compound.View(present);
             }
             else if (baseline.Compound is not null) throw new InvalidDataException("Unexpected reconstruction graph");
             var creation = captured.ObjectCreation();
@@ -232,9 +241,19 @@ internal static class OverlayBuild
             foreach (var edit in authoredChanges)
             {
                 string path = Destination(edit.Source.Path);
-                byte[] bytes = edit.Source.Replace(files[path], edit.Text);
-                File.WriteAllBytes(path, bytes);
-                files[path] = bytes;
+                byte[] bytes;
+                if(edit.Inserted is { } inserted)
+                {
+                    bytes=inserted.Record(edit.Text);
+                    if(files.ContainsKey(path))throw new InvalidDataException("Inserted source path collision");
+                    using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write))stream.Write(bytes);
+                    files.Add(path,bytes);
+                }
+                else
+                {
+                    bytes=edit.Source.Replace(files[path],edit.Text);
+                    File.WriteAllBytes(path,bytes);files[path]=bytes;
+                }
             }
             if (graph is not null)
             {

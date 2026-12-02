@@ -1875,6 +1875,139 @@ def imported_object_removal_acceptance(root,pw):
     finally:browser.close()
 
 
+def blueprint_insertion_acceptance(root,pw):
+    global approval
+    source=root/"insertion-source";shutil.copytree(root/"offline-source",source)
+    project=source/project_name;store=root/"insertion-store"
+    original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(project),str(store),graph_id,"group","--authored","--compound-children"]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    slot="insert:after:exit:return"
+    inserted='Console.WriteLine("inserted"); return;'
+    corrected='Console.WriteLine("inserted edited"); return;'
+    unrelated='Console.WriteLine("after edited"); return;'
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,name,text):confirmed(page,graph_id,name,"확정값 "+json.dumps(text,ensure_ascii=False))
+    def view(page):return json.loads(field(page,graph_id,"group").locator("pre").inner_text())
+    def review(revision):
+        data=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-authored",str(store),str(revision),approval]))
+        assert data["revision"]==revision and data["sourceApproval"]
+        return data
+    def command(revision,digest=None,run=True):
+        args=[dotnet,str(dll),"--run-overlay-approved-test" if run else "--build-overlay-approved-test",str(store),str(revision),approval,"portable"]
+        if digest:args.append(digest)
+        return subprocess.run(args,capture_output=True,text=True,timeout=180)
+    def check_graph(graph,node,present=True):
+        expected=json.loads(original[Path("graph.json")])
+        if not present:
+            group=next(item for item in expected["nodes"] if item["id"]=="group")
+            expected["nodes"].remove(group)
+            expected["edges"]=[{"from":"before","to":"after","port":"next"},{"from":"after","to":"exit:return","port":"next"}]
+        assert graph["entry"]==expected["entry"] and graph["exits"]==expected["exits"]
+        assert [item for item in graph["nodes"] if item["id"]!=node]==expected["nodes"]
+        assert graph["nodes"][-1]["id"]==node and graph["nodes"][-1]["signature"]=={"args":[],"return":"void"}
+        expected_edges=[edge for edge in expected["edges"] if edge["from"]!="after"]
+        assert sorted(graph["edges"],key=lambda edge:edge["from"])==sorted(expected_edges+[
+            {"from":"after","to":node,"port":"next"},{"from":node,"to":"exit:return","port":"next"}],key=lambda edge:edge["from"])
+    try:
+        with server(source,store,authored=True,children=True) as (url,tokens,trace):
+            a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"]);c,r=connect(browser,url,tokens["reader"])
+            try:
+                x,y,z=(field(page,graph_id,slot) for page in (p,q,r))
+                x.locator("textarea").wait_for()
+                assert z.locator("textarea").is_disabled() and x.locator("textarea").input_value()==""
+                assert view(p)==json.loads(original[Path("graph.json")])
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda req:posts.append((req.url.rsplit("/",1)[-1],req.post_data_json)) if req.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                x.locator("textarea").fill(inserted);y.locator("textarea").fill("return;")
+                assert not posts;before=snapshot(store);save(x)
+                y.get_by_role("button",name="반박").click()
+                x.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert x.locator("textarea").input_value()==inserted and y.locator("textarea").input_value()=="return;"
+                # Same exact target is reserved until the other writer votes.
+                save(x);y.get_by_role("button",name="승인").wait_for()
+                conflict=q.evaluate("""async ([token,id,field])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field,version:0})});return [response.status,(await response.json()).code]}""",[tokens["writerB"],graph_id,slot])
+                assert conflict==[409,"active_target_conflict"]
+                other=field(q,graph_id,"node:after");other.locator("textarea").fill(unrelated);save(other)
+                y.get_by_role("button",name="승인").click()
+                confirm(r,slot,inserted);confirm(r,"node:after",unrelated)
+                p.wait_for_function("""()=>document.querySelector('.compound-graph').textContent.includes('Inserted code cell')""")
+                node=next(item["id"] for item in view(p)["nodes"] if item.get("intent")=="Inserted code cell")
+                target="node:"+node
+                for page in(p,q,r):
+                    confirm(page,target,inserted);check_graph(view(page),node)
+                assert y.locator("textarea").input_value()=="return;" and y.locator("textarea").is_disabled()
+                assert field(r,graph_id,target).locator("textarea").is_disabled()
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                assert all(set(event)=={"kind","proposal","id","field","version","participant","vote"} for event in notices if event["kind"]=="proposal")
+                row=field(p,graph_id,target);row.locator("textarea").fill(corrected);save(row);confirm(r,target,corrected)
+                gp=field(p,graph_id,"group");gp.locator("select").select_option("false");gp.get_by_role("button",name="복합 셀 삭제 저장").click()
+                confirmed(r,graph_id,"group","복합 셀 제거");check_graph(view(r),node,False)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"insertion-offline";source.rename(offline)
+        first=review(4);assert any(change["target"]["fieldId"]==target and change["text"]==corrected for change in first["changes"])
+        assert command(4).returncode!=0
+        result=command(4,first["sourceApproval"]);assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["stdout"].splitlines()[:2]==["after edited","inserted edited"]
+            reconstructed=json.loads((Path(receipt["output"])/"graph.json").read_text(encoding="utf-8"));check_graph(reconstructed,node,False)
+            node_file=reconstructed["nodes"][-1]["implementation"]
+            record=json.loads((Path(receipt["output"])/node_file).read_text(encoding="utf-8"))
+            assert record["node"]==node and record["source"]==corrected
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p=connect(browser,url,tokens["writerA"]);b,q=connect(browser,url,tokens["writerB"])
+                try:
+                    confirm(p,target,corrected);check_graph(view(p),node,False)
+                    assert field(p,graph_id,slot).locator("textarea").is_disabled()
+                    gp=field(p,graph_id,"group");gp.locator("select").select_option("true");gp.get_by_role("button",name="그룹 Undo 저장").click()
+                    confirmed(q,graph_id,"group","복합 셀 포함");check_graph(view(q),node)
+                    row=field(p,graph_id,target);row.locator("textarea").fill("DefinitelyMissingSymbol(); return;");save(row);confirm(q,target,"DefinitelyMissingSymbol(); return;")
+                finally:a.close();b.close()
+            invalid=review(6);bad=command(6,invalid["sourceApproval"],run=False)
+            assert bad.returncode!=0 and ("error CS" in bad.stderr or "error CS" in bad.stdout),(bad.returncode,bad.stderr,bad.stdout)
+            old=subprocess.run(receipt["report"]["run"],capture_output=True,text=True,timeout=30,check=True)
+            assert old.stdout==receipt["stdout"] and snapshot(offline)==original
+            with server(source,store,resume=True) as (url,tokens,trace):
+                a,p=connect(browser,url,tokens["writerA"])
+                try:
+                    row=field(p,graph_id,target);row.locator("textarea").fill(corrected);save(row);confirm(p,target,corrected)
+                finally:a.close()
+            final=review(7);result=command(7,final["sourceApproval"]);assert result.returncode==0,result.stderr
+            last=json.loads(result.stdout)
+            try:
+                assert "inserted edited" in last["stdout"] and "after edited" in last["stdout"]
+                check_graph(json.loads((Path(last["output"])/"graph.json").read_text(encoding="utf-8")),node)
+                assert snapshot(offline)==original
+            finally:shutil.rmtree(last["output"])
+        finally:shutil.rmtree(receipt["output"])
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        insertion=next(commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]==slot)
+        assert len(insertion["Changes"])==2 and [row["Target"]["FieldId"] for row in insertion["Changes"]]==[slot,target]
+        assert all(row["BaseVersion"]==0 and row["Value"]==inserted for row in insertion["Changes"])
+        print("PASS native Blueprint serial insertion, same-position rebuttal/approval, independent source edits, replay, group removal/Undo, exact approved Build/Run and invalid source fallback")
+    finally:browser.close()
+
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -2083,6 +2216,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         assert snapshot(bad_store) == before
         print("PASS wrong registry boundary/ID, invalid target-specific body, undeclared target refuse")
         authored_acceptance(root,pw)
+        blueprint_insertion_acceptance(root,pw)
         schema_acceptance(root,pw)
         dynamic_schema_acceptance(root,pw)
         object_creation_acceptance(root,pw)
@@ -2097,7 +2231,7 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

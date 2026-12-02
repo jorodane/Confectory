@@ -1661,3 +1661,51 @@ consumer-only rebuttal/approval, a field added before removal, repeated
 Undo using the newest archive, source/manifest byte preservation and
 actual Build/Run with the imported registration omitted and restored.
 Native Windows execution remains pending.
+
+
+#### Insert an authored code cell on an admitted serial edge
+
+The existing approved `--authored --compound-children` scope additionally
+exposes insertion positions for the selected registered, locally owned
+serial Blueprint. The initial admitted graph is unchanged until Save.
+At admission, an insertion is eligible only for a root `next` execution
+edge with a single outgoing continuation that is exactly unchanged when
+the selected compound is removed. The core reserves at most sixteen
+such positions (within the native 256-cell limit) and a deterministic
+fresh node ID and node-record path for each; existing IDs, paths and
+path-prefix collisions are excluded. The original node-definition and
+assembly machinery validates the combined insertion graph in both
+compound states without compiling or executing it. Other graph profiles,
+nested insertions, argument/return/branch cells and uncertain input
+remain unsupported. This is not a general graph editor.
+
+The browser shows the exact predecessor → successor insertion position.
+The local text draft is not transmitted during typing. Proposal/vote
+identify that edge only; a second editor of the same position can rebut
+or approve, while unrelated source edits proceed independently.
+Confirmation atomically records the insertion marker and the initial
+code text at a separate stable `node:<id>` target. The slot is one-shot,
+and the confirmed cell is immediately editable as an ordinary source
+field. The confirmed graph splits the original edge into predecessor →
+new parameterless `void` code node → successor, preserving existing
+nodes, bindings, exits and other edges. The graph projection and new
+field are published only after the durable journal append. Save does
+not lower/compile the project or access source files/project DLLs.
+
+Replay derives the same admitted slots from the immutable approved
+baseline and validates the exact two-target transaction. Explicit Build
+materializes the native graph edit and creates the new node JSON record
+with the original lowerer's validated definition hash in the private
+reconstruction tree. It requires a separately requested exact confirmed
+authored-source approval for the inserted text, including later edits;
+invalid C# fails the explicit Build and does not replace prior artifacts.
+No original declaration or node file is changed. Existing group removal
+and Undo preserve insertions on invariant edges. Deletion/Undo of the
+new inserted cell itself, repeated insertion at an already consumed
+position and other structural editing remain unimplemented.
+
+The cumulative approved test exercises one root insertion position,
+same-target rebuttal/approval, independent source edit, confirmed
+editable new cell, restart, original compound removal/Undo and actual
+Build/Run before and after invalid-code correction. Native Windows
+execution remains pending; the win-x64 build is checked separately.
