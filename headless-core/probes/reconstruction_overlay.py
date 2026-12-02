@@ -4239,6 +4239,125 @@ Console.WriteLine("relay="+(int)calls.Relay.Invoke({kind_a}Ids.FromId("ready"),{
 
 
 
+def confirmed_history_acceptance(root,pw):
+    """Read-only confirmed history with exact replayed prior values."""
+    global approval
+    source=root/"history-source";store=root/"history-store"
+    fixture=json.loads(subprocess.check_output([dotnet,str(dll),"--emit-overlay-integrated-fixture"]))
+    for name,content in fixture.items():
+        path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(base64.b64decode(content))
+    project=source/"project.cproj";original=snapshot(source)
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",
+        str(source),str(project),str(store),"--integrated"]))["approval"]
+    ns="Integrated.App::";obj=ns+"Anchorone";graph=ns+"FirstBody";other=ns+"Other"
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def enter(url,token):
+        context=browser.new_context();page=context.new_page();page.goto(url)
+        page.locator("#token").fill(token);page.locator("#connect").click();page.locator("#workspace").wait_for()
+        return context,page
+    def open_id(page,id):
+        page.locator("#objects").select_option(id);page.locator("#open").click()
+        page.locator(f'.window[data-id="{id}"]').wait_for()
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def confirm(page,id,name,value):confirmed(page,id,name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def entry(page,revision):return page.locator(f'.history-entry[data-revision="{revision}"]')
+    def check_change(page,revision,subject,label,before,after):
+        row=entry(page,revision)
+        change=row.locator(".history-change").filter(has=page.locator("strong",has_text=subject+" · "+label))
+        assert change.count()==1,(revision,subject,label,row.inner_text())
+        assert change.locator(".history-before").inner_text()=="이전: "+before
+        assert change.locator(".history-after").inner_text()=="이후: "+after
+        assert "시간 미기록" in row.inner_text()
+    def read(page,query=""):
+        return page.evaluate("""async query=>{const response=await fetch('/api/history'+query,{
+            headers:{Authorization:'Bearer '+token,'X-Target-Session':session}});
+            return [response.status,await response.json().catch(()=>null)]}""",query)
+    def show(page):
+        page.locator("#history-toggle").click()
+        page.locator("#history").wait_for()
+        page.wait_for_function("()=>!historyBusy")
+    def refresh(page):
+        page.locator("#history-refresh").click();page.wait_for_function("()=>!historyBusy")
+    try:
+        with server(source,store,project=project,integrated=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["reader"]);c,l=enter(url,tokens["limited"])
+            try:
+                for page in(p,q):
+                    for id in(obj,graph,other):open_id(page,id)
+                assert l.locator("#history-toggle").is_hidden() and read(l)[0]==403
+                assert read(p,"?limit=21")[0]==400
+                assert read(p)[1]["entries"]==[]
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                # A local draft is not a history entry or a preflight payload.
+                row=field(p,other,"Name");row.locator("input").fill("local-only-draft")
+                before=snapshot(store);show(q)
+                assert q.locator(".history-entry").count()==0
+                assert snapshot(store)==before and "local-only-draft" not in q.locator("#history").inner_text()
+                # Hold the actual history response while another panel saves.
+                # This is passive reading, not a modal review or a save gate.
+                held=[]
+                def hold(route):held.append((route,route.fetch()))
+                p.route("**/api/history?*",hold)
+                p.locator("#history-toggle").click()
+                p.wait_for_function("()=>historyBusy")
+                count=field(p,obj,"Count")
+                count.locator("input").fill("4");save(count);confirm(q,obj,"Count",4)
+                assert p.evaluate("historyBusy") and row.locator("input").input_value()=="local-only-draft"
+                route,response=held.pop();route.fulfill(response=response);p.unroute("**/api/history?*",hold)
+                p.wait_for_function("()=>!historyBusy")
+                # Exact progression with one field per confirmed receipt.
+                for value in range(5,14):
+                    count.locator("input").fill(str(value));save(count);confirm(q,obj,"Count",value)
+                    confirm(p,obj,"Count",value)
+                group=field(p,graph,"group")
+                group.locator("select").select_option("false")
+                group.get_by_role("button",name="복합 셀 삭제 저장").click()
+                confirmed(q,graph,"group","복합 셀 제거")
+                group.locator("select").select_option("true")
+                group.get_by_role("button",name="그룹 Undo 저장").click()
+                confirmed(q,graph,"group","복합 셀 포함")
+                # A new declaration has no prior stored target. Do not
+                # fabricate an earlier value or confuse absent with null.
+                form=field(p,obj,"object:new")
+                form.locator('[data-part="schema-name"]').fill("Historykind")
+                form.locator('[data-part="name"]').fill("Historyitem")
+                form.locator('[data-field-name="0"]').fill("Score")
+                form.locator('[data-field-value="0"]').fill("7")
+                save(form)
+                q.locator(f'#objects option[value="{ns}Historyitem"]').wait_for(state="attached")
+                assert row.locator("input").input_value()=="local-only-draft"
+                before=snapshot(store);refresh(q)
+                assert q.locator(".history-entry").count()==10
+                check_change(q,12,"FirstBody","복합 셀 · group","제거","포함")
+                check_change(q,11,"FirstBody","복합 셀 · group","포함","제거")
+                check_change(q,10,"Anchorone","Count","12","13")
+                assert "writerA" in entry(q,13).inner_text()
+                assert "이전 값 미기록" in entry(q,13).inner_text()
+                assert "Historykind / Historyitem" in entry(q,13).inner_text()
+                assert "local-only-draft" not in q.locator("#history").inner_text()
+                q.locator("#history-older").click();q.wait_for_function("()=>!historyBusy")
+                assert q.locator(".history-entry").count()==3
+                check_change(q,1,"Anchorone","Count","3","4")
+                assert q.locator("#history-older").is_disabled()
+                assert snapshot(store)==before and snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+                row.get_by_role("button",name="초안 취소").click()
+            finally:a.close();b.close();c.close()
+        offline=root/"history-offline";source.rename(offline)
+        with server(source,store,resume=True) as (url,tokens,trace):
+            a,p=enter(url,tokens["reader"])
+            try:
+                show(p);check_change(p,12,"FirstBody","복합 셀 · group","제거","포함")
+                p.locator("#history-older").click();p.wait_for_function("()=>!historyBusy")
+                check_change(p,1,"Anchorone","Count","3","4")
+                assert read(p)[1]["entries"][0]["revision"]==13
+                assert snapshot(offline)==original
+            finally:a.close()
+        print("PASS passive confirmed history: exact scalar before/after, grouped removal/Undo, absent prior value, bounded pages, role denial, independent draft/save and restart replay")
+    finally:browser.close()
+
+
 def panel_lifecycle_acceptance(root,pw):
     """Independent real editor panels, delayed open/close, clean tab layout."""
     global approval
@@ -4840,6 +4959,13 @@ def integrated_performance_acceptance(root, pw):
     print("PASS integrated performance: real-format admission, six editable windows, single-field durable journal deltas and restart; "+("Linux syscall audit" if not windows else "Windows syscall audit unavailable"), flush=True)
 
 
+if "--history-only" in sys.argv[2:]:
+    assert approved, "--history-only requires --approved"
+    with tempfile.TemporaryDirectory(prefix="confectory-confirmed-history-") as folder, sync_playwright() as pw:
+        confirmed_history_acceptance(Path(folder),pw)
+    sys.exit(0)
+
+
 if "--panels-only" in sys.argv[2:]:
     assert approved, "--panels-only requires --approved"
     with tempfile.TemporaryDirectory(prefix="confectory-panel-lifecycle-") as folder, sync_playwright() as pw:
@@ -5092,13 +5218,14 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         imported_object_removal_acceptance(root,pw)
         initialized_project_acceptance(root,pw)
         panel_lifecycle_acceptance(root,pw)
+        confirmed_history_acceptance(root,pw)
         integrated_performance_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source",root/"new-project-source",root/"panel-lifecycle-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source",root/"imported-shared-source",root/"imported-removal-source",root/"insertion-source",root/"cell-lifecycle-source",root/"function-creation-source",root/"target-body-source",root/"catalog-integration-source",root/"auto-integrated-source",root/"created-blueprint-source",root/"created-structure-source",root/"dynamic-edges-source",root/"native-compound-source",root/"call-cell-source",root/"nominal-type-source",root/"new-project-source",root/"panel-lifecycle-source",root/"history-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

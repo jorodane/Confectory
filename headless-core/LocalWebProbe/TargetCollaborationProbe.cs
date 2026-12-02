@@ -141,7 +141,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state),
-                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);});
+                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);}, retainHistory:integrated);
                 if (creation is not null)
                 {
                     foreach(string id in creation.ImportedDeleted(journal))
@@ -262,7 +262,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
-                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey,
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, historyAvailable=integrated&&FullRole(role),
                 schemas=integrated?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[] });
         }
@@ -465,6 +465,63 @@ internal sealed class TargetCollaborationProbe : IDisposable
         session.Events.Clear();
         foreach(var notice in retained)session.Events.Enqueue(notice);
     }
+    IResult History(Session session,long? before,int? limit)
+    {
+        if(!integrated||!FullRole(session.Role))return Results.StatusCode(403);
+        if(journal.IsUncertain)return Results.Conflict(new {error="Stored state uncertain"});
+        if(before is <=0||limit is <1 or >20)return Results.BadRequest(new {error="History page out of range"});
+        var rows=journal.RecentHistory(before,limit??10);
+        // Never return a partial transaction or the values of a target
+        // without current read authority (including archived targets).
+        var visible=rows.Where(row=>row.Changes.All(change=>session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
+        var entries=visible.Select(row=>new {
+            row.Revision,row.Author,timestamp=(string?)null,
+            changes=row.Changes.Take(32).Select(change=>HistoryChange(change)).ToArray(),
+            totalChanges=row.Changes.Length
+        }).ToArray();
+        long? next=rows.Length>0&&journal.OldestHistoryRevision is long oldest&&rows[^1].Revision>oldest?rows[^1].Revision:null;
+        return Results.Json(new {entries,nextBefore=next,oldestRetained=journal.OldestHistoryRevision,
+            historyTruncated=journal.OldestHistoryRevision is >1,omittedUnauthorized=rows.Length-entries.Length});
+    }
+    object HistoryChange(RevisionHistoryChange change)
+    {
+        string id=change.Target.ObjectId,field=change.Target.FieldId;
+        string subject=id.Split("::").Last();
+        string label=field;
+        bool presence=false;
+        if(blueprints.FindScope(id)?.ViewTarget.FieldId==field&&change.After.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {label="복합 셀 · "+field;presence=true;}
+        else if(field.StartsWith("node:",StringComparison.Ordinal))label="셀 본문 · "+field[5..].Replace("/"," / ");
+        else if(field.StartsWith("body:",StringComparison.Ordinal))label=field=="body:common"?"공통 C# 본문":"타깃 C# 본문 · "+field[5..];
+        else if(field.StartsWith("cell:presence:",StringComparison.Ordinal)){label="셀 · "+field["cell:presence:".Length..];presence=true;}
+        else if(field=="$serial-group"){label="부수 효과 셀 그룹";presence=true;}
+        else if(field.StartsWith("insert:",StringComparison.Ordinal))label="셀 삽입 · "+field[7..];
+        else if(field.StartsWith("pair:create:",StringComparison.Ordinal))label="스키마 및 객체 생성 · "+field["pair:create:".Length..].Replace(":"," / ");
+        else if(field.StartsWith("function:create",StringComparison.Ordinal))label="함수 생성 · "+field.Split(':').Last();
+        else if(field.StartsWith("schema:field:",StringComparison.Ordinal))label="스키마 필드 추가 · "+field[13..].Replace(":"," / ");
+        else if(field.StartsWith("schema:remove:",StringComparison.Ordinal))label="스키마 필드 삭제 · "+field[14..].Replace(":"," / ");
+        else if(field.StartsWith("schema:restore:",StringComparison.Ordinal))label="스키마 필드 복원 · "+field[15..].Replace(":"," / ");
+        else if(field.StartsWith("object:presence:",StringComparison.Ordinal)){label="객체 · "+field.Split(':').Last();presence=true;}
+        else if(field.StartsWith("reuse:create:",StringComparison.Ordinal))label="객체 생성 · "+field["reuse:create:".Length..].Replace(":"," / ");
+        else if(field.StartsWith("import:",StringComparison.Ordinal))label="함수 연결 · "+field[7..];
+        else if(field=="$contract")label="함수 계약";
+        else if(field=="$declaration")label="선언 등록 (내부 기록)";
+        else if(field=="$schema-state")label="스키마 상태 (내부 기록)";
+        else if(field=="$graph")label="그래프 구조";
+        else if(field.StartsWith("$removed:",StringComparison.Ordinal)||field=="$object-archive")label="복구 데이터 (내부 기록)";
+        return new {subject,id,label,field,beforeRecorded=change.Before is not null,
+            before=change.Before is { } prior?HistoryPreview(prior.Value,presence,field):null,
+            after=HistoryPreview(change.After.Value,presence,field)};
+    }
+    static string HistoryPreview(JsonElement value,bool presence,string field)
+    {
+        string text=presence&&value.ValueKind is JsonValueKind.True or JsonValueKind.False?
+            (value.GetBoolean()?"포함":"제거"):value.ValueKind==JsonValueKind.String&&(field.StartsWith("body:",StringComparison.Ordinal)||field.StartsWith("node:",StringComparison.Ordinal))?value.GetString()!:value.GetRawText();
+        // Preview is deliberately bounded; exact full text remains in the
+        // authorized editor/confirmed record, not a large history response.
+        return text.Length<=512?text:text[..512]+"… (미리보기)";
+    }
+
     IResult Events(Session session,long after)
     {
         if(after<0||after>session.Cursor||after<session.ReplayFloor)
@@ -850,6 +907,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/disconnect",(HttpContext c)=>state.WithSession(c,state.Disconnect));
         app.MapPost("/api/open",(HttpContext c,OpenRequest request)=>state.WithSession(c,s=>state.Open(s,request)));
         app.MapPost("/api/close",(HttpContext c,OpenRequest request)=>state.WithSession(c,s=>state.Close(s,request)));
+        app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));
         app.MapPost("/api/propose",(HttpContext c,ProposeRequest request)=>state.WithSession(c,s=>state.Propose(s,request)));
         app.MapPost("/api/vote",(HttpContext c,VoteRequest request)=>state.WithSession(c,s=>state.Vote(s,request)));

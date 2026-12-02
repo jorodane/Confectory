@@ -1189,10 +1189,10 @@ The cumulative suite includes approval drift rejection, actual explicit
 Build/Run with target selection and transitive dependencies, scalar and
 structural changes, client-only drafts/target-only proposals and conflicts,
 group Undo and restart, namespace-qualified types, new project creation,
-independent panel restoration and 15/405-object timing. The actual
-consolidated launcher passed 35 PASS lines and two PERF lines in 777.2
+independent panel restoration, passive confirmed history and 15/405-object timing. The actual
+consolidated launcher passed 36 PASS lines and two PERF lines in 801.6
 seconds (about 13 minutes including the build) on Linux. Native Windows
-omits the Linux-host target execution and Linux-only syscall audit (33
+omits the Linux-host target execution and Linux-only syscall audit (34
 PASS lines are expected; native duration is not yet measured).
 Windows runtime and performance for the accumulated integrated project
 features remain unverified here; a `win-x64` build is not that evidence.
@@ -1316,6 +1316,44 @@ responses, dirty-close refusal, deliberate disconnect, permission-filtered
 layout restoration, same-origin server restart and disjoint store identity.
 The focused `--panels-only` option runs just this regression.
 
+#### Passive confirmed history
+
+For full-project integrated writer/reader roles, **확정 이력** opens a
+read-only panel, not an approval or Review dialog. It requests a page of ten
+recent confirmed revisions, subject to current read authority, on demand; **이전 기록** pages backward
+and **최근 새로고침** fetches the current page from the start. Saving in
+another panel does not wait for the history request, and no history request
+is added to ordinary Save.
+
+The server retains a bounded index of the most recent 256 validated
+journal transactions using the exact previous state available at append
+or replay. Existing frame format, source bytes and final commit verification
+are unchanged. Each entry shows the revision, recorded author role, readable
+subject/field/body/cell labels, and before/after previews. All changes in a
+group share one revision; a group removal and its Undo are distinct
+confirmed transactions. A target without a stored previous value says
+**이전 값 미기록**, rather than inferring a virtual default. Timestamps and
+individual session identities were not recorded in existing frames and
+are not invented or added to the journal by this feature.
+
+No unconfirmed input, proposed value, dirty list or session token is part of
+the history. Limited roles have no history access; even for full roles an
+entire transaction is omitted if any of its targets falls outside current
+read authority. The response is limited to 20 revisions per page (the
+browser uses ten), with up to 32 changed targets per transaction and
+512-character value previews. Larger groups and previews are explicitly
+marked. Older records beyond the 256-transaction window remain on disk
+but are not reconstructed by this panel. Restart rebuilds the index
+during the existing verified journal replay, without rereading original
+sources. This is a bounded history viewer, not a history-edit or rollback
+command.
+
+The cumulative acceptance verifies actual scalar Save before/after, grouped
+removal and Undo, absent previous values on declaration creation, pagination,
+permission refusal, unchanged drafts and concurrent panel Save during a
+delayed history response, plus replay on restart. The original harness's
+`--history-only` option runs the focused case.
+
 #### Integrated project performance acceptance
 
 The same `--approved` command now includes a bounded performance scenario.
@@ -1366,8 +1404,8 @@ $env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
 python headless-core/probes/reconstruction_overlay.py (Join-Path $env:TEMP ('perf-evidence-' + [guid]::NewGuid().ToString('N'))) --approved --performance-only
 ```
 
-The other focused options such as `--initialization-only` and
-`--panels-only` belong to the original harness as well, not the consolidated
+The other focused options such as `--initialization-only`,
+`--panels-only` and `--history-only` belong to the original harness as well, not the consolidated
 launcher. On Linux use the repository's isolated browser runner for
 direct harness invocations.
 

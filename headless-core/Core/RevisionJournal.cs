@@ -9,6 +9,8 @@ public sealed record RevisionTarget(string ObjectId, string FieldId);
 public sealed record RevisionValue(long Version, JsonElement Value);
 public sealed record RevisionChange(RevisionTarget Target, long BaseVersion, JsonElement Value);
 public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes);
+public sealed record RevisionHistoryChange(RevisionTarget Target, RevisionValue? Before, RevisionValue After);
+public sealed record RevisionHistoryEntry(long Revision, string Author, RevisionHistoryChange[] Changes);
 public sealed class RevisionFrameLimitException() : InvalidOperationException("Commit exceeds journal frame limit");
 
 /// <summary>Single-writer confirmed-delta journal. The host owns path admission and the writer lease.</summary>
@@ -25,6 +27,8 @@ public sealed class RevisionJournal
     readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
+    const int RecentHistoryCapacity = 256;
+    readonly Queue<RevisionHistoryEntry>? history;
     long end, revision;
     bool uncertain;
 
@@ -32,13 +36,14 @@ public sealed class RevisionJournal
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
         Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true,
         Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null,
-        Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null)
+        Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null, bool retainHistory = false)
     {
         this.stream = stream;
         this.validate = validate;
         this.validateCommit = validateCommit;
         this.createTarget = createTarget;
         this.onApplied = onApplied;
+        history = retainHistory ? new() : null;
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
         foreach (var target in state.Keys) Index(target);
@@ -109,6 +114,13 @@ public sealed class RevisionJournal
     public RevisionCommit? Find(Guid id) => commits.TryGetValue(id, out var commit)
         ? commit with { Changes = (RevisionChange[])commit.Changes.Clone() } : null;
 
+    // Bounded confirmed history derived from the same validated baseline
+    // and frames as current state. No new disk format or source observation.
+    public long? OldestHistoryRevision => history is { Count: > 0 } ? history.Peek().Revision : null;
+    public RevisionHistoryEntry[] RecentHistory(long? before, int limit) =>
+        history?.Reverse().Where(entry => before is null || entry.Revision < before.Value).Take(Math.Clamp(limit, 1, 20))
+            .Select(entry => entry with { Changes = (RevisionHistoryChange[])entry.Changes.Clone() }).ToArray() ?? [];
+
     bool Valid(RevisionCommit commit)
     {
         if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
@@ -129,6 +141,11 @@ public sealed class RevisionJournal
 
     void Apply(RevisionCommit commit)
     {
+        // A null Before means no stored prior target; a virtual/default
+        // value is not guessed. JsonElements reference already owned values.
+        var observed = history is null ? null : new RevisionHistoryEntry(commit.Revision, commit.Author,
+            commit.Changes.Select(change => new RevisionHistoryChange(change.Target, state.GetValueOrDefault(change.Target),
+                new RevisionValue(checked(change.BaseVersion + 1), change.Value))).ToArray());
         foreach (var change in commit.Changes)
         {
             if (!state.ContainsKey(change.Target)) Index(change.Target);
@@ -138,6 +155,11 @@ public sealed class RevisionJournal
         revision = commit.Revision;
         try { onApplied?.Invoke(commit); }
         catch { uncertain = true; throw; }
+        if (observed is not null)
+        {
+            if (history!.Count == RecentHistoryCapacity) history.Dequeue();
+            history.Enqueue(observed);
+        }
     }
 
     // The caller serializes access. Authorization and proposal negotiation take place before this boundary.

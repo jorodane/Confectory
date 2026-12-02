@@ -11,6 +11,9 @@ input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 .field{border-top:1px solid #658293;padding:.65rem 0}
 .field input{display:block;width:90%;margin:.4rem 0}
 small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
+#history{border:1px solid #658293;border-radius:.5rem;padding:1rem;margin:.6rem 0}
+.history-value{white-space:pre-wrap;overflow-wrap:anywhere}
+.history-entry{border-top:1px solid #658293;padding:.5rem 0}
 </style>
 <h1>Confectory · 대상별 협업 검증</h1>
 <p id="scope">폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
@@ -20,12 +23,19 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <main id="workspace" hidden>
 <label>객체 <select id="objects"></select></label>
 <button id="open">창 열기</button><button id="open-six">전체 창 열기</button>
+<button id="history-toggle" hidden>확정 이력</button>
+<aside id="history" hidden aria-label="확정 이력">
+  <h2>확정 이력 (읽기 전용)</h2>
+  <button id="history-refresh">최근 새로고침</button><button id="history-older" disabled>이전 기록</button>
+  <p id="history-status" role="status"></p><div id="history-entries"></div>
+</aside>
 <div id="grid"></div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 let token='',session='',cursor=0,canWrite=false,connected=false;
 let layoutKey=null,restoring=false,nextPanelOrder=0;
+let historyCursor=null,historyBusy=false,historyRequest=0;
 const windows=new Map(),deferred=[],openingIds=new Set();
 const schemaBootstrap=new Map(),schemaEditBootstrap=new Map();
 async function call(path,body){
@@ -41,6 +51,52 @@ async function call(path,body){
   return result;
 }
 function status(text){$('status').textContent=text}
+function resetHistory(){
+  historyRequest++;historyCursor=null;historyBusy=false;
+  $('history').hidden=true;$('history-toggle').hidden=true;
+  $('history-entries').replaceChildren();$('history-status').textContent='';
+  $('history-refresh').disabled=false;$('history-older').disabled=true;
+}
+async function readHistory(before=null){
+  if(!connected||historyBusy)return;
+  const request=++historyRequest,activeSession=session;
+  historyBusy=true;$('history-refresh').disabled=true;$('history-older').disabled=true;
+  $('history-status').textContent='확정 이력 읽는 중…';
+  try{
+    const page=await call('/api/history?limit=10'+(before===null?'':'&before='+encodeURIComponent(before)));
+    if(request!==historyRequest||session!==activeSession||!connected)return;
+    const list=$('history-entries');list.replaceChildren();
+    for(const entry of page.entries){
+      const card=document.createElement('article');card.className='history-entry';card.dataset.revision=entry.revision;
+      const title=document.createElement('h3');title.textContent='리비전 '+entry.revision+' · '+entry.author;card.append(title);
+      const time=document.createElement('small');time.textContent=entry.timestamp||'시간 미기록';card.append(time);
+      for(const change of entry.changes){
+        const section=document.createElement('section');section.className='history-change';
+        const label=document.createElement('strong');label.textContent=change.subject+' · '+change.label;section.append(label);
+        const identity=document.createElement('small');identity.textContent=change.id;section.append(identity);
+        const prior=document.createElement('div');prior.className='history-value history-before';
+        prior.textContent='이전: '+(change.beforeRecorded?change.before:'이전 값 미기록');section.append(prior);
+        const after=document.createElement('div');after.className='history-value history-after';
+        after.textContent='이후: '+change.after;section.append(after);card.append(section);
+      }
+      if(entry.totalChanges>entry.changes.length){
+        const more=document.createElement('small');more.textContent='이 확정에는 추가 '+(entry.totalChanges-entry.changes.length)+'개 변경이 있습니다 (요약 제한).';card.append(more);
+      }
+      list.append(card);
+    }
+    historyCursor=page.nextBefore;
+    $('history-status').textContent=(page.entries.length?'확정 기록 '+page.entries.length+'건':'표시할 확정 기록 없음')+
+      (page.omittedUnauthorized?' · 일부 기록은 현재 열람 권한 범위 밖입니다.':'')+
+      (page.historyTruncated?' · 최근 256개 확정까지만 표시합니다.':'');
+  }catch(error){if(request===historyRequest)$('history-status').textContent=error.message}
+  finally{
+    if(request===historyRequest){historyBusy=false;$('history-refresh').disabled=false;$('history-older').disabled=historyCursor===null}
+  }
+}
+$('history-toggle').onclick=()=>{ $('history').hidden=!$('history').hidden;if(!$('history').hidden)readHistory() };
+$('history-refresh').onclick=()=>readHistory();
+$('history-older').onclick=()=>{if(historyCursor!==null)readHistory(historyCursor)};
+
 function button(text,action){
   const value=document.createElement('button');value.textContent=text;value.onclick=action;return value;
 }
@@ -647,7 +703,7 @@ $('connect').onclick=async()=>{
     const response=await call('/api/connect',{});
     session=response.session;cursor=0;canWrite=response.canWrite;connected=true;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
-    nextPanelOrder=0;schemaBootstrap.clear();schemaEditBootstrap.clear();
+    nextPanelOrder=0;resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     $('objects').replaceChildren();
@@ -664,7 +720,7 @@ $('disconnect').onclick=async()=>{
   for(const row of windows.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
-  session='';token='';layoutKey=null;deferred.length=0;windows.clear();$('grid').replaceChildren();
+  session='';token='';layoutKey=null;resetHistory();deferred.length=0;windows.clear();$('grid').replaceChildren();
   schemaBootstrap.clear();schemaEditBootstrap.clear();$('objects').replaceChildren();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;status(message);
 };
