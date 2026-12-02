@@ -196,7 +196,7 @@ function matchesInput(field,value){
     const draft=schemaDraft(field);
     return draft!==null&&draft.name===value.name&&draft.type===value.type&&draft.value===value.value;
   }
-  if(['source','insert-code'].includes(field.type))return field.input.value===String(value??'').replace(/\r\n?/g,'\n');
+  if(['source','insert-code','target-body'].includes(field.type))return field.input.value===String(value??'').replace(/\r\n?/g,'\n');
   if(field.type!=='int')return field.input.value===String(value);
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
 }
@@ -221,7 +221,7 @@ function clean(field){
     field.schema.name.value=value?.name||'';
     field.schema.type.value=value?.type||'int';
     field.schema.value.value=String(value===null?0:value.value);
-  }else field.input.value=String(field.type==='insert-code'?(field.saved.value??''):field.saved.value);
+  }else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
 }
 function setSaved(field,saved){
   if(saved.version<field.saved.version)return;
@@ -234,15 +234,16 @@ function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const group=isSchema(saved.type)||['object-create','function-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
+  if(saved.type==='target-body')label.textContent='전용 구현 추가 · '+name.slice('body:'.length)+' (공통 계약 유지)';
   if(saved.type==='insert-code'){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code'].includes(saved.type)?'textarea':['bool','compound','cell-presence'].includes(saved.type)?'select':'input');
+  const input=document.createElement(group?'fieldset':['source','insert-code','target-body'].includes(saved.type)?'textarea':['bool','compound','cell-presence'].includes(saved.type)?'select':'input');
   if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
   else if(saved.type==='compound')input.append(new Option('복합 셀 포함 / Undo','true'),new Option('복합 셀과 자식 삭제','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','insert-code'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(['source','insert-code','target-body'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group)input.type=saved.type==='int'?'number':'text';
   let schema=null,objectForm=null,functionForm=null;
   if(saved.type==='function-create'){
@@ -307,7 +308,7 @@ function addField(row,name,saved){
       const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item);
     }
     schema={name:nameInput,type,value};
-  }else input.value=String(saved.type==='insert-code'?(saved.value??''):saved.value);
+  }else input.value=String(['insert-code','target-body'].includes(saved.type)?(saved.value??''):saved.value);
   label.append(input);
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';

@@ -59,6 +59,10 @@ internal sealed class FunctionCreation
     public RevisionTarget BodyTarget(string name)=>new(Qualified(name+"_Body"),"body:common");
     public RevisionTarget ImportTarget(string name)=>new(Anchor,ImportPrefix+name);
     public string BodyPath(string name)=>Relative(name,".csbody");
+    public string ImplementationPath(string name)=>Relative(name,"-body.celem");
+    public string? NameForImplementation(string id)=>NewBody(new(id,"body:common"));
+    public bool Exists(string name,Func<RevisionTarget,bool> contains)=>contains(Marker(name))&&contains(ContractTarget(name))&&
+        contains(BodyTarget(name))&&contains(ImportTarget(name));
     public bool CanName(string? name)
     {
         if(name is null||!Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)||

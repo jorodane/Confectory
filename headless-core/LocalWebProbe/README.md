@@ -1816,3 +1816,58 @@ Arbitrary caller choice, contract mutation or deletion, imported
 function creation, standalone unlinked functions, nominal/ref/out/array
 contracts and authored Blueprint function declaration are outside this
 narrow slice.
+
+
+#### Windows/Linux bodies on a shared function contract
+
+In exact-approved `--authored` projects with the existing declared
+Windows/Linux target mappings, eligible local direct C# implementations
+now expose their missing `body:windows` and `body:linux` targets.
+This includes both admitted original implementations and newly
+confirmed function declarations. The original function ID, provider
+and typed contract stay unchanged. Admission requires an existing
+common C# body and a direct local provider, with no inherited or
+Blueprint body; external packs and uncertain paths are excluded.
+Original registered specialized bodies retain their existing ordinary
+source editing behavior.
+
+An absent specialization is a virtual version-zero editable field.
+The first successful Save adds the exact semantic body target and
+text in one journal record; later edits advance the same revision.
+Windows, Linux and common texts are distinct targets. A client can
+edit them independently, while same-target rebuttal and stale-version
+rejection preserve the other client's draft. No C# compilation,
+source-file rewrite, whole-project read or DLL access is introduced
+into Save. Replay restores the actual added body fields.
+
+Explicit confirmed-source inspection lists the newly added body
+variants and current authored texts, with the exact revision-bound
+source approval. Explicit Build reconstructs a native
+`body windows "...";` or `body linux "...";` statement and its
+source record into the private tree, checking the identical
+implementation/function signature and all pre-existing body paths.
+The original Builder selects the requested target's body, or
+common when that variant is absent. An invalid selected
+specialization fails the build; it does not fall back to common.
+Prior successful artifacts remain available and other targets can
+still be explicitly built with their own selected bodies.
+
+The cumulative approved test creates a function, proves common
+fallback before Linux specialization, concurrently edits Windows
+and Linux, specializes an original local caller, and runs portable,
+Windows-labelled and Linux targets against distinct expected output.
+It verifies rejection of invalid selected Windows code, continued
+portable/Linux execution and corrected Windows-target execution.
+The Windows-labelled test runs the existing managed portable
+packaging on Linux; it is **not** Windows native execution.
+The native Linux target is skipped with an explicit refusal on a
+Windows host, and the win-x64 build is checked separately.
+
+Adding/removing arbitrary target mappings, deleting a specialized
+body to restore fallback, arbitrary caller selection for creation,
+and non-C# or inherited body specialization are deferred. Function
+creation still explicitly attaches its import to the admitted entry
+implementation; selecting a different caller needs a separate
+global declaration-claim/caller-authorization and overlap contract
+so two windows cannot claim the same function through different
+callers.
