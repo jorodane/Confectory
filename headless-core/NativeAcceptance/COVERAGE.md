@@ -1,0 +1,97 @@
+# Native acceptance scenario crosswalk
+
+The supported entry point is unchanged:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release
+```
+
+The historical comparator is `probes/reconstruction_overlay.py --approved`
+(36 Linux / 34 Windows PASS messages). It remains unchanged and is **not**
+invoked by the native runner. The crosswalk is by exercised scenario rather
+than by PASS-message count. Each section launches the real probe, uses its
+actual browser handlers through local CDP, and where listed invokes the
+existing explicit reconstruction/Builder and packaged executable. All
+projects are synthetic, disposable fixtures. No real project is admitted.
+A development-only `-- --section=<name>` selects a named section; omit it
+for the full acceptance.
+
+| Historical group (Python function or top-level stage) | Native section(s) | Native asserted behavior |
+| --- | --- | --- |
+| Initial final pack build, revision 0 | approved-base | Drift/scoped approval refusal, build-only receipt, exact persisted receipt, pack composition/count, packaged launcher output. |
+| Final pack build, revision 3 | approved-base | Count + label edits, group removal, unsaved Count isolation, offline source, exact packaged output, wrong approval and stale revision rejection. |
+| Final pack build, revision 4 | approved-base | Restart, grouped Undo, output and original-byte proof. |
+| Transitive target portable | target-dependencies | Sibling pack registrations, abstract provider, real portable output and pack composition. |
+| Transitive target Windows | target-dependencies | Actual target choice and output through portable Windows mapping; this is not native Windows host evidence. |
+| Transitive target Linux (Linux only) | target-dependencies | Actual Linux launcher and output. |
+| Wrong registry boundary/ID, invalid target-specific body, undeclared target | target-dependencies | Exact bad path, mapping, missing pack and identity refusals; invalid specialized source cannot fall back. |
+| authored_acceptance: source/body | legacy-authored, integrated | Restricted scope digest, net revert without traffic, reader/external gates, same-target rebuttal/consent and stale, source-only invalid body, previous artifact remains executable. |
+| authored_acceptance: child/group | legacy-authored, nested-compound | Descendant draft veto/consent and parked input, independent graph, confirmed edited child retained after removal/Undo and restart; actual lowering/build. |
+| schema_acceptance | schema-scopes (fixed) | Fixed slots, duplicate/stale/one-shot rejection, supported int/string/bool, shared/inherited/foreign scope refusal, conflict/restart and catalog Build. |
+| dynamic_schema_acceptance | schema-scopes (dynamic) | Same-name rebuttal/consent, concurrent distinct field additions, later scalar edits, stale and restart/Build. |
+| object_creation_acceptance | object-scopes | Nested ownership, path collision, duplicate/type/role refusal, idempotent exact retry, disjoint and same-ID creation, typed values, restart/Build. |
+| schema_object_creation_acceptance | pair-reuse, new-project | Atomic pair and independent additions, cross-kind namespace collision, typed fields, read-only gates, restart and Build. |
+| schema_reuse_acceptance | pair-reuse, closed-lifecycle | Schema reuse after field addition, stale schema view, competing reuse/evolution, multiple consumers; consumer-only conflict, parked stale draft and unrelated value retained. |
+| imported_shared_schema_acceptance | imported-lifecycle, integrated | Existing shared local schema field addition and consumers, readonly inherited/external declarations; Build and independent data. |
+| schema_removal_acceptance | closed-lifecycle | Shared field remove/Undo, consumer-only conflict, preserved archive, stale/blocked creation, Build while removed and after restart/restore. |
+| object_removal_acceptance | closed-lifecycle | Repeated local object tombstone/Undo, original schema, archive, parked stale draft, consumer-index guard and Build. |
+| imported_object_removal_acceptance | imported-lifecycle | Reference and anchor refusal, existing declaration omit/restore, newly added field and latest values, repeated Undo/restart/Build. |
+| blueprint_insertion_acceptance | serial-lifecycle, created-blueprints, legacy-authored | Native edges, same-slot and adjacent overlap, independent serial source edits, structural replay, invalid source retains old artifact. |
+| blueprint_lifecycle_acceptance | serial-lifecycle | Two independent native positions, adjacent overlap, individual inserted/existing delete/Undo, parked stale draft, latest body, replay and actual removed/restored execution. |
+| function_creation_acceptance | function-variants, new-project | Atomic typed public functions, multi-argument int and bool/string, same-ID conflict, independent creation and body/import, actual execution. |
+| target_body_acceptance | function-variants, new-project | Common fallback and specialized body, overlap/stale, disjoint variants, existing caller specialization, replay, invalid specialized source and old artifact, corrected build. |
+| catalog_integration_acceptance | integrated, new-project | One session with catalog and independent schema/object/body/Blueprint changes, shared field evolution, cross-kind namespace targets, explicit Build. |
+| auto_integrated_acceptance | integrated, nested-compound | Two graphs with equal internal IDs stay isolated, independent body and structure, replay and real build. |
+| blueprint_creation_acceptance | created-blueprints, integrated | Four typed int/string/bool/void contracts, canonical entry/exit, input/output, independent graphs/edits and actual typed execution; invalid node source preserves last build. |
+| created_blueprint_structure_acceptance | integrated, created-blueprints, serial-lifecycle | Created typed serial structure, independent insertion/edit, repeated presence and grouped Undo, native execution. |
+| dynamic_blueprint_edges_acceptance | created-blueprints, serial-lifecycle | Six cells with distinct positions, concurrent insert, stale reopened edge and bypass refusal, imported edge insertion and order, replay/Build. |
+| native_compound_creation_acceptance | nested-compound | Native nested two-level compound, deep child edit/insertion, independent sibling edits, deletion/rebuttal/consent, parked draft, same latest body after Undo, actual lowering/Build. |
+| native_call_cell_acceptance | typed-calls | Local/dependency function catalog, typed input/constant/prior output and return binding, invalid/missing/self arguments and producer dependency refusal, disjoint arguments, replay/real execution. |
+| nominal_type_acceptance | nominal | Distinct CLR Kind/information/module contracts, exact same-shape rejection, typed Kind/ref/module chains and return, independent scalar edits, replay/actual CLR Build. |
+| confirmed_history_acceptance | history-workspace, integrated | Passive exact before/after, absent prior, bounded pages, role denial, held history response and independent Save, restart. |
+| panel_lifecycle_acceptance | history-workspace, integrated | Independent panels, dirty-close rejection, held open and lost-close recovery, role/store scoped layout and restart. |
+| initialized_project_acceptance | new-project | Host empty project, no overwrite, cross-kind conflict, typed declarations, offline replay / portable and native-mapped target Build. |
+| integrated_performance_acceptance | performance | Reverse-order 15/405 local objects, actual six-panel DOM readiness, selected response/frame size, durable journal, restart, per-stage timing. |
+| Save and restart syscall audit (Linux only) | all traced sections, performance | No additional process launch, compiler or project-DLL opens in editing hosts; no original-source access after readiness; separate traced timing samples. |
+| Approved inputs, exact revision, unsaved isolation, source preservation and group Undo | approved-base, integrated, new-project | Source byte hashes and journal verification, exact approval/revision, real source-offline replay. |
+
+## Exact equivalence limits
+
+This is scenario-level functional coverage, not a line-by-line translation of
+every old assertion. Some historical fixture variants, exact per-event
+affected-target set assertions, exhaustive rejection permutations, and precise
+UI race schedules differ; they remain available in the historical runner.
+The native runner adds checksum/tamper and partial-tail recovery checks.
+Linux syscall checks are not available on Windows. Actual Windows runtime
+and timing for the new native runner must be independently tested; a
+successful win-x64 build is not evidence of native execution. Linux traces
+and timings are not Windows results. The live Linux `.writer` lease marker
+is checked by presence/size (its exclusive handle is intentionally locked);
+all authoritative baseline and journal bytes are hashed exactly.
+
+## Verified full native Linux run
+
+The unchanged command completed all sections: **31 grouped PASS messages,
+two PERF summaries, 406.8 seconds**, including the Release build.
+55 adopted descendants were reaped; zero remained. Both the native
+runner and unchanged probe built for win-x64 with zero warnings/errors.
+The Windows native run is still unverified (the Linux launcher PASS
+and syscall audit PASS are omitted there; 29 grouped PASS messages
+are expected, not yet observed).
+
+| Real native fixture size | 15 local objects | 405 local objects |
+| --- | ---: | ---: |
+| Admission (median) | 803.691 ms | 1310.338 ms |
+| Connect (median) | 53.95 ms | 131.1 ms |
+| First editable after connect (median) | 10.7 ms | 10.7 ms |
+| Six parallel editable panels (median) | 20.05 ms | 11.75 ms |
+| Warm selected open (median) | 2.7 ms | 3.0 ms |
+| Save UI confirmation (median) | 6.25 ms | 5.8 ms |
+| Save durable acknowledgment (median) | 5.35 ms | 5.0 ms |
+| Other browser confirmed visibility (median) | 148.2 ms | 133.95 ms |
+| Selected open response | 458 bytes | 458 bytes |
+| Single confirmed journal frame | 226 bytes | 226 bytes |
+
+These are one full Linux acceptance run's synthetic timing samples,
+not a throughput guarantee or a comparison to the old Windows GUI.
+The full JSON contains the distributions and p95 samples.

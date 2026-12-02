@@ -10,6 +10,7 @@ string work=Path.Combine(evidence,"work");Directory.CreateDirectory(work);
 string dotnet=Environment.GetEnvironmentVariable("CONFECTORY_DOTNET")??Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")??"dotnet";
 var tools=new HostTools(repo,work,evidence,dotnet);Directory.CreateDirectory(tools.BuildTemp);
 Console.WriteLine("Evidence directory: "+evidence);
+string? section=args.Length==1&&args[0].StartsWith("--section=",StringComparison.Ordinal)?args[0][10..]:null;
 var clock=Stopwatch.StartNew();int passes=0;bool success=false;string phase="build";string? error=null;int reaped=0;
 using var log=new StreamWriter(Path.Combine(evidence,"acceptance.log")){AutoFlush=true};
 void Record(string line){Console.WriteLine(line);log.WriteLine(line);}
@@ -25,11 +26,12 @@ try
     await using(var browser=await Browser.Launch(tools))
     {
         var tests=new Scenarios(tools,browser,Pass);
-        phase="new-project";await tests.NewProject();
-        phase="integrated";await tests.Integrated();
-        phase="nominal";await tests.Nominal();
-        // Performance acceptance runs separately from explicit Build.
-        phase="performance";await tests.Performance(Record);
+        var sections=new (string Name,Func<Task> Run)[]{
+            ("new-project",tests.NewProject),("integrated",tests.Integrated),("nominal",tests.Nominal),
+            ("approved-base",tests.ApprovedBase),("legacy-authored",tests.LegacyAuthored),("schema-scopes",tests.SchemaScopes),("object-scopes",tests.ObjectScopes),("closed-lifecycle",tests.ClosedLifecycle),("imported-lifecycle",tests.ImportedLifecycle),("pair-reuse",tests.PairReuse),("target-dependencies",tests.TargetDependencies),("function-variants",tests.FunctionVariants),("nested-compound",tests.NestedCompound),("serial-lifecycle",tests.SerialLifecycle),("created-blueprints",tests.CreatedBlueprints),("typed-calls",tests.TypedCalls),
+            ("history-workspace",tests.HistoryWorkspace),("performance",()=>tests.Performance(Record))};
+        if(args.Length>0)Check.That(section is not null&&sections.Any(x=>x.Name==section),"Unknown focused section");
+        foreach(var item in sections.Where(x=>section is null||x.Name==section)){phase=item.Name;await item.Run();}
     }
     phase="cleanup";reaped=await OwnedProcesses.Reap();
     success=true;phase="complete";
@@ -44,9 +46,9 @@ finally
         {success=false;phase="cleanup";error=cleanup.Message;Record("FAIL cleanup: "+error);}
     }
     var status=new{success,phase,passes,elapsed_seconds=clock.Elapsed.TotalSeconds,host=Environment.OSVersion.Platform.ToString(),linux_reaped=OperatingSystem.IsLinux()?reaped:(int?)null,linux_remaining=OperatingSystem.IsLinux()&&success?0:(int?)null,error,
-        coverage="native C# acceptance subset; not the full historical Python matrix"};
+        coverage=section is null?"native C# acceptance; see scenario coverage matrix":"focused native section: "+section};
     File.WriteAllText(Path.Combine(evidence,"status.json"),JsonSerializer.Serialize(status,new JsonSerializerOptions{WriteIndented=true}));
     Record((success?"COMPLETE":"FAILED")+$": {passes} PASS lines; {clock.Elapsed.TotalSeconds:F1} seconds; evidence {evidence}");
-    if(success)Record("Performance report: "+Path.Combine(evidence,"integrated-performance.json"));
+    if(success&&File.Exists(Path.Combine(evidence,"integrated-performance.json")))Record("Performance report: "+Path.Combine(evidence,"integrated-performance.json"));
 }
 return success?0:1;

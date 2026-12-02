@@ -1184,38 +1184,15 @@ syscall evidence. A failed run returns a nonzero exit and retains the
 synthetic evidence; successful runs remove only the private disposable
 work directory. Do not supply an actual project to this acceptance.
 
-**Coverage boundary:** this is the initial substantial native port,
-not a line-for-line replacement for all 36 historical PASS groups in
-`reconstruction_overlay.py --approved`. The core and original
-exhaustive regression are unchanged.
-
-| Area | Native .NET acceptance |
-| --- | --- |
-| Native blank project, permission and no-overwrite | Actual initialize, empty/existing-directory refusal, same-window cross-kind creation conflict |
-| Scalar, declaration and schema | Target-only rebuttal, local drafts, ordinary delta, first schema/object and typed C# function creation, shared imported schema field addition, inherited/external read-only |
-| Explicit Build/Run | Portable/Windows target choice, Linux launcher on Linux, registered pack dependency, approval/stale refusal, invalid authored source rejection and retained previous artifact, corrected build |
-| Blueprint | Typed new function and actual execution, same-ID distinct graphs, grouped existing child removal/Undo, two serial insertions, next edge, grouped inserted child Undo |
-| Nominal types | Distinct enum type/member identity, information reference/value structs, module interface; actual CLR execution, invalid foreign member refused |
-| Panels/history | Independent drafts, delayed unrelated open and lost close response, clean reopen and tab-layout reconnect, grouped before/after history and paging, limited history refusal |
-| Journal/restart | Original source unchanged and offline replay; frame checksum/length, baseline tamper, partial-tail refusal/recovery, full checksum failure |
-| Performance | Real 15/405-object native fixtures, reverse-order repeated measurements, browser DOM readiness and Resource Timing, exact journal sizes and Linux syscall audit |
-
-Remaining historical cases not yet ported at equal depth include the
-full destructive schema/object removal and restoration permutations,
-concurrent schema reuse and dynamic field edge cases, multi-pack
-transitive/abstract-provider variants, nested compound and typed
-call/return binding (including all nominal graph compatibility
-cases), full workspace role/store restoration and race matrix, and
-additional failure/permission cases. The historical 36-group Python
-suite is retained for separate exhaustive comparison; no Python
-process is launched by the native command. Native Windows runtime and
-timings for this new test runner have not been executed here. Linux
-execution passed 16 PASS groups and two PERF summaries in 119.2 seconds
-including the probe build, with 18 adopted descendants reaped and zero
-remaining. Windows is expected to omit the Linux launcher execution and
-Linux syscall audit groups (14 PASS groups); native duration is not yet
-measured. Both the runner and probe built for `win-x64`; this is distinct
-from Windows runtime evidence.
+**Coverage:** the native runner now exercises all 36 historical Linux /
+34 Windows scenario groups at the scenario level, with shared fixtures
+and grouped PASS messages. The complete [scenario crosswalk and exact
+assertion limits](../NativeAcceptance/COVERAGE.md) identifies the native
+sections and distinguishes equivalent functional behavior from individual
+old fixture/race assertions that remain in the historical runner. The core
+and historical regression are unchanged. Native Windows runtime and
+timings for this runner have not been executed here; win-x64 builds and
+native Linux execution are separate evidence.
 
 #### Initialize a new local project
 

@@ -10,7 +10,15 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
 {
     static string Id(string name)=>"Integrated.App::"+name;
     static Dictionary<string,string> Snapshot(string root)=>Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories)
-        .ToDictionary(path=>Path.GetRelativePath(root,path),path=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+        .ToDictionary(path=>Path.GetRelativePath(root,path),path=>
+        {
+            // The Linux writer marker is exclusively locked by the live
+            // host; it has no data semantics. Compare its bounded length
+            // and presence, and exact hashes of the actual state files.
+            if(Path.GetFileName(path)==".writer")return "lease-marker:"+new FileInfo(path).Length;
+            using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+            return Convert.ToHexString(SHA256.HashData(file));
+        });
     static void Same(string root,Dictionary<string,string> expected)
     {
         var current=Snapshot(root);That(current.Count==expected.Count&&expected.All(x=>current.GetValueOrDefault(x.Key)==x.Value),"Files changed outside confirmed transaction");
@@ -71,17 +79,19 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
     {
         await page.Wait("recorded.some(r=>r.path==='/api/propose')");
         That((await page.Eval("recorded.filter(r=>r.path==='/api/propose').every(r=>Object.keys(r.body).every(k=>['id','field','version','basis'].includes(k)))"))!.GetValue<bool>(),"Proposals leaked values");
-        That((await page.Eval("notices.filter(n=>n.kind==='proposal').every(n=>!('value' in n)&&!('dirty' in n)&&!('diff' in n))"))!.GetValue<bool>(),"Notices leaked draft values");
+        That((await page.Eval("notices.filter(n=>n.kind==='proposal').every(n=>Object.keys(n).every(k=>['kind','proposal','id','field','version','participant','vote','affected'].includes(k))&&(n.affected??[]).every(a=>Object.keys(a).length===3&&Object.keys(a).every(k=>['id','field','version'].includes(k))))"))!.GetValue<bool>(),"Notices leaked draft values or unexpected affected-target metadata");
     }
-    async Task<JsonNode> Build(string store,int revision,string digest,string target)
+    async Task<JsonNode> Build(string store,int revision,string digest,string target,bool authored=true,bool execute=true)
     {
-        var approval=await tools.Probe("--inspect-overlay-authored",store,revision.ToString(),digest);
-        var sourceApproval=approval["sourceApproval"]?.GetValue<string>();
+        var sourceApproval=authored?(await tools.Probe("--inspect-overlay-authored",store,revision.ToString(),digest))["sourceApproval"]?.GetValue<string>():null;
         var before=Snapshot(store);
-        var args=new List<string>{"--run-overlay-approved-test",store,revision.ToString(),digest,target};
+        var args=new List<string>{execute?"--run-overlay-approved-test":"--build-overlay-approved-test",store,revision.ToString(),digest,target};
         if(sourceApproval is not null)args.Add(sourceApproval);
         var receipt=await tools.Probe(args.ToArray());
-        That(receipt["revision"].I()==revision&&receipt["target"].S()==target&&receipt["executed"]!.GetValue<bool>(),"Wrong execution receipt");
+        That(receipt["revision"].I()==revision&&receipt["target"].S()==target&&receipt["executed"]!.GetValue<bool>()==execute,"Wrong execution receipt");
+        That(receipt["approval"].S()==digest&&receipt["count"] is null&&receipt["report"]!["artifactLayout"].S()=="pack-assemblies-v2","Wrong native pack receipt");
+        string receiptFile=Path.Combine(receipt["output"].S(),"reconstruction-receipt.json");
+        That(JsonNode.DeepEquals(Parse(File.ReadAllText(receiptFile)),receipt),"Persisted reconstruction receipt mismatch");
         Same(store,before);return receipt;
     }
     static void DeleteBuild(JsonNode receipt,string temp)

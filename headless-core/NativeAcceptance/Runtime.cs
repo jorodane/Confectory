@@ -101,18 +101,18 @@ sealed class HostTools(string repo,string root,string evidence,string dotnet)
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllBytes(path,Convert.FromBase64String(pair.Value.S()));
         }
     }
-    public async Task<(string Digest,double Ms)> Inspect(string source,string store)
+    public async Task<(string Digest,double Ms)> Inspect(string source,string store,string[]? scope=null,string? project=null)
     {
         var sw=Stopwatch.StartNew();
-        var info=await Probe("--inspect-overlay-reconstruction",source,Path.Combine(source,"project.cproj"),store,"--integrated");
-        Check.That(info["integrated"]!.GetValue<bool>()&&!Directory.Exists(store),"Admission inspection unexpectedly wrote store");
+        var info=await Probe(new[]{"--inspect-overlay-reconstruction",source,project??Path.Combine(source,"project.cproj"),store}.Concat(scope??["--integrated"]).ToArray());
+        Check.That(!Directory.Exists(store),"Admission inspection unexpectedly wrote store");
         return(info["approval"].S(),sw.Elapsed.TotalMilliseconds);
     }
-    public async Task<ProbeServer> Server(string source,string store,string digest,bool resume=false,bool trace=false,int? port=null)
+    public async Task<ProbeServer> Server(string source,string store,string digest,bool resume=false,bool trace=false,int? port=null,string[]? scope=null,string? project=null)
     {
         if(port is null){using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();port=((IPEndPoint)listener.LocalEndpoint).Port;}
         string[] args=resume?["--resume-project-overlay-test",store,port.Value.ToString()]:
-            ["--project-overlay-approved-test",source,Path.Combine(source,"project.cproj"),store,digest,port.Value.ToString(),"--integrated"];
+            new[]{"--project-overlay-approved-test",source,project??Path.Combine(source,"project.cproj"),store,digest,port.Value.ToString()}.Concat(scope??["--integrated"]).ToArray();
         string? tracePath=trace&&OperatingSystem.IsLinux()?Path.Combine(evidence,"trace-"+Guid.NewGuid().ToString("N")+".log"):null;
         var sw=Stopwatch.StartNew();
         var command=new[]{dotnet,Dll}.Concat(args);
@@ -153,7 +153,8 @@ sealed class ProbeServer(Process p,Task<string> stderr,string url,Dictionary<str
         {
             var warm=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)traceOffset));
             Check.That(!warm.Contains(source+"/",StringComparison.Ordinal)&&!warm.Contains(source+"\"",StringComparison.Ordinal)&&
-                !warm.Contains("execve(",StringComparison.Ordinal)&&!warm.Contains("csc.dll",StringComparison.Ordinal),
+                !warm.Contains("execve(",StringComparison.Ordinal)&&!warm.Contains("csc.dll",StringComparison.Ordinal)&&
+                !warm.Split('\n').Any(line=>line.Contains(".dll",StringComparison.OrdinalIgnoreCase)&&line.Contains(Path.GetDirectoryName(source)+"/",StringComparison.Ordinal)),
                 "Unexpected original source or compiler access after host readiness");
         }
     }
@@ -243,8 +244,9 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
     }
     public async Task Navigate(string url)
     {
+        await Eval("window.__nativeNavigationSentinel=true");
         await browser.Send("Page.navigate",new{url},session);
-        await Wait("document.querySelector('#connect')!==null");
+        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.querySelector('#connect')!==null");
     }
     public async Task Wait(string condition,int seconds=25)
     {
@@ -265,17 +267,17 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
     }
     public async Task Click(string selector)
     {
-        await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.closest('[inert]')})()");
+        await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.hidden&&el.offsetParent!==null&&!el.closest('[inert]')})()");
         await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
     }
-    public async Task Button(string id,string name,string text="저장")=>await Click("[..."+Field(id,name)+".querySelectorAll('button')].find(b=>b.textContent==="+Check.J(text)+")");
+    public async Task Button(string id,string name,string text="저장")=>await Click("[...("+Field(id,name)+"?.querySelectorAll('button')??[])].find(b=>b.textContent==="+Check.J(text)+")");
     public const string WorkspaceReady="!document.querySelector('#workspace').hidden";
     public async Task Login(string token){await Fill("document.querySelector('#token')",token);await Click("document.querySelector('#connect')");await Wait(WorkspaceReady);}
     public static string OpenAction(string id)=>"document.querySelector('#objects').value="+Check.J(id)+";document.querySelector('#open').click()";
     public async Task Open(string id){await Wait("[...document.querySelector('#objects').options].some(o=>o.value==="+Check.J(id)+")");await Eval(OpenAction(id));await Wait("windows.has("+Check.J(id)+")");}
     public async Task Close(string id){await Click("[...windows.get("+Check.J(id)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')");await Wait("!windows.has("+Check.J(id)+")");}
     public async Task Confirm(string id,string field,object? value)=>await Wait(State(id,field)+"?.saved&&JSON.stringify("+State(id,field)+".saved.value)===JSON.stringify("+Check.J(value)+")");
-    public async Task Input(string id,string field,string value)=>await Fill(State(id,field)+".input",value);
+    public async Task Input(string id,string field,string value)=>await Fill(State(id,field)+"?.input",value);
     public async Task Save(string id,string field,string value,object? expected)
     {await Input(id,field,value);await Button(id,field);await Confirm(id,field,expected);await Wait("!"+State(id,field)+".dirty&&!"+State(id,field)+".pending");}
     public async Task<JsonNode> Timed(string condition,string action)
