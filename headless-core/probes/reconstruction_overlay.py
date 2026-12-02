@@ -1092,6 +1092,11 @@ def schema_reuse_acceptance(root,pw):
                     body:JSON.stringify({id,field:'schema:remove:Newschema:Count',version:0})});
                     return [response.status,(await response.json()).code]}""",[tokens["writerA"],object_id])
                 assert refused==[409,"reference_unverified"] and snapshot(store)==before
+                refused=p.evaluate("""async ([token,id])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'object:presence:Newschema:Firstobject',version:0})});
+                    return [response.status,(await response.json()).code]}""",[tokens["writerA"],object_id])
+                assert refused==[409,"reference_unverified"] and snapshot(store)==before
                 # Sole-consumer field addition is atomic, and already-open object updates.
                 row=draft(p,"field","Newschema");definition(row,0,"Bonus","bool",True)
                 save(row);confirm(q,"Firstobject","Bonus",True);confirm(r,"Firstobject","Bonus",True);ready(p)
@@ -1384,6 +1389,169 @@ def schema_removal_acceptance(root,pw):
         print("PASS closed-reference field removal, atomic archive/Undo, consumer-only draft rebuttal/consent, stale/restart and actual Build/Run")
     finally:browser.close()
 
+
+def object_removal_acceptance(root,pw):
+    global approval
+    source=root/"object-removal-source";shutil.copytree(root/"offline-source",source)
+    project=source/project_name
+    tool="compiler" if (source/"compiler/pack.cpack").exists() else "target"
+    project.write_text(f"""project Sample.Warehouse version "1" {{
+      standalone true; entry Sample.Warehouse::Main;
+      registry Confectory.Build.DotNet "{tool}/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+      target portable Confectory.Build.DotNet::Portable;
+      element SettingsSchema schema "settings-schema.celem"; element Settings object "settings.celem";
+      always Sample.Warehouse::Settings;
+      element Main function "main.celem"; element MainBody implementation "main-body.celem";
+    }}""",encoding="utf-8")
+    (source/"main-body.celem").write_text('implementation Sample.Warehouse::MainBody for Sample.Warehouse::Main () -> int { body common "main.csbody"; }',encoding="utf-8")
+    (source/"main.csbody").write_text("return 0;",encoding="utf-8")
+    original=snapshot(source);store=root/"object-removal-store"
+    approval=json.loads(subprocess.check_output([dotnet,str(dll),"--inspect-overlay-reconstruction",str(source),
+        str(project),str(store),"--schema-object-create="+object_id]))["approval"]
+    browser=pw.chromium.launch(executable_path=os.environ.get("CONFECTORY_BROWSER") or
+        (None if windows else "/usr/bin/chromium"),headless=True,args=[] if windows else ["--no-sandbox"])
+    def id(name):return "Sample.Warehouse::"+name
+    def form(page):return field(page,object_id,"object:new")
+    def listed(page,name):return page.locator("#objects option").get_by_text(id(name),exact=True)
+    def open_id(page,object_id):
+        page.locator("#objects option").get_by_text(object_id,exact=True).wait_for(state="attached")
+        page.locator("#objects").select_option(object_id);page.locator("#open").click()
+        page.locator(f'.window[data-id="{object_id}"]').wait_for()
+    def enter(url,token):
+        ctx=browser.new_context();page=ctx.new_page();page.goto(url);page.locator("#token").fill(token)
+        page.locator("#connect").click();page.locator("#scope").get_by_text("브라우저 전용 오버레이",exact=False).wait_for()
+        open_id(page,object_id);return ctx,page
+    def draft(page,mode,name):
+        row=form(page);row.locator('[data-part="mode"]').select_option(mode)
+        row.locator('[data-part="schema-name"]').fill("Newschema")
+        if name is not None:row.locator('[data-part="name"]').fill(name)
+        return row
+    def define(row,index,name,kind,value):
+        row.locator(f'[data-field-name="{index}"]').fill(name);row.locator(f'[data-field-type="{index}"]').select_option(kind)
+        row.locator(f'[data-field-value="{index}"]').fill(str(value))
+    def save(row):row.get_by_role("button",name="저장",exact=True).click()
+    def ready(page):page.wait_for_function("""()=>document.querySelector('.field[data-field="object:new"] [data-part="schema-name"]').value===''""")
+    def confirm(page,name,field_name,value):confirmed(page,id(name),field_name,"확정값 "+json.dumps(value,ensure_ascii=False))
+    def build_state(revision,deleted):
+        before=snapshot(store)
+        result=subprocess.run([dotnet,str(dll),"--run-overlay-approved-test",str(store),str(revision),approval,"portable"],
+            capture_output=True,text=True,timeout=180)
+        assert result.returncode==0,result.stderr
+        receipt=json.loads(result.stdout)
+        try:
+            assert receipt["executed"]
+            catalog=json.loads(Path(receipt["report"]["publicCatalog"]).read_text(encoding="utf-8"))
+            elements={row["id"]:row for row in catalog["elements"]}
+            assert set(elements[id("Newschema")]["schemaFields"])==({"Count","Label"} if deleted else {"Count","Label","Bonus"})
+            assert elements[id("Secondobject")]["typedData"]["Count"]["scalar"]==22
+            assert elements[id("Secondobject")]["typedData"]["Label"]["scalar"]=="independent"
+            assert elements[id("Thirdobject")]["typedData"]["Count"]["scalar"]==3
+            if deleted:assert id("Firstobject") not in elements
+            else:
+                assert elements[id("Firstobject")]["typedData"]["Count"]["scalar"]==33
+                assert elements[id("Firstobject")]["typedData"]["Label"]["scalar"]=="one"
+                assert all(elements[id(name)]["typedData"]["Bonus"]["scalar"]==5 for name in ("Firstobject","Secondobject","Thirdobject"))
+            assert snapshot(store)==before and snapshot(offline)==original
+        finally:shutil.rmtree(receipt["output"])
+    try:
+        with server(source,store,selection=[],pair_anchor=object_id) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"]);c,r=enter(url,tokens["reader"])
+            try:
+                posts=[];notices=[]
+                for page in(p,q,r):
+                    page.on("request",lambda request:posts.append((request.url.rsplit("/",1)[-1],request.post_data_json)) if request.method=="POST" else None)
+                    def receive(response):
+                        if "/api/events?" in response.url and response.ok:
+                            try:notices.extend(response.json()["events"])
+                            except Exception as error:
+                                if "has been closed" not in str(error):raise
+                    page.on("response",receive)
+                reads=[] if windows else [line for line in trace.read_text().splitlines() if str(source)+"/" in line]
+                row=draft(p,"pair","Firstobject");define(row,0,"Count","int",1);define(row,1,"Label","string","one")
+                assert not posts;save(row);ready(p)
+                original_create=next(body for route,body in posts if route=="submit")
+                row=draft(p,"reuse","Secondobject");row.locator('[data-initial-field="Count"]').fill("2")
+                row.locator('[data-initial-field="Label"]').fill("two");save(row);ready(p)
+                for page in(p,q,r):
+                    for name in ("Firstobject","Secondobject"):open_id(page,id(name))
+                row=field(p,id("Firstobject"),"Count");row.locator("input").fill("11");save(row);confirm(r,"Firstobject","Count",11)
+                row=field(q,id("Secondobject"),"Count");row.locator("input").fill("22");save(row);confirm(r,"Secondobject","Count",22)
+                q.locator(f'.window[data-id="{object_id}"]').get_by_role("button",name="닫기",exact=True).click()
+                q.locator(f'.window[data-id="{object_id}"]').wait_for(state="detached")
+                dirty=field(q,id("Firstobject"),"Count");dirty.locator("input").fill("99")
+                independent=field(q,id("Secondobject"),"Label");independent.locator("input").fill("independent")
+                row=draft(p,"delete-object","Firstobject")
+                before=snapshot(store);posts.clear();save(row)
+                dirty.get_by_role("button",name="반박").click();row.locator(".state").get_by_text("제안 취소",exact=False).wait_for()
+                assert snapshot(store)==before and not any(route=="submit" for route,body in posts)
+                assert dirty.locator("input").input_value()=="99"
+                save(row);dirty.get_by_role("button",name="승인").click()
+                listed(r,"Firstobject").wait_for(state="detached");dirty.locator(".confirmed").get_by_text("필드 제거됨",exact=True).wait_for()
+                assert dirty.locator("input").input_value()=="99" and dirty.locator("input").is_disabled()
+                assert independent.locator("input").input_value()=="independent";ready(p)
+                proposal=next(event for event in notices if event.get("kind")=="proposal" and event.get("field")=="object:presence:Newschema:Firstobject")
+                expected={(object_id,"object:presence:Newschema:Firstobject"),(id("Newschema"),"$consumer:"+id("Firstobject")),
+                    (id("Firstobject"),"$presence"),(id("Firstobject"),"Count"),(id("Firstobject"),"Label")}
+                assert {(item["id"],item["field"]) for item in proposal["affected"]}==expected
+                assert all(set(item)=={"id","field","version"} for item in proposal["affected"])
+                assert all(set(body)=={"id","field","version"} for route,body in posts if route=="propose")
+                before=snapshot(store)
+                blocked=p.evaluate("""async ([token,id])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'schema:field:Newschema:Bonus',version:2})});
+                    return [response.status,(await response.json()).code]}""",[tokens["writerA"],object_id])
+                assert blocked==[409,"pending_object_undo"] and snapshot(store)==before
+                # Delayed exact creation replay cannot re-advertise a deleted object.
+                replay=p.evaluate("""async ([token,body])=>{const response=await fetch('/api/submit',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify(body)});return [response.status,(await response.json()).createdId]}""",[tokens["writerA"],original_create])
+                assert replay==[200,None] and snapshot(store)==before
+                original_refused=p.evaluate("""async ([token,id])=>{const response=await fetch('/api/propose',{method:'POST',
+                    headers:{'Authorization':'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},
+                    body:JSON.stringify({id,field:'object:presence:SettingsSchema:Settings',version:0})});return response.status}""",[tokens["writerA"],object_id])
+                assert original_refused==403 and snapshot(store)==before
+                save(independent);confirm(r,"Secondobject","Label","independent")
+                row=draft(p,"reuse","Thirdobject")
+                row.locator('[data-initial-field="Count"]').fill("3");row.locator('[data-initial-field="Label"]').fill("three")
+                save(row);ready(p);open_id(p,id("Thirdobject"));confirm(p,"Thirdobject","Count",3)
+                assert snapshot(source)==original
+                if not windows:assert [line for line in trace.read_text().splitlines() if str(source)+"/" in line]==reads
+            finally:a.close();b.close();c.close()
+        offline=root/"object-removal-offline";source.rename(offline);build_state(7,True)
+        with server(source,store,resume=True,selection=[]) as (url,tokens,trace):
+            a,p=enter(url,tokens["writerA"]);b,q=enter(url,tokens["writerB"])
+            try:
+                assert listed(p,"Firstobject").count()==0
+                open_id(p,id("Secondobject"));confirm(p,"Secondobject","Count",22)
+                open_id(p,id("Thirdobject"));confirm(p,"Thirdobject","Count",3)
+                row=draft(p,"restore-object","Firstobject");save(row);ready(p)
+                for page in(p,q):open_id(page,id("Firstobject"));confirm(page,"Firstobject","Count",11)
+                row=field(p,id("Firstobject"),"Count");row.locator("input").fill("33");save(row);confirm(q,"Firstobject","Count",33)
+                q.locator(f'.window[data-id="{object_id}"]').get_by_role("button",name="닫기",exact=True).click()
+                q.locator(f'.window[data-id="{object_id}"]').wait_for(state="detached")
+                dirty=field(q,id("Firstobject"),"Count");dirty.locator("input").fill("77")
+                row=draft(p,"delete-object","Firstobject");save(row);dirty.get_by_role("button",name="승인").click()
+                dirty.locator(".confirmed").get_by_text("필드 제거됨",exact=True).wait_for();ready(p)
+                row=draft(p,"restore-object","Firstobject");save(row);dirty.get_by_role("button",name="승인").click()
+                confirm(q,"Firstobject","Count",33);ready(p)
+                assert dirty.locator("input").input_value()=="77"
+                save(dirty);dirty.locator(".state").get_by_text("stale_revision",exact=False).wait_for()
+                dirty.get_by_role("button",name="초안 취소").click();assert dirty.locator("input").input_value()=="33"
+                row=draft(p,"field",None);define(row,0,"Bonus","int",5);save(row)
+                confirm(p,"Firstobject","Bonus",5);confirm(p,"Secondobject","Bonus",5);confirm(p,"Thirdobject","Bonus",5);ready(p)
+            finally:a.close();b.close()
+        build_state(12,False)
+        import struct
+        data=(store/"confirmed.journal").read_bytes();pos=len(b"CFCT-DELTA-1\n")+32;commits=[]
+        while pos<len(data):
+            size,inverse=struct.unpack_from("<ii",data,pos);assert inverse==~size
+            commits.append(json.loads(data[pos+8:pos+8+size]));pos+=8+size+32
+        lifecycle=[commit for commit in commits if commit["Changes"][0]["Target"]["FieldId"]=="object:presence:Newschema:Firstobject"]
+        assert [(commit["Changes"][0]["BaseVersion"],commit["Changes"][0]["Value"]) for commit in lifecycle]==[(0,False),(1,True),(2,False),(3,True)]
+        assert [next(change["Value"] for change in commit["Changes"] if change["Target"]["FieldId"]=="Count") for commit in lifecycle]==[None,11,None,33]
+        print("PASS object delete and repeated grouped Undo, original schema edge, consumer index, independent drafts, restart and actual Build/Run")
+    finally:browser.close()
+
 with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as folder, sync_playwright() as pw:
     root = Path(folder)
     source, store = root / "source", root / "store"
@@ -1598,12 +1766,13 @@ with tempfile.TemporaryDirectory(prefix="confectory-reconstruction-test-") as fo
         schema_object_creation_acceptance(root,pw)
         schema_reuse_acceptance(root,pw)
         schema_removal_acceptance(root,pw)
+        object_removal_acceptance(root,pw)
     if not windows:
         for trace in evidence.glob("*.strace"):
             lines = trace.read_text().splitlines()
             assert sum("execve(" in line for line in lines) == 1
             if trace.name.startswith("resume-"):
-                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source"))
+                assert not any(str(path) + "/" in line for line in lines for path in (source,root/"authored-source",root/"second-source",root/"schema-source",root/"dynamic-source",root/"creation-source",root/"pair-source",root/"reuse-source",root/"removal-source",root/"object-removal-source"))
             assert not any(".dll" in line and ("csc.dll" in line or str(root) in line) for line in lines)
         print("PASS Save and restart: no compiler process or project DLL open")
 print("PASS approved inputs, exact revision, unsaved isolation, source preservation and group Undo")

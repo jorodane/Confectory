@@ -1561,3 +1561,43 @@ re-addition of an archived name, and operations crossing unknown
 references or ownership boundaries. This ensures exact restoration is
 not made ambiguous by a new consumer or reused field identity. No general
 schema/element deletion, type migration, or source export is introduced.
+
+#### Reference-closed object deletion and grouped Undo
+
+In the same closed reference-proof scope, objects created in the approved
+overlay can now be deleted and restored repeatedly. Imported/baseline
+objects (including the collaboration anchor), objects with opaque authored
+references, and external/inherited declarations are not admitted to this
+operation. The source project is never changed.
+
+The anchor form offers explicit **object deletion** and **object deletion
+grouped Undo**. Both address the stable target
+`object:presence:<schema>:<object>` and the confirmed schema-state basis.
+The target-only announcement includes the schema consumer edge, object
+presence and all its current field identities/revisions. No draft or prior
+values travel in preflight. A writer with only the object's window open
+can rebut or approve; a draft of an unrelated object is independent.
+
+The journal retains the immutable declaration claim and schema edge
+identity. Deletion atomically changes presence, writes field tombstones,
+archives the object's exact typed values and decrements active consumer
+state. Restoration advances the same presence and field revisions and
+uses the archive for that specific deletion cycle. Repeated deletion
+archives the latest confirmed values, not the values from the first
+deletion. Active consumer membership is reconstructed only from validated
+applied records. Removed objects are excluded from the catalog, Open and
+ordinary Save; already-open dirty values are parked locally. An exact old
+creation retry cannot advertise a currently deleted object.
+
+While an object is deleted, schema field changes are refused with
+`pending_object_undo` to keep its exact archive restorable. Reuse of the
+unchanged schema remains possible. Object deletion is also blocked while
+a field Undo is outstanding. Explicit Build reconstructs the active
+objects only, retaining the schema declaration even if its original
+owner is deleted. No permanent destructive purge, reference migration or
+imported declaration deletion is performed.
+
+The approved cumulative acceptance verifies repeated delete/Undo, actual
+Build/Run with the original schema owner omitted and then restored,
+independent edits, stale revisions, parked drafts and reference refusal.
+Native Windows execution remains pending.

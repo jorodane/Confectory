@@ -121,7 +121,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => relations.ValidateCommit(commit, state) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && (creation?.ValidateCommit(commit,state) ?? true),
                     createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true, onApplied: creation is null ? null : creation.ObserveApplied);
-                if (creation is not null) foreach (string name in creation.Created(journal)) PublishObject(name);
+                if (creation is not null) foreach (string name in creation.Created(journal).Where(name=>creation.Present(journal,name))) PublishObject(name);
                 if (create) directory.CompleteInitialization();
             }
             catch { journalFile.Dispose(); throw; }
@@ -161,7 +161,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var session=new Session(NewId(),role);
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
-                objects=role.Read.Order(StringComparer.Ordinal).ToArray(), projectOverlay, projectName });
+                objects=role.Read.Where(objectFields.ContainsKey).Order(StringComparer.Ordinal).ToArray(), projectOverlay, projectName });
         }
     }
     IResult WithSession(HttpContext c,Func<Session,IResult> operation)
@@ -189,7 +189,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&
         (creation?.MarkerName(target) is null || s.Role.Name is "writerA" or "writerB" or "reader"));
     TargetBasis[] Affected(RevisionTarget target)=>(creation?.AffectedFields(target,journal)??[])
-        .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)).ToArray();
+        .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,creation!.AffectedVersion(target,item,journal))).ToArray();
     IEnumerable<Session> Viewers(RevisionTarget target,TargetBasis[] affected) => affected.Length==0?Viewers(target):
         sessions.Values.Where(s=>s.Role.Name is "writerA" or "writerB" or "reader")
             .Where(s=>s.Role.Read.Contains(target.ObjectId)&&
@@ -244,6 +244,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
         if(journal.IsUncertain)return Results.Conflict(new {error="Stored state uncertain"});
+        if(!objectFields.ContainsKey(input.Id))return Results.Conflict(new {error="Object removed",code="object_removed"});
         if(!session.Open.Contains(input.Id))
         {
             if(session.Role.Write)ChangeMembership(input.Id);
@@ -328,7 +329,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
         if(creation?.BlockReason(target,journal) is { } blocked)
-            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before adding a consumer":"Unavailable declaration",code=blocked});
+            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
         if(Version(target)!=input.Version || creation?.MarkerName(target) is { } key && !creation.IsEvolution(key) && input.Version!=0)
             return Results.Conflict(new {error="Stale target revision",code="stale_revision"});
         if(schemaAdds.ContainsKey(target) && journal.Get(target).Value.ValueKind != JsonValueKind.Null)
@@ -378,7 +379,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision)
     {
         if (creation?.MarkerName(target) is { } name) return new {saved.Version,
-            createdId=creation.IsField(name)?null:creation.Id(name),revision,schema=creation.Pair?creation.SchemaViewFor(name,journal):null};
+            createdId=creation.IsField(name)||!creation.Present(journal,name)?null:creation.Id(name),revision,schema=creation.Pair?creation.SchemaViewFor(name,journal):null};
         if (!dynamicSchemas.IsDynamic(target)) return new {saved.Version,saved.Value,revision,graph=Graph(target,saved.Value)};
         var addition = SchemaAddTarget.Read(saved.Value);
         return new {saved.Version,addition.Value,addition.Type,revision};
@@ -430,7 +431,42 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if (createdName is not null)
             {
                 string? createdId=null;
-                if(creation!.IsField(createdName))
+                if(creation!.IsPresence(createdName))
+                {
+                    string objectId=creation.Id(createdName);
+                    bool present=stored.GetBoolean();
+                    var changedFields=new List<CreatedField>();
+                    if(present)
+                    {
+                        PublishObject(createdName);
+                        createdId=objectId;
+                        foreach(var field in objectFields[objectId])
+                        {
+                            var current=journal.Get(new(objectId,field.Name));
+                            changedFields.Add(new(objectId,field.Name,current.Version,field.Type,current.Value));
+                        }
+                    }
+                    else
+                    {
+                        foreach(var field in objectFields[objectId])
+                        {
+                            var key=new RevisionTarget(objectId,field.Name);
+                            var current=journal.Get(key);
+                            changedFields.Add(new(objectId,field.Name,current.Version,field.Type,current.Value));
+                            descriptors.Remove(key);
+                        }
+                        objectFields.Remove(objectId);
+                    }
+                    // Keep the read authority for parked windows; a deleted
+                    // object cannot be opened or written, and is not listed.
+                    foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(objectId)))
+                    {
+                        Emit(recipient,new(objectId,""),new ObjectCreatedNotice(present?"object-created":"object-removed",objectId));
+                        if(recipient.Open.Contains(objectId))
+                            Emit(recipient,new(objectId,""),new FieldsCreatedNotice(present?"fields-created":"fields-removed",changedFields.ToArray()));
+                    }
+                }
+                else if(creation.IsField(createdName))
                 {
                     bool removed=creation.IsRemove(createdName);
                     string fieldName=p.Affected[0].Field;

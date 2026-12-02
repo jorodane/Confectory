@@ -83,6 +83,8 @@ function objectDraft(field){
   const mode=form.mode?.value||'pair';
   if(!['field','remove','restore'].includes(mode)&&!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
   if(form.pair){
+    if(mode==='delete-object'||mode==='restore-object')
+      return form.definition&&form.name.value!==form.schemaName.value?mode==='restore-object':null;
     if(mode==='remove'||mode==='restore'){
       const name=form.rows[0].name.value;
       return form.definition&&/^[A-Za-z_][A-Za-z_0-9]{0,63}$/.test(name)?true:null;
@@ -121,10 +123,11 @@ function objectTarget(field){
   const form=field.objectForm,mode=form.mode?.value||'pair';
   if(!form.pair)return 'object:create:'+form.name.value;
   if(mode==='reuse')return 'reuse:create:'+form.schemaName.value+':'+form.name.value;
+  if(mode==='delete-object'||mode==='restore-object')return 'object:presence:'+form.schemaName.value+':'+form.name.value;
   if(['field','remove','restore'].includes(mode))return 'schema:'+mode+':'+form.schemaName.value+':'+form.rows.find(row=>row.name.value)?.name.value;
   return 'pair:create:'+form.schemaName.value+':'+form.name.value;
 }
-function schemaFieldTarget(target){return ['schema:field:','schema:remove:','schema:restore:'].some(prefix=>target?.startsWith(prefix))}
+function schemaFieldTarget(target){return ['schema:field:','schema:remove:','schema:restore:','object:presence:'].some(prefix=>target?.startsWith(prefix))}
 function evolutionTarget(target){return target?.startsWith('reuse:create:')||schemaFieldTarget(target)}
 function creationTarget(target){return target?.startsWith('object:create:')||target?.startsWith('pair:create:')||evolutionTarget(target)}
 function objectOverlap(field,target){
@@ -143,10 +146,10 @@ function configureObjectForm(form,row){
   form.definition=definition||null;
   form.schemaVersion=definition?.version??0;
   form.reuse.replaceChildren();form.values.clear();
-  const lifecycle=mode==='remove'||mode==='restore';
+  const lifecycle=mode==='remove'||mode==='restore',objectLifecycle=mode==='delete-object'||mode==='restore-object';
   form.name.parentElement.hidden=['field','remove','restore'].includes(mode);
   form.rows.forEach((part,index)=>{
-    part.group.hidden=mode==='reuse'||['field','remove','restore'].includes(mode)&&index!==0;
+    part.group.hidden=objectLifecycle||mode==='reuse'||['field','remove','restore'].includes(mode)&&index!==0;
     part.type.parentElement.hidden=part.value.parentElement.hidden=lifecycle;
   });
   if(mode==='reuse'&&definition){
@@ -159,7 +162,7 @@ function configureObjectForm(form,row){
       form.values.set(name,{control,type});
     }
   }
-  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):''):'';
+  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
 function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
 function matchesInput(field,value){
@@ -221,7 +224,7 @@ function addField(row,name,saved){
     const values=new Map(),pair=Boolean(saved.value.pair);
     if(pair){
       const mode=document.createElement('select');mode.dataset.part='mode';
-      mode.append(new Option('새 스키마와 객체','pair'),new Option('기존 확정 스키마 재사용','reuse'),new Option('확정 스키마 필드 추가','field'),new Option('필드 삭제 (전체 소비자)','remove'),new Option('삭제 그룹 Undo','restore'));
+      mode.append(new Option('새 스키마와 객체','pair'),new Option('기존 확정 스키마 재사용','reuse'),new Option('확정 스키마 필드 추가','field'),new Option('필드 삭제 (전체 소비자)','remove'),new Option('삭제 그룹 Undo','restore'),new Option('객체 삭제','delete-object'),new Option('객체 삭제 그룹 Undo','restore-object'));
       add('작업',mode);
       const schemaName=document.createElement('input');schemaName.dataset.part='schema-name';
       const choices=document.createElement('datalist');choices.id='schemas-'+row.id.replace(/[^A-Za-z0-9]/g,'_');
@@ -334,6 +337,13 @@ async function propose(field){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
   }
+  if(field.objectForm?.mode?.value==='delete-object'){
+    const schema=field.objectForm.definition?.id,local=field.objectForm.name.value;
+    const id=schema?.slice(0,schema.lastIndexOf('::')+2)+local;
+    if([...windows.get(id)?.fields.values()||[]].some(item=>item.dirty)){
+      field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';return;
+    }
+  }
   if(field.objectForm?.mode?.value==='remove'){
     const schema=field.objectForm.definition?.id,name=field.objectForm.rows[0].name.value;
     if([...windows.values()].some(row=>row.schema===schema&&row.fields.get(name)?.dirty)){
@@ -405,6 +415,15 @@ function publishDynamic(row,name,saved){
 }
 function addCatalogObject(id){
   if(id&&![...$('objects').options].some(option=>option.value===id))$('objects').append(new Option(id,id));
+  const row=windows.get(id);if(row){row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
+}
+function removeCatalogObject(id){
+  for(const option of [...$('objects').options])if(option.value===id)option.remove();
+  const row=windows.get(id);
+  if(row&&!row.deleted){
+    row.deleted=true;row.card.dataset.deleted='true';
+    const note=document.createElement('small');note.className='object-deleted';note.textContent='객체 삭제됨 · 초안은 로컬 보존';row.card.prepend(note);
+  }
 }
 function refreshSchemaChoices(form,row){
   form.choices.replaceChildren(...[...row.schemas.keys()].map(name=>new Option(name,name)));
@@ -436,6 +455,7 @@ function handle(event){
     return;
   }
   if(event.kind==='object-created'){addCatalogObject(event.id);return}
+  if(event.kind==='object-removed'){removeCatalogObject(event.id);return}
   const row=windows.get(event.id);
   if(!row){
     // A schema proposal also reaches clients with an affected object open
