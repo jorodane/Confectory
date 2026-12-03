@@ -234,14 +234,13 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
             await q.Button(obj,"Count","초안 취소");await p.Button(obj,"Count");await r.Confirm(obj,"Count",101);await p.Confirm(obj,"Count",101);
             // Withhold an actual unrelated open response. A peer's save
             // must still obtain the vote from this already opened function.
-            await p.Eval("(()=>{const original=window.fetch;window.fetch=async (path,options)=>{const response=await original(path,options);if(path==='/api/open'&&JSON.parse(options.body).id==="+J(Id("Anchortwo"))+"){window.openHeld=true;await new Promise(resolve=>window.releaseOpen=resolve);window.fetch=original}return response}})()");
+            await p.Eval("(()=>{const original=window.fetch;window.fetch=async (path,options)=>{const response=await original(path,options);if(path==='/api/read'&&JSON.parse(options.body).id==="+J(Id("Anchortwo"))+"){window.openHeld=true;await new Promise(resolve=>window.releaseOpen=resolve);window.fetch=original}return response}})()");
             await p.Eval(Page.OpenAction(Id("Anchortwo")));await p.Wait("window.openHeld===true");
             await q.Save(func,"body:common","return 99;","return 99;");await r.Confirm(func,"body:common","return 99;");
             That((await p.Eval("openingIds.has("+J(Id("Anchortwo"))+")"))!.GetValue<bool>(),"Open was not held");
             await p.Eval("window.releaseOpen()");await p.Wait("windows.has("+J(Id("Anchortwo"))+")");
             That((await p.Eval(Page.State(other,"Name")+".input.value")).S()=="draft only","Unrelated draft lost");
-            await p.Click("[...windows.get("+J(other)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')");
-            That((await p.Eval("windows.has("+J(other)+")"))!.GetValue<bool>(),"Dirty panel closed");
+            await p.Close(other);That((await p.Eval("dirtyObjects.has("+J(other)+")&&!windows.has("+J(other)+")"))!.GetValue<bool>(),"Closed draft not retained");await p.Open(other);
             await TargetOnly(p);await TargetOnly(q);
             That(await Api(p,"/api/propose",new{id=obj,field="Count",version=1})==409,"Stale version accepted");
             pass("actual independent browser sessions, target-only conflict/rebuttal, authorization, unrelated draft and direct Save");
@@ -270,11 +269,9 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
             That(history.Contains("Anchorone · Count",StringComparison.Ordinal)&&history.Contains("복합 셀 · group",StringComparison.Ordinal)&&history.Contains("이전: 제거",StringComparison.Ordinal)&&!history.Contains("draft only",StringComparison.Ordinal),"Passive history mismatch");
             pass("group removal and Undo retain child source; passive before/after history excludes drafts");
             await p.Button(other,"Name","초안 취소");
-            await p.Eval("(()=>{const original=window.fetch;window.fetch=async (path,options)=>{const response=await original(path,options);if(path==='/api/close'&&JSON.parse(options.body).id==="+J(other)+"){window.fetch=original;throw Error('synthetic lost response')}return response}})()");
-            await p.Click("[...windows.get("+J(other)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')");
-            await p.Wait("windows.get("+J(other)+")?.closeUncertain===true");
-            That((await p.Eval(Page.State(other,"Name")+".input.disabled&&!"+Page.State(obj,"Count")+".input.disabled"))!.GetValue<bool>(),"Uncertain close did not isolate the panel");
+            var panelCalls=(await p.Eval("recorded.filter(r=>r.path==='/api/read'||r.path==='/api/close').length")).I();
             await p.Close(other);await p.Open(other);
+            That((await p.Eval("recorded.filter(r=>r.path==='/api/read'||r.path==='/api/close').length")).I()==panelCalls,"Cached panel close/reopen made a request");
             await p.Close(func);await p.Open(func);await p.Confirm(func,"body:common","return 99;");
             await DraftFunction(p,caller,"Compute","return enabled ? value * 2 : 0;",blueprint:true,twoParams:true);
             await p.Button(caller,"function:new");string created=Id("Compute_Body");await p.Open(created);await r.Open(created);
@@ -287,7 +284,7 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
             string next="insert:"+added+":exit:return";const string inserted2="Console.WriteLine(\"native second\"); return;";
             await p.Save(created,next,inserted2,inserted2);await r.Confirm(created,next,inserted2);
             await p.Input(created,"$serial-group","false");await p.Button(created,"$serial-group","부수 효과 셀 그룹 삭제 저장");
-            await r.Confirm(created,"$serial-group",false);await p.Confirm(created,"$serial-group",false);
+            try{await r.Confirm(created,"$serial-group",false);}catch(TimeoutException error){throw new InvalidOperationException("Group status: "+await p.Eval("({status:"+Page.State(created,"$serial-group")+".state.textContent,pending:"+Page.State(created,"$serial-group")+".pending,dirty:"+Page.State(created,"$serial-group")+".dirty,base:"+Page.State(created,"$serial-group")+".base,basis:"+Page.State(created,"$serial-group")+".baseBasis,current:currentBasis("+Page.State(created,"$serial-group")+")})"),error);}await p.Confirm(created,"$serial-group",false);
             await p.Input(created,"$serial-group","true");await p.Button(created,"$serial-group","그룹 Undo 저장");
             await r.Confirm(created,"$serial-group",true);await p.Confirm(created,"$serial-group",true);
             await p.Confirm(created,"node:"+added,inserted);

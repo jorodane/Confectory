@@ -62,3 +62,12 @@ the later approved overlay's owner-reported native Windows acceptance at
 | Additional bounded capability | Status | Evidence | Remaining |
 |---|---|---|---|
 | Closed integrated data-only reference lifetime | Partial | Explicit host opt-in requires closed local literal-only proof, no opaque metadata/external packs or editable authored body. Reverse native datum index updates only affected direct reference or compound/array roots from confirmed state. Eligible imported complete primitive leaf consumers (including reference-target schemas) support deletion after last incoming reference is retargeted, atomic archive/Undo, retired-target write refusal, source-offline restart and actual Build. | Arbitrary authored references remain unknown; do not extend retirement to those stores. Complex outgoing reference-bearing object lifecycle, external/inherited dependencies, dynamic object picker and general schema/Kind/Module declaration retirement remain pending. |
+
+**Workspace collaboration correction:** the confirmed revision web adapter
+now negotiates by authorized connected session, not by open panels. Missing
+selected document reads are stateless, cached panel lifecycle is local-only,
+and client-local dirty-object/virtual-claim indexes narrow overlap checks
+to stable affected targets. Closed drafts participate without disclosure;
+snapshot-bound event replay and same-tab reconnect preserve stale inputs.
+Production permission revocation and browser-restart draft persistence are
+not part of this proof.

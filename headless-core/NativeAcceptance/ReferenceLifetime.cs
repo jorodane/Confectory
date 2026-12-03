@@ -86,6 +86,7 @@ sealed partial class Scenarios
             await p.Open(first);await p.Confirm(first,"Count",3);await p.Confirm(first,"Label","one");
             // Reopen fetches the current authoritative picker.
             await p.Close(holder);await p.Open(holder);
+            await p.Wait("[..."+Page.State(holder,"Link")+".input.options].some(o=>o.value==="+J(first)+"&&!o.disabled)");
             await p.Save(holder,"Link",first,new Dictionary<string,string>{{"$ref",first}});
             await ProposeRefusal(p,holder,marker,2,409,"reference_in_use");
         }

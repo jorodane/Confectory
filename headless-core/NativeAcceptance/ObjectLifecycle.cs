@@ -41,7 +41,7 @@ sealed partial class Scenarios
             await Draft(p,"Created","3","한글","true");await Draft(q,"Second","8","other","false");
             await p.Button(Settings,"object:new");await q.Button(Settings,"object:new");
             await r.Wait(Listed(W("Created"))+"&&"+Listed(W("Second")));await FormReady(p,Settings);await FormReady(q,Settings);
-            That(await Api(limited,"/api/open",new{id=W("Created")})==403,"Limited object access");
+            That(await Api(limited,"/api/read",new{id=W("Created")})==403,"Limited object access");
             await Draft(p,"Third","10","left","true");await Draft(q,"Third","20","right","false");
             await Rebut(p,q,Settings,"object:new",Settings,"object:new",store);
             await Consent(p,q,Settings,"object:new",Settings,"object:new");await r.Wait(Listed(W("Third")));

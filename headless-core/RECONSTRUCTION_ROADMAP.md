@@ -77,7 +77,7 @@ the previous narrow scope's evidence and regression are known.
 |---|---|---|
 | B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Open beyond CLI initialization, opt-in host import and basic local browser. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
 | B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial selected catalog/filter and links in probe. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
-| B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent browser panels, per-panel drafts/cross-window updates and role/store layout. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
+| B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent local browser documents, visible panel layout separate from local drafts, zero server open/close transitions, cached reopen and role/store restoration. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial probe tree/serial fields, actual native graph commands. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Open reconstructed; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
@@ -90,8 +90,8 @@ the previous narrow scope's evidence and regression are known.
 
 | ID | Reconstructed status | Completion gate |
 |---|---|---|
-| C01 permission and project session | Verified local synthetic read/write/limited, isolated contexts, no client role claim, owner-only server admission. | General real local session/identity/permission assignment, revocation and reconnect, strict least privilege across schemas/objects/content, per-project isolation. |
-| C02 target-only negotiation and confirmed delta | Verified local two browser overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
+| C01 permission and project session | Verified local synthetic read/write/limited, isolated contexts, no client role claim, owner-only server admission. | General real local session/identity/permission assignment, revocation and production reconnect, strict least privilege across schemas/objects/content, per-project isolation. |
+| C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
 | C04 Worker/Helper and review | Open reconstructed product roles (legacy worker-tasks/change-set, v318/v424). | Explicit assigned scope, authoritatively reviewed Worker contributions separate from owner Save, report/accept/reject/Undo, lifecycle and failure; no automatic Worker approval or fabricated work. |
 | C05 local chat, participants, YogiBox, grievance, augment | Open reconstructed. | Actual local inbox/participant profiles, chat/log separation, real messages/status and acknowledgement, Yogi/augment/task delivery; preserve user-visible draft distinction. |
@@ -228,3 +228,19 @@ Cumulative Linux NativeAcceptance: 46 PASS / two PERF / 761.6s, ordinary
 source/compile/DLL syscall audit passed, zero remaining owned test
 processes. Existing 15/405-object scalar journal remains 226B. Windows
 host runtime remains unverified for these new slices.
+
+Workspace architecture refinement: the server no longer tracks visible panels;
+read missing authorized data statelessly, receive confirmed and proposal
+events by authenticated project session, and retain all draft detection in
+the browser. The dirty-object/virtual-claim broad-phase index selects the
+exact affected-target narrow phase, including hidden documents. A cached
+panel close/reopen has no server request. Same-tab transport reconnect
+refreshes requested documents, retains stale draft bases, and parks
+incompatible fields. This is not persistent offline editing or production
+authorization. Next local core features remain standalone Information and
+Module declaration/contract/provider authoring.
+
+Cumulative Linux NativeAcceptance 47 PASS / two PERF / 769.1s; no
+ordinary source/compiler/DLL access, zero residual owned processes.
+15/405 cached reopen 0.4/0.3ms with no panel network requests,
+scalar journal 226B. Native Windows runtime unverified.

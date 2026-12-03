@@ -312,5 +312,11 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
     {
         return (await Eval("new Promise((resolve,reject)=>{const started=performance.now();let observer,timer;const check=()=>{if("+condition+"){observer.disconnect();clearTimeout(timer);resolve({ms:performance.now()-started,start:started,epoch:performance.timeOrigin+started})}};observer=new MutationObserver(check);observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});timer=setTimeout(()=>{observer.disconnect();reject(Error('UI timeout'))},30000);"+action+";check()})"))!;
     }
-    public async ValueTask DisposeAsync(){await browser.Send("Target.disposeBrowserContext",new{browserContextId=context});}
+    public async ValueTask DisposeAsync()
+    {
+        // The harness explicitly releases its session; native pagehide
+        // delivery is best effort and a vanished writer is otherwise leased.
+        try{await Eval("(async()=>{if(session)await call('/api/disconnect',{}).catch(()=>{})})()");}catch{}
+        await browser.Send("Target.disposeBrowserContext",new{browserContextId=context});
+    }
 }

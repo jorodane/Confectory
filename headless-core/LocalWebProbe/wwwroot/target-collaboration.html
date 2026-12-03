@@ -32,6 +32,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
   <button id="history-refresh">최근 새로고침</button><button id="history-older" disabled>이전 기록</button>
   <p id="history-status" role="status"></p><div id="history-entries"></div>
 </aside>
+<aside id="closed-drafts" hidden aria-label="닫힌 창 초안 및 충돌"></aside>
 <div id="grid"></div>
 </main>
 <script>
@@ -39,7 +40,9 @@ const $=id=>document.getElementById(id);
 let token='',session='',cursor=0,canWrite=false,connected=false;
 let layoutKey=null,restoring=false,nextPanelOrder=0;
 let historyCursor=null,historyBusy=false,historyRequest=0;
-const windows=new Map(),deferred=[],openingIds=new Set();
+const windows=new Map(),documents=new Map(),deferred=[],openingIds=new Set();
+const dirtyObjects=new Map(),dirtyClaims=new Map(),incomingProposals=new Map();
+let sessionIdentity=null;
 const schemaBootstrap=new Map(),schemaEditBootstrap=new Map();
 let nominalAuthoringChoices=[];
 async function call(path,body){
@@ -108,6 +111,7 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
+  if(field.reconnectBlocked||field.row.reconnectBlocked)return false;
   if(field.row.semanticRetired&&field.name!=='$semantic-presence')return false;
   if(field.type==='insert-code')
     return !field.removed&&field.saved.value===null&&field.slotGuards.every(name=>field.row.fields.get(name)?.saved.value===true);
@@ -124,7 +128,11 @@ function currentBasis(field){
 }
 function staleBasis(field){return JSON.stringify(field.baseBasis)!==JSON.stringify(currentBasis(field))}
 function render(field){
-  const locked=Boolean(field.row.closing||field.row.closeUncertain||field.pending||field.incoming||relatedFields(field).some(other=>other.pending||other.incoming));
+  // The exact durable receipt can precede graph relation deltas. Only
+  // dependent structural controls wait for that author event cursor.
+  const graphWaiting=(field.row.projectionWait??0)>(field.row.lastEventCursor??0)&&
+    (field.type==='compound'||field.type==='cell-presence'||field.type==='insert-code'||field.bindingForm);
+  const locked=Boolean(field.row.reloading||graphWaiting||field.pending||field.incoming||relatedFields(field).some(other=>other.pending||other.incoming));
   const active=available(field);
   field.input.disabled=!field.canWrite||locked||!connected||!active;
   if(field.bindingForm)field.bindingForm.choice.disabled=field.input.disabled;
@@ -133,7 +141,7 @@ function render(field){
     field.input.disabled=field.input.disabled||field.typedForm.mode.value!=='local';
     renderTypedTree(field);
   }
-  if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.closing||field.row.closeUncertain;field.referenceOpen.textContent='확정 참조 열기 · '+field.saved.value['$ref']}
+  if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.reloading;field.referenceOpen.textContent='확정 참조 열기 · '+field.saved.value['$ref']}
   if(field.compoundForm){field.compoundForm.mode.disabled=field.input.disabled;field.compoundForm.second.disabled=field.input.disabled;
     for(const control of [...field.compoundForm.callPanel.querySelectorAll("input,select"),...field.compoundForm.kindPanel.querySelectorAll("select")])control.disabled=field.input.disabled;}
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
@@ -141,10 +149,10 @@ function render(field){
   if(field.parentUndo)field.parentUndo.disabled=!field.canWrite||field.dirty||locked||!connected||!active||typeof field.saved.previousParent!=='string';
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
-  field.rebase.disabled=locked||!connected||!field.canWrite;
+  field.rebase.disabled=locked||!connected||!field.canWrite||!active;
   field.availability.textContent=active?'':field.row.semanticRetired?'삭제된 선언 · 확정 내용 및 초안 보존':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
-  field.approve.disabled=field.deny.disabled=!connected||field.row.closing||field.row.closeUncertain;
+  field.approve.disabled=field.deny.disabled=!connected||field.row.reloading;
   field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
   if(field.typedForm)field.confirmed.textContent=(field.saved.value.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(field.saved.value.text??'(미설정)');
@@ -159,6 +167,7 @@ function render(field){
 }
 function renderRow(row){for(const field of row.fields.values())render(field)}
 function renderAffected(field){
+  trackDraft(field);
   render(field);for(const other of relatedFields(field))render(other);
   for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
 }
@@ -590,7 +599,7 @@ function matchesInput(field,value){
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
 }
 function clean(field){
-  field.dirty=false;
+  field.dirty=false;trackDraft(field);
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
@@ -830,7 +839,7 @@ function addField(row,name,saved){
   const state=document.createElement('small');state.className='state';
   const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,kindCreateForm,compoundForm,bindingForm,typedForm,isTypedGroup:!!saved.isGroup,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
-  field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
+  field.reset=button('초안 취소',()=>{if(field.removed||field.reconnectBlocked){field.dirty=false;trackDraft(field);field.row.fields.delete(field.name);field.section.remove();if(field.reconnectFresh){addField(field.row,field.name,field.reconnectFresh);clean(field.row.fields.get(field.name));renderRow(field.row)}return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
     field.base=field.saved.version;field.baseValue=field.saved.value;field.baseBasis=currentBasis(field);
     if(matchesInput(field,field.saved.value))clean(field);
@@ -880,9 +889,51 @@ function addField(row,name,saved){
 }
 // Layout is deliberately tab-local metadata. No token, session, source,
 // revision value or dirty draft is persisted or sent to the server.
-const MaxLayoutPanels=64;
+const MaxLayoutPanels=64,MaxCleanCache=128;
+function trackDraft(field){
+  if(!field.dirty&&!dirtyObjects.get(field.row.id)?.has(field))return;
+  const remove=(map,key)=>{const set=map.get(key);if(set){set.delete(field);if(!set.size)map.delete(key)}};
+  const add=(map,key)=>{if(!map.has(key))map.set(key,new Set());map.get(key).add(field)};
+  remove(dirtyObjects,field.row.id);
+  for(const key of field.indexedClaims||[])remove(dirtyClaims,key);
+  field.indexedClaims=[];
+  if(field.dirty){add(dirtyObjects,field.row.id);field.indexedClaims=declarationDraftClaims(field);for(const key of field.indexedClaims)add(dirtyClaims,key)}
+  // This is purely client-local. No draft IDs or values travel.
+  updateClosedDrafts();
+}
+function updateClosedDrafts(){
+  const host=$('closed-drafts');
+  const rows=[...dirtyObjects.keys()].filter(id=>!windows.has(id));
+  const conflicts=[...incomingProposals.values()].filter(field=>!windows.has(field.row.id)&&field.incoming?.needsDecision);
+  host.hidden=!rows.length&&!conflicts.length;host.replaceChildren();
+  for(const id of rows)host.append(button('닫힌 창 초안 · '+id,()=>showRow(documents.get(id))));
+  for(const field of conflicts){
+    const line=document.createElement('div');line.textContent='겹치는 초안 · '+field.row.id+' · '+field.name+' ';
+    const approve=button('승인',()=>vote(field,true)),deny=button('반박',()=>vote(field,false));approve.disabled=deny.disabled=!connected;
+    line.append(approve,deny);host.append(line);
+  }
+}
+function pruneCache(){
+  for(const [id,row] of documents){
+    if(documents.size<=MaxCleanCache)break;
+    if(!windows.has(id)&&!busy(row)&&!row.reloading)documents.delete(id);
+  }
+}
+function showRow(row){
+  if(!row||windows.has(row.id))return;
+  row.order=nextPanelOrder++;row.card.style.order=row.order;
+  windows.set(row.id,row);$('grid').append(row.card);renderRow(row);rememberLayout();updateClosedDrafts();
+}
+function hideRow(row){
+  windows.delete(row.id);row.card.remove();rememberLayout();updateClosedDrafts();pruneCache();
+}
+function snapshotRow(id,event){
+  const row=documents.get(id);
+  return row&&(event._cursor===undefined||event._cursor>row.snapshotCursor||['proposal','ready','cancelled'].includes(event.kind))?row:null;
+}
+
 function busy(row){return [...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)}
-function unsettled(){return [...windows.values()].some(row=>busy(row)||row.closing)}
+function unsettled(){return [...documents.values()].some(row=>busy(row)||row.reloading)}
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
@@ -918,11 +969,20 @@ function subjects(event){
 function drainEvents(){
   const blocked=new Set(openingIds),proposals=new Set(),waiting=[];
   for(const event of deferred.splice(0)){
+    if(event.kind==='proposal'){handle(event);continue}
     const ids=subjects(event);
     if([...ids].some(id=>blocked.has(id))||(event.proposal&&proposals.has(event.proposal))){
       waiting.push(event);for(const id of ids)blocked.add(id);
       if(event.proposal)proposals.add(event.proposal);
-    }else handle(event);
+    }else {
+      handle(event);
+      for(const id of ids){
+        const row=documents.get(id);if(!row)continue;
+        const wasWaiting=(row.projectionWait??0)>(row.lastEventCursor??0);
+        row.lastEventCursor=Math.max(row.lastEventCursor??0,event._cursor??0);
+        if(wasWaiting&&row.lastEventCursor>=row.projectionWait)renderRow(row);
+      }
+    }
   }
   deferred.push(...waiting);
 }
@@ -939,36 +999,74 @@ function renderNavigation(row,edges){
       row.card.append(navigation);
     }
 }
+async function readSnapshot(id){
+  const cached=schemaBootstrap.get(id);
+  const response=await call('/api/read',cached?{id,schemaVersion:cached.version}:{id});
+  if(response.schemaVersion!==undefined){
+    if(!cached||cached.version!==response.schemaVersion)throw Error('Schema revision mismatch');
+    response.fields={'$definition':{version:cached.version,value:JSON.stringify(cached.definition,null,2),type:'source',canWrite:false,graph:null}};
+  }
+  return response;
+}
+async function refreshDocument(row){
+  // Transport reconnect only: fetch the latest authorized selected
+  // document. Old dirty controls are retained, clean fields recreated.
+  row.reloading=true;renderRow(row);
+  try{
+    const response=await readSnapshot(row.id);
+    row.snapshotCursor=response.eventCursor;row.lastEventCursor=response.eventCursor;row.projectionWait=0;row.optionalSchemaVersion=response.optionalSchemaVersion??0;
+    row.optionalSchema=response.optionalSchema;row.schema=response.schema;row.deleted=false;row.reconnectBlocked=false;
+    row.callCatalog=response.callCatalog||[];row.kindCatalog=response.kindCatalog||[];row.callInputs=response.callInputs||[];
+    row.schemas=new Map((response.schemas||(response.fields['object:new']?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]));
+    renderNavigation(row,response.navigation);
+    for(const [name,field] of [...row.fields]){
+      const fresh=response.fields[name];
+      if(!field.dirty){row.fields.delete(name);field.section.remove();continue}
+      // Every retained draft keeps its original base. Only explicit rebase
+      // may replace an older basis. An absent/changed contract is parked.
+      const compatible=fresh&&field.type===fresh.type&&fresh.canWrite&&
+        (!field.typedForm||field.saved.dataKind===fresh.dataKind&&field.saved.dataType===fresh.dataType&&field.saved.dataCardinality===fresh.dataCardinality);
+      if(!compatible){field.reconnectBlocked=true;field.reconnectFresh=fresh;field.state.textContent='이전 세션 초안 보존 · 대상 변경/권한 확인 필요';continue}
+      field.reconnectBlocked=false;field.canWrite=fresh.canWrite;field.saved=fresh;
+      field.related=fresh.related||[];field.slotGuards=fresh.guards||[];
+      field.restored=true;
+      if(field.type==='reference')for(const id of fresh.choices||[])if(![...field.input.options].some(o=>o.value===id))field.input.append(new Option(id,id));
+      if(matchesInput(field,fresh.value))clean(field);
+      else field.state.textContent='재접속 · 초안과 이전 기준 보존';
+    }
+    for(const [name,saved] of Object.entries(response.fields))if(!row.fields.has(name)){addField(row,name,saved);clean(row.fields.get(name))}
+  }catch(error){
+    // Preserve input but never present stale data as a writable current
+    // document when its existence/read cannot be established.
+    row.reconnectBlocked=true;
+    for(const field of row.fields.values())field.state.textContent='최신 상태 확인 실패 · 초안 보존';
+  }finally{row.reloading=false;renderRow(row)}
+}
+function loseConnection(message){
+  connected=false;$('connect').disabled=false;
+  incomingProposals.clear();deferred.length=0;openingIds.clear();
+  for(const row of documents.values()){
+    row.reloading=false;
+    for(const field of row.fields.values()){field.pending=null;field.incoming=null;field.state.textContent=field.dirty?'연결 끊김 · 초안 보존':'연결 끊김'}
+    renderRow(row);
+  }
+  updateClosedDrafts();status(message+' · 초안 유지, 재접속 필요');
+}
 async function openObject(id){
   if(!connected||windows.has(id)||openingIds.has(id))return;
+  if(documents.has(id)){showRow(documents.get(id));return}
   const order=nextPanelOrder++;
   openingIds.add(id);
   try{
-    const cached=schemaBootstrap.get(id);
-    const response=await call('/api/open',cached?{id,schemaVersion:cached.version}:{id});
-    if(response.schemaVersion!==undefined){
-      if(!cached||cached.version!==response.schemaVersion)throw Error('Schema revision mismatch');
-      response.fields={'$definition':{version:cached.version,value:JSON.stringify(cached.definition,null,2),type:'source',canWrite:false,graph:null}};
-    }
+    const activeSession=session;
+    const response=await readSnapshot(id);
+    if(session!==activeSession||!connected)return;
     const card=document.createElement('section');card.className='window';card.dataset.id=id;card.style.order=order;
     const title=document.createElement('h3');title.textContent=id;
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+response.entry.kind+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,order,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
-    const close=button('닫기',async()=>{
-      if(row.closing||!connected)return;
-      if(busy(row)&&!(row.closeUncertain&&![...row.fields.values()].some(f=>f.dirty||f.pending))){status('초안을 먼저 취소하거나 제안 완료를 기다리세요.');return}
-      // The clean check and input freeze occur before the asynchronous
-      // close. A late response cannot discard a newly typed draft.
-      row.closing=true;close.disabled=true;card.inert=true;renderRow(row);
-      try{await call('/api/close',{id});windows.delete(id);card.remove();rememberLayout()}
-      catch(e){
-        // The server may already have unsubscribed. Only this panel stays
-        // disabled until its idempotent close can be retried.
-        row.closing=false;row.closeUncertain=true;card.inert=false;close.disabled=false;renderRow(row);
-        status(e.message+' · 이 창의 닫기를 다시 시도하세요.');
-      }
-    });
+    const row={id,card,order,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
+    const close=button('닫기',()=>hideRow(row));
     card.append(title,close);
     renderNavigation(row,response.navigation);
     if(response.relationChoices&&canWrite){
@@ -979,7 +1077,7 @@ async function openObject(id){
       for(const id of response.relationChoices)list.append(new Option(id,id));
       picker.append(kind,destination,list,button('관계 편집',()=>{
         const field='$'+kind.value+':'+destination.value;
-        if(!destination.value||row.closing||row.semanticRetired)return;
+        if(!destination.value||row.reloading||row.semanticRetired)return;
         if(!row.fields.has(field)){
           addField(row,field,{version:0,value:false,type:'bool',canWrite:true,graph:null});
           clean(row.fields.get(field));renderAffected(row.fields.get(field));
@@ -994,23 +1092,31 @@ async function openObject(id){
     }
     for(const field of row.fields.values())clean(field);
     renderRow(row);
-    windows.set(id,row);$('grid').append(card);rememberLayout();
+    documents.set(id,row);showRow(row);pruneCache();
   }catch(error){
-    // Opening registers a subscription before returning its snapshot. If
-    // publication failed, try to release that invisible subscription.
-    try{await call('/api/close',{id})}catch{}
     status(error.message);
   }finally{
     openingIds.delete(id);drainEvents();
   }
 }
 $('connect').onclick=async()=>{
-  token=$('token').value;$('connect').disabled=true;
+  if(connected)return;
+  const entered=$('token').value;$('connect').disabled=true;
   try{
+    if(session){try{await call('/api/disconnect',{})}catch{}session=''}
+    token=entered;
     const response=await call('/api/connect',{});
-    session=response.session;cursor=0;canWrite=response.canWrite;connected=true;
+    const identity=response.workspaceKey+':'+response.participant;
+    session=response.session;cursor=0;
+    const resuming=documents.size>0;
+    if(resuming&&sessionIdentity!==identity){
+      try{await call('/api/disconnect',{})}catch{}session='';
+      throw Error('이전 프로젝트/권한의 초안이 남아 있습니다. 같은 세션 범위로 재접속하세요.');
+    }
+    sessionIdentity=identity;canWrite=response.canWrite;connected=true;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
-    nextPanelOrder=0;resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];
+    if(!resuming)nextPanelOrder=0;
+    resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     $('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
@@ -1018,16 +1124,20 @@ $('connect').onclick=async()=>{
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 브라우저 전용 오버레이 · 일반 프로젝트 읽기와 빌드는 원본을 사용합니다.';
     $('workspace').hidden=false;$('disconnect').hidden=false;status('접속 완료 · '+response.participant);
-    poll();await restoreLayout();
-  }catch(error){status(error.message);$('connect').disabled=false}
+    if(resuming){
+      const retained=[...documents.values()].filter(row=>windows.has(row.id)||busy(row));
+      for(const [id,row] of documents)if(!retained.includes(row))documents.delete(id);
+      await Promise.all(retained.map(row=>refreshDocument(row)));updateClosedDrafts();poll();
+    }else {poll();await restoreLayout()}
+  }catch(error){connected=false;status(error.message);$('connect').disabled=false}
 };
 $('disconnect').onclick=async()=>{
   if(openingIds.size||unsettled()){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
   rememberLayout();connected=false;$('disconnect').disabled=true;
-  for(const row of windows.values())renderRow(row);
+  for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
-  session='';token='';layoutKey=null;resetHistory();deferred.length=0;windows.clear();$('grid').replaceChildren();
+  session='';token='';layoutKey=null;resetHistory();deferred.length=0;windows.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();
   schemaBootstrap.clear();schemaEditBootstrap.clear();$('objects').replaceChildren();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;status(message);
 };
@@ -1041,13 +1151,13 @@ $('open').onclick=()=>openObject($('objects').value);
 $('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};
 function target(field,version){return {id:field.row.id,field:field.name,version}}
 async function propose(field){
-  if(field.name==='$schema-extends'&&[...windows.values()].some(row=>row.optionalSchema===field.row.id&&[...row.fields.values()].some(other=>other.name.startsWith('$inherited-value:')&&other.dirty))){
+  if(field.name==='$schema-extends'&&[...documents.values()].some(row=>row.optionalSchema===field.row.id&&[...row.fields.values()].some(other=>other.name.startsWith('$inherited-value:')&&other.dirty))){
     field.state.textContent='겹치는 내 상속 초안을 먼저 저장하거나 취소하세요.';return;
   }
   if(field.name==='$semantic-presence'&&[...field.row.fields.values()].some(other=>other!==field&&other.dirty)){
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
-  if(!connected||field.row.closing||field.row.closeUncertain||field.pending||field.incoming||!field.dirty||!available(field))return;
+  if(!connected||field.row.reloading||field.pending||field.incoming||!field.dirty||!available(field))return;
   if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false'||(field.typedForm||field.isTypedGroup)&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
@@ -1055,13 +1165,13 @@ async function propose(field){
   if(field.objectForm?.mode?.value==='delete-object'){
     const schema=field.objectForm.definition?.id,local=field.objectForm.name.value;
     const id=schema?.slice(0,schema.lastIndexOf('::')+2)+local;
-    if([...windows.get(id)?.fields.values()||[]].some(item=>item.dirty)){
+    if([...documents.get(id)?.fields.values()||[]].some(item=>item.dirty)){
       field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';return;
     }
   }
   if(field.objectForm?.mode?.value==='remove'){
     const schema=field.objectForm.definition?.id,name=field.objectForm.rows[0].name.value;
-    if([...windows.values()].some(row=>row.schema===schema&&row.fields.get(name)?.dirty)){
+    if([...documents.values()].some(row=>row.schema===schema&&row.fields.get(name)?.dirty)){
       field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';return;
     }
   }
@@ -1097,6 +1207,7 @@ async function submit(field,local){
   try{
     const saved=await call('/api/submit',{proposal:local.id,...target(field,local.version),field:local.targetField,value:local.value});
     if(field.pending!==local)return;
+    if(saved.projectionCursor!==undefined)field.row.projectionWait=Math.max(field.row.projectionWait??0,saved.projectionCursor);
     field.pending=null;field.dirty=false;
     if(field.type==='schema-create'){publishDynamic(field.row,local.targetField,saved);clean(field);renderAffected(field)}
     else if(field.type==='semantic-create'||field.type==='kind-create'){addCatalogObject(saved.createdId);clean(field);renderAffected(field)}
@@ -1104,6 +1215,7 @@ async function submit(field,local){
     else if(field.type==='object-create'){addCatalogObject(saved.createdId);if(saved.schema)applySchemaView(field.row,saved.schema);clean(field);renderAffected(field)}
     else setSaved(field,saved);
     field.state.textContent='확정 저장';
+    if(saved.projectionCursor!==undefined)renderRow(field.row);
   }catch(error){
     // Retain the draft; an event may still establish a confirmed result.
     if(field.pending===local){field.pending=null;field.state.textContent=error.message;renderAffected(field)}
@@ -1111,8 +1223,8 @@ async function submit(field,local){
 }
 async function vote(field,approve){
   const incoming=field.incoming;
-  if(!connected||field.row.closing||field.row.closeUncertain||!incoming||incoming.sent)return;
-  incoming.sent=true;incoming.needsDecision=false;renderAffected(field);
+  if(!connected||field.row.reloading||!incoming||incoming.sent)return;
+  incoming.sent=true;incoming.needsDecision=false;renderAffected(field);updateClosedDrafts();
   try{
     await call('/api/vote',{proposal:incoming.id,...target(field,incoming.version),id:incoming.targetId||field.row.id,field:incoming.targetField||field.name,approve});
     if(field.incoming===incoming)field.state.textContent=approve?'승인 · 확정 대기':'반박 · 취소 대기';
@@ -1146,11 +1258,11 @@ function addCatalogObject(id,entry){
     }
     if($('catalog-kind').value||$('catalog-search').value)applyCatalogFilter();
   }
-  const row=windows.get(id);if(row){row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
+  const row=documents.get(id);if(row){row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
 function removeCatalogObject(id){
   for(const option of [...$('objects').options])if(option.value===id)option.remove();
-  const row=windows.get(id);
+  const row=documents.get(id);
   if(row&&!row.deleted){
     row.deleted=true;row.card.dataset.deleted='true';
     const note=document.createElement('small');note.className='object-deleted';note.textContent='객체 삭제됨 · 초안은 로컬 보존';row.card.prepend(note);
@@ -1192,14 +1304,58 @@ function declarationDraftClaims(field){
   }
   return [];
 }
+function autoVote(event,approve=true){
+  call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve}).catch(e=>status(e.message));
+}
+function handleProposal(event){
+  if(!event.vote)return;
+  const affected=event.affected||[{id:event.id,field:event.field,version:event.version}];
+  const candidates=new Set();
+  for(const item of affected){
+    for(const field of dirtyObjects.get(item.id)||[])candidates.add(field);
+    if(item.field==='$declaration')for(const field of dirtyClaims.get(item.id)||[])candidates.add(field);
+  }
+  if(!candidates.size){autoVote(event);return}
+  const claims=new Set(affected.filter(item=>item.field==='$declaration').map(item=>item.id));
+  const conflict=[...candidates].find(field=>
+    affected.some(item=>item.id===field.row.id&&item.field===field.name)||
+    (field.indexedClaims||[]).some(id=>claims.has(id))||
+    field.row.id===event.id&&(event.field==='$semantic-presence'||
+      field.type==='object-create'&&objectOverlap(field,event.field)||
+      field.type==='schema-create'&&field.schema.name.value===event.field||
+      field.type==='function-create'&&functionCreationTarget(event.field)&&functionTargetName(functionTarget(field))===functionTargetName(event.field)||
+      field.type==='semantic-create'&&semanticCreationTarget(event.field)&&semanticTarget(field)===event.field||
+      field.type==='kind-create'&&kindCreateTarget(field)===event.field));
+  if(!conflict){autoVote(event);return}
+  // Keep the established group/creation control where it exists, even
+  // when a different member supplied the local conflict. A closed row is
+  // actionable via the local closed-draft notice, not a server subscription.
+  const row=windows.get(event.id);
+  let control=conflict;
+  if(!claims.size&&event.field!=='$schema-extends'){
+    control=row?.fields.get(event.field)||
+      (creationTarget(event.field)?row?.fields.get('object:new'):null)||conflict;
+  }
+  if(control.incoming){autoVote(event,false);return}
+  control.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
+  incomingProposals.set(event.proposal,control);
+  control.state.textContent=event.participant+' · 겹치는 초안';renderAffected(control);updateClosedDrafts();
+}
 function handle(event){
+  if(event.kind==='proposal'){handleProposal(event);return}
+  if(event.kind==='cancelled'||event.kind==='committed'||event.kind.endsWith('-committed')){
+    const control=incomingProposals.get(event.proposal);
+    if(control){if(control.incoming?.id===event.proposal){control.incoming=null;control.state.textContent=event.kind==='cancelled'?'제안 취소 · 초안 보존':'확정 변경 · 초안 보존';renderAffected(control)}
+      incomingProposals.delete(event.proposal);updateClosedDrafts()}
+  }
+
   if(event.kind==='nominal-types-updated'){
     nominalAuthoringChoices=event.choices;
-    for(const row of windows.values())for(const field of row.fields.values())if(field.objectForm?.pair)refreshSchemaChoices(field.objectForm,row);
+    for(const row of documents.values())for(const field of row.fields.values())if(field.objectForm?.pair)refreshSchemaChoices(field.objectForm,row);
     return;
   }
   if(event.kind==='schema-unset-fields'){
-    const row=windows.get(event.id);
+    const row=snapshotRow(event.id,event);
     if(row){
       if((row.optionalSchemaVersion??0)>event.version)return;
       row.optionalSchemaVersion=event.version;
@@ -1217,7 +1373,7 @@ function handle(event){
     return;
   }
   if(event.kind==='typed-projection'){
-    const field=windows.get(event.id)?.fields.get(event.field);
+    const field=snapshotRow(event.id,event)?.fields.get(event.field);
     if(field&&!isOlderTypedProjection(field,event)){
       const wasWritable=field.canWrite;
       field.canWrite=event.canWrite;
@@ -1226,8 +1382,17 @@ function handle(event){
     }
     return;
   }
+  if(event.kind==='reference-choice'){
+    const field=snapshotRow(event.id,event)?.fields.get(event.field);
+    if(field?.type==='reference'){
+      const existing=[...field.input.options].find(option=>option.value===event.choice);
+      if(event.present){if(existing){existing.disabled=false;existing.textContent=event.choice}else field.input.append(new Option(event.choice,event.choice))}
+      else if(existing){if(field.dirty&&field.input.value===event.choice){existing.disabled=true;existing.textContent=event.choice+' · 삭제됨'}else existing.remove()}
+    }
+    return;
+  }
   if(event.kind==='typed-effective'){
-    const field=windows.get(event.id)?.fields.get(event.field);
+    const field=snapshotRow(event.id,event)?.fields.get(event.field);
     if(field){
       if(field.type==='reference'&&event.value?.['$ref']&&![...field.input.options].some(option=>option.value===event.value['$ref']))
         field.input.append(new Option(event.value['$ref'],event.value['$ref']));
@@ -1236,11 +1401,11 @@ function handle(event){
     return;
   }
   if(event.kind==='semantic-presence'){
-    const row=windows.get(event.id);if(row){row.semanticRetired=!event.present;row.card.dataset.retired=String(row.semanticRetired);renderRow(row)}
+    const row=snapshotRow(event.id,event);if(row){row.semanticRetired=!event.present;row.card.dataset.retired=String(row.semanticRetired);renderRow(row)}
     return;
   }
   if(event.kind==='navigation-updated'){
-    const row=windows.get(event.id);if(row){
+    const row=snapshotRow(event.id,event);if(row){
       renderNavigation(row,event.navigation);
       if(typeof event.schemaParentWritable==='boolean'){
         const parent=row.fields.get('$schema-extends');
@@ -1257,45 +1422,13 @@ function handle(event){
   if(event.kind==='schema-updated'){
     if((schemaEditBootstrap.get(event.schema.name)?.version??-1)<=event.schema.version)
       schemaEditBootstrap.set(event.schema.name,event.schema);
-    const row=windows.get(event.id);if(row)applySchemaView(row,event.schema);
-    if(event.schema.fixed)for(const open of windows.values())if(open!==row&&open.fields.has('object:new'))applySchemaView(open,event.schema);
+    const row=snapshotRow(event.id,event);if(row)applySchemaView(row,event.schema);
+    if(event.schema.fixed)for(const open of documents.values())if(open!==row&&open.fields.has('object:new'))applySchemaView(open,event.schema);
     return;
-  }
-  // A schema parent proposal can affect an optional-value draft in a
-  // different open object window. Compare only the announced stable IDs.
-  if(event.kind==='proposal'&&event.field==='$schema-extends'&&event.vote&&event.affected?.length){
-    const dirty=event.affected.map(item=>windows.get(item.id)?.fields.get(item.field)).find(field=>field?.dirty);
-    if(dirty&&!dirty.incoming){
-      dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
-      dirty.state.textContent=event.participant+' · 겹치는 상속 초안';renderAffected(dirty);
-    }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:!dirty}).catch(e=>status(e.message));
-    return;
-  }
-  // Combined creation scopes share virtual declaration target identities.
-  // The server sends names/versions only, even to the other open creation
-  // window. Compare drafts here, never transmit their local values.
-  const claims=(event.affected||[]).filter(item=>item.field==='$declaration').map(item=>item.id);
-  if(event.kind==='proposal'&&claims.length){
-    if(!event.vote)return;
-    const forms=[...windows.values()].flatMap(row=>[...row.fields.values()]).filter(field=>field.dirty&&
-      (['function-create','object-create','semantic-create','kind-create'].includes(field.type)));
-    const dirty=forms.find(field=>declarationDraftClaims(field).some(id=>claims.includes(id))||
-      field.type==='object-create'&&field.row.id===event.id&&creationTarget(event.field)&&objectOverlap(field,event.field));
-    if(dirty&&!dirty.incoming){
-      dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
-      dirty.state.textContent=event.participant+' · 겹치는 선언 초안';renderAffected(dirty);
-    }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:!dirty}).catch(e=>status(e.message));
-    return;
-  }
-  if(['cancelled','creation-committed','function-committed','semantic-committed','kind-committed'].includes(event.kind)||event.kind==='committed'&&event.field==='$schema-extends'){
-    for(const row of windows.values())for(const field of row.fields.values())
-      if(field.incoming?.id===event.proposal&&field.incoming.targetId){
-        field.incoming=null;field.state.textContent=event.kind==='cancelled'?'제안 취소 · 초안 보존':'선언 확정 · 초안 보존';renderAffected(field);
-      }
   }
   if(event.kind==='fields-removed'){
     for(const item of event.fields){
-      const row=windows.get(item.id),field=row?.fields.get(item.field);
+      const row=snapshotRow(item.id,event),field=row?.fields.get(item.field);
       if(!field||field.saved.version>item.version)continue;
       if(field.dirty){
         field.removed=true;field.saved={...field.saved,version:item.version,value:null};
@@ -1305,40 +1438,25 @@ function handle(event){
     return;
   }
   if(event.kind==='fields-created'){
-    for(const field of event.fields){const row=windows.get(field.id);if(row&&(!row.fields.has(field.field)||row.fields.get(field.field).removed))publishDynamic(row,field.field,field)}
+    for(const field of event.fields){const row=snapshotRow(field.id,event);if(row&&(!row.fields.has(field.field)||row.fields.get(field.field).removed))publishDynamic(row,field.field,field)}
     return;
   }
   if(event.kind==='field-created'){
-    const row=windows.get(event.id);if(row&&!row.fields.has(event.field))publishDynamic(row,event.field,event);
+    const row=snapshotRow(event.id,event);if(row&&!row.fields.has(event.field))publishDynamic(row,event.field,event);
     return;
   }
   if(event.kind==='catalog-entry'){addCatalogObject(event.id,event.entry);return}
   if(event.kind==='catalog-definition'){
     if(!schemaBootstrap.has(event.id)||schemaBootstrap.get(event.id).version<=event.version)
       schemaBootstrap.set(event.id,{id:event.id,version:event.version,definition:JSON.parse(event.value)});
-    const field=windows.get(event.id)?.fields.get(event.field);
+    const field=snapshotRow(event.id,event)?.fields.get(event.field);
     if(field)setSaved(field,{version:event.version,value:event.value,graph:null});
     return;
   }
   if(event.kind==='object-created'){addCatalogObject(event.id);return}
   if(event.kind==='object-removed'){removeCatalogObject(event.id);return}
-  const row=windows.get(event.id);
-  if(!row){
-    // A schema proposal also reaches clients with an affected object open
-    // but without the creation anchor. Compare only semantic target IDs.
-    if(schemaFieldTarget(event.field)&&event.kind==='proposal'&&event.vote){
-      const dirty=(event.affected||[]).map(item=>windows.get(item.id)?.fields.get(item.field)).find(field=>field?.dirty);
-      if(dirty){
-        dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
-        dirty.state.textContent=event.participant+' · 겹치는 초안';renderAffected(dirty);
-      }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));
-    }
-    if(event.kind==='cancelled'||event.kind==='creation-committed'){
-      for(const open of windows.values())for(const field of open.fields.values())
-        if(field.incoming?.id===event.proposal){field.incoming=null;renderAffected(field)}
-    }
-    return;
-  }
+  const row=snapshotRow(event.id,event);
+  if(!row)return;
   if(event.kind==='cell-inserted'){
     const added=[];
     for(const item of event.fields)if(!row.fields.has(item.field)){
@@ -1391,14 +1509,7 @@ function handle(event){
       functionForm.state.textContent=own?'확정 저장':functionForm.dirty?'함수 생성 확정 · 초안 보존':'함수 생성 확정';
       renderAffected(functionForm);return;
     }
-    if(event.kind==='proposal'){
-      if(!event.vote)return;
-      if(functionForm.dirty&&functionTargetName(functionTarget(functionForm))===functionTargetName(event.field)){
-        functionForm.incoming={id:event.proposal,version:event.version,targetField:event.field,needsDecision:true,sent:false};
-        functionForm.state.textContent=event.participant+' · 겹치는 초안';renderAffected(functionForm);
-      }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));
-      return;
-    }
+
   }
   const form=[...row.fields.values()].find(f=>f.type==='schema-create'||
     f.type==='object-create'&&creationTarget(event.field));
@@ -1432,32 +1543,10 @@ function handle(event){
     field=row.fields.get(event.field);
   }
   if(!field&&form&&(event.version===0||evolutionTarget(event.field))){
-    if(event.kind==='proposal'){
-      if(!event.vote)return;
-      // Only the local name is compared. Independent creations do not lock
-      // this form and do not disclose their local initial value/type.
-      if((form.dirty&&(form.type==='object-create'?objectOverlap(form,event.field):form.schema.name.value===event.field))||
-        (event.affected||[]).some(item=>windows.get(item.id)?.fields.get(item.field)?.dirty)){
-        form.incoming={id:event.proposal,version:event.version,targetField:event.field,needsDecision:true,sent:false};
-        form.state.textContent=event.participant+' · 겹치는 초안';
-        renderAffected(form);
-      }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));
-      return;
-    }
     if(form.pending?.targetField===event.field||form.incoming?.targetField===event.field)field=form;
   }
   if(!field)return;
-  if(event.kind==='proposal'){
-    if(!event.vote){field.state.textContent=event.participant+' · 대상 제안';return}
-    // Only this browser knows if its own unsaved field overlaps.
-    const affected=event.affected||[{field:event.field}];
-    const dirty=affected.some(item=>field.row.fields.get(item.field)?.dirty)||
-      field.name==='$semantic-presence'&&[...row.fields.values()].some(other=>other!==field&&other.dirty);
-    field.incoming={id:event.proposal,version:event.version,needsDecision:dirty,sent:false};
-    field.state.textContent=event.participant+' · '+(dirty?'겹치는 초안':'자동 통과');
-    renderAffected(field);
-    if(!dirty)vote(field,true);
-  }else if(event.kind==='ready'){
+  if(event.kind==='ready'){
     const local=field.pending;
     if(local&&local.version===event.version){
       if(local.id===event.proposal)submit(field,local);
@@ -1486,12 +1575,12 @@ async function poll(){
     try{
       const result=await call('/api/events?after='+cursor);
       if(!connected||session!==activeSession)return;
-      cursor=result.cursor;deferred.push(...result.events);drainEvents();
+      cursor=result.cursor;
+      result.events.forEach((event,index)=>{Object.defineProperty(event,'_cursor',{value:result.eventCursors[index]});deferred.push(event)});
+      drainEvents();
     }catch(error){
       if(!connected||session!==activeSession)return;
-      connected=false;
-      status(error.message+' · 초안 유지, 재접속 필요');
-      for(const row of windows.values())renderRow(row);
+      loseConnection(error.message);
       break;
     }
     await new Promise(resolve=>setTimeout(resolve,200));

@@ -49,7 +49,7 @@ sealed partial class Scenarios
             await ProposeRefusal(p,category,"$semantic-presence",0,403);
             await ProposeRefusal(p,anchor,"semantic:create:concept:Newgroup",0,409);
             await ProposeRefusal(q,body,"function:create:Newgroup",0,409);
-            That(await Api(limited,"/api/open",new{id=category})==403,"Restricted member accessed new declaration");
+            That(await Api(limited,"/api/read",new{id=category})==403,"Restricted member accessed new declaration");
             await TargetOnly(p);await TargetOnly(q);Same(source,original);
         }
         int revision=Frames(store).Count;That(revision==4,"Only two declaration creations, one description update and their direct edge should commit");

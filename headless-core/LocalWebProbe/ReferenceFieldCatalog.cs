@@ -13,6 +13,7 @@ internal sealed class ReferenceFieldCatalog
     public const string Type="reference";
     sealed record Entry(TargetProjectField Field,HashSet<string> Choices);
     readonly Dictionary<RevisionTarget,Entry> entries=[];
+    readonly Dictionary<string,List<RevisionTarget>> choiceTargets=new(StringComparer.Ordinal);
     static JsonElement Transport(string id)=>JsonSerializer.SerializeToElement(new Dictionary<string,string>{{"$ref",id}});
 
     public static ReferenceFieldCatalog Admit(ReconstructionInputs inputs,bool includeFunction=false)
@@ -90,7 +91,14 @@ internal sealed class ReferenceFieldCatalog
                     if(!choices.Contains(current))throw new InvalidDataException("Current reference missing from validated choices");
                 }
                 else choices=new(StringComparer.Ordinal){current};
-                result.entries.Add(new(owner.Id,name),new(new(name,Type,writable,Transport(current),ReferenceSchema:field.Type,ReferenceKind:field.Kind=="function"?"function":null),choices));
+                var target=new RevisionTarget(owner.Id,name);
+                result.entries.Add(target,new(new(name,Type,writable,Transport(current),ReferenceSchema:field.Type,ReferenceKind:field.Kind=="function"?"function":null),choices));
+                if(writable&&inputs.Selection?.ObjectSchema==ObjectCreationSpec.DataScope)
+                    foreach(string choice in choices)
+                    {
+                        if(!result.choiceTargets.TryGetValue(choice,out var list))result.choiceTargets.Add(choice,list=[]);
+                        list.Add(target);
+                    }
             }
         }
         return result;
@@ -100,6 +108,7 @@ internal sealed class ReferenceFieldCatalog
     public bool HasFunctionFields=>entries.Values.Any(entry=>entry.Field.ReferenceKind=="function");
     public TargetProjectField[] Fields(string id)=>entries.Where(row=>row.Key.ObjectId==id).Select(row=>row.Value.Field).ToArray();
     public string[] Choices(RevisionTarget target)=>entries.TryGetValue(target,out var entry)?entry.Choices.Order(StringComparer.Ordinal).ToArray():[];
+    public RevisionTarget[] TargetsForChoice(string id)=>choiceTargets.TryGetValue(id,out var list)?list.ToArray():[];
     public bool Valid(RevisionTarget target,JsonElement value)=>entries.TryGetValue(target,out var entry)&&entry.Field.Writable&&
         value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==1&&value.TryGetProperty("$ref",out var reference)&&
         reference.ValueKind==JsonValueKind.String&&entry.Choices.Contains(reference.GetString()!);

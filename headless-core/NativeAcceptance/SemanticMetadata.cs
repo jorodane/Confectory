@@ -31,7 +31,7 @@ sealed partial class Scenarios
             foreach(var page in new[]{p,q,r})foreach(var id in new[]{a,b,child})await page.Open(id);
             await p.Open(anchor);await Monitor(p);await Monitor(q);
             That((await r.Eval(Page.State(a,desc)+".input.disabled&&"+Page.State(a,folder)+".input.disabled"))!.GetValue<bool>(),"Reader writable metadata");
-            That(await Api(limited,"/api/open",new{id=a})==403,"Restricted declaration access");
+            That(await Api(limited,"/api/read",new{id=a})==403,"Restricted declaration access");
             await p.Input(a,desc,"Updated category");await q.Input(a,desc,"Peer draft");
             await Rebut(p,q,a,desc,a,desc,store);await Consent(p,q,a,desc,a,desc);
             await r.Confirm(a,desc,"Updated category");await q.Button(a,desc,"초안 취소");

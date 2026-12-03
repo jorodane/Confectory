@@ -167,10 +167,11 @@ the same object. Browsers retain a draft and its field revision
 locally. Editing or restoring the original value sends no request.
 Restoring the original value removes that field's pending edit.
 
-Save first sends the target ID, field ID and base revision. Authorized
-subscribed viewers receive those identifiers, the proposal identifier
-and the proposing participant. Each writer checks its local net
-changes. A clean field approves automatically. A dirty field presents
+Save first sends the target ID, field ID and base revision. All authorized
+connected participants receive those identifiers, the proposal identifier
+and the proposing participant, regardless of which panels they have opened.
+Each writer uses a local dirty-object index, then exact affected target
+matching. A nonoverlapping local draft set approves automatically. A dirty field presents
 approval and rebuttal. Rebuttal preserves both drafts. A second
 proposal for the same field returns an explicit conflict and keeps the
 first proposal open for a decision. Approval of someone else's edit
@@ -185,9 +186,10 @@ revision, flushes the file and verifies the appended record before
 publishing the value. An exact retry of a committed proposal returns
 the recorded outcome without appending or broadcasting again.
 The demo uses fixed test roles. Read-only viewers receive notices
-and confirmed values. Writable subscription changes cancel pending
-proposals. Idle sessions expire after 40 seconds and proposals after
-25 seconds. Drafts stay in browser memory if the connection fails.
+and confirmed values. A joining or departing writer changes actual
+negotiation membership and cancels affected pending proposals; local panel
+opening/hiding never changes it. Idle sessions expire after 40 seconds and
+proposals after 25 seconds. Drafts stay in browser memory if the connection fails.
 
 Core `RevisionJournal` stores length-framed, checksummed transactions.
 Each frame can group several changes under one revision. The core
@@ -213,21 +215,13 @@ same-account tampering, automatic migration and snapshot compaction are
 outside this proof. Earlier field-file fixtures remain separate.
 Native Windows runtime verification remains pending.
 
-Run the actual multi-browser Linux tests after building:
-
-```sh
-CONFECTORY_DOTNET=/path/to/dotnet python tests/run_isolated_browser_test.py -- \
-  python headless-core/probes/target_collaboration.py /tmp/new-target-evidence
-```
-
-The same browser suite can be run from Windows PowerShell with Python,
-Playwright and its Chromium installed. Set `CONFECTORY_BROWSER` to a
-local Chromium executable if using an existing install.
+The historical `probes/target_collaboration.py` harness exercised the
+previous panel-subscription protocol. It is retained as historical evidence,
+not the current supported test command. The .NET NativeAcceptance runner
+covers the current protocol and explicit cache/reconnect checks:
 
 ```powershell
-$env:CONFECTORY_DOTNET = (Get-Command dotnet).Source
-$evidence = Join-Path $env:TEMP ('target-evidence-' + [guid]::NewGuid().ToString('N'))
-python headless-core/probes/target_collaboration.py $evidence
+dotnet run --project headless-core/NativeAcceptance -c Release
 ```
 
 ## Declaration-only project overlay
@@ -1271,47 +1265,65 @@ ordinary field Save, target-specific implementation, source-offline replay,
 and actual explicit Build/Run with the confirmed value. The focused
 `--initialization-only` option runs just this case.
 
-#### Independent editor panels and tab workspace restoration
+#### Independent local editor documents and tab workspace
 
-The integrated catalog already opens objects, schemas, implementations and
-Blueprints into independent subject panels in one session. A panel owns its
-own confirmed version, input and proposal state. The server records only
-authorized subject subscriptions; it does not receive a dirty list or draft
-values as part of opening/restoring a workspace.
+The TargetCollaborationProbe no longer records panel subscriptions. The
+server holds the authorized participant session, confirmed revision journal
+and bounded event replay queue. A selected missing document is fetched with
+`POST /api/read` (stateless selected read with an exact session event cursor);
+there is no `/api/open` or `/api/close` transition. Showing/hiding cached
+panels is **local only**, with zero HTTP requests. Clean hidden documents
+may be evicted when the local cache exceeds 128; dirty/negotiating documents
+are never evicted. Subsequent missing data is read on demand.
 
-The local browser now remembers up to 64 open subject IDs in visual order
-in tab-scoped `sessionStorage`, keyed by the admitted private store identity
-and authenticated participant. After authenticating again at the same origin
-(port), only subjects present in the current authorized catalog are restored,
-using parallel ordinary open requests. Each panel gets a fresh confirmed
-snapshot, not cached values. The stored list contains **no input/source text,
-tokens, session IDs or revisions**. It is a tab layout rather than cross-device
-or durable project layout. Larger layouts report the 64-panel limit; a new
-store or another role does not inherit the previous layout.
+The browser keeps a per-object local index of actual net dirty fields and
+a separate index of virtual declaration claims. Proposal processing first
+looks up the announced object/claim IDs, then compares only those local
+drafts with exact stable affected targets (including graph descendants,
+compound paths, schema-group consumers and dependency guards). A missing
+or disjoint local change passes immediately. Draft values and dirty lists
+are not sent. A hidden panel's overlapping draft remains actionable in
+the local closed-draft area: approve or rebut without telling the server
+whether the document is visible. A confirmed value updates cached
+documents even when hidden; stale local edits keep their original base.
+Authorized clients that have never read the target still receive the
+target-only proposal and confirmed delta. Reader roles do not vote.
+Restricted roles receive only authorized object/field events.
 
-A clean panel freezes its input before starting a close request. An uncertain
-close response leaves that panel disabled until its idempotent close is retried;
-other panels remain usable. A dirty or negotiating panel cannot close.
-Incoming events wait only for opening subjects they affect, retaining order
-within overlapping subjects/proposals instead of pausing all other panels.
-A delayed unrelated open cannot hold an existing panel's vote or save.
+Snapshot responses bind their event cursor; committed deltas received
+during a read are applied only if newer than that document's snapshot.
+Negotiation notices are processed without waiting for missing document
+reads. The structural graph author waits for its exact committed relation
+event cursor before dependent structural controls become usable; unrelated
+documents remain usable. Replay overflow/invalid cursor forces a new
+authenticated session rather than skipping changes. Joining or departing
+a writer cancels affected outstanding negotiations because peer consent
+membership changed, not because a panel was shown or hidden.
 
-Use **접속 종료** to explicitly release the server session and retain its
-layout. This refuses if any panel contains a draft or unsettled proposal.
-After a clean reconnect the same tab restores its layout; server restart
-requires the newly issued token. Reload/navigation with unsaved work invokes
-the browser's best-effort leave warning. Draft text is deliberately not
-persisted across page reload or browser termination: keep the tab open or
-explicitly save/cancel first. Page-hide session release is best effort; an
-abruptly lost connection still uses the existing server session expiry and
-proposal cancellation. There is no automatic adoption of another active tab.
+The browser remembers up to 64 visible subject IDs in visual order in
+tab-scoped `sessionStorage`, keyed by private store identity and authenticated
+participant. Only currently authorized subjects are restored, with parallel
+first reads. Draft text, tokens and revisions are not persisted in that
+layout. During a transport failure the same tab retains its local drafts,
+disables Save and enables reconnect. Reconnect first releases the prior
+session if possible, authenticates to the same store/role, refreshes visible
+and dirty cached documents from exact current data, and retains pre-failure
+draft bases. Incompatible or missing fields are parked and cannot save.
+An old draft after a concurrent commit remains stale until explicit
+chosen reconciliation. A different role/store cannot reuse cached
+documents. Explicit disconnect still requires saving/cancelling outstanding
+local drafts and proposals. Page reload/browser termination does not
+persist draft text; leave warning and pagehide release are best effort.
 
-The cumulative `--approved` acceptance includes actual object/function/
-Blueprint panels with simultaneous drafts, a held unrelated open response,
-target-only conflict/rebuttal and independent saves, held and lost close
-responses, dirty-close refusal, deliberate disconnect, permission-filtered
-layout restoration, same-origin server restart and disjoint store identity.
-The focused `--panels-only` option runs just this regression.
+The full .NET command includes the local workspace section: repeated cached
+open/close with no requests, unopened-writer automatic pass, hidden draft
+rebut/consent, unrelated sibling merge, grouped closed descendant conflict,
+same-subject delayed read and confirmed-delta convergence, permission
+checks, replay rejection and reconnect without losing a stale hidden draft,
+plus the existing restart and layout restoration scenarios. Old Python
+scripts exercising panel registration/lost close are not current protocol
+tests. Production identity, multi-user stress, dynamic ACL revocation and
+durable draft persistence are not claimed.
 
 #### Passive confirmed history
 

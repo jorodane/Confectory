@@ -63,7 +63,7 @@ sealed partial class Scenarios
             await p.Open(two);await q.Open(two);await r.Open(two);await p.Open(inherited);
             await limited.Open(two);
             That((await limited.Eval("!"+Page.State(two,"Link")+"&&!"+Page.State(two,"ForeignLink")))!.GetValue<bool>(),"Restricted observer saw reference data or choices");
-            That(await Api(limited,"/api/open",new{id=root})==403,"Restricted observer opened category");
+            That(await Api(limited,"/api/read",new{id=root})==403,"Restricted observer opened category");
             That((await p.Eval(Page.State(inherited,"Link")+".input.disabled"))!.GetValue<bool>(),"Inherited reference writable");
             That((await r.Eval(Page.State(one,"Link")+".input.disabled"))!.GetValue<bool>(),"Reader reference writable");
             var choices=(await p.Eval("[..."+Page.State(one,"Link")+".input.options].map(o=>o.value)"))!.AsArray().Select(x=>x.S()).ToHashSet();

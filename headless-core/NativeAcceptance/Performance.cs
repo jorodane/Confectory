@@ -83,7 +83,7 @@ sealed partial class Scenarios
             Add("connect_response_bytes",connectResources.Single()["bytes"].D());
             await q.Login(server.Token("reader"));await q.Open(ids[0]);
             string firstReady=Page.State(ids[0],"Count")+"&&!"+Page.State(ids[0],"Count")+".input.disabled";
-            var first=await p.Timed(firstReady,Page.OpenAction(ids[0]));Add("first_editable_ms",first["ms"].D());
+            var first=await p.Timed(firstReady,Page.OpenAction(ids[0]));Add("first_editable_ms",first["ms"].D());Add("first_read_response_bytes",(await Resources(p,first["start"].D(),"/api/read")).Single()["bytes"].D());
             await p.Input(ids[0],"Count","42");await p.Input(ids[0],"Count","0");await p.Close(ids[0]);
             string allReady=J(ids)+".every(id=>windows.get(id)?.fields.has('Count')&&!windows.get(id).fields.get('Count').input.disabled)";
             string openAll="for(const id of "+J(ids)+"){document.querySelector('#objects').value=id;document.querySelector('#open').click()}";
@@ -93,7 +93,8 @@ sealed partial class Scenarios
                 await p.Close(ids[5]);
                 var opened=await p.Timed(Page.State(ids[5],"Count")+"&&!"+Page.State(ids[5],"Count")+".input.disabled",Page.OpenAction(ids[5]));
                 Add("warm_reopen_ms",opened["ms"].D());
-                Add("warm_open_response_bytes",(await Resources(p,opened["start"].D(),"/api/open")).Single()["bytes"].D());
+                var reopenRequests=await p.Eval("performance.getEntriesByType('resource').filter(r=>r.startTime>="+opened["start"].D().ToString("R",CultureInfo.InvariantCulture)+"&&['/api/read','/api/close'].includes(new URL(r.name).pathname)).length");
+                That(reopenRequests.I()==0,"Cached reopen performed network read");Add("warm_open_response_bytes",0);
                 int value=100+i;
                 await q.Eval("(()=>{window.perfPeer=null;const obs=new MutationObserver(()=>{if("+Page.State(ids[0],"Count")+".saved.value==="+value+"){window.perfPeer=performance.timeOrigin+performance.now();obs.disconnect()}});obs.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true})})()");
                 await p.Input(ids[0],"Count",value.ToString());

@@ -93,8 +93,9 @@ sealed partial class Scenarios
             await r.Confirm(state,"Mood","done");await r.Confirm(state,"Other","done");
             await p.Confirm(state,"Other","done");await q.Confirm(state,"Mood","done");
             await q.Close(state);
-            var rejected=await p.Eval("(async()=>{const headers={Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'};const data={id:"+J(state)+",field:'Mood',version:windows.get("+J(state)+").fields.get('Mood').saved.version};const start=await fetch('/api/propose',{method:'POST',headers,body:JSON.stringify(data)});const grant=await start.json();const result=await fetch('/api/submit',{method:'POST',headers,body:JSON.stringify({...data,proposal:grant.proposal,value:'foreign-only'})});return [start.status,result.status]})()");
-            That(rejected![0].I()==200&&rejected[1].I()==400,"Wrong enum member accepted");
+            await p.Input(state,"Mood","ready");
+            await RejectSubmit(p,state,"Mood","foreign-only",store,"Invalid field value");
+            await p.Button(state,"Mood","초안 취소");
             await p.Confirm(state,"Mood","done");
             foreach(var page in new[]{p,q,r})await page.Open(relay);
             async Task<JsonNode> KindDraft(Page page,string slot,string id,string member)

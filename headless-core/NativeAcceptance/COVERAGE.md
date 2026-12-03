@@ -7,8 +7,8 @@ dotnet run --project headless-core/NativeAcceptance -c Release
 ```
 
 The historical comparator is `probes/reconstruction_overlay.py --approved`
-(36 Linux / 34 Windows PASS messages). It remains unchanged and is **not**
-invoked by the native runner. The crosswalk is by exercised scenario rather
+(36 Linux / 34 Windows PASS messages). It remains historical evidence and is **not**
+invoked by the native runner. Its old panel-registration protocol and lost-close scenarios have now intentionally been superseded by the local-workspace architecture. The crosswalk is by exercised scenario rather
 than by PASS-message count. Each section launches the real probe, uses its
 actual browser handlers through local CDP, and where listed invokes the
 existing explicit reconstruction/Builder and packaged executable. All
@@ -509,3 +509,37 @@ integrated authored scope) warm reopen 3.2/3.25ms; six parallel editable
 26.65/16.55ms; durable ACK 6/5.45ms (p95 127.4/129.5ms); peer visible
 143/149.25ms; scalar journal frame 226 bytes both. Unpaired measurements;
 no performance improvement claim or native Windows runtime claim.
+
+### Session delivery and client-local workspace / broad-phase overlap
+
+New `local-workspace` section verifies the actual browser entry point:
+an authorized writer that never read the selected object votes automatically
+and receives confirmed deltas; limited observer receives neither hidden
+proposal nor value and cannot read it. Three cached close/reopen cycles
+produce no read/open/close request. A hidden dirty object stays in the
+client index, a disjoint field passes, same-target proposal requires
+explicit rebuttal/consent using the closed-draft UI, and no value is
+submitted before consent. Group removal meets a hidden descendant draft.
+A held same-subject read response still converges through snapshot-bound
+event cursors. Actual replay rejection releases the old session; a
+same-tab reconnect refreshes a parked dirty document without overwriting
+the old draft/base. Stale Save is refused; source-offline restart
+restores the confirmed values. Existing integrated, lifecycle, schema
+and graph scenarios now run on the connected-session protocol. An
+author's exact confirmed structural event cursor prevents subsequent
+graph commands from racing ahead of new relation metadata. Reference
+selector retirement/restore updates compatible cached selectors.
+
+Focused Linux local-workspace 28.1s, integrated 7 PASS / 55.5s. Full
+NativeAcceptance **47 PASS / two PERF / 769.1s**, 87 owned descendants
+reaped, zero remaining. Per-server Linux trace and ordinary syscall
+audit passed (no original source opens after readiness, compiler or
+project DLL access). 15/405-object median cached reopen 0.4/0.3ms with
+zero read/close bytes, previous separately measured 3.2/3.25ms and
+595B selected read. First selected read 611B each (adds snapshot cursor),
+13.75/12.25ms first editable; six parallel 18.4/20.65ms. Durable ACK
+5.55/5.95ms, p95 145/165.4ms; peer visible 182.8/178.05ms, previously
+143/149.25ms (unpaired polling timing; no claimed improvement). Journal
+frame remains 226B, Save response 132B at both sizes. Native Windows
+execution of this protocol is unverified. Older Python panel-subscription
+tests are superseded, not rerun.
