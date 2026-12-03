@@ -573,3 +573,40 @@ this slice is unverified.
 
 Win-x64 cross-builds of NativeAcceptance, LocalWebProbe and LegacyDemo
 passed with zero warnings/errors; no native Windows runtime claim.
+
+### Scoped active Information / Module evolution
+
+The contract-authoring browser scenario extends the previous standalone
+contract proof: two current local direct consumers receive one atomic
+primitive field addition, while independent Count and new-field writes
+survive; a newly confirmed reference dependency and typed function
+signature each refuse further shape changes. Two identical field-shape
+Information declarations retain distinct generated CLR value/reference
+identities. An attached Module appends a requirement; a fresh child
+extends a typed-signature-locked parent; self-parent and invalid provider
+attempts are refused. Independent owner override/reset, parent default
+updates projected to the child, typed interface shape retention, restart
+and actual explicit native module dispatch (owner override 15, independent
+slot 9, inherited default 17) pass. The exact existing preflight boundary
+and original source bytes are preserved.
+
+Linux coverage: all 48 acceptance PASS groups verified across runs, not
+one uninterrupted suite. First cumulative run reached 42 PASS and stopped
+because the contract scenario used an outdated peer schema projection.
+After explicit peer-version waits the focused contract scenario passed
+(71.5s). A second cumulative attempt stopped in legacy-authored before
+its peer had observed the latest child value; the test now waits for that
+confirmation before typing the old value, and its focused scenario passed
+(52.6s). Remaining schema-inheritance, active-schema-inheritance,
+history-workspace and performance sections all passed separately. These
+two test synchronization fixes leave the implementation unchanged.
+Successful focused runs report zero owned processes remaining. Win-x64
+NativeAcceptance, LocalWebProbe and LegacyDemo builds passed with zero
+warnings/errors; native Windows runtime was not executed.
+
+Focused Linux reverse-order performance at 15/405 objects: cached reopen
+0.4/0.45ms, zero panel traffic, durable ACK median 7.5/14.65ms with broad
+p95 442.1/731.6ms under this run's load. Scalar journal size 226B and
+response size 132B at both sizes; syscall audit 0 original source opens,
+compiler executions and project DLL opens after readiness. No timing
+improvement or unchanged latency is claimed from this unpaired sample.

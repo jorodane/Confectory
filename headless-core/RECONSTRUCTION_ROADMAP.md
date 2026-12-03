@@ -284,3 +284,13 @@ migration only under stronger dependency proof, module include and
 existing/inherited owner lifecycle, provider creation, and broader typed
 Blueprint contracts/graph editing. Keep general authored-code references
 outside any unproven migration/retirement path.
+
+Validation: Linux all 48 acceptance groups passed cumulatively across
+the 42-PASS initial suite and focused remaining/retested sections.
+Both interrupted suite runs exposed tests forming drafts before the
+peer's confirmed schema/child projection; exact waits were added and
+both affected sections passed. No uninterrupted full-suite pass claimed.
+Successful focused processes reaped; ordinary source/compiler/DLL
+audit passed, 226B scalar frame unchanged. Win-x64 NativeAcceptance,
+LocalWebProbe and LegacyDemo builds passed, no native Windows run.
+See NativeAcceptance/COVERAGE.md for precise evidence.
