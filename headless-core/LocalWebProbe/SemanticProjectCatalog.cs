@@ -83,7 +83,7 @@ internal sealed class SemanticProjectCatalog
         "schema" or "enum"=>"info",
         "module"=>"module",
         "category" when e.Values.ContainsKey("editorBrowserGroup")=>
-            StringMetadata(e,"editorBrowserGroup") is string group && group is ("concept" or "info" or "feature" or "module")?group:null,
+            StringMetadata(e,"editorBrowserGroup") is string group && (group is "concept" or "info" or "feature" or "module")?group:null,
         _=>"concept"
     };
     void IndexRelations(Dictionary<string,Element> declarations)
@@ -139,7 +139,7 @@ internal sealed class SemanticProjectCatalog
         return added;
     }
     public Entry Describe(string id,IReadOnlyList<TargetProjectField> fields,bool writer,
-        bool createFunction,bool specialize,bool structure)
+        bool createFunction,bool specialize,bool structure,bool createSemantic=false)
     {
         string kind=kinds.GetValueOrDefault(id)??(fields.Any(field=>field.Type==AuthoredSourceTarget.Type)?"implementation":"object");
         var operations=new List<string>{"inspect"};
@@ -150,6 +150,7 @@ internal sealed class SemanticProjectCatalog
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
             if(fields.Any(field=>field.Type is SchemaAddTarget.Type or SchemaAddTarget.CreateType))operations.Add("add-schema-field");
             if(createFunction)operations.Add("create-function");
+            if(createSemantic)operations.Add("create-semantic-declaration");
             if(specialize)operations.Add("specialize-target");
             if(structure)operations.Add("blueprint-structure");
         }

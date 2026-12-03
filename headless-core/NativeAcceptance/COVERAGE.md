@@ -197,3 +197,24 @@ confirmed save response and journal frame remain 132/226 bytes.
 Warm reopen median 3.05/3.05 ms and durable ack 4.9/5.15 ms.
 Both win-x64 builds succeeded with zero warnings/errors, not native
 Windows runtime evidence of this new slice.
+
+### Local Category / Concept creation
+
+The `semantic-creation` section exercises the actual browser form for creating
+a native registered Category and Concept in the same integrated project. A
+function draft with the same namespace ID rebuts the category proposal;
+independent category/concept proposals commit without disclosing their values
+before approval. The category group is read-only. An ordinary description
+edit can be rebutted/approved, leaves the peer draft intact, and is visible to
+the reader. Duplicate cross-kind IDs and unauthorized visibility are refused.
+Exactly three journal commits survive restart with the original source
+offline; explicit Build reconstructs the native registrations and current
+description without writing the original source.
+
+Actual Linux focused: 1 PASS / 22.1s / 7 adopted children reaped, none
+remaining. Full native acceptance: **33 PASS / two PERF / 460.7s**. Ordinary
+warm open response 544 bytes, Save response 132 bytes, durable journal frame
+226 bytes on both 15 and 405 objects; median warm reopen 3.15/3.35 ms,
+durable acknowledgement 5.3/5.65 ms. Linux syscall audit passed (zero
+ordinary project source opens after readiness, compiler process or project
+DLL opens). These timings are Linux results, not a new Windows native test.

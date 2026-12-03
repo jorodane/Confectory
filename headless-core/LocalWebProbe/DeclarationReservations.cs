@@ -3,28 +3,38 @@ using Confectory.Headless.Core;
 // Existing native declaration receipts remain unchanged. A virtual shared
 // claim identity composes their distinct exact journal layouts in the
 // combined scope; replay rejects name reuse in either direction.
-internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions)
+internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null)
 {
-    public bool Combined=>objects is {Pair:true}&&functions is not null;
-    public string[] Anchors=>Combined?[objects!.Anchor,functions!.Anchor]:[];
+    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null;
+    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
     public RevisionTarget[] Claims(RevisionTarget target)
     {
         if(!Combined)return [];
-        if(functions!.MarkerName(target) is { } name)return [new(functions.ContractTarget(name).ObjectId,"$declaration")];
-        return objects!.DeclarationClaims(target);
+        if(semantic?.Marker(target) is not null)return semantic.Claims(target);
+        if(functions?.MarkerName(target) is { } name)return [new(functions.ContractTarget(name).ObjectId,"$declaration")];
+        return objects?.DeclarationClaims(target)??[];
     }
     public bool Available(RevisionTarget target,Func<RevisionTarget,bool> contains)
     {
         if(!Combined)return true;
-        bool function=functions!.MarkerName(target) is not null;
-        return Claims(target).All(claim=>!contains(new(claim.ObjectId,function?"$declaration":"$contract")));
+        return Claims(target).All(claim=>!contains(new(claim.ObjectId,"$declaration"))&&!contains(new(claim.ObjectId,"$contract")));
     }
     public bool Overlaps(RevisionTarget left,RevisionTarget right)=>Claims(left).Intersect(Claims(right)).Any();
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(semantic is not null)
+        {
+            if(commit.Changes.Any(change=>semantic.Marker(change.Target) is not null))
+                return semantic.ValidateCreation(commit,state);
+            if(commit.Changes.Any(change=>semantic.OwnDescription(change.Target,state)))
+                return commit.Changes is [var edit]&&semantic.OwnDescription(edit.Target,state)&&semantic.ValidField(edit.Target,edit.Value);
+            if(commit.Changes.Any(change=>change.Target.FieldId.StartsWith("semantic:create:",StringComparison.Ordinal)||
+                change.Target.FieldId is SemanticDeclarationCreation.Description or SemanticDeclarationCreation.Group||
+                change.Target.FieldId=="$declaration"&&change.Value.ValueKind==System.Text.Json.JsonValueKind.String&&change.Value.GetString()!.StartsWith("semantic:",StringComparison.Ordinal)))return false;
+        }
         if(!Combined)return (objects?.ValidateCommit(commit,state)??true)&&(functions?.ValidateCommit(commit,state)??true);
-        var functionMarkers=commit.Changes.Where(change=>functions!.MarkerName(change.Target) is not null).ToArray();
-        var objectMarkers=commit.Changes.Where(change=>objects!.MarkerName(change.Target) is not null).ToArray();
+        var functionMarkers=commit.Changes.Where(change=>functions?.MarkerName(change.Target) is not null).ToArray();
+        var objectMarkers=commit.Changes.Where(change=>objects?.MarkerName(change.Target) is not null).ToArray();
         if(functionMarkers.Length!=0)
         {
             // An exact function creation has no object edits; the pair
@@ -35,6 +45,6 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
                 Available(marker.Target,state.ContainsKey)&&functions!.ValidateCommit(commit,state);
         }
         return objectMarkers.All(marker=>Available(marker.Target,state.ContainsKey))&&
-            objects!.ValidateCommit(commit,state)&&functions!.ValidateCommit(commit,state);
+            (objects?.ValidateCommit(commit,state)??true)&&(functions?.ValidateCommit(commit,state)??true);
     }
 }

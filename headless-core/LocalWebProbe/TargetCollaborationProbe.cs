@@ -29,6 +29,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly FunctionCreation? functions;
     readonly TargetBodySpec? targetBodies;
     readonly DeclarationReservations reservations;
+    readonly SemanticDeclarationCreation? semantic;
     readonly SemanticProjectCatalog catalog;
     readonly NominalTypeCatalog? nominal;
     readonly ReferenceFieldCatalog? references;
@@ -121,7 +122,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             functions = FunctionCreation.Admit(baseline.Reconstruction);
             blueprints = new BlueprintScopeIndex(baseline,descriptors.Keys,functions);
             targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
-            reservations=new(creation,functions);
+            semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
+            reservations=new(creation,functions,semantic);
             catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound);
             nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
             references=baseline.ReferenceFields();
@@ -143,7 +145,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state),
-                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);}, retainHistory:integrated);
+                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);}, retainHistory:integrated);
                 if (creation is not null)
                 {
                     foreach(string id in creation.ImportedDeleted(journal))
@@ -164,6 +166,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 }
                 if(functions is not null)
                     foreach(var function in functions.Created(journal))PublishFunction(function.Name);
+                if(semantic is not null)
+                    foreach(var declaration in semantic.Created(journal))PublishSemantic(declaration);
                 foreach(var slot in blueprints.Active(journal))PublishInsertedSource(slot);
                 if(targetBodies is not null)
                     foreach(var addition in targetBodies.Created(journal))PublishTargetBody(addition.Slot);
@@ -177,7 +181,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     static bool FullRole(Role role)=>role.Name is "writerA" or "writerB" or "reader";
     bool CatalogContains(string id)=>objectFields.ContainsKey(id)||catalog.ReadDefinition(id) is not null;
     SemanticProjectCatalog.Entry Describe(Role role,string id)=>catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
-        FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id)?.Structural==true);
+        FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id)?.Structural==true,FullRole(role)&&semantic?.Anchor==id);
     void Advertise(Session session,string id,bool present=true)
     {
         Emit(session,new(id,""),new ObjectCreatedNotice(present?"object-created":"object-removed",id));
@@ -216,6 +220,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var import=functions!.ImportView(name,journal);
         descriptors.Add(functions.ImportTarget(name),import);
         objectFields[functions.Anchor]=[..objectFields[functions.Anchor],import];
+    }
+
+    void PublishSemantic(SemanticDeclarationCreation.Declaration declaration)
+    {
+        string id=semantic!.DeclarationId(declaration);
+        catalog.Register(id,declaration.Kind);
+        var fields=semantic.Fields(declaration,journal);
+        objectFields.Add(id,fields);
+        foreach(var field in fields)descriptors.Add(new(id,field.Name),field);
+        foreach(var role in roles.Values.Where(FullRole))role.Read.Add(id);
     }
 
     void PublishInsertedSource(BlueprintInsertion.Slot slot)
@@ -309,7 +323,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return field?.EnumId is not { } enumId||role.Read.Contains(enumId);
     }
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&CanReadField(s.Role,target)&&
-        ((creation?.MarkerName(target) is null && functions?.MarkerName(target) is null) || s.Role.Name is "writerA" or "writerB" or "reader"));
+        ((creation?.MarkerName(target) is null && functions?.MarkerName(target) is null && semantic?.Marker(target) is null) || s.Role.Name is "writerA" or "writerB" or "reader"));
     TargetBasis[] Affected(RevisionTarget target)
     {
         var ordinary=functions?.MarkerName(target) is { } function?
@@ -412,6 +426,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(targetBodies is not null)
             foreach(var slot in targetBodies.Slots(input.Id,journal).Where(slot=>!descriptors.ContainsKey(slot.Target)))
                 fields.Add(slot.Target.FieldId,new {version=0,value=(object?)null,type=TargetBodySpec.DraftType,canWrite=session.Role.Write,graph=(object?)null});
+        if(semantic?.Anchor==input.Id&&FullRole(session.Role))
+            fields.Add(SemanticDeclarationCreation.Form,new {version=0,value=(object?)null,type=SemanticDeclarationCreation.Type,canWrite=session.Role.Write,graph=(object?)null});
         if(functions is not null&&input.Id==functions.Anchor&&session.Role.Name is "writerA" or "writerB" or "reader")
             fields.Add(FunctionCreation.Form,new {version=0,value=(object?)null,type=FunctionCreation.Type,canWrite=session.Role.Write,graph=(object?)null,allowBlueprint=functions.SupportsBlueprint});
         foreach(var slot in blueprints.Slots(input.Id,journal))
@@ -510,6 +526,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(field=="$serial-group"){label="부수 효과 셀 그룹";presence=true;}
         else if(field.StartsWith("insert:",StringComparison.Ordinal))label="셀 삽입 · "+field[7..];
         else if(field.StartsWith("pair:create:",StringComparison.Ordinal))label="스키마 및 객체 생성 · "+field["pair:create:".Length..].Replace(":"," / ");
+        else if(field.StartsWith("semantic:create:",StringComparison.Ordinal))label="선언 생성 · "+field.Split(':').Last();
+        else if(field==SemanticDeclarationCreation.Description)label="설명";
         else if(field.StartsWith("function:create",StringComparison.Ordinal))label="함수 생성 · "+field.Split(':').Last();
         else if(field.StartsWith("schema:field:",StringComparison.Ordinal))label="스키마 필드 추가 · "+field[13..].Replace(":"," / ");
         else if(field.StartsWith("schema:remove:",StringComparison.Ordinal))label="스키마 필드 삭제 · "+field[14..].Replace(":"," / ");
@@ -572,7 +590,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
-            blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.FindBinding(t) is not null || blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
+            blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.FindBinding(t) is not null || blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || semantic?.Marker(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
     long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
     IResult Propose(Session author,ProposeRequest input)
     {
@@ -631,10 +649,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
         descriptors.TryGetValue(target,out var field)
             ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field,value,nominal,target,references) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
-            : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true;
+            : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.ValidField(target,value)==true;
 
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision)
     {
+        if(semantic?.Marker(target) is { } marker)return new {createdId=semantic!.DeclarationId(new(marker.Name,marker.Kind,"",null)),revision,saved.Version};
         if(functions?.MarkerName(target) is { } function)return new {createdId=functions.ContractTarget(function).ObjectId,
             implementationId=functions.BodyTarget(function).ObjectId,revision,saved.Version};
         if (creation?.MarkerName(target) is { } name) return new {saved.Version,
@@ -698,9 +717,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var binding=blueprints.FindBinding(target);
         bool grouped=blueprints.IsSerialGroup(target);
         var functionName=functions?.MarkerName(target);
+        var semanticMarker=semantic?.Marker(target);
         var addedSpecialization=targetBodies?.Find(target);
         bool firstTargetBody=addedSpecialization is not null&&!journal.Contains(target);
-        var planned=functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?blueprints.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
+        var planned=semanticMarker is not null?semantic!.Plan(target,stored,journal.Contains):functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?blueprints.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
             creation!.Plan(target,stored,journal);
         if(planned is null)
         {
@@ -720,7 +740,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var saved=journal.Get(target);
             if(firstTargetBody)PublishTargetBody(addedSpecialization!);
             object notice;
-            if(functionName is not null)
+            if(semanticMarker is { } newSemantic)
+            {
+                var declaration=semantic!.ReadCreated(newSemantic.Kind,newSemantic.Name,journal);
+                PublishSemantic(declaration);
+                string createdId=semantic.DeclarationId(declaration);
+                foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(createdId)))Advertise(recipient,createdId);
+                notice=new {kind="semantic-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
+                    version=saved.Version,createdId,revision=commit.Revision,participant=author.Role.Name};
+            }
+            else if(functionName is not null)
             {
                 PublishFunction(functionName);
                 string feature=functions!.ContractTarget(functionName).ObjectId,implementation=functions.BodyTarget(functionName).ObjectId;

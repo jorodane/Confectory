@@ -2758,5 +2758,32 @@ them requires explicit new admission, never silent migration.
 This currently applies to the integrated admitted, immutable reference
 topology. Newly created objects are not added to reference choice sets;
 function/compound/multiple references, missing local override, general
-category creation/rename/move, and mutation of reference-target topology
+category rename/move, and mutation of reference-target topology
 are separate work. See the [reconstruction roadmap](../RECONSTRUCTION_ROADMAP.md).
+
+
+### Local Category and Concept creation
+
+In the integrated approved scope, the local declaration creation anchor also
+has a **새 카테고리 / 개념** form. Names follow the same restricted local
+creation naming convention as function/object declarations. A category is
+created in one of the native Browser groups (concept/info/feature/module);
+a concept has no implicit classification. Name reservation is shared across
+the function, schema/object and category/concept forms. Only semantic IDs
+and versions are sent in preflight; disjoint creation can merge, while an
+overlapping local draft can rebut. The confirmed journal atomically records
+the native declaration identity, kind and description (plus category group).
+Full-role readers see the new catalog entry; the restricted observer does
+not receive it. Newly created declarations can subsequently save their
+description as an independent confirmed field. The group is read-only.
+
+Explicit Build reconstructs the registered native declaration in the private
+build tree, verifies it against the parsed Registry and leaves the original
+source unchanged. Registration alone does not add an `always` request.
+The accepted local name and source path must not collide with an existing
+declaration or another creation. No compiler or original-source scan is
+introduced into Save. Existing declaration description mutation, moves /
+classification, relationship and inheritance edits, deletion and group
+changes are not yet enabled. New creation is not a general raw declaration
+editor. The automatic acceptance includes `--section=semantic-creation`;
+run the same complete .NET acceptance command for regression coverage.
