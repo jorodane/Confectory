@@ -15,4 +15,7 @@
       <LogicalName>ProbeTarget.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/WindowsOwnedFile.cs" Link="WindowsOwnedFile.cs" />
+  </ItemGroup>
 </Project>

@@ -106,6 +106,7 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
         var result=await tools.Probe("--initialize-local-project",source,"Fresh");
         That(result["projectNamespace"].S()=="Project.Fresh","Native initialization namespace");
         var original=Snapshot(source);That(original.Count==7,"Unexpected native project files");
+        if(OperatingSystem.IsWindows())await WindowsOwnership(source);
         await tools.Refuse("--initialize-local-project",source,"Fresh");Same(source,original);
         string empty=Path.Combine(tools.Root,"existing");Directory.CreateDirectory(empty);
         await tools.Refuse("--initialize-local-project",empty,"Fresh");That(!Directory.EnumerateFileSystemEntries(empty).Any(),"Existing directory modified");

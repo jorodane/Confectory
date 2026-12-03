@@ -39,7 +39,7 @@ internal static class LocalProjectInitialization
         foreach(var (relative,bytes) in files)
         {
             var path=Path.Combine(stage,relative.Replace('/',Path.DirectorySeparatorChar));
-            using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            using var file=OperatingSystem.IsWindows()?WindowsOwnedFile.CreateNew(path):new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
             file.Write(bytes);
             file.Flush(true);
         }

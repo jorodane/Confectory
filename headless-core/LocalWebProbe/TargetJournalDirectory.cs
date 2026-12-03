@@ -155,7 +155,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
         string path = Path.Combine(root, "confirmed.journal");
         if (create)
         {
-            using var initial = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var initial = WindowsOwnedFile.CreateNew(path);
             initial.Flush(true);
         }
         var stream = new FileStream(WindowsFixtureFiles.Open(path, false, requireWrite: true), FileAccess.ReadWrite, 1);
@@ -185,7 +185,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
         VerifyDirectory();
         if (initial is not null)
         {
-            using var stream = new FileStream(BaselinePath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var stream = WindowsOwnedFile.CreateNew(BaselinePath);
             stream.Write(initial);
             stream.Flush(true);
         }

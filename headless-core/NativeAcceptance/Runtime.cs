@@ -93,6 +93,18 @@ sealed class HostTools(string repo,string root,string evidence,string dotnet)
         var result=await Command(dotnet,new[]{Dll}.Concat(args),useTemp:true);
         Check.That(result.Code!=0,"Expected refusal: "+args[0]);
     }
+    // These writes are limited to generated, disposable acceptance files.
+    // Existing fixture edits preserve the owner of the existing file.
+    internal static void WriteFixture(string path,byte[] bytes)
+    {
+        if(OperatingSystem.IsWindows()&&!File.Exists(path))
+        {
+            using var stream=WindowsOwnedFile.CreateNew(path);
+            stream.Write(bytes);stream.Flush(true);
+        }
+        else File.WriteAllBytes(path,bytes);
+    }
+    internal static void WriteFixtureText(string path,string text)=>WriteFixture(path,Encoding.UTF8.GetBytes(text));
     public async Task Emit(string source,string command="--emit-overlay-integrated-fixture")
     {
         var fixture=(await Probe(command)).AsObject();
@@ -101,7 +113,7 @@ sealed class HostTools(string repo,string root,string evidence,string dotnet)
         {
             string path=Path.GetFullPath(Path.Combine(source,pair.Key));
             Check.That(path.StartsWith(Path.GetFullPath(source)+Path.DirectorySeparatorChar,StringComparison.Ordinal),"Fixture path escaped");
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllBytes(path,Convert.FromBase64String(pair.Value.S()));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);WriteFixture(path,Convert.FromBase64String(pair.Value.S()));
         }
     }
     public async Task<(string Digest,double Ms)> Inspect(string source,string store,string[]? scope=null,string? project=null)

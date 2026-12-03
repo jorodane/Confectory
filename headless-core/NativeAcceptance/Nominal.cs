@@ -15,7 +15,7 @@ sealed partial class Scenarios
         string Symbol(string id)=>"E"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(J(id)))).ToLowerInvariant()[..24];
         string Clr(string id,string space="Information")=>$"Confectory.{space}.{Symbol(id.Split("::")[0])}.{Symbol(id)}";
         string kindA=Clr(local),kindB=Clr(foreign),refA=Clr(infoA,"Reference"),refB=Clr(infoB,"Reference"),valA=Clr(infoA),mod=Clr(module),kindTwin=Clr(twin);
-        void Write(string file,string text)=>File.WriteAllText(Path.Combine(source,file),text);
+        void Write(string file,string text)=>HostTools.WriteFixtureText(Path.Combine(source,file),text);
         void Append(string file,string text){string old=File.ReadAllText(Path.Combine(source,file));int end=old.LastIndexOf('}');Write(file,old[..end]+"\n"+text+"\n"+old[end..]);}
         string EnumSource(string id,bool external)
         {

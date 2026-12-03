@@ -21,16 +21,16 @@ sealed partial class Scenarios
         {
             string source=Path.Combine(tools.Root,"perf-"+count+"-source");await tools.Emit(source);
             string folder=Path.Combine(source,"perf");Directory.CreateDirectory(folder);
-            File.WriteAllText(Path.Combine(folder,"schema.celem"),"schema Integrated.App::Perfdata { field Count single general int; field Label single general string; }");
+            HostTools.WriteFixtureText(Path.Combine(folder,"schema.celem"),"schema Integrated.App::Perfdata { field Count single general int; field Label single general string; }");
             var declarations=new List<string>{"element Perfdata schema \"perf/schema.celem\";"};
             for(int i=0;i<count;i++)
             {
                 string name=$"Perf{i:0000}";
                 declarations.Add($"element {name} object \"perf/{name}.celem\";");
-                File.WriteAllText(Path.Combine(folder,name+".celem"),$"object Integrated.App::{name} {{ use schema Integrated.App::Perfdata; data Count = {i}; data Label = \"unchanged\"; }}");
+                HostTools.WriteFixtureText(Path.Combine(folder,name+".celem"),$"object Integrated.App::{name} {{ use schema Integrated.App::Perfdata; data Count = {i}; data Label = \"unchanged\"; }}");
             }
             string project=Path.Combine(source,"project.cproj"),text=File.ReadAllText(project);
-            File.WriteAllText(project,text[..text.LastIndexOf('}')]+ "\n"+string.Join("\n",declarations)+"\n}");
+            HostTools.WriteFixtureText(project,text[..text.LastIndexOf('}')]+ "\n"+string.Join("\n",declarations)+"\n}");
             cases.Add(count,new(source,Snapshot(source)));
         }
         var runs=new List<PerfRun>();int iteration=0;

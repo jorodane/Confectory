@@ -128,3 +128,44 @@ journal/store bytes instead of relying on UI status text that another
 live event can overwrite. No product change or automatic retry is
 introduced. Both win-x64 builds succeeded; the Windows runtime rerun
 remains the user's outstanding verification.
+
+### Windows default owner versus current user
+
+A subsequent Windows native run from a different account rejected the
+first newly initialized project's source with
+`Import requires locally owned files`. On Windows the token's default
+owner can differ from the user SID (for example, an administrator group).
+See Microsoft's [TOKEN_OWNER](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-token_owner)
+and [.NET WindowsIdentity.Owner](https://learn.microsoft.com/en-us/dotnet/api/system.security.principal.windowsidentity.owner?view=net-10.0).
+This is a plausible cause of that user's failure, not an observed
+classification of their token.
+
+Fresh initialized project files, new private baseline/journal files, and
+disposable acceptance source files now use a shared Windows-only
+CreateNew helper. It supplies the **current user** owner and a protected
+user-only ACL at creation and verifies both on the new open handle.
+It never changes an existing file's ownership, overwrites a destination,
+or accepts group ownership. Existing import, link/identity, permission,
+freshness and journal verification remain in force. Linux creation is
+unchanged. See Microsoft's [FileSystemAclExtensions.Create](https://learn.microsoft.com/en-us/dotnet/api/system.io.filesystemaclextensions.create?view=net-10.0).
+
+On Windows the same `new-project` section asserts every initialized
+file's actual owner and private ACL, refuses creating over the existing
+manifest, and checks the original bytes. It also observes an ordinary
+fresh file's default owner in a separate disposable fixture; if it is
+not the current user, it asserts that admission refuses that file and
+does not create an overlay or alter the source. The
+`WINDOWS_OWNERSHIP` lines report only owner equality and administrator
+group classification, no account name, SID, token, or source content.
+A matching default owner makes the non-user case not applicable, not
+a successful non-user rejection test.
+
+The exact Windows native behavior of this change is not verified on
+Linux. The same PowerShell-compatible command is used for the rerun.
+
+Verified here: full Linux native command completed 31 PASS and two
+PERF summaries in 417.5 seconds, with no ordinary compiler/project DLL
+opens and zero remaining owned descendants. Both NativeAcceptance and
+LocalWebProbe win-x64 builds succeeded with zero warnings/errors.
+The new Windows-only ownership assertions still require a native Windows
+run; a successful cross-build is not a runtime proof.

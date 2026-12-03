@@ -13,6 +13,7 @@ internal sealed class WindowsProjectSource : IDisposable
     const int MaxBytes = 16 * 1024 * 1024;
     readonly string root;
     readonly SecurityIdentifier owner;
+    readonly SecurityIdentifier? defaultOwner;
     readonly List<SafeFileHandle> ancestors = [];
     readonly Dictionary<string, SafeFileHandle> directories = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Observation> documents = new(StringComparer.OrdinalIgnoreCase);
@@ -26,6 +27,7 @@ internal sealed class WindowsProjectSource : IDisposable
         this.root = root;
         using var identity = WindowsIdentity.GetCurrent();
         owner = identity.User ?? throw new IOException("Windows account has no SID");
+        defaultOwner = identity.Owner;
         try
         {
             WindowsFixtureFiles.PinNtfsParent(root, ancestors, pinDirectory: true);
@@ -71,8 +73,12 @@ internal sealed class WindowsProjectSource : IDisposable
         var handle = new FileStream(WindowsFixtureFiles.Open(path, directory: false, readOnlySource: true), FileAccess.Read);
         try
         {
-            if (!Equals(handle.GetAccessControl().GetOwner(typeof(SecurityIdentifier)), owner))
-                throw new IOException("Import requires locally owned files");
+            var observedOwner=handle.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
+            if (!Equals(observedOwner, owner))
+                throw new IOException("Import requires locally owned files (owner_not_current_user; "+
+                    "owner_matches_token_default=" + (defaultOwner is not null&&Equals(observedOwner,defaultOwner)) +
+                    "; token_default_is_current_user=" + Equals(defaultOwner,owner) +
+                    "; owner_is_administrators_group=" + (observedOwner is SecurityIdentifier sid&&sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) + ")");
             var fact = WindowsFixtureFiles.Capture(handle, maxBytes: Math.Min(MaxFileBytes, MaxBytes - totalBytes));
             if (!identities.Add(fact.Id)) throw new InvalidDataException("Duplicate import file identity");
             totalBytes += fact.Bytes.Length;

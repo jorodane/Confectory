@@ -5,7 +5,7 @@ sealed partial class Scenarios
 {
     const string Warehouse="Sample.Warehouse::",Settings=Warehouse+"Settings",Pair=Warehouse+"PairBody";
     static string W(string name)=>Warehouse+name;
-    static void Write(string root,string file,string text)=>File.WriteAllText(Path.Combine(root,file),text);
+    static void Write(string root,string file,string text)=>HostTools.WriteFixtureText(Path.Combine(root,file),text);
     static void Append(string root,string file,string text)
     {
         string old=File.ReadAllText(Path.Combine(root,file));int end=old.LastIndexOf('}');
