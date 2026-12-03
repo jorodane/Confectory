@@ -115,7 +115,7 @@ function renderProject(editor){
   const key=JSON.stringify([editor.id,editor.jobs,editor.jobs.map(job=>jobLogs.get(job.id))]);if(key===renderedLogKey)return;renderedLogKey=key;
   list.replaceChildren(...editor.jobs.slice().reverse().map(job=>{
     const row=document.createElement('article');row.className='log';row.dataset.job=job.id;row.dataset.state=job.state;
-    const title=document.createElement('strong');title.textContent=(job.execute?'Run':'Build')+' · r'+job.revision+' · '+job.target+' · '+job.state;
+    const title=document.createElement('strong');title.textContent=(job.kind==='context'?'Call':job.execute?'Run':'Build')+' · r'+job.revision+' · '+job.target+' · '+job.state;
     const detail=document.createElement('small');detail.textContent=job.message;row.append(title,detail);
     const output=jobLogs.get(job.id);if(output){const pre=document.createElement('pre');pre.textContent=output;row.append(pre)}
     return row;
@@ -132,10 +132,10 @@ async function refreshStatus(id,epoch){
   }catch(error){if(selected===id&&epoch===statusEpoch)status(error.message)}
   finally{if(selected===id&&epoch===statusEpoch)statusTimer=setTimeout(()=>refreshStatus(id,epoch),800)}
 }
-async function requestRun(execute){
+async function requestRun(execute,context=null){
   const editor=editors.get(selected);if(!editor)return;const id=editor.id;
   $('build').disabled=$('run').disabled=true;editor.logs=true;$('logs').hidden=false;
-  try{const result=await request('/home/run',{id,revision:editor.info.revision,target:$('run-target').value,execute});
+  try{const result=await request('/home/run',{id,revision:editor.info.revision,target:$('run-target').value,execute,...(context?{context}:{})});
     editor.jobs.push({id:result.id,state:'preparing',revision:editor.info.revision,target:$('run-target').value,execute,message:'확정 스냅샷 준비 중'});renderProject(editor);status('호스트 승인 요청을 만들었습니다.');
   }catch(error){status(error.message);renderProject(editor)}
 }
@@ -153,6 +153,7 @@ $('project-close').onclick=()=>{const editor=editors.get(selected);if(editor)edi
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='home-context-request'&&selected===editor.id)requestRun(true,event.data.context);
   if(event.data.kind==='home-editor-close'){
     if(event.data.closed===true){editor.frame.remove();editors.delete(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}
     else status('미저장 초안 또는 진행 중 작업이 있습니다. 저장 또는 취소 후 닫으세요.');

@@ -12,7 +12,36 @@ internal sealed class SemanticProjectCatalog
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? BrowserGroup=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Folder=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Parent=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Schema=null);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Schema=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FunctionDocument? Document=null);
+    public sealed record FunctionVariant(string Target,string SourceKind);
+    public sealed record FunctionDocument(string Function,string Signature,Parameter[] Inputs,string ReturnType,
+        string? Provider,string? Implementation,FunctionVariant[] Variants);
+    readonly Dictionary<string,FunctionDocument> functionDocuments=new(StringComparer.Ordinal);
+    NativeContextAction[] contextActions=[];
+    public NativeContextAction[] ContextActions(Func<string,bool> visible)=>contextActions.Where(action=>visible(action.Owner)&&visible(action.Function)&&visible(action.Provider)).ToArray();
+    public FunctionDocument? Document(string id,Func<string,bool> visible)
+    {
+        if(!functionDocuments.TryGetValue(id,out var document)||!visible(document.Function))return null;
+        return document with {Provider=document.Provider is { } provider&&visible(provider)?provider:null,
+            Implementation=document.Implementation is { } implementation&&visible(implementation)?implementation:null,
+            Variants=(document.Implementation??document.Provider) is { } source&&visible(source)?document.Variants:[]};
+    }
+    public void SetFunctionDocument(string function,string implementation,FunctionSignature signature,bool blueprint)
+    {
+        var variants=new[]{new FunctionVariant("common",blueprint?"blueprint":"csharp")};
+        var doc=new FunctionDocument(function,signature.Format(),signature.Args.ToArray(),signature.Return,implementation,null,variants);
+        functionDocuments[function]=doc;functionDocuments[implementation]=doc with {Implementation=implementation};
+    }
+    public void AddFunctionVariant(string implementation,string target)
+    {
+        if(functionDocuments.TryGetValue(implementation,out var doc))
+        {
+            var variants=doc.Variants.Where(variant=>variant.Target!=target).Append(new(target,"csharp")).OrderBy(variant=>variant.Target,StringComparer.Ordinal).ToArray();
+            functionDocuments[implementation]=doc with {Variants=variants};
+            if(functionDocuments.TryGetValue(doc.Function,out var feature)&&feature.Provider==implementation)functionDocuments[doc.Function]=feature with {Variants=variants};
+        }
+    }
     public sealed record Definition(long Version,JsonElement Value);
     public SchemaParentCatalog? SchemaParents{get;private set;}
     public sealed record Relation(string RelationKind,string Id,string Kind);
@@ -82,6 +111,18 @@ internal sealed class SemanticProjectCatalog
             if(integrated||semanticScope)catalog.IndexRelations(declarations);
             if(project is not null)
             {
+                catalog.contextActions=NativeContextAction.Discover(project,declarations);
+                var implementations=declarations.Values.Where(element=>element.Kind=="implementation"&&element.Function is not null).ToLookup(element=>element.Function!,StringComparer.Ordinal);
+                foreach(var function in declarations.Values.Where(element=>element.Kind=="function"&&element.Signature is not null))
+                {
+                    var signature=function.Signature!;
+                    string? provider=function.Provides.GetValueOrDefault(function.Id)?.Id;
+                    FunctionVariant[] Variants(string id)=>declarations.TryGetValue(id,out var impl)?impl.Bodies.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new FunctionVariant(pair.Key,pair.Value.SourceKind)).ToArray():[];
+                    var doc=new FunctionDocument(function.Id,signature.Format(),signature.Args.ToArray(),signature.Return,provider,null,provider is null?[]:Variants(provider));
+                    catalog.functionDocuments[function.Id]=doc;
+                    foreach(var implementation in implementations[function.Id])
+                        catalog.functionDocuments[implementation.Id]=doc with {Implementation=implementation.Id,Variants=Variants(implementation.Id)};
+                }
                 catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated,activeSchemaParents,optionalSchemaInheritance,writableOptionalInheritance);
                 if(catalog.SchemaParents is { } parentCatalog)
                     foreach(var item in parentCatalog.InitialFields())catalog.SetSchemaInheritance(item.Id,parentCatalog.Parent(item.Id),parentCatalog.Fields(item.Id),1);

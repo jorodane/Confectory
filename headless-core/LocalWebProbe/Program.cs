@@ -22,6 +22,17 @@ if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,v
     OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode=="run",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot);
     return;
 }
+if(args is ["--execute-home-context-snapshot",var contextStore,var contextRevision,var contextApproval,var contextTarget,var contextSnapshot,var contextSource,var contextDigest]&&
+    long.TryParse(contextRevision,out long contextRev)&&contextRev>=0)
+{
+    var buffer=new char[16385];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    if(length>16384)throw new InvalidDataException("Context request exceeds limit");
+    var context=JsonSerializer.Deserialize<ContextInvocation>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        ??throw new InvalidDataException("Context invocation required");
+    if(Confectory.Core.JsonData.Digest(context)!=contextDigest)throw new InvalidDataException("Context approval binding differs");
+    OverlayBuild.Reconstruct(contextStore,contextRev,contextApproval,true,contextTarget,contextSource=="-"?null:contextSource,contextSnapshot,context);
+    return;
+}
 if(args.FirstOrDefault()=="--initialize-local-project")
 {
     if(args is not [_,var directory,var name])

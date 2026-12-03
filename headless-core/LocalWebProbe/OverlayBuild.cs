@@ -199,7 +199,7 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null)
     {
         var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
@@ -543,6 +543,23 @@ internal static class OverlayBuild
                     throw new InvalidDataException("Confirmed effective schema inheritance differs");
             }
             RegistryValidation.Validate(snapshot.Registry!, target);
+            if(context is not null)
+            {
+                if(snapshotApproval is null||!execute)throw new InvalidDataException("Approved context execution snapshot required");
+                var action=NativeContextAction.Confirm(snapshot.Registry!,context,target);
+                using var contextWorkspace=new LegacyWorkspace(manifest,Path.Combine(store,"context-work-"+Guid.NewGuid().ToString("N")));
+                var compiled=contextWorkspace.CompileTyped(action.Function,action.Provider,target);
+                if(!compiled.Success||compiled.Artifact is null)throw new InvalidOperationException(compiled.Diagnostics);
+                var original=Console.Out;using var capturedOutput=new StringWriter();
+                TypedLegacyResult result;
+                try{Console.SetOut(capturedOutput);result=contextWorkspace.RunTyped(compiled.Artifact.Id,context.Args);}
+                finally{Console.SetOut(original);}
+                VerifyFiles();
+                Console.WriteLine(JsonSerializer.Serialize(new {identity,revision,approval=inputs.Approval,sourceApproval,target,
+                    executed=true,context=JsonData.Digest(context),contextResult=result.Value,stdout=capturedOutput.ToString(),output=root},
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                return;
+            }
             // Actual old pack planner / compiler / linker. The isolated
             // temporary project is the sole source and build destination.
             var report = new Builder(manifest, target).Build("");

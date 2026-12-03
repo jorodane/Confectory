@@ -962,3 +962,10 @@ reopen network bytes. Measurements are separate regression samples,
 not a paired performance claim. Win-x64 NativeAcceptance,
 LocalWebProbe and LegacyDemo cross-builds passed, zero warnings/errors.
 Native Windows runtime is unverified.
+
+- `finder-context`: actual Project Home Chromium Finder creation and
+  declaration navigation, native function contract/provider document,
+  registered typed context action and exact host approval/result. Uses
+  native C# typed compiler in a private confirmed snapshot, checks exact
+  64-bit input, unchanged local draft and original files, and no invocation
+  commit. Fixture is disposable and intentionally not a general executor.

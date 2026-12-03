@@ -250,6 +250,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var entry=catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
             FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id)?.Structural==true,FullRole(role)&&semantic?.Anchor==id);
         string? schema=creation?.SchemaForObject(journal,id);
+        var document=catalog.Document(id,role.Read.Contains);
+        if(document is not null&&journal.Contains(new(document.Function,"$contract"))&&
+            FunctionCreation.ParseSignature(document.Function,journal.Get(new(document.Function,"$contract")).Value.GetString()!) is { } current)
+            document=document with {Signature=current.Format(),Inputs=current.Args.ToArray(),ReturnType=current.Return};
+        string[] extra=FullRole(role)&&role.Write?(new[]{contracts?.Anchor==id?"create-contract":null,kinds?.Anchor==id?"create-kind":null}).OfType<string>().ToArray():[];
+        entry=entry with {Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Length>0,Document=document};
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
@@ -282,6 +288,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var field=new TargetProjectField(slot.Target.FieldId,AuthoredSourceTarget.Type,true,journal.Get(slot.Target).Value);
         descriptors.Add(slot.Target,field);
         objectFields[slot.Target.ObjectId]=[..objectFields[slot.Target.ObjectId],field];
+        catalog.AddFunctionVariant(slot.Target.ObjectId,slot.Variant);
     }
 
     void PublishReorderState(string id)
@@ -308,7 +315,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
             foreach(var field in item.Fields)descriptors.Add(new(item.Id,field.Name),field);
             foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader"))role.Read.Add(item.Id);
         }
-        if(!functions!.IsUnbound(functions.ContractTarget(name).ObjectId))
+        var contractId=functions!.ContractTarget(name).ObjectId;var implementationId=functions.BodyTarget(name).ObjectId;
+        if(FunctionCreation.ParseSignature(contractId,journal.Get(functions.ContractTarget(name)).Value.GetString()!) is { } signature)
+            catalog.SetFunctionDocument(contractId,implementationId,signature,functions.IsBlueprint(name,journal));
+        if(!functions.IsUnbound(functions.ContractTarget(name).ObjectId))
         {
             var import=functions.ImportView(name,journal);
             descriptors.Add(functions.ImportTarget(name),import);
@@ -407,6 +417,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 schemas=integrated?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
+                contextActions=homeApproval is not null&&FullRole(role)&&role.Write?catalog.ContextActions(role.Read.Contains):[],
                 functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }
     }
@@ -1077,6 +1088,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     Emit(recipient,contractTarget,new {kind="committed",id=target.ObjectId,field=contractTarget.FieldId,current.Version,current.Value,canWrite=false,revision=commit.Revision});
                 PublishUnboundCall(commit);
                 PublishReorderState(target.ObjectId);
+                foreach(string docId in new[]{target.ObjectId,target.ObjectId+"_Body"})
+                    foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(docId)))
+                        Emit(recipient,new(docId,"$contract"),new CatalogEntryNotice("catalog-entry",docId,Describe(recipient.Role,docId)));
                 if(functions.IsReorder(target))
                 {
                     var edit=functions.EditValue(new(target.ObjectId,FunctionCreation.ContractEdit),journal);
@@ -1268,7 +1282,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(target.ObjectId)))
                     Emit(recipient,new(target.ObjectId,"$definition"),new CatalogDefinitionNotice("catalog-definition",target.ObjectId,"$definition",definition.Version,definition.Value));
             }
-            if(firstTargetBody)PublishTargetBody(addedSpecialization!);
+            if(firstTargetBody)
+            {
+                PublishTargetBody(addedSpecialization!);
+                var doc=catalog.Document(target.ObjectId,_=>true);
+                foreach(string docId in new[]{target.ObjectId,doc?.Function}.OfType<string>().Distinct())
+                    foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(docId)))
+                        Emit(recipient,new(docId,"$contract"),new CatalogEntryNotice("catalog-entry",docId,Describe(recipient.Role,docId)));
+            }
             object notice;
             if(contractMarker is { } contract)
             {
@@ -1567,6 +1588,20 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal object HomeInfo()
     {
         lock(gate)return new {name=projectName,revision=journal.Revision,targets=homeTargets,runnableTargets=homeTargets.Where(target=>target!="linux"||OperatingSystem.IsLinux()).ToArray(),uncertain=journal.IsUncertain};
+    }
+    internal ContextInvocation ValidateHomeContext(ContextInvocation request,long revision)
+    {
+        lock(gate)
+        {
+            if(homeApproval is null||journal.IsUncertain||revision!=journal.Revision||!CatalogContains(request.Selected))
+                throw new InvalidOperationException("Current selected confirmed project object required");
+            var role=roles[Tokens["writerA"]];
+            if(!role.Read.Contains(request.Selected)||Describe(role,request.Selected).Kind!="object")
+                throw new InvalidOperationException("Context selection is unavailable");
+            var action=catalog.ContextActions(role.Read.Contains).SingleOrDefault(item=>item.Owner==request.Owner&&item.Function==request.Function&&item.Provider==request.Provider)
+                ??throw new InvalidDataException("Registered context action required");
+            return action.Normalize(request);
+        }
     }
     internal HomeSnapshot CaptureHomeSnapshot(long revision,string target)
     {

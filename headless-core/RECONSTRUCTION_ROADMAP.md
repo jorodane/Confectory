@@ -76,11 +76,11 @@ the previous narrow scope's evidence and regression are known.
 | ID/legacy or prototype surface | Reconstructed status | Completion gate |
 |---|---|---|
 | B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Partial actual local home of host-configured approved projects/new native templates, recent IDs and independent editor navigation, exact source-offline restart. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
-| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
+| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links and capability-driven creation navigation. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
 | B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent floating local browser documents with actual drag/resize/snap, activation/stacking/order/collapse/wide, topmost popup, scroll/geometry restoration and exact input DOM retention, zero server open/close transitions. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
-| B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
-| B06 instant table / calculations / context actions | Open reconstructed; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
+| B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
+| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
@@ -500,3 +500,27 @@ and cached reopen traffic zero. Win-x64 NativeAcceptance,
 LocalWebProbe and LegacyDemo cross-builds passed with zero warnings/
 errors; native Windows runtime unverified. See NativeAcceptance/
 COVERAGE.md for exact regression samples.
+
+Finder creation, native function document and context actions (B02/B05/B06):
+the local Finder exposes the existing authorized creation capabilities,
+opens the real editor form and uses unchanged confirmed journal commands.
+New declarations appear in the same native catalog; classification after
+creation remains an explicit relation edit. Function and implementation
+windows display the native typed signature, provider/function relationship
+and admitted target/source variants; this is a contract document, not a
+generated C# preview. Context menus in host-selected Project Home discover
+the existing `editorContextMenu` / `editorName` / `provide` metadata of
+current-project and direct dependency objects. A bounded direct synchronous
+C# self-provider with primitive by-value parameters and return is eligible
+for explicit typed invocation (including exact Int64). Other discoverable
+contracts are disabled. The selected object, declaration/provider/signature,
+arguments, target and exact confirmed revision are bound into the existing
+host-console approval and private snapshot; native Planner binding and
+typed compile/run check that snapshot. No implicit receiver or source
+argument injection, automatic application of results, graph/metadata
+editing, or arbitrary source execution route is introduced. Results are
+passive Logs output and never a Save. Browsing and Save do not compile.
+Outstanding B02/B05/B06 includes original generated code previews,
+multiselection/category creation presets, full typed context contracts,
+receiver/parameter mapping, effect semantics, and instant calculation
+tables. No visual archive comparison or native Windows execution claimed.

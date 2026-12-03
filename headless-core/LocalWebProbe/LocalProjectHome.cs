@@ -22,7 +22,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record OpenRequest([property:JsonRequired]string Id);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record RunRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,
-        [property:JsonRequired]string Target,[property:JsonRequired]bool Execute);
+        [property:JsonRequired]string Target,[property:JsonRequired]bool Execute,ContextInvocation? Context=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record StopRequest([property:JsonRequired]string Job);
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
@@ -59,7 +59,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         }
         public void Dispose(){lock(gate){state?.Dispose();state=null;}}
     }
-    sealed class Job(string id,Slot slot,long revision,string target,bool execute,long sequence)
+    sealed class Job(string id,Slot slot,long revision,string target,bool execute,long sequence,ContextInvocation? context)
     {
         public readonly object Gate=new();
         public string Id=>id;
@@ -67,6 +67,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public long Revision=>revision;
         public string Target=>target;
         public bool Execute=>execute;
+        public ContextInvocation? Context=>context;
         public long Sequence=>sequence;
         public string State="preparing",Message="Preparing exact confirmed snapshot",Output="";
         public string? Approval,SourceApproval;
@@ -74,7 +75,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public readonly CancellationTokenSource Cancel=new();
         public Task Task=Task.CompletedTask;
         public bool Terminal{get{lock(Gate)return State is "completed" or "failed" or "cancelled";}}
-        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,state=State,message=Message,output=includeOutput?Output:null};}
+        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,kind=context is null?"build":"context",function=context?.Function,state=State,message=Message,output=includeOutput?Output:null};}
     }
     readonly Dictionary<string,Slot> slots;
     readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
@@ -144,6 +145,12 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
         if(request.Revision<0||request.Target is not ("portable" or "windows" or "linux"))return Results.BadRequest(new{error="Explicit confirmed revision and registered target required"});
+        ContextInvocation? context=null;
+        if(request.Context is not null)
+        {
+            if(!request.Execute)return Results.BadRequest(new{error="Explicit context execution required"});
+            context=state.ValidateHomeContext(request.Context,request.Revision);
+        }
         lock(jobGate)
         {
             foreach(var prior in jobs.Values.Where(job=>job.Terminal&&job.Task.IsCompleted).OrderBy(job=>job.Sequence))
@@ -154,7 +161,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             if(jobs.Count>=24)return Results.Conflict(new{error="Wait for owned job finalization"});
             if(jobs.Values.Any(job=>job.Slot==slot&&!job.Terminal))return Results.Conflict(new{error="A project job is already active"});
             if(jobs.Values.Count(job=>!job.Terminal)>=4)return Results.Conflict(new{error="Too many active jobs"});
-            var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence);
+            var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence,context);
             jobs.TryAdd(job.Id,job);
             lock(job.Gate)job.Task=Task.Run(()=>Prepare(job,state));
             return Results.Json(new{id=job.Id});
@@ -173,13 +180,13 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             if(reviewed["revision"]?.GetValue<long>()!=job.Revision)throw new InvalidDataException("Source inspection revision differs");
             string? source=reviewed["sourceApproval"]?.GetValue<string>();
             if(source is not null&&!Hex(source))throw new InvalidDataException("Invalid source approval receipt");
-            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,snapshot.Approval,snapshot.Digest,source});
+            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,snapshot.Approval,snapshot.Digest,source,context=job.Context});
             lock(job.Gate)
             {
                 job.Cancel.Token.ThrowIfCancellationRequested();
                 job.Snapshot=snapshot;job.SourceApproval=source;job.Approval=digest;
                 job.State="awaiting-approval";job.Message="Waiting for exact host console approval";
-                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed},Web));
+                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed,context=job.Context},Web));
                 Console.WriteLine("HOME_APPROVE_COMMAND approve "+job.Id+" "+digest);
             }
         }
@@ -203,8 +210,11 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         try
         {
             var snapshot=job.Snapshot!;
-            var result=await Child(job,["--execute-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
-                job.Target,job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-"]);
+            var result=job.Context is { } context
+                ?await Child(job,["--execute-home-context-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    snapshot.Approval,job.Target,snapshot.Digest,job.SourceApproval??"-",JsonData.Digest(context)],JsonSerializer.Serialize(context,Web))
+                :await Child(job,["--execute-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
+                    job.Target,job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-"]);
             job.Cancel.Token.ThrowIfCancellationRequested();
             if(result.Code!=0||result.Truncated)throw new InvalidOperationException("Approved build/run failed: "+result.Err);
             var receipt=JsonNode.Parse(result.Out)??throw new InvalidDataException("Missing native build receipt");
@@ -213,8 +223,13 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 receipt["executed"]?.GetValue<bool>()!=job.Execute)
                 throw new InvalidDataException("Native receipt differs from approved job");
             string output=receipt["stdout"]?.GetValue<string>()??"";
+            if(job.Context is not null)
+            {
+                if(receipt["context"]?.GetValue<string>()!=JsonData.Digest(job.Context))throw new InvalidDataException("Context receipt differs");
+                output+="\nResult: "+(receipt["contextResult"]?.ToJsonString()??"null");
+            }
             if(output.Length>65536)output=output[..65536]+"\n[output truncated]";
-            Finish(job,"completed",job.Execute?"Approved Build/Run completed":"Approved Build completed",output);
+            Finish(job,"completed",job.Context is not null?"Approved context invocation completed":job.Execute?"Approved Build/Run completed":"Approved Build completed",output);
             // The exact private artifact path is host-only.
             Console.WriteLine("HOME_RESULT "+JsonSerializer.Serialize(new{job=job.Id,revision=job.Revision,artifact=receipt["output"]?.GetValue<string>()}));
         }
@@ -255,7 +270,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         }
         return(result.ToString(),truncated);
     }
-    static async Task<(int Code,string Out,string Err,bool Truncated)> Child(Job job,string[] args)
+    static async Task<(int Code,string Out,string Err,bool Truncated)> Child(Job job,string[] args,string? input=null)
     {
         job.Cancel.Token.ThrowIfCancellationRequested();
         var info=new ProcessStartInfo(Processes.DotNet()){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
@@ -265,6 +280,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         foreach(string key in new[]{"TMPDIR","TEMP","TMP"})info.Environment[key]=args[1];
         info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";info.Environment["MSBUILDDISABLENODEREUSE"]="1";
         using var process=Process.Start(info)??throw new IOException("Unable to start owned native build");
+        if(input is not null)await process.StandardInput.WriteAsync(input);
         process.StandardInput.Close();
         var stdout=ReadBounded(process.StandardOutput,8*1024*1024);
         var stderr=ReadBounded(process.StandardError,256*1024);
