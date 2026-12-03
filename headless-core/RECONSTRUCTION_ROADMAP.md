@@ -341,7 +341,8 @@ NativeAcceptance/COVERAGE.md for measured timings and concrete scope.
 Native I/O checkpoint: created C# and Blueprint primitive value/ref/out
 contracts now use the original native signature, typed caller storage
 and named out exports. In serial admitted graphs an exact previously
-executed output slot can supply a value or ref; root input storage can
+executed output slot can supply a value or ref in an existing call;
+new calls initially select mandatory/nominal/named-out storage; root input storage can
 be passed by ref, and generated root named exports are separately
 editable. No new execution-language model: one CLR return plus native
 out fields. Dependent producer removal is refused, grouped lifecycle

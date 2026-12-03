@@ -548,7 +548,14 @@ internal sealed class BlueprintInsertion
         string current=graph["entry"]!.GetValue<string>();
         while(nodes.TryGetValue(current,out var node)&&seen.Add(current))
         {
-            foreach(var output in NativeOutputs(node).Where(output=>SupportsType(output.Type)))
+            // Preserve the established insertion dependency boundary for
+            // ordinary primitive returns: editing an already-created call
+            // can bind these using PriorOutputs, but adding an unrelated
+            // primitive call must not retroactively stale another slot's
+            // proposal. Named out slots and nominal values are explicit
+            // insertion inputs; mandatory original result storage is stable.
+            foreach(var output in NativeOutputs(node).Where(output=>SupportsType(output.Type)&&
+                (output.IsOut||Nominal(output.Type)||SlotProducer(slot,current) is null)))
                 result.Add(new(OutputKey(current,output.Name),output.Type,Qualified(slot.Parent,current)+(output.Name=="return"?"":" · "+output.Name)));
             if(current==slot.From)return result;
             if(!links.TryGetValue(current,out var next))break;
@@ -564,7 +571,7 @@ internal sealed class BlueprintInsertion
     IEnumerable<RevisionTarget> SlotProducerGuards(Slot slot)=>PotentialOutputs(slot).Select(output=>SlotProducer(slot,output.Name))
         .OfType<Cell>().Select(cell=>cell.Presence);
     IEnumerable<RevisionTarget> PotentialInsertionDependents(Cell cell,Func<RevisionTarget,bool> contains)=>
-        cell.Inserted is { } inserted&&(inserted.KindConstant is not null||inserted.Call is { } call&&NativeOutputs(call).Any(output=>SupportsType(output.Type)))?
+        cell.Inserted is { } inserted&&(inserted.KindConstant is not null||inserted.Call is { } call&&NativeOutputs(call).Any(output=>output.IsOut&&SupportsType(output.Type)||Nominal(output.Type)))?
         ordered.Where(slot=>!contains(slot.Target)&&slot.Parent==inserted.Parent&&SlotProducerGuards(slot).Contains(cell.Presence))
             .Select(slot=>slot.Target):[];
 

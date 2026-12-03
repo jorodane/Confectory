@@ -3583,7 +3583,11 @@ convention and initializes each declared out in that initial source
 
 On supported native profiles, the serial call selector excludes out
 parameters from input bindings, shows all named outputs, and offers only
-exact-type preceding output slots or root inputs for ref arguments.
+exact-type root inputs, mandatory preceding result storage or admitted
+named/nominal output slots for ref arguments. Existing ordinary primitive
+return slots can also be selected when editing an already-confirmed call;
+new ordinary primitive call insertions do not change an unrelated
+insertion proposal’s dependency basis.
 Constants, wrong-type or nonexistent output names, forward/self
 references, and removal of a live producer are rejected. The native
 lowerer is the final structural proof: ref calls pass actual selected
