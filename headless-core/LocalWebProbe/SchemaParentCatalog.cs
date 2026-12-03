@@ -11,29 +11,70 @@ using Confectory.Headless.Core;
 // selected ancestry and compares the exact native field contracts.
 internal sealed class SchemaParentCatalog
 {
-    public const string Field="$schema-extends",UnsetPrefix="$inherited-unset:";
+    public const string Field="$schema-extends",UnsetPrefix="$inherited-unset:",ValuePrefix="$inherited-value:";
     public sealed record UnsetField(string Name,string Type,string Origin);
     readonly Dictionary<string,string[]> optionalConsumers;
     readonly Dictionary<string,string> optionalOwner;
+    readonly HashSet<string> writableOwners;
+    readonly Dictionary<string,long> epochs=new(StringComparer.Ordinal);
+    readonly Dictionary<string,HashSet<RevisionTarget>> populated=new(StringComparer.Ordinal);
+    readonly Dictionary<RevisionTarget,JsonElement> currentValues=[],previousValues=[];
+    TypedDataCatalog? validator;
+    public void AttachValidator(TypedDataCatalog? value)=>validator=value;
+    public static bool IsValue(RevisionTarget target)=>target.FieldId.StartsWith(ValuePrefix,StringComparison.Ordinal);
+    public string? ValueName(RevisionTarget target)
+    {
+        if(!IsValue(target)||!optionalOwner.TryGetValue(target.ObjectId,out var schema))return null;
+        string prefix=ValuePrefix+epochs[schema].ToString(System.Globalization.CultureInfo.InvariantCulture)+":";
+        return target.FieldId.StartsWith(prefix,StringComparison.Ordinal)?target.FieldId[prefix.Length..]:null;
+    }
+    RevisionTarget ValueTarget(string owner,string name)=>new(owner,ValuePrefix+epochs[optionalOwner[owner]].ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+name);
+    public bool CanEditValue(RevisionTarget target)
+    {
+        if(!writableOwners.Contains(target.ObjectId)||ValueName(target) is not { } name||
+            !optionalOwner.TryGetValue(target.ObjectId,out var schema)||schemas[schema].Fields.ContainsKey(name))return false;
+        var fields=Fields(schema);
+        return fields.Count-schemas[schema].Fields.Count<=32&&fields.ContainsKey(name);
+    }
+    public bool ValidValue(RevisionTarget target,JsonElement value)
+    {
+        if(!CanEditValue(target)||!TypedDataCatalog.Shape(value))return false;
+        if(!TypedDataCatalog.Local(value))return TypedDataCatalog.Text(value) is null;
+        var field=Fields(optionalOwner[target.ObjectId])[ValueName(target)!];
+        return validator?.ValidOptional(field,ValueName(target)!,target.ObjectId,value)==true;
+    }
+    public bool CanInitializeValue(RevisionTarget target,JsonElement value)=>ValidValue(target,value)&&TypedDataCatalog.Local(value);
+    public RevisionValue Value(RevisionTarget target,RevisionJournal journal)=>journal.Contains(target)?journal.Get(target):new(0,TypedDataCatalog.Envelope(false,null));
+    public JsonElement? PreviousValue(RevisionTarget target)=>previousValues.TryGetValue(target,out var prior)?prior:null;
+    public RevisionTarget[] ValueTargets(string schema)=>OptionalConsumers(schema).Where(writableOwners.Contains)
+        .SelectMany(owner=>UnsetFields(owner).Select(field=>ValueTarget(owner,field.Name))).Where(CanEditValue).ToArray();
+    public bool HasPopulated(string schema)=>populated.TryGetValue(schema,out var values)&&values.Count!=0;
+    public (string Owner,string Field,JsonElement Value)[] ConfirmedValues()=>populated.Values.SelectMany(list=>list)
+        .Select(target=>(target.ObjectId,ValueName(target)!,TypedDataCatalog.Native(currentValues[target])!.Value)).ToArray();
+    public string DisplayTarget(string owner,UnsetField field)
+    {
+        var target=ValueTarget(owner,field.Name);
+        return CanEditValue(target)?target.FieldId:UnsetPrefix+field.Name;
+    }
     readonly Dictionary<string,Element> schemas;
     readonly Dictionary<string,string> initialParents=new(StringComparer.Ordinal),parents=new(StringComparer.Ordinal),previous=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> children=new(StringComparer.Ordinal);
     readonly HashSet<string> targets=new(StringComparer.Ordinal),active;
-    SchemaParentCatalog(Dictionary<string,Element> schemas,HashSet<string> active,Dictionary<string,string[]> optionalConsumers)
+    SchemaParentCatalog(Dictionary<string,Element> schemas,HashSet<string> active,Dictionary<string,string[]> optionalConsumers,HashSet<string> writableOwners)
     {
-        this.schemas=schemas;this.active=active;this.optionalConsumers=optionalConsumers;
+        this.schemas=schemas;this.active=active;this.optionalConsumers=optionalConsumers;this.writableOwners=writableOwners;
         optionalOwner=optionalConsumers.SelectMany(pair=>pair.Value.Select(owner=>(owner,pair.Key)))
             .ToDictionary(row=>row.owner,row=>row.Key,StringComparer.Ordinal);
         foreach(var (id,schema) in schemas)
         {
             string parent=schema.Parent??"";
-            initialParents.Add(id,parent);parents.Add(id,parent);Count(parent,1);
+            initialParents.Add(id,parent);parents.Add(id,parent);epochs.Add(id,1);Count(parent,1);
         }
         foreach(string id in schemas.Keys)
             if(Effective(id,null) is not null)targets.Add(id);
     }
     void Count(string id,int delta){if(id.Length!=0)children[id]=checked(children.GetValueOrDefault(id)+delta);}
-    public static SchemaParentCatalog? Admit(Manifest project,IEnumerable<Element> admitted,bool integrated,bool activeProof=false,bool optionalProof=false)
+    public static SchemaParentCatalog? Admit(Manifest project,IEnumerable<Element> admitted,bool integrated,bool activeProof=false,bool optionalProof=false,bool writableProof=false)
     {
         if(!integrated)return null;
         var elements=admitted.ToArray();
@@ -45,7 +86,7 @@ internal sealed class SchemaParentCatalog
         var candidates=shape.Where(element=>!elements.Any(row=>ObjectCreationSpec.References(row,element.Id,includeParent:false)))
             .ToDictionary(element=>element.Id,StringComparer.Ordinal);
         var active=new HashSet<string>(StringComparer.Ordinal);
-        var optionalConsumers=new Dictionary<string,string[]>(StringComparer.Ordinal);
+        var optionalConsumers=new Dictionary<string,string[]>(StringComparer.Ordinal);var writableOwners=new HashSet<string>(StringComparer.Ordinal);
         if(activeProof)
         {
             var derivedObjects=elements.Where(row=>row.Kind=="object"&&row.Parent is not null).Select(row=>row.Parent!).ToHashSet(StringComparer.Ordinal);
@@ -76,7 +117,11 @@ internal sealed class SchemaParentCatalog
                         foreach(var child in childIndex[owner.Id])if(consumers.TryAdd(child.Id,child))queue.Enqueue(child);
                     if(consumers.Values.All(row=>PackPaths.Namespace(row.Id)==project.Namespace&&
                         row.Uses.Where(use=>use.Kind=="schema").All(use=>use.Id==schema.Id)))
+                    {
                         optionalConsumers.Add(schema.Id,consumers.Keys.Order(StringComparer.Ordinal).ToArray());
+                        if(writableProof&&consumers.Count<=32)
+                            foreach(var owner in consumers.Keys.Where(id=>!derivedObjects.Contains(id)))writableOwners.Add(owner);
+                    }
                 }
             }
         }
@@ -92,16 +137,16 @@ internal sealed class SchemaParentCatalog
             while(candidates.Remove(current,out var removed)&&removed.Parent is { } next)current=next;
         }
         if(candidates.Count==0)return null;
-        var result=new SchemaParentCatalog(candidates,active,optionalConsumers.Where(pair=>candidates.ContainsKey(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal));
+        var result=new SchemaParentCatalog(candidates,active,optionalConsumers.Where(pair=>candidates.ContainsKey(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal),writableOwners);
         return result.targets.Count==0?null:result;
     }
-    public static SchemaParentCatalog? Admit(ReconstructionInputs? inputs,bool activeProof=false,bool optionalProof=false)
+    public static SchemaParentCatalog? Admit(ReconstructionInputs? inputs,bool activeProof=false,bool optionalProof=false,bool writableProof=false)
     {
         if(inputs?.Selection is not { } selection||!ObjectCreationSpec.Integrated(selection.ObjectSchema))return null;
         var manifests=inputs.CatalogManifests().ToArray();
         // Native catalog admission on the build path. No per-save scan.
         var declarations=manifests.SelectMany(row=>row.Manifest.Elements.Values.Select(locator=>inputs.CatalogDeclaration(row.Path,locator)));
-        return Admit(manifests[0].Manifest,declarations,true,activeProof,optionalProof);
+        return Admit(manifests[0].Manifest,declarations,true,activeProof,optionalProof,writableProof);
     }
     // The native Registry.Effective rule is exact equality of
     // cardinality/kind/type for an overlapping inherited field. Only the
@@ -134,7 +179,7 @@ internal sealed class SchemaParentCatalog
         .Order(StringComparer.Ordinal).Prepend("").ToArray();
     public bool Valid(RevisionTarget target,JsonElement value)
     {
-        if(!IsTarget(target)||!CanEdit(target.ObjectId)||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=256} parent||
+        if(!IsTarget(target)||!CanEdit(target.ObjectId)||HasPopulated(target.ObjectId)||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=256} parent||
             parent.Length!=0&&(!targets.Contains(parent)||active.Contains(parent))||Effective(target.ObjectId,parent) is not { } next)return false;
         if(!active.Contains(target.ObjectId))return true;
         // Every effective field, including its declaring origin, must be
@@ -147,8 +192,12 @@ internal sealed class SchemaParentCatalog
             before.All(row=>next.TryGetValue(row.Key,out var field)&&field.Cardinality==row.Value.Cardinality&&
             field.Kind==row.Value.Kind&&field.Type==row.Value.Type&&field.Origin==row.Value.Origin);
     }
-    public bool ValidateCommit(RevisionCommit commit)=>!commit.Changes.Any(change=>change.Target.FieldId==Field)||
-        commit.Changes is [var change]&&Valid(change.Target,change.Value);
+    public bool ValidateCommit(RevisionCommit commit)
+    {
+        if(commit.Changes.Any(change=>IsValue(change.Target)))
+            return commit.Changes is [var value]&&ValidValue(value.Target,value.Value);
+        return !commit.Changes.Any(change=>change.Target.FieldId==Field)||commit.Changes is [var change]&&Valid(change.Target,change.Value);
+    }
     public IEnumerable<(string Id,TargetProjectField Field)> InitialFields()=>targets.Order(StringComparer.Ordinal)
         .Select(id=>(id,new TargetProjectField(Field,"string",true,JsonSerializer.SerializeToElement(initialParents[id]))));
     public void ObserveApplied(RevisionCommit commit)
@@ -157,7 +206,15 @@ internal sealed class SchemaParentCatalog
             if(IsTarget(change.Target))
             {
                 string id=change.Target.ObjectId,old=parents[id],next=change.Value.GetString()!;
-                previous[id]=old;Count(old,-1);parents[id]=next;Count(next,1);
+                previous[id]=old;Count(old,-1);parents[id]=next;Count(next,1);epochs[id]=checked(change.BaseVersion+1);
+            }
+            else if(IsValue(change.Target))
+            {
+                previousValues[change.Target]=currentValues.GetValueOrDefault(change.Target,TypedDataCatalog.Envelope(false,null));
+                currentValues[change.Target]=change.Value.Clone();
+                string schema=optionalOwner[change.Target.ObjectId];
+                if(!populated.TryGetValue(schema,out var list))populated.Add(schema,list=[]);
+                if(TypedDataCatalog.Local(change.Value))list.Add(change.Target);else list.Remove(change.Target);
             }
     }
     public string[] OptionalConsumers(string schema)=>optionalConsumers.GetValueOrDefault(schema,[]);

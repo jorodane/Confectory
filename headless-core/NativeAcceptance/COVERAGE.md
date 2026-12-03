@@ -445,3 +445,35 @@ scalar journal frame 226 bytes at both sizes. Connect includes the new
 authorized nominal type metadata. Unpaired Linux timing, not a performance
 improvement claim. Native Windows execution remains unverified for this
 slice.
+
+### Created compound member paths, optional inherited values, native Kind
+
+- Expanded `nominal-authoring`: create a native Kind using stable member
+  IDs, cross-kind draft collision rebuttal, exact generated CLR source and
+  numeric reservation preservation on display-only reorder/rename, reject
+  changing IDs. Use the confirmed Kind in native schemas; simultaneous
+  disjoint named member edits on a newly created compound object store one
+  frame each, root structural conflict retains the peer's child draft,
+  grouped Undo after restart restores the exact latest signed64 and named
+  member data. Actual private native Build verifies Kind and typed object
+  declarations. Source bytes unchanged. Reference-bearing retirement
+  remains refused, not a verified reference-aware deletion implementation.
+- Expanded `active-schema-inheritance`: two direct local leaf consumers
+  independently populate inherited primitive optional values, actual Build
+  checks them and the ancestor's unset value; populated values block parent
+  changes; restart, release both, dirty child-only peer rebut/consent,
+  old epoch draft preservation, stale write refusal, parent Undo and
+  detach. Original bytes remain identical.
+- Existing fixed typed creation, compound paths, closed-proof removal,
+  history and all preceding behavior still pass.
+
+Focused Linux browser runs: nominal-authoring 26.7s,
+active-schema-inheritance 29.3s. Final cumulative Linux NativeAcceptance:
+**45 PASS / two PERF / 715.1s**, 83 owned descendants reaped, zero
+remaining. Linux syscall audit found no ordinary source opens after
+readiness, compiler process or project DLL access. Median 15/405 objects:
+admission 838.031/1527.256ms; warm reopen 3.2/3.1ms; six parallel editable
+17.55/14.45ms; durable ACK 5.35/4.8ms (p95 142.1/126.5ms);
+peer visible 137.3/131.65ms. Warm selected object response 595 bytes,
+Save response 132 bytes, scalar journal frame 226 bytes for both sizes.
+These are unpaired Linux measurements, not a performance claim.

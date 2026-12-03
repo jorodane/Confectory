@@ -45,6 +45,8 @@ internal sealed class ObjectCreationSpec
     TypedDataCatalog? typed;
     public bool HasFixed=>fixedSchemas.Count!=0;
     public bool NominalAuthoring=>typed?.AuthoringEnabled==true;
+    public bool DynamicPaths {get;private set;}
+    public void EnableDynamicPaths(){if(NominalAuthoring)DynamicPaths=true;}
     public TypedDataCatalog.TypeChoice[] TypeChoices()=>NominalAuthoring?typed!.TypeChoices():[];
     public void EnableNominal(TypedDataCatalog catalog)
     {
@@ -193,6 +195,13 @@ internal sealed class ObjectCreationSpec
             {
                 if(!IsReuse(key))typed!.RegisterCreatedSchema(schema,Definition(commit.Changes[0].Value));
                 typed!.RegisterCreatedObject(Id(key),schema);
+                if(DynamicPaths)
+                {
+                    var definition=IsReuse(key)?commit.Changes[^1].Value.Deserialize<EvolutionState>()!.Fields:Definition(commit.Changes[0].Value);
+                    var values=commit.Changes.Where(change=>change.Target.ObjectId==Id(key)&&definition.ContainsKey(change.Target.FieldId))
+                        .ToDictionary(change=>change.Target.FieldId,change=>change.Value,StringComparer.Ordinal);
+                    typed.RegisterCreatedPaths(schema,Id(key),definition,values);
+                }
             }
         }
         if(IsField(key))return;
@@ -458,6 +467,7 @@ internal sealed class ObjectCreationSpec
             properties.All(property => Fields.TryGetValue(property.Name, out var type) && TargetProjectBaseline.AdmissibleEdit(type, property.Value));
     }
     public bool ValidField(RevisionTarget target, JsonElement value) =>
+        (DynamicPaths&&ObjectName(target.ObjectId) is not null&&target.FieldId.StartsWith(TypedDataCatalog.PathPrefix,StringComparison.Ordinal)&&TypedDataCatalog.Shape(value))||
         ((importedSchemas.ContainsKey(target.ObjectId)||fixedSchemas.ContainsKey(target.ObjectId))&&target.FieldId==Evolution&&value.ValueKind==JsonValueKind.Object)||
         (importedConsumers.ContainsKey(target.ObjectId)&&CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value)))||
         ObjectName(target.ObjectId) is not null &&
@@ -475,7 +485,8 @@ internal sealed class ObjectCreationSpec
         string key=MarkerName(target)??throw new InvalidOperationException("Creation target required");
         var initial=Initial(value);
         return [new(target,0,value),..(Pair?Claims(key).Select(claim=>new RevisionChange(claim,0,JsonSerializer.SerializeToElement(key))):[]),
-            ..initial.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new RevisionChange(new(Id(key),row.Key),0,row.Value))];
+            ..initial.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new RevisionChange(new(Id(key),row.Key),0,row.Value)),
+            ..DynamicPaths?typed!.InitialCreatedPaths(SchemaFor(key),Id(key),Definition(value),initial):[]];
     }
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,RevisionValue?> get)
     {
@@ -537,6 +548,8 @@ internal sealed class ObjectCreationSpec
                 properties.Any(row=>!ValidValue(fields[row.Name],Id(key),row.Value,schema.Id,row.Name)))return null;
             changes.Add(new(new(Id(key),Claim),0,JsonSerializer.SerializeToElement(key)));
             changes.AddRange(properties.OrderBy(row=>row.Name,StringComparer.Ordinal).Select(row=>new RevisionChange(new(Id(key),row.Name),0,row.Value)));
+            if(DynamicPaths)changes.AddRange(typed!.InitialCreatedPaths(schema.Id,Id(key),fields,
+                properties.ToDictionary(row=>row.Name,row=>row.Value,StringComparer.Ordinal)));
             consumers++;
         }
         else
@@ -621,6 +634,7 @@ internal sealed class ObjectCreationSpec
                 return state.ContainsKey(change.Target)&&View("field:"+imported.Name+":_",item=>state.TryGetValue(item,out var found)?found:null) is { } current&&
                     !(current.Deleted?.Contains(change.Target.ObjectId,StringComparer.Ordinal)??false)&&current.Fields.TryGetValue(change.Target.FieldId,out var importedType)&&TargetProjectBaseline.AdmissibleEdit(importedType,change.Value);
             if(ObjectName(change.Target.ObjectId) is not { } name)return true;
+            if(DynamicPaths&&typed?.IsPath(change.Target)==true)return state.ContainsKey(change.Target);
             if(!Pair)return state.ContainsKey(Marker(name)) && state.ContainsKey(change.Target);
             if(change.Target.FieldId is Claim or Evolution or ObjectArchive || change.Target.FieldId.StartsWith(ArchivePrefix,StringComparison.Ordinal) || !state.ContainsKey(change.Target) ||
                 !state.TryGetValue(new(change.Target.ObjectId,Claim),out var claim) ||
@@ -640,7 +654,11 @@ internal sealed class ObjectCreationSpec
         Pair && journal.Contains(new(id,Claim)) &&
         journal.Get(new(id,Claim)).Value.GetString() is { } key && Id(key)==id ? SchemaFor(key) : null;
     public TargetProjectField[] ObjectFields(RevisionJournal journal,string name) => ConfirmedDefinition(journal,name).Select(pair =>
-        new TargetProjectField(pair.Key,pair.Value,true,journal.Get(new(Id(name),pair.Key)).Value)).ToArray();
+        new TargetProjectField(pair.Key,pair.Value,true,(typed?.IsGroup(new(Id(name),pair.Key))==true?
+            typed.Project(new(Id(name),pair.Key),journal):journal.Get(new(Id(name),pair.Key))).Value)).ToArray();
+    public TargetProjectField[] PathFields(RevisionJournal journal,string name)=>!DynamicPaths?[]:
+        typed!.Fields(Id(name)).Where(field=>typed.IsPath(new(Id(name),field.Name)))
+            .Select(field=>field with{Value=journal.Get(new(Id(name),field.Name)).Value}).ToArray();
 
     public void Materialize(string manifest, string name, IReadOnlyDictionary<string,string> definition, IReadOnlyDictionary<string,JsonElement> values, Dictionary<string,byte[]> files,bool present=true)
     {

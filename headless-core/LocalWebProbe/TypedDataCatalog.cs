@@ -12,7 +12,7 @@ internal sealed class TypedDataCatalog
     public const string Type="typed-data",Prefix="$data:",DefaultPrefix="$default:",PathPrefix="$path:";
     const int MaxText=16384;
     public sealed record Entry(RevisionTarget Target,string Field,SchemaField Contract,TargetProjectField Descriptor,
-        bool CanInherit,string? Fallback,string? FallbackOrigin,bool IsDefault=false);
+        bool CanInherit,string? Fallback,string? FallbackOrigin,bool IsDefault=false,bool RawRoot=false);
     readonly Registry registry;
     readonly HashSet<string> capturedIds;
     readonly HashSet<string> immutableSchemas=new(StringComparer.Ordinal),nominalSchemas=new(StringComparer.Ordinal),kindIds=new(StringComparer.Ordinal);
@@ -103,6 +103,18 @@ internal sealed class TypedDataCatalog
         catch(Exception error) when(error is JsonException or BuildError or InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException){return false;}
         finally{if(added)RemoveSynthetic(candidate!);}
     }
+    public void RegisterKind(Element element)
+    {
+        if(!authoringEnabled||element.Kind!="enum")throw new InvalidDataException("Unadmitted Kind");
+        _=InformationEnums.Generate(element);AddSynthetic(element);kindIds.Add(element.Id);
+    }
+    public void UpdateKind(Element element)
+    {
+        if(!authoringEnabled||!kindIds.Contains(element.Id)||capturedIds.Contains(element.Id)||
+            InformationEnums.Generate(registry.Get(element.Id,"enum")).Source!=InformationEnums.Generate(element).Source)
+            throw new InvalidDataException("Kind contract changed");
+        registry.Elements[element.Id]=element;registry.BeginReadProjection(_=>{});
+    }
     public void RegisterCreatedSchema(string id,IReadOnlyDictionary<string,string> fields)
     {
         if(!authoringEnabled)return;
@@ -154,44 +166,79 @@ internal sealed class TypedDataCatalog
     public bool IsGrouped(RevisionTarget target)=>IsGroup(target)||IsPath(target);
     public string? PathCaption(RevisionTarget target)=>paths.TryGetValue(target,out var path)?
         entries[path.Root].Field+" / "+string.Join(" / ",path.Segments):null;
+    // Derive the same path identities for admitted roots and new objects.
+    // Initial dynamic leaf values are part of the creation transaction, so
+    // replay can verify them before publishing any new field descriptor.
+    sealed record DerivedPath(Entry Entry,PathMember Member);
+    IEnumerable<DerivedPath> DerivePaths(Entry root)
+    {
+        if(Visual(root) is null)yield break;
+        var members=new List<(string[] Segments,SchemaField Contract)>();
+        void Walk(SchemaField field,string[] prefix)
+        {
+            if(field is {Kind:"compound",Cardinality:"single"})
+                foreach(var (name,child) in registry.Effective(field.Type).Fields)Walk(child,[..prefix,name]);
+            else members.Add((prefix,field));
+        }
+        Walk(root.Contract,[]);
+        if(members.Count is <1 or >64)yield break;
+        foreach(var (segments,contract) in members)
+        {
+            var target=new RevisionTarget(root.Target.ObjectId,PathPrefix+root.Field+"/"+string.Join("/",segments));
+            if(target.FieldId.Length>256)continue;
+            var member=new PathMember(root.Target,segments);
+            var value=Extract(RootEnvelope(root,root.Descriptor.Value),member);
+            var descriptor=new TargetProjectField(target.FieldId,Type,true,value);
+            yield return new(new(target,segments[^1],contract,descriptor,false,null,null),member);
+        }
+    }
+    void AddPaths(Entry root,DerivedPath[] derived)
+    {
+        if(derived.Length==0)return;
+        if(root.RawRoot)AddEntry(root);
+        foreach(var path in derived)
+        {
+            paths.Add(path.Entry.Target,path.Member);AddEntry(path.Entry);
+            if(!groups.TryGetValue(root.Target,out var list))groups.Add(root.Target,list=[]);
+            list.Add(path.Entry.Target);
+        }
+    }
+    void AddEntry(Entry entry)
+    {
+        entries.Add(entry.Target,entry);
+        if(!byOwner.TryGetValue(entry.Target.ObjectId,out var list))byOwner.Add(entry.Target.ObjectId,list=[]);
+        list.Add(entry);
+    }
     public void EnablePaths()
     {
         if(pathsEnabled)return;
         pathsEnabled=true;
         foreach(var root in entries.Values.Where(entry=>!entry.IsDefault&&!entry.CanInherit&&entry.Descriptor.Writable&&
             entry.Contract is {Kind:"compound",Cardinality:"single"}&&Local(entry.Descriptor.Value)).ToArray())
+            AddPaths(root,DerivePaths(root).ToArray());
+    }
+    IEnumerable<Entry> CreatedRoots(string schema,string owner,IReadOnlyDictionary<string,string> definition,IReadOnlyDictionary<string,JsonElement> values)
+    {
+        foreach(var (field,type) in definition.OrderBy(row=>row.Key,StringComparer.Ordinal))
         {
-            var visual=Visual(root);
-            if(visual is null)continue;
-            var members=new List<(string[] Segments,SchemaField Contract)>();
-            void Walk(SchemaField field,string[] prefix)
-            {
-                // A nested compound with a named schema is a namespace for
-                // descendants. A collection, even of compounds, is one leaf.
-                if(field is {Kind:"compound",Cardinality:"single"})
-                {
-                    foreach(var (name,child) in registry.Effective(field.Type).Fields)Walk(child,[..prefix,name]);
-                }
-                else members.Add((prefix,field));
-            }
-            Walk(root.Contract,[]);
-            if(members.Count is <1 or >64)continue;
-            var rootValue=root.Descriptor.Value;
-            foreach(var (segments,contract) in members)
-            {
-                var target=new RevisionTarget(root.Target.ObjectId,PathPrefix+root.Field+"/"+string.Join("/",segments));
-                if(target.FieldId.Length>256)continue;
-                var member=new PathMember(root.Target,segments);
-                var value=Extract(rootValue,member);
-                var descriptor=new TargetProjectField(target.FieldId,Type,true,value);
-                paths.Add(target,member);
-                entries.Add(target,new(target,segments[^1],contract,descriptor,false,null,null));
-                byOwner[target.ObjectId].Add(entries[target]);
-                if(!groups.TryGetValue(root.Target,out var list))groups.Add(root.Target,list=[]);
-                list.Add(target);
-            }
+            SchemaField? contract=null;
+            if(CreatedValue.TryNominal(type,out var nominal))
+                contract=new(nominal.Cardinality,nominal.Kind,nominal.Id,schema,new());
+            else if(IsFixedType(type))
+                contract=registry.Get(schema,"schema").Fields.GetValueOrDefault(field);
+            if(contract is not {Kind:"compound",Cardinality:"single"}||!values.TryGetValue(field,out var value)||!FixedShape(value))continue;
+            var target=new RevisionTarget(owner,field);
+            yield return new(target,field,contract,new(field,type,true,value),false,null,null,RawRoot:true);
         }
     }
+    public RevisionChange[] InitialCreatedPaths(string schema,string owner,IReadOnlyDictionary<string,string> definition,IReadOnlyDictionary<string,JsonElement> values)=>
+        CreatedRoots(schema,owner,definition,values).SelectMany(DerivePaths).Select(path=>new RevisionChange(path.Entry.Target,0,path.Entry.Descriptor.Value)).ToArray();
+    public void RegisterCreatedPaths(string schema,string owner,IReadOnlyDictionary<string,string> definition,IReadOnlyDictionary<string,JsonElement> values)
+    {
+        foreach(var root in CreatedRoots(schema,owner,definition,values))AddPaths(root,DerivePaths(root).ToArray());
+    }
+    static JsonElement RootEnvelope(Entry root,JsonElement value)=>root.RawRoot?Envelope(true,value.GetString()):value;
+    JsonElement RootEnvelope(RevisionTarget root,JsonElement value)=>RootEnvelope(entries[root],value);
     // Extraction/merge copies only the selected field; not an unrelated
     // declaration. Raw JSON numbers remain JsonNode-backed exact tokens.
     static JsonElement Extract(JsonElement root,PathMember member)
@@ -204,8 +251,10 @@ internal sealed class TypedDataCatalog
     }
     JsonElement Project(RevisionTarget root,Func<RevisionTarget,JsonElement> get)
     {
-        var value=get(root);
-        if(!groups.TryGetValue(root,out var members)||Text(value) is not { } text)return value;
+        var raw=get(root);
+        if(!groups.TryGetValue(root,out var members))return raw;
+        var value=RootEnvelope(root,raw);
+        if(Text(value) is not { } text)return raw;
         JsonNode? tree=null;
         foreach(var target in members)
         {
@@ -220,7 +269,7 @@ internal sealed class TypedDataCatalog
             if(!Local(leaf))throw new InvalidDataException("Absent path differs from root structure");
             ((JsonObject)node)[member.Segments[^1]]=JsonNode.Parse(Text(leaf)!);
         }
-        return tree is null?value:Envelope(true,tree.ToJsonString());
+        return tree is null?raw:entries[root].RawRoot?JsonSerializer.SerializeToElement(tree.ToJsonString()):Envelope(true,tree.ToJsonString());
     }
     public RevisionValue Project(RevisionTarget target,RevisionJournal journal)
     {
@@ -248,7 +297,7 @@ internal sealed class TypedDataCatalog
         var changes=new List<RevisionChange>{new(target,prior.Version,value)};
         foreach(var member in members)
         {
-            var next=Extract(value,paths[member]);var current=get(member);
+            var next=Extract(RootEnvelope(target,value),paths[member]);var current=get(member);
             if(!JsonElement.DeepEquals(current.Value,next))changes.Add(new(member,current.Version,next));
         }
         return changes.ToArray();
@@ -437,13 +486,13 @@ internal sealed class TypedDataCatalog
     public void ObserveApplied(RevisionCommit commit)
     {
         JsonElement Current(RevisionTarget key)=>latest.TryGetValue(key,out var value)?value:entries[key].Descriptor.Value;
-        var changedRoots=commit.Changes.Select(change=>paths.TryGetValue(change.Target,out var path)?path.Root:change.Target)
+        var changedRoots=commit.Changes.Where(change=>change.BaseVersion>0).Select(change=>paths.TryGetValue(change.Target,out var path)?path.Root:change.Target)
             .Where(IsGroup).Distinct().ToArray();
         foreach(var root in changedRoots)previous[root]=Project(root,Current);
         foreach(var change in commit.Changes)
             if(entries.TryGetValue(change.Target,out var entry))
             {
-                if(!IsGroup(change.Target))previous[change.Target]=Current(change.Target);
+                if(change.BaseVersion>0&&!IsGroup(change.Target))previous[change.Target]=Current(change.Target);
                 latest[change.Target]=change.Value.Clone();
             }
     }
@@ -514,9 +563,24 @@ internal sealed class TypedDataCatalog
     // Check only the selected immutable field contract and proposed values.
     // SchemaContracts owns type/cardinality/dependency/reference semantics;
     // explicit function reference edits keep the existing context-free guard.
+    public bool ValidOptional(SchemaField contract,string field,string owner,JsonElement envelope)
+    {
+        if(!Shape(envelope)||!Local(envelope)||Text(envelope) is not { } text||contract.Kind!="general"||contract.Cardinality!="single")return false;
+        try
+        {
+            var datum=SchemaContracts.FromTransport(DecodeText(text),owner);
+            _=SchemaContracts.Validate(registry,contract.Origin,new Dictionary<string,SchemaDatum>{{field,datum}});
+            return true;
+        }
+        catch(Exception error) when(error is JsonException or BuildError or InvalidOperationException or ArgumentException or KeyNotFoundException){return false;}
+    }
     public bool Valid(RevisionTarget target,JsonElement value)
     {
-        if(!entries.TryGetValue(target,out var entry)||!entry.Descriptor.Writable||!Shape(value))return false;
+        if(!entries.TryGetValue(target,out var entry)||!entry.Descriptor.Writable)return false;
+        if(entry.RawRoot)
+            return IsFixedType(entry.Descriptor.Type)?ValidFixed(entry.Descriptor.Type,target.ObjectId,value):
+                ValidAuthored(entry.Contract.Origin,entry.Field,entry.Descriptor.Type,target.ObjectId,value);
+        if(!Shape(value))return false;
         if(!Local(value))return (entry.CanInherit||IsPath(target))&&Text(value)==entry.Fallback;
         if(Text(value) is not { } text)return false;
         try

@@ -5,16 +5,14 @@ sealed partial class Scenarios
     public async Task NominalAuthoring()
     {
         string source=Path.Combine(tools.Root,"nominal-authoring"),store=source+"-store",anchor=Id("Anchorone"),
-            kind=Id("Mood"),part=Id("PartSchema"),targetSchema=Id("Targetkind"),target=Id("Targetobject"),
+            kind=Id("Newkind"),part=Id("PartSchema"),targetSchema=Id("Targetkind"),target=Id("Targetobject"),
             ownerSchema=Id("Ownerkind"),owner=Id("Ownerobject"),second=Id("Secondtarget"),partObject=Id("Partobject"),other=Id("Other");
         await tools.Emit(source);
         Append(source,"project.cproj","""
-            element Mood enum "mood.celem";
             element PartSchema schema "part-schema.celem";
             """);
-        var members=new[]{new{id="ready",name="Ready"},new{id="done",name="Done"}};
-        var numbers=new Dictionary<string,int>{{"ready",12},{"done",23}};
-        Write(source,"mood.celem",$"enum {kind} {{ value editorEnumProfile=\"nominal-members-native-v2\"; value editorEnumValues={J(J(members))}; value editorEnumNumbers={J(J(numbers))}; }}");
+        string members=J(new[]{new{id="ready",name="Ready"},new{id="done",name="Done"}});
+        string renamed=J(new[]{new{id="done",name="Completed"},new{id="ready",name="Ready now"}});
         Write(source,"part-schema.celem",$"schema {part} {{ field Code single general long; field Name single general string; value editorInformationDefaults = \"typed-json-v1\"; }}");
         // The original compound use makes its type contract immutable for
         // the captured admission proof. It is not a generic CLR name.
@@ -25,12 +23,31 @@ sealed partial class Scenarios
             dynamicRef="native:single:reference:"+targetSchema,dynamicCompound="native:single:compound:"+targetSchema,
             enumArray="native:multiple:enum:"+kind;
         const string initialPart="{\"Code\":9223372036854775807,\"Name\":\"new\"}";
-        string nested="{\"Mood\":\"ready\",\"Part\":"+initialPart+"}",link="{\"$ref\":"+J(target)+"}",linkSecond="{\"$ref\":"+J(second)+"}";
+        string nested="{\"Mood\":\"ready\",\"Part\":"+initialPart+"}",merged="{\"Mood\":\"done\",\"Part\":{\"Code\":9223372036854775807,\"Name\":\"changed\"}}",link="{\"$ref\":"+J(target)+"}",linkSecond="{\"$ref\":"+J(second)+"}";
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
             foreach(var page in new[]{p,q,r})await page.Open(anchor);
             await Monitor(p);await Monitor(q);
+            string kindForm=Page.Field(anchor,"kind:new");
+            await p.Fill(kindForm+".querySelector('[data-part=\"kind-name\"]')","Newkind");
+            await p.Fill(kindForm+".querySelector('[data-part=\"kind-members\"]')",members);
+            await FormMode(q,anchor,"pair","Newkind","Collisionobject");await Define(q,anchor,0,"Count","int","1");
+            await Rebut(p,q,anchor,"kind:new",anchor,"object:new",store);
+            await q.Button(anchor,"object:new","초안 취소");
+            await p.Button(anchor,"kind:new");await r.Wait(Listed(kind));
+            foreach(var page in new[]{p,q,r})await page.Open(kind);
+            await r.Confirm(kind,"$kind-members",members);
+            var initialContract=Parse((await p.Eval(Page.State(kind,"$definition")+".input.value")).S())["contract"]!;
+            string shape=initialContract["shapeHash"].S();
+            await p.Input(kind,"$kind-members",renamed);
+            await RejectSubmit(p,kind,"$kind-members",J(new[]{new{id="different",name="Different"}}),store,"Invalid field value");
+            await p.Button(kind,"$kind-members");await r.Confirm(kind,"$kind-members",renamed);
+            await r.Wait("JSON.parse("+Page.State(kind,"$definition")+".input.value).contract.members.some(m=>m.name==='Completed')");
+            var afterContract=Parse((await r.Eval(Page.State(kind,"$definition")+".input.value")).S())["contract"]!;
+            That(afterContract["shapeHash"].S()==shape&&afterContract["members"]!.AsArray().Single(row=>row!["id"].S()=="ready")!["value"].I()==1&&
+                afterContract["members"]!.AsArray().Single(row=>row!["id"].S()=="done")!["value"].I()==2,"Kind display reorder changed CLR identity");
+            await p.Wait("nominalAuthoringChoices.some(choice=>choice.type==="+J(enumType)+")");
             await FormMode(p,anchor,"pair","Targetkind","Targetobject");
             await Define(p,anchor,0,"Mood",enumType,J("wrong-member"));
             await Define(p,anchor,1,"Part",compoundType,initialPart);
@@ -55,6 +72,27 @@ sealed partial class Scenarios
             await p.Open(owner);await q.Open(owner);
             await p.Input(owner,"Link",linkSecond);await RejectSubmit(p,owner,"Link","{\"$ref\":"+J(Id("Other"))+"}",store,"Invalid field value");
             await p.Button(owner,"Link");await r.Confirm(owner,"Link",linkSecond);
+            // The just-created native compound root uses the same stable
+            // path journal as captured compound values, not a special
+            // whole-value save. Both browsers may submit independent leaves.
+            const string moodPath="$path:Nested/Mood",namePath="$path:Nested/Part/Name",widePath="$path:Nested/Part/Code";
+            foreach(var page in new[]{p,q,r})await page.Confirm(owner,"Nested",nested);
+            await p.Input(owner,moodPath,J("done"));await q.Input(owner,namePath,J("changed"));
+            await p.Button(owner,moodPath);await q.Button(owner,namePath);
+            foreach(var page in new[]{p,q,r})
+            {
+                await page.Confirm(owner,"Nested",merged);await page.Confirm(owner,widePath,Datum(true,"9223372036854775807"));
+            }
+            var memberFrames=Frames(store).TakeLast(2).ToArray();
+            That(memberFrames.All(frame=>frame.Commit["Changes"]!.AsArray().Count==1&&frame.Commit["Changes"]![0]!["Target"]!["FieldId"].S().StartsWith("$path:Nested/",StringComparison.Ordinal)),
+                "New compound member save rewrote the root");
+            // Parent/child conflict is still explicit. Remove the subtree
+            // only after consent, and keep the unsaved child draft intact.
+            await p.Input(owner,"Nested","{\"Mood\":\"done\"}");await q.Input(owner,widePath,"-1");
+            await Rebut(p,q,owner,"Nested",owner,"Nested",store);
+            await Consent(p,q,owner,"Nested",owner,"Nested");
+            foreach(var page in new[]{p,q,r})await page.Confirm(owner,"Nested","{\"Mood\":\"done\"}");
+            That((await q.Eval(Page.State(owner,widePath)+".dirty&&"+Page.State(owner,widePath)+".input.disabled"))!.GetValue<bool>(),"New compound removed member draft lost");
             // The same confirmed registry index also resolves the target
             // through an existing structured reference field's native proof.
             await FormMode(p,anchor,"reuse","PartSchema","Partobject");
@@ -72,26 +110,30 @@ sealed partial class Scenarios
         int revision=Frames(store).Count;Directory.Move(source,source+"-offline");
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
-            await using var p=await Login(server,"writerA");await p.Open(owner);await p.Open(target);await p.Open(second);
-            await p.Confirm(owner,"Link",linkSecond);await p.Confirm(owner,"Nested",nested);await p.Confirm(target,"Mood",J("ready"));
+            await using var p=await Login(server,"writerA");await p.Open(owner);await p.Open(target);await p.Open(second);await p.Open(kind);await p.Confirm(kind,"$kind-members",renamed);
+            await p.Confirm(owner,"Link",linkSecond);await p.Confirm(owner,"Nested","{\"Mood\":\"done\"}");await p.Confirm(target,"Mood",J("ready"));
+            await p.Button(owner,"Nested","값 그룹 Undo 저장");await p.Confirm(owner,"Nested",merged);
             await p.Save(second,"Mood",J("ready"),J("ready"));
         }
-        var receipt=await Build(store,revision+1,digest,"portable");
+        var receipt=await Build(store,revision+2,digest,"portable");
         try
         {
             string output=receipt["output"].S();
+            string kindDeclaration=File.ReadAllText(Path.Combine(output,"overlay-kind-Newkind.celem"));
+            That(kindDeclaration.Contains("Completed",StringComparison.Ordinal)&&kindDeclaration.Contains("editorEnumNumbers",StringComparison.Ordinal),"Native Kind metadata not reconstructed");
             string targetDeclaration=File.ReadAllText(Path.Combine(output,"overlay-object-Targetkind.celem")),ownerDeclaration=File.ReadAllText(Path.Combine(output,"overlay-object-Ownerkind.celem"));
             That(targetDeclaration.Contains("field Mood single enum "+kind,StringComparison.Ordinal)&&targetDeclaration.Contains("field Part single compound "+part,StringComparison.Ordinal)&&
                 ownerDeclaration.Contains("field Link single reference "+targetSchema,StringComparison.Ordinal)&&ownerDeclaration.Contains("field Nested single compound "+targetSchema,StringComparison.Ordinal)&&
                 ownerDeclaration.Contains("field Kinds multiple enum "+kind,StringComparison.Ordinal),"Native authored schema grammar differs");
             var actual=Element(receipt,owner)["typedData"]!;
             That(actual["Link"]!["reference"].S()==second&&actual["Nested"]!["members"]!["Part"]!["members"]!["Code"]!["scalar"]!.GetValue<long>()==long.MaxValue&&
+                actual["Nested"]!["members"]!["Part"]!["members"]!["Name"]!["scalar"].S()=="changed"&&actual["Nested"]!["members"]!["Mood"]!["scalar"].S()=="done"&&
                 actual["Kinds"]!["items"]![1]!["scalar"].S()=="done"&&Element(receipt,second)["typedData"]!["Mood"]!["scalar"].S()=="ready"&&
                 Element(receipt,other)["typedData"]!["Links"]!["items"]![0]!["reference"].S()==partObject,
                 "Actual native authored data differs");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("native new compound/reference/Kind schema contracts, prior confirmed dynamic schema and object reference identity, incompatible/stale lifetime refusal, replay and actual native Build");
+        pass("native Kind creation and stable display edit, new compound/reference/Kind schema contracts, independent new compound member deltas and grouped Undo, prior confirmed dynamic schema and object reference identity, incompatible/stale lifetime refusal, replay and actual native Build");
     }
 }

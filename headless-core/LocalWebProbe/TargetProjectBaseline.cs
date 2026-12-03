@@ -18,7 +18,10 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FixedTypedCreation=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ActiveSchemaParents=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NominalAuthoring=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool OptionalSchemaInheritance=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool OptionalSchemaInheritance=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool DynamicCompoundPaths=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool WritableOptionalInheritance=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAuthoring=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -180,7 +183,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         {
             if(typed is not null)
             {
-                if(nominalAuthoring)creation.EnableNominal(typed);
+                if(nominalAuthoring){creation.EnableNominal(typed);creation.EnableDynamicPaths();}
                 else creation.EnableFixed(typed);
                 fixedTypedCreation=creation.HasFixed;
             }
@@ -192,7 +195,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         if(typed?.HasDefaults==true)projection=[..projection,..typed.DefaultObjects()];
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -246,7 +249,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if(FixedTypedCreation||NominalAuthoring)
         {
             if(creation is null||TypedData() is not { } catalog)throw new InvalidDataException("Captured typed creation required");
-            if(NominalAuthoring)creation.EnableNominal(catalog);
+            if(NominalAuthoring){creation.EnableNominal(catalog);if(DynamicCompoundPaths)creation.EnableDynamicPaths();}
             else creation.EnableFixed(catalog);
             if(NominalAuthoring&&!creation.NominalAuthoring)throw new InvalidDataException("Captured nominal authoring proof missing");
             if(FixedTypedCreation&&!creation.HasFixed)throw new InvalidDataException("Fixed typed creation proof missing");

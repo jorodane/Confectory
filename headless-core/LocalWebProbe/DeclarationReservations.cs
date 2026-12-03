@@ -3,13 +3,14 @@ using Confectory.Headless.Core;
 // Existing native declaration receipts remain unchanged. A virtual shared
 // claim identity composes their distinct exact journal layouts in the
 // combined scope; replay rejects name reuse in either direction.
-internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null)
+internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null)
 {
-    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null;
-    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
+    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null||kinds is not null;
+    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor,kinds?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
     public RevisionTarget[] Claims(RevisionTarget target)
     {
         if(!Combined)return [];
+        if(kinds?.Marker(target) is not null)return kinds.Claims(target);
         if(semantic?.Marker(target) is not null)return semantic.Claims(target);
         if(functions?.MarkerName(target) is { } name)return [new(functions.ContractTarget(name).ObjectId,"$declaration")];
         return objects?.DeclarationClaims(target)??[];
@@ -22,6 +23,15 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
     public bool Overlaps(RevisionTarget left,RevisionTarget right)=>Claims(left).Intersect(Claims(right)).Any();
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(kinds is not null)
+        {
+            if(commit.Changes.Any(change=>kinds.Marker(change.Target) is not null))
+                return kinds.ValidateCreation(commit,state);
+            if(commit.Changes.Any(change=>kinds.IsMemberTarget(change.Target)))
+                return commit.Changes is [var edit]&&kinds.ValidEdit(edit.Target,edit.Value);
+            if(commit.Changes.Any(change=>change.Target.FieldId.StartsWith("kind:create:",StringComparison.Ordinal)||
+                change.Target.FieldId==KindAuthoring.Members||change.Target.FieldId=="$declaration"&&change.Value.ValueKind==System.Text.Json.JsonValueKind.String&&change.Value.GetString()=="kind:enum"))return false;
+        }
         if(semantic is not null)
         {
             if(commit.Changes.Any(change=>semantic.Marker(change.Target) is not null))

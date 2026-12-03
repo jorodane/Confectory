@@ -38,7 +38,7 @@ sealed partial class Scenarios
         Write(source,"active-one.celem",$"object {first} {{ use schema {schema}; data Score = 5; data Wide = 9007199254740993; }}");
         Write(source,"active-two.celem",$"object {second} {{ use schema {schema}; data Score = 7; data Wide = 10; }}");
         Write(source,"active-child.celem",$"object {child} extends {first} {{ data Score = 6; }}");
-        const string field="$schema-extends";
+        const string field="$schema-extends",extra="$inherited-value:3:Extra";
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
@@ -67,13 +67,25 @@ sealed partial class Scenarios
             // primitive fields across all exclusively bound consumers.
             await q.Input(second,"Score","9");await p.Input(schema,field,optional);await p.Button(schema,field);
             foreach(var page in new[]{p,q,r})await page.Confirm(schema,field,optional);
-            foreach(var id in new[]{first,second,child})await r.Wait(Page.State(id,"$inherited-unset:Extra")+".input.disabled");
+            await r.Wait(Page.State(first,"$inherited-unset:Extra")+".input.disabled");
+            foreach(var id in new[]{second,child})await r.Confirm(id,extra,Datum(false,null));
             That((await q.Eval(Page.State(second,"Score")+".dirty&&"+Page.State(second,"Score")+".input.value==='9'"))!.GetValue<bool>(),"Optional schema edit overwrote unrelated input");
-            await q.Button(second,"Score","초안 취소");await ProposeRefusal(p,second,"$inherited-unset:Extra",0,403);
+            await q.Button(second,"Score","초안 취소");await ProposeRefusal(p,first,"$inherited-unset:Extra",0,403);
+            // Existing local leaf objects can independently save the newly
+            // inherited field, not an implicit ancestor-derived value.
+            foreach(var (page,id,value) in new[]{(p,second,"true"),(q,child,"false")})
+            {
+                await page.Confirm(id,extra,Datum(false,null));
+                await page.Fill(Page.Field(id,extra)+".querySelector('[data-part=\"typed-mode\"]')","local");
+                await page.Input(id,extra,value);
+            }
+            await p.Button(second,extra);await q.Button(child,extra);
+            await r.Confirm(second,extra,Datum(true,"true"));await r.Confirm(child,extra,Datum(true,"false"));
+            await ProposeRefusal(p,schema,field,3,409,"schema_value_present");
             await r.Wait(DefinitionFields(schema)+".some(f=>f.name==='Extra'&&f.origin==="+J(optional)+")");
             await TargetOnly(p);await TargetOnly(q);Same(source,original);
         }
-        int revision=Frames(store).Count;That(revision==3,"Expected exact/optional active parent and independent data commits");
+        int revision=Frames(store).Count;That(revision==5,"Expected exact/optional active parent, independent data and two leaf values");
         Directory.Move(source,source+"-offline");
         var receipt=await Build(store,revision,digest,"portable");
         try
@@ -83,26 +95,43 @@ sealed partial class Scenarios
                 File.ReadAllText(Path.Combine(output,"active-one.celem"))==File.ReadAllText(Path.Combine(source+"-offline","active-one.celem"))&&
                 Element(receipt,second)["typedData"]!["Score"]!["scalar"].I()==8&&
                 Element(receipt,child)["typedData"]!["Wide"]!["scalar"]!.GetValue<long>()==9007199254740993L&&
-                Element(receipt,second)["typedData"]!["Extra"] is null,
+                Element(receipt,second)["typedData"]!["Extra"]!["scalar"]!.GetValue<bool>()&&
+                !Element(receipt,child)["typedData"]!["Extra"]!["scalar"]!.GetValue<bool>()&&
+                Element(receipt,first)["typedData"]!["Extra"] is null,
                 "Active schema exact contract, values or inherited consumer differed");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
-            await using var p=await Login(server,"writerA");await using var r=await Login(server,"reader");
+            await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
             foreach(var page in new[]{p,r})foreach(var id in new[]{schema,second,child})await page.Open(id);
-            await p.Confirm(schema,field,optional);await r.Wait(Page.State(second,"$inherited-unset:Extra")+".input.disabled");
-            await p.Button(schema,field,"상속 Undo 저장");await r.Confirm(schema,field,parent);await r.Wait("!"+Page.State(second,"$inherited-unset:Extra"));
+            await q.Open(child);await Monitor(p);await Monitor(q);
+            await p.Confirm(schema,field,optional);await r.Confirm(second,extra,Datum(true,"true"));await q.Confirm(child,extra,Datum(true,"false"));
+            // Releasing local values is explicit. No parent command may
+            // discard confirmed data. Once unset, local draft negotiation
+            // protects peers even without the schema window.
+            await p.Fill(Page.Field(second,extra)+".querySelector('[data-part=\"typed-mode\"]')","inherit");await p.Button(second,extra);
+            await q.Fill(Page.Field(child,extra)+".querySelector('[data-part=\"typed-mode\"]')","inherit");await q.Button(child,extra);
+            foreach(var id in new[]{second,child})await r.Confirm(id,extra,Datum(false,null));
+            await q.Confirm(child,extra,Datum(false,null));await q.Fill(Page.Field(child,extra)+".querySelector('[data-part=\"typed-mode\"]')","local");await q.Input(child,extra,"true");
+            // Parent Undo must route the proposal to the affected child
+            // field and retain the old epoch draft if consent is given.
+            await p.Confirm(schema,field,optional);
+            await Rebut(p,q,schema,field,child,extra,store,"상속 Undo 저장");
+            await Consent(p,q,schema,field,child,extra);
+            await r.Confirm(schema,field,parent);await r.Wait("!"+Page.State(second,extra));
+            That((await q.Eval(Page.State(child,extra)+".dirty&&"+Page.State(child,extra)+".input.disabled"))!.GetValue<bool>(),"Old inherited epoch draft lost");
+            await ProposeRefusal(q,child,extra,2,403);
             await p.Confirm(schema,field,parent);await p.Save(schema,field,"","");await r.Confirm(second,"Score",8);
         }
-        var restored=await Build(store,revision+2,digest,"portable");
+        var restored=await Build(store,revision+4,digest,"portable");
         try
         {
             That(File.ReadAllText(Path.Combine(restored["output"].S(),"active-schema.celem"))==File.ReadAllText(Path.Combine(source+"-offline","active-schema.celem")),"Active schema Undo changed native bytes");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(restored,tools.BuildTemp);}
-        pass("active local schema exact parent and optional unset-field expansion with existing direct and inherited consumers, mixed contract and unsafe derived refusal, independent data, restart and native Build/Undo");
+        pass("active local schema exact parent and writable optional-field expansion with existing direct and inherited consumers, mixed contract and unsafe derived refusal, independent data, restart and native Build/Undo");
     }
 }

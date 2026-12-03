@@ -3144,8 +3144,8 @@ New fields are editable using the same native contract and exact transport.
 Build privately reconstructs the new object and verifies its registered
 schema, native types and values. Newly created target reference identities,
 reference-valued default application, fixed-contract field evolution,
-object removal and visual/granular member editing on newly created objects
-remain outside this slice.
+object removal remain outside this slice. Fresh integrated nominal-authoring
+baselines additionally support granular member editing as described below.
 
 ### Contract-preserving active schema ancestry
 
@@ -3184,8 +3184,8 @@ schemas become selectable for subsequent compound/reference contracts only
 after their own confirmed transaction. Their contracts are immutable in
 this slice; field evolution and removal are refused. Newly authored plain
 primitive schemas remain governed by the existing evolution route and
-are not nominal type choices. Recursive/self/forward type declarations and
-general Kind declaration creation are not supported.
+are not nominal type choices. Recursive/self/forward type declarations are not supported. New local
+Kind declarations are supported in the separately described fresh-baseline scope.
 
 The in-memory native Registry admits synthetic schema/object registration
 records exclusively from validated, durable transactions. New object
@@ -3207,9 +3207,8 @@ declarations and object files before validating existing structured values
 that reference them, and independently validates the final native project.
 This proves native schema/data authoring; creating new nominal CLR function
 signatures is still separate. Existing admitted named compound member
-deltas retain their granular merge semantics. Newly created nominal
-compound values use field-wide stale-safe transactions, not positional
-or blind subpath merging. Direct scalar reference choice UI and new-object
+deltas retain their granular merge semantics. Fresh nominal-authoring baselines additionally index created compound
+values as described below; older baselines retain their field-wide path. Direct scalar reference choice UI and new-object
 selectors remain separate work.
 
 ### Optional contract expansion on active schema inheritance
@@ -3219,8 +3218,9 @@ are local and exclusively apply the same schema, a parent change may
 add/remove additional **single primitive inherited fields**. The original
 direct field set, types, cardinalities and declaring origins must remain
 identical. No data is inferred. Newly inherited fields are explicitly
-projected in each affected object panel as **read-only unset** fields; they
-are not writable journal attributes yet. Mixed applied schema contracts,
+projected in each affected object panel as unset fields. Earlier baselines
+retain read-only projection; fresh eligible baselines can edit direct leaf
+consumers as described below. Mixed applied schema contracts,
 attempts to alter original fields, reference/ABI-bound ancestry and
 nonprimitive expansion remain refused. The projection is sent only after
 the durable parent revision; unrelated object values and drafts remain
@@ -3228,3 +3228,45 @@ intact. A later parent change or Undo removes the optional projection.
 Explicit native Build verifies the effective expanded contract and
 existing data. Previous baselines retain their prior exact-shape-only
 rule rather than acquiring new mutation authority implicitly.
+
+### Fresh-baseline data coverage: created compound paths, inherited values, Kind
+
+- Newly created/reused objects with a finite eligible single compound
+  contract initialize stable named leaf targets in the same registration
+  transaction. The root preserves its prior exact JSON-text transport; the
+  indexed paths use native typed envelopes. Each independent named member
+  Save stores one delta, not a root overwrite; structural root changes and
+  Undo guard the affected group. Arrays remain atomic named values. Build
+  composes the exact confirmed values into native source. The existing
+  scalar/reference validator and numeric-token preservation still apply.
+- An optional single primitive inherited field may be explicitly populated
+  or released by a directly owned local leaf consumer in the bounded active
+  schema scope (at most 32 direct consumers and 32 optional fields).
+  Ancestors with derived objects remain read-only. The target includes the
+  accepted parent structural version, so a stale optional-value draft
+  cannot silently apply to a changed inherited contract. Any populated
+  optional value blocks ancestry mutation until explicitly released;
+  no migration or data deletion is inferred. When no value is populated,
+  ancestry proposals announce affected target IDs to open consumer panels;
+  a peer can rebut or consent while retaining its obsolete unsaved draft.
+  The native schema validator and explicit private Build verify the value.
+- A new locally owned Kind uses native enum declaration metadata, an atomic
+  registration and namespace claim, and the existing enum generator.
+  One to 64 explicit member IDs and display names are supported. Subsequent
+  edits may reorder or rename display names only, retaining exactly the
+  same member IDs and generated CLR source/shape, including reserved
+  numeric values. The confirmed type becomes selectable in new native
+  nominal schema contracts. Existing captured Kind edit, adding/removing
+  member identities, and newly authored nominal function signatures remain
+  unsupported. A duplicate declaration ID across kinds is rejected by the
+  common target-only namespace protocol.
+
+These capabilities are recorded in fresh baseline flags: earlier stores
+are not silently migrated or given new mutation authority. Reference-bearing
+objects still cannot be deleted in this no-removal scope. The existing
+closed-reference primitive removal/Undo remains separate; arbitrary authored
+code and unresolved references prevent a sound deletion proof. A complete
+reverse-reference index (including nested values and confirmed overrides)
+and native authored dependency proof are still required for reference-aware
+removal. No ordinary Save compiles, loads a project DLL, scans original
+source or writes the original tree.

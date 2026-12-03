@@ -18,7 +18,7 @@ internal static class OverlayBuild
         """;
 
     static T ReadExact<T>(string store, long revision,
-        Func<TargetProjectBaseline, string, RevisionJournal, IReadOnlyDictionary<RevisionTarget, TargetProjectField>, BlueprintScopeIndex, SchemaParentCatalog?, T> read)
+        Func<TargetProjectBaseline, string, RevisionJournal, IReadOnlyDictionary<RevisionTarget, TargetProjectField>, BlueprintScopeIndex, SchemaParentCatalog?, KindAuthoring?, T> read)
     {
         // Hold the same exclusive writer boundary as the server while verifying
         // and replaying. Reject incomplete tails rather than repairing in a build.
@@ -35,9 +35,11 @@ internal static class OverlayBuild
             var blueprints=new BlueprintScopeIndex(baseline,descriptors.Keys,functions);
             var targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             var semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
-            var reservations=new DeclarationReservations(creation,functions,semantic);
             var typedData=baseline.TypedData();
-            var schemaParents=SchemaParentCatalog.Admit(baseline.Reconstruction,baseline.ActiveSchemaParents,baseline.OptionalSchemaInheritance);
+            var kinds=KindAuthoring.Admit(baseline,creation,typedData);
+            var reservations=new DeclarationReservations(creation,functions,semantic,kinds);
+            var schemaParents=SchemaParentCatalog.Admit(baseline.Reconstruction,baseline.ActiveSchemaParents,baseline.OptionalSchemaInheritance,baseline.WritableOptionalInheritance);
+            schemaParents?.AttachValidator(typedData);
             if(schemaParents is not null)
                 foreach(var item in schemaParents.InitialFields())descriptors.Add(new(item.Id,item.Field.Name),item.Field);
             if(semantic is not null)
@@ -46,16 +48,18 @@ internal static class OverlayBuild
             using var file = directory.OpenJournal(create: false);
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
-                (target, data) => target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,data)==true:
+                (target, data) => kinds?.IsMemberTarget(target)==true?kinds.ValidEdit(target,data):
+                    target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,data)==true:
+                    SchemaParentCatalog.IsValue(target)?schemaParents?.ValidValue(target,data)==true:
                     typedData?.Find(target) is not null?typedData.Valid(target,data):
                     semantic is not null&&SemanticDeclarationCreation.IsMetadata(target)?semantic.ValidMetadata(target,data):
                     creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true || semantic?.ValidField(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true), createTarget: (target,value) => kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
-            return read(baseline, scope, journal, descriptors,blueprints,schemaParents);
+            return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds);
         }
     }
 
@@ -108,7 +112,7 @@ internal static class OverlayBuild
 
     public static void InspectAuthored(string store, long revision, string approval)
     {
-        var (identity, changes, digest, declarations, specializations) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents) =>
+        var (identity, changes, digest, declarations, specializations) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds) =>
         {
             if (baseline.Reconstruction?.Selection is not { Authored: true } || baseline.Reconstruction.Approval != approval)
                 throw new InvalidOperationException("Exact authored project approval required");
@@ -178,7 +182,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null)
     {
-        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents) =>
+        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -232,7 +236,7 @@ internal static class OverlayBuild
             var semantic=SemanticDeclarationCreation.Admit(captured,creation,functions);
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
-                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits);
+                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[]);
         });
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -297,6 +301,7 @@ internal static class OverlayBuild
                     files[objectPath] = objectBytes;
                 }
             }
+            KindAuthoring.Materialize(manifest,files,kindDeclarations);
             foreach (var item in createdObjects)
                 creationSpec!.Materialize(manifest,item.Name,item.Definition,item.Values,files,item.Present);
             // Typed values may reference a previously confirmed dynamic
@@ -320,6 +325,14 @@ internal static class OverlayBuild
             SemanticDeclarationCreation.ApplyMetadata(manifest,files,semanticEdits);
             SemanticDeclarationCreation.ApplyMetadata(manifest,files,schemaParentEdits.Select(edit=>
                 new SemanticDeclarationCreation.MetadataEdit(edit.ObjectId,SemanticDeclarationCreation.Parent,edit.Parent)).ToArray());
+            foreach(var value in optionalValues)
+            {
+                var read=new LegacyRead(manifest,rawReader:ReadCaptured);
+                var (objectPath,objectBytes)=LegacyTypedDataEdit.Prepare(read,value.Owner,value.Field,value.Value);
+                var candidate=new LegacyRead(manifest,new Dictionary<string,byte[]>{{objectPath,objectBytes}},ReadCaptured);
+                LegacyTypedDataEdit.Verify(read,candidate,value.Owner,value.Field,value.Value,objectPath,objectBytes);
+                File.WriteAllBytes(objectPath,objectBytes);files[objectPath]=objectBytes;
+            }
             targetSpec?.Materialize(root,specializedBodies,files);
             foreach (var edit in authoredChanges)
             {
@@ -468,6 +481,20 @@ internal static class OverlayBuild
                     !actual.Values.TryGetValue("editorFolder",out var folder)||folder.Value.GetString()!=edit.Value)
                     throw new InvalidDataException("Confirmed metadata reconstruction differs");
             }
+            foreach(var kind in kindDeclarations)
+            {
+                var actual=snapshot.Registry!.Get(kind.Id,"enum");
+                if(InformationEnums.Generate(actual).Source!=InformationEnums.Generate(kind).Source||
+                    !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(EnumDefinition.Members(actual)),JsonSerializer.SerializeToElement(EnumDefinition.Members(kind))))
+                    throw new InvalidDataException("Reconstructed Kind identity/display differs");
+            }
+            foreach(var value in optionalValues)
+            {
+                var owner=snapshot.Registry!.Get(value.Owner,"object");
+                if(!owner.Data.TryGetValue(value.Field,out var actual)||
+                    !LegacyTypedDataEdit.Same(actual,SchemaContracts.FromTransport(value.Value,value.Owner)))
+                    throw new InvalidDataException("Reconstructed inherited optional value differs");
+            }
             foreach(var edit in schemaParentEdits)
             {
                 var direct=snapshot.Registry!.Get(edit.ObjectId,"schema");
@@ -501,7 +528,7 @@ internal static class OverlayBuild
 
     public static void LowerBlueprint(string store, long revision, string implementation)
     {
-        var (identity, receipt) = ReadExact(store, revision, (baseline, scope, journal, _,blueprints,_) =>
+        var (identity, receipt) = ReadExact(store, revision, (baseline, scope, journal, _,blueprints,_,_) =>
         {
             var selected=blueprints.FindScope(implementation);
             if(selected?.Observed is not { } imported)
@@ -518,7 +545,7 @@ internal static class OverlayBuild
 
     public static void Run(string store, long revision, string objectId, string fieldId)
     {
-        var (identity, value) = ReadExact(store, revision, (_, scope, journal, descriptors,_,_) =>
+        var (identity, value) = ReadExact(store, revision, (_, scope, journal, descriptors,_,_,_) =>
         {
             var target = new RevisionTarget(objectId, fieldId);
             if (!descriptors.TryGetValue(target, out var selected) || selected.Type != "int")

@@ -19,7 +19,7 @@ internal sealed class SemanticProjectCatalog
     static readonly JsonSerializerOptions Indented=new(JsonSerializerDefaults.Web){WriteIndented=true};
     readonly bool approved;
     SemanticProjectCatalog(bool approved)=>this.approved=approved;
-    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false,bool activeSchemaParents=false,bool optionalSchemaInheritance=false)
+    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false,bool activeSchemaParents=false,bool optionalSchemaInheritance=false,bool writableOptionalInheritance=false)
     {
         var catalog=new SemanticProjectCatalog(inputs?.Selection is not null);
         if(inputs?.Selection is { } selection)
@@ -75,7 +75,7 @@ internal sealed class SemanticProjectCatalog
             if(integrated||semanticScope)catalog.IndexRelations(declarations);
             if(project is not null)
             {
-                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated,activeSchemaParents,optionalSchemaInheritance);
+                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated,activeSchemaParents,optionalSchemaInheritance,writableOptionalInheritance);
                 if(catalog.SchemaParents is { } parentCatalog)
                     foreach(var item in parentCatalog.InitialFields())catalog.SetSchemaInheritance(item.Id,parentCatalog.Parent(item.Id),parentCatalog.Fields(item.Id),1);
             }
@@ -194,6 +194,11 @@ internal sealed class SemanticProjectCatalog
             fields=fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{
                 name=row.Key,row.Value.Type,row.Value.Kind,row.Value.Cardinality,origin=row.Value.Origin,direct=row.Value.Origin==id}).ToArray()
         }));
+    }
+    public void SetKind(string id,object contract,long version)
+    {
+        Register(id,"enum");
+        definitions[id]=new(version,Text(new{id,kind="enum",representation="enum",contract}));
     }
     public bool SetSchema(ObjectCreationSpec.SchemaView schema)
     {

@@ -170,6 +170,12 @@ function schemaDraft(field){
   if(kind==='bool'&&text!=='true'&&text!=='false')return null;
   return {name:name.value,type:kind,value:kind==='int'?Number(text):kind==='bool'?text==='true':text};
 }
+function kindCreateDraft(field){
+  const form=field.kindCreateForm;
+  if(!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value)||!form.members.value)return null;
+  return form.members.value;
+}
+function kindCreateTarget(field){return 'kind:create:'+field.kindCreateForm.name.value}
 function semanticDraft(field){
   const form=field.semanticForm;
   if(!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value)||form.description.value.length>1024)return null;
@@ -559,6 +565,7 @@ function matchesInput(field,value){
     if(form.mode.value==='compound')return value?.kind==='compound'&&field.input.value===value.children[0]&&form.second.value===value.children[1];
     return (typeof value==='string'||value===null)&&field.input.value===String(value??'').replace(/\r\n?/g,'\n');
   }
+  if(field.type==='kind-create')return !field.kindCreateForm.name.value&&field.kindCreateForm.members.value==='[]';
   if(field.type==='semantic-create'){
     const f=field.semanticForm;return f.kind.value==='category'&&f.group.value==='concept'&&!f.name.value&&!f.description.value&&!f.parent.value;
   }
@@ -602,6 +609,7 @@ function clean(field){
     if(value?.kind==='call'){form.callee.value=value.feature;syncCallForm(field,value.arguments)}
     form.second.value=value?.kind==='compound'?value.children[1]:'';
     syncCompoundForm(field);
+  }else if(field.type==='kind-create'){field.kindCreateForm.name.value='';field.kindCreateForm.members.value='[]';
   }else if(field.type==='semantic-create'){
     const f=field.semanticForm;f.kind.value='category';f.name.value='';f.description.value='';f.parent.value='';f.group.value='concept';f.group.parentElement.hidden=false;
   }else if(field.type==='function-create'){
@@ -624,7 +632,7 @@ function clean(field){
   else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
 }
 function isOlderTypedProjection(field,saved){
-  return !!field.typedForm&&field.related.length>0&&(saved.version<field.saved.version||
+  return (Boolean(field.typedForm)||field.isTypedGroup)&&field.related.length>0&&(saved.version<field.saved.version||
     saved.version===field.saved.version&&(saved.revision??0)<(field.saved.revision??0));
 }
 function setSaved(field,saved){
@@ -638,11 +646,12 @@ function setSaved(field,saved){
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
-  const group=isSchema(saved.type)||['object-create','function-create','semantic-create'].includes(saved.type);
+  const group=isSchema(saved.type)||['object-create','function-create','semantic-create','kind-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
   if(name.startsWith('$use:'))label.textContent='사용 관계 · '+name.slice(5);
   if(name.startsWith('$contain:'))label.textContent='포함 관계 · '+name.slice(9);
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
+  if(name==='$kind-members')label.textContent='Kind 멤버 이름 / 순서 (ID 고정)';
   if(name==='$description')label.textContent='현재 선언 설명 (직접 정의)';
   if(name==='$schema-extends')label.textContent='스키마 상속 부모 (계약 호환 검증)';
   if(name.startsWith('$inherited-unset:'))label.textContent='상속된 미설정 필드 · '+name.slice('$inherited-unset:'.length)+' (읽기 전용)';
@@ -656,7 +665,7 @@ function addField(row,name,saved){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
+  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data','kind-members'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
     ['bool','compound','cell-presence','enum','reference'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null,typedForm=null;
   if(saved.type==='typed-data'){
@@ -691,7 +700,7 @@ function addField(row,name,saved){
     label.textContent=name+' · '+(saved.referenceKind==='function'?'기능 구현 참조 ':'참조 ')+saved.referenceSchema;
     for(const id of saved.choices)input.append(new Option(id,id));
   }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','insert-code','target-body','typed-data'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(['source','insert-code','target-body','typed-data','kind-members'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices){
@@ -699,8 +708,15 @@ function addField(row,name,saved){
     for(const id of saved.folderChoices)if(id)list.append(new Option(id,id));
     input.setAttribute('list',list.id);label.append(list);
   }
-  let schema=null,objectForm=null,functionForm=null,semanticForm=null;
-  if(saved.type==='semantic-create'){
+  let schema=null,objectForm=null,functionForm=null,semanticForm=null,kindCreateForm=null;
+  if(saved.type==='kind-create'){
+    label.textContent='새 Kind (네이티브 멤버 ID / 이름)';
+    const name=document.createElement('input');name.dataset.part='kind-name';const members=document.createElement('textarea');
+    members.dataset.part='kind-members';members.rows=5;members.placeholder='[{"id":"ready","name":"Ready"}]';members.value='[]';
+    const title=document.createElement('label');title.textContent='Kind 이름';title.append(name);
+    const list=document.createElement('label');list.textContent='초기 멤버 JSON (ID는 확정 후 변경 불가)';list.append(members);
+    input.append(title,list);kindCreateForm={name,members};
+  }else if(saved.type==='semantic-create'){
     label.textContent='새 카테고리 / 개념';
     const add=(caption,control)=>{const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item)};
     const kind=document.createElement('select');kind.dataset.part='semantic-kind';kind.append(new Option('카테고리','category'),new Option('개념','concept'));add('종류',kind);
@@ -811,7 +827,7 @@ function addField(row,name,saved){
   }
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,compoundForm,bindingForm,typedForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,kindCreateForm,compoundForm,bindingForm,typedForm,isTypedGroup:!!saved.isGroup,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -837,11 +853,11 @@ function addField(row,name,saved){
   if(bindingForm)bindingForm.choice.oninput=()=>{input.hidden=bindingForm.choice.value!=='constant';input.oninput()};
   if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;compoundForm.callee.oninput=input.oninput;compoundForm.kindDefinition.oninput=input.oninput;compoundForm.kindMember.oninput=input.oninput;}
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
-  if(typedForm){
+  if(typedForm||field.isTypedGroup){
     field.dataUndo=button('값 그룹 Undo 저장',()=>{
       if(field.dataUndo.disabled)return;
       const prior=field.saved.previousValue;
-      typedForm.mode.value=prior.local?'local':'inherit';input.value=prior.text??'';
+      if(typedForm){typedForm.mode.value=prior.local?'local':'inherit';input.value=prior.text??''}else input.value=prior;
       input.oninput();propose(field);
     });
     section.append(field.dataUndo);
@@ -937,7 +953,7 @@ async function openObject(id){
     const title=document.createElement('h3');title.textContent=id;
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+response.entry.kind+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,order,optionalSchemaVersion:response.optionalSchemaVersion??0,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
+    const row={id,card,order,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const close=button('닫기',async()=>{
       if(row.closing||!connected)return;
       if(busy(row)&&!(row.closeUncertain&&![...row.fields.values()].some(f=>f.dirty||f.pending))){status('초안을 먼저 취소하거나 제안 완료를 기다리세요.');return}
@@ -1024,11 +1040,14 @@ $('open').onclick=()=>openObject($('objects').value);
 $('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};
 function target(field,version){return {id:field.row.id,field:field.name,version}}
 async function propose(field){
+  if(field.name==='$schema-extends'&&[...windows.values()].some(row=>row.optionalSchema===field.row.id&&[...row.fields.values()].some(other=>other.name.startsWith('$inherited-value:')&&other.dirty))){
+    field.state.textContent='겹치는 내 상속 초안을 먼저 저장하거나 취소하세요.';return;
+  }
   if(field.name==='$semantic-presence'&&[...field.row.fields.values()].some(other=>other!==field&&other.dirty)){
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
   if(!connected||field.row.closing||field.row.closeUncertain||field.pending||field.incoming||!field.dirty||!available(field))return;
-  if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false'||field.typedForm&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
+  if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false'||(field.typedForm||field.isTypedGroup)&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
   }
@@ -1046,15 +1065,15 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.typedForm?typedDraft(field):field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='semantic-create'?semanticDraft(field):field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
-  if((field.bindingForm||['call','kind-value'].includes(field.compoundForm?.mode.value)||isSchema(field.type)||['object-create','function-create','semantic-create'].includes(field.type))&&value===null){
+  const value=field.typedForm?typedDraft(field):field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='kind-create'?kindCreateDraft(field):field.type==='semantic-create'?semanticDraft(field):field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  if((field.bindingForm||['call','kind-value'].includes(field.compoundForm?.mode.value)||isSchema(field.type)||['object-create','function-create','semantic-create','kind-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
   if(field.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(value)||value<-2147483648||value>2147483647)){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
   // The actual value stays in the local pending object until a grant arrives.
-  const local={value,version:field.type==='object-create'&&evolutionTarget(objectTarget(field))?field.objectForm.schemaVersion:['schema-create','object-create','function-create','semantic-create'].includes(field.type)?0:field.base,targetField:field.type==='semantic-create'?semanticTarget(field):field.type==='function-create'?functionTarget(field):field.type==='object-create'?objectTarget(field):field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
+  const local={value,version:field.type==='object-create'&&evolutionTarget(objectTarget(field))?field.objectForm.schemaVersion:['schema-create','object-create','function-create','semantic-create','kind-create'].includes(field.type)?0:field.base,targetField:field.type==='kind-create'?kindCreateTarget(field):field.type==='semantic-create'?semanticTarget(field):field.type==='function-create'?functionTarget(field):field.type==='object-create'?objectTarget(field):field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
   field.pending=local;field.state.textContent='대상 제안 중';renderAffected(field);
   try{
     const request={...target(field,local.version),field:local.targetField};
@@ -1079,7 +1098,7 @@ async function submit(field,local){
     if(field.pending!==local)return;
     field.pending=null;field.dirty=false;
     if(field.type==='schema-create'){publishDynamic(field.row,local.targetField,saved);clean(field);renderAffected(field)}
-    else if(field.type==='semantic-create'){addCatalogObject(saved.createdId);clean(field);renderAffected(field)}
+    else if(field.type==='semantic-create'||field.type==='kind-create'){addCatalogObject(saved.createdId);clean(field);renderAffected(field)}
     else if(field.type==='function-create'){addCatalogObject(saved.createdId);addCatalogObject(saved.implementationId);clean(field);renderAffected(field)}
     else if(field.type==='object-create'){addCatalogObject(saved.createdId);if(saved.schema)applySchemaView(field.row,saved.schema);clean(field);renderAffected(field)}
     else setSaved(field,saved);
@@ -1162,6 +1181,7 @@ function applySchemaView(row,schema){
 }
 function declarationDraftClaims(field){
   const ns=field.row.id.slice(0,field.row.id.lastIndexOf('::')+2);
+  if(field.type==='kind-create')return field.kindCreateForm.name.value?[ns+field.kindCreateForm.name.value]:[];
   if(field.type==='semantic-create')return field.semanticForm.name.value?[ns+field.semanticForm.name.value]:[];
   if(field.type==='function-create')return field.functionForm.name.value?[ns+field.functionForm.name.value]:[];
   if(field.type==='object-create'&&field.objectForm?.pair){
@@ -1172,13 +1192,26 @@ function declarationDraftClaims(field){
   return [];
 }
 function handle(event){
+  if(event.kind==='nominal-types-updated'){
+    nominalAuthoringChoices=event.choices;
+    for(const row of windows.values())for(const field of row.fields.values())if(field.objectForm?.pair)refreshSchemaChoices(field.objectForm,row);
+    return;
+  }
   if(event.kind==='schema-unset-fields'){
     const row=windows.get(event.id);
     if(row){
       if((row.optionalSchemaVersion??0)>event.version)return;
       row.optionalSchemaVersion=event.version;
-      for(const [name,field] of row.fields)if(name.startsWith('$inherited-unset:')){field.section.remove();row.fields.delete(name)}
-      for(const data of event.fields){const name='$inherited-unset:'+data.name;addField(row,name,{version:event.version,value:'미설정 · '+data.type+' · '+data.origin,type:'string',canWrite:false});clean(row.fields.get(name));renderAffected(row.fields.get(name))}
+      const next=new Set(event.fields.map(item=>item.field));
+      for(const [name,field] of row.fields)if((name.startsWith('$inherited-unset:')||name.startsWith('$inherited-value:'))&&!next.has(name)){
+        if(field.dirty){field.removed=true;field.canWrite=false;field.state.textContent='상속 계약 변경 · 이전 초안 보존';renderAffected(field)}
+        else {field.section.remove();row.fields.delete(name)}
+      }
+      for(const item of event.fields){
+        const field=row.fields.get(item.field);
+        if(field)setSaved(field,item.saved);
+        else {addField(row,item.field,item.saved);clean(row.fields.get(item.field));renderAffected(row.fields.get(item.field))}
+      }
     }
     return;
   }
@@ -1227,6 +1260,16 @@ function handle(event){
     if(event.schema.fixed)for(const open of windows.values())if(open!==row&&open.fields.has('object:new'))applySchemaView(open,event.schema);
     return;
   }
+  // A schema parent proposal can affect an optional-value draft in a
+  // different open object window. Compare only the announced stable IDs.
+  if(event.kind==='proposal'&&event.field==='$schema-extends'&&event.vote&&event.affected?.length){
+    const dirty=event.affected.map(item=>windows.get(item.id)?.fields.get(item.field)).find(field=>field?.dirty);
+    if(dirty&&!dirty.incoming){
+      dirty.incoming={id:event.proposal,version:event.version,targetId:event.id,targetField:event.field,needsDecision:true,sent:false};
+      dirty.state.textContent=event.participant+' · 겹치는 상속 초안';renderAffected(dirty);
+    }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:!dirty}).catch(e=>status(e.message));
+    return;
+  }
   // Combined creation scopes share virtual declaration target identities.
   // The server sends names/versions only, even to the other open creation
   // window. Compare drafts here, never transmit their local values.
@@ -1234,7 +1277,7 @@ function handle(event){
   if(event.kind==='proposal'&&claims.length){
     if(!event.vote)return;
     const forms=[...windows.values()].flatMap(row=>[...row.fields.values()]).filter(field=>field.dirty&&
-      (['function-create','object-create','semantic-create'].includes(field.type)));
+      (['function-create','object-create','semantic-create','kind-create'].includes(field.type)));
     const dirty=forms.find(field=>declarationDraftClaims(field).some(id=>claims.includes(id))||
       field.type==='object-create'&&field.row.id===event.id&&creationTarget(event.field)&&objectOverlap(field,event.field));
     if(dirty&&!dirty.incoming){
@@ -1243,7 +1286,7 @@ function handle(event){
     }else call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:!dirty}).catch(e=>status(e.message));
     return;
   }
-  if(['cancelled','creation-committed','function-committed','semantic-committed'].includes(event.kind)){
+  if(['cancelled','creation-committed','function-committed','semantic-committed','kind-committed'].includes(event.kind)||event.kind==='committed'&&event.field==='$schema-extends'){
     for(const row of windows.values())for(const field of row.fields.values())
       if(field.incoming?.id===event.proposal&&field.incoming.targetId){
         field.incoming=null;field.state.textContent=event.kind==='cancelled'?'제안 취소 · 초안 보존':'선언 확정 · 초안 보존';renderAffected(field);
@@ -1321,6 +1364,13 @@ function handle(event){
     }
     return;
   }
+  const kindForm=row.fields.get('kind:new');
+  if(kindForm&&event.field.startsWith('kind:create:')&&event.kind==='kind-committed'){
+    addCatalogObject(event.createdId);
+    if(kindForm.pending?.id===event.proposal){kindForm.pending=null;clean(kindForm)}
+    if(kindForm.incoming?.id===event.proposal)kindForm.incoming=null;
+    kindForm.state.textContent='Kind 확정';renderAffected(kindForm);return;
+  }
   const semanticForm=row.fields.get('semantic:new');
   if(semanticForm&&semanticCreationTarget(event.field)&&event.kind==='semantic-committed'){
     addCatalogObject(event.createdId);
@@ -1367,6 +1417,7 @@ function handle(event){
     else if(event.kind==='committed')publishDynamic(row,event.field,{version:event.version,value:event.value,type:'bool'});
     return;
   }
+  if(!field&&kindForm&&(kindForm.pending?.targetField===event.field||kindForm.incoming?.targetField===event.field))field=kindForm;
   if(!field&&semanticForm&&(semanticForm.pending?.targetField===event.field||semanticForm.incoming?.targetField===event.field))field=semanticForm;
   if(!field&&functionForm&&(functionForm.pending?.targetField===event.field||functionForm.incoming?.targetField===event.field))field=functionForm;
   if(form&&event.kind==='committed'&&event.type){
