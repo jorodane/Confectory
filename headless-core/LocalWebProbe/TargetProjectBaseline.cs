@@ -13,7 +13,10 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReferenceProjection=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FunctionReferenceProjection=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool TypedDataProjection=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool SchemaDefaultsProjection=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool SchemaDefaultsProjection=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool CompoundPathProjection=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FixedTypedCreation=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ActiveSchemaParents=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -117,6 +120,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             reconstruction!.Files.Any(pair=>pair.Key.EndsWith(".celem",StringComparison.OrdinalIgnoreCase)&&
                 pair.Value.AsSpan().IndexOf("editorInformationDefaults"u8)>=0))typed=reconstruction.TypedData();
         typed?.EnableDefaults();
+        typed?.EnablePaths();
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
@@ -166,8 +170,10 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 throw new InvalidDataException("Schema addition target identity conflict");
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, target.Descriptor(reconstruction?.Selection?.DynamicFields == true)] };
         }
+        bool fixedTypedCreation=false;
         if (reconstruction?.ObjectCreation() is { } creation)
         {
+            if(typed is not null){creation.EnableFixed(typed);fixedTypedCreation=creation.HasFixed;}
             creation.ValidateImportedProjection(projection);
             int index = Array.FindIndex(projection, item => item.Id == creation.Anchor);
             if (index < 0 || projection[index].Fields.Any(field => field.Name == ObjectCreationSpec.Form))
@@ -176,7 +182,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         if(typed?.HasDefaults==true)projection=[..projection,..typed.DefaultObjects()];
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -219,8 +225,21 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     {
         var catalog=TypedDataProjection?Reconstruction?.TypedData():null;
         if(SchemaDefaultsProjection)catalog?.EnableDefaults();
+        if(CompoundPathProjection)catalog?.EnablePaths();
+        if(CompoundPathProjection&&catalog?.HasPaths!=true)throw new InvalidDataException("Approved compound paths required");
         if(SchemaDefaultsProjection&&catalog?.HasDefaults!=true)throw new InvalidDataException("Approved schema defaults required");
         return catalog;
+    }
+    public ObjectCreationSpec? ObjectCreation()
+    {
+        var creation=Reconstruction?.ObjectCreation();
+        if(FixedTypedCreation)
+        {
+            if(creation is null||TypedData() is not { } catalog)throw new InvalidDataException("Captured typed creation required");
+            creation.EnableFixed(catalog);
+            if(!creation.HasFixed)throw new InvalidDataException("Fixed typed creation proof missing");
+        }
+        return creation;
     }
     public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields(FunctionReferenceProjection):null;
     public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references)=>
@@ -285,7 +304,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (schemas.Count != schemaFields.Count || schemas.Any(pair => !schemaFields.TryGetValue(pair.Key, out var field) ||
             !field.Writable || field.Type != schemaType || field.Value.ValueKind != JsonValueKind.Null))
             throw new InvalidDataException("Schema addition descriptors do not match approved targets");
-        var creation = baseline.Reconstruction?.ObjectCreation();
+        var creation = baseline.ObjectCreation();
         creation?.ValidateImportedProjection(baseline.Objects);
         var forms = baseline.Objects.SelectMany(item => item.Fields.Where(field => field.Type == ObjectCreationSpec.Type)
             .Select(field => (item.Id, Field: field))).ToArray();

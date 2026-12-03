@@ -15,10 +15,10 @@ internal sealed class SchemaParentCatalog
     readonly Dictionary<string,Element> schemas;
     readonly Dictionary<string,string> initialParents=new(StringComparer.Ordinal),parents=new(StringComparer.Ordinal),previous=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> children=new(StringComparer.Ordinal);
-    readonly HashSet<string> targets=new(StringComparer.Ordinal);
-    SchemaParentCatalog(Dictionary<string,Element> schemas)
+    readonly HashSet<string> targets=new(StringComparer.Ordinal),active;
+    SchemaParentCatalog(Dictionary<string,Element> schemas,HashSet<string> active)
     {
-        this.schemas=schemas;
+        this.schemas=schemas;this.active=active;
         foreach(var (id,schema) in schemas)
         {
             string parent=schema.Parent??"";
@@ -28,15 +28,34 @@ internal sealed class SchemaParentCatalog
             if(Effective(id,null) is not null)targets.Add(id);
     }
     void Count(string id,int delta){if(id.Length!=0)children[id]=checked(children.GetValueOrDefault(id)+delta);}
-    public static SchemaParentCatalog? Admit(Manifest project,IEnumerable<Element> admitted,bool integrated)
+    public static SchemaParentCatalog? Admit(Manifest project,IEnumerable<Element> admitted,bool integrated,bool activeProof=false)
     {
         if(!integrated)return null;
         var elements=admitted.ToArray();
-        var candidates=elements.Where(element=>element.Kind=="schema"&&PackPaths.Namespace(element.Id)==project.Namespace&&
+        var shape=elements.Where(element=>element.Kind=="schema"&&PackPaths.Namespace(element.Id)==project.Namespace&&
             element.Values.Count==0&&element.Uses.Count==0&&element.Contains.Count==0&&element.Modules.Count==0&&element.Provides.Count==0&&
+            (!activeProof||element.Includes.Count==0&&element.Requires.Count==0&&element.Defaults.Count==0&&element.Imports.Count==0&&element.Bodies.Count==0)&&
             element.Fields.Values.All(field=>field.Kind=="general"&&field.Type is "int" or "long" or "float" or "double" or "bool" or "string")&&
-            project.Entry!=element.Id&&!project.Always.Any(edge=>edge.Id==element.Id)&&!project.Targets.Values.Any(edge=>edge.Id==element.Id)&&
-            !elements.Any(row=>ObjectCreationSpec.References(row,element.Id,includeParent:false))).ToDictionary(element=>element.Id,StringComparer.Ordinal);
+            project.Entry!=element.Id&&!project.Always.Any(edge=>edge.Id==element.Id)&&!project.Targets.Values.Any(edge=>edge.Id==element.Id)).ToArray();
+        var candidates=shape.Where(element=>!elements.Any(row=>ObjectCreationSpec.References(row,element.Id,includeParent:false)))
+            .ToDictionary(element=>element.Id,StringComparer.Ordinal);
+        var active=new HashSet<string>(StringComparer.Ordinal);
+        if(activeProof)
+        {
+            var derivedObjects=elements.Where(row=>row.Kind=="object"&&row.Parent is not null).Select(row=>row.Parent!).ToHashSet(StringComparer.Ordinal);
+            foreach(var schema in shape.Where(schema=>schema.Parent is null&&schema.Fields.Count!=0&&
+                schema.Fields.Values.All(field=>field.Cardinality=="single")&&!candidates.ContainsKey(schema.Id)))
+            {
+                // Restrict to direct local consumers with at least one
+                // inherited child. This excludes both sole leaf schema adds
+                // and the shared all-leaf structural mutation index.
+                var users=elements.Where(row=>row.Uses.Any(use=>use.Id==schema.Id)).ToArray();
+                if(users.Length<2||users.Any(row=>row.Kind!="object"||PackPaths.Namespace(row.Id)!=project.Namespace)||
+                    !users.Any(row=>derivedObjects.Contains(row.Id))||
+                    elements.Any(row=>row.Parent==schema.Id||ObjectCreationSpec.References(row,schema.Id,includeParent:false,ignoreDirectSchemaUse:true)))continue;
+                candidates.Add(schema.Id,schema);active.Add(schema.Id);
+            }
+        }
         if(candidates.Count==0)return null;
         // An excluded descendant can consume a schema's ABI even if the
         // direct parent itself has no data consumers. Remove its entire
@@ -49,16 +68,16 @@ internal sealed class SchemaParentCatalog
             while(candidates.Remove(current,out var removed)&&removed.Parent is { } next)current=next;
         }
         if(candidates.Count==0)return null;
-        var result=new SchemaParentCatalog(candidates);
+        var result=new SchemaParentCatalog(candidates,active);
         return result.targets.Count==0?null:result;
     }
-    public static SchemaParentCatalog? Admit(ReconstructionInputs? inputs)
+    public static SchemaParentCatalog? Admit(ReconstructionInputs? inputs,bool activeProof=false)
     {
         if(inputs?.Selection is not { } selection||!ObjectCreationSpec.Integrated(selection.ObjectSchema))return null;
         var manifests=inputs.CatalogManifests().ToArray();
         // Native catalog admission on the build path. No per-save scan.
         var declarations=manifests.SelectMany(row=>row.Manifest.Elements.Values.Select(locator=>inputs.CatalogDeclaration(row.Path,locator)));
-        return Admit(manifests[0].Manifest,declarations,true);
+        return Admit(manifests[0].Manifest,declarations,true,activeProof);
     }
     // The native Registry.Effective rule is exact equality of
     // cardinality/kind/type for an overlapping inherited field. Only the
@@ -87,11 +106,21 @@ internal sealed class SchemaParentCatalog
     public bool CanEdit(string id)=>Has(id)&&children.GetValueOrDefault(id)==0;
     public string Parent(string id)=>parents[id];
     public string? Previous(string id)=>previous.GetValueOrDefault(id);
-    public string[] Choices(string id,Func<string,bool> visible)=>targets.Where(parent=>parent!=id&&visible(parent))
+    public string[] Choices(string id,Func<string,bool> visible)=>targets.Where(parent=>parent!=id&&!active.Contains(parent)&&visible(parent))
         .Order(StringComparer.Ordinal).Prepend("").ToArray();
-    public bool Valid(RevisionTarget target,JsonElement value)=>IsTarget(target)&&CanEdit(target.ObjectId)&&
-        value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:<=256} parent&&
-        (parent.Length==0||targets.Contains(parent))&&Effective(target.ObjectId,parent) is not null;
+    public bool Valid(RevisionTarget target,JsonElement value)
+    {
+        if(!IsTarget(target)||!CanEdit(target.ObjectId)||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=256} parent||
+            parent.Length!=0&&(!targets.Contains(parent)||active.Contains(parent))||Effective(target.ObjectId,parent) is not { } next)return false;
+        if(!active.Contains(target.ObjectId))return true;
+        // Every effective field, including its declaring origin, must be
+        // identical. No inherited metadata, reference ancestry or ABI type
+        // consumer was admitted. This preserves the captured data contract
+        // and leaves existing owner values/overrides independently writable.
+        var before=Fields(target.ObjectId);
+        return before.Count==next.Count&&before.All(row=>next.TryGetValue(row.Key,out var field)&&
+            field.Cardinality==row.Value.Cardinality&&field.Kind==row.Value.Kind&&field.Type==row.Value.Type&&field.Origin==row.Value.Origin);
+    }
     public bool ValidateCommit(RevisionCommit commit)=>!commit.Changes.Any(change=>change.Target.FieldId==Field)||
         commit.Changes is [var change]&&Valid(change.Target,change.Value);
     public IEnumerable<(string Id,TargetProjectField Field)> InitialFields()=>targets.Order(StringComparer.Ordinal)

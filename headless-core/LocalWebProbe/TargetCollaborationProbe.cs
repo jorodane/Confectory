@@ -120,13 +120,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 .ToDictionary(pair=>pair.Item1,pair=>pair.field);
             schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
-            creation = baseline.Reconstruction?.ObjectCreation();
+            creation = baseline.ObjectCreation();
             functions = FunctionCreation.Admit(baseline.Reconstruction);
             blueprints = new BlueprintScopeIndex(baseline,descriptors.Keys,functions);
             targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
             reservations=new(creation,functions,semantic);
-            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound,semantic is not null);
+            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound,semantic is not null,baseline.ActiveSchemaParents);
             schemaParents=catalog.SchemaParents;
             nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
             references=baseline.ReferenceFields();
@@ -160,8 +160,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state),
-                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated);
+                    }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true),
+                    createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
                 if (creation is not null)
                 {
                     foreach(string id in creation.ImportedDeleted(journal))
@@ -225,6 +225,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     void PublishSchema(ObjectCreationSpec.SchemaView schema,bool notify)
     {
+        // Fixed types retain the native captured schema definition. Only
+        // their separate creation view (defaults/consumer count) changes.
+        if(schema.Fixed)return;
         bool added=catalog.SetSchema(schema);
         if(catalog.ReadDefinition(schema.Id) is not { } definition)return;
         foreach(var role in roles.Values.Where(FullRole))role.Read.Add(schema.Id);
@@ -371,6 +374,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(target.FieldId==SemanticDeclarationCreation.Presence&&semantic?.HasPresence(target.ObjectId)==true)
             ordinary=ordinary.Concat(journal.Targets(target.ObjectId).Where(SemanticDeclarationCreation.IsMetadata).Where(item=>item!=target)
                 .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Get(item).Version)));
+        if(typedData?.IsGrouped(target)==true)
+            ordinary=ordinary.Concat(typedData.Related(target).Append(target)
+                .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Get(item).Version)));
         return ordinary.Concat(reservations.Claims(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,
             journal.Contains(item)?journal.Get(item).Version:0))).Distinct().ToArray();
     }
@@ -395,7 +401,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
         while(session.Events.Count>128)session.ReplayFloor=session.Events.Dequeue().Cursor;
     }
-    RevisionTarget[] Related(RevisionTarget target)=>blueprints.Related(target,journal).ToArray();
+    RevisionTarget[] Related(RevisionTarget target)=>[..blueprints.Related(target,journal),..typedData?.Related(target)??[]];
     TargetBasis[] Basis(RevisionTarget target) => Related(target)
         .Select(item => new TargetBasis(item.ObjectId, item.FieldId, journal.Contains(item)?journal.Get(item).Version:0)).ToArray();
 
@@ -456,9 +462,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return (object)new {saved.Version,saved.Value,type="string",canWrite=session.Role.Write&&schemaParents.CanEdit(input.Id),
                     folderChoices=schemaParents.Choices(input.Id,session.Role.Read.Contains),previousParent=schemaParents.Previous(input.Id),graph=(object?)null};
             if(typedData?.Find(target) is { } typed)
-                return (object)new {saved.Version,saved.Value,type=TypedDataCatalog.Type,canWrite=session.Role.Write&&field.Writable,
-                    dataField=typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,isDefault=typed.IsDefault,dataContract=typedData.Visual(typed),
+            {
+                saved=typedData.Project(target,journal);
+                return (object)new {saved.Version,saved.Value,revision=journal.Revision,type=TypedDataCatalog.Type,canWrite=session.Role.Write&&field.Writable&&typedData.Available(target,journal.Get),
+                    dataField=typedData.PathCaption(target)??typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,isDefault=typed.IsDefault,dataContract=typedData.Visual(typed),
+                    isPath=typedData.IsPath(target),isGroup=typedData.IsGroup(target),related=Related(target).Select(item=>item.FieldId).ToArray(),
                     datumOrigin=TypedDataCatalog.Local(saved.Value)?target.ObjectId:typed.FallbackOrigin,canInherit=typed.CanInherit,fallback=typed.Fallback,previousValue=typedData.Previous(target),graph=(object?)null};
+            }
             if(typedData is not null)saved=typedData.EffectiveProjection(target,field,journal,saved);
             var related = Related(target);
             if(field.ReferenceSchema is { } referenceSchema)
@@ -625,6 +635,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(field==SemanticDeclarationCreation.Folder)label="분류 위치";
         else if(field==SemanticDeclarationCreation.Parent)label="상속 부모";
         else if(field==SchemaParentCatalog.Field)label="스키마 상속 부모";
+        else if(typedData?.IsPath(change.Target)==true)label="독립 멤버 · "+typedData.PathCaption(change.Target);
+        else if(typedData?.IsGroup(change.Target)==true)label="전체 구조 기준 / 하위 변경 별도 표시 · "+field[TypedDataCatalog.Prefix.Length..];
+        else if(field.StartsWith(TypedDataCatalog.DefaultPrefix,StringComparison.Ordinal))label="스키마 기본값 · "+field[TypedDataCatalog.DefaultPrefix.Length..];
         else if(field.StartsWith(TypedDataCatalog.Prefix,StringComparison.Ordinal))label="구조 값 / 오버라이드 · "+field[TypedDataCatalog.Prefix.Length..];
         else if(field==SemanticDeclarationCreation.Presence){label="선언 전체 (삭제/Undo)";presence=true;}
         else if(SemanticDeclarationCreation.IsRelation(change.Target)){label=SemanticDeclarationCreation.RelationKind(change.Target)+" · "+SemanticDeclarationCreation.RelationDestination(change.Target);presence=true;}
@@ -691,6 +704,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&s.Open.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (semantic?.Retired(t.ObjectId)!=true||t.FieldId==SemanticDeclarationCreation.Presence)&&
         (t.FieldId!=SchemaParentCatalog.Field||schemaParents?.CanEdit(t.ObjectId)==true)&&
+        (typedData?.Available(t,journal.Get)!=false)&&
         (t.FieldId!=SemanticDeclarationCreation.Parent||semantic?.CanEditParent(t.ObjectId)==true)&&
         (!SemanticDeclarationCreation.IsRelation(t)||s.Role.Read.Contains(SemanticDeclarationCreation.RelationDestination(t)))&&
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
@@ -755,7 +769,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         typedData?.Find(target) is not null?typedData.Valid(target,value):
         semantic is not null&&SemanticDeclarationCreation.IsMetadata(target)?semantic.ValidMetadata(target,value):
         descriptors.TryGetValue(target,out var field)
-            ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field,value,nominal,target,references) &&
+            ? field.Writable&&(TypedDataCatalog.IsFixedType(field.Type)?creation?.ValidFixedField(field.Type,target,value)==true:
+                TargetProjectBaseline.AdmissibleEdit(field,value,nominal,target,references)) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
             : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.ValidField(target,value)==true;
 
@@ -769,7 +784,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(schemaParents?.IsTarget(target)==true)
             return new {saved.Version,saved.Value,revision,previousParent=journal.Get(target).Version==saved.Version?schemaParents.Previous(target.ObjectId):null};
         if(typedData?.Find(target) is not null)
-            return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version?typedData.Previous(target):null};
+            return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version&&(!typedData.IsGrouped(target)||journal.Revision==revision)?typedData.Previous(target):null};
         if(target.FieldId==SemanticDeclarationCreation.Parent&&semantic is not null)
             return new {saved.Version,saved.Value,revision,previousParent=journal.Get(target).Version==saved.Version?semantic.PreviousParent(target.ObjectId):null};
         if (!dynamicSchemas.IsDynamic(target))
@@ -847,8 +862,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             (!semantic.ValidMetadata(target,stored)||(!journal.Contains(target)&&!semantic.CanCreateParent(target,stored))))
         {Cancel(p);return Results.Conflict(new {error="Invalid local metadata-only inheritance or structural cycle",code="inheritance_invalid"});}
         if(target.FieldId==SchemaParentCatalog.Field&&schemaParents?.Valid(target,stored)!=true)
-        {Cancel(p);return Results.Conflict(new {error="Schema parent requires an unbound leaf and exact compatible native field contracts",code="schema_inheritance_invalid"});}
-        var planned=semanticMarker is not null?semantic!.Plan(target,stored,journal.Contains):functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?blueprints.Plan(target,stored,journal):createdName is null?(Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
+        {Cancel(p);return Results.Conflict(new {error="Schema parent requires an admitted leaf and exact compatible native field contracts",code="schema_inheritance_invalid"});}
+        var planned=semanticMarker is not null?semantic!.Plan(target,stored,journal.Contains):functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?blueprints.Plan(target,stored,journal):createdName is null?(typedData?.IsGrouped(target)==true?typedData.Plan(target,stored,journal.Get):
+                Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
             creation!.Plan(target,stored,journal);
         if(planned is null)
         {
@@ -857,7 +873,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return Results.Conflict(new {error="Native graph or dependent value prevents cell removal/restore",code="graph_dependency"});
             return Results.BadRequest(new {error="Invalid field value"});
         }
-        if(journal.Contains(target) && JsonElement.DeepEquals(journal.Get(target).Value,stored))
+        if(journal.Contains(target) && JsonElement.DeepEquals((typedData?.IsGrouped(target)==true?typedData.Project(target,journal):journal.Get(target)).Value,stored))
         {
             Cancel(p);
             return Results.Conflict(new {error="No net change",code="no_change"});
@@ -885,7 +901,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     foreach(var recipient in sessions.Values.Where(session=>session.Open.Contains(affectedId)&&session.Role.Read.Contains(affectedId)))
                         Emit(recipient,new(affectedId,SemanticDeclarationCreation.Folder),new {kind="navigation-updated",id=affectedId,navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
             }
-            var saved=journal.Get(target);
+            var saved=typedData?.IsGrouped(target)==true?typedData.Project(target,journal):journal.Get(target);
             if(previousSchemaParent is not null)
             {
                 string nextParent=schemaParents!.Parent(target.ObjectId);
@@ -899,7 +915,21 @@ internal sealed class TargetCollaborationProbe : IDisposable
                             entry=Describe(recipient.Role,affectedId),schemaParentWritable=recipient.Role.Write&&schemaParents.CanEdit(affectedId),
                             navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
             }
-            if(typedData?.Find(target) is {IsDefault:false} typed)
+            if(typedData?.Find(target)?.IsDefault==true&&creation?.FixedView(target.ObjectId,journal) is { } fixedView)
+                foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
+                    Emit(recipient,target,new SchemaEditNotice("schema-updated",fixedView.Id,fixedView));
+            if(typedData?.IsGrouped(target)==true)
+            {
+                foreach(var member in typedData.ProjectionTargets(target))
+                {
+                    var projection=typedData.Project(member,journal);
+                    foreach(var recipient in Viewers(member))
+                        Emit(recipient,member,new {kind="typed-projection",id=member.ObjectId,field=member.FieldId,
+                            projection.Version,projection.Value,revision=commit.Revision,canWrite=recipient.Role.Write&&typedData.Available(member,journal.Get),
+                            previousValue=typedData.Previous(member)});
+                }
+            }
+            if(typedData?.Find(target) is {IsDefault:false} typed&&!typedData.IsPath(target))
             {
                 var effectiveTarget=new RevisionTarget(target.ObjectId,typed.Field);
                 if(descriptors.TryGetValue(effectiveTarget,out var effectiveField)&&!effectiveField.Writable)

@@ -30,14 +30,14 @@ internal static class OverlayBuild
                 .ToDictionary(pair => pair.Target, pair => pair.Field);
             var schemaAdds = (baseline.Reconstruction?.SchemaAddTargets() ?? []).ToDictionary(target => target.Target);
             var dynamicSchemas = new DynamicSchemaTargets(baseline, descriptors);
-            var creation = baseline.Reconstruction?.ObjectCreation();
+            var creation = baseline.ObjectCreation();
             var functions=FunctionCreation.Admit(baseline.Reconstruction);
             var blueprints=new BlueprintScopeIndex(baseline,descriptors.Keys,functions);
             var targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             var semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
             var reservations=new DeclarationReservations(creation,functions,semantic);
             var typedData=baseline.TypedData();
-            var schemaParents=SchemaParentCatalog.Admit(baseline.Reconstruction);
+            var schemaParents=SchemaParentCatalog.Admit(baseline.Reconstruction,baseline.ActiveSchemaParents);
             if(schemaParents is not null)
                 foreach(var item in schemaParents.InitialFields())descriptors.Add(new(item.Id,item.Field.Name),item.Field);
             if(semantic is not null)
@@ -52,7 +52,7 @@ internal static class OverlayBuild
                     creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true || semantic?.ValidField(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);});
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors,blueprints,schemaParents);
@@ -206,7 +206,7 @@ internal static class OverlayBuild
             if(captured.Selection is null&&importedCount!=1||
                captured.Selection is { } selection&&((selection.Implementation is null)!=(importedCount==0)))
                 throw new InvalidDataException("Unexpected reconstruction graph");
-            var creation = captured.ObjectCreation();
+            var creation = baseline.ObjectCreation();
             var deleted = creation?.ImportedDeleted(journal) ?? [];
             var deletedIds=deleted.ToHashSet(StringComparer.Ordinal);
             var edits = descriptors.Where(pair => !deletedIds.Contains(pair.Key.ObjectId) && pair.Value.Writable && !SemanticDeclarationCreation.IsMetadata(pair.Key) && pair.Key.FieldId!=SchemaParentCatalog.Field && pair.Value.Type is not (TypedDataCatalog.Type or OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
@@ -218,8 +218,9 @@ internal static class OverlayBuild
                 .Select(pair=>(pair.Key,Before:pair.Value.Value,After:journal.Get(pair.Key).Value.Clone()))
                 .Where(pair=>!JsonElement.DeepEquals(pair.Before,pair.After))
                 .Select(pair=>(pair.Key.ObjectId,Parent:pair.After.GetString()!,Fields:schemaParents!.Fields(pair.Key.ObjectId))).ToArray();
-            var typedEdits=descriptors.Where(pair=>pair.Value.Type==TypedDataCatalog.Type&&pair.Value.Writable)
-                .Select(pair=>(pair.Key,Before:pair.Value.Value,After:journal.Get(pair.Key).Value.Clone()))
+            var typed=baseline.TypedData();
+            var typedEdits=descriptors.Where(pair=>pair.Value.Type==TypedDataCatalog.Type&&pair.Value.Writable&&typed?.IsPath(pair.Key)!=true)
+                .Select(pair=>(pair.Key,Before:pair.Value.Value,After:(typed?.Project(pair.Key,journal)??journal.Get(pair.Key)).Value.Clone()))
                 .Where(pair=>!JsonElement.DeepEquals(pair.Before,pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
@@ -421,8 +422,7 @@ internal static class OverlayBuild
             foreach (var item in createdObjects)
             {
                 var schema=snapshot.Registry!.Get(creationSpec!.SchemaFor(item.Name),"schema");
-                if(schema.Fields.Count!=item.Definition.Count || item.Definition.Any(row=>
-                    !schema.Fields.TryGetValue(row.Key,out var field)||field.Type!=CreatedValue.NativeType(row.Value)||field.Kind!="general"||field.Cardinality!=CreatedValue.Cardinality(row.Value)))
+                if(!creationSpec.MatchesDefinition(schema,item.Definition))
                     throw new InvalidDataException("Reconstructed schema does not match confirmed revision");
                 if(!item.Present)
                 {
@@ -433,7 +433,7 @@ internal static class OverlayBuild
                 var declaration=snapshot.Registry.Get(creationSpec.Id(item.Name),"object");
                 if (declaration.Uses is not [var use] || use.Id != creationSpec.SchemaFor(item.Name) ||
                     declaration.Data.Count != item.Values.Count || item.Values.Any(pair =>
-                    !CreatedValue.Same(declaration.Data[pair.Key],item.Definition[pair.Key],pair.Value,declaration.Id)))
+                    !ObjectCreationSpec.SameValue(declaration.Data[pair.Key],item.Definition[pair.Key],pair.Value,declaration.Id)))
                     throw new InvalidDataException("Reconstructed object does not match confirmed revision");
             }
             foreach(var declaration in semanticDeclarations)

@@ -201,6 +201,7 @@ function objectDraft(field){
   if(!importedPresence&&!['field','remove','restore'].includes(mode)&&!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
   if(form.pair){
     if(form.definition?.addOnly&&mode!=='field'&&!importedPresence)return null;
+    if(form.definition?.fixed&&mode!=='reuse')return null;
     if(mode==='delete-object'||mode==='restore-object')
       return form.definition&&form.name.value!==form.schemaName.value?mode==='restore-object':null;
     if(mode==='remove'||mode==='restore'){
@@ -274,15 +275,15 @@ function configureObjectForm(form,row){
   });
   if(mode==='reuse'&&definition){
     for(const [name,type] of Object.entries(definition.fields)){
-      const control=document.createElement(type==='bool'?'select':'input');
+      const control=document.createElement(type==='bool'?'select':type.startsWith('fixed:')?'textarea':'input');
       if(type==='bool')control.append(new Option('true','true'),new Option('false','false'));
       else control.type=type==='int'?'number':'text';
-      control.dataset.initialField=name;control.value=initialObjectValue(type);
+      control.dataset.initialField=name;control.value=definition.defaults?.[name]??initialObjectValue(type);
       const label=document.createElement('label');label.textContent=name;label.append(control);form.reuse.append(label);
       form.values.set(name,{control,type});
     }
   }
-  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.addOnly?' · imported, field addition'+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
+  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.fixed?' · 고정 네이티브 계약 (기본값 복사 / JSON 값 명시)':'')+(definition.addOnly?' · imported, field addition'+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
 function initialObjectValue(type){return type.endsWith('[]')?'[]':['int','long','float','double'].includes(type)?'0':type==='bool'?'false':''}
 function callArgumentOptions(field,arg){
@@ -621,8 +622,12 @@ function clean(field){
   }else if(field.type==='reference')field.input.value=field.saved.value['$ref'];
   else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
 }
+function isOlderTypedProjection(field,saved){
+  return !!field.typedForm&&field.related.length>0&&(saved.version<field.saved.version||
+    saved.version===field.saved.version&&(saved.revision??0)<(field.saved.revision??0));
+}
 function setSaved(field,saved){
-  if(saved.version<field.saved.version||(field.type==='compound'||field.name==='$graph')&&
+  if(isOlderTypedProjection(field,saved)||saved.version<field.saved.version||(field.type==='compound'||field.name==='$graph')&&
     (saved.graphRevision??0)<(field.saved.graphRevision??0))return;
   field.saved=saved;
   if(!field.dirty||matchesInput(field,saved.value))clean(field)
@@ -638,24 +643,28 @@ function addField(row,name,saved){
   if(name.startsWith('$contain:'))label.textContent='포함 관계 · '+name.slice(9);
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
   if(name==='$description')label.textContent='현재 선언 설명 (직접 정의)';
-  if(name==='$schema-extends')label.textContent='스키마 상속 부모 (미사용 정의 전용)';
+  if(name==='$schema-extends')label.textContent='스키마 상속 부모 (계약 호환 검증)';
   if(name==='$extends')label.textContent='상속 부모 (빈 값 = 독립 선언)';
   if(name==='$editor-folder')label.textContent='분류 위치 (빈 값 = 최상위)';
   if(name==='$graph')label.textContent='Blueprint 그래프 (확정 구조)';
   if(name==='$serial-group')label.textContent='직렬 부수 효과 셀 그룹';
+  if(saved.type.startsWith('fixed:'))label.textContent=name+' · 네이티브 JSON 값';
   if(saved.type==='target-body')label.textContent='전용 구현 추가 · '+name.slice('body:'.length)+' (공통 계약 유지)';
   if(saved.type==='insert-code'){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data'].includes(saved.type)?'textarea':
+  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data'].includes(saved.type)||saved.type.startsWith('fixed:')?'textarea':
     ['bool','compound','cell-presence','enum','reference'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null,typedForm=null;
   if(saved.type==='typed-data'){
-    label.textContent=(saved.isDefault?'기본값 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
+    label.textContent=(saved.isDefault?'기본값 · ':saved.isPath?'독립 멤버 · ':saved.isGroup?'전체 구조 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
     const mode=document.createElement('select');mode.dataset.part='typed-mode';
     mode.append(new Option(saved.isDefault?'기본값 정의':'직접 값 / 명시적 오버라이드','local'));
-    if(saved.canInherit||!saved.value.local)mode.append(new Option(saved.isDefault?'기본값 없음':'상속 / 미설정 유지','inherit'));
+    if(saved.canInherit||!saved.value.local||saved.isPath){
+      const absent=new Option(saved.isDefault?'기본값 없음':saved.isPath?'상위 구조에서 제거됨':'상속 / 미설정 유지','inherit');
+      absent.disabled=!!saved.isPath;mode.append(absent);
+    }
     label.append(mode);
     input.rows=5;input.maxLength=16384;input.style.width='100%';input.style.fontFamily='monospace';
     const visual=document.createElement('div');visual.className='typed-tree';
@@ -680,7 +689,7 @@ function addField(row,name,saved){
     label.textContent=name+' · '+(saved.referenceKind==='function'?'기능 구현 참조 ':'참조 ')+saved.referenceSchema;
     for(const id of saved.choices)input.append(new Option(id,id));
   }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','insert-code','target-body','typed-data'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(['source','insert-code','target-body','typed-data'].includes(saved.type)||saved.type.startsWith('fixed:')){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices){
@@ -1014,7 +1023,7 @@ async function propose(field){
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
   if(!connected||field.row.closing||field.row.closeUncertain||field.pending||field.incoming||!field.dirty||!available(field))return;
-  if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false')&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
+  if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false'||field.typedForm&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
   }
@@ -1143,6 +1152,16 @@ function declarationDraftClaims(field){
   return [];
 }
 function handle(event){
+  if(event.kind==='typed-projection'){
+    const field=windows.get(event.id)?.fields.get(event.field);
+    if(field&&!isOlderTypedProjection(field,event)){
+      const wasWritable=field.canWrite;
+      field.canWrite=event.canWrite;
+      if(!wasWritable&&field.canWrite)field.restored=true;
+      setSaved(field,{version:event.version,value:event.value,revision:event.revision,previousValue:event.previousValue});
+    }
+    return;
+  }
   if(event.kind==='typed-effective'){
     const field=windows.get(event.id)?.fields.get(event.field);
     if(field){
@@ -1175,6 +1194,7 @@ function handle(event){
     if((schemaEditBootstrap.get(event.schema.name)?.version??-1)<=event.schema.version)
       schemaEditBootstrap.set(event.schema.name,event.schema);
     const row=windows.get(event.id);if(row)applySchemaView(row,event.schema);
+    if(event.schema.fixed)for(const open of windows.values())if(open!==row&&open.fields.has('object:new'))applySchemaView(open,event.schema);
     return;
   }
   // Combined creation scopes share virtual declaration target identities.
@@ -1374,7 +1394,7 @@ function handle(event){
   }else if(event.kind==='committed'){
     if(field.pending?.id===event.proposal){field.pending=null;field.dirty=false}
     if(field.incoming?.id===event.proposal)field.incoming=null;
-    setSaved(field,{version:event.version,value:event.value,graph:event.graph,graphRevision:event.graphRevision,previousParent:event.previousParent,previousValue:event.previousValue});
+    setSaved(field,{version:event.version,value:event.value,revision:event.revision,graph:event.graph,graphRevision:event.graphRevision,previousParent:event.previousParent,previousValue:event.previousValue});
     field.state.textContent=field.dirty?'확정값 변경 · 초안 보존':'확정 저장';
   }
 }

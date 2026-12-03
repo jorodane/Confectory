@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Confectory.Core;
 using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
@@ -8,7 +9,7 @@ using Confectory.Headless.Legacy;
 // field, not flattened into independent, index-unstable writes.
 internal sealed class TypedDataCatalog
 {
-    public const string Type="typed-data",Prefix="$data:",DefaultPrefix="$default:";
+    public const string Type="typed-data",Prefix="$data:",DefaultPrefix="$default:",PathPrefix="$path:";
     const int MaxText=16384;
     public sealed record Entry(RevisionTarget Target,string Field,SchemaField Contract,TargetProjectField Descriptor,
         bool CanInherit,string? Fallback,string? FallbackOrigin,bool IsDefault=false);
@@ -17,6 +18,131 @@ internal sealed class TypedDataCatalog
     readonly Dictionary<string,List<Entry>> byOwner=new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget,JsonElement> latest=[],previous=[];
     readonly string[] targets;
+    // A group is one native compound root with named, stationary leaf
+    // members. Arrays are atomic leaves; indices are never journal IDs.
+    sealed record PathMember(RevisionTarget Root,string[] Segments);
+    readonly Dictionary<RevisionTarget,PathMember> paths=[];
+    readonly Dictionary<RevisionTarget,List<RevisionTarget>> groups=[];
+    bool pathsEnabled;
+    public bool HasPaths=>paths.Count!=0;
+    public bool IsPath(RevisionTarget target)=>paths.ContainsKey(target);
+    public bool IsGroup(RevisionTarget target)=>groups.ContainsKey(target);
+    public bool IsGrouped(RevisionTarget target)=>IsGroup(target)||IsPath(target);
+    public string? PathCaption(RevisionTarget target)=>paths.TryGetValue(target,out var path)?
+        entries[path.Root].Field+" / "+string.Join(" / ",path.Segments):null;
+    public void EnablePaths()
+    {
+        if(pathsEnabled)return;
+        pathsEnabled=true;
+        foreach(var root in entries.Values.Where(entry=>!entry.IsDefault&&!entry.CanInherit&&entry.Descriptor.Writable&&
+            entry.Contract is {Kind:"compound",Cardinality:"single"}&&Local(entry.Descriptor.Value)).ToArray())
+        {
+            var visual=Visual(root);
+            if(visual is null)continue;
+            var members=new List<(string[] Segments,SchemaField Contract)>();
+            void Walk(SchemaField field,string[] prefix)
+            {
+                // A nested compound with a named schema is a namespace for
+                // descendants. A collection, even of compounds, is one leaf.
+                if(field is {Kind:"compound",Cardinality:"single"})
+                {
+                    foreach(var (name,child) in registry.Effective(field.Type).Fields)Walk(child,[..prefix,name]);
+                }
+                else members.Add((prefix,field));
+            }
+            Walk(root.Contract,[]);
+            if(members.Count is <1 or >64)continue;
+            var rootValue=root.Descriptor.Value;
+            foreach(var (segments,contract) in members)
+            {
+                var target=new RevisionTarget(root.Target.ObjectId,PathPrefix+root.Field+"/"+string.Join("/",segments));
+                if(target.FieldId.Length>256)continue;
+                var member=new PathMember(root.Target,segments);
+                var value=Extract(rootValue,member);
+                var descriptor=new TargetProjectField(target.FieldId,Type,true,value);
+                paths.Add(target,member);
+                entries.Add(target,new(target,segments[^1],contract,descriptor,false,null,null));
+                byOwner[target.ObjectId].Add(entries[target]);
+                if(!groups.TryGetValue(root.Target,out var list))groups.Add(root.Target,list=[]);
+                list.Add(target);
+            }
+        }
+    }
+    // Extraction/merge copies only the selected field; not an unrelated
+    // declaration. Raw JSON numbers remain JsonNode-backed exact tokens.
+    static JsonElement Extract(JsonElement root,PathMember member)
+    {
+        if(!Local(root)||Text(root) is not { } text)return Envelope(false,null);
+        var node=DecodeText(text);
+        foreach(string key in member.Segments)
+            if(node.ValueKind!=JsonValueKind.Object||!node.TryGetProperty(key,out node))return Envelope(false,null);
+        return Envelope(true,node.GetRawText());
+    }
+    JsonElement Project(RevisionTarget root,Func<RevisionTarget,JsonElement> get)
+    {
+        var value=get(root);
+        if(!groups.TryGetValue(root,out var members)||Text(value) is not { } text)return value;
+        JsonNode? tree=null;
+        foreach(var target in members)
+        {
+            var member=paths[target];var leaf=get(target);
+            if(JsonElement.DeepEquals(Extract(value,member),leaf))continue;
+            // Membership is controlled by the root operation. A leaf cannot
+            // create/delete a named path on its own.
+            tree??=JsonNode.Parse(text)??throw new InvalidDataException("Missing native compound");
+            var node=tree;
+            foreach(string key in member.Segments[..^1])
+                node=node[key]??throw new InvalidDataException("Missing stable compound ancestor");
+            if(!Local(leaf))throw new InvalidDataException("Absent path differs from root structure");
+            ((JsonObject)node)[member.Segments[^1]]=JsonNode.Parse(Text(leaf)!);
+        }
+        return tree is null?value:Envelope(true,tree.ToJsonString());
+    }
+    public RevisionValue Project(RevisionTarget target,RevisionJournal journal)
+    {
+        var saved=journal.Get(target);
+        return IsGroup(target)?new(saved.Version,Project(target,key=>journal.Get(key).Value)):saved;
+    }
+    public bool Available(RevisionTarget target,Func<RevisionTarget,RevisionValue> get)=>!IsPath(target)||Local(get(target).Value);
+    public RevisionTarget[] Related(RevisionTarget target)=>paths.TryGetValue(target,out var member)?[member.Root]:
+        groups.TryGetValue(target,out var list)?list.ToArray():[];
+    public RevisionTarget[] ProjectionTargets(RevisionTarget target)=>Related(target);
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,RevisionValue> get)
+    {
+        if(!Valid(target,value)||!Available(target,get))return null;
+        var prior=get(target);
+        if(IsPath(target))
+        {
+            if(!Local(value)||JsonElement.DeepEquals(prior.Value,value))return null;
+            var root=paths[target].Root;
+            if(!Valid(root,Project(root,key=>key==target?value:get(key).Value)))return null;
+            return [new(target,prior.Version,value)];
+        }
+        if(!groups.TryGetValue(target,out var members))return null;
+        var effective=Project(target,key=>get(key).Value);
+        if(JsonElement.DeepEquals(effective,value))return null;
+        var changes=new List<RevisionChange>{new(target,prior.Version,value)};
+        foreach(var member in members)
+        {
+            var next=Extract(value,paths[member]);var current=get(member);
+            if(!JsonElement.DeepEquals(current.Value,next))changes.Add(new(member,current.Version,next));
+        }
+        return changes.ToArray();
+    }
+    public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+    {
+        if(!commit.Changes.Any(change=>IsGrouped(change.Target)))return true;
+        var first=commit.Changes[0];
+        if(!IsGrouped(first.Target))return false;
+        var plan=Plan(first.Target,first.Value,key=>state[key]);
+        return plan is not null&&plan.Length==commit.Changes.Length&&plan.Zip(commit.Changes).All(pair=>
+            pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&
+            JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
+    }
+    // Same root bytes may be reasserted to undo member deltas; only a
+    // validated grouped root transaction may touch that root revision.
+    public bool AllowGroupedTouch(RevisionCommit commit,RevisionTarget target)=>IsGroup(target)&&commit.Changes[0].Target==target;
+
     TypedDataCatalog(Registry registry)
     {this.registry=registry;targets=registry.Project.Targets.Keys.ToArray();}
     static RevisionTarget Key(string owner,string field)=>new(owner,Prefix+field);
@@ -94,6 +220,61 @@ internal sealed class TypedDataCatalog
             }
         }
     }
+    public const string FixedTypePrefix="fixed:";
+    public sealed record FixedSchema(string Id,Dictionary<string,SchemaField> Fields,int Consumers);
+    public IEnumerable<FixedSchema> FixedSchemas()
+    {
+        var schemas=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="schema")
+            .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"schema"))).ToArray();
+        var parents=schemas.Select(schema=>schema.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var objects=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="object")
+            .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"object"))).ToArray();
+        bool Supported(SchemaField field, HashSet<string> path,int depth)
+        {
+            if(depth>16||field.Kind=="function")return false;
+            if(field.Kind!="compound")return true;
+            if(!path.Add(field.Type))return false;
+            bool result=registry.Effective(field.Type).Fields.Values.All(child=>Supported(child,path,depth+1));
+            path.Remove(field.Type);
+            return result;
+        }
+        foreach(var schema in schemas.Where(schema=>PackPaths.Namespace(schema.Id)==registry.Project.Namespace&&
+            schema.Parent is null&&!parents.Contains(schema.Id)&&schema.Fields.Count is >=1 and <=32&&
+            (schema.Values.ContainsKey(SchemaContracts.InformationDefaultsMarker)||
+                schema.Fields.Values.Any(field=>field.Cardinality=="multiple"||field.Kind!="general"))))
+        {
+            if(!schema.Fields.Values.All(field=>Supported(field,new(StringComparer.Ordinal),0)))continue;
+            yield return new(schema.Id,schema.Fields,objects.Count(row=>row.Uses.Any(use=>use.Kind=="schema"&&use.Id==schema.Id)));
+        }
+    }
+    public static string FixedType(string schema,string field)=>FixedTypePrefix+schema+"/"+field;
+    public static bool IsFixedType(string type)=>type.StartsWith(FixedTypePrefix,StringComparison.Ordinal);
+    public static bool FixedShape(JsonElement value)=>value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:>0 and <=MaxText};
+    public bool ValidFixed(string type,string owner,JsonElement value)
+    {
+        if(!IsFixedType(type)||!FixedShape(value))return false;
+        var parts=type[FixedTypePrefix.Length..].Split('/');
+        if(parts.Length!=2)return false;
+        try
+        {
+            var schema=registry.Get(parts[0],"schema");
+            if(PackPaths.Namespace(schema.Id)!=registry.Project.Namespace||!schema.Fields.TryGetValue(parts[1],out var contract))return false;
+            var datum=SchemaContracts.FromTransport(DecodeText(value.GetString()!),owner);
+            if(!FunctionChoices(contract,datum,0))return false;
+            _=SchemaContracts.Validate(registry,schema.Id,new Dictionary<string,SchemaDatum>{{parts[1],datum}});
+            return true;
+        }
+        catch(Exception error) when(error is JsonException or BuildError or InvalidOperationException or ArgumentException or KeyNotFoundException){return false;}
+    }
+    public string? DefaultText(string schema,string field,Func<RevisionTarget,RevisionValue?> get)
+    {
+        var target=new RevisionTarget(schema,DefaultPrefix+field);
+        if(!entries.ContainsKey(target))return null;
+        var value=get(target)?.Value??entries[target].Descriptor.Value;
+        return Local(value)?Text(value):null;
+    }
+    public static JsonElement FixedNative(string type,JsonElement value)=>IsFixedType(type)&&FixedShape(value)?
+        DecodeText(value.GetString()!):throw new InvalidDataException("Invalid fixed typed data transport");
     public TargetProjectField[] Fields(string id)=>byOwner.TryGetValue(id,out var rows)?rows.Select(row=>row.Descriptor).ToArray():[];
     public static JsonElement Envelope(bool local,string? text)=>JsonSerializer.SerializeToElement(new {local,text});
     public static bool Shape(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==2&&
@@ -130,10 +311,14 @@ internal sealed class TypedDataCatalog
     public JsonElement? Previous(RevisionTarget target)=>previous.TryGetValue(target,out var value)?value:null;
     public void ObserveApplied(RevisionCommit commit)
     {
+        JsonElement Current(RevisionTarget key)=>latest.TryGetValue(key,out var value)?value:entries[key].Descriptor.Value;
+        var changedRoots=commit.Changes.Select(change=>paths.TryGetValue(change.Target,out var path)?path.Root:change.Target)
+            .Where(IsGroup).Distinct().ToArray();
+        foreach(var root in changedRoots)previous[root]=Project(root,Current);
         foreach(var change in commit.Changes)
             if(entries.TryGetValue(change.Target,out var entry))
             {
-                previous[change.Target]=latest.TryGetValue(change.Target,out var value)?value:entry.Descriptor.Value;
+                if(!IsGroup(change.Target))previous[change.Target]=Current(change.Target);
                 latest[change.Target]=change.Value.Clone();
             }
     }
@@ -207,7 +392,7 @@ internal sealed class TypedDataCatalog
     public bool Valid(RevisionTarget target,JsonElement value)
     {
         if(!entries.TryGetValue(target,out var entry)||!entry.Descriptor.Writable||!Shape(value))return false;
-        if(!Local(value))return entry.CanInherit&&Text(value)==entry.Fallback;
+        if(!Local(value))return (entry.CanInherit||IsPath(target))&&Text(value)==entry.Fallback;
         if(Text(value) is not { } text)return false;
         try
         {
@@ -240,7 +425,7 @@ internal sealed class TypedDataCatalog
     }
     public void VerifyProjection(IEnumerable<TargetProjectObject> objects)
     {
-        var projected=objects.SelectMany(item=>item.Fields.Where(field=>field.Type==Type||field.Name.StartsWith(Prefix,StringComparison.Ordinal)||field.Name.StartsWith(DefaultPrefix,StringComparison.Ordinal))
+        var projected=objects.SelectMany(item=>item.Fields.Where(field=>field.Type==Type||field.Name.StartsWith(Prefix,StringComparison.Ordinal)||field.Name.StartsWith(DefaultPrefix,StringComparison.Ordinal)||field.Name.StartsWith(PathPrefix,StringComparison.Ordinal))
             .Select(field=>(Target:new RevisionTarget(item.Id,field.Name),Field:field))).ToDictionary(row=>row.Target,row=>row.Field);
         if(projected.Count!=entries.Count||entries.Any(row=>!projected.TryGetValue(row.Key,out var field)||
             field.Type!=Type||field.Writable!=row.Value.Descriptor.Writable||!JsonElement.DeepEquals(field.Value,row.Value.Descriptor.Value)||

@@ -2967,7 +2967,7 @@ Nested reference values are visible only to full roles; candidate
 values pass the native schema/target/owner origin checks. Function
 implementation data retains the direct context-free contract guard.
 
-One structured field is one atomic conflict and durable revision;
+In the original whole-field route (still used for roots without named paths), one structured field is one atomic conflict and durable revision;
 two different fields can merge independently, while changes within
 the same array or compound overlap as a group. **값 그룹 Undo 저장**
 submits the previous exact confirmed envelope for the selected field,
@@ -3033,7 +3033,8 @@ contracts, malformed drafts and unsupported visual forms. The server still
 validates the selected native contract; a visible control is not permission to
 submit a value with an incompatible type or target.
 
-The revision unit is the **complete top-level field**. Two disjoint top-level
+For roots without the named compound projection described below, the revision
+unit is the **complete top-level field**. Two disjoint top-level
 fields can merge. Concurrent edits to positions or members within the same
 array/compound are an overlap requiring client decision and fresh revision.
 Array indices are not stable identity, so this deliberately does not silently
@@ -3080,3 +3081,86 @@ contract. Build reconstructs the actual datum and verifies it through the
 native validator. Array-typed field *addition* to an existing schema,
 compound/nominal/reference initial creation, and editing an overlay-created
 array in the visual tree remain deferred.
+
+### Named compound members: independent deltas and structural groups
+
+For fresh integrated baselines, a directly serialized, non-releasable local leaf object's
+single compound field with a finite captured contract can additionally expose
+**독립 멤버** targets. The stable target is the field name followed by native
+named member segments, e.g. `$path:Config/Nested/Tag`. A nested compound is a
+namespace; a named array is one atomic value, never split into presumed stable
+positional element IDs. At most 64 named leaf targets are admitted per root.
+Unsupported, inherited/override, default and recursive roots retain the whole
+field route.
+
+A member Save writes **one actual member delta**; the root's version is not
+incremented or its entire value stored again. Other named members keep their
+last confirmed values, and disjoint member proposals can be in flight
+concurrently. The browser receives the authoritative merged root projection
+after durability. A member proposal guards its own version and the root's
+structural version. A root proposal guards every indexed member version and
+announces all overlapping member IDs; the actual values remain local until
+approval. The server never learns an unsaved sibling list.
+
+The **전체 구조** editor controls structural changes, including removing or
+restoring a named path. That commit updates the root structural version and
+the changed members in one journal frame. Removed paths stay known but
+unavailable; a peer's consent does not discard its unsaved input. The root
+may reassert its original stored bytes while reverting independently saved
+members; only an exact verified multi-change group is allowed to touch an
+unchanged root. A stale parent basis cannot overwrite a newer leaf. Root
+Undo restores the previous effective compound snapshot, and leaf Undo
+changes only its named value. Projected root events carry the confirmed
+revision as well as the structural version. Confirmed history labels the
+root record as the structural baseline and displays member changes
+separately, rather than claiming the baseline is the previously merged value.
+
+The existing explicit Build path replays the same exact group proof, composes
+the confirmed root, and reconstructs/verifies that native datum. No original
+source read or compilation occurs during ordinary member Save. Fresh
+baselines explicitly tag this projection; previous stores are not migrated.
+
+### Fixed native schema reuse and default snapshots
+
+An integrated project may reuse a captured local root leaf schema with
+complex/nominal fields or a marked default profile, if its contracts are
+immutable under the admitted edit capabilities. This path is available only
+in the existing scope where object removal is disabled; it does not introduce
+unindexed reference lifetime changes. Function-typed and recursive schema
+contracts are excluded. The new object form uses the native field identities
+and exact JSON-text values, including compound data, arrays and references
+to compatible already admitted objects. Every initial field is explicit;
+the existing parser and native schema/target validator are reused. A
+transport descriptor `fixed:Namespace::Schema/Field` is not a new native
+type or syntax.
+
+The form copies currently confirmed eligible default metadata into visible
+initial values when a schema is chosen. They are **explicit snapshots**:
+a later default change updates the next form selection, not the values
+already being edited. Existing objects never receive defaults implicitly.
+The submitted values, not a promise to re-read a default later, are stored
+in the atomic manifest-registration/object creation journal transaction.
+New fields are editable using the same native contract and exact transport.
+Build privately reconstructs the new object and verifies its registered
+schema, native types and values. Newly created target reference identities,
+reference-valued default application, fixed-contract field evolution,
+object removal and visual/granular member editing on newly created objects
+remain outside this slice.
+
+### Contract-preserving active schema ancestry
+
+Fresh integrated baselines also admit a conservative class of active local
+primitive root schemas: multiple direct local object consumers, at least
+one consuming object with a derived child, no ABI/ref/other semantic
+dependencies, no derived schema and no eligible structural schema-evolution
+path. An active schema cannot itself be selected as a parent. Its
+reparent/detach must preserve the **entire effective field set, cardinality,
+kind, type and declaring origin**. Its prospective parent chain is from the
+existing admitted unbound local schema set with no inherited metadata or
+reference consumers. This permits an exact redundant parent relation while
+preserving all captured field validators, values, overrides and contracts.
+Expansion, missing or changed field contracts, active-parent selection and
+cycles are rejected. Explicit Build independently verifies the reconstructed
+native effective schema; Undo restores the previous parent. General shape
+changes/rebinding and mutable object/module/provider inheritance remain
+future work.

@@ -24,7 +24,7 @@ internal sealed class ObjectCreationSpec
     const string PresencePrefix = "object:presence:";
     const string ObjectArchive = "$object-archive";
     public bool RemovalProof { get; }
-    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null);
+    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null,bool Fixed=false,IReadOnlyDictionary<string,string>? Defaults=null);
     sealed record EvolutionState(int Consumers,Dictionary<string,string> Fields,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,string>? Removed=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? Deleted=null);
@@ -41,6 +41,41 @@ internal sealed class ObjectCreationSpec
     // Replayed exclusively from already validated, applied declaration commits.
     // No source, project inventory or unrelated schema scan during Save.
     readonly Dictionary<string,List<string>> consumersBySchema = new(StringComparer.Ordinal);
+    readonly Dictionary<string,TypedDataCatalog.FixedSchema> fixedSchemas=new(StringComparer.Ordinal);
+    TypedDataCatalog? typed;
+    public bool HasFixed=>fixedSchemas.Count!=0;
+    public void EnableFixed(TypedDataCatalog catalog)
+    {
+        // Without an indexed lifetime proof for new references, admit only
+        // the existing closed-to-removal scope. No candidate schema parent,
+        // field or object deletion changes can invalidate the captured types.
+        if(!Pair||RemovalProof||typed is not null)return;
+        typed=catalog;
+        foreach(var schema in catalog.FixedSchemas())
+        {
+            if(importedSchemas.ContainsKey(schema.Id))continue;
+            string name=schema.Id[(projectNamespace.Length+2)..];
+            if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z_0-9]{0,31}\z",RegexOptions.CultureInvariant))continue;
+            fixedSchemas.Add(schema.Id,schema);
+        }
+    }
+    bool ValidValue(string type,string owner,JsonElement value)=>TypedDataCatalog.IsFixedType(type)?
+        typed?.ValidFixed(type,owner,value)==true:TargetProjectBaseline.AdmissibleEdit(type,value);
+    public bool ValidFixedField(string type,RevisionTarget target,JsonElement value)=>
+        TypedDataCatalog.IsFixedType(type)&&ValidValue(type,target.ObjectId,value);
+    static JsonElement NativeValue(string type,JsonElement value)=>TypedDataCatalog.IsFixedType(type)?
+        TypedDataCatalog.FixedNative(type,value):CreatedValue.ForBuild(type,value);
+    public static bool SameValue(SchemaDatum datum,string type,JsonElement value,string owner)=>
+        LegacyTypedDataEdit.Same(datum,SchemaContracts.FromTransport(NativeValue(type,value),owner));
+    public bool MatchesDefinition(Element schema,IReadOnlyDictionary<string,string> definition)
+    {
+        if(fixedSchemas.TryGetValue(schema.Id,out var fixedSchema))
+            return definition.Count==fixedSchema.Fields.Count&&schema.Fields.Count==fixedSchema.Fields.Count&&
+                fixedSchema.Fields.All(row=>definition.TryGetValue(row.Key,out var transport)&&transport==TypedDataCatalog.FixedType(schema.Id,row.Key)&&
+                    schema.Fields.TryGetValue(row.Key,out var field)&&field.Type==row.Value.Type&&field.Kind==row.Value.Kind&&field.Cardinality==row.Value.Cardinality);
+        return schema.Fields.Count==definition.Count&&definition.All(row=>schema.Fields.TryGetValue(row.Key,out var field)&&
+            field.Type==CreatedValue.NativeType(row.Value)&&field.Kind=="general"&&field.Cardinality==CreatedValue.Cardinality(row.Value));
+    }
     readonly Dictionary<string,ImportedSchema> importedSchemas = new(StringComparer.Ordinal);
     readonly Dictionary<string,ImportedSchema> importedConsumers = new(StringComparer.Ordinal);
     readonly HashSet<string> importedDeletable = new(StringComparer.Ordinal);
@@ -88,14 +123,14 @@ internal sealed class ObjectCreationSpec
             }
         }
     }
-    internal static bool References(Element row,string id,bool includeParent=true)
+    internal static bool References(Element row,string id,bool includeParent=true,bool ignoreDirectSchemaUse=false)
     {
         bool Datum(SchemaDatum datum)=>datum.Reference==id||
             (datum.Items?.Any(Datum)??false)||(datum.Members?.Values.Any(Datum)??false);
         bool Signature(FunctionSignature? signature)=>signature is not null&&
             InformationStructs.SignatureTypes(signature).Any(type=>InformationStructs.MatchesType(id,type));
         return includeParent&&row.Parent==id||row.Function==id||
-            row.Modules.Concat(row.Includes).Concat(row.Uses).Concat(row.Contains)
+            row.Modules.Concat(row.Includes).Concat(row.Uses.Where(use=>!ignoreDirectSchemaUse||row.Kind!="object"||use.Kind!="schema"||use.Id!=id)).Concat(row.Contains)
                 .Concat(row.Defaults.Values).Concat(row.Provides.Values).Any(reference=>reference.Id==id)||
             row.Requires.ContainsKey(id)||row.Defaults.ContainsKey(id)||row.Provides.ContainsKey(id)||
             row.Fields.Values.Any(field=>field.Type==id)||
@@ -254,7 +289,7 @@ internal sealed class ObjectCreationSpec
         if(key is not {Length:>0 and <=104})return false;
         var parts=Parts(key);
         if(parts is [var schema,var obj])return schema!=obj&&CanName(schema)&&CanName(obj);
-        if(parts is [("use" or "presence"),var used,var added])return used!=added&&CanName(used)&&CanName(added)||ImportedPresence(key);
+        if(parts is [("use" or "presence"),var used,var added])return used!=added&&(CanName(used)||IsReuse(key)&&fixedSchemas.ContainsKey(Qualified(used)))&&CanName(added)||ImportedPresence(key);
         return parts is [("field" or "remove" or "restore"),var owner,var field]&&(CanName(owner)||parts[0]=="field"&&importedSchemas.ContainsKey(Qualified(owner)))&&field.Length<=64&&
             Regex.IsMatch(field,@"\A[A-Za-z_][A-Za-z_0-9]*\z",RegexOptions.CultureInvariant);
     }
@@ -282,6 +317,15 @@ internal sealed class ObjectCreationSpec
     {
         if(!Pair)return null;
         string schema=SchemaFor(key);
+        if(fixedSchemas.TryGetValue(schema,out var fixedSchema))
+        {
+            var entry=get(EvolutionTarget(key));var current=entry?.Value.Deserialize<EvolutionState>();
+            var fields=fixedSchema.Fields.ToDictionary(row=>row.Key,row=>TypedDataCatalog.FixedType(schema,row.Key),StringComparer.Ordinal);
+            var defaults=fields.Keys.Select(name=>(name,text:typed!.DefaultText(schema,name,get))).Where(row=>row.text is not null)
+                .ToDictionary(row=>row.name,row=>row.text!,StringComparer.Ordinal);
+            return new(LocalSchema(key),schema,Anchor,current?.Consumers??fixedSchema.Consumers,entry?.Version??0,
+                fields,Fixed:true,Defaults:defaults);
+        }
         if(importedSchemas.TryGetValue(schema,out var imported))
         {
             var entry=get(EvolutionTarget(key));
@@ -299,8 +343,11 @@ internal sealed class ObjectCreationSpec
         return new(LocalSchema(key),schema,Id(origin),state.Consumers,evolution.Version,state.Fields,state.Removed,state.Deleted);
     }
     public SchemaView? SchemaViewFor(string key,RevisionJournal journal)=>View(key,target=>Read(journal,target));
+    public SchemaView? FixedView(string id,RevisionJournal journal)=>fixedSchemas.ContainsKey(id)?
+        SchemaViewFor("use:"+id[(projectNamespace.Length+2)..]+":_",journal):null;
     public IEnumerable<SchemaView> Schemas(RevisionJournal journal)=>Created(journal).Where(key=>!IsReuse(key))
-        .Select(key=>SchemaViewFor(key,journal)!).Concat(importedSchemas.Values.Select(schema=>SchemaViewFor("field:"+schema.Name+":_",journal)!));
+        .Select(key=>SchemaViewFor(key,journal)!).Concat(importedSchemas.Values.Select(schema=>SchemaViewFor("field:"+schema.Name+":_",journal)!))
+        .Concat(fixedSchemas.Keys.Order(StringComparer.Ordinal).Select(id=>SchemaViewFor("use:"+id[(projectNamespace.Length+2)..]+":_",journal)!));
     public long? BasisVersion(RevisionTarget target,RevisionJournal journal)=>
         MarkerName(target) is { } key&&IsEvolution(key)?SchemaViewFor(key,journal)?.Version:null;
     public string? BlockReason(RevisionTarget target,RevisionJournal journal)
@@ -310,6 +357,7 @@ internal sealed class ObjectCreationSpec
         if(!IsEvolution(key))return null;
         var schema=SchemaViewFor(key,journal);
         if(schema is null)return "unknown_schema";
+        if(schema.Fixed&&!IsReuse(key))return "reference_unverified";
         if((IsReuse(key)||IsPresence(key))&&schema.Removed is {Count:>0})return "pending_field_undo";
         if(IsField(key)&&schema.Deleted is {Length:>0})return "pending_object_undo";
         if(IsPresence(key))
@@ -375,10 +423,10 @@ internal sealed class ObjectCreationSpec
             properties.All(property => Fields.TryGetValue(property.Name, out var type) && TargetProjectBaseline.AdmissibleEdit(type, property.Value));
     }
     public bool ValidField(RevisionTarget target, JsonElement value) =>
-        (importedSchemas.ContainsKey(target.ObjectId)&&target.FieldId==Evolution&&value.ValueKind==JsonValueKind.Object)||
+        ((importedSchemas.ContainsKey(target.ObjectId)||fixedSchemas.ContainsKey(target.ObjectId))&&target.FieldId==Evolution&&value.ValueKind==JsonValueKind.Object)||
         (importedConsumers.ContainsKey(target.ObjectId)&&CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value)))||
         ObjectName(target.ObjectId) is not null &&
-        target.FieldId is not null && (Pair ? target.FieldId!=Claim && (target.FieldId==Evolution ? value.ValueKind==JsonValueKind.Object : CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value))) :
+        target.FieldId is not null && (Pair ? target.FieldId!=Claim && (target.FieldId==Evolution ? value.ValueKind==JsonValueKind.Object : (CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value))||HasFixed&&TypedDataCatalog.FixedShape(value))) :
             Fields.TryGetValue(target.FieldId, out var type) && TargetProjectBaseline.AdmissibleEdit(type, value));
     public bool JournalSpecialValue(RevisionTarget target,JsonElement value)=>Pair&&RemovalProof&&
         (MarkerName(target) is { } key&&IsPresence(key)&&value.ValueKind is JsonValueKind.True or JsonValueKind.False ||
@@ -399,7 +447,7 @@ internal sealed class ObjectCreationSpec
         if(MarkerName(target) is not { } key||!ValidMarker(target,value)||(!IsPresence(key)&&get(target)!=null))return null;
         if(!IsEvolution(key))return Changes(target,value);
         var schema=View(key,get);
-        if(schema is null)return null;
+        if(schema is null||schema.Fixed&&!IsReuse(key))return null;
         var fields=schema.Fields.ToDictionary(row=>row.Key,row=>row.Value,StringComparer.Ordinal);
         var changes=new List<RevisionChange>{new(target,IsPresence(key)?get(target)?.Version??0:0,value)};
         int consumers=schema.Consumers;
@@ -451,7 +499,7 @@ internal sealed class ObjectCreationSpec
             if(get(new(Id(key),Claim))!=null||consumers==int.MaxValue||removed.Count!=0)return null;
             var properties=value.EnumerateObject().ToArray();
             if(properties.Length!=fields.Count||!properties.Select(row=>row.Name).ToHashSet(StringComparer.Ordinal).SetEquals(fields.Keys)||
-                properties.Any(row=>!TargetProjectBaseline.AdmissibleEdit(fields[row.Name],row.Value)))return null;
+                properties.Any(row=>!ValidValue(fields[row.Name],Id(key),row.Value)))return null;
             changes.Add(new(new(Id(key),Claim),0,JsonSerializer.SerializeToElement(key)));
             changes.AddRange(properties.OrderBy(row=>row.Name,StringComparer.Ordinal).Select(row=>new RevisionChange(new(Id(key),row.Name),0,row.Value)));
             consumers++;
@@ -533,6 +581,7 @@ internal sealed class ObjectCreationSpec
         return commit.Changes.All(change =>
         {
             if(importedSchemas.ContainsKey(change.Target.ObjectId))return false;
+            if(fixedSchemas.ContainsKey(change.Target.ObjectId))return typed?.Find(change.Target)?.IsDefault==true;
             if(importedConsumers.TryGetValue(change.Target.ObjectId,out var imported))
                 return state.ContainsKey(change.Target)&&View("field:"+imported.Name+":_",item=>state.TryGetValue(item,out var found)?found:null) is { } current&&
                     !(current.Deleted?.Contains(change.Target.ObjectId,StringComparer.Ordinal)??false)&&current.Fields.TryGetValue(change.Target.FieldId,out var importedType)&&TargetProjectBaseline.AdmissibleEdit(importedType,change.Value);
@@ -543,7 +592,7 @@ internal sealed class ObjectCreationSpec
                 claim.Value.GetString() is not { } key || !CanKey(key) || Id(key)!=change.Target.ObjectId ||
                 !state.TryGetValue(Marker(key),out var marker))return false;
             return View(key,item=>state.TryGetValue(item,out var found)?found:null) is { } schema && !(schema.Deleted?.Contains(change.Target.ObjectId,StringComparer.Ordinal)??false) && schema.Fields.TryGetValue(change.Target.FieldId,out var type) &&
-                TargetProjectBaseline.AdmissibleEdit(type,change.Value);
+                ValidValue(type,change.Target.ObjectId,change.Value);
         });
     }
 
@@ -588,10 +637,10 @@ internal sealed class ObjectCreationSpec
         }
         string path = Path.Combine(Path.GetDirectoryName(manifest)!,file);
         string source = $"object {id} {{ use schema {schemaId}; " + string.Join(" ", definition.Keys.Order(StringComparer.Ordinal)
-            .Select(field => $"data {field} = {SchemaContracts.FormatDatum(SchemaContracts.FromTransport(CreatedValue.ForBuild(definition[field],values[field]),id))};")) + " }\n";
+            .Select(field => $"data {field} = {SchemaContracts.FormatDatum(SchemaContracts.FromTransport(NativeValue(definition[field],values[field]),id))};")) + " }\n";
         var parsed = new Parser(source,"<new-overlay-object>").ParseElement();
         if (parsed.Id != id || parsed.Kind != "object" || parsed.Uses is not [var use] || use.Id != schemaId ||
-            parsed.Data.Count != definition.Count || definition.Keys.Any(field => !CreatedValue.Same(parsed.Data[field],definition[field],values[field],id)))
+            parsed.Data.Count != definition.Count || definition.Keys.Any(field => !SameValue(parsed.Data[field],definition[field],values[field],id)))
             throw new InvalidDataException("Object creation reconstruction mismatch");
         text = LegacyDirectDataEdit.InsertStatement(text, $"element {objectName} object {JsonSerializer.Serialize(file)};");
         text = LegacyDirectDataEdit.InsertStatement(text, $"always {id};");

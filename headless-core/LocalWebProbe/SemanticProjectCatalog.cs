@@ -19,7 +19,7 @@ internal sealed class SemanticProjectCatalog
     static readonly JsonSerializerOptions Indented=new(JsonSerializerDefaults.Web){WriteIndented=true};
     readonly bool approved;
     SemanticProjectCatalog(bool approved)=>this.approved=approved;
-    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false)
+    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false,bool activeSchemaParents=false)
     {
         var catalog=new SemanticProjectCatalog(inputs?.Selection is not null);
         if(inputs?.Selection is { } selection)
@@ -75,7 +75,7 @@ internal sealed class SemanticProjectCatalog
             if(integrated||semanticScope)catalog.IndexRelations(declarations);
             if(project is not null)
             {
-                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated);
+                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated,activeSchemaParents);
                 if(catalog.SchemaParents is { } parentCatalog)
                     foreach(var item in parentCatalog.InitialFields())catalog.SetSchemaInheritance(item.Id,parentCatalog.Parent(item.Id),parentCatalog.Fields(item.Id),1);
             }

@@ -365,3 +365,46 @@ warm reopen 3.5/3.45ms, six parallel editable 19.7/18.75ms, durable ack
 Warm selected response 544 bytes, Save response 132 bytes and journal
 frame 226 bytes at both sizes. Unpaired timing, not a speedup claim.
 Native Windows execution remains a separate acceptance gate.
+
+### Stable named compound deltas, fixed schema creation and active ancestry
+
+- `compound-paths`: two simultaneous browser drafts in separate named
+  members actually create two one-change journal frames (no parent/root
+  rewrite). The merged view preserves the untouched signed64 token. Named
+  array values remain atomic and different indices overlap. A parent
+  reassertion groups the changed descendants even if its stored baseline
+  bytes are unchanged. Child/parent overlap in both directions, rebuttal
+  and consent, stale parent basis rejection, removed descendants retain
+  parked input, restart and one-record grouped Undo restore latest
+  confirmed values, actual native removed/restored Build.
+- `fixed-typed-creation`: selected admitted fixed schema form prefills
+  native default snapshots (including nested compound and signed64 array);
+  a peer default change affects the next form but preserves the existing
+  explicit input. New objects with compound/reference/array data accept
+  subsequent edits, reject incompatible reference and unknown member,
+  retain original bytes, restart and actual native Build. Removal-enabled
+  scope, reference-valued defaults, newly created reference target IDs,
+  and fixed-schema shape mutation are not claimed.
+- `active-schema-inheritance`: actual existing root schema with two
+  direct local consumers and a derived object can reparent to an unbound
+  compatible primitive schema only if every effective field and declaring
+  origin is identical; expansion and active-parent selection refused;
+  concurrent independent data Save, inherited consumer still precise,
+  source-offline replay and actual native Build/Undo.
+
+Focused Linux passes 30.6s, 32.9s and 39.9s respectively. An earlier full
+run reached 37 PASS before the compound fixture attempted its next input
+while its author browser still displayed the previous value. The durable
+frames confirmed the correct grouped root and both child values. The
+fixture now waits for the actual author and peer confirmed state (not
+merely the reader); the targeted and final full reruns passed.
+
+Final cumulative Linux .NET command: **44 PASS / two PERF / 750.3s**.
+No ordinary compiler process, project DLL access or original source opens
+after readiness in the Linux syscall audit. Median 15/405-object warm
+reopen 3.4/3.3ms, six parallel editable 34.35/16.3ms, durable ack 7.45/6.0ms,
+peer-visible 135.65/156.65ms; admission 1046.105/1491.654ms.
+Warm selected response 544 bytes, Save response 132 bytes and journal
+frame 226 bytes at both sizes. Initial/connect and p95 variation are not
+a demonstrated performance gain or regression; these timings are unpaired.
+Native Windows execution remains unverified for these changes.

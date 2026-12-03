@@ -24,6 +24,7 @@ public sealed class RevisionJournal
     readonly Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit;
     readonly Func<RevisionTarget, JsonElement, bool>? createTarget;
     readonly Action<RevisionCommit>? onApplied;
+    readonly Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch;
     readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
@@ -36,13 +37,15 @@ public sealed class RevisionJournal
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
         Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true,
         Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null,
-        Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null, bool retainHistory = false)
+        Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null, bool retainHistory = false,
+        Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch = null)
     {
         this.stream = stream;
         this.validate = validate;
         this.validateCommit = validateCommit;
         this.createTarget = createTarget;
         this.onApplied = onApplied;
+        this.allowGroupedTouch = allowGroupedTouch;
         history = retainHistory ? new() : null;
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
@@ -134,7 +137,8 @@ public sealed class RevisionJournal
                 if (change.BaseVersion != 0 || createTarget?.Invoke(change.Target, change.Value) != true) return false;
             }
             else if (prior.Version == long.MaxValue || prior.Version != change.BaseVersion ||
-                !validate(change.Target, change.Value) || JsonElement.DeepEquals(prior.Value, change.Value)) return false;
+                !validate(change.Target, change.Value) || JsonElement.DeepEquals(prior.Value, change.Value)&&
+                !(commit.Changes.Length>1&&validateCommit is not null&&allowGroupedTouch?.Invoke(commit,change.Target)==true)) return false;
         }
         return validateCommit?.Invoke(commit, state) ?? true;
     }
