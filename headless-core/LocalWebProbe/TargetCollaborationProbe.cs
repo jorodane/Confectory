@@ -1324,7 +1324,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var source=journal.Get(edit.Source);var view=scope.ViewTarget;var viewValue=journal.Get(view);
                 foreach(var recipient in Viewers(p))
                 {
-                    EmitProposal(recipient,p,new {kind="committed",id=edit.Source.ObjectId,field=edit.Source.FieldId,
+                    EmitProposal(recipient,p,new {kind="committed",proposal=p.Id,id=edit.Source.ObjectId,field=edit.Source.FieldId,
                         version=source.Version,value=source.Value,participant=author.Role.Name,revision=commit.Revision});
                     EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph=scope.View(journal),graphRevision=scope.Revision(journal)});
                 }
