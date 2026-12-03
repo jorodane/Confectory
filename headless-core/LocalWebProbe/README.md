@@ -3566,3 +3566,43 @@ edge/call insertion, non-bool condition binding, switch/loop/async
 creation or ref/out storage semantics are inferred. These require the
 original native profile's dataflow and definite-assignment validation
 in a subsequent slice.
+
+### Native value/ref/out function and Blueprint I/O
+
+The existing function creation form now accepts explicit C# parameter
+roles `value`, `ref`, `out` for the supported primitive int/bool/string
+contract shapes (up to four declared parameters). The native function,
+implementation and entry import are still a single confirmed declaration
+receipt. The same role metadata is available for a newly created native
+Blueprint. Its first code cell receives value/ref inputs and produces
+named out snapshots, followed by native `export` cells and the existing
+return exit; it does not invent multiple CLR return values.
+Empty authored Blueprint text keeps the existing explicit initial source
+convention and initializes each declared out in that initial source
+(0/false/empty string); arbitrary authored code is not rewritten.
+
+On supported native profiles, the serial call selector excludes out
+parameters from input bindings, shows all named outputs, and offers only
+exact-type preceding output slots or root inputs for ref arguments.
+Constants, wrong-type or nonexistent output names, forward/self
+references, and removal of a live producer are rejected. The native
+lowerer is the final structural proof: ref calls pass actual selected
+storage, not a temporary value; several ref arguments may alias the very
+same slot. Each created root out export has its own stable
+`$output-binding:<name>` target; return remains a separate target.
+Native `{node, output}` bindings identify named snapshots without
+positional guessing, and the producer guards include named output
+dependents. Eligible serial cell deletion/Undo preserves the current
+binding and body across replay. No automatic cast, caller storage
+creation, freeform wiring, or new profile is introduced.
+
+Save still journals only confirmed target deltas; it does not perform
+C# compilation/definite-assignment checking and does not modify the
+original project. Explicit Build uses the accepted source and existing
+C# compiler; an unassigned authored out is diagnosed by that compiler.
+Missing/uncertain contracts and unsupported older graph profiles remain
+refused. Linked role/type migration, arbitrary local/alias authoring,
+external ref/out contract rewrites, nominal/array ref/out forms, arbitrary
+imported export editing, native switch/execution-enum and async editing
+are not included here. The unbound primitive signature migration path
+remains value-only. See NativeAcceptance `native-io` for executable evidence.

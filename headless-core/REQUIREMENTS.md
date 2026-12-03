@@ -130,3 +130,15 @@ source edits and grouped removal/Undo preserve the original serial
 profile and actual exclusive execution. General connected ABI migration,
 parameter renaming/type/arity changes, arbitrary branching topology,
 ref/out lvalue and definite-assignment bindings remain unsupported.
+
+Native ref/out I/O checkpoint: explicit primitive roles in created
+C# and Blueprint declarations, typed native serial call inputs, real
+shared ref storage, named out snapshot choices and independent generated
+root export bindings are implemented. Single CLR return remains
+separate from named out fields; the existing native lowering supplies
+all execution semantics. Source-only Save accepts invalid C#; explicit
+Build rejects definite-assignment errors. Uncertain or incompatible
+bindings and removal of a live producer are rejected; imported
+arbitrary export authoring, locals/aliases, linked role changes,
+nominal/array ref/out and execution-enum/async editing remain partial
+or deferred. Evidence: NativeAcceptance native-io and full regression.

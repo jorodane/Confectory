@@ -337,3 +337,16 @@ readiness); 226B scalar frames and zero warm panel traffic. Win-x64
 NativeAcceptance, LocalWebProbe and LegacyDemo builds passed with zero
 warnings/errors; native Windows runtime not yet rerun. See
 NativeAcceptance/COVERAGE.md for measured timings and concrete scope.
+
+Native I/O checkpoint: created C# and Blueprint primitive value/ref/out
+contracts now use the original native signature, typed caller storage
+and named out exports. In serial admitted graphs an exact previously
+executed output slot can supply a value or ref; root input storage can
+be passed by ref, and generated root named exports are separately
+editable. No new execution-language model: one CLR return plus native
+out fields. Dependent producer removal is refused, grouped lifecycle
+retains the binding, and invalid C# is rejected only by explicit Build.
+Remaining: existing arbitrary root/private output editing, local and
+alias authoring, broader linked role migration under proven complete
+dependency/storage rules, execution-enum/async and other native
+vertical-cell profiles. Avoid inventing a freeform flow UI.

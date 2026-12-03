@@ -777,7 +777,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         var saved=insertion.BindingValue(binding,journal);
         return new {field=binding.Target.FieldId,saved.Version,saved.Value,type=BlueprintInsertion.BindingType,canWrite,
-            bindingType=binding.ValueType,caption=binding.Owner is null?"함수 반환":binding.Owner.Key+" · "+binding.Name,
+            bindingType=binding.ValueType,caption=binding.Owner is null?"함수 출력 · "+binding.Name:binding.Owner.Key+" · "+binding.Name,
             options=insertion.BindingOptions(binding,journal),guards=insertion.BindingGuards(binding).Select(item=>item.FieldId).ToArray(),
             related=Related(binding.Target).Select(item=>item.FieldId).ToArray()};
     }

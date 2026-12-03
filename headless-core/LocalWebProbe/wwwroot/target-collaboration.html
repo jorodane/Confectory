@@ -220,7 +220,9 @@ function functionDraft(field){
     const name=row.name.value;
     if(!name)continue;
     if(!/^[a-z][A-Za-z0-9_]{0,31}$/.test(name)||names.has(name)||name==='calls')return null;
-    names.add(name);parameters.push({name,type:row.type.value});
+    names.add(name);
+    if(row.mode.value!=='value'&&form.mode?.value==='unbound')return null;
+    parameters.push({name,type:row.type.value,...(row.mode.value==='value'?{}:{mode:row.mode.value})});
   }
   return {parameters,returns:form.returns.value,source:form.source.value};
 }
@@ -323,7 +325,7 @@ function configureObjectForm(form,row){
 function initialObjectValue(type){return type.endsWith('[]')?'[]':['int','long','float','double'].includes(type)?'0':type==='bool'?'false':''}
 function callArgumentOptions(field,arg){
   const form=field.compoundForm,options=[];
-  if(['int','bool','string'].includes(arg.type))options.push(new Option('상수','constant'));
+  if(arg.mode!=='ref'&&['int','bool','string'].includes(arg.type))options.push(new Option('상수','constant'));
   if(form.callInput)for(const input of field.row.callInputs.filter(item=>item.type===arg.type))
     options.push(new Option('함수 입력: '+input.name,'input:'+input.name));
   for(const output of form.slotOutputs.filter(item=>item.type===arg.type))
@@ -366,9 +368,9 @@ function syncCallForm(field,restore=null){
   if(!choice)return;
   if(form.callChoice===choice.id&&!restore)return;
   form.callChoice=choice.id;form.boundSignature=choice.signature||null;form.args.replaceChildren();form.bindings=[];
-  form.returns.textContent='반환: '+(choice.returnOwner||choice.returns)+' (읽기 전용 계약)';
+  form.returns.textContent='출력: '+(choice.outputs?.map(out=>out.name+' · '+(out.owner||out.type)).join(', ')||(choice.returnOwner||choice.returns))+' (읽기 전용 계약)';
   for(const arg of choice.inputs){
-    const label=document.createElement('label');label.textContent=arg.name+' · '+(arg.owner||arg.type);
+    const label=document.createElement('label');label.textContent=arg.name+' · '+(arg.mode==='ref'?'ref 저장소 · ':'')+(arg.owner||arg.type);
     const binding=document.createElement('select');binding.dataset.argBinding=arg.name;
 
     let value;
@@ -390,7 +392,7 @@ function callDraft(field){
   for(const {arg,binding,value} of form.bindings){
     if(!binding.value||binding.selectedOptions[0]?.disabled)return null;
     if(binding.value.startsWith('input:')){args[arg.name]={input:binding.value.slice(6)};continue}
-    if(binding.value.startsWith('node:')){args[arg.name]={node:binding.value.slice(5)};continue}
+    if(binding.value.startsWith('node:')){args[arg.name]=nodeBinding(binding.value);continue}
     if(binding.value!=='constant')return null;
     const text=value.value;
     if(arg.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
@@ -416,8 +418,9 @@ function syncCompoundForm(field){
     syncKindForm(field);
   }else form.kindPanel.remove();
 }
+function nodeBinding(key){const [node,output]=key.slice(5).split(':');return output?{node,output}:{node}}
 function bindingKey(value){
-  return value&&'input' in value?'input:'+value.input:value&&'node' in value?'node:'+value.node:'constant';
+  return value&&'input' in value?'input:'+value.input:value&&'node' in value?'node:'+value.node+(value.output&&value.output!=='return'?':'+value.output:''):'constant';
 }
 function updateBindingOptions(field,options,preserve=null){
   const form=field.bindingForm,key=preserve??form.choice.value;
@@ -434,7 +437,7 @@ function bindingDraft(field){
   const form=field.bindingForm,key=form.choice.value;
   if(!form.options.some(option=>option.key===key))return null;
   if(key.startsWith('input:'))return {input:key.slice(6)};
-  if(key.startsWith('node:'))return {node:key.slice(5)};
+  if(key.startsWith('node:'))return nodeBinding(key);
   const text=field.input.value;
   if(form.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
   return {constant:form.type==='int'?Number(text):form.type==='bool'?text==='true':text};
@@ -604,7 +607,7 @@ function matchesInput(field,value){
   }
   if(field.type==='function-create'){
     const form=field.functionForm;
-    return form.name.value===''&&(!form.mode||form.mode.value==='csharp')&&form.returns.value==='int'&&form.source.value===''&&form.parameters.every(row=>!row.name.value&&row.type.value==='int');
+    return form.name.value===''&&(!form.mode||form.mode.value==='csharp')&&form.returns.value==='int'&&form.source.value===''&&form.parameters.every(row=>!row.name.value&&row.type.value==='int'&&row.mode.value==='value');
   }
   if(field.type==='object-create'){
     const form=field.objectForm;
@@ -650,7 +653,7 @@ function clean(field){
     const f=field.semanticForm;f.kind.value='category';f.name.value='';f.description.value='';f.parent.value='';f.group.value='concept';f.group.parentElement.hidden=false;
   }else if(field.type==='function-create'){
     const form=field.functionForm;form.name.value='';if(form.mode)form.mode.value='csharp';form.returns.value='int';form.source.value='';
-    for(const row of form.parameters){row.name.value='';row.type.value='int'}
+    for(const row of form.parameters){row.name.value='';row.type.value='int';row.mode.value='value'}
   }else if(field.type==='object-create'){
     field.objectForm.name.value='';
     if(field.objectForm.pair){
@@ -809,7 +812,9 @@ function addField(row,name,saved){
       const key=document.createElement('input');key.dataset.parameterName=String(i);
       const type=document.createElement('select');type.dataset.parameterType=String(i);
       for(const kind of ['int','bool','string'])type.append(new Option(kind,kind));
-      add('입력 '+(i+1)+' 이름 (선택)',key);add('입력 타입',type);parameters.push({name:key,type});
+      const role=document.createElement('select');role.dataset.parameterMode=String(i);
+      for(const value of ['value','ref','out'])role.append(new Option(value,value));
+      add('매개변수 '+(i+1)+' 이름 (선택)',key);add('타입',type);add('역할 (미연결 계약 편집은 값만)',role);parameters.push({name:key,type,mode:role});
     }
     const source=document.createElement('textarea');source.dataset.part='function-source';source.rows=6;
     add(mode?'C# 본문 / Blueprint 첫 셀 본문 (Blueprint만 빈 칸이면 기본 반환값)':'공통 C# 본문',source);functionForm={name,returns,parameters,source,mode};

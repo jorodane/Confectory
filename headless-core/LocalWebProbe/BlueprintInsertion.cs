@@ -54,7 +54,7 @@ internal sealed class BlueprintInsertion
     // edge. They become writable only after the compound receipt commits.
     readonly Dictionary<RevisionTarget,Slot> initialChildren=new();
     readonly Dictionary<string,Slot> compounds=new(StringComparer.Ordinal);
-    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial);
+    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial,string? Mode=null,string? ExportNode=null);
     public sealed record BindingOption(string Key,string Label);
     readonly Dictionary<RevisionTarget,Binding> bindings=new();
     // These are pure topology indices for the current committed expanded
@@ -86,7 +86,19 @@ internal sealed class BlueprintInsertion
             var target=new RevisionTarget(observed.Implementation,"$return-binding");
             bindings.Add(target,new(target,null,"return",signature.Return,JsonSerializer.SerializeToElement(initial)));
         }
-
+        if(serial is not null)
+        {
+            var outputContract=new Parser(observed.FeatureSource,"<output-contract>").ParseElement().Signature!;
+            foreach(var output in outputContract.Args.Where(arg=>arg.IsOut))
+            {
+                string id="export_"+output.Name;
+                var node=expanded["nodes"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["id"]?.ToString()==id);
+                if(node?["kind"]?.ToString()!="export"||node["output"]?.ToString()!=output.Name||
+                    node["arguments"]?["value"] is not JsonObject value)continue;
+                var target=new RevisionTarget(observed.Implementation,"$output-binding:"+output.Name);
+                bindings.Add(target,new(target,null,output.Name,output.Type,JsonSerializer.SerializeToElement(value),ExportNode:id));
+            }
+        }
     }
     public static BlueprintInsertion? Admit(OverlayCompound? compound,ReconstructionInputs? inputs,string? graphPath=null)
     {
@@ -188,7 +200,8 @@ internal sealed class BlueprintInsertion
     {
         string dir=DeclarationInventory.DirectoryPart(graphPath).Replace('\\','/');
         var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
-        var candidate=MakeSlot(observed.Implementation,dir,CreatedBlueprint.Node,"exit:return");
+        string successor=graph["edges"]!.AsArray().Single(edge=>edge?["from"]?.ToString()==CreatedBlueprint.Node)!["to"]!.GetValue<string>();
+        var candidate=MakeSlot(observed.Implementation,dir,CreatedBlueprint.Node,successor);
         if(reserved(candidate.Path))return null;
         var result=new BlueprintInsertion(null,[],[],observed,dir,nominal);
         var admitted=result.ProveSlot(graph,candidate,[],reserved);
@@ -471,15 +484,15 @@ internal sealed class BlueprintInsertion
         var candidates=new List<string>();
         for(;nodes.TryGetValue(current,out var node)&&seen.Add(current);)
         {
-            if(current==binding.Owner?.Name)return candidates.ToArray();
-            if(node["signature"]?["return"]?.ToString()==binding.ValueType)candidates.Add(current);
+            if(current==(binding.Owner?.Name??binding.ExportNode))return candidates.ToArray();
+            candidates.AddRange(NativeOutputs(node).Where(output=>output.Type==binding.ValueType).Select(output=>OutputKey(current,output.Name)));
             if(!next.TryGetValue(current,out var successor))return [];
             current=successor;
         }
         return binding.Owner is null&&current=="exit:return"?candidates.ToArray():[];
     }
     Cell? Producer(Binding binding,string name)=>cellsBySource.GetValueOrDefault(new(binding.Target.ObjectId,
-        "node:"+Qualified(binding.Owner?.Parent??"",name)));
+        "node:"+Qualified(binding.Owner?.Parent??"",OutputNode(name))));
     IEnumerable<RevisionTarget> ProducerGuards(Binding binding)=>PriorOutputs(binding)
         .Select(name=>Producer(binding,name)).OfType<Cell>().Select(cell=>cell.Presence);
     IEnumerable<RevisionTarget> PotentialDependents(Cell cell)
@@ -500,16 +513,34 @@ internal sealed class BlueprintInsertion
     public BindingOption[] BindingOptions(Binding binding,RevisionJournal journal)
     {
         RevisionValue? Get(RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
-        return (Primitive(binding.ValueType)?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
+        return (Primitive(binding.ValueType)&&binding.Mode!="ref"?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
             .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
                 CallerInputs().Where(input=>input.Type==binding.ValueType).Select(input=>new BindingOption("input:"+input.Name,"함수 입력: "+input.Name)):[])
             .Concat(PriorOutputs(binding).Where(name=>ProducerVisible(binding,name,Get))
-                .Select(name=>new BindingOption("node:"+name,"셀 반환: "+Qualified(binding.Owner?.Parent??"",name)))).ToArray();
+                .Select(name=>new BindingOption("node:"+name,"셀 출력: "+Qualified(binding.Owner?.Parent??"",name)))).ToArray();
     }
     public sealed record SlotOutput(string Name,string Type,string Label);
+    // Native graph IDs and parameter identifiers cannot contain ':'.
+    // The selector key is UI metadata only; persisted bindings retain the
+    // native {node, output} shape and exact named output identity.
+    static string OutputKey(string node,string output)=>output=="return"?node:node+":"+output;
+    static string OutputNode(string key)=>key.Split(':')[0];
+    static IEnumerable<Parameter> NativeOutputs(JsonObject node)
+    {
+        if(node["signature"] is not JsonObject signature)yield break;
+        if(signature["return"]?.ToString() is { } type&&type!="void")yield return new(type,"return");
+        foreach(var arg in signature["args"]!.AsArray().OfType<JsonObject>().Where(item=>item["mode"]?.ToString()=="out"))
+            yield return new(arg["type"]!.GetValue<string>(),arg["name"]!.GetValue<string>(),"out");
+    }
+    static string? ReadOutputKey(JsonElement value)
+    {
+        if(!(ExactKeys(value,"node")||ExactKeys(value,"node","output"))||value.GetProperty("node").ValueKind!=JsonValueKind.String||
+            value.GetProperty("node").GetString() is not {Length:>0} node||node.Contains(':'))return null;
+        if(!value.TryGetProperty("output",out var output))return node;
+        return output.ValueKind==JsonValueKind.String&&output.GetString() is {Length:>0} name&&!name.Contains(':')?OutputKey(node,name):null;
+    }
     IEnumerable<SlotOutput> PotentialOutputs(Slot slot)
     {
-        if(nominal is null)return [];
         var graph=GraphAt(expanded,slot.Parent);
         var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToDictionary(node=>node["id"]!.GetValue<string>(),StringComparer.Ordinal);
         var links=graph["edges"]!.AsArray().OfType<JsonObject>().ToDictionary(edge=>edge["from"]!.GetValue<string>(),edge=>edge["to"]!.GetValue<string>(),StringComparer.Ordinal);
@@ -517,15 +548,15 @@ internal sealed class BlueprintInsertion
         string current=graph["entry"]!.GetValue<string>();
         while(nodes.TryGetValue(current,out var node)&&seen.Add(current))
         {
-            string? type=node["signature"]?["return"]?.ToString();
-            if(type is not null&&Nominal(type))result.Add(new(current,type,Qualified(slot.Parent,current)));
+            foreach(var output in NativeOutputs(node).Where(output=>SupportsType(output.Type)))
+                result.Add(new(OutputKey(current,output.Name),output.Type,Qualified(slot.Parent,current)+(output.Name=="return"?"":" · "+output.Name)));
             if(current==slot.From)return result;
             if(!links.TryGetValue(current,out var next))break;
             current=next;
         }
         return [];
     }
-    Cell? SlotProducer(Slot slot,string name)=>cellsBySource.GetValueOrDefault(new(slot.Target.ObjectId,"node:"+Qualified(slot.Parent,name)));
+    Cell? SlotProducer(Slot slot,string name)=>cellsBySource.GetValueOrDefault(new(slot.Target.ObjectId,"node:"+Qualified(slot.Parent,OutputNode(name))));
     public SlotOutput[] SlotOutputs(Slot slot,RevisionJournal journal)=>PotentialOutputs(slot).Where(output=>
         SlotProducer(slot,output.Name) is not { } producer||Present(producer,key=>journal.Contains(key)?journal.Get(key):null)).ToArray();
     public RevisionTarget[] SlotGuards(Slot slot)=>(serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup})
@@ -533,18 +564,17 @@ internal sealed class BlueprintInsertion
     IEnumerable<RevisionTarget> SlotProducerGuards(Slot slot)=>PotentialOutputs(slot).Select(output=>SlotProducer(slot,output.Name))
         .OfType<Cell>().Select(cell=>cell.Presence);
     IEnumerable<RevisionTarget> PotentialInsertionDependents(Cell cell,Func<RevisionTarget,bool> contains)=>
-        cell.Inserted is { } inserted&&(inserted.KindConstant is not null||inserted.Call?["signature"]?["return"]?.ToString() is { } type&&Nominal(type))?
+        cell.Inserted is { } inserted&&(inserted.KindConstant is not null||inserted.Call is { } call&&NativeOutputs(call).Any(output=>SupportsType(output.Type)))?
         ordered.Where(slot=>!contains(slot.Target)&&slot.Parent==inserted.Parent&&SlotProducerGuards(slot).Contains(cell.Presence))
             .Select(slot=>slot.Target):[];
 
     bool BindingValid(Binding binding,JsonElement value)
     {
-        if(ConstantValid(binding.ValueType,value))return true;
+        if(ConstantValid(binding.ValueType,value))return binding.Mode!="ref";
         if(ExactKeys(value,"input")&&value.GetProperty("input").ValueKind==JsonValueKind.String)
             return (binding.Owner is null||binding.Owner.Parent.Length==0)&&CallerInputs().Any(input=>
                 input.Name==value.GetProperty("input").GetString()&&input.Type==binding.ValueType);
-        return ExactKeys(value,"node")&&value.GetProperty("node").ValueKind==JsonValueKind.String&&
-            PriorOutputs(binding).Contains(value.GetProperty("node").GetString(),StringComparer.Ordinal);
+        return ReadOutputKey(value) is { } output&&PriorOutputs(binding).Contains(output,StringComparer.Ordinal);
     }
     JsonObject ApplyBindings(JsonObject graph,Func<RevisionTarget,RevisionValue?> get)
     {
@@ -553,7 +583,8 @@ internal sealed class BlueprintInsertion
         foreach(var binding in bindings.Values)
         {
             var value=JsonNode.Parse((get(binding.Target)?.Value??binding.Initial).GetRawText());
-            if(binding.Owner is null)graph["exits"]!["return"]=value;
+            if(binding.ExportNode is { } export)nodes[export]["arguments"]!["value"]=value;
+            else if(binding.Owner is null)graph["exits"]!["return"]=value;
             else if(nodes.TryGetValue(binding.Owner.Key,out var owner))owner["arguments"]![binding.Name]=value;
         }
         return graph;
@@ -632,25 +663,32 @@ internal sealed class BlueprintInsertion
     bool SupportsType(string type)=>Primitive(type)||Nominal(type);
     public static bool EligibleCall(Element feature,NominalTypeCatalog? catalog=null)=>
         feature.Kind=="function"&&feature.Parent is null&&feature.Signature is { } signature&&
-        signature.Args.Count<=4&&signature.Args.All(arg=>arg.Mode is null&&(Primitive(arg.Type)||catalog?.SupportsBinding(arg.Type)==true&&catalog.Accessible(arg.Type,feature.Id)))&&
+        signature.Args.Count<=4&&signature.Args.All(arg=>Primitive(arg.Type)||arg.Mode is null&&catalog?.SupportsBinding(arg.Type)==true&&catalog.Accessible(arg.Type,feature.Id))&&
         (Primitive(signature.Return)||signature.Return=="void"||catalog?.SupportsBinding(signature.Return)==true&&catalog.Accessible(signature.Return,feature.Id))&&!BlueprintAsync.Has(feature)&&!BlueprintExecutionBranches.Has(feature)&&
         feature.Provides.Count==1&&feature.Provides.ContainsKey(feature.Id);
-    public sealed record CallParameter(string Name,string Type,string? Owner=null);
-    public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null,string? Signature=null);
+    public sealed record CallParameter(string Name,string Type,string? Owner=null,string? Mode=null);
+    public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null,string? Signature=null,CallParameter[]? Outputs=null);
     public CallChoice[] CallChoices(Func<string,bool> permit)
     {
         string caller=new Parser(observed.FeatureSource,"<caller>").ParseElement().Id;
         return observed.CallContracts?.Where(pair=>permit(pair.Key)&&pair.Key!=caller&&
             new Parser(pair.Value,"<callee>").ParseElement().Signature is { } signature&&
+            signature.Args.All(arg=>arg.Mode is null||SupportsModes(arg.Mode))&&
             signature.Args.Select(arg=>arg.Type).Append(signature.Return).All(type=>nominal?.TypeOwner(type) is not { } id||permit(id)))
         .OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>
         {
             var signature=new Parser(pair.Value,"<callee>").ParseElement().Signature!;
-            return new CallChoice(pair.Key,signature.Args.Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type))).ToArray(),signature.Return,nominal?.TypeOwner(signature.Return));
+            return new CallChoice(pair.Key,signature.Args.Where(arg=>!arg.IsOut).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type),arg.Mode)).ToArray(),signature.Return,nominal?.TypeOwner(signature.Return),Outputs:FeatureBlueprint.FeatureOutputs(signature).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type),arg.Mode)).ToArray());
         }).ToArray()??[];
     }
+    bool SupportsModes(string? mode)
+    {
+        var profile=expanded["profile"]?.ToString();
+        return mode is null||FeatureBlueprint.SupportsExternalRefs(profile)||profile==FeatureBlueprint.RefNodesProfile||
+            mode=="out"&&profile is FeatureBlueprint.MultiOutputProfile or FeatureBlueprint.LocalsProfile;
+    }
     public CallParameter[] CallerInputs()=>new Parser(observed.FeatureSource,"<caller>").ParseElement().Signature!.Args
-        .Where(arg=>arg.Mode is null&&SupportsType(arg.Type)).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type))).ToArray();
+        .Where(arg=>!arg.IsOut&&SupportsType(arg.Type)).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type))).ToArray();
     static bool ExactKeys(JsonElement v,params string[] keys)=>v.ValueKind==JsonValueKind.Object&&
         v.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(keys.Order(StringComparer.Ordinal));
     static bool ConstantValid(string type,JsonElement binding)
@@ -670,20 +708,21 @@ internal sealed class BlueprintInsertion
         var feature=new Parser(source,"<callee>").ParseElement();
         if(feature.Id==new Parser(observed.FeatureSource,"<caller>").ParseElement().Id||!EligibleCall(feature,nominal))return null;
         var signature=feature.Signature!;
+        if(signature.Args.Any(arg=>!SupportsModes(arg.Mode)))return null;
         if(value.TryGetProperty("signature",out var expected)&&(expected.ValueKind!=JsonValueKind.String||expected.GetString()!=signature.Format()))return null;
         var args=value.GetProperty("arguments");
-        if(!ExactKeys(args,signature.Args.Select(arg=>arg.Name).ToArray()))return null;
+        if(!ExactKeys(args,signature.Args.Where(arg=>!arg.IsOut).Select(arg=>arg.Name).ToArray()))return null;
         var bindings=new JsonObject();
-        foreach(var arg in signature.Args)
+        foreach(var arg in signature.Args.Where(arg=>!arg.IsOut))
         {
             var binding=args.GetProperty(arg.Name);
             if(ExactKeys(binding,"constant"))
             {
-                if(!ConstantValid(arg.Type,binding))return null;
+                if(arg.IsRef||!ConstantValid(arg.Type,binding))return null;
             }
-            else if(ExactKeys(binding,"node")&&Nominal(arg.Type)&&binding.GetProperty("node").ValueKind==JsonValueKind.String)
+            else if(ReadOutputKey(binding) is { } selected)
             {
-                if(!PotentialOutputs(slot).Any(output=>output.Type==arg.Type&&output.Name==binding.GetProperty("node").GetString()))return null;
+                if(!PotentialOutputs(slot).Any(output=>output.Type==arg.Type&&output.Name==selected))return null;
             }
             else if(!ExactKeys(binding,"input")||slot.Parent.Length!=0||binding.GetProperty("input").ValueKind!=JsonValueKind.String||
                 !CallerInputs().Any(input=>input.Name==binding.GetProperty("input").GetString()&&input.Type==arg.Type))return null;
@@ -927,9 +966,10 @@ internal sealed class BlueprintInsertion
             if(slot.Call is { } call)
                 foreach(var arg in call["signature"]!["args"]!.AsArray())
                 {
+                    if(arg?["mode"]?.ToString()=="out")continue;
                     string name=arg!["name"]!.GetValue<string>(),type=arg["type"]!.GetValue<string>();
                     var target=new RevisionTarget(slot.Target.ObjectId,"arg:"+slot.Key+":"+name);
-                    bindings.Add(target,new(target,slot,name,type,JsonSerializer.SerializeToElement(call["arguments"]![name])));
+                    bindings.Add(target,new(target,slot,name,type,JsonSerializer.SerializeToElement(call["arguments"]![name]),arg["mode"]?.ToString()));
                 }
         }
         foreach(var next in accepted.Next)AddSlot(next);

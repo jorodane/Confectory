@@ -14,7 +14,7 @@ internal sealed record CreatedBlueprint(JsonObject Graph,string DefinitionHash)
         var implementation=new Parser(implementationSource,"<created-blueprint-implementation>").ParseElement();
         var signature=feature.Signature!;
         var arguments=new JsonObject();
-        foreach(var argument in signature.Args)arguments[argument.Name]=new JsonObject{["input"]=argument.Name};
+        foreach(var argument in signature.Args.Where(arg=>!arg.IsOut))arguments[argument.Name]=new JsonObject{["input"]=argument.Name};
         var graph=new JsonObject
         {
             ["schema"]=1,["profile"]=FeatureBlueprint.NestedProfile,["feature"]=feature.Id,
@@ -27,18 +27,40 @@ internal sealed record CreatedBlueprint(JsonObject Graph,string DefinitionHash)
             ["edges"]=new JsonArray(new JsonObject{["from"]=Node,["to"]="exit:return",["port"]="next"}),
             ["exits"]=new JsonObject{["return"]=signature.Return=="void"?null:new JsonObject{["node"]=Node}}
         };
+        // The native export nodes distinguish named out snapshots from
+        // the single CLR return. Ref arguments bind the caller's real
+        // input storage; no synthetic copy or invented default ref.
+        foreach(var parameter in signature.Args.Where(arg=>arg.IsOut))
+        {
+            string export="export_"+parameter.Name;
+            var edges=graph["edges"]!.AsArray();
+            edges[^1]!["to"]=export;
+            edges.Add(new JsonObject{["from"]=export,["to"]="exit:return",["port"]="next"});
+            graph["nodes"]!.AsArray().Add(new JsonObject
+            {
+                ["id"]=export,["kind"]="export",["control"]="next",["intent"]="Export "+parameter.Name,
+                ["output"]=parameter.Name,
+                ["signature"]=FeatureBlueprint.SignatureDocument(new FunctionSignature([new(parameter.Type,"value")],"void")),
+                ["arguments"]=new JsonObject{["value"]=new JsonObject{["node"]=Node,["output"]=parameter.Name}}
+            });
+        }
         var definitions=FeatureBlueprint.Execute(new JsonObject
         {
             ["operation"]="featureBlueprintNodes",["featureSource"]=featureSource,["graph"]=graph.DeepClone(),
             ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
             ["bodyTarget"]="common"
         });
-        if(definitions["state"]?.ToString()!="node-definitions"||definitions["nodes"] is not JsonArray {Count:1} nodes||
-            nodes[0]?["id"]?.ToString()!=Node||nodes[0]?["definitionHash"]?.GetValue<string>() is not { } hash)
+        if(definitions["state"]?.ToString()!="node-definitions"||definitions["nodes"] is not JsonArray nodes||
+            nodes.SingleOrDefault(node=>node?["id"]?.ToString()==Node)?["definitionHash"]?.GetValue<string>() is not { } hash)
             throw new InvalidDataException("Initial native Blueprint could not be admitted");
         return new(graph,hash);
     }
     public byte[] Record(string text)=>JsonSerializer.SerializeToUtf8Bytes(new {schema=1,node=Node,definitionHash=DefinitionHash,source=text});
+    public static string InitialSource(FunctionSignature signature)=>
+        string.Concat(signature.Args.Where(arg=>arg.IsOut).Select(arg=>arg.Name+" = "+(arg.Type switch
+        {
+            "int"=>"0", "bool"=>"false", "string"=>"\"\"", _=>throw new InvalidDataException("Unsupported initial output type")
+        })+";\n"))+InitialSource(signature.Return);
     public static string InitialSource(string type)=>type switch
     {
         "int"=>"return 0;", "bool"=>"return false;", "string"=>"return \"\";", "void"=>"return;",

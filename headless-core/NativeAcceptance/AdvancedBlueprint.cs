@@ -124,7 +124,7 @@ sealed partial class Scenarios
         {
             var node=Parse(J(binding));
             if(node["input"] is { } input)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","input:"+input.S());
-            else if(node["node"] is { } reference)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","node:"+reference.S());
+            else if(node["node"] is { } reference)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","node:"+reference.S()+(node["output"] is { } output?":"+output.S():""));
             else
             {
                 var value=node["constant"]!;string text=value is JsonValue json&&json.TryGetValue<string>(out var str)?str:value.ToJsonString();
@@ -136,7 +136,7 @@ sealed partial class Scenarios
     static async Task BindingDraft(Page p,string id,string field,object binding)
     {
         var node=Parse(J(binding));string form=Page.Field(id,field);
-        string choice=node["node"] is { } reference?"node:"+reference.S():node["input"] is { } input?"input:"+input.S():"constant";
+        string choice=node["node"] is { } reference?"node:"+reference.S()+(node["output"] is { } output?":"+output.S():""):node["input"] is { } input?"input:"+input.S():"constant";
         await p.Fill(form+"?.querySelector('[data-part=\"binding-choice\"]')",choice);
         if(choice=="constant")
         {

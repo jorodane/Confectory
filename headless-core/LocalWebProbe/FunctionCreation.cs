@@ -132,12 +132,18 @@ internal sealed class FunctionCreation
         var args=new List<Parameter>();
         foreach(var arg in value.GetProperty("parameters").EnumerateArray())
         {
-            if(!Shape(arg,"name","type")||arg.GetProperty("name").ValueKind!=JsonValueKind.String||
+            if(!(Shape(arg,"name","type")||Shape(arg,"name","type","mode"))||arg.GetProperty("name").ValueKind!=JsonValueKind.String||
                 arg.GetProperty("type").ValueKind!=JsonValueKind.String)return null;
             string name=arg.GetProperty("name").GetString()!,type=arg.GetProperty("type").GetString()!;
             if(!Allowed(type,blueprint)||!Regex.IsMatch(name,@"\A[a-z][A-Za-z0-9_]{0,31}\z",RegexOptions.CultureInvariant)||
                 args.Any(item=>item.Name==name))return null;
-            args.Add(new(type,name));
+            string? mode=null;
+            if(arg.TryGetProperty("mode",out var role))
+            {
+                if(!Primitive(type)||role.ValueKind!=JsonValueKind.String||role.GetString() is not ("ref" or "out"))return null;
+                mode=role.GetString();
+            }
+            args.Add(new(type,name,mode));
         }
         // The native parser is authoritative for parameter identifiers,
         // reserved names and the contract grammar. No C# body is compiled.
@@ -148,7 +154,7 @@ internal sealed class FunctionCreation
             if(parsed.Signature?.Format()!=signature.Format())return null;
         }
         catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException){return null;}
-        return new(signature,blueprint&&source.Length==0?CreatedBlueprint.InitialSource(returns):source,blueprint);
+        return new(signature,blueprint&&source.Length==0?CreatedBlueprint.InitialSource(signature):source,blueprint);
     }
     string ImportText(string name,FunctionSignature signature)=>$"import {Qualified(name)} as {name} {signature.Format(false)};";
     public RevisionTarget[] Affected(RevisionTarget target)
@@ -187,7 +193,7 @@ internal sealed class FunctionCreation
         }
         catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or InvalidDataException){return null;}
     }
-    static bool PrimitiveSignature(FunctionSignature signature)=>signature.Args.All(arg=>Primitive(arg.Type))&&(Primitive(signature.Return)||signature.Return=="void");
+    static bool PrimitiveSignature(FunctionSignature signature)=>signature.Args.All(arg=>arg.Mode is null&&Primitive(arg.Type))&&(Primitive(signature.Return)||signature.Return=="void");
     public bool IsUnbound(string id)=>unbound.Contains(id);
     public bool IsReorder(RevisionTarget target)=>target.FieldId==ContractReorder&&unbound.Contains(target.ObjectId)&&linked.Contains(target.ObjectId);
     public bool IsContractEdit(RevisionTarget target)=>target.FieldId==ContractEdit&&unbound.Contains(target.ObjectId);
@@ -328,7 +334,7 @@ internal sealed class FunctionCreation
         // even invalid C# can be saved. Only Build compiles the actual text.
         var observed=new ObservedBlueprint(NodeTarget(name).ObjectId,"",FeatureSource(name,definition.Signature),
             ImplementationSource(name,definition),LegacyRead.Encode(graph.Graph.ToJsonString(),false),
-            new(StringComparer.Ordinal){[CreatedBlueprint.Node]=graph.Record(CreatedBlueprint.InitialSource(definition.Signature.Return))});
+            new(StringComparer.Ordinal){[CreatedBlueprint.Node]=graph.Record(CreatedBlueprint.InitialSource(definition.Signature))});
         return (observed,GraphPath(name),GraphTarget(name));
     }
 
