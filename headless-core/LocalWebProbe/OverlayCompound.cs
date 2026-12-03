@@ -13,7 +13,8 @@ internal sealed record OverlayCompound(string Graph, Dictionary<string, byte[]> 
     public const string Type = "compound";
 
     [JsonIgnore] public string ObjectId => Imported?.Implementation ?? Id;
-    [JsonIgnore] public string TargetCell => Imported?.Cell ?? Field;
+    [JsonIgnore] public bool Plain => Imported?.Cell=="";
+    [JsonIgnore] public string TargetCell => Plain?"$graph":Imported?.Cell ?? Field;
 
     public static OverlayCompound FromProject(ObservedBlueprint blueprint) => new("", [], blueprint);
 
@@ -37,11 +38,12 @@ internal sealed record OverlayCompound(string Graph, Dictionary<string, byte[]> 
     }
 
     public TargetProjectObject Descriptor() => new(ObjectId,
+        Plain?[new(TargetCell,"string",false,JsonSerializer.SerializeToElement("native"))]:
         [new(TargetCell, Type, true, JsonSerializer.SerializeToElement(true))]);
 
     public JsonObject View(bool present)
     {
         var graph = Imported is null ? JsonNode.Parse(Graph)!.AsObject() : ObservedBlueprint.ParseObject(Imported.GraphBytes);
-        return present ? graph : BlueprintCellRemoval.Remove(graph, TargetCell);
+        return present||Plain ? graph : BlueprintCellRemoval.Remove(graph, TargetCell);
     }
 }

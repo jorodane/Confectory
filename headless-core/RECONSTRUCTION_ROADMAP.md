@@ -357,3 +357,16 @@ reaped, zero remaining. Ordinary syscall audit passed; 226B scalar
 frames, zero cached panel traffic. Win-x64 NativeAcceptance,
 LocalWebProbe and LegacyDemo compiled with zero warnings/errors,
 native Windows runtime unverified. See NativeAcceptance/COVERAGE.md.
+
+Imported native graph checkpoint: remove the artificial requirement for
+a removable compound in integrated multi-scope admission. Native
+proofs admit direct owned ordinary roots; existing serial roots expose
+primitive initialized/alias storage and set/return/named export editing,
+with true root ref binding and native execution. Nonserial code-only
+switch/async roots preserve their exact topology and allow source-only
+editing followed by explicit native Build/Run. Next: create/remove
+stable local/alias declarations and native set cells, ordinary imported
+and private typed call/output editing, execution enum and async
+structure authoring only under existing native port/continuation/
+completion contracts, not a freeform control-flow UI. Retain the
+same confirmed-delta and client-local broad/narrow conflict model.

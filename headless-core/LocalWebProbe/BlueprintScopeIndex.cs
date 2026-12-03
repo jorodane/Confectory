@@ -15,8 +15,8 @@ internal sealed class BlueprintScopeIndex
         public string Id=>ViewTarget.ObjectId;
         public JsonObject View(RevisionJournal journal)
         {
-            bool present=Created||journal.Get(ViewTarget).Value.GetBoolean();
-            return Insertion?.View(present,journal)??(Created?ObservedBlueprint.ParseObject(Observed!.GraphBytes):Compound!.View(present));
+            bool present=Compound is null||journal.Get(ViewTarget).Value.GetBoolean();
+            return Insertion?.View(present,journal)??(Compound is null?ObservedBlueprint.ParseObject(Observed!.GraphBytes):Compound.View(present));
         }
         public long Revision(RevisionJournal journal)=>checked(journal.Get(ViewTarget).Version+(Insertion?.StructuralRevision(journal)??0));
         public bool Structural=>Compound is not null||Insertion is not null;
@@ -39,16 +39,17 @@ internal sealed class BlueprintScopeIndex
         this.functions=functions;closure=new(baseline.Reconstruction);
         nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
         callContracts=baseline.Reconstruction?.CallContracts()??new(StringComparer.Ordinal);
+        foreach(string path in baseline.Reconstruction?.Files.Keys.AsEnumerable()??[])Reserve(path);
         var byObject=targets.ToLookup(target=>target.ObjectId,StringComparer.Ordinal);
         scopes=baseline.Graphs().Select(row=>
         {
             var compound=row.Compound.Imported is { } observation?row.Compound with {Imported=observation with {CallContracts=callContracts}}:row.Compound;
-            return new Scope(new(compound.ObjectId,compound.TargetCell),compound,compound.Imported,row.Path,
-                new CompoundTargets(compound,byObject[compound.ObjectId]),
-                BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path));
+            return new Scope(new(compound.ObjectId,compound.TargetCell),compound.Plain?null:compound,compound.Imported,row.Path,
+                new CompoundTargets(compound.Plain?null:compound,byObject[compound.ObjectId]),
+                compound.Plain?(compound.Imported!.SerialEditable()?BlueprintInsertion.AdmitPlain(compound.Imported,row.Path!,Reserved,nominal):null):
+                    BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path));
         })
             .ToDictionary(row=>row.Id,StringComparer.Ordinal);
-        foreach(string path in baseline.Reconstruction?.Files.Keys.AsEnumerable()??[])Reserve(path);
         foreach(var scope in scopes.Values)
             foreach(var slot in scope.Insertion?.Slots(scope.Id)??[])
             {

@@ -142,3 +142,14 @@ bindings and removal of a live producer are rejected; imported
 arbitrary export authoring, locals/aliases, linked role changes,
 nominal/array ref/out and execution-enum/async editing remain partial
 or deferred. Evidence: NativeAcceptance native-io and full regression.
+
+Imported native root checkpoint: integrated admission accepts proven
+direct owned roots without a compound removal target. Serial supported
+roots offer return/uniquely named out binding edits, existing primitive
+local initializer/alias source and set-value edits, exact local storage
+selection on calls, and existing native insertion/lifecycle. Nonserial
+native switch/async roots admit validated code records and immutable
+topology for source-only editing and real separate Build/Run. New local/
+alias/set declaration lifecycle, arbitrary private or imported call
+contract editing and execution-enum/async topology authoring remain
+unimplemented. No automatic profile conversion or new flow syntax.

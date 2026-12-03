@@ -54,7 +54,7 @@ internal sealed class BlueprintInsertion
     // edge. They become writable only after the compound receipt commits.
     readonly Dictionary<RevisionTarget,Slot> initialChildren=new();
     readonly Dictionary<string,Slot> compounds=new(StringComparer.Ordinal);
-    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial,string? Mode=null,string? ExportNode=null);
+    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial,string? Mode=null,string? ValueNode=null,string? LocalId=null,bool Alias=false);
     public sealed record BindingOption(string Key,string Label);
     readonly Dictionary<RevisionTarget,Binding> bindings=new();
     // These are pure topology indices for the current committed expanded
@@ -81,7 +81,7 @@ internal sealed class BlueprintInsertion
         if(expanded["exits"] is JsonObject {Count:1} exits&&
             exits["return"] is JsonObject initial&&
             new Parser(observed.FeatureSource,"<return-contract>").ParseElement().Signature is { } signature&&SupportsType(signature.Return)&&(serial is not null||Nominal(signature.Return))&&
-            (initial.ContainsKey("node")||initial.ContainsKey("input")))
+            (initial.ContainsKey("node")||initial.ContainsKey("input")||serial is not null&&initial.ContainsKey("constant")||serial is not null&&initial.ContainsKey("local")))
         {
             var target=new RevisionTarget(observed.Implementation,"$return-binding");
             bindings.Add(target,new(target,null,"return",signature.Return,JsonSerializer.SerializeToElement(initial)));
@@ -91,12 +91,28 @@ internal sealed class BlueprintInsertion
             var outputContract=new Parser(observed.FeatureSource,"<output-contract>").ParseElement().Signature!;
             foreach(var output in outputContract.Args.Where(arg=>arg.IsOut))
             {
-                string id="export_"+output.Name;
-                var node=expanded["nodes"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["id"]?.ToString()==id);
-                if(node?["kind"]?.ToString()!="export"||node["output"]?.ToString()!=output.Name||
-                    node["arguments"]?["value"] is not JsonObject value)continue;
+                var exports=expanded["nodes"]!.AsArray().OfType<JsonObject>().Where(item=>item["kind"]?.ToString()=="export"&&item["output"]?.ToString()==output.Name).ToArray();
+                if(exports is not [var node]||!SupportsType(output.Type)||node["arguments"]?["value"] is not JsonObject value)continue;
+                string id=node["id"]!.GetValue<string>();
                 var target=new RevisionTarget(observed.Implementation,"$output-binding:"+output.Name);
-                bindings.Add(target,new(target,null,output.Name,output.Type,JsonSerializer.SerializeToElement(value),ExportNode:id));
+                bindings.Add(target,new(target,null,output.Name,output.Type,JsonSerializer.SerializeToElement(value),ValueNode:id));
+            }
+            foreach(var local in expanded["locals"]?.AsArray().OfType<JsonObject>()??[])
+            {
+                string id=local["id"]!.GetValue<string>(),type=local["type"]!.GetValue<string>();
+                bool alias=local.ContainsKey("source");
+                if(!Primitive(type)||local[alias?"source":"initial"] is not JsonObject value)continue;
+                var target=new RevisionTarget(observed.Implementation,"$local-binding:"+id);
+                bindings.Add(target,new(target,null,id,type,JsonSerializer.SerializeToElement(value),LocalId:id,Alias:alias));
+            }
+            foreach(var node in expanded["nodes"]!.AsArray().OfType<JsonObject>().Where(item=>item["kind"]?.ToString()=="set"))
+            {
+                string id=node["id"]!.GetValue<string>();
+                string local=node["local"]!.GetValue<string>();
+                if(bindings.GetValueOrDefault(new(observed.Implementation,"$local-binding:"+local)) is not { } owner||
+                    node["arguments"]?["value"] is not JsonObject value)continue;
+                var target=new RevisionTarget(observed.Implementation,"$set-binding:"+id);
+                bindings.Add(target,new(target,null,local,owner.ValueType,JsonSerializer.SerializeToElement(value),ValueNode:id));
             }
         }
     }
@@ -207,6 +223,18 @@ internal sealed class BlueprintInsertion
         var admitted=result.ProveSlot(graph,candidate,[],reserved);
         if(admitted is null)return null;
         result.AddSlot(admitted);
+        return result;
+    }
+    public static BlueprintInsertion AdmitPlain(ObservedBlueprint observed,string graphPath,Func<string,bool> reserved,NominalTypeCatalog? nominal=null)
+    {
+        string dir=DeclarationInventory.DirectoryPart(graphPath).Replace('\\','/');
+        var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
+        var result=new BlueprintInsertion(null,[],[],observed,dir,nominal);
+        foreach(var edge in graph["edges"]!.AsArray().OfType<JsonObject>())
+        {
+            var candidate=MakeSlot(observed.Implementation,dir,edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>());
+            if(result.ProveSlot(graph,candidate,[],reserved) is { } admitted)result.AddSlot(admitted);
+        }
         return result;
     }
     static string Qualified(string parent,string name)=>parent.Length==0?name:parent+"/"+name;
@@ -475,6 +503,7 @@ internal sealed class BlueprintInsertion
     }
     string[] ComputePriorOutputs(Binding binding)
     {
+        if(binding.LocalId is not null&&!binding.Alias)return [];
         string parent=binding.Owner?.Parent??"";
         var graph=GraphAt(expanded,parent);
         var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToDictionary(node=>node["id"]!.GetValue<string>(),StringComparer.Ordinal);
@@ -484,7 +513,7 @@ internal sealed class BlueprintInsertion
         var candidates=new List<string>();
         for(;nodes.TryGetValue(current,out var node)&&seen.Add(current);)
         {
-            if(current==(binding.Owner?.Name??binding.ExportNode))return candidates.ToArray();
+            if(current==(binding.Owner?.Name??binding.ValueNode))return candidates.ToArray();
             candidates.AddRange(NativeOutputs(node).Where(output=>output.Type==binding.ValueType).Select(output=>OutputKey(current,output.Name)));
             if(!next.TryGetValue(current,out var successor))return [];
             current=successor;
@@ -502,6 +531,14 @@ internal sealed class BlueprintInsertion
                 PriorOutputs(binding).Any(name=>Producer(binding,name)?.Presence==cell.Presence)).Select(binding=>binding.Target).ToArray());
         return targets;
     }
+    public sealed record LocalChoice(string Id,string Type,bool Alias);
+    public LocalChoice[] LocalChoices()=>bindings.Values.Where(binding=>binding.LocalId is not null)
+        .Select(binding=>new LocalChoice(binding.LocalId!,binding.ValueType,binding.Alias)).ToArray();
+    bool RootStorage(Binding binding)=>binding.Owner is null||binding.Owner.Parent.Length==0;
+    IEnumerable<RevisionTarget> LocalGuards(Binding binding)=>binding.LocalId is null&&RootStorage(binding)?
+        bindings.Values.Where(local=>local.LocalId is not null&&local.ValueType==binding.ValueType).Select(local=>local.Target):[];
+    IEnumerable<RevisionTarget> LocalUsers(Binding binding)=>binding.LocalId is not null&&binding.Alias?
+        bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==binding.ValueType).Select(other=>other.Target):[];
     public RevisionTarget[] BindingGuards(Binding binding)=>binding.Owner is not { } owner?[]:
         (serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup})
         .Concat(ParentBasis(owner)).Append(PresenceTarget(owner)).ToArray();
@@ -513,7 +550,10 @@ internal sealed class BlueprintInsertion
     public BindingOption[] BindingOptions(Binding binding,RevisionJournal journal)
     {
         RevisionValue? Get(RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
-        return (Primitive(binding.ValueType)&&binding.Mode!="ref"?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
+        if(binding.LocalId is not null&&!binding.Alias)return [new("constant","호출별 초기값")];
+        return (Primitive(binding.ValueType)&&binding.Mode!="ref"&&!binding.Alias?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
+            .Concat(binding.LocalId is null&&RootStorage(binding)?LocalChoices().Where(local=>local.Type==binding.ValueType)
+                .Select(local=>new BindingOption("local:"+local.Id,(local.Alias?"별칭 저장소: ":"로컬 저장소: ")+local.Id)):[])
             .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
                 CallerInputs().Where(input=>input.Type==binding.ValueType).Select(input=>new BindingOption("input:"+input.Name,"함수 입력: "+input.Name)):[])
             .Concat(PriorOutputs(binding).Where(name=>ProducerVisible(binding,name,Get))
@@ -577,12 +617,16 @@ internal sealed class BlueprintInsertion
 
     bool BindingValid(Binding binding,JsonElement value)
     {
-        if(ConstantValid(binding.ValueType,value))return binding.Mode!="ref";
+        if(binding.LocalId is not null&&!binding.Alias)return ConstantValid(binding.ValueType,value);
+        if(ConstantValid(binding.ValueType,value))return binding.Mode!="ref"&&!binding.Alias;
+        if(binding.LocalId is null&&RootStorage(binding)&&LocalValueValid(binding.ValueType,value))return true;
         if(ExactKeys(value,"input")&&value.GetProperty("input").ValueKind==JsonValueKind.String)
             return (binding.Owner is null||binding.Owner.Parent.Length==0)&&CallerInputs().Any(input=>
                 input.Name==value.GetProperty("input").GetString()&&input.Type==binding.ValueType);
         return ReadOutputKey(value) is { } output&&PriorOutputs(binding).Contains(output,StringComparer.Ordinal);
     }
+    bool LocalValueValid(string type,JsonElement value)=>ExactKeys(value,"local")&&value.GetProperty("local").ValueKind==JsonValueKind.String&&
+        LocalChoices().Any(local=>local.Id==value.GetProperty("local").GetString()&&local.Type==type);
     JsonObject ApplyBindings(JsonObject graph,Func<RevisionTarget,RevisionValue?> get)
     {
         if(bindings.Count==0)return graph;
@@ -590,7 +634,9 @@ internal sealed class BlueprintInsertion
         foreach(var binding in bindings.Values)
         {
             var value=JsonNode.Parse((get(binding.Target)?.Value??binding.Initial).GetRawText());
-            if(binding.ExportNode is { } export)nodes[export]["arguments"]!["value"]=value;
+            if(binding.LocalId is { } local)
+                graph["locals"]!.AsArray().Single(item=>item?["id"]?.ToString()==local)![binding.Alias?"source":"initial"]=value;
+            else if(binding.ValueNode is { } export)nodes[export]["arguments"]!["value"]=value;
             else if(binding.Owner is null)graph["exits"]!["return"]=value;
             else if(nodes.TryGetValue(binding.Owner.Key,out var owner))owner["arguments"]![binding.Name]=value;
         }
@@ -622,10 +668,10 @@ internal sealed class BlueprintInsertion
             .Concat(bindings.Values.Where(binding=>binding.Owner is null&&ProducerGuards(binding).Any()).Select(binding=>binding.Target)).Distinct().ToArray();
         if(bindings.TryGetValue(target,out var binding))
             return BindingGuards(binding).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
-                .Concat(ProducerGuards(binding)).Distinct().ToArray();
+                .Concat(ProducerGuards(binding)).Concat(LocalGuards(binding)).Concat(LocalUsers(binding)).Distinct().ToArray();
         var group=serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup};
         if(slots.TryGetValue(target,out var slot))
-            return SlotGuards(slot).Concat(SlotProducerGuards(slot)).Distinct().ToArray();
+            return SlotGuards(slot).Concat(SlotProducerGuards(slot)).Concat(slot.Parent.Length==0?bindings.Values.Where(local=>local.LocalId is not null).Select(local=>local.Target):[]).Distinct().ToArray();
         if(cells.TryGetValue(target,out var cell))
         {
             var own=cell.Inserted;
@@ -731,6 +777,7 @@ internal sealed class BlueprintInsertion
             {
                 if(!PotentialOutputs(slot).Any(output=>output.Type==arg.Type&&output.Name==selected))return null;
             }
+            else if(slot.Parent.Length==0&&LocalValueValid(arg.Type,binding)){}
             else if(!ExactKeys(binding,"input")||slot.Parent.Length!=0||binding.GetProperty("input").ValueKind!=JsonValueKind.String||
                 !CallerInputs().Any(input=>input.Name==binding.GetProperty("input").GetString()&&input.Type==arg.Type))return null;
             bindings[arg.Name]=JsonNode.Parse(binding.GetRawText());

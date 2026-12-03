@@ -87,9 +87,9 @@ if(args is ["--emit-overlay-nominal-blueprint-fixture"])
     DeclaredBlueprintFixture.WriteNominal();
     return;
 }
-if(args is ["--emit-overlay-integrated-fixture"])
+if(args is ["--emit-overlay-integrated-fixture"] or ["--emit-overlay-plain-io-fixture"] or ["--emit-overlay-native-switch-fixture"] or ["--emit-overlay-native-async-fixture"])
 {
-    ReconstructionInputs.EmitIntegratedFixture();
+    ReconstructionInputs.EmitIntegratedFixture(args[0]=="--emit-overlay-plain-io-fixture",args[0]=="--emit-overlay-native-switch-fixture",args[0]=="--emit-overlay-native-async-fixture");
     return;
 }
 if (args is ["--emit-overlay-reconstruction-fixture"] or ["--emit-overlay-blueprint-lifecycle-fixture"])

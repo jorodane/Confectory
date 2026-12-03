@@ -3610,3 +3610,48 @@ external ref/out contract rewrites, nominal/array ref/out forms, arbitrary
 imported export editing, native switch/execution-enum and async editing
 are not included here. The unbound primitive signature migration path
 remains value-only. See NativeAcceptance `native-io` for executable evidence.
+
+### Imported native roots, locals and existing control-flow bodies
+
+Integrated multi-scope admission no longer requires a removable compound
+in every registered Blueprint. The existing direct owned common
+implementation, matching function/contract, exact captured graph and
+owned code records must pass the native definition and lowering checks.
+A root with no selected removable group has an immutable `$graph` view;
+this does not authorize deleting the imported graph or change the
+explicit older compound-only admission option.
+
+For an eligible serial native root (single return exit and native
+next-order proof), ordinary serial insertion is proved at the existing
+edges. The existing return and uniquely assigned named out exports
+can be independently rebound, including a named export with a
+non-generated stable node ID. Existing primitive (int/bool/string) local
+declarations expose stable `$local-binding:<id>` targets: change the
+explicit initializer or choose a separate exact native alias source.
+The declaration's storage kind and type stay fixed. Existing set-node
+values have `$set-binding:<node-id>` targets. A local or alias can supply
+an exact typed root call value/ref, set value, or export/return binding.
+The native lowerer verifies source identity, dominance, lifetimes and
+every relevant visible/retained graph view. An alias cannot be assigned
+a constant or another alias/local; later or self-dependent result
+sources are refused even when their type matches. Ref operations use the
+actual slot, and each invocation gets its native initialized locals.
+Local dependency guards and stable target-only proposals protect
+other clients' unsaved drafts without transmitting their values.
+
+For captured native nonserial switch/async roots with supported code
+records, the topology remains read-only. Existing owned authored cell
+text can be saved, and separately requested approved Build/Run uses the
+original enum case, continuation and Task/await lowering. There is no
+implicit upgrade, synchronous blocking adapter, or new control-flow
+notation. Source-only editing is not editing enum members, case routing,
+async completion edges, or private/whole-body contracts.
+
+The narrow current scope does not create/delete local declarations,
+change their names/types/storage kind, add alias or set declarations,
+edit arbitrary imported call or private graph contracts, or author
+execution-enum/async topology. Unsupported profiles, source-record
+shapes, dependency/import contexts and ambiguous contracts are refused.
+Ordinary saves continue to append confirmed deltas without source-file
+writes, C# compilation or project DLL work. See NativeAcceptance
+`imported-storage` and `imported-control-flow`.

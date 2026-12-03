@@ -678,7 +678,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return schema is null ? Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,optionalSchema=optionalSchemaId,
             callCatalog=blueprints.CallChoices(insertion,id=>CallVisible(input.Id,id)),
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
-            callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,optionalSchemaVersion,optionalSchema=optionalSchemaId});
+            callInputs=insertion?.CallerInputs()??[],localChoices=insertion?.LocalChoices()??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,optionalSchemaVersion,optionalSchema=optionalSchemaId});
     }
     IResult History(Session session,long? before,int? limit)
     {
@@ -777,7 +777,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         var saved=insertion.BindingValue(binding,journal);
         return new {field=binding.Target.FieldId,saved.Version,saved.Value,type=BlueprintInsertion.BindingType,canWrite,
-            bindingType=binding.ValueType,caption=binding.Owner is null?"함수 출력 · "+binding.Name:binding.Owner.Key+" · "+binding.Name,
+            bindingType=binding.ValueType,caption=binding.LocalId is not null?(binding.Alias?"별칭 원본 · ":"로컬 초기값 · ")+binding.Name:
+                binding.Target.FieldId.StartsWith("$set-binding:",StringComparison.Ordinal)?"로컬 설정 · "+binding.Name:binding.Owner is null?"함수 출력 · "+binding.Name:binding.Owner.Key+" · "+binding.Name,
             options=insertion.BindingOptions(binding,journal),guards=insertion.BindingGuards(binding).Select(item=>item.FieldId).ToArray(),
             related=Related(binding.Target).Select(item=>item.FieldId).ToArray()};
     }

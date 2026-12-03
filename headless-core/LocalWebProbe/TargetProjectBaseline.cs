@@ -308,7 +308,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             var descriptor = baseline.Objects.Single(item => item.Id == compound.ObjectId);
             var fields = descriptor.Fields.Where(field => field.Type != AuthoredSourceTarget.Type).ToArray();
             if (fields is not [var field] || field.Name != compound.TargetCell ||
-                field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True)
+                (compound.Plain?field.Type!="string"||field.Writable||field.Value.ValueKind!=JsonValueKind.String||field.Value.GetString()!="native":
+                field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True))
                 throw new InvalidDataException("Compound baseline descriptor mismatch");
         }
         if(baseline.Objects.Any(item=>!graphIds.Contains(item.Id)&&item.Fields.Any(field=>field.Type==OverlayCompound.Type)))

@@ -326,6 +326,8 @@ function initialObjectValue(type){return type.endsWith('[]')?'[]':['int','long',
 function callArgumentOptions(field,arg){
   const form=field.compoundForm,options=[];
   if(arg.mode!=='ref'&&['int','bool','string'].includes(arg.type))options.push(new Option('상수','constant'));
+  if(form.callInput)for(const local of (field.row.localChoices||[]).filter(item=>item.type===arg.type))
+    options.push(new Option((local.alias?'별칭 저장소: ':'로컬 저장소: ')+local.id,'local:'+local.id));
   if(form.callInput)for(const input of field.row.callInputs.filter(item=>item.type===arg.type))
     options.push(new Option('함수 입력: '+input.name,'input:'+input.name));
   for(const output of form.slotOutputs.filter(item=>item.type===arg.type))
@@ -391,6 +393,7 @@ function callDraft(field){
   const args=Object.create(null);
   for(const {arg,binding,value} of form.bindings){
     if(!binding.value||binding.selectedOptions[0]?.disabled)return null;
+    if(binding.value.startsWith('local:')){args[arg.name]={local:binding.value.slice(6)};continue}
     if(binding.value.startsWith('input:')){args[arg.name]={input:binding.value.slice(6)};continue}
     if(binding.value.startsWith('node:')){args[arg.name]=nodeBinding(binding.value);continue}
     if(binding.value!=='constant')return null;
@@ -420,7 +423,7 @@ function syncCompoundForm(field){
 }
 function nodeBinding(key){const [node,output]=key.slice(5).split(':');return output?{node,output}:{node}}
 function bindingKey(value){
-  return value&&'input' in value?'input:'+value.input:value&&'node' in value?'node:'+value.node+(value.output&&value.output!=='return'?':'+value.output:''):'constant';
+  return value&&'local' in value?'local:'+value.local:value&&'input' in value?'input:'+value.input:value&&'node' in value?'node:'+value.node+(value.output&&value.output!=='return'?':'+value.output:''):'constant';
 }
 function updateBindingOptions(field,options,preserve=null){
   const form=field.bindingForm,key=preserve??form.choice.value;
@@ -436,6 +439,7 @@ function updateBindingOptions(field,options,preserve=null){
 function bindingDraft(field){
   const form=field.bindingForm,key=form.choice.value;
   if(!form.options.some(option=>option.key===key))return null;
+  if(key.startsWith('local:'))return {local:key.slice(6)};
   if(key.startsWith('input:'))return {input:key.slice(6)};
   if(key.startsWith('node:'))return nodeBinding(key);
   const text=field.input.value;
@@ -1079,7 +1083,7 @@ async function refreshDocument(row){
     const response=await readSnapshot(row.id);
     row.snapshotCursor=response.eventCursor;row.lastEventCursor=response.eventCursor;row.projectionWait=0;row.optionalSchemaVersion=response.optionalSchemaVersion??0;
     row.optionalSchema=response.optionalSchema;row.schema=response.schema;row.deleted=false;row.reconnectBlocked=false;
-    row.callCatalog=response.callCatalog||[];row.kindCatalog=response.kindCatalog||[];row.callInputs=response.callInputs||[];
+    row.callCatalog=response.callCatalog||[];row.kindCatalog=response.kindCatalog||[];row.callInputs=response.callInputs||[];row.localChoices=response.localChoices||[];
     row.schemas=new Map((response.schemas||(response.fields['object:new']?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]));
     renderNavigation(row,response.navigation);
     for(const [name,field] of [...row.fields]){
@@ -1131,7 +1135,7 @@ async function openObject(id){
     const title=document.createElement('h3');title.textContent=id;
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+response.entry.kind+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,order,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
+    const row={id,card,order,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],localChoices:response.localChoices||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const close=button('닫기',()=>hideRow(row));
     card.append(title,close);
     renderNavigation(row,response.navigation);

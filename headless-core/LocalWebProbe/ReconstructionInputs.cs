@@ -107,9 +107,9 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return bytes;
     }
 
-    public static void EmitIntegratedFixture()
+    public static void EmitIntegratedFixture(bool plainIo=false,bool switchFlow=false,bool asyncFlow=false)
     {
-        var files=DeclaredBlueprintFixture.Files(false,"Integrated.App","First","FirstBody","alpha");
+        var files=plainIo?DeclaredBlueprintFixture.PlainIo():switchFlow?DeclaredBlueprintFixture.NativeSwitch():DeclaredBlueprintFixture.Files(false,"Integrated.App","First","FirstBody","alpha");
         foreach(var pair in DeclaredBlueprintFixture.Files(false,"Integrated.App","Second","SecondBody","beta"))files.Add(pair.Key,pair.Value);
         files.Add(ProjectFile, """
             project Integrated.App version "1" {
@@ -158,6 +158,16 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         files.Add("lib/function.celem","function Integrated.Lib::Externalfn () -> int { provide Integrated.Lib::Externalfn with Integrated.Lib::ExternalBody; }");
         files.Add("lib/body.celem","implementation Integrated.Lib::ExternalBody for Integrated.Lib::Externalfn () -> int { body common \"external.csbody\"; }");
         files.Add("lib/external.csbody","return 30;");
+        if(plainIo)
+        {
+            files["start-body.celem"]=files["start-body.celem"].Replace("as First ()","as First (ref int, out int)",StringComparison.Ordinal);
+            files["start.csbody"]="int n=5; int result=calls.First.Invoke(ref n,out int total); Console.WriteLine($\"plain={n},{result},{total}\"); n=5; result=calls.First.Invoke(ref n,out total); Console.WriteLine($\"again={n},{result},{total}\"); return 0;";
+        }
+        if(asyncFlow)
+        {
+            files.Remove("start.csbody");
+            foreach(var row in DeclaredBlueprintFixture.NativeAsync())files[row.Key]=row.Value;
+        }
         var bytes=files.ToDictionary(pair=>pair.Key,pair=>Encoding.UTF8.GetBytes(pair.Value),StringComparer.Ordinal);
         foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})bytes.Add("target/"+name,Resource(name));
         Console.WriteLine(JsonSerializer.Serialize(bytes));

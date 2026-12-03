@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Confectory.Core;
+using Confectory.Headless.Legacy;
 
 // Emits a disposable normal-format fixture for the acceptance harness.
 internal static class DeclaredBlueprintFixture
@@ -16,6 +17,112 @@ internal static class DeclaredBlueprintFixture
             new(InformationReferences.Type(ns+"::Infob"),"second"),
             new(InformationStructs.Type(ns+"::Rules"),"rules")],InformationStructs.Type(ns+"::Mood"));
         Console.WriteLine(JsonSerializer.Serialize(Files(false,ns,"Relay","RelayBody","relay",signature,"return mood;")));
+    }
+
+    internal static Dictionary<string,string> PlainIo()
+    {
+        const string featureId="Integrated.App::First",implementationId="Integrated.App::FirstBody";
+        const string feature="function "+featureId+" (ref int n, out int total) -> int { provide "+featureId+" with "+implementationId+"; }";
+        const string implementation="implementation "+implementationId+" for "+featureId+" (ref int n, out int total) -> int { blueprint common \"alpha/graph.json\"; }";
+        var graph=JsonNode.Parse("""
+        {
+          "schema":1,"profile":"sync-acyclic-nested-v1","entry":"seed",
+          "locals":[
+            {"id":"counter","name":"Counter","type":"int","initial":{"constant":3}},
+            {"id":"borrowed","name":"Borrowed","type":"int","source":{"input":"n"}}
+          ],
+          "nodes":[
+            {"id":"seed","kind":"code","control":"next","intent":"Snapshot","implementation":"seed.node.json",
+             "signature":{"args":[{"name":"x","type":"int"}],"return":"int"},"arguments":{"x":{"local":"counter"}}},
+            {"id":"assign","kind":"set","control":"next","intent":"Set borrowed","local":"borrowed",
+             "signature":{"args":[{"name":"value","type":"int"}],"return":"void"},"arguments":{"value":{"constant":8}}},
+            {"id":"out_total","kind":"export","control":"next","intent":"Export total","output":"total",
+             "signature":{"args":[{"name":"value","type":"int"}],"return":"void"},"arguments":{"value":{"local":"borrowed"}}}
+          ],
+          "edges":[{"from":"seed","to":"assign","port":"next"},{"from":"assign","to":"out_total","port":"next"},{"from":"out_total","to":"exit:return","port":"next"}],
+          "exits":{"return":{"node":"seed"}}
+        }
+        """)!.AsObject();
+        graph["feature"]=featureId;graph["contractHash"]=FeatureBlueprint.ContractHash(new Parser(feature,"<fixture>").ParseElement());
+        var definitions=FeatureBlueprint.Execute(new JsonObject
+        {
+            ["operation"]="featureBlueprintNodes",["featureSource"]=feature,["graph"]=graph.DeepClone(),
+            ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(new Parser(implementation,"<fixture>").ParseElement()),
+            ["bodyTarget"]="common"
+        });
+        if(definitions["state"]?.ToString()!="node-definitions")throw new InvalidOperationException(definitions.ToJsonString());
+        string hash=definitions["nodes"]!.AsArray().Single(node=>node?["id"]?.ToString()=="seed")!["definitionHash"]!.GetValue<string>();
+        return new()
+        {
+            ["alpha/pair.celem"]=feature,["alpha/pair-body.celem"]=implementation,["alpha/graph.json"]=graph.ToJsonString(),
+            ["alpha/seed.node.json"]=JsonSerializer.Serialize(new{schema=1,node="seed",definitionHash=hash,source="return x;"})
+        };
+    }
+
+    internal static Dictionary<string,string> NativeSwitch()
+    {
+        const string id="Integrated.App::First",implementation="Integrated.App::FirstBody";
+        string feature=$"function {id} () -> int {{ provide {id} with {implementation}; }}";
+        string source=$"implementation {implementation} for {id} () -> int {{ blueprint common \"alpha/graph.json\"; }}";
+        var graph=JsonNode.Parse("""
+        {
+          "schema":1,"profile":"sync-acyclic-switch-v1","entry":"choose",
+          "nodes":[
+            {"id":"choose","kind":"code","control":"switch","intent":"Choose route","implementation":"choose.node.json",
+             "signature":{"args":[],"return":"void"},"arguments":{},
+             "executionEnum":{"primary":"next","members":[{"id":"next","name":"None","value":0},{"id":"yes","name":"Yes","value":1},{"id":"no","name":"No","value":2}]}},
+            {"id":"yes","kind":"code","control":"next","branchOwner":"choose","intent":"Yes route","implementation":"yes.node.json","signature":{"args":[],"return":"void"},"arguments":{}},
+            {"id":"no","kind":"code","control":"next","branchOwner":"choose","intent":"No route","implementation":"no.node.json","signature":{"args":[],"return":"void"},"arguments":{}},
+            {"id":"after","kind":"code","control":"next","intent":"Continuation","implementation":"after.node.json","signature":{"args":[],"return":"void"},"arguments":{}}
+          ],
+          "edges":[{"from":"choose","to":"after","port":"next"},{"from":"choose","to":"yes","port":"case:yes"},{"from":"choose","to":"no","port":"case:no"},
+                   {"from":"yes","to":"return:choose","port":"next"},{"from":"no","to":"return:choose","port":"next"},{"from":"after","to":"exit:return","port":"next"}],
+          "exits":{"return":{"constant":0}}
+        }
+        """)!.AsObject();
+        return RootFiles(id,feature,source,"alpha/graph.json","alpha/pair.celem","alpha/pair-body.celem",
+            graph,new(){["choose"]="return Result.Yes;",["yes"]="Console.WriteLine(\"switch-yes\"); return;",["no"]="Console.WriteLine(\"switch-no\"); return;",["after"]="Console.WriteLine(\"switch-after\"); return;"});
+    }
+
+    internal static Dictionary<string,string> NativeAsync()
+    {
+        const string id="Integrated.App::Start",implementation="Integrated.App::StartBody";
+        string metadata=JsonSerializer.Serialize(JsonSerializer.Serialize(new{schema=1,completion="completion"}));
+        string feature=$"function {id} () -> int {{ value blueprintAsync = {metadata}; provide {id} with {implementation}; }}";
+        string source=$"implementation {implementation} for {id} () -> int {{ blueprint common \"async.graph.json\"; }}";
+        var graph=JsonNode.Parse("""
+        {
+          "schema":1,"profile":"async-acyclic-switch-v1","entry":"task",
+          "nodes":[{"id":"task","kind":"code","control":"next","async":true,"intent":"Await work","implementation":"task.node.json",
+            "signature":{"args":[],"return":"int"},"arguments":{}}],
+          "edges":[{"from":"task","to":"exit:return","port":"next"}],
+          "exits":{"return":{"node":"task"}}
+        }
+        """)!.AsObject();
+        return RootFiles(id,feature,source,"async.graph.json","start.celem","start-body.celem",graph,new()
+        {["task"]="Console.WriteLine(\"async-before\"); await global::System.Threading.Tasks.Task.Delay(10); Console.WriteLine(\"async-after\"); return 0;"});
+    }
+
+    static Dictionary<string,string> RootFiles(string id,string feature,string implementation,string graphPath,string featurePath,string implementationPath,
+        JsonObject graph,Dictionary<string,string> bodies)
+    {
+        graph["feature"]=id;graph["contractHash"]=FeatureBlueprint.ContractHash(new Parser(feature,"<fixture>").ParseElement());
+        var definitions=FeatureBlueprint.Execute(new JsonObject
+        {
+            ["operation"]="featureBlueprintNodes",["featureSource"]=feature,["graph"]=graph.DeepClone(),
+            ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(new Parser(implementation,"<fixture>").ParseElement()),
+            ["bodyTarget"]="common"
+        });
+        if(definitions["state"]?.ToString()!="node-definitions")throw new InvalidOperationException(definitions.ToJsonString());
+        var files=new Dictionary<string,string>{{featurePath,feature},{implementationPath,implementation},{graphPath,graph.ToJsonString()}};
+        string prefix=DeclarationInventory.DirectoryPart(graphPath);
+        foreach(var node in graph["nodes"]!.AsArray().OfType<JsonObject>())
+        {
+            string name=node["id"]!.GetValue<string>(),path=node["implementation"]!.GetValue<string>();
+            string hash=definitions["nodes"]!.AsArray().Single(row=>row?["id"]?.ToString()==name)!["definitionHash"]!.GetValue<string>();
+            files.Add(prefix.Length==0?path:prefix+"/"+path,JsonSerializer.Serialize(new{schema=1,node=name,definitionHash=hash,source=bodies[name]}));
+        }
+        return files;
     }
 
     internal static Dictionary<string, string> Files(bool expanded=false,string ns="Sample.Warehouse",string featureName="Pair",string implementationName="PairBody",string directory="",FunctionSignature? typed=null,string? typedBody=null)

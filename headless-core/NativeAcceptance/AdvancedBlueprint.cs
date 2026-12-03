@@ -123,7 +123,8 @@ sealed partial class Scenarios
         foreach(var (name,binding) in args)
         {
             var node=Parse(J(binding));
-            if(node["input"] is { } input)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","input:"+input.S());
+            if(node["local"] is { } local)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","local:"+local.S());
+            else if(node["input"] is { } input)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","input:"+input.S());
             else if(node["node"] is { } reference)await p.Fill(form+"?.querySelector("+J("[data-arg-binding=\""+name+"\"]")+")","node:"+reference.S()+(node["output"] is { } output?":"+output.S():""));
             else
             {
@@ -136,7 +137,7 @@ sealed partial class Scenarios
     static async Task BindingDraft(Page p,string id,string field,object binding)
     {
         var node=Parse(J(binding));string form=Page.Field(id,field);
-        string choice=node["node"] is { } reference?"node:"+reference.S()+(node["output"] is { } output?":"+output.S():""):node["input"] is { } input?"input:"+input.S():"constant";
+        string choice=node["local"] is { } local?"local:"+local.S():node["node"] is { } reference?"node:"+reference.S()+(node["output"] is { } output?":"+output.S():""):node["input"] is { } input?"input:"+input.S():"constant";
         await p.Fill(form+"?.querySelector('[data-part=\"binding-choice\"]')",choice);
         if(choice=="constant")
         {

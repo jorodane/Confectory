@@ -224,6 +224,11 @@ internal sealed partial record ReconstructionInputs
                 string? candidateCell=auto?BlueprintCellRemoval.Options(graph)
                     .Where(key=>graph["nodes"]!.AsArray().Any(node=>node?["id"]?.ToString()==key&&node?["kind"]?.ToString()=="graph"))
                     .Order(StringComparer.Ordinal).FirstOrDefault():cell;
+                // Multi-scope admission may also capture a native serial root
+                // with no removable compound. Empty cell is an immutable
+                // view identity, not permission to remove the whole graph.
+                if(candidateCell is null&&multiple)candidateCell="";
+                if(candidateCell==""&&!multiple)throw new InvalidDataException("Explicit compound scope requires a removable cell");
                 if(candidateCell is null)throw new InvalidDataException("Integrated admission supports proven serial compound Blueprints only");
                 var candidate=new ObservedBlueprint(id,candidateCell,feature.Text,row.Text,graphBytes,records);
                 candidate.Verify();

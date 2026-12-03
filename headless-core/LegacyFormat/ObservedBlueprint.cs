@@ -88,6 +88,28 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         return (result["bodyHash"]!.GetValue<string>(), nodes.Select(item => item.Key).ToArray());
     }
 
+    // Root topology editing is intentionally narrower than native
+    // admission. Nonserial native switch/async graphs retain their exact
+    // topology and can expose only the captured owned code bodies.
+    static bool SerialProfile(string? profile)=>profile is FeatureBlueprint.Profile or FeatureBlueprint.ImplicitProfile or FeatureBlueprint.MultiOutputProfile
+        or FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile or FeatureBlueprint.ExternalRefsProfile
+        or FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile;
+    public bool SerialEditable()
+    {
+        if(Cell.Length!=0)return false;
+        var graph=ParseObject(GraphBytes);
+        var entries=BlueprintTree.Nodes(graph).ToArray();
+        if(!SerialProfile(graph["profile"]?.ToString())||entries.Any(entry=>entry.Node["control"]?.ToString()!="next")||
+            graph["exits"] is not JsonObject {Count:1} exits||!exits.ContainsKey("return")||
+            graph["edges"]!.AsArray().Count!=entries.Length||
+            graph["edges"]!.AsArray().Any(edge=>edge?["port"]?.ToString()!="next"))return false;
+        var next=graph["edges"]!.AsArray().ToDictionary(edge=>edge!["from"]!.GetValue<string>(),edge=>edge!["to"]!.GetValue<string>(),StringComparer.Ordinal);
+        var visited=new HashSet<string>(StringComparer.Ordinal);
+        string current=graph["entry"]!.GetValue<string>();
+        while(next.TryGetValue(current,out var successor)&&visited.Add(current))current=successor;
+        return current=="exit:return"&&visited.Count==entries.Length;
+    }
+
     public void Verify()
     {
         var feature = new Parser(FeatureSource, "<observed-feature>").ParseElement();
@@ -103,19 +125,23 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             throw new InvalidDataException("Direct single-function common Blueprint required");
 
         var graph = ParseObject(GraphBytes);
-        if (graph["profile"]?.ToString() != FeatureBlueprint.NestedProfile ||
+        bool plain=Cell.Length==0;
+        string? profile=graph["profile"]?.ToString();
+        bool nativeRoot=SerialProfile(profile)||profile is FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile;
+        if ((!plain&&profile!=FeatureBlueprint.NestedProfile||plain&&!nativeRoot) ||
             graph["feature"]?.ToString() != feature.Id ||
             graph["contractHash"]?.ToString() != FeatureBlueprint.ContractHash(feature) ||
-            !BlueprintCellRemoval.Options(graph).Contains(Cell, StringComparer.Ordinal) ||
-            graph["nodes"]!.AsArray().Single(node => node?["id"]?.ToString() == Cell)?["kind"]?.ToString() != "graph")
-            throw new InvalidDataException("Selected owned serial compound is not removable");
+            !plain&&(!BlueprintCellRemoval.Options(graph).Contains(Cell, StringComparer.Ordinal) ||
+            graph["nodes"]!.AsArray().Single(node => node?["id"]?.ToString() == Cell)?["kind"]?.ToString() != "graph"))
+            throw new InvalidDataException("Selected owned Blueprint profile/contract or removable compound is unsupported");
 
         var entries = BlueprintTree.Nodes(graph).ToArray();
-        if (entries.Any(entry => entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
+        if (entries.Any(entry => plain?entry.Node["kind"]?.ToString() is not ("code" or "export" or "set"):entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
             entries.Count(entry => entry.Node["kind"]?.ToString() == "code") != Sources.Count)
             throw new InvalidDataException("Only authored code leaves and serial compounds supported");
         Check(graph);
-        Check(BlueprintCellRemoval.Remove(graph, Cell));
+        if(plain)_=Lower(graph);
+        else Check(BlueprintCellRemoval.Remove(graph, Cell));
 
         void Check(JsonObject view)
         {
