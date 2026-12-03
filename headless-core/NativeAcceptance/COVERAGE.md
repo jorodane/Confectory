@@ -708,3 +708,41 @@ observations, not a paired performance improvement.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 all passed with zero warnings/errors; this revision has not run on
 native Windows.
+
+### Imported native roots, local/alias storage and control-flow bodies
+
+`imported-storage` admits a real-format project with a direct existing
+root that has no removable compound and a separate retained compound
+graph. A malformed captured alias source is refused before store
+creation. The immutable graph-view identity remains read-only.
+Existing initializer, alias, set and named export targets are independently
+editable. The real CLR results (twice per invocation process) are
+`plain=8,3,8` initially, `9,10,9` after initializing the counter and
+calling a ref function through the input alias, `5,9,9` after retargeting
+that alias to the earlier cell result, `5,7,7` after removing the later
+call, and `9,12,9` after grouped Undo and restoring the input alias.
+Constant/alias chains and an actual but too-late self-dependent result
+are refused; a separate local initializer Save preserves the peer's
+alias draft, then same-target rebuttal preserves both inputs. Source
+bytes stay identical and replay works with the original source offline.
+
+`imported-control-flow` covers two existing native-profile root graphs
+with protected topology: a switch's selected case executes once, then
+the continuation once, with the other case absent; the explicit async
+entry runs actual Task/await and emits before/after exactly in order.
+Independent Chromium readers and writers see the exact saved source
+and a peer can rebut; restart/Build consumes the accepted body while
+native enum IDs/async metadata and original source bytes are retained.
+This is source-only parity, not topology authoring or new flow syntax.
+
+Uninterrupted Linux NativeAcceptance completed **54 PASS / 1150.3s**,
+111 owned descendants reaped, zero remaining. Ordinary syscall audit:
+zero original source opens, compiler executions and project DLL opens
+after readiness. 15/405 object medians: warm reopen 0.4/0.4ms, six
+parallel 23.15/19.1ms, durable ACK 4.75/5.75ms (p95 643/616.1ms),
+peer visible 180.8/188.15ms. Scalar journal frame 226B, response 132B,
+selected read 742B, zero cached panel traffic. These are regression
+observations, not a paired improvement or latency guarantee.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed with zero warnings/errors. No native Windows execution of this
+revision.

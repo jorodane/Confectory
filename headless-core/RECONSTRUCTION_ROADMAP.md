@@ -370,3 +370,10 @@ and private typed call/output editing, execution enum and async
 structure authoring only under existing native port/continuation/
 completion contracts, not a freeform control-flow UI. Retain the
 same confirmed-delta and client-local broad/narrow conflict model.
+
+Validation: uninterrupted Linux NativeAcceptance 54 PASS / 1150.3s,
+111 descendants reaped, zero remaining; ordinary source/compiler/DLL
+syscall audit passed, scalar journal frame 226B and zero cached panel
+traffic. Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo
+cross-builds passed with zero warnings/errors; native Windows runtime
+not yet checked. See NativeAcceptance/COVERAGE.md.
