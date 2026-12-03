@@ -146,7 +146,7 @@ sealed partial class Scenarios
     }
     static async Task BindingSave(Page p,string id,string field,object binding)
     {await BindingDraft(p,id,field,binding);await p.Button(id,field);await p.Confirm(id,field,binding);}
-    static async Task RejectSubmit(Page p,string id,string field,object invalid,string store,string expected)
+    static async Task RejectSubmit(Page p,string id,string field,object invalid,string store,string expected,int expectedStatus=400)
     {
         var before=Snapshot(store);
         // Wait for the actual targeted submission and capture its response.
@@ -161,7 +161,7 @@ sealed partial class Scenarios
             throw new TimeoutException("Expected invalid submission was not delivered: "+state,error);
         }
         var response=(await p.Eval("window.nativeInvalidResponse"))!;
-        That(response["status"].I()==400&&response["body"]!["error"].S()==expected,"Wrong invalid submission response: "+response);
+        That(response["status"].I()==expectedStatus&&response["body"]!["error"].S()==expected,"Wrong invalid submission response: "+response);
         await p.Wait("!"+Page.State(id,field)+".pending&&"+Page.State(id,field)+".dirty");Same(store,before);
     }
 

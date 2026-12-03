@@ -12,6 +12,7 @@ sealed partial class Scenarios
             slot=Id("Rateslot"),providerA=Id("Ratebodya"),providerB=Id("Ratebodyb"),
             slotTwo=Id("Totalslot"),providerC=Id("Totalbodya"),providerD=Id("Totalbodyb");
         string child=Id("Childrules"),childOwner=Id("Childinstance"),extra=Id("Extraslot"),extraBody=Id("Extrabody"),parentField="$module-extends";
+        string side=Id("Siderules"),combined=Id("Combinedrules"),captured=Id("Other"),last=Id("Finalslot"),lastBody=Id("Finalbody"),includes="$module-includes",unused=Id("Unusedrules"),unrelated=Id("Peerrules"),member="$module-member:"+slot;
         await tools.Emit(source);
         string Symbol(string id)=>"E"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(J(id)))).ToLowerInvariant()[..24];
         string Clr(string id,string space="Information")=>$"Confectory.{space}.{Symbol(id.Split("::")[0])}.{Symbol(id)}";
@@ -25,6 +26,8 @@ sealed partial class Scenarios
             element Totalbodyb implementation "total-b.celem";
             element Extraslot function "extra-slot.celem";
             element Extrabody implementation "extra-body.celem";
+            element Finalslot function "final-slot.celem";
+            element Finalbody implementation "final-body.celem";
             """);
         Write(source,"rate-slot.celem",$"function {slot} ({payload} input) -> int {{ }}");
         Write(source,"rate-a.celem",$"implementation {providerA} for {slot} ({payload} input) -> int {{ body common \"rate-a.csbody\"; }}");
@@ -37,6 +40,9 @@ sealed partial class Scenarios
         Write(source,"extra-slot.celem",$"function {extra} (int input) -> int {{ }}");
         Write(source,"extra-body.celem",$"implementation {extraBody} for {extra} (int input) -> int {{ body common \"extra-body.csbody\"; }}");
         Write(source,"extra-body.csbody","return input + 30;");
+        Write(source,"final-slot.celem",$"function {last} (int input) -> int {{ }}");
+        Write(source,"final-body.celem",$"implementation {lastBody} for {last} (int input) -> int {{ body common \"final-body.csbody\"; }}");
+        Write(source,"final-body.csbody","return input + 40;");
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         string initial=J(new[]{new{name="Count",type="int"}}),expanded=J(new[]{new{name="Count",type="int"},new{name="Label",type="string"}}),
             tooLate=J(new[]{new{name="Count",type="int"},new{name="Label",type="string"},new{name="Extra",type="bool"}}),
@@ -83,6 +89,7 @@ sealed partial class Scenarios
             await p.Button(info,fields);await r.Confirm(info,fields,expanded);
             await p.Wait("schemaEditBootstrap.get('Independent')?.fields.Label==='string'");
             await Create(p,r,"schema","Twininfo",expanded);
+            foreach(var page in new[]{p,q,r})await page.Wait("windows.get("+J(anchor)+")?.schemas.get('Independent')?.version===2");
             await FormMode(q,anchor,"reuse","Independent","Instance");await Initial(q,anchor,"Count","17");await Initial(q,anchor,"Label","native");
             await p.Input(info,fields,tooLate);await Rebut(q,p,anchor,"object:new",info,fields,store);
             await p.Button(info,fields,"초안 취소");
@@ -114,6 +121,19 @@ sealed partial class Scenarios
             await Create(q,r,"schema","Holderinfo",J(new[]{new{name="Link",type="native:single:reference:"+twin}}));
             await p.Wait("schemaEditBootstrap.get('Twininfo')?.activeAdd!==true");
             await ProposeRefusal(p,anchor,"schema:field:Twininfo:Unsafe",3,409,"reference_unverified");
+            await Create(p,r,"module","Unusedrules",J(new[]{new{function=slot,provider=providerA},new{function=slotTwo,provider=providerC}}));
+            foreach(var page in new[]{p,q,r})await page.Open(unused);
+            await p.Save(unused,providerField,providerB,providerB);await q.Confirm(unused,providerField,providerB);
+            await q.Input(unused,providerField,providerA);await p.Input(unused,member,"false");
+            await Rebut(p,q,unused,member,unused,member,store);
+            await Consent(p,q,unused,member,unused,member);await r.Confirm(unused,member,false);
+            await r.Wait("!"+Page.State(unused,providerField));
+            await q.Wait(Page.State(unused,providerField)+".removed&&"+Page.State(unused,providerField)+".dirty&&"+Page.State(unused,providerField)+".input.value==="+J(providerA));
+            await ProposeRefusal(p,unused,providerField,2,403);
+            await p.Input(unused,member,"true");await Consent(p,q,unused,member,unused,member);await r.Confirm(unused,member,true);await r.Confirm(unused,providerField,providerB);
+            await q.Wait("!"+Page.State(unused,providerField)+".removed&&"+Page.State(unused,providerField)+".dirty&&"+Page.State(unused,providerField)+".input.value==="+J(providerA));
+            await q.Button(unused,providerField,"초안 취소");
+            await p.Save(unused,member,"false",false);await r.Confirm(unused,member,false);
             await Create(q,r,"module","Rulesnew",slots);
             foreach(var page in new[]{p,q,r})await page.Open(module);
             await r.Confirm(module,providerField,providerA);
@@ -121,7 +141,7 @@ sealed partial class Scenarios
             await RejectSubmit(p,module,providerField,Id("BonusBody"),store,"Invalid field value");await p.Button(module,providerField,"초안 취소");
             await p.Wait("[..."+Page.State(owner,attachment)+".input.options].some(o=>o.value==="+J(module)+")");
             await p.Save(owner,attachment,module,module);await r.Confirm(owner,attachment,module);
-            await p.Wait(Page.State(owner,attachment)+".input.disabled");
+            await p.Wait("!"+Page.State(owner,attachment)+".input.disabled");
             await q.Open(owner);await r.Wait(Page.State(owner,overrideField)+"!==undefined");
             await p.Input(module,requirements,growth);await q.Input(module,requirements,growth);
             await Rebut(p,q,module,requirements,module,requirements,store);await q.Button(module,requirements,"초안 취소");
@@ -168,26 +188,84 @@ sealed partial class Scenarios
             await r.Wait("JSON.parse("+Page.State(module,"$definition")+".input.value).defaults.some(d=>d.implementation==="+J(providerB)+")&&JSON.parse("+Page.State(module,"$definition")+".input.value).defaults.some(d=>d.implementation==="+J(providerD)+")");
             var after=Parse((await r.Eval(Page.State(module,"$definition")+".input.value")).S());
             That((after["nominal"]!["ShapeHash"]?.S()??after["nominal"]!["shapeHash"].S())==shape,"Provider edit changed module CLR shape");
+            // Native include is distinct from extends. Two disjoint,
+            // typed-signature-locked sources supply three inherited slots.
+            await Create(q,r,"module","Siderules",J(new[]{new{function=extra,provider=extraBody}}));
+            await p.Wait("functionTypeChoices.some(t=>t.type==="+J(Clr(side))+")");
+            await Function(p,r,"Lockside",[Clr(side)],$"return typeof({Clr(side)}).IsInterface;");
+            await Create(p,r,"module","Combinedrules",J(new[]{new{function=last,provider=lastBody}}));
+            foreach(var page in new[]{p,q,r}){await page.Open(combined);await page.Open(captured);}
+            string includeList=J(new[]{module,side});
+            await p.Input(combined,includes,includeList);
+            await RejectSubmit(p,combined,includes,J(new[]{module,module}),store,"Invalid field value");
+            await q.Input(combined,includes,includeList);
+            await Rebut(p,q,combined,includes,combined,includes,store);await q.Button(combined,includes,"초안 취소");
+            await p.Button(combined,includes);await r.Confirm(combined,includes,includeList);
+            await p.Wait("JSON.parse("+Page.State(combined,"$definition")+".input.value).requirements.length===4");
+            await r.Wait("JSON.parse("+Page.State(combined,"$definition")+".input.value).requirements.length===4");
+            // An imported local direct leaf is eligible without changing its
+            // baseline declaration. Rebinding keeps all preceding required
+            // function IDs and exact owner override targets.
+            await p.Save(captured,attachment,module,module);await q.Confirm(captured,attachment,module);await r.Confirm(captured,attachment,module);
+            await p.Save(captured,overrideField,providerA,providerA);await q.Confirm(captured,overrideField,providerA);await r.Confirm(captured,overrideField,providerA);
+            await p.Wait("[..."+Page.State(captured,attachment)+".input.options].some(o=>o.value==="+J(combined)+")");
+            await Create(q,r,"module","Peerrules",J(new[]{new{function=slot,provider=providerA},new{function=slotTwo,provider=providerC}}));
+            await p.Input(captured,attachment,combined);
+            await RejectSubmit(p,captured,attachment,unrelated,store,"Invalid field value");
+            await RejectSubmit(p,captured,attachment,side,store,"Invalid field value");
+            await q.Input(captured,overrideField,providerB);
+            await Rebut(p,q,captured,attachment,captured,attachment,store);await q.Button(captured,overrideField,"초안 취소");
+            await p.Button(captured,attachment);await r.Confirm(captured,attachment,combined);
+            await r.Confirm(captured,overrideField,providerA);
+            await r.Wait(Page.State(captured,"$module-override:"+last)+"!==undefined");
+            await r.Confirm(captured,"Name","initial");
+            await ProposeRefusal(p,captured,attachment,1,409,"stale_revision");
+            await ProposeRefusal(p,module,member,0,403);
+            // Included default projection must follow source changes, while
+            // the already confirmed owner-level choice stays untouched.
+            await p.Save(module,providerField,providerA,providerA);
+            await r.Wait("JSON.parse("+Page.State(combined,"$definition")+".input.value).defaults.some(d=>d.implementation==="+J(providerA)+")");
+            await p.Save(module,providerField,providerB,providerB);
+            await r.Wait("JSON.parse("+Page.State(combined,"$definition")+".input.value).defaults.some(d=>d.implementation==="+J(providerB)+")");
+            await r.Confirm(captured,overrideField,providerA);
+            await Function(p,r,"Checkcombined",[Clr(combined)],$"return typeof({Clr(combined)}).IsInterface && typeof({Clr(combined)}).GetMethods().Length==4;");
+            string finalBody=body.Replace("return 0;",$"Console.WriteLine(\"combined=\"+calls.Checkcombined.Invoke(null!)); return 0;");
+            await p.Save(caller,"body:common",finalBody,finalBody);await r.Confirm(caller,"body:common",finalBody);
+
             That(await Api(limited,"/api/read",new{id=info})==403&&!(await limited.Eval("notices.some(n=>n.id==="+J(module)+")"))!.GetValue<bool>(),"Nominal contract permission leak");
             await TargetOnly(p);await TargetOnly(q);Same(source,original);
         }
         int revision=Frames(store).Count;Directory.Move(source,source+"-offline");
+        var removedReceipt=await Build(store,revision,digest,"portable");
+        try
+        {
+            string removed=File.ReadAllText(Path.Combine(removedReceipt["output"].S(),"overlay-contract-Unusedrules.celem"));
+            That(!removed.Contains(slot,StringComparison.Ordinal)&&removed.Contains(slotTwo,StringComparison.Ordinal),"Removed requirement present in native reconstruction");
+        }
+        finally{DeleteBuild(removedReceipt,tools.BuildTemp);}
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
-            await using var p=await Login(server,"reader");await p.Open(info);await p.Wait("JSON.parse("+Page.State(info,fields)+".input.value).some(f=>f.name===\"Activeflag\")");
+            await using var p=await Login(server,"writerA");
+            await p.Open(unused);await p.Confirm(unused,member,false);await p.Wait("!"+Page.State(unused,providerField));
+            await p.Save(unused,member,"true",true);await p.Confirm(unused,providerField,providerB);
+            revision++;
+            await p.Open(info);await p.Wait("JSON.parse("+Page.State(info,fields)+".input.value).some(f=>f.name===\"Activeflag\")");
             await p.Open(owner);await p.Confirm(owner,"Count",23);await p.Confirm(owner,"Activeflag",false);await p.Confirm(owner,attachment,module);await p.Confirm(owner,overrideField,providerA);
             await p.Open(module);await p.Confirm(module,providerField,providerB);await p.Confirm(module,secondProviderField,providerD);
             await p.Open(child);await p.Confirm(child,parentField,module);await p.Open(childOwner);await p.Confirm(childOwner,attachment,child);await p.Confirm(childOwner,"Activeflag",true);await p.Confirm(childOwner,"Count",8);
+            await p.Open(combined);await p.Confirm(combined,includes,J(new[]{module,side}));await p.Open(captured);await p.Confirm(captured,attachment,combined);await p.Confirm(captured,overrideField,providerA);await p.Confirm(captured,"Name","initial");
         }
         var receipt=await Build(store,revision,digest,"portable");
         try
         {
             string output=receipt["stdout"]?.S()??receipt["runOutput"]?.S()??receipt.ToJsonString();
-            That(output.Contains("types=True",StringComparison.Ordinal)&&output.Contains("module=True",StringComparison.Ordinal),"Actual generated nominal CLR execution differs: "+output);
+            That(output.Contains("types=True",StringComparison.Ordinal)&&output.Contains("module=True",StringComparison.Ordinal)&&output.Contains("combined=True",StringComparison.Ordinal),"Actual generated nominal CLR execution differs: "+output);
             var report=receipt["report"]!;
             string bindings=report["bindings"]!.ToJsonString();
             That(bindings.Contains(owner,StringComparison.Ordinal)&&bindings.Contains(childOwner,StringComparison.Ordinal)&&bindings.Contains(providerA,StringComparison.Ordinal)&&bindings.Contains(providerB,StringComparison.Ordinal)&&bindings.Contains(extraBody,StringComparison.Ordinal)&&bindings.Contains(providerD,StringComparison.Ordinal),"Selected default provider missing from native bindings");
             string folder=receipt["output"].S();
+            string restored=File.ReadAllText(Path.Combine(folder,"overlay-contract-Unusedrules.celem"));
+            That(restored.Contains(slot,StringComparison.Ordinal)&&restored.Contains(providerB,StringComparison.Ordinal),"Native Undo lost archived provider");
             // Existing headless native module Compile/Run, explicitly on the
             // disposable reconstructed tree, not the ordinary editor Save.
             var build=await tools.Command(tools.Dotnet,["build","headless-core/LegacyDemo","-c","Release","--nologo"],useTemp:true);
@@ -209,9 +287,19 @@ sealed partial class Scenarios
             That(childClosure["Slots"]!.AsArray().Count==3,"Inherited module closure omitted slots");
             var childRun=await tools.Command(tools.Dotnet,[legacy,"run-module",Path.Combine(folder,"project.cproj"),workspace,childClosure["Id"].S(),slot,"[{\"Count\":5}]"],useTemp:true);
             That(childRun.Code==0&&Parse(childRun.Out)["Value"].I()==17,"Inherited module did not use updated parent default");
+            var oldAttachment=await tools.Command(tools.Dotnet,[legacy,"compile-module",Path.Combine(folder,"project.cproj"),workspace,captured,module,"portable"],useTemp:true);
+            That(oldAttachment.Code!=0&&oldAttachment.Err.Contains("Effective module attachment required",StringComparison.Ordinal),"Reconnection did not explicitly retire old direct attachment");
+            var combinedCompiled=await tools.Command(tools.Dotnet,[legacy,"compile-module",Path.Combine(folder,"project.cproj"),workspace,captured,combined,"portable"],useTemp:true);
+            That(combinedCompiled.Code==0,"Included module Compile: "+combinedCompiled.Err+" "+combinedCompiled.Out);
+            var combinedClosure=Parse(combinedCompiled.Out)["Closure"]!;
+            That(combinedClosure["Slots"]!.AsArray().Count==4,"Included module closure omitted slots");
+            var combinedRun=await tools.Command(tools.Dotnet,[legacy,"run-module",Path.Combine(folder,"project.cproj"),workspace,combinedClosure["Id"].S(),slot,"[{\"Count\":5}]"],useTemp:true);
+            That(combinedRun.Code==0&&Parse(combinedRun.Out)["Value"].I()==15,"Reconnected owner override did not survive");
+            var lastRun=await tools.Command(tools.Dotnet,[legacy,"run-module",Path.Combine(folder,"project.cproj"),workspace,combinedClosure["Id"].S(),last,"[5]"],useTemp:true);
+            That(lastRun.Code==0&&Parse(lastRun.Out)["Value"].I()==45,"Included owner new slot did not execute");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("standalone native Information creation/additive-before-use and active direct consumer evolution, distinct struct/reference CLR signatures, typed Module declaration, additive required slots, native inheritance and owner provider override, default selection, object attachment, target-only draft conflict, restart and actual Build/Run/module dispatch");
+        pass("standalone native Information creation/additive-before-use and active direct consumer evolution, distinct struct/reference CLR signatures, typed Module declaration, additive required slots, native inheritance, multiple includes, unused member removal/Undo, owner provider override, captured owner compatible reconnection and default selection, target-only draft conflict, restart and actual Build/Run/module dispatch");
     }
 }

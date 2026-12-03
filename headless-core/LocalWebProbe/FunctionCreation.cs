@@ -14,11 +14,14 @@ internal sealed class FunctionCreation
     public const string Form="function:new";
     const string Prefix="function:create:";
     const string BlueprintPrefix="function:create-blueprint:";
+    const string UnboundPrefix="function:create-unbound:";
+    public const string ContractEdit="$contract-edit",ContractEditType="function-contract-edit";
+    readonly HashSet<string> unbound=new(StringComparer.Ordinal),linked=new(StringComparer.Ordinal),lockTransitions=new(StringComparer.Ordinal);
     const string GraphField="$graph";
     const string ImportPrefix="import:";
     const string Contract="$contract";
     public sealed record Definition(FunctionSignature Signature,string Text,bool Blueprint=false);
-    public sealed record NewFunction(string Name,Definition Definition,string Text);
+    public sealed record NewFunction(string Name,Definition Definition,string Text,bool Unbound=false);
     public string Anchor { get; }
     public bool SupportsBlueprint { get; }
     readonly string projectNamespace,projectDirectory,anchorPath;
@@ -61,6 +64,8 @@ internal sealed class FunctionCreation
     string FileName(string name,string suffix)=>"overlay-function-"+name+suffix;
     string Relative(string name,string suffix)=>string.IsNullOrEmpty(projectDirectory)?FileName(name,suffix):projectDirectory+"/"+FileName(name,suffix);
     public RevisionTarget Marker(string name,bool blueprint=false)=>new(Anchor,(blueprint?BlueprintPrefix:Prefix)+name);
+    RevisionTarget UnboundMarker(string name)=>new(Anchor,UnboundPrefix+name);
+    bool IsUnboundMarker(RevisionTarget target)=>SupportsBlueprint&&target.FieldId.StartsWith(UnboundPrefix,StringComparison.Ordinal);
     bool BlueprintMarker(RevisionTarget target)=>target.FieldId?.StartsWith(BlueprintPrefix,StringComparison.Ordinal)==true;
     public RevisionTarget GraphTarget(string name)=>new(Qualified(name+"_Body"),GraphField);
     public RevisionTarget NodeTarget(string name)=>new(Qualified(name+"_Body"),"node:"+CreatedBlueprint.Node);
@@ -94,6 +99,7 @@ internal sealed class FunctionCreation
         if(target.ObjectId!=Anchor||target.FieldId is not { } field)return null;
         if(field.StartsWith(Prefix,StringComparison.Ordinal)&&CanName(field[Prefix.Length..]))
             return field[Prefix.Length..];
+        if(IsUnboundMarker(target)&&CanName(field[UnboundPrefix.Length..]))return field[UnboundPrefix.Length..];
         if(BlueprintMarker(target)&&CanBlueprintName(field[BlueprintPrefix.Length..]))
             return field[BlueprintPrefix.Length..];
         return null;
@@ -147,12 +153,14 @@ internal sealed class FunctionCreation
     string ImportText(string name,FunctionSignature signature)=>$"import {Qualified(name)} as {name} {signature.Format(false)};";
     public RevisionTarget[] Affected(RevisionTarget target)
     {
+        if(IsContractEdit(target))return [new(target.ObjectId,Contract),BodyTarget(target.ObjectId[(projectNamespace.Length+2)..])];
+        if(NewBody(target) is { } body&&unbound.Contains(Qualified(body)))return [new(Qualified(body),ContractEdit)];
         if(MarkerName(target) is not { } name)return [];
         return BlueprintMarker(target)?[ContractTarget(name),GraphTarget(name),NodeTarget(name),ImportTarget(name)]:
-            [ContractTarget(name),BodyTarget(name),ImportTarget(name)];
+            IsUnboundMarker(target)?[ContractTarget(name),BodyTarget(name)]:[ContractTarget(name),BodyTarget(name),ImportTarget(name)];
     }
     public bool Overlaps(RevisionTarget left,RevisionTarget right)=>MarkerName(left) is { } name&&MarkerName(right)==name;
-    bool Unclaimed(string name,Func<RevisionTarget,bool> contains)=>!contains(Marker(name))&&!contains(Marker(name,true))&&
+    bool Unclaimed(string name,Func<RevisionTarget,bool> contains)=>!contains(Marker(name))&&!contains(Marker(name,true))&&!contains(UnboundMarker(name))&&
         !contains(ContractTarget(name))&&!contains(BodyTarget(name))&&!contains(GraphTarget(name))&&
         !contains(NodeTarget(name))&&!contains(ImportTarget(name));
     public bool Available(RevisionTarget target,RevisionJournal journal)=>MarkerName(target) is not { } name||Unclaimed(name,journal.Contains);
@@ -170,6 +178,7 @@ internal sealed class FunctionCreation
         var contract=new RevisionChange(ContractTarget(name),0,JsonSerializer.SerializeToElement(definition.Signature.Format()));
         var source=new RevisionChange(SourceTarget(name,definition.Blueprint),0,JsonSerializer.SerializeToElement(definition.Text));
         var import=new RevisionChange(ImportTarget(name),0,JsonSerializer.SerializeToElement(ImportText(name,definition.Signature)));
+        if(IsUnboundMarker(target))return PrimitiveSignature(definition.Signature)?[new(target,0,value),contract,source]:null;
         if(!definition.Blueprint)return [new(target,0,value),contract,source,import];
         try
         {
@@ -178,14 +187,66 @@ internal sealed class FunctionCreation
         }
         catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or InvalidDataException){return null;}
     }
+    static bool PrimitiveSignature(FunctionSignature signature)=>signature.Args.All(arg=>Primitive(arg.Type))&&(Primitive(signature.Return)||signature.Return=="void");
+    public bool IsUnbound(string id)=>unbound.Contains(id);
+    public bool IsContractEdit(RevisionTarget target)=>target.FieldId==ContractEdit&&unbound.Contains(target.ObjectId);
+    public bool CanEvolve(RevisionTarget target)=>IsContractEdit(target)&&!linked.Contains(target.ObjectId);
+    public void ObserveApplied(RevisionCommit commit)
+    {
+        if(MarkerName(commit.Changes[0].Target) is { } name&&IsUnboundMarker(commit.Changes[0].Target))unbound.Add(Qualified(name));
+    }
+    public void MarkCalled(string id){if(unbound.Contains(id)&&linked.Add(id))lockTransitions.Add(id);}
+    public string[] DrainLocks(){var result=lockTransitions.ToArray();lockTransitions.Clear();return result;}
+    FunctionSignature? EditSignature(RevisionTarget target,JsonElement value)
+    {
+        if(!CanEvolve(target)||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:>0 and <=16384} text)return null;
+        try
+        {
+            using var doc=JsonDocument.Parse(text);var root=doc.RootElement;
+            if(!Shape(root,"parameters","returns"))return null;
+            var definition=Read(target.ObjectId,JsonSerializer.SerializeToElement(new{parameters=root.GetProperty("parameters"),returns=root.GetProperty("returns"),source="return;"}));
+            return definition is not null&&PrimitiveSignature(definition.Signature)?definition.Signature:null;
+        }
+        catch(JsonException){return null;}
+    }
+    public bool ValidEdit(RevisionTarget target,JsonElement value)=>IsContractEdit(target)?EditSignature(target,value) is not null:
+        target.FieldId==Contract&&unbound.Contains(target.ObjectId)&&!linked.Contains(target.ObjectId)&&value.ValueKind==JsonValueKind.String&&
+        ParseSignature(target.ObjectId,value.GetString()!) is { } signature&&PrimitiveSignature(signature);
+    public bool IsEditValue(RevisionTarget target)=>IsContractEdit(target)||target.FieldId==Contract&&unbound.Contains(target.ObjectId);
+    static FunctionSignature? ParseSignature(string id,string text)
+    {
+        try
+        {
+            var parsed=new Parser($"function {id} {text} {{ }}","<confirmed-signature>").ParseElement();
+            return parsed.Signature is { } signature&&signature.Format()==text?signature:null;
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException){return null;}
+    }
+    public RevisionChange[]? PlanEdit(RevisionTarget target,JsonElement value,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(EditSignature(target,value) is not { } signature||get(new(target.ObjectId,Contract)) is not { } old||old.Value.GetString()==signature.Format())return null;
+        return [new(target,get(target)?.Version??0,value),new(new(target.ObjectId,Contract),old.Version,JsonSerializer.SerializeToElement(signature.Format()))];
+    }
+    public RevisionValue EditValue(RevisionTarget target,RevisionJournal journal)
+    {
+        if(journal.Contains(target))return journal.Get(target);
+        var signature=ParseSignature(target.ObjectId,journal.Get(new(target.ObjectId,Contract)).Value.GetString()!)!;
+        return new(0,JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new{parameters=signature.Args.Select(arg=>new{name=arg.Name,type=arg.Type}),returns=signature.Return})));
+    }
     public bool CanInitialize(RevisionTarget target,JsonElement value)=>
-        MarkerName(target) is { } name?Read(Qualified(name),value,BlueprintMarker(target)) is not null:
+        IsContractEdit(target)?ValidEdit(target,value):MarkerName(target) is { } name?Read(Qualified(name),value,BlueprintMarker(target)) is not null:
         NewBody(target) is not null||NewNode(target) is not null?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!):
         (NewContract(target) is not null||ImportName(target) is not null||NewGraph(target) is not null)&&value.ValueKind==JsonValueKind.String;
     public bool ValidBody(RevisionTarget target,JsonElement value)=>(NewBody(target) is not null||NewNode(target) is not null)&&
         value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(IsContractEdit(commit.Changes[0].Target))
+        {
+            var first=commit.Changes[0];
+            return PlanEdit(first.Target,first.Value,key=>state.GetValueOrDefault(key)) is { } exact&&exact.Length==commit.Changes.Length&&
+                exact.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
+        }
         var markers=commit.Changes.Where(change=>MarkerName(change.Target) is not null).ToArray();
         if(markers.Length!=0)
         {
@@ -194,7 +255,7 @@ internal sealed class FunctionCreation
                 pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
         }
         return commit.Changes.All(change=>
-            NewContract(change.Target) is null&&ImportName(change.Target) is null&&NewGraph(change.Target) is null&&
+            NewContract(change.Target) is null&&ImportName(change.Target) is null&&NewGraph(change.Target) is null&&change.Target.FieldId!=ContractEdit&&
             ValidSourceChange(change,state));
     }
     bool ValidSourceChange(RevisionChange change,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
@@ -203,19 +264,22 @@ internal sealed class FunctionCreation
         if(body is null&&node is null)return true;
         string name=body??node!;
         return ValidBody(change.Target,change.Value)&&state.ContainsKey(change.Target)&&
-            state.ContainsKey(Marker(name,node is not null))&&state.ContainsKey(ContractTarget(name))&&state.ContainsKey(ImportTarget(name))&&
+            (state.ContainsKey(Marker(name,node is not null))&&state.ContainsKey(ImportTarget(name))||node is null&&state.ContainsKey(UnboundMarker(name)))&&state.ContainsKey(ContractTarget(name))&&
             (node is null||state.ContainsKey(GraphTarget(name)));
     }
     public IEnumerable<NewFunction> Created(RevisionJournal journal)=>journal.Targets(Anchor).Where(target=>MarkerName(target) is not null)
         .OrderBy(target=>MarkerName(target),StringComparer.Ordinal).Select(target=>
         {
             string name=MarkerName(target)!;bool blueprint=BlueprintMarker(target);
-            return new NewFunction(name,Read(Qualified(name),journal.Get(target).Value,blueprint)!,
-                journal.Get(SourceTarget(name,blueprint)).Value.GetString()!);
+            var definition=Read(Qualified(name),journal.Get(target).Value,blueprint)!;
+            bool isolated=IsUnboundMarker(target);
+            if(isolated)definition=definition with{Signature=ParseSignature(Qualified(name),journal.Get(ContractTarget(name)).Value.GetString()!)!};
+            return new NewFunction(name,definition,journal.Get(SourceTarget(name,blueprint)).Value.GetString()!,isolated);
         });
     public bool IsBlueprint(string name,RevisionJournal journal)=>journal.Contains(Marker(name,true));
     public TargetProjectObject ContractView(string name,RevisionJournal journal)=>new(Qualified(name),
-        [new(Contract,"string",false,journal.Get(ContractTarget(name)).Value)]);
+        [new(Contract,"string",false,journal.Get(ContractTarget(name)).Value),..IsUnbound(Qualified(name))?
+            new[]{new TargetProjectField(ContractEdit,ContractEditType,true,EditValue(new(Qualified(name),ContractEdit),journal).Value)}:[]]);
     public TargetProjectObject BodyView(string name,RevisionJournal journal)=>new(Qualified(name+"_Body"),
         IsBlueprint(name,journal)?[new(GraphField,AuthoredSourceTarget.Type,false,journal.Get(GraphTarget(name)).Value),
             new(NodeTarget(name).FieldId,AuthoredSourceTarget.Type,true,journal.Get(NodeTarget(name)).Value)]:
@@ -224,6 +288,12 @@ internal sealed class FunctionCreation
 
     internal (string Id,string Source)? ConfirmedCallContract(RevisionCommit commit)
     {
+        if(IsContractEdit(commit.Changes[0].Target))
+        {
+            var first=commit.Changes[0];var updated=commit.Changes.Single(change=>change.Target==new RevisionTarget(first.Target.ObjectId,Contract));
+            string changedName=first.Target.ObjectId[(projectNamespace.Length+2)..];
+            return (first.Target.ObjectId,FeatureSource(changedName,ParseSignature(first.Target.ObjectId,updated.Value.GetString()!)!));
+        }
         var marker=commit.Changes.FirstOrDefault(change=>MarkerName(change.Target) is not null);
         if(marker is null)return null;
         string name=MarkerName(marker.Target)!;
@@ -277,10 +347,10 @@ internal sealed class FunctionCreation
             else WriteNew(dest(BodyPath(name)),LegacyRead.Encode(item.Text,false));
             text=LegacyDirectDataEdit.InsertStatement(text,$"element {name} function {JsonSerializer.Serialize(FileName(name,".celem"))};");
             text=LegacyDirectDataEdit.InsertStatement(text,$"element {name}_Body implementation {JsonSerializer.Serialize(FileName(name,"-body.celem"))};");
-            caller=LegacyDirectDataEdit.InsertStatement(caller,ImportText(name,signature));
+            if(!item.Unbound)caller=LegacyDirectDataEdit.InsertStatement(caller,ImportText(name,signature));
         }
         var parsedCaller=new Parser(caller,callerPath).ParseElement();
-        if(parsedCaller.Id!=Anchor||functions.Any(item=>!parsedCaller.Imports.TryGetValue(item.Name,out var import)||
+        if(parsedCaller.Id!=Anchor||functions.Any(item=>item.Unbound?parsedCaller.Imports.ContainsKey(item.Name):!parsedCaller.Imports.TryGetValue(item.Name,out var import)||
             import.Id!=Qualified(item.Name)||!import.Signature.Matches(item.Definition.Signature)))
             throw new InvalidDataException("Function import reconstruction mismatch");
         byte[] editedCaller=LegacyRead.Encode(caller,LegacyRead.HasBom(callerPrior)),editedManifest=LegacyRead.Encode(text,LegacyRead.HasBom(manifestPrior));

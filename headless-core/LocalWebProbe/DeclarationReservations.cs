@@ -25,6 +25,7 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(contracts?.Handles(commit)==true)return contracts.ValidateCommit(commit,state);
+        if(functions?.IsContractEdit(commit.Changes[0].Target)==true)return functions.ValidateCommit(commit,state);
         if(kinds is not null)
         {
             if(commit.Changes.Any(change=>kinds.Marker(change.Target) is not null))

@@ -3379,7 +3379,7 @@ filesystem path or arbitrary declaration source.
   these standalone Information schemas can acquire one such confirmed
   Module. The native Planner verifies its complete required binding on
   each admitted target. The object's stable attachment target is committed
-  once, the module relationship projected in the catalog, and the
+  explicitly, the module relationship projected in the catalog, and the
   reconstructed native object carries the actual `module Namespace::Id;`
   declaration. Default edits then choose the provider for that owner under
   the same native Planner rules. Exact retries retain their original
@@ -3441,8 +3441,8 @@ oracle.
   prevents mutable ancestor shapes and cycles. Inherited requirements and
   default providers follow original Registry.Effective/Planner semantics.
   A parent default edit updates only its indexed descendant projections.
-  There is no reparent, detach, include DAG, or child override of a parent's
-  default declaration yet.
+  There is no reparent, detach or child override of a parent's
+  default declaration yet; the narrower include rule is described below.
 - A new standalone-schema object's attached Module provides one independent
   `$module-override:<FunctionId>` choice per effective required function,
   including inherited requirements. Choose an exact admitted implementation
@@ -3455,3 +3455,62 @@ Every addition persists only confirmed target deltas. The UI uses the same
 local dirty object/target indexes, authorized session notifications and
 stateless window lifecycle. There is no arbitrary authored-C# dependency
 analysis; explicit Build remains the compiler validation boundary.
+
+
+### Native module composition, compatible owner reconnection, unused member Undo
+
+- The `$module-includes` editor accepts an ordered JSON array of already
+  confirmed local, typed-signature-locked Module IDs. It may append multiple
+  disjoint requirement sets to the current module, up to 16 effective
+  slots. The actual native `include` grammar, ModuleInterfaces and Planner
+  resolve the resulting interface and default implementations. Cycles,
+  duplicate identities, overlapping effective slots, removal/reordering and
+  mutable-shape included sources are refused. Current attached owners are
+  revalidated per target; source default changes update only indexed
+  descendants (including both extends and include edges).
+- A captured direct project-local writable leaf object with one schema use,
+  no pre-existing Module/Provides/other structural edges or descendants,
+  and no mutable semantic relation panel is eligible for an explicit
+  Module attachment. Existing journal-created standalone Information
+  objects retain this capability. Reconnection may replace the direct
+  attachment only with a native descendant (extends/include) preserving
+  all prior required function IDs, and revalidates every target. Existing
+  owner provider overrides retain their exact function IDs and values.
+  A same-shaped unrelated module, narrower module, arbitrary detach and
+  captured inherited/externally owned/provider-bearing objects are not
+  supported. Explicit CompileModule of the old direct attachment correctly
+  refuses after reconnection; the selected new attachment is executable.
+- Each own requirement of a never-used new Module has one versioned
+  membership control. A remove/Undo changes that slot's native presence
+  and retains its last confirmed default provider, including after restart.
+  Removal leaves at least one direct requirement, never deletes a provider
+  declaration/body, and reserves the retired function ID until exact
+  restoration. Preflight includes the provider and structural targets;
+  consenting peers keep parked provider drafts. Attachment, typed signature
+  use, inherited/included source use, missing proof or a stale transition
+  blocks membership mutation. There is no general used-interface removal.
+
+### Unbound function signature evolution
+
+The integrated multi-graph function creation form also supports `미연결 C#
+함수 (계약 수정 가능)`. It registers the native function, public provider
+and common C# source without adding an entry import. Its `$contract-edit`
+field accepts `{"parameters":[{"name":"n","type":"int"}],"returns":"int"}`
+and uses the original parser. The exact signature and native declaration
+contract change together in one journal frame; the existing body text stays
+unchanged and is saved separately. Both the signature and implementation
+body targets participate in preflight, without sending the proposed
+signature or body before consent. This is a bounded primitive, by-value
+int/bool/string/void subset. No target-body specialization or arbitrary
+C# import/source consumer rewrites are inferred.
+
+The Blueprint call catalog publishes the current native contract, and an
+unbound call carries the exact selected signature in the post-consent
+submission. A stale call draft is kept locally and cannot silently switch
+to a different parameter or return contract. The first confirmed call
+permanently locks signature mutation, including if the call is later
+removed and eligible for Undo. The actual source compiler remains an
+explicit Build/Run boundary; no C# semantic analysis occurs during Save.
+Functions with the older automatic entry import, already linked arbitrary
+authored contracts, captured external functions and nominal/async/ref/out
+signature migration remain refused.

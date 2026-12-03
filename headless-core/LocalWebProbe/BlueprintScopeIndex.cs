@@ -1,3 +1,4 @@
+using Confectory.Core;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Confectory.Headless.Core;
@@ -82,6 +83,7 @@ internal sealed class BlueprintScopeIndex
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         pending=null;
+        if(commit.Changes.Any(change=>Find(change.Target) is not null&&!CallSignatureAllowed(change.Value)))return false;
         var affected=commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal)
             .Select(FindScope).OfType<Scope>().ToArray();
         if(affected.Length>1||!affected.All(scope=>scope.Relations.ValidateCommit(commit,state)&&
@@ -98,7 +100,7 @@ internal sealed class BlueprintScopeIndex
     }
     public void ObserveApplied(RevisionCommit commit)
     {
-        if(functions?.ConfirmedCallContract(commit) is { } contract)callContracts.Add(contract.Id,contract.Source);
+        if(functions?.ConfirmedCallContract(commit) is { } contract)callContracts[contract.Id]=contract.Source;
         if(pending is { } candidate&&candidate.Commit==commit.Id)
         {
             scopes.Add(candidate.Scope.Id,candidate.Scope);
@@ -108,7 +110,22 @@ internal sealed class BlueprintScopeIndex
         foreach(string id in commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal))
             if(FindScope(id)?.Insertion is { } insertion)
                 foreach(string path in insertion.ObserveApplied(commit))Reserve(path);
+        foreach(var change in commit.Changes)
+            if(BlueprintInsertion.IsCallValue(change.Value)&&Find(change.Target)?.IsCall==true)
+                functions?.MarkCalled(change.Value.GetProperty("feature").GetString()!);
     }
+    public bool CallSignatureAllowed(JsonElement value)
+    {
+        if(!BlueprintInsertion.IsCallValue(value))return true;
+        if(!value.TryGetProperty("feature",out var id)||id.ValueKind!=JsonValueKind.String)return true;
+        if(functions?.IsUnbound(id.GetString()!)!=true)return true;
+        if(!value.TryGetProperty("signature",out var signature)||signature.ValueKind!=JsonValueKind.String||
+            !callContracts.TryGetValue(id.GetString()!,out var source))return false;
+        return new Parser(source,"<unbound-call>").ParseElement().Signature!.Format()==signature.GetString();
+    }
+    public BlueprintInsertion.CallChoice[] CallChoices(BlueprintInsertion? insertion,Func<string,bool> permit)=>
+        insertion?.CallChoices(permit).Select(choice=>functions?.IsUnbound(choice.Id)==true?
+            choice with{Signature=new Parser(callContracts[choice.Id],"<unbound-call>").ParseElement().Signature!.Format()}:choice).ToArray()??[];
     public bool Valid(RevisionTarget target,JsonElement value)=>Insertion(target)?.Valid(target,value)??false;
     public BlueprintInsertion.Slot? Find(RevisionTarget target)=>Insertion(target)?.Find(target);
     public BlueprintInsertion.Cell? FindCell(RevisionTarget target)=>Insertion(target)?.FindCell(target);

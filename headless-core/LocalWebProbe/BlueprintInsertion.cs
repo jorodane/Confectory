@@ -621,7 +621,7 @@ internal sealed class BlueprintInsertion
         (Primitive(signature.Return)||signature.Return=="void"||catalog?.SupportsBinding(signature.Return)==true&&catalog.Accessible(signature.Return,feature.Id))&&!BlueprintAsync.Has(feature)&&!BlueprintExecutionBranches.Has(feature)&&
         feature.Provides.Count==1&&feature.Provides.ContainsKey(feature.Id);
     public sealed record CallParameter(string Name,string Type,string? Owner=null);
-    public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null);
+    public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null,string? Signature=null);
     public CallChoice[] CallChoices(Func<string,bool> permit)
     {
         string caller=new Parser(observed.FeatureSource,"<caller>").ParseElement().Id;
@@ -650,11 +650,12 @@ internal sealed class BlueprintInsertion
         kind.ValueKind==JsonValueKind.String&&kind.GetString()=="call";
     JsonObject? CallNode(Slot slot,JsonElement value)
     {
-        if(!IsCallValue(value)||!ExactKeys(value,"kind","feature","arguments")||value.GetProperty("feature").ValueKind!=JsonValueKind.String||
+        if(!IsCallValue(value)||!(ExactKeys(value,"kind","feature","arguments")||ExactKeys(value,"kind","feature","arguments","signature"))||value.GetProperty("feature").ValueKind!=JsonValueKind.String||
             observed.CallContracts is null||!observed.CallContracts.TryGetValue(value.GetProperty("feature").GetString()!,out var source))return null;
         var feature=new Parser(source,"<callee>").ParseElement();
         if(feature.Id==new Parser(observed.FeatureSource,"<caller>").ParseElement().Id||!EligibleCall(feature,nominal))return null;
         var signature=feature.Signature!;
+        if(value.TryGetProperty("signature",out var expected)&&(expected.ValueKind!=JsonValueKind.String||expected.GetString()!=signature.Format()))return null;
         var args=value.GetProperty("arguments");
         if(!ExactKeys(args,signature.Args.Select(arg=>arg.Name).ToArray()))return null;
         var bindings=new JsonObject();

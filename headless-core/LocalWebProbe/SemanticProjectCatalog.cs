@@ -199,8 +199,23 @@ internal sealed class SemanticProjectCatalog
     {
         bool added=!definitions.ContainsKey(id);Register(id,kind);definitions[id]=new(version,Text(definition));return added;
     }
+    public void SetModuleInclusions(string id,IEnumerable<string> modules)
+    {
+        if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
+        foreach(string module in modules)
+        {
+            if(!relations.TryGetValue(module,out var back))relations.Add(module,back=[]);
+            if(!forward.Any(edge=>edge.RelationKind=="include"&&edge.Id==module)){forward.Add(new("include",module,"module"));back.Add(new("included-by",id,"module"));}
+        }
+    }
     public void SetModuleAttachment(string id,string module)
     {
+        if(relations.TryGetValue(id,out var old))
+        {
+            foreach(var prior in old.Where(edge=>edge.RelationKind=="module"&&edge.Id!=module).ToArray())
+                if(relations.TryGetValue(prior.Id,out var reverse))reverse.RemoveAll(edge=>edge.RelationKind=="module-user"&&edge.Id==id);
+            old.RemoveAll(edge=>edge.RelationKind=="module"&&edge.Id!=module);
+        }
         if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
         if(!relations.TryGetValue(module,out var back))relations.Add(module,back=[]);
         if(!forward.Any(edge=>edge.RelationKind=="module"&&edge.Id==module)){forward.Add(new("module",module,"module"));back.Add(new("module-user",id,"object"));}

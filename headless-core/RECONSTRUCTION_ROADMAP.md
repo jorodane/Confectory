@@ -294,3 +294,19 @@ Successful focused processes reaped; ordinary source/compiler/DLL
 audit passed, 226B scalar frame unchanged. Win-x64 NativeAcceptance,
 LocalWebProbe and LegacyDemo builds passed, no native Windows run.
 See NativeAcceptance/COVERAGE.md for precise evidence.
+
+
+Native Module composition and scoped function evolution checkpoint:
+multiple native include edges to disjoint shape-locked sources; indexed
+descendant default projection; eligible captured direct object Module
+attachment and compatible descendant rebind with exact owner overrides;
+never-used own requirement removal and restartable Undo; then a native
+unbound C# declaration and primitive signature update before the first
+confirmed Blueprint call, exact call contract validation and monotonic
+ABI lock including archived call cells. No source edits or compiler
+work during Save. Explicit Build reconstructs native declarations and
+executes them under the existing approval boundary. Existing linked ABI
+migration, arbitrary source consumers and broader declaration reuse
+remain refused. Next local roadmap: native field defaults/removal and
+typed migrations only under explicit complete dependency proof, more
+native graph branches/ports, function relationship and target variants.

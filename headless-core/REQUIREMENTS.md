@@ -102,3 +102,18 @@ including inherited slots. Actual native reconstruction and module
 dispatch are tested. General removal/ABI migration, arbitrary authored
 references, module inclusion/reparenting, inherited/existing owner mutation
 and nominal Blueprint signatures remain unsupported.
+
+
+**Native Module composition / scoped lifecycle and unbound function
+signature evolution (partial):** multi-include of disjoint shape-locked
+native Module contracts, compatible descendant reconnection of eligible
+original/direct local object owners with overrides retained, and own
+required member remove/Undo on never-used new Modules are implemented
+under the existing exact journal. The unbound C# creation command avoids
+an automatic import, allows primitive signature edits before first
+confirmed native Blueprint call, preserves body text, and validates
+the exact selected signature when the call commits. Linked calls, even
+archived for Undo, lock subsequent contract mutation. General used ABI
+migration, arbitrary caller source rewrites, detach/reparent, existing
+provider-bearing/inherited owner mutation and nonprimitive/async contract
+changes remain outside this slice.

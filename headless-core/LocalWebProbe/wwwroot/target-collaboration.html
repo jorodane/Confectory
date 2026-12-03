@@ -224,8 +224,8 @@ function functionDraft(field){
   }
   return {parameters,returns:form.returns.value,source:form.source.value};
 }
-function functionTarget(field){return (field.functionForm.mode?.value==='blueprint'?'function:create-blueprint:':'function:create:')+field.functionForm.name.value}
-function functionCreationTarget(value){return value?.startsWith('function:create:')||value?.startsWith('function:create-blueprint:')}
+function functionTarget(field){return (field.functionForm.mode?.value==='blueprint'?'function:create-blueprint:':field.functionForm.mode?.value==='unbound'?'function:create-unbound:':'function:create:')+field.functionForm.name.value}
+function functionCreationTarget(value){return value?.startsWith('function:create:')||value?.startsWith('function:create-blueprint:')||value?.startsWith('function:create-unbound:')}
 function functionTargetName(value){return value.split(':').at(-1)}
 function isSchema(type){return type==='schema-add'||type==='schema-create'}
 function objectDraft(field){
@@ -365,7 +365,7 @@ function syncCallForm(field,restore=null){
   const choice=field.row.callCatalog.find(item=>item.id===form.callee.value);
   if(!choice)return;
   if(form.callChoice===choice.id&&!restore)return;
-  form.callChoice=choice.id;form.args.replaceChildren();form.bindings=[];
+  form.callChoice=choice.id;form.boundSignature=choice.signature||null;form.args.replaceChildren();form.bindings=[];
   form.returns.textContent='반환: '+(choice.returnOwner||choice.returns)+' (읽기 전용 계약)';
   for(const arg of choice.inputs){
     const label=document.createElement('label');label.textContent=arg.name+' · '+(arg.owner||arg.type);
@@ -385,7 +385,7 @@ function syncCallForm(field,restore=null){
 }
 function callDraft(field){
   const form=field.compoundForm;
-  if(!form.callee.value)return null;
+  if(field.callContractChanged||!form.callee.value)return null;
   const args=Object.create(null);
   for(const {arg,binding,value} of form.bindings){
     if(!binding.value||binding.selectedOptions[0]?.disabled)return null;
@@ -396,7 +396,7 @@ function callDraft(field){
     if(arg.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
     args[arg.name]={constant:arg.type==='int'?Number(text):arg.type==='bool'?text==='true':text};
   }
-  return {kind:'call',feature:form.callee.value,arguments:args};
+  return {kind:'call',feature:form.callee.value,arguments:args,...(form.boundSignature?{signature:form.boundSignature}:{})};
 }
 function syncCompoundForm(field){
   const form=field.compoundForm;if(!form)return;
@@ -618,6 +618,7 @@ function matchesInput(field,value){
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
 }
 function clean(field){
+  if(field.callContractChanged){field.callContractChanged=false;if(field.compoundForm)field.compoundForm.callChoice=null;}
   field.dirty=false;trackDraft(field);
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
@@ -683,10 +684,13 @@ function addField(row,name,saved){
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
   if(name==='$information-fields')label.textContent='Information 필드 (미사용 계약의 추가만)';
   if(name.startsWith('$module-default:'))label.textContent='Module 기본 구현 · '+name.slice('$module-default:'.length);
+  if(name==='$contract-edit')label.textContent='미연결 함수 시그니처 (JSON 계약, 첫 호출 전)';
+  if(name.startsWith('$module-member:'))label.textContent='미사용 Module 요구 함수 · '+name.slice('$module-member:'.length);
+  if(name==='$module-includes')label.textContent='Module 포함 (잠긴 계약 ID 배열, 추가만)';
   if(name==='$module-extends')label.textContent='Module 상속 (미사용 자식 · 잠긴 부모)';
   if(name==='$module-requirements')label.textContent='Module 요구 함수 추가 (기존 계약 보존)';
   if(name.startsWith('$module-override:'))label.textContent='객체 구현 재정의 · '+name.slice('$module-override:'.length);
-  if(name==='$module-attachment')label.textContent='Module 연결 (명시적 1회)';
+  if(name==='$module-attachment')label.textContent='Module 연결 / 호환 계약 재연결';
   if(name==='$kind-members')label.textContent='Kind 멤버 정의 (기존 ID 유지)';
   if(name==='$description')label.textContent='현재 선언 설명 (직접 정의)';
   if(name==='$schema-extends')label.textContent='스키마 상속 부모 (계약 호환 검증)';
@@ -701,8 +705,8 @@ function addField(row,name,saved){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
-    ['bool','compound','cell-presence','enum','reference','module-provider','module-attachment','module-override','module-parent'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
+  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
+    ['bool','compound','cell-presence','enum','reference','module-provider','module-attachment','module-override','module-parent','module-member'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null,typedForm=null;
   if(saved.type==='typed-data'){
     label.textContent=(saved.isDefault?'기본값 · ':saved.isPath?'독립 멤버 · ':saved.isGroup?'전체 구조 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
@@ -738,8 +742,9 @@ function addField(row,name,saved){
   }else if(saved.type==='module-provider'||saved.type==='module-attachment'||saved.type==='module-override'||saved.type==='module-parent'){
     if(saved.type==='module-attachment'||saved.type==='module-override'||saved.type==='module-parent')input.append(new Option(saved.type==='module-override'?'기본 구현':'미연결',''));
     for(const id of saved.choices||[])input.append(new Option(id,id));
-  }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  }else if(saved.type==='module-member')input.append(new Option('포함 / Undo','true'),new Option('요구 함수 제거','false'));
+  else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
+  else if(['source','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices){
@@ -787,7 +792,7 @@ function addField(row,name,saved){
     const name=document.createElement('input');name.dataset.part='function-name';add('함수 이름 (import 이름과 동일)',name);
     let mode=null;
     if(saved.allowBlueprint){
-      mode=document.createElement('select');mode.dataset.part='function-kind';mode.append(new Option('C# 공통 구현','csharp'),new Option('Blueprint 초기 코드 셀','blueprint'));
+      mode=document.createElement('select');mode.dataset.part='function-kind';mode.append(new Option('C# 공통 구현','csharp'),new Option('미연결 C# 함수 (계약 수정 가능)','unbound'),new Option('Blueprint 초기 코드 셀','blueprint'));
       add('구현 형식',mode);
     }
     const returns=document.createElement('select');returns.dataset.part='return-type';
@@ -1073,6 +1078,9 @@ async function refreshDocument(row){
         (!field.typedForm||field.saved.dataKind===fresh.dataKind&&field.saved.dataType===fresh.dataType&&field.saved.dataCardinality===fresh.dataCardinality);
       if(!compatible){field.reconnectBlocked=true;field.reconnectFresh=fresh;field.state.textContent='이전 세션 초안 보존 · 대상 변경/권한 확인 필요';continue}
       field.reconnectBlocked=false;field.canWrite=fresh.canWrite;field.saved=fresh;
+      if(field.compoundForm?.mode.value==='call'&&field.compoundForm.boundSignature&&
+        row.callCatalog.find(item=>item.id===field.compoundForm.callee.value)?.signature!==field.compoundForm.boundSignature)
+        field.callContractChanged=true;
       field.related=fresh.related||[];field.slotGuards=fresh.guards||[];
       field.restored=true;
       if(field.type==='reference')for(const id of fresh.choices||[])if(![...field.input.options].some(o=>o.value===id))field.input.append(new Option(id,id));
@@ -1221,7 +1229,7 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.typedForm?typedDraft(field):field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='contract-create'?contractDraft(field):field.type==='kind-create'?kindCreateDraft(field):field.type==='semantic-create'?semanticDraft(field):field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  const value=field.typedForm?typedDraft(field):field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='contract-create'?contractDraft(field):field.type==='kind-create'?kindCreateDraft(field):field.type==='semantic-create'?semanticDraft(field):field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence','module-member'].includes(field.type)?text==='true':text;
   if((field.bindingForm||['call','kind-value'].includes(field.compoundForm?.mode.value)||isSchema(field.type)||['object-create','function-create','semantic-create','kind-create','contract-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
@@ -1403,6 +1411,22 @@ function handle(event){
     if(field){field.canWrite=false;field.state.textContent='사용 중인 계약 · 초안 보존';renderAffected(field)}
     return;
   }
+  if(event.kind==='call-contract-updated'){
+    for(const row of documents.values()){
+      if(row.id===event.id+'_Body'||![...row.fields.values()].some(field=>field.compoundForm))continue;
+      row.callCatalog=row.callCatalog.filter(item=>item.id!==event.id);row.callCatalog.push(event.choice);
+      for(const field of row.fields.values())if(field.compoundForm){
+        const form=field.compoundForm;
+        if(![...form.mode.options].some(o=>o.value==='call'))form.mode.append(new Option('함수 호출 셀','call'));
+        if(![...form.callee.options].some(o=>o.value===event.id))form.callee.append(new Option(event.id,event.id));
+        if(form.callee.value===event.id){
+          if(field.dirty){field.state.textContent='함수 계약 변경 · 기존 초안 보존';field.callContractChanged=true;renderAffected(field);}
+          else{form.callChoice=null;syncCallForm(field);}
+        }
+      }
+    }
+    return;
+  }
   if(event.kind==='contract-types-updated'){
     functionTypeChoices=event.functionTypes;moduleIds=event.moduleIds;
     for(const row of documents.values())for(const field of row.fields.values()){
@@ -1519,7 +1543,12 @@ function handle(event){
   if(event.kind==='object-removed'){removeCatalogObject(event.id);return}
   const row=snapshotRow(event.id,event);
   if(!row)return;
-  if(event.kind==='contract-fields-added'){for(const item of event.fields)if(!row.fields.has(item.field))publishDynamic(row,item.field,item);renderRow(row);return;}
+  if(event.kind==='contract-fields-added'){for(const item of event.fields)if(!row.fields.has(item.field)||row.fields.get(item.field).removed)publishDynamic(row,item.field,item);renderRow(row);return;}
+  if(event.kind==='contract-member-availability'){for(const item of event.fields){const field=row.fields.get(item.field);if(field){field.canWrite=item.canWrite;renderAffected(field)}}return;}
+  if(event.kind==='contract-fields-removed'){for(const name of event.fields){const field=row.fields.get(name);if(!field)continue;
+    if(field.dirty){field.removed=true;field.state.textContent='계약 제거 · 초안 보존';renderAffected(field)}
+    else {row.fields.delete(name);field.section.remove()}}
+    renderRow(row);return;}
   if(event.kind==='cell-inserted'){
     const added=[];
     for(const item of event.fields)if(!row.fields.has(item.field)){

@@ -16,7 +16,7 @@ internal sealed class TypedDataCatalog
     readonly Registry registry;
     readonly HashSet<string> capturedIds;
     readonly HashSet<string> immutableSchemas=new(StringComparer.Ordinal),nominalSchemas=new(StringComparer.Ordinal),kindIds=new(StringComparer.Ordinal);
-    readonly HashSet<string> standaloneSchemas=new(StringComparer.Ordinal),structuredUses=new(StringComparer.Ordinal);
+    readonly HashSet<string> standaloneSchemas=new(StringComparer.Ordinal),structuredUses=new(StringComparer.Ordinal),capturedModuleOwners=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> createdObjects=new(StringComparer.Ordinal);
     readonly HashSet<string> useTransitions=new(StringComparer.Ordinal),nominalConsumers=new(StringComparer.Ordinal);
     void MarkUsed(string id){if(structuredUses.Add(id))useTransitions.Add(id);}
@@ -27,6 +27,20 @@ internal sealed class TypedDataCatalog
     public bool CanEvolveStandalone(string id)=>standaloneSchemas.Contains(id)&&!nominalConsumers.Contains(id);
     public Element StandaloneDefinition(string id)=>JsonData.Clone(registry.Get(id,"schema"));
     public bool IsStandaloneObject(string id)=>createdObjects.TryGetValue(id,out var schema)&&standaloneSchemas.Contains(schema);
+    public void AdmitModuleOwners(IEnumerable<string> writableObjects)
+    {
+        // Capture only direct, already registered local leaf owners, with
+        // no native module/implementation or inheritance to replace.
+        var derived=capturedIds.Select(id=>registry.Get(id)).Select(e=>e.Parent).Where(id=>id is not null).ToHashSet(StringComparer.Ordinal);
+        foreach(string id in writableObjects)
+            if(capturedIds.Contains(id)&&PackPaths.Namespace(id)==registry.Project.Namespace&&!derived.Contains(id)&&
+                registry.Get(id) is {Kind:"object",Parent:null} e&&e.Modules.Count==0&&e.Provides.Count==0&&
+                e.Includes.Count==0&&e.Contains.Count==0&&e.Uses is [{Kind:"schema"}])
+                capturedModuleOwners.Add(id);
+    }
+    public bool IsModuleOwner(string id)=>IsStandaloneObject(id)||capturedModuleOwners.Contains(id);
+    public string[] CapturedModuleOwners()=>capturedModuleOwners.Order(StringComparer.Ordinal).ToArray();
+
     void TrackTypes(IReadOnlyDictionary<string,string> fields)
     {
         foreach(string type in fields.Values)if(CreatedValue.TryNominal(type,out var nominal))MarkNominalConsumer(nominal.Id);
@@ -254,6 +268,7 @@ internal sealed class TypedDataCatalog
     }
     public InformationStructs.Definition? ValidateModule(Element module,bool edit,IEnumerable<string>? owners=null)=>CheckCandidate(module,edit,()=>
     {
+        foreach(string target in targets)_=new Planner(registry,target).Module(module.Id);
         foreach(string owner in owners??[])ValidateOwnerBindings(owner);
         return InformationStructs.Describe(registry,module.Id);
     });
@@ -267,7 +282,7 @@ internal sealed class TypedDataCatalog
     }
     public bool ValidOverride(string owner,string function,string provider)
     {
-        if(!IsStandaloneObject(owner))return false;
+        if(!IsModuleOwner(owner))return false;
         var element=registry.Get(owner,"object");
         if(!element.Provides.TryGetValue(function,out var prior))prior=null;
         try
@@ -297,33 +312,28 @@ internal sealed class TypedDataCatalog
         else AddSynthetic(element);
     }
     public Element EffectiveModule(string id)=>registry.Effective(registry.Get(id,"module").Id);
+    public ModuleContract ModuleBindings(string id)=>new Planner(registry,targets[0]).Module(id);
     public InformationStructs.Definition Generated(string id,bool reference=false)=>reference?InformationStructs.DescribeReference(registry,id):InformationStructs.Describe(registry,id);
     public bool ValidAttachment(string owner,string module)
     {
-        if(!IsStandaloneObject(owner))return false;
+        if(!IsModuleOwner(owner))return false;
         var element=registry.Get(owner,"object");
-        if(element.Modules.Count!=0)return false;
+        if(element.Modules.Count>1)return false;
+        var prior=element.Modules.ToArray();
         try
         {
-            var reference=new ElementReference(module,new(),owner,"module");
-            element.Modules.Add(reference);registry.BeginReadProjection(_=>{});
-            foreach(string target in targets)
-            {
-                var planner=new Planner(registry,target);
-                var requirements=planner.ModulesFor(owner).Required.Keys.ToArray();
-                foreach(string function in requirements)planner.Bind(owner,function);
-                if(requirements.Length==0)return false;
-            }
+            element.Modules=[new(module,new(),owner,"module")];registry.BeginReadProjection(_=>{});
+            ValidateOwnerBindings(owner);
             return true;
         }
         catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or KeyNotFoundException){return false;}
-        finally{element.Modules.Clear();registry.BeginReadProjection(_=>{});}
+        finally{element.Modules=prior.ToList();registry.BeginReadProjection(_=>{});}
     }
     public void RegisterAttachment(string owner,string module)
     {
         var element=registry.Get(owner,"object");
-        if(element.Modules.Count!=0)throw new InvalidDataException("Module attachment already exists");
-        element.Modules.Add(new(module,new(),owner,"module"));MarkUsed(module);registry.BeginReadProjection(_=>{});
+        if(!IsModuleOwner(owner)||element.Modules.Count>1)throw new InvalidDataException("Unadmitted module owner");
+        element.Modules=[new(module,new(),owner,"module")];MarkUsed(module);registry.BeginReadProjection(_=>{});
     }
     public bool ValidAuthored(string schemaId,string field,string type,string owner,JsonElement value)
     {
