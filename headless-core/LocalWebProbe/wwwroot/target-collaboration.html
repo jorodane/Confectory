@@ -10,6 +10,7 @@ input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 .window{border:1px solid #658293;border-radius:.5rem;padding:1rem;background:#21333e}
 .field{border-top:1px solid #658293;padding:.65rem 0}
 .field input{display:block;width:90%;margin:.4rem 0}
+.typed-child{margin:.3rem 0 .3rem .7rem;padding-left:.5rem;border-left:1px solid #658293}.typed-tree button{margin:.2rem}.typed-node input{width:85%}
 small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 #history{border:1px solid #658293;border-radius:.5rem;padding:1rem;margin:.6rem 0}
 .history-value{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -129,6 +130,7 @@ function render(field){
   if(field.typedForm){
     field.typedForm.mode.disabled=field.input.disabled;
     field.input.disabled=field.input.disabled||field.typedForm.mode.value!=='local';
+    renderTypedTree(field);
   }
   if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.closing||field.row.closeUncertain;field.referenceOpen.textContent='확정 참조 열기 · '+field.saved.value['$ref']}
   if(field.compoundForm){field.compoundForm.mode.disabled=field.input.disabled;field.compoundForm.second.disabled=field.input.disabled;
@@ -223,6 +225,7 @@ function objectDraft(field){
       if(!/^[A-Za-z_][A-Za-z_0-9]{0,63}$/.test(name)||names.has(name.toLowerCase()))return null;
       if(type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
       if(type==='bool'&&text!=='true'&&text!=='false')return null;
+      if(mode==='field'&&type.endsWith('[]'))return null;
       names.add(name.toLowerCase());fields.push({name,type,value:type==='int'?Number(text):type==='bool'?text==='true':text});
     }
     return mode==='field'?(fields.length===1&&form.definition?fields[0]:null):fields.length?fields:null;
@@ -267,6 +270,7 @@ function configureObjectForm(form,row){
   form.rows.forEach((part,index)=>{
     part.group.hidden=objectLifecycle||mode==='reuse'||['field','remove','restore'].includes(mode)&&index!==0;
     part.type.parentElement.hidden=part.value.parentElement.hidden=lifecycle;
+    for(const option of part.type.options)if(option.value.endsWith('[]'))option.disabled=mode!=='pair';
   });
   if(mode==='reuse'&&definition){
     for(const [name,type] of Object.entries(definition.fields)){
@@ -280,7 +284,7 @@ function configureObjectForm(form,row){
   }
   form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.addOnly?' · imported, field addition'+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
-function initialObjectValue(type){return type==='int'?'0':type==='bool'?'false':''}
+function initialObjectValue(type){return type.endsWith('[]')?'[]':['int','long','float','double'].includes(type)?'0':type==='bool'?'false':''}
 function callArgumentOptions(field,arg){
   const form=field.compoundForm,options=[];
   if(['int','bool','string'].includes(arg.type))options.push(new Option('상수','constant'));
@@ -396,12 +400,151 @@ function bindingDraft(field){
   if(form.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
   return {constant:form.type==='int'?Number(text):form.type==='bool'?text==='true':text};
 }
+// This is a text transport tree, not a JS Number model. Parsing JSON string
+// tokens uses the browser's standard parser, but numeric tokens stay exact.
+function typedTree(text){
+  let cursor=0,count=0;
+  const space=()=>{while(cursor<text.length&&/\s/.test(text[cursor]))cursor++};
+  function need(token){space();if(text[cursor++]!==token)throw Error('invalid JSON')}
+  function stringToken(){
+    const start=cursor;need('"');
+    while(cursor<text.length){
+      const ch=text[cursor++];
+      if(ch==='\\'){cursor++;continue}
+      if(ch==='"')return JSON.parse(text.slice(start,cursor));
+    }
+    throw Error('invalid string');
+  }
+  function node(depth){
+    if(++count>512||depth>32)throw Error('visual budget');
+    space();const start=cursor,kind=text[cursor];
+    if(kind==='['||kind==='{'){
+      cursor++;const children=[],keys=new Set();space();const end=kind==='['?']':'}';
+      if(text[cursor]!==end)while(true){
+        let key=null;
+        if(kind==='{'){space();key=stringToken();if(keys.has(key))throw Error('duplicate member');keys.add(key);need(':')}
+        children.push({key,node:node(depth+1)});space();
+        if(text[cursor]===end)break;need(',');
+      }
+      need(end);return {kind,children,raw:text.slice(start,cursor)};
+    }
+    if(kind==='"')stringToken();
+    else{
+      const match=/^(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/.exec(text.slice(cursor));
+      if(!match)throw Error('invalid token');cursor+=match[0].length;
+    }
+    return {kind:'scalar',raw:text.slice(start,cursor)};
+  }
+  const root=node(0);space();if(cursor!==text.length)throw Error('invalid trailing JSON');
+  return root;
+}
+function typedRaw(node){
+  if(node.raw!==null)return node.raw;
+  return node.kind==='['?'['+node.children.map(child=>typedRaw(child.node)).join(',')+']':
+    '{'+node.children.map(child=>JSON.stringify(child.key)+':'+typedRaw(child.node)).join(',')+'}';
+}
+function typedCanonical(node){
+  return node.kind==='['?'['+node.children.map(child=>typedCanonical(child.node)).join(',')+']':
+    node.kind==='{'?'{'+[...node.children].sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0).map(child=>JSON.stringify(child.key)+':'+typedCanonical(child.node)).join(',')+'}':
+    node.raw.startsWith('"')?JSON.stringify(JSON.parse(node.raw)):node.raw;
+}
+function sameTypedText(left,right){
+  if(left===right)return true;
+  if(left===null||right===null)return false;
+  try{return typedCanonical(typedTree(left))===typedCanonical(typedTree(right))}catch{return false}
+}
+function typedSeed(contract){
+  if(contract.cardinality==='multiple')return typedTree('[]');
+  if(contract.kind==='compound')return typedTree('{}');
+  if(contract.kind==='reference'||contract.kind==='function')return typedTree('{"$ref":""}');
+  return typedTree(contract.type==='bool'?'false':contract.type==='string'||contract.kind==='enum'?'""':'0');
+}
+function renderTypedTree(field){
+  const form=field.typedForm,root=form.visual;
+  if(!root||!form.contract)return;
+  if(form.visualText===field.input.value){
+    for(const control of root.querySelectorAll('input,select,button'))control.disabled=field.input.disabled;
+    return;
+  }
+  form.visualText=field.input.value;root.replaceChildren();
+  let tree;
+  try{tree=typedTree(field.input.value)}catch{
+    if(!field.input.value){
+      const add=button('값 만들기',()=>{field.input.value=typedRaw(typedSeed(form.contract));field.input.oninput()});root.append(add);
+    }else root.textContent='시각 편집 불가 · 원본 JSON 텍스트를 확인하세요.';
+    for(const control of root.querySelectorAll('button'))control.disabled=field.input.disabled;
+    return;
+  }
+  const changed=(ancestors,structural=false)=>{
+    for(const node of ancestors)node.raw=null;
+    const next=typedRaw(tree);
+    if(next.length>16384){field.state.textContent='값 길이 제한 초과 · 텍스트에서 수정하세요.';form.visualText=null;renderTypedTree(field);return}
+    field.input.value=next;
+    form.visualText=structural?null:next; // keep focus while editing a leaf
+    field.input.oninput();
+  };
+  function visit(node,contract,path,ancestors,holder){
+    const group=document.createElement('div');group.className='typed-node';holder.append(group);
+    const expected=contract.cardinality==='multiple'?'[':contract.kind==='compound'?'{':null;
+    if(expected&&node.kind===expected){
+      const stack=[...ancestors,node],children=node.children;
+      const single={...contract,cardinality:'single'};
+      for(let i=0;i<children.length;i++){
+        const child=children[i],member=expected==='['?single:contract.members?.[child.key];
+        const row=document.createElement('div');row.className='typed-child';group.append(row);
+        const title=document.createElement('small');title.textContent=expected==='['?'['+i+']':child.key;row.append(title);
+        const key=expected==='['?String(i):child.key,childPath=[...path,key];
+        const remove=button('제거',()=>{children.splice(i,1);changed(stack,true)});remove.dataset.typedRemove=JSON.stringify(childPath);row.append(remove);
+        if(member)visit(child.node,member,childPath,stack,row);
+        else {const raw=document.createElement('code');raw.textContent=typedRaw(child.node);row.append(raw)}
+      }
+      if(expected==='['){
+        const add=button('항목 추가',()=>{children.push({key:null,node:typedSeed(single)});changed(stack,true)});add.dataset.typedAdd=JSON.stringify(path);group.append(add);
+      }else for(const [key,member] of Object.entries(contract.members||{})){
+        if(children.some(child=>child.key===key))continue;
+        const add=button(key+' 추가',()=>{children.push({key,node:typedSeed(member)});changed(stack,true)});add.dataset.typedAdd=JSON.stringify([...path,key]);group.append(add);
+      }
+      return;
+    }
+    let control,write;
+    const ref=contract.kind==='reference'||contract.kind==='function';
+    const raw=typedRaw(node);
+    if(ref){
+      control=document.createElement('input');control.type='text';
+      try{control.value=JSON.parse(raw)['$ref']??''}catch{control.value=''}
+      write=()=>typedTree(JSON.stringify({'$ref':control.value}));
+    }else if(contract.type==='bool'){
+      control=document.createElement('select');control.append(new Option('true','true'),new Option('false','false'));control.value=raw;
+      write=()=>typedTree(control.value);
+    }else{
+      control=document.createElement('input');control.type='text';
+      if(contract.type==='string'||contract.kind==='enum'){
+        try{control.value=JSON.parse(raw)}catch{control.value=''}
+        write=()=>typedTree(JSON.stringify(control.value));
+      }else{
+        control.inputMode='decimal';control.value=raw;
+        write=()=>{
+          if(!/^[0-9eE+.-]*$/.test(control.value))return null;
+          return {kind:'scalar',raw:control.value};
+        }; // malformed numeric tokens remain local until validation
+      }
+    }
+    control.dataset.typedPath=JSON.stringify(path);control.setAttribute('aria-label',path.join('.')||field.saved.dataField);
+    control.oninput=()=>{
+      const next=write();if(next===null){control.value=typedRaw(node);return}
+      Object.assign(node,next);changed(ancestors);
+    };
+    group.append(control);
+  }
+  visit(tree,form.contract,[],[],root);
+  for(const control of root.querySelectorAll('input,select,button'))control.disabled=field.input.disabled;
+}
 function typedDraft(field){
   const local=field.typedForm.mode.value==='local';
   return {local,text:local?field.input.value:field.typedForm.fallback};
 }
 function matchesInput(field,value){
-  if(field.typedForm){const draft=typedDraft(field);return draft.local===value.local&&draft.text===value.text}
+  if(field.typedForm){const draft=typedDraft(field);return draft.local===value.local&&sameTypedText(draft.text,value.text)}
   if(field.bindingForm)return JSON.stringify(bindingDraft(field))===JSON.stringify(value);
   if(field.compoundForm){
     const form=field.compoundForm;
@@ -509,13 +652,15 @@ function addField(row,name,saved){
     ['bool','compound','cell-presence','enum','reference'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null,typedForm=null;
   if(saved.type==='typed-data'){
-    label.textContent=saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
+    label.textContent=(saved.isDefault?'기본값 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
     const mode=document.createElement('select');mode.dataset.part='typed-mode';
-    mode.append(new Option('직접 값 / 명시적 오버라이드','local'));
-    if(saved.canInherit||!saved.value.local)mode.append(new Option('상속 / 미설정 유지','inherit'));
+    mode.append(new Option(saved.isDefault?'기본값 정의':'직접 값 / 명시적 오버라이드','local'));
+    if(saved.canInherit||!saved.value.local)mode.append(new Option(saved.isDefault?'기본값 없음':'상속 / 미설정 유지','inherit'));
     label.append(mode);
     input.rows=5;input.maxLength=16384;input.style.width='100%';input.style.fontFamily='monospace';
-    typedForm={mode,fallback:saved.fallback??null,localDraft:null};
+    const visual=document.createElement('div');visual.className='typed-tree';
+    if(saved.dataContract)label.append(visual);
+    typedForm={mode,fallback:saved.fallback??null,localDraft:null,contract:saved.dataContract,visual,visualText:null};
   }
   if(saved.type==='call-binding'){
     label.textContent=saved.caption+' · '+saved.bindingType;
@@ -598,7 +743,8 @@ function addField(row,name,saved){
         const group=document.createElement('div');
         const fieldName=document.createElement('input');fieldName.dataset.fieldName=String(i);
         const type=document.createElement('select');type.dataset.fieldType=String(i);
-        type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'));
+        type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'),new Option('64비트 정수','long'),new Option('float','float'),new Option('double','double'));
+        for(const primitive of ['int','long','float','double','string','bool'])type.append(new Option(primitive+' 배열',primitive+'[]'));
         const value=document.createElement('input');value.dataset.fieldValue=String(i);value.value='0';
         for(const [caption,control] of [['필드 '+(i+1)+' 이름',fieldName],['타입',type],['초기 값',value]]){
           const label=document.createElement('label');label.textContent=caption;label.append(control);group.append(label);
@@ -620,7 +766,7 @@ function addField(row,name,saved){
   }else if(isSchema(saved.type)){
     const nameInput=document.createElement('input');nameInput.type='text';nameInput.dataset.part='name';
     const type=document.createElement('select');type.dataset.part='type';
-    type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'));
+    type.append(new Option('정수','int'),new Option('문자열','string'),new Option('불리언','bool'),new Option('64비트 정수','long'),new Option('float','float'),new Option('double','double'));
     const value=document.createElement('input');value.type='text';value.dataset.part='value';
     for(const [caption,control] of [['필드 이름',nameInput],['타입',type],['초기 값',value]]){
       const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item);

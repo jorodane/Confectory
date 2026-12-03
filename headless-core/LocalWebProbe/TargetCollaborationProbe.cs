@@ -457,7 +457,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     folderChoices=schemaParents.Choices(input.Id,session.Role.Read.Contains),previousParent=schemaParents.Previous(input.Id),graph=(object?)null};
             if(typedData?.Find(target) is { } typed)
                 return (object)new {saved.Version,saved.Value,type=TypedDataCatalog.Type,canWrite=session.Role.Write&&field.Writable,
-                    dataField=typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,
+                    dataField=typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,isDefault=typed.IsDefault,dataContract=typedData.Visual(typed),
                     datumOrigin=TypedDataCatalog.Local(saved.Value)?target.ObjectId:typed.FallbackOrigin,canInherit=typed.CanInherit,fallback=typed.Fallback,previousValue=typedData.Previous(target),graph=(object?)null};
             if(typedData is not null)saved=typedData.EffectiveProjection(target,field,journal,saved);
             var related = Related(target);
@@ -899,7 +899,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                             entry=Describe(recipient.Role,affectedId),schemaParentWritable=recipient.Role.Write&&schemaParents.CanEdit(affectedId),
                             navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
             }
-            if(typedData?.Find(target) is { } typed)
+            if(typedData?.Find(target) is {IsDefault:false} typed)
             {
                 var effectiveTarget=new RevisionTarget(target.ObjectId,typed.Field);
                 if(descriptors.TryGetValue(effectiveTarget,out var effectiveField)&&!effectiveField.Writable)

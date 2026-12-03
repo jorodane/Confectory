@@ -86,46 +86,59 @@ sealed partial class Scenarios
         string source=Path.Combine(tools.Root,"pair-reuse"),store=source+"-store";
         await LegacyFixture(source);
         var original=Snapshot(source);string[] scope=[Pair,"group","--schema-object-create="+Settings];var(digest,_)=await tools.Inspect(source,store,scope);
-        string first=W("Firstobject"),second=W("Secondobject"),other=W("Otherobject");
+        string first=W("Firstobject"),second=W("Secondobject"),other=W("Otherobject"),arrayReuse=W("Arrayreuse");
         await using(var server=await tools.Server(source,store,digest,scope:scope,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
             foreach(var page in new[]{p,q,r})await page.Open(Settings);
             await Monitor(p);await Monitor(q);
-            await FormMode(p,Settings,"pair","Newschema","Firstobject");await Define(p,Settings,0,"Count","int","3");await Define(p,Settings,1,"Name","string","첫번째");
-            await FormMode(q,Settings,"pair","Otherkind","Otherobject");await Define(q,Settings,0,"Enabled","bool","true");
+            await FormMode(p,Settings,"pair","Newschema","Firstobject");await Define(p,Settings,0,"Count","int","3");await Define(p,Settings,1,"Name","string","첫번째");await Define(p,Settings,2,"Wide","long","9223372036854775807");
+            await FormMode(q,Settings,"pair","Otherkind","Otherobject");await Define(q,Settings,0,"Enabled","bool","true");await Define(q,Settings,1,"Numbers","long[]","[9007199254740993,-4]");
             await p.Button(Settings,"object:new");await q.Button(Settings,"object:new");
             await r.Wait(Listed(first)+"&&"+Listed(other));await FormReady(p,Settings);await FormReady(q,Settings);
             await p.Open(first);await r.Open(first);await r.Open(other);
-            await r.Confirm(other,"Enabled",true);await r.Confirm(first,"Name","첫번째");
+            await r.Confirm(other,"Enabled",true);await r.Confirm(first,"Name","첫번째");await r.Confirm(first,"Wide","9223372036854775807");
+            await p.Open(other);await q.Open(other);
+            await r.Confirm(other,"Numbers","[9007199254740993,-4]");
+            await p.Input(other,"Numbers","[1]");await RejectSubmit(p,other,"Numbers","[9223372036854775808]",store,"Invalid field value");
+            await p.Button(other,"Numbers","초안 취소");
+            await p.Save(other,"Numbers","[-9223372036854775808,0]","[-9223372036854775808,0]");
+            await r.Confirm(other,"Numbers","[-9223372036854775808,0]");
+            await FormMode(q,Settings,"reuse","Otherkind","Arrayreuse");await Initial(q,Settings,"Enabled","false");await Initial(q,Settings,"Numbers","[9223372036854775807]");
+            await q.Button(Settings,"object:new");await FormReady(q,Settings);await r.Open(arrayReuse);await r.Confirm(arrayReuse,"Numbers","[9223372036854775807]");
             await ProposeRefusal(p,Settings,"schema:remove:Newschema:Count",0,409,"reference_unverified");
             await ProposeRefusal(p,Settings,"object:presence:Newschema:Firstobject",0,409,"reference_unverified");
             // Sole consumer field creation and reusing its current schema.
             await FormMode(p,Settings,"field","Newschema");await Define(p,Settings,0,"Bonus","bool","true");await p.Button(Settings,"object:new");await r.Confirm(first,"Bonus",true);await FormReady(p,Settings);
             await ProposeRefusal(p,Settings,"reuse:create:Newschema:Staleobject",0,409,"stale_revision");
-            await FormMode(p,Settings,"reuse","Newschema","Secondobject");await Initial(p,Settings,"Count","5");await Initial(p,Settings,"Name","second");await Initial(p,Settings,"Bonus","false");
+            await FormMode(p,Settings,"reuse","Newschema","Secondobject");await Initial(p,Settings,"Count","5");await Initial(p,Settings,"Name","second");await Initial(p,Settings,"Wide","9007199254740993");await Initial(p,Settings,"Bonus","false");
             await FormMode(q,Settings,"field","Newschema");await Define(q,Settings,0,"Competing","int","9");
             await Rebut(p,q,Settings,"object:new",Settings,"object:new",store);
             await q.Button(Settings,"object:new","초안 취소");
             await p.Button(Settings,"object:new");await FormReady(p,Settings);await r.Open(second);await r.Confirm(second,"Bonus",false);
             await p.Open(second);
             // A shared schema field update is atomic for all live consumers.
-            await FormMode(p,Settings,"field","Newschema");await Define(p,Settings,0,"Extra","int","17");await p.Button(Settings,"object:new");
-            await r.Confirm(first,"Extra",17);await r.Confirm(second,"Extra",17);await FormReady(p,Settings);
+            await FormMode(p,Settings,"field","Newschema");await Define(p,Settings,0,"Extra","double","17.25");await p.Button(Settings,"object:new");
+            await r.Confirm(first,"Extra","17.25");await r.Confirm(second,"Extra","17.25");await FormReady(p,Settings);
             await p.Save(first,"Count","11",11);await r.Confirm(first,"Count",11);await TargetOnly(p);Same(source,original);
         }
         int revision=Frames(store).Count;Directory.Move(source,source+"-offline");
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
-            await using var r=await Login(server,"reader");await r.Open(first);await r.Open(second);await r.Confirm(first,"Extra",17);await r.Confirm(second,"Bonus",false);
+            await using var r=await Login(server,"reader");await r.Open(first);await r.Open(second);await r.Confirm(first,"Extra","17.25");await r.Confirm(second,"Bonus",false);await r.Confirm(second,"Wide","9007199254740993");await r.Open(other);await r.Confirm(other,"Numbers","[-9223372036854775808,0]");await r.Open(arrayReuse);await r.Confirm(arrayReuse,"Numbers","[9223372036854775807]");
         }
         var receipt=await Build(store,revision,digest,"portable",authored:false);
         try
         {
-            That(Element(receipt,first)["typedData"]!["Count"]!["scalar"].I()==11&&Element(receipt,second)["typedData"]!["Extra"]!["scalar"].I()==17,"Pair/reuse Build catalog");
+            That(Element(receipt,first)["typedData"]!["Count"]!["scalar"].I()==11&&Element(receipt,second)["typedData"]!["Extra"]!["scalar"]!.GetValue<double>()==17.25,"Pair/reuse Build catalog");
+            That(Element(receipt,first)["typedData"]!["Wide"]!["scalar"]!.GetValue<long>()==long.MaxValue&&
+                Element(receipt,second)["typedData"]!["Wide"]!["scalar"]!.GetValue<long>()==9007199254740993L&&
+                Element(receipt,other)["typedData"]!["Numbers"]!["items"]![0]!["scalar"]!.GetValue<long>()==long.MinValue&&
+                Element(receipt,arrayReuse)["typedData"]!["Numbers"]!["items"]![0]!["scalar"]!.GetValue<long>()==long.MaxValue,
+                "Wide/array native reconstruction lost precision");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("independent atomic schema/object pairs, typed initial values, reuse and shared schema evolution, authored reference-proof refusal and restart/Build");
+        pass("independent atomic schema/object pairs, wide/array typed initial values and edits, reuse and shared schema evolution, authored reference-proof refusal and restart/Build");
     }
 }

@@ -270,12 +270,15 @@ internal static class OverlayBuild
             }
             foreach(var edit in typedEdits)
             {
-                string field=edit.Key.FieldId[TypedDataCatalog.Prefix.Length..];
+                bool isDefault=edit.Key.FieldId.StartsWith(TypedDataCatalog.DefaultPrefix,StringComparison.Ordinal);
+                string field=edit.Key.FieldId[(isDefault?TypedDataCatalog.DefaultPrefix.Length:TypedDataCatalog.Prefix.Length)..];
                 var read=new LegacyRead(manifest,rawReader:ReadCaptured);
                 var native=TypedDataCatalog.Native(edit.After);
-                var (objectPath,objectBytes)=LegacyTypedDataEdit.Prepare(read,edit.Key.ObjectId,field,native);
-                var candidate=new LegacyRead(manifest,new Dictionary<string,byte[]>{{objectPath,objectBytes}},ReadCaptured);
-                LegacyTypedDataEdit.Verify(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
+                var (objectPath,objectBytes)=isDefault?LegacyTypedDataEdit.PrepareDefault(read,edit.Key.ObjectId,field,native):
+                    LegacyTypedDataEdit.Prepare(read,edit.Key.ObjectId,field,native);
+                var candidate=new LegacyRead(manifest,new Dictionary<string,byte[]>{{objectPath,objectBytes}},ReadCaptured,candidateKind:isDefault?"schema":"object");
+                if(isDefault)LegacyTypedDataEdit.VerifyDefault(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
+                else LegacyTypedDataEdit.Verify(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
                 File.WriteAllBytes(objectPath,objectBytes);files[objectPath]=objectBytes;
             }
             // Reuse the same exact schema/data validators, applying the
@@ -295,8 +298,9 @@ internal static class OverlayBuild
                 DirectSchemaSave.Verify(read, candidate, schema, name, type, schemaPath, schemaBytes);
                 File.WriteAllBytes(schemaPath, schemaBytes);
                 files[schemaPath] = schemaBytes;
-                foreach(var (owner,value) in consumerValues)
+                foreach(var (owner,transport) in consumerValues)
                 {
+                    var value=WideNumeric.ForBuild(type,transport);
                     read = new LegacyRead(manifest, rawReader: ReadCaptured);
                     var (objectPath, objectBytes) = LegacyDirectDataEdit.Prepare(read, owner, name, value);
                     candidate = new LegacyRead(manifest, new Dictionary<string, byte[]> { [objectPath] = objectBytes }, ReadCaptured);
@@ -384,7 +388,17 @@ internal static class OverlayBuild
             }
             foreach(var edit in typedEdits)
             {
-                string field=edit.Key.FieldId[TypedDataCatalog.Prefix.Length..];
+                bool isDefault=edit.Key.FieldId.StartsWith(TypedDataCatalog.DefaultPrefix,StringComparison.Ordinal);
+                string field=edit.Key.FieldId[(isDefault?TypedDataCatalog.DefaultPrefix.Length:TypedDataCatalog.Prefix.Length)..];
+                if(isDefault)
+                {
+                    var defaults=SchemaContracts.EditorDefaults(snapshot.Registry!,edit.Key.ObjectId);
+                    var expected=TypedDataCatalog.Native(edit.After);
+                    if(expected is null?defaults.ContainsKey(field):!defaults.TryGetValue(field,out var actualDefault)||
+                        !LegacyTypedDataEdit.Same(actualDefault,SchemaContracts.FromTransport(expected.Value,edit.Key.ObjectId)))
+                        throw new InvalidDataException("Reconstructed native schema default differs");
+                    continue;
+                }
                 var local=snapshot.Registry!.Get(edit.Key.ObjectId,"object");
                 var effective=snapshot.Registry.Effective(edit.Key.ObjectId);
                 var native=TypedDataCatalog.EffectiveNative(edit.After);
@@ -401,14 +415,14 @@ internal static class OverlayBuild
                 var schema=snapshot.Registry!.Get(item.Schema,"schema");
                 if(!schema.Fields.TryGetValue(item.Name,out var field)||field.Type!=item.Type||
                     field.Kind!="general"||field.Cardinality!="single"||item.Values.Any(pair=>
-                        !JsonElement.DeepEquals(snapshot.Registry.Get(pair.Key,"object").Data[item.Name].Scalar!.Value,pair.Value)))
+                        !CreatedValue.Same(snapshot.Registry.Get(pair.Key,"object").Data[item.Name],item.Type,pair.Value,pair.Key)))
                     throw new InvalidDataException("Reconstructed imported field does not match confirmed revision");
             }
             foreach (var item in createdObjects)
             {
                 var schema=snapshot.Registry!.Get(creationSpec!.SchemaFor(item.Name),"schema");
                 if(schema.Fields.Count!=item.Definition.Count || item.Definition.Any(row=>
-                    !schema.Fields.TryGetValue(row.Key,out var field)||field.Type!=row.Value||field.Kind!="general"||field.Cardinality!="single"))
+                    !schema.Fields.TryGetValue(row.Key,out var field)||field.Type!=CreatedValue.NativeType(row.Value)||field.Kind!="general"||field.Cardinality!=CreatedValue.Cardinality(row.Value)))
                     throw new InvalidDataException("Reconstructed schema does not match confirmed revision");
                 if(!item.Present)
                 {
@@ -419,7 +433,7 @@ internal static class OverlayBuild
                 var declaration=snapshot.Registry.Get(creationSpec.Id(item.Name),"object");
                 if (declaration.Uses is not [var use] || use.Id != creationSpec.SchemaFor(item.Name) ||
                     declaration.Data.Count != item.Values.Count || item.Values.Any(pair =>
-                    !JsonElement.DeepEquals(declaration.Data[pair.Key].Scalar!.Value,pair.Value)))
+                    !CreatedValue.Same(declaration.Data[pair.Key],item.Definition[pair.Key],pair.Value,declaration.Id)))
                     throw new InvalidDataException("Reconstructed object does not match confirmed revision");
             }
             foreach(var declaration in semanticDeclarations)

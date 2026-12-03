@@ -8,10 +8,10 @@ using Confectory.Headless.Legacy;
 // field, not flattened into independent, index-unstable writes.
 internal sealed class TypedDataCatalog
 {
-    public const string Type="typed-data",Prefix="$data:";
+    public const string Type="typed-data",Prefix="$data:",DefaultPrefix="$default:";
     const int MaxText=16384;
     public sealed record Entry(RevisionTarget Target,string Field,SchemaField Contract,TargetProjectField Descriptor,
-        bool CanInherit,string? Fallback,string? FallbackOrigin);
+        bool CanInherit,string? Fallback,string? FallbackOrigin,bool IsDefault=false);
     readonly Registry registry;
     readonly Dictionary<RevisionTarget,Entry> entries=[];
     readonly Dictionary<string,List<Entry>> byOwner=new(StringComparer.Ordinal);
@@ -21,7 +21,79 @@ internal sealed class TypedDataCatalog
     {this.registry=registry;targets=registry.Project.Targets.Keys.ToArray();}
     static RevisionTarget Key(string owner,string field)=>new(owner,Prefix+field);
     public Entry? Find(RevisionTarget target)=>entries.GetValueOrDefault(target);
+    // Schema-derived visual metadata has a finite recursion/size budget.
+    // The transport and server validator remain authoritative, even for
+    // recursive or exceptionally large contracts that use raw text instead.
+    public sealed record VisualContract(string Kind,string Type,string Cardinality,Dictionary<string,VisualContract>? Members);
+    public VisualContract? Visual(Entry entry)
+    {
+        int budget=256;
+        VisualContract? Read(SchemaField field,int depth,HashSet<string> path)
+        {
+            if(--budget<0||depth>16)return null;
+            Dictionary<string,VisualContract>? members=null;
+            if(field.Kind=="compound")
+            {
+                if(!path.Add(field.Type))return null;
+                members=new(StringComparer.Ordinal);
+                foreach(var (name,member) in registry.Effective(field.Type).Fields)
+                {
+                    var child=Read(member,depth+1,path);
+                    if(child is null)return null;
+                    members.Add(name,child);
+                }
+                path.Remove(field.Type);
+            }
+            return new(field.Kind,field.Type,field.Cardinality,members);
+        }
+        return Read(entry.Contract,0,new(StringComparer.Ordinal));
+    }
     public bool HasFields=>entries.Count!=0;
+    public bool HasDefaults=>entries.Values.Any(entry=>entry.IsDefault);
+    public IEnumerable<TargetProjectObject> DefaultObjects()=>byOwner.Where(pair=>pair.Value.Any(entry=>entry.IsDefault))
+        .Select(pair=>new TargetProjectObject(pair.Key,pair.Value.Select(entry=>entry.Descriptor).ToArray()));
+    // Editor defaults are *snapshots for new authored values*, not effective
+    // object values. Admit only fixed local schema contracts that the other
+    // structural editors cannot mutate. Do not add new reference dependencies
+    // to a removable object/implementation without a shared reverse index.
+    public void EnableDefaults()
+    {
+        if(HasDefaults)return;
+        var schemas=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="schema")
+            .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"schema"))).ToArray();
+        var parents=schemas.Select(schema=>schema.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        bool Pure(SchemaField field,HashSet<string> path,int depth)
+        {
+            if(depth>16)return false;
+            if(field.Kind is "general" or "enum")return true;
+            if(field.Kind!="compound"||!path.Add(field.Type))return false;
+            var nested=registry.Effective(field.Type).Fields.Values.All(member=>Pure(member,path,depth+1));
+            path.Remove(field.Type);return nested;
+        }
+        foreach(var schema in schemas.Where(schema=>PackPaths.Namespace(schema.Id)==registry.Project.Namespace&&
+            schema.Parent is null&&!parents.Contains(schema.Id)&&
+            (schema.Values.ContainsKey(SchemaContracts.InformationDefaultsMarker)||
+                schema.Fields.Values.Any(field=>field.Cardinality=="multiple"||field.Kind!="general"))))
+        {
+            // Unmarked legacy records intentionally remain outside the
+            // explicit native profile. Preserve them without migration.
+            if(!schema.Values.ContainsKey(SchemaContracts.InformationDefaultsMarker)&&
+                schema.Values.Keys.Any(key=>key.StartsWith(SchemaContracts.InformationDefaultsPrefix,StringComparison.Ordinal)))continue;
+            var defaults=SchemaContracts.EditorDefaults(registry,schema.Id);
+            foreach(var (name,contract) in schema.Fields)
+            {
+                if(!Pure(contract,new(StringComparer.Ordinal),0))continue;
+                string? text=Encode(defaults.GetValueOrDefault(name));
+                if(text?.Length>MaxText)continue;
+                var target=new RevisionTarget(schema.Id,DefaultPrefix+name);
+                var descriptor=new TargetProjectField(target.FieldId,Type,true,Envelope(text is not null,text));
+                var entry=new Entry(target,name,contract,descriptor,true,null,null,true);
+                entries.Add(target,entry);
+                if(!byOwner.TryGetValue(schema.Id,out var list))byOwner.Add(schema.Id,list=[]);
+                list.Add(entry);
+            }
+        }
+    }
     public TargetProjectField[] Fields(string id)=>byOwner.TryGetValue(id,out var rows)?rows.Select(row=>row.Descriptor).ToArray():[];
     public static JsonElement Envelope(bool local,string? text)=>JsonSerializer.SerializeToElement(new {local,text});
     public static bool Shape(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==2&&
@@ -168,7 +240,7 @@ internal sealed class TypedDataCatalog
     }
     public void VerifyProjection(IEnumerable<TargetProjectObject> objects)
     {
-        var projected=objects.SelectMany(item=>item.Fields.Where(field=>field.Type==Type||field.Name.StartsWith(Prefix,StringComparison.Ordinal))
+        var projected=objects.SelectMany(item=>item.Fields.Where(field=>field.Type==Type||field.Name.StartsWith(Prefix,StringComparison.Ordinal)||field.Name.StartsWith(DefaultPrefix,StringComparison.Ordinal))
             .Select(field=>(Target:new RevisionTarget(item.Id,field.Name),Field:field))).ToDictionary(row=>row.Target,row=>row.Field);
         if(projected.Count!=entries.Count||entries.Any(row=>!projected.TryGetValue(row.Key,out var field)||
             field.Type!=Type||field.Writable!=row.Value.Descriptor.Writable||!JsonElement.DeepEquals(field.Value,row.Value.Descriptor.Value)||

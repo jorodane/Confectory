@@ -12,7 +12,8 @@ internal sealed record TargetProjectObject(string Id, TargetProjectField[] Field
 internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReferenceProjection=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FunctionReferenceProjection=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool TypedDataProjection=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool TypedDataProjection=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool SchemaDefaultsProjection=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -24,7 +25,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         SchemaAddTarget.Type => SchemaAddTarget.Shape(value),
         AuthoredSourceTarget.Type => value.ValueKind == JsonValueKind.String && AuthoredSourceTarget.Valid(value.GetString()!),
         "bool" or OverlayCompound.Type => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
-        _ => false
+        _ => CreatedValue.Array(type)&&CreatedValue.TryArray(type,value,out _)
     };
 
     public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false, string? objectSchema = null)
@@ -112,6 +113,10 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var references=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)?reconstruction!.ReferenceFields(includeFunction:true):null;
         var typed=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)&&objects.Any(item=>
             item.Parent is not null||item.Fields.Any(field=>field.Cardinality=="multiple"||field.Kind=="compound"||!field.HasValue))?reconstruction!.TypedData():null;
+        if(typed is null&&ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)&&
+            reconstruction!.Files.Any(pair=>pair.Key.EndsWith(".celem",StringComparison.OrdinalIgnoreCase)&&
+                pair.Value.AsSpan().IndexOf("editorInformationDefaults"u8)>=0))typed=reconstruction.TypedData();
+        typed?.EnableDefaults();
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
@@ -169,8 +174,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 throw new InvalidDataException("Object creation anchor mismatch");
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, creation.Descriptor()] };
         }
+        if(typed?.HasDefaults==true)projection=[..projection,..typed.DefaultObjects()];
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -209,7 +215,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
-    public TypedDataCatalog? TypedData()=>TypedDataProjection?Reconstruction?.TypedData():null;
+    public TypedDataCatalog? TypedData()
+    {
+        var catalog=TypedDataProjection?Reconstruction?.TypedData():null;
+        if(SchemaDefaultsProjection)catalog?.EnableDefaults();
+        if(SchemaDefaultsProjection&&catalog?.HasDefaults!=true)throw new InvalidDataException("Approved schema defaults required");
+        return catalog;
+    }
     public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields(FunctionReferenceProjection):null;
     public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references)=>
         field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value)==true:

@@ -40,7 +40,7 @@ internal sealed record SchemaAddTarget(string Schema, string Owner, string[] Res
         return result.OrderBy(target => target.Schema, StringComparer.Ordinal).ToArray();
     }
 
-    public static bool Shape(JsonElement value)
+    public static bool Shape(JsonElement value,bool newPair=false)
     {
         if (value.ValueKind != JsonValueKind.Object) return false;
         var keys = value.EnumerateObject().Select(property => property.Name).ToArray();
@@ -48,7 +48,7 @@ internal sealed record SchemaAddTarget(string Schema, string Owner, string[] Res
             value.GetProperty("name").ValueKind == JsonValueKind.String &&
             value.GetProperty("type").ValueKind == JsonValueKind.String &&
             value.GetProperty("name").GetString()!.Length is > 0 and <= 64 &&
-            value.GetProperty("type").GetString() is "int" or "string" or "bool" &&
+            (newPair?CreatedValue.Types:CreatedValue.Scalars).Contains(value.GetProperty("type").GetString()!) &&
             TargetProjectBaseline.AdmissibleEdit(value.GetProperty("type").GetString()!, value.GetProperty("value"));
     }
 

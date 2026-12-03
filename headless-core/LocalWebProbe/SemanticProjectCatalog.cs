@@ -202,7 +202,7 @@ internal sealed class SemanticProjectCatalog
         bool added=!definitions.ContainsKey(schema.Id);
         definitions[schema.Id]=new(schema.Version+1,Text(new{
             id=schema.Id,kind="schema",parent=(string?)null,consumers=schema.Consumers,nominal=NominalTypeCatalog.Information(schema.Id),
-            fields=schema.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{name=row.Key,type=row.Value,kind="general",cardinality="single"}).ToArray()
+            fields=schema.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{name=row.Key,type=CreatedValue.NativeType(row.Value),kind="general",cardinality=CreatedValue.Cardinality(row.Value)}).ToArray()
         }));
         return added;
     }

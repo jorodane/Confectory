@@ -3018,3 +3018,65 @@ authored Build approval after upgrading, because deterministic newly
 admitted schema parent targets contribute to the confirmed-state digest.
 
 Focused native sections: `structured-data` and `schema-inheritance`.
+
+### Schema-derived structured controls and native default metadata
+
+An admitted existing structured field now includes bounded recursive contract
+metadata. The browser displays typed member controls and array item
+add/remove operations alongside the raw JSON-text editor. Missing compound
+members can be explicitly added. Numeric controls retain the original exact
+numeric token (including a signed64 value beyond JavaScript's safe integer
+range); editing another member does not round it. Reverting back to the
+confirmed tree clears the draft (object key order and whitespace are not
+changes). The raw editor remains the fallback for recursive or oversized
+contracts, malformed drafts and unsupported visual forms. The server still
+validates the selected native contract; a visible control is not permission to
+submit a value with an incompatible type or target.
+
+The revision unit is the **complete top-level field**. Two disjoint top-level
+fields can merge. Concurrent edits to positions or members within the same
+array/compound are an overlap requiring client decision and fresh revision.
+Array indices are not stable identity, so this deliberately does not silently
+rebase a member edit across a reorder or deletion. Whole-field Undo is one
+confirmed transaction. Independent stable member IDs and partial-subtree
+transactions remain unimplemented.
+
+For fixed local schemas admitted through the typed projection, eligible fields
+also expose **기본값** targets. The original native
+`editorInformationDefaults="typed-json-v1"` and
+`editorFieldDefault_<field>` metadata grammar is reconstructed only on
+explicit Build. A field may define a typed default, remove it, or restore its
+previous confirmed default. Editing defaults never modifies an existing
+object or inherited effective value. Defaults are authoring snapshots, not
+implicit execution values. Ordinary Save validates the selected captured
+contract and appends the default-only delta. During explicit Build, the
+native metadata statement and optional profile marker are patched in the
+private reconstruction and checked using `SchemaContracts.EditorDefaults`
+and the native Registry.
+
+This first default-editing scope requires a root local leaf schema with a
+complex/nominal field or an existing marked default profile, with immutable
+field contracts. Default fields may be primitive, enum, primitive arrays
+or pure nested compound values. Reference-bearing defaults, inherited schemas,
+unmarked old defaults, dynamic newly created schemas and automatic
+consumption during object creation are not enabled. Defaults do not change
+the pre-existing schema reparent/deletion proof. The fresh baseline contains
+an explicit default projection flag; existing stored revisions keep their
+old field set and are not automatically migrated.
+
+### Wider primitive and primitive-array creation
+
+The existing atomic new schema/object pair and reuse form accepts native
+`int`, `long`, `float`, `double`, `string`, `bool` and their primitive
+arrays. The journal descriptor `long[]` maps to native
+`field ... multiple general long;`; it is not an alternate pack grammar.
+Array initial values and later ordinary field editing use exact JSON text
+(up to 16,384 characters and 512 items); wide scalar values are exact bounded
+number tokens. Wrong element types, overflow and non-finite numeric values
+are rejected before confirmation. The original primitive schema/object
+registration, shared scalar field addition and grouped lifetime semantics
+remain intact. Reusing a newly confirmed array schema uses the same native
+contract. Build reconstructs the actual datum and verifies it through the
+native validator. Array-typed field *addition* to an existing schema,
+compound/nominal/reference initial creation, and editing an overlay-created
+array in the visual tree remain deferred.

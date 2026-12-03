@@ -343,10 +343,10 @@ internal sealed class ObjectCreationSpec
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var entry in value.EnumerateArray())
         {
-            if(!SchemaAddTarget.Shape(entry))return false;
+            if(!SchemaAddTarget.Shape(entry,newPair:true))return false;
             var field=SchemaAddTarget.Read(entry);
             if(!names.Add(field.Name))return false;
-            try { DirectSchemaSave.ValidateField(SchemaFor(key),field.Name,field.Type); }
+            try { CreatedValue.ValidateField(SchemaFor(key),field.Name,field.Type); }
             catch(Exception error) when(error is BuildError or InvalidOperationException or ArgumentException){return false;}
         }
         return true;
@@ -376,9 +376,9 @@ internal sealed class ObjectCreationSpec
     }
     public bool ValidField(RevisionTarget target, JsonElement value) =>
         (importedSchemas.ContainsKey(target.ObjectId)&&target.FieldId==Evolution&&value.ValueKind==JsonValueKind.Object)||
-        (importedConsumers.ContainsKey(target.ObjectId)&&new[]{"int","bool","string"}.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value)))||
+        (importedConsumers.ContainsKey(target.ObjectId)&&CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value)))||
         ObjectName(target.ObjectId) is not null &&
-        target.FieldId is not null && (Pair ? target.FieldId!=Claim && (target.FieldId==Evolution ? value.ValueKind==JsonValueKind.Object : new[]{"int","bool","string"}.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value))) :
+        target.FieldId is not null && (Pair ? target.FieldId!=Claim && (target.FieldId==Evolution ? value.ValueKind==JsonValueKind.Object : CreatedValue.Types.Any(type=>TargetProjectBaseline.AdmissibleEdit(type,value))) :
             Fields.TryGetValue(target.FieldId, out var type) && TargetProjectBaseline.AdmissibleEdit(type, value));
     public bool JournalSpecialValue(RevisionTarget target,JsonElement value)=>Pair&&RemovalProof&&
         (MarkerName(target) is { } key&&IsPresence(key)&&value.ValueKind is JsonValueKind.True or JsonValueKind.False ||
@@ -568,11 +568,11 @@ internal sealed class ObjectCreationSpec
         {
             string schemaName=LocalSchema(name), schemaFile=FileName(schemaName);
             string schemaSource=$"schema {schemaId} {{ " + string.Join(" ",definition.OrderBy(row=>row.Key,StringComparer.Ordinal)
-                .Select(row=>$"field {row.Key} single general {row.Value};")) + " }\n";
+                .Select(row=>$"field {row.Key} {CreatedValue.Cardinality(row.Value)} general {CreatedValue.NativeType(row.Value)};")) + " }\n";
             var parsedSchema=new Parser(schemaSource,"<new-overlay-schema>").ParseElement();
             if(parsedSchema.Id!=schemaId || parsedSchema.Kind!="schema" || parsedSchema.Fields.Count!=definition.Count ||
-                definition.Any(row=>!parsedSchema.Fields.TryGetValue(row.Key,out var field) || field.Type!=row.Value ||
-                    field.Kind!="general" || field.Cardinality!="single"))
+                definition.Any(row=>!parsedSchema.Fields.TryGetValue(row.Key,out var field) || field.Type!=CreatedValue.NativeType(row.Value) ||
+                    field.Kind!="general" || field.Cardinality!=CreatedValue.Cardinality(row.Value)))
                 throw new InvalidDataException("Schema creation reconstruction mismatch");
             WriteNew(Path.Combine(Path.GetDirectoryName(manifest)!,schemaFile),LegacyRead.Encode(schemaSource,false));
             text=LegacyDirectDataEdit.InsertStatement(text,$"element {schemaName} schema {JsonSerializer.Serialize(schemaFile)};");
@@ -588,10 +588,10 @@ internal sealed class ObjectCreationSpec
         }
         string path = Path.Combine(Path.GetDirectoryName(manifest)!,file);
         string source = $"object {id} {{ use schema {schemaId}; " + string.Join(" ", definition.Keys.Order(StringComparer.Ordinal)
-            .Select(field => $"data {field} = {SchemaContracts.FormatDatum(SchemaContracts.FromTransport(values[field],id))};")) + " }\n";
+            .Select(field => $"data {field} = {SchemaContracts.FormatDatum(SchemaContracts.FromTransport(CreatedValue.ForBuild(definition[field],values[field]),id))};")) + " }\n";
         var parsed = new Parser(source,"<new-overlay-object>").ParseElement();
         if (parsed.Id != id || parsed.Kind != "object" || parsed.Uses is not [var use] || use.Id != schemaId ||
-            parsed.Data.Count != definition.Count || definition.Keys.Any(field => !JsonElement.DeepEquals(parsed.Data[field].Scalar!.Value, values[field])))
+            parsed.Data.Count != definition.Count || definition.Keys.Any(field => !CreatedValue.Same(parsed.Data[field],definition[field],values[field],id)))
             throw new InvalidDataException("Object creation reconstruction mismatch");
         text = LegacyDirectDataEdit.InsertStatement(text, $"element {objectName} object {JsonSerializer.Serialize(file)};");
         text = LegacyDirectDataEdit.InsertStatement(text, $"always {id};");

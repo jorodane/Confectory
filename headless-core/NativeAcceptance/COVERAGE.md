@@ -334,3 +334,34 @@ remain. 15/405-object median warm reopen 2.75/3.3ms, six parallel editable
 882.065/1882.725ms. Selected warm open response 544 bytes, Save response
 132 bytes, scalar journal frame 226 bytes at both sizes. These are unpaired
 Linux timings, not a speedup claim or a Windows runtime result.
+
+### Visual structured controls, native defaults and wider creation
+
+- Expanded `structured-data`: actual browser controls change specific
+  compound members, add/remove array entries and preserve the exact
+  signed64 token in untouched siblings. A visual net revert clears the
+  local draft. Different positions in one array still overlap at the
+  field revision; the two browsers prove rebuttal, consent and stale draft
+  retention. Disjoint fields merge and raw invalid input remains rejected.
+  Existing fixed-schema native default metadata is added and changed,
+  independently of consumer values, replayed across restart and explicitly
+  reconstructed with its native profile. Group Undo restores both a
+  previously absent default and an existing marked default; source and
+  unrelated declaration bytes remain untouched.
+- Expanded `pair-reuse`: a new schema/object pair with wider scalar and
+  primitive array contract, exact signed64 initial and edited values,
+  incompatible array overflow refusal, independent creation and reuse of
+  both schema shapes, wider shared field addition, restart and real
+  native Build catalog verification. Creation of compound/nominal/reference
+  initial values is not asserted.
+
+Focused Linux passes: structured-data 40.7s (visual and defaults),
+pair-reuse 20.2s (wide/array creation, reuse and field evolution).
+Final cumulative Linux .NET command: **41 PASS / two PERF / 625.6s**.
+Linux native syscall audit passed: no ordinary compiler process, project
+DLL access or original source opens after readiness. Median 15/405-object
+warm reopen 3.5/3.45ms, six parallel editable 19.7/18.75ms, durable ack
+5.9/6.0ms, peer-visible 145.75/134.95ms; admission 947.702/1589.547ms.
+Warm selected response 544 bytes, Save response 132 bytes and journal
+frame 226 bytes at both sizes. Unpaired timing, not a speedup claim.
+Native Windows execution remains a separate acceptance gate.
