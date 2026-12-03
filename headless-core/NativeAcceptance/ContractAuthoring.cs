@@ -91,7 +91,8 @@ sealed partial class Scenarios
             await ProposeRefusal(p,info,fields,2,403); // old bare shape editor remains locked
             await FormMode(q,anchor,"reuse","Independent","Childinstance");await Initial(q,anchor,"Count","7");await Initial(q,anchor,"Label","child");
             await q.Button(anchor,"object:new");await FormReady(q,anchor);await q.Open(childOwner);await r.Open(childOwner);
-            await p.Wait("schemaEditBootstrap.get('Independent')?.activeAdd===true");
+            foreach(var page in new[]{p,q,r})
+                await page.Wait("windows.get("+J(anchor)+")?.schemas.get('Independent')?.activeAdd===true&&windows.get("+J(anchor)+")?.schemas.get('Independent')?.consumers===2&&windows.get("+J(anchor)+")?.schemas.get('Independent')?.version===4");
             await FormMode(p,anchor,"field","Independent");await Define(p,anchor,0,"Activeflag","bool","true");
             await FormMode(q,anchor,"field","Independent");await Define(q,anchor,0,"Activeflag","bool","false");
             await Rebut(p,q,anchor,"object:new",anchor,"object:new",store);await q.Button(anchor,"object:new","초안 취소");
@@ -105,6 +106,8 @@ sealed partial class Scenarios
             // prove that a structured reference freezes active evolution.
             string fullShape=J(new[]{new{name="Count",type="int"},new{name="Label",type="string"},new{name="Activeflag",type="bool"}});
             await p.Open(twin);await p.Save(twin,fields,fullShape,fullShape);await r.Open(twin);await r.Confirm(twin,fields,fullShape);
+            foreach(var page in new[]{p,q,r})
+                await page.Wait("windows.get("+J(anchor)+")?.schemas.get('Twininfo')?.fields.Activeflag==='bool'&&windows.get("+J(anchor)+")?.schemas.get('Twininfo')?.version===2");
             await FormMode(q,anchor,"reuse","Twininfo","Twininstance");await Initial(q,anchor,"Count","4");await Initial(q,anchor,"Label","twin");await Initial(q,anchor,"Activeflag","true");
             await q.Button(anchor,"object:new");await FormReady(q,anchor);
             await p.Wait("schemaEditBootstrap.get('Twininfo')?.activeAdd===true");
