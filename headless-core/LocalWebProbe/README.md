@@ -2810,8 +2810,9 @@ unknown path is rejected before commit. Same-edge drafts remain local
 until proposal approval. Other eligible edge edits merge independently;
 the server validates the current graph again at the durable commit.
 Reader/registered-pack ownership remains read-only. Existing ambiguous
-duplicate edges, nonsemantic destinations and inheritance mutation are
-not enabled. The navigation projection updates the source and reverse
+duplicate edges and general nonsemantic destinations are not enabled in
+the original slice; see the bounded object relationship and inheritance
+extensions below. The navigation projection updates the source and reverse
 links only after confirmation.
 
 The approved source provides the initial field/edge versions. The
@@ -2833,7 +2834,7 @@ retirement must hold: literal-only authored body, no external project
 pack or opaque/evolving authored code, known metadata only. A local
 declaration must be isolated: not a manifest root, no known baseline
 incoming/outgoing declaration relationship or unresolved metadata,
-no current folder parent/children or active semantic edge. This
+no current folder or native inheritance parent/children or active semantic edge. This
 deliberately conservative proof continues to exclude a declaration with
 an originally recorded semantic dependency after that edge is removed.
 
@@ -2855,3 +2856,84 @@ not implemented by this narrow isolated-declaration operation.
 The cumulative C# entry point includes focused sections
 `semantic-metadata`, `semantic-relationships`, and
 `semantic-lifecycle`, all using actual independent Chromium sessions.
+
+
+### Native parent mutation and variation (metadata-only ancestry)
+
+The **상속 부모** field is a native single `extends` edge, never a
+classification/folder move. Existing and newly confirmed local
+Category/Concept declarations can change an eligible direct parent,
+including explicit root detachment. The parent must be local, present,
+the same native kind, and part of a metadata-only chain, with no active
+ordinary/containment references, modules, provider bindings, unknown
+metadata or data contract in that ancestry. The existing native direct
+structural graph (including containment and inheritance) must remain
+acyclic at commit and replay. Unknown/foreign or execution/data-bearing
+ancestry remains read-only rather than guessed. This operation does not
+flatten inherited values into local declarations: the displayed description
+is direct, and the native Builder resolves effective inheritance only when
+requested. The earlier folder projection remains explicitly direct.
+
+The optional **Variation** parent in the existing semantic creation form
+sets the new declaration ID, native kind, local description/group and
+exact parent in one confirmed journal receipt. Old creation receipts
+without a parent remain valid. Parent moves update direct reverse links
+after durability, and the **상속 Undo 저장** control restores the previous
+confirmed parent as one new version-checked proposal, preserving the
+user's independent data/description drafts. Undo is available only for a
+clean field with a prior confirmed parent value; any intervening graph
+conflict is revalidated. New parent/child edges also participate in
+isolated retirement prevention. Explicit private Build edits only the
+native header tokens or introduces the exact extends clause; comments,
+unrelated source, parent and siblings are untouched. Object/schema/
+function/module inheritance editing and multi-selection grouped reparent
+remain separate, not implied by the metadata-only slice.
+
+### Other native semantic relation owners and typed data
+
+In an integrated approved project with an admitted Category/Concept
+inventory, direct local non-inherited leaf objects with exactly one
+direct schema use, no module/provider and no existing unrelated structural
+edge, and outside the shared imported-schema evolution ownership proof,
+also participate in ordinary Category/Concept use/contain. At least one
+endpoint must remain a Category or Concept. The schema use remains
+unchanged; no general object-to-object, schema mutation, external owner
+or closed-retirement proof is widened. These relation targets use the same
+versioned journal and affected structural graph; unrelated object values
+are independent. Without initial semantic inventory, newly created
+semantic nodes keep their earlier semantic-only relation scope, avoiding
+an unrelated graph inventory walk for a normal project.
+
+Existing direct single `long`, `float` and `double` fields of admitted
+local leaf objects now use bounded exact JSON-number **text** transport
+through the browser and journal. JavaScript never parses signed64 into a
+lossy Number. The server checks token grammar, signed64 range and finite
+float/double values (native numeric semantics); explicit Build decodes the
+token to a real native number and the existing scalar writer verifies the
+exact persisted literal. Lexically distinct valid number tokens are
+explicit text changes, not silently rounded in the UI. Unsupported/
+inherited/external values remain read-only. New schema/object creation
+with these types, collections and compound values are still separate.
+
+Existing explicit single `function`-typed data fields use the native
+`{"$ref":"Namespace::Implementation"}` transport. The admission index
+uses native SchemaContracts and the exact function ID/implementation
+signature. The writable chooser is restricted to admitted direct,
+context-free implementations (no inherited body or imports, a body for
+each approved target or common fallback); a function ID or wrong contract
+is not a value. Registered dependencies use the same native origin
+validation. The function-reference projection has its own baseline flag;
+older object-reference-only baselines retain their exact prior choice
+projection on replay. Legacy read-only inventory now distinguishes
+function-implementation data from object references while retaining native
+schema validation. The private Build verifier may substitute a native
+function-reference token only in this explicit approved path; the direct
+legacy public data-save interface is not widened. The linked catalog
+contains the selected implementation ID, not an automatically activated
+provider or a live callable. The ordinary default provider is unchanged.
+
+Focused native sections: `semantic-inheritance`, `wide-data` and
+`typed-relationships`. Regenerate any exported authored Build approval
+after upgrading (deterministically derived parent targets enter the
+confirmed-state digest); previously approved stores do not acquire new
+wide scalar/function reference field projections without new admission.

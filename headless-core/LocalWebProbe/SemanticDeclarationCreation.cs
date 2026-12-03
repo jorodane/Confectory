@@ -9,9 +9,9 @@ using Confectory.Headless.Legacy;
 // as object/schema/function creation. No new data store or source write.
 internal sealed class SemanticDeclarationCreation
 {
-    public const string Type="semantic-create",Form="semantic:new",Description="$description",Group="$browser-group",Folder="$editor-folder",Presence="$semantic-presence";
+    public const string Type="semantic-create",Form="semantic:new",Description="$description",Group="$browser-group",Folder="$editor-folder",Presence="$semantic-presence",Parent="$extends";
     const string Prefix="semantic:create:",Claim="$declaration";
-    public sealed record Declaration(string Name,string Kind,string Description,string? Group);
+    public sealed record Declaration(string Name,string Kind,string Description,string? Group,string? Parent=null);
     readonly string projectNamespace;
     readonly HashSet<string> names,paths;
     sealed record Metadata(string Kind,string? Group,string Description,string? Folder,bool Existing,bool DescriptionWritable);
@@ -21,6 +21,10 @@ internal sealed class SemanticDeclarationCreation
     const string UsePrefix="$use:",ContainPrefix="$contain:";
     readonly Dictionary<string,HashSet<string>> fixedStructural=new(StringComparer.Ordinal),containments=new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget,int> originalRelations=new();
+    readonly HashSet<string> relationObjects=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> currentParents=new(StringComparer.Ordinal),originalParents=new(StringComparer.Ordinal),previousParents=new(StringComparer.Ordinal);
+    readonly HashSet<string> plainInheritance=new(StringComparer.Ordinal);
+    readonly Dictionary<string,int> parentChildren=new(StringComparer.Ordinal),outgoingRelations=new(StringComparer.Ordinal);
     readonly HashSet<RevisionTarget> activeRelations=[];
     readonly HashSet<string> blockedRemoval=new(StringComparer.Ordinal),retired=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> relationCounts=new(StringComparer.Ordinal),folderChildren=new(StringComparer.Ordinal);
@@ -29,11 +33,12 @@ internal sealed class SemanticDeclarationCreation
     public bool Retired(string id)=>retired.Contains(id);
     public bool CanRetirePotential(string id)=>closedRemovalProof&&nodes.ContainsKey(id)&&!blockedRemoval.Contains(id);
     public bool CanRetireNow(string id)=>CanRetirePotential(id)&&FolderOf(id)==""&&
-        relationCounts.GetValueOrDefault(id)==0&&folderChildren.GetValueOrDefault(id)==0;
+        relationCounts.GetValueOrDefault(id)==0&&folderChildren.GetValueOrDefault(id)==0&&
+        ParentOf(id)==""&&parentChildren.GetValueOrDefault(id)==0;
     static void ChangeCount(Dictionary<string,int> counts,string id,int delta)
     {if(id.Length>0)counts[id]=checked(counts.GetValueOrDefault(id)+delta);}
     void CountRelation(RevisionTarget target,int delta)
-    {ChangeCount(relationCounts,target.ObjectId,delta);ChangeCount(relationCounts,RelationDestination(target),delta);}
+    {ChangeCount(relationCounts,target.ObjectId,delta);ChangeCount(relationCounts,RelationDestination(target),delta);ChangeCount(outgoingRelations,target.ObjectId,delta);}
     public bool Overlaps(RevisionTarget left,RevisionTarget right)
     {
         if(left.FieldId==Presence)return IsMetadata(right)&&
@@ -41,7 +46,7 @@ internal sealed class SemanticDeclarationCreation
         return right.FieldId==Presence&&Overlaps(right,left);
     }
     public static bool IsRelation(RevisionTarget target)=>target.FieldId.StartsWith(UsePrefix,StringComparison.Ordinal)||target.FieldId.StartsWith(ContainPrefix,StringComparison.Ordinal);
-    public static bool IsMetadata(RevisionTarget target)=>target.FieldId is Description or Folder or Presence||IsRelation(target);
+    public static bool IsMetadata(RevisionTarget target)=>target.FieldId is Description or Folder or Presence or Parent||IsRelation(target);
     public static string RelationKind(RevisionTarget target)=>target.FieldId.StartsWith(ContainPrefix,StringComparison.Ordinal)?"contain":"use";
     public static string RelationDestination(RevisionTarget target)=>target.FieldId[(RelationKind(target)=="contain"?ContainPrefix.Length:UsePrefix.Length)..];
     static RevisionTarget RelationTarget(string id,string relation,string destination)=>new(id,(relation=="contain"?ContainPrefix:UsePrefix)+destination);
@@ -72,6 +77,15 @@ internal sealed class SemanticDeclarationCreation
             var node=new Metadata(declaration.Kind,group,declaration.Description,folder,true,
                 (declaration.Parent is null||declaration.DescriptionPresent)&&declaration.Description.Length<=1024);
             result.nodes.Add(declaration.Id,node);result.existing.Add(declaration.Id,node);
+            result.currentParents.Add(declaration.Id,declaration.Parent??"");result.originalParents.Add(declaration.Id,declaration.Parent??"");
+            ChangeCount(result.parentChildren,declaration.Parent??"",1);
+            // Native extends merges modules, bindings, descriptions and values.
+            // At this boundary admit only plain metadata ancestry; a change
+            // must not silently rebind executable providers or data schemas.
+            if(declaration.Modules.Count==0&&declaration.Includes.Count==0&&declaration.Provides.Count==0&&
+                declaration.Uses.Count==0&&declaration.Contains.Count==0&&declaration.Fields.Count==0&&declaration.Data.Count==0&&
+                declaration.Values.Keys.All(key=>key is "editorBrowserGroup" or "editorFolder"))
+                result.plainInheritance.Add(declaration.Id);
             if(folder is not null){result.currentFolders.Add(declaration.Id,folder);ChangeCount(result.folderChildren,folder,1);}
         }
         // With no admitted local semantic node, this API can introduce only
@@ -86,18 +100,33 @@ internal sealed class SemanticDeclarationCreation
         {
             var element=inputs.CatalogDeclaration(path,locator);admitted.Add(element);
             result.fixedStructural.Add(element.Id,element.Modules.Concat(element.Includes).Select(edge=>edge.Id)
-                .Concat(element.Fields.Values.Where(field=>field.Kind=="compound").Select(field=>field.Type))
-                .Concat(element.Parent is null?[]:[element.Parent]).ToHashSet(StringComparer.Ordinal));
+                .Concat(element.Fields.Values.Where(field=>field.Kind=="compound").Select(field=>field.Type)).ToHashSet(StringComparer.Ordinal));
+            result.currentParents.TryAdd(element.Id,element.Parent??"");
             result.containments.Add(element.Id,element.Contains.Select(edge=>edge.Id).ToHashSet(StringComparer.Ordinal));
-            if(!result.nodes.ContainsKey(element.Id))continue;
-            foreach(var (kind,edges) in new[]{("use",element.Uses),("contain",element.Contains)})
-            foreach(var edge in edges)
-            {
-                if(!result.nodes.TryGetValue(edge.Id,out var destination)||destination.Kind!=edge.Kind)continue;
-                var target=RelationTarget(element.Id,kind,edge.Id);
-                result.originalRelations[target]=result.originalRelations.GetValueOrDefault(target)+1;
-                if(result.activeRelations.Add(target))result.CountRelation(target,1);
-            }
+        }
+        // With a real semantic inventory already admitted, ordinary native
+        // use/contain can also link a directly owned, non-inherited object
+        // to a Category/Concept. Keep schema uses and the shared schema
+        // evolution ownership proof untouched; no closed-removal profile
+        // or module/provider-bearing object is admitted to this extension.
+        if(integrated&&objects?.RemovalProof!=true)
+        {
+            var inherited=admitted.Select(element=>element.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            foreach(var element in admitted.Where(element=>element.Kind=="object"&&PackPaths.Namespace(element.Id)==project.Namespace&&
+                element.Parent is null&&!inherited.Contains(element.Id)&&objects?.ImportedObject(element.Id)!=true&&
+                element.Modules.Count==0&&element.Provides.Count==0&&
+                element.Uses.Count(edge=>edge.Kind=="schema")==1&&element.Uses.All(edge=>edge.Kind is "schema" or "category" or "concept")&&
+                element.Contains.All(edge=>edge.Kind is "category" or "concept")))
+                result.relationObjects.Add(element.Id);
+        }
+        foreach(var element in admitted.Where(element=>result.HasRelationPanel(element.Id)))
+        foreach(var (kind,edges) in new[]{("use",element.Uses),("contain",element.Contains)})
+        foreach(var edge in edges)
+        {
+            var target=RelationTarget(element.Id,kind,edge.Id);
+            if(!result.RelationPair(target.ObjectId,edge.Id)||result.RelationElementKind(edge.Id)!=edge.Kind)continue;
+            result.originalRelations[target]=result.originalRelations.GetValueOrDefault(target)+1;
+            if(result.activeRelations.Add(target))result.CountRelation(target,1);
         }
         // Existing closed-body proof is necessary, not sufficient: unknown
         // metadata might denote an element. Only the native editor group and
@@ -130,11 +159,15 @@ internal sealed class SemanticDeclarationCreation
             if(node.DescriptionWritable)fields.Add(new(Description,"string",true,Text(node.Description)));
             if(node.Folder is not null&&node.Group is not null&&CanMove(id,node.Folder))
                 fields.Add(new(Folder,"string",true,Text(node.Folder)));
+            if(CanEditParent(id))fields.Add(new(Parent,"string",true,Text(ParentOf(id))));
             if(closedRemovalProof)fields.Add(new(Presence,"bool",CanRetirePotential(id),JsonSerializer.SerializeToElement(true)));
             foreach(var target in originalRelations.Keys.Where(target=>target.ObjectId==id&&CanEditRelation(target)))
                 fields.Add(new(target.FieldId,"bool",true,JsonSerializer.SerializeToElement(true)));
             yield return (id,fields.ToArray());
         }
+        foreach(string id in relationObjects)
+            yield return (id,originalRelations.Keys.Where(target=>target.ObjectId==id&&CanEditRelation(target))
+                .Select(target=>new TargetProjectField(target.FieldId,"bool",true,JsonSerializer.SerializeToElement(true))).ToArray());
     }
     public string[] FolderChoices(string id,Func<string,bool> visible)=>nodes.TryGetValue(id,out var node)&&node.Group is not null?
         nodes.Where(pair=>Present(pair.Key)&&pair.Value.Kind=="category"&&pair.Value.Group==node.Group&&pair.Key!=id&&visible(pair.Key))
@@ -156,9 +189,14 @@ internal sealed class SemanticDeclarationCreation
         }
         return true;
     }
-    public bool CanEditRelation(RevisionTarget target)=>IsRelation(target)&&Present(target.ObjectId)&&nodes.ContainsKey(target.ObjectId)&&
-        Present(RelationDestination(target))&&nodes.ContainsKey(RelationDestination(target))&&originalRelations.GetValueOrDefault(target)<=1;
-    public string[] RelationChoices(Func<string,bool> visible)=>nodes.Keys.Where(id=>Present(id)&&visible(id)).Order(StringComparer.Ordinal).ToArray();
+    public bool HasRelationPanel(string id)=>nodes.ContainsKey(id)||relationObjects.Contains(id);
+    string? RelationElementKind(string id)=>nodes.TryGetValue(id,out var node)?node.Kind:relationObjects.Contains(id)?"object":null;
+    bool RelationPair(string source,string destination)=>HasRelationPanel(source)&&HasRelationPanel(destination)&&
+        (nodes.ContainsKey(source)||nodes.ContainsKey(destination));
+    public bool CanEditRelation(RevisionTarget target)=>IsRelation(target)&&Present(target.ObjectId)&&
+        Present(RelationDestination(target))&&RelationPair(target.ObjectId,RelationDestination(target))&&originalRelations.GetValueOrDefault(target)<=1;
+    public string[] RelationChoices(string owner,Func<string,bool> visible)=>nodes.Keys.Concat(relationObjects)
+        .Where(id=>Present(id)&&visible(id)&&RelationPair(owner,id)).Order(StringComparer.Ordinal).ToArray();
     bool CanContain(string id,string destination)
     {
         var done=new HashSet<string>(StringComparer.Ordinal);
@@ -169,9 +207,33 @@ internal sealed class SemanticDeclarationCreation
             if(!done.Add(current))continue;
             if(!fixedStructural.TryGetValue(current,out var fixedEdges)||!containments.TryGetValue(current,out var children))return false;
             foreach(var edge in fixedEdges.Concat(children))remaining.Push(edge);
+            if(currentParents.GetValueOrDefault(current,"") is {Length:>0} parent)remaining.Push(parent);
         }
         return true;
     }
+    public string ParentOf(string id)=>currentParents.GetValueOrDefault(id,"");
+    public string? PreviousParent(string id)=>previousParents.GetValueOrDefault(id);
+    bool PlainChain(string id,string kind)
+    {
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        while(id.Length!=0)
+        {
+            if(!seen.Add(id)||!Present(id)||!nodes.TryGetValue(id,out var node)||node.Kind!=kind||
+                !plainInheritance.Contains(id)||outgoingRelations.GetValueOrDefault(id)!=0)return false;
+            id=ParentOf(id);
+        }
+        return true;
+    }
+    public bool CanEditParent(string id)=>nodes.TryGetValue(id,out var node)&&PlainChain(id,node.Kind);
+    bool ValidParent(string id,string parent)=>CanEditParent(id)&&
+        (parent.Length==0||PlainChain(parent,nodes[id].Kind)&&CanContain(id,parent));
+    public string[] ParentChoices(string id,Func<string,bool> visible)=>nodes.TryGetValue(id,out var node)?
+        nodes.Where(pair=>pair.Key!=id&&pair.Value.Kind==node.Kind&&visible(pair.Key)&&Present(pair.Key))
+            .Select(pair=>pair.Key).Order(StringComparer.Ordinal).Prepend("").ToArray():[];
+    public string[] VariationChoices(Func<string,bool> visible)=>nodes.Keys.Where(id=>visible(id)&&CanEditParent(id)).Order(StringComparer.Ordinal).ToArray();
+    public bool CanCreateParent(RevisionTarget target,JsonElement value)=>target.FieldId==Parent&&
+        nodes.TryGetValue(target.ObjectId,out var node)&&!node.Existing&&value.ValueKind==JsonValueKind.String&&
+        value.GetString() is {Length:>0} parent&&ValidParent(target.ObjectId,parent);
     bool ValidRelation(RevisionTarget target,JsonElement value)=>CanEditRelation(target)&&value.ValueKind is JsonValueKind.True or JsonValueKind.False&&
         value.GetBoolean()!=activeRelations.Contains(target)&&(!value.GetBoolean()||RelationKind(target)=="use"||CanContain(target.ObjectId,RelationDestination(target)));
     public bool CanCreateRelation(RevisionTarget target,JsonElement value)=>IsRelation(target)&&
@@ -185,6 +247,7 @@ internal sealed class SemanticDeclarationCreation
         if(IsRelation(target))return ValidRelation(target,value);
         if(!nodes.TryGetValue(target.ObjectId,out var node)||value.ValueKind!=JsonValueKind.String)return false;
         if(target.FieldId==Description)return node.DescriptionWritable&&DescriptionValue(value);
+        if(target.FieldId==Parent)return value.GetString()!.Length<=256&&ValidParent(target.ObjectId,value.GetString()!);
         return target.FieldId==Folder&&value.GetString()!.Length<=256&&CanMove(target.ObjectId,value.GetString()!);
     }
     public bool CanCreatePresence(RevisionTarget target,JsonElement value)=>target.FieldId==Presence&&
@@ -195,6 +258,7 @@ internal sealed class SemanticDeclarationCreation
     public bool CanEditFolder(string id)=>nodes.TryGetValue(id,out var node)&&node.Folder is not null&&CanMove(id,FolderOf(id));
     public void ObserveApplied(RevisionCommit commit)
     {
+        bool creating=Marker(commit.Changes[0].Target) is not null;
         foreach(var change in commit.Changes)
         {
             if(Marker(change.Target) is { } marker)
@@ -203,6 +267,7 @@ internal sealed class SemanticDeclarationCreation
                 var id=Id(marker.Name);
                 nodes.Add(id,new(definition.Kind,definition.Group??"concept",definition.Description,"",false,true));
                 currentFolders.Add(id,"");fixedStructural.Add(id,[]);containments.Add(id,[]);
+                currentParents.Add(id,"");plainInheritance.Add(id);
             }
             else if(IsRelation(change.Target))
             {
@@ -220,6 +285,13 @@ internal sealed class SemanticDeclarationCreation
                 ChangeCount(folderChildren,FolderOf(change.Target.ObjectId),-1);
                 currentFolders[change.Target.ObjectId]=change.Value.GetString()!;
                 ChangeCount(folderChildren,FolderOf(change.Target.ObjectId),1);
+            }
+            else if(change.Target.FieldId==Parent)
+            {
+                if(!creating)previousParents[change.Target.ObjectId]=ParentOf(change.Target.ObjectId);
+                ChangeCount(parentChildren,ParentOf(change.Target.ObjectId),-1);
+                currentParents[change.Target.ObjectId]=change.Value.GetString()!;
+                ChangeCount(parentChildren,ParentOf(change.Target.ObjectId),1);
             }
             else if(change.Target.FieldId==Presence)
             {
@@ -249,18 +321,25 @@ internal sealed class SemanticDeclarationCreation
         CanName(target.ObjectId[(projectNamespace.Length+2)..])?target.ObjectId[(projectNamespace.Length+2)..]:null;
     static bool Shape(JsonElement value,params string[] names)=>value.ValueKind==JsonValueKind.Object&&
         value.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal));
-    static string Source(Declaration value,string id)=>$"{value.Kind} {id} {{ description {JsonSerializer.Serialize(value.Description)}; "+
+    static string Source(Declaration value,string id)=>$"{value.Kind} {id}"+(value.Parent is null?"":" extends "+value.Parent)+$" {{ description {JsonSerializer.Serialize(value.Description)}; "+
         (value.Group is null?"":$"value editorBrowserGroup = {JsonSerializer.Serialize(value.Group)}; ")+"}\n";
     Declaration? Read(string kind,string name,JsonElement value)
     {
-        if(!Shape(value,"description","group")||!DescriptionValue(value.GetProperty("description")))return null;
+        if((!Shape(value,"description","group")&&!Shape(value,"description","group","parent"))||
+            !DescriptionValue(value.GetProperty("description")))return null;
         var group=value.GetProperty("group");
         if(kind=="category"?(group.ValueKind!=JsonValueKind.String||!BrowserGroup(group.GetString())):group.ValueKind!=JsonValueKind.Null)return null;
-        var definition=new Declaration(name,kind,value.GetProperty("description").GetString()!,kind=="category"?group.GetString():null);
+        string? parent=null;
+        if(value.TryGetProperty("parent",out var parentValue))
+        {
+            if(parentValue.ValueKind!=JsonValueKind.String||parentValue.GetString() is not {Length:>0 and <=256} chosen)return null;
+            parent=chosen;
+        }
+        var definition=new Declaration(name,kind,value.GetProperty("description").GetString()!,kind=="category"?group.GetString():null,parent);
         try
         {
             var parsed=new Parser(Source(definition,Id(name)),"<semantic-creation>").ParseElement();
-            if(parsed.Id!=Id(name)||parsed.Kind!=kind||parsed.Description!=definition.Description)return null;
+            if(parsed.Id!=Id(name)||parsed.Kind!=kind||parsed.Description!=definition.Description||parsed.Parent!=definition.Parent)return null;
         }
         catch(BuildError){return null;}
         return definition;
@@ -268,17 +347,20 @@ internal sealed class SemanticDeclarationCreation
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,bool> contains)
     {
         if(Marker(target) is not { } marker||contains(target)||contains(ClaimTarget(marker.Name))||
-            contains(new(Id(marker.Name),"$contract"))||Read(marker.Kind,marker.Name,value) is not { } definition)return null;
+            contains(new(Id(marker.Name),"$contract"))||Read(marker.Kind,marker.Name,value) is not { } definition||
+            definition.Parent is { } parent&&!PlainChain(parent,definition.Kind))return null;
         var result=new List<RevisionChange>{
             new(target,0,value),new(ClaimTarget(marker.Name),0,JsonSerializer.SerializeToElement("semantic:"+marker.Kind)),
             new(DescriptionTarget(marker.Name),0,JsonSerializer.SerializeToElement(definition.Description))};
         if(definition.Group is { } group)result.Add(new(GroupTarget(marker.Name),0,JsonSerializer.SerializeToElement(group)));
+        if(definition.Parent is { } chosenParent)result.Add(new(new(Id(marker.Name),Parent),0,Text(chosenParent)));
         return result.ToArray();
     }
     public bool CanInitialize(RevisionTarget target,JsonElement value)=>
-        CanCreateFolder(target,value)||CanCreateRelation(target,value)||CanCreatePresence(target,value)|| (Marker(target) is { } marker?Read(marker.Kind,marker.Name,value) is not null:
+        CanCreateFolder(target,value)||CanCreateRelation(target,value)||CanCreatePresence(target,value)||CanCreateParent(target,value)|| (Marker(target) is { } marker?Read(marker.Kind,marker.Name,value) is not null:
         Local(target) is not null&&(target.FieldId==Claim&&value.ValueKind==JsonValueKind.String&&value.GetString() is "semantic:category" or "semantic:concept"||
-            target.FieldId==Description&&DescriptionValue(value)||target.FieldId==Group&&value.ValueKind==JsonValueKind.String&&BrowserGroup(value.GetString())));
+            target.FieldId==Description&&DescriptionValue(value)||target.FieldId==Parent&&value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:>0 and <=256}||
+            target.FieldId==Group&&value.ValueKind==JsonValueKind.String&&BrowserGroup(value.GetString())));
     public bool ValidField(RevisionTarget target,JsonElement value)=>ValidMetadata(target,value);
     public bool ValidateCreation(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
@@ -294,7 +376,9 @@ internal sealed class SemanticDeclarationCreation
     public Declaration ReadCreated(string kind,string name,RevisionJournal journal)
     {
         var initial=Read(kind,name,journal.Get(Marker(kind,name)).Value)!;
-        return initial with{Description=journal.Get(DescriptionTarget(name)).Value.GetString()!};
+        var parentTarget=new RevisionTarget(Id(name),Parent);
+        string? parent=journal.Contains(parentTarget)?journal.Get(parentTarget).Value.GetString():null;
+        return initial with{Description=journal.Get(DescriptionTarget(name)).Value.GetString()!,Parent=string.IsNullOrEmpty(parent)?null:parent};
     }
     public bool Absent(string id,RevisionJournal journal)=>journal.Contains(new(id,Presence))&&!journal.Get(new(id,Presence)).Value.GetBoolean();
     public string[] DeletedExisting(RevisionJournal journal)=>existing.Keys.Where(id=>Absent(id,journal)).Order(StringComparer.Ordinal).ToArray();
@@ -305,10 +389,11 @@ internal sealed class SemanticDeclarationCreation
         foreach(var id in existing.Keys)
         {
             if(Absent(id,journal))continue;
-            foreach(var field in new[]{Description,Folder})
+            foreach(var field in new[]{Description,Folder,Parent})
             {
                 var target=new RevisionTarget(id,field);
-                if(journal.Contains(target)&&journal.Get(target).Version>1)
+                if(journal.Contains(target)&&journal.Get(target).Version>1&&
+                    (field!=Parent||journal.Get(target).Value.GetString()!=originalParents[id]))
                     edits.Add(new(id,field,journal.Get(target).Value.GetString()!));
             }
         }
@@ -317,7 +402,7 @@ internal sealed class SemanticDeclarationCreation
             var id=Id(item.Name);if(Absent(id,journal))continue;var target=new RevisionTarget(id,Folder);
             if(journal.Contains(target))edits.Add(new(id,Folder,journal.Get(target).Value.GetString()!));
         }
-        foreach(var id in existing.Keys.Concat(Created(journal).Select(item=>Id(item.Name))).Where(id=>!Absent(id,journal)))
+        foreach(var id in existing.Keys.Concat(relationObjects).Concat(Created(journal).Select(item=>Id(item.Name))).Where(id=>!Absent(id,journal)))
             foreach(var target in journal.Targets(id).Where(IsRelation))
             {
                 bool present=journal.Get(target).Value.GetBoolean();
@@ -335,7 +420,8 @@ internal sealed class SemanticDeclarationCreation
         var registered=new Parser(LegacyRead.Decode(files[manifest]),manifest).ParseManifest();
         foreach(var edit in edits)
         {
-            if(PackPaths.Namespace(edit.Id)!=registered.Namespace||!registered.Elements.TryGetValue(edit.Id.Split("::")[1],out var locator)||!Kind(locator.Kind))
+            if(PackPaths.Namespace(edit.Id)!=registered.Namespace||!registered.Elements.TryGetValue(edit.Id.Split("::")[1],out var locator)||
+                !(Kind(locator.Kind)||locator.Kind=="object"&&IsRelation(new(edit.Id,edit.Field))))
                 throw new InvalidDataException("Metadata owner not registered");
             string path=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,locator.Path));
             byte[] original=files[path];string text=LegacyRead.Decode(original);
@@ -346,7 +432,9 @@ internal sealed class SemanticDeclarationCreation
             {
                 string relation=RelationKind(relationTarget),destination=RelationDestination(relationTarget);
                 var destName=destination.Split("::")[1];
-                if(PackPaths.Namespace(destination)!=registered.Namespace||!registered.Elements.TryGetValue(destName,out var dest)||!Kind(dest.Kind))
+                if(PackPaths.Namespace(destination)!=registered.Namespace||!registered.Elements.TryGetValue(destName,out var dest)||
+                    !(Kind(dest.Kind)||dest.Kind=="object"&&Kind(locator.Kind))||
+                    !(Kind(locator.Kind)||Kind(dest.Kind)))
                     throw new InvalidDataException("Reconstructed relation destination not registered");
                 var references=relation=="contain"?before.Contains:before.Uses;
                 var matches=references.Where(edge=>edge.Id==destination&&edge.Kind==dest.Kind).ToArray();
@@ -386,6 +474,35 @@ internal sealed class SemanticDeclarationCreation
                 continue;
             }
             var tokens=MetadataTokens.Matches(text).Where(token=>!token.Value.StartsWith("//",StringComparison.Ordinal)).ToArray();
+            if(edit.Field==Parent)
+            {
+                int brace=Array.FindIndex(tokens,token=>token.Value=="{");
+                if(brace<1)throw new InvalidDataException("Native inheritance header missing");
+                string prefix=before.Kind+before.Id;int header=0;string observed="";
+                while(header<brace&&observed.Length<prefix.Length)observed+=tokens[header++].Value;
+                if(observed!=prefix)throw new InvalidDataException("Native declaration header identity differs");
+                int extends=header<brace&&tokens[header].Value=="extends"?header:-1;
+                if(before.Parent is null)
+                {
+                    if(extends>=0||edit.Value.Length==0)throw new InvalidDataException("Unexpected inheritance delta");
+                    text=text.Insert(tokens[brace].Index," extends "+edit.Value+" ");
+                }
+                else
+                {
+                    if(extends<1||string.Concat(tokens[(extends+1)..brace].Select(token=>token.Value))!=before.Parent)
+                        throw new InvalidDataException("Exact native parent header not proven");
+                    // Preserve trivia: remove exact header tokens; insert the
+                    // replacement at the native extends position when needed.
+                    int start=tokens[extends].Index;
+                    foreach(var token in tokens[extends..brace].Reverse())text=text.Remove(token.Index,token.Length);
+                    if(edit.Value.Length!=0)text=text.Insert(start,"extends "+edit.Value+" ");
+                }
+                var afterParent=new Parser(text,path).ParseElement();
+                if(afterParent.Id!=edit.Id||afterParent.Kind!=before.Kind||afterParent.Parent!=(edit.Value.Length==0?null:edit.Value))
+                    throw new InvalidDataException("Reconstructed inheritance differs");
+                byte[] parentBytes=LegacyRead.Encode(text,LegacyRead.HasBom(original));File.WriteAllBytes(path,parentBytes);files[path]=parentBytes;
+                continue;
+            }
             // Categories/concepts have no compound data body. A statement
             // starts immediately after the outer brace or a semicolon.
             Match? selected=null;
@@ -428,7 +545,7 @@ internal sealed class SemanticDeclarationCreation
             string path=Path.Combine(Path.GetDirectoryName(manifest)!,FileName(item.Name));
             if(files.ContainsKey(path))throw new InvalidDataException("Semantic declaration path collision");
             string source=Source(item,Id(item.Name));var parsed=new Parser(source,path).ParseElement();
-            if(parsed.Kind!=item.Kind||parsed.Id!=Id(item.Name)||parsed.Description!=item.Description||
+            if(parsed.Kind!=item.Kind||parsed.Id!=Id(item.Name)||parsed.Description!=item.Description||parsed.Parent!=item.Parent||
                 (item.Group is null?parsed.Values.Count!=0:parsed.Values.Count!=1||parsed.Values["editorBrowserGroup"].Value.GetString()!=item.Group))
                 throw new InvalidDataException("Semantic declaration reconstruction mismatch");
             byte[] bytes=LegacyRead.Encode(source,false);

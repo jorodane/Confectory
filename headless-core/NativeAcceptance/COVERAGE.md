@@ -262,3 +262,47 @@ reopen 5.85/4.8ms and durable ack 10.95/8ms; 544-byte selected open response,
 15/405 objects. Linux syscall tests confirm no compiler process, project
 DLL opens or original source opens after readiness. Native Windows runtime
 execution of these new slices is not established by a win-x64 build.
+
+### Native metadata inheritance/variation, wider numeric data and implementation references
+
+- `semantic-inheritance`: actual direct single same-kind metadata-only parent
+  reparent/detach, separate classification, native structural/inheritance
+  cycle and wrong-kind/unsafe-ancestry refusal, target-only peer rebut/consent,
+  stale and independent description drafts. Exact atomic variant declaration
+  and parent, private source trivia and root net-revert preserved; selected
+  prior parent Undo after restart writes one new versioned delta.
+- `semantic-lifecycle` additionally confirms a newly added native parent
+  edge prevents closed isolated retirement of its parent, and detach
+  restores eligibility without disturbing prior confirmed data.
+- `wide-data`: a real loaded project containing existing long/float/double
+  data, exact signed64 extrema without JS Number conversion, finite numeric
+  range, malformed/nontext/wrong-authority/stale refusal, independent
+  values and read-only inherited scope; offline replay and real native
+  literal Build/Run verifying signed64 and finite typed values.
+- `typed-relationships`: real native local object–Category use/contain,
+  shared imported-schema and schema-use mutation refused, structural cycle
+  refusal, independent typed data and relation Undo; exact native
+  function-reference implementation ID, wrong contract, function ID and
+  imported-context choices refused. On native Build the linked data
+  catalog reads the selected implementation ID, while the unrelated default
+  function provider still returns its original result. This does not assert
+  that the field activates a callable/runtime provider.
+
+Focused Linux results: inheritance 25.6s after adding real Undo control,
+wider data 24.2s, typed relationships 24.8s, extended lifecycle 29.8s.
+The existing standalone `LegacyDemo direct-data-smoke` and
+`validation-scope-smoke` both passed, including prior direct object
+reference/override, invalid dependency/authority and unrelated semantic
+validation failures. The originally observed function-reference admission
+failure was fixed by distinguishing object-reference reader calls from
+native already-validated function-reference data.
+
+Final cumulative Linux .NET command: **39 PASS / two PERF / 531.0s**,
+70 adopted children reaped, none remaining. 15/405-object admission
+752.873/1419.311ms; warm reopen 3.05/3.35ms; six parallel editable
+28.2/16.9ms; median durable ack 5.3/5.05ms. Selected warm open response
+544 bytes, Save response 132 bytes and journal frame 226 bytes on both.
+No ordinary compiler process, project DLL opens or original source opens
+after readiness. These are unpaired Linux timing samples, not a Windows
+measurement or causal performance improvement claim. Native Windows
+runtime verification of these new sections is outstanding.

@@ -94,7 +94,10 @@ internal sealed record DeclarationInventory(string ProjectFile, string Name,
         foreach (string id in ObjectIds)
         {
             var value = loaded.ReadObject(id);
-            foreach (var field in value.Fields.Where(f => f.Reference is not null))
+            // ReadObject already validates the complete native schema. The
+            // object-reference reader is for object references only, not
+            // function-implementation data that uses the same datum token.
+            foreach (var field in value.Fields.Where(f => f.Kind=="reference"&&f.Reference is not null))
                 _ = loaded.ReadReference(id, field.Name);
             objects.Add(id, value);
         }

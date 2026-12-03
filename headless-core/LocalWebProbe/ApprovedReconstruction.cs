@@ -317,8 +317,9 @@ internal sealed partial record ReconstructionInputs
         return result;
     }
 
-    ReferenceFieldCatalog? referenceFields;
-    internal ReferenceFieldCatalog ReferenceFields()=>referenceFields??=ReferenceFieldCatalog.Admit(this);
+    ReferenceFieldCatalog? referenceFields,functionReferenceFields;
+    internal ReferenceFieldCatalog ReferenceFields(bool includeFunction=false)=>includeFunction?
+        functionReferenceFields??=ReferenceFieldCatalog.Admit(this,true):referenceFields??=ReferenceFieldCatalog.Admit(this);
 
     NominalTypeCatalog? nominalTypes;
     internal NominalTypeCatalog NominalTypes()=>nominalTypes??=NominalTypeCatalog.Admit(this);

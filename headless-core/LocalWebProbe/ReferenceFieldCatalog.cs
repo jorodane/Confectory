@@ -15,14 +15,14 @@ internal sealed class ReferenceFieldCatalog
     readonly Dictionary<RevisionTarget,Entry> entries=[];
     static JsonElement Transport(string id)=>JsonSerializer.SerializeToElement(new Dictionary<string,string>{{"$ref",id}});
 
-    public static ReferenceFieldCatalog Admit(ReconstructionInputs inputs)
+    public static ReferenceFieldCatalog Admit(ReconstructionInputs inputs,bool includeFunction=false)
     {
         var result=new ReferenceFieldCatalog();
         if(!ObjectCreationSpec.Integrated(inputs.Selection?.ObjectSchema))return result;
         // Do not construct another Registry for projects with no reference
         // fields. All candidate validation is admission/replay work only.
         if(!inputs.CatalogManifests().Any(row=>row.Manifest.Elements.Values.Any(locator=>locator.Kind=="schema"&&
-            inputs.CatalogDeclaration(row.Path,locator).Fields.Values.Any(field=>field.Kind=="reference"))))return result;
+            inputs.CatalogDeclaration(row.Path,locator).Fields.Values.Any(field=>(field.Kind=="reference"||includeFunction&&field.Kind=="function")))))return result;
         string root=Path.Combine(PackPaths.Resolve(Path.GetTempPath()),"confectory-reference-catalog-"+Guid.NewGuid().ToString("N"));
         string project=Path.Combine(root,inputs.Selection!.Project);
         byte[] ReadCaptured(string path)
@@ -36,6 +36,11 @@ internal sealed class ReferenceFieldCatalog
         var registry=new Registry(project,new Documents("",statistics,ReadCaptured),statistics);
         var objects=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="object")
             .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"object"))).ToArray();
+        var implementations=includeFunction?registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="implementation")
+            .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"implementation"))).ToArray():[];
+        var targets=registry.Project.Targets.Keys.ToArray();
+        bool DirectCallable(Element candidate)=>candidate.Parent is null&&candidate.Imports.Count==0&&
+            targets.All(target=>candidate.Bodies.ContainsKey(target)||candidate.Bodies.ContainsKey("common"));
         var parents=objects.Select(e=>e.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         // Candidate matching for a particular schema field depends on the
         // declaring namespace, field contract and target, not on object data.
@@ -44,13 +49,15 @@ internal sealed class ReferenceFieldCatalog
         {
             var effective=registry.Effective(owner.Id);
             var fields=SchemaContracts.Fields(registry,owner.Id);
-            foreach(var (name,field) in fields.Where(row=>row.Value.Kind=="reference"&&row.Value.Cardinality=="single"))
+            foreach(var (name,field) in fields.Where(row=>(row.Value.Kind=="reference"||includeFunction&&row.Value.Kind=="function")&&row.Value.Cardinality=="single"))
             {
                 if(!effective.Data.TryGetValue(name,out var datum)||datum.Kind!="reference"||datum.Reference is not { } current)continue;
                 // Same native validation used by the saved-source reader.
-                _=LegacyReferenceReader.Resolve(registry,owner.Id,name);
+                if(field.Kind=="reference")_=LegacyReferenceReader.Resolve(registry,owner.Id,name);
+                else _=SchemaContracts.Validate(registry,owner.Id);
                 bool writable=PackPaths.Namespace(owner.Id)==registry.Project.Namespace&&owner.Parent is null&&!parents.Contains(owner.Id)&&
-                    datum.Origin==owner.Id&&owner.Data.ContainsKey(name);
+                    datum.Origin==owner.Id&&owner.Data.ContainsKey(name)&&
+                    (field.Kind=="reference"||DirectCallable(registry.Get(current,"implementation")));
                 HashSet<string> choices;
                 if(writable)
                 {
@@ -58,8 +65,13 @@ internal sealed class ReferenceFieldCatalog
                     if(!choiceCache.TryGetValue(key,out choices!))
                     {
                         choices=new(StringComparer.Ordinal);
-                        foreach(var candidate in objects)
+                        foreach(var candidate in field.Kind=="reference"?objects:implementations)
                         {
+                            // A function reference is an implementation ID of
+                            // the declared contract, not a function name or a
+                            // runtime handle. Keep import-context-dependent
+                            // implementations out of the writable selector.
+                            if(field.Kind=="function"&&(!DirectCallable(candidate)||candidate.Function!=field.Type))continue;
                             try
                             {
                                 // The existing schema default validation calls
@@ -78,13 +90,14 @@ internal sealed class ReferenceFieldCatalog
                     if(!choices.Contains(current))throw new InvalidDataException("Current reference missing from validated choices");
                 }
                 else choices=new(StringComparer.Ordinal){current};
-                result.entries.Add(new(owner.Id,name),new(new(name,Type,writable,Transport(current),ReferenceSchema:field.Type),choices));
+                result.entries.Add(new(owner.Id,name),new(new(name,Type,writable,Transport(current),ReferenceSchema:field.Type,ReferenceKind:field.Kind=="function"?"function":null),choices));
             }
         }
         return result;
     }
 
     public bool HasFields=>entries.Count!=0;
+    public bool HasFunctionFields=>entries.Values.Any(entry=>entry.Field.ReferenceKind=="function");
     public TargetProjectField[] Fields(string id)=>entries.Where(row=>row.Key.ObjectId==id).Select(row=>row.Value.Field).ToArray();
     public string[] Choices(RevisionTarget target)=>entries.TryGetValue(target,out var entry)?entry.Choices.Order(StringComparer.Ordinal).ToArray():[];
     public bool Valid(RevisionTarget target,JsonElement value)=>entries.TryGetValue(target,out var entry)&&entry.Field.Writable&&
@@ -92,10 +105,10 @@ internal sealed class ReferenceFieldCatalog
         reference.ValueKind==JsonValueKind.String&&entry.Choices.Contains(reference.GetString()!);
     public void VerifyProjection(IEnumerable<TargetProjectObject> objects)
     {
-        var present=objects.SelectMany(item=>item.Fields.Where(f=>f.Type==Type||f.ReferenceSchema is not null)
+        var present=objects.SelectMany(item=>item.Fields.Where(f=>f.Type==Type||f.ReferenceSchema is not null||f.ReferenceKind is not null)
             .Select(f=>(Target:new RevisionTarget(item.Id,f.Name),Field:f))).ToDictionary(row=>row.Target,row=>row.Field);
         if(present.Count!=entries.Count||entries.Any(row=>!present.TryGetValue(row.Key,out var field)||
-            field.Type!=Type||field.ReferenceSchema!=row.Value.Field.ReferenceSchema||field.Writable!=row.Value.Field.Writable||
+            field.Type!=Type||field.ReferenceSchema!=row.Value.Field.ReferenceSchema||field.ReferenceKind!=row.Value.Field.ReferenceKind||field.Writable!=row.Value.Field.Writable||
             field.EnumId is not null||!JsonElement.DeepEquals(field.Value,row.Value.Field.Value)))
             throw new InvalidDataException("Captured reference projection differs");
     }

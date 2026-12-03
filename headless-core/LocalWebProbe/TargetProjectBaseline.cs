@@ -6,15 +6,18 @@ using Confectory.Headless.Legacy;
 
 internal sealed record TargetProjectField(string Name, string Type, bool Writable, JsonElement Value,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? EnumId=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReferenceSchema=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReferenceSchema=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReferenceKind=null);
 internal sealed record TargetProjectObject(string Id, TargetProjectField[] Fields);
 internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReferenceProjection=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReferenceProjection=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FunctionReferenceProjection=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
     public static bool Valid(string type, JsonElement value) => type switch
     {
+        "long" or "float" or "double" => WideNumeric.Valid(type,value),
         "int" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
         "string" => value.ValueKind == JsonValueKind.String,
         SchemaAddTarget.Type => SchemaAddTarget.Shape(value),
@@ -105,24 +108,29 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     {
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var nominal=reconstruction?.Selection is not null?reconstruction.NominalTypes():null;
-        var references=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)?reconstruction!.ReferenceFields():null;
+        var references=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)?reconstruction!.ReferenceFields(includeFunction:true):null;
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
                 (!ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)||item.Parent is null);
             var scalar = item.Fields
                 .Where(field => field is { Kind: "general", Cardinality: "single", HasValue: true } &&
-                    field.Scalar is { } value && Valid(field.Type, value))
+                    field.Scalar is { } value && !WideNumeric.Type(field.Type)&&Valid(field.Type, value))
                 .Select(field => new TargetProjectField(field.Name, field.Type,
                     ownedLeaf && field.DatumOrigin == item.Id && AdmissibleEdit(field.Type, field.Scalar!.Value),
                     field.Scalar!.Value))
                 .ToArray();
+            var wide=item.Fields.Where(field=>field is {Kind:"general",Cardinality:"single",HasValue:true}&&WideNumeric.Type(field.Type)&&
+                field.Scalar is { } value&&WideNumeric.Transport(field.Type,value) is not null)
+                .Select(field=>new TargetProjectField(field.Name,field.Type,
+                    ownedLeaf&&field.DatumOrigin==item.Id&&ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),
+                    WideNumeric.Transport(field.Type,field.Scalar!.Value)!.Value));
             var enums=item.Fields.Where(field=>field is {Kind:"enum",Cardinality:"single",HasValue:true}&&
                 field.Scalar is { } value&&nominal?.Find(field.Type)?.Contains(value)==true)
                 .Select(field=>new TargetProjectField(field.Name,"enum",
                     ownedLeaf&&field.DatumOrigin==item.Id&&nominal!.Writable(new(item.Id,field.Name),field.Type,field.Scalar!.Value),
                     field.Scalar!.Value,field.Type));
-            return new TargetProjectObject(item.Id, [..scalar,..enums,..references?.Fields(item.Id)??[]]);
+            return new TargetProjectObject(item.Id, [..scalar,..wide,..enums,..references?.Fields(item.Id)??[]]);
         }).ToArray();
         OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
         var graphs=reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope
@@ -159,7 +167,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, creation.Descriptor()] };
         }
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -198,7 +206,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
-    public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields():null;
+    public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields(FunctionReferenceProjection):null;
     public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references)=>
         field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value)==true:
         field.EnumId is { } id?field.Type=="enum"&&nominal?.Valid(id,value)==true:AdmissibleEdit(field.Type,value);
@@ -215,13 +223,15 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
         else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))
             throw new InvalidDataException("Enum projection requires approved captured contracts");
+        if(baseline.FunctionReferenceProjection&&!baseline.ReferenceProjection)
+            throw new InvalidDataException("Function references require admitted reference projection");
         if(baseline.ReferenceProjection)
         {
             var references=baseline.ReferenceFields();
-            if(references is null||!references.HasFields)throw new InvalidDataException("Approved reference projection required");
+            if(references is null||!references.HasFields||references.HasFunctionFields!=baseline.FunctionReferenceProjection)throw new InvalidDataException("Approved reference projection required");
             references.VerifyProjection(baseline.Objects);
         }
-        else if(baseline.Objects.Any(item=>item.Fields.Any(f=>f.Type==ReferenceFieldCatalog.Type||f.ReferenceSchema is not null)))
+        else if(baseline.Objects.Any(item=>item.Fields.Any(f=>f.Type==ReferenceFieldCatalog.Type||f.ReferenceSchema is not null||f.ReferenceKind is not null)))
             throw new InvalidDataException("Reference projection requires an admitted reference catalog");
         var graphs=baseline.Graphs();
         var graphIds=graphs.Select(row=>row.Compound.ObjectId).ToHashSet(StringComparer.Ordinal);

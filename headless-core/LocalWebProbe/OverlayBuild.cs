@@ -204,8 +204,10 @@ internal static class OverlayBuild
             var deleted = creation?.ImportedDeleted(journal) ?? [];
             var deletedIds=deleted.ToHashSet(StringComparer.Ordinal);
             var edits = descriptors.Where(pair => !deletedIds.Contains(pair.Key.ObjectId) && pair.Value.Writable && !SemanticDeclarationCreation.IsMetadata(pair.Key) && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
-                .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone(), pair.Value.EnumId,pair.Value.ReferenceSchema))
-                .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
+                .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone(), pair.Value.EnumId,pair.Value.ReferenceSchema,pair.Value.ReferenceKind,pair.Value.Type))
+                .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After))
+                .Select(pair=>(pair.Key,Before:WideNumeric.ForBuild(pair.Type,pair.Before),After:WideNumeric.ForBuild(pair.Type,pair.After),
+                    pair.EnumId,pair.ReferenceSchema,pair.ReferenceKind)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
                 .Where(item => item.Value.ValueKind != JsonValueKind.Null).ToArray();
@@ -245,11 +247,11 @@ internal static class OverlayBuild
                 var read = new LegacyRead(manifest, rawReader: ReadCaptured);
                 var (objectPath, objectBytes) = edit.ReferenceSchema is null?
                     LegacyScalarEdit.Prepare(read, edit.Key.ObjectId, edit.Key.FieldId, edit.After,edit.EnumId):
-                    LegacyDirectDataEdit.Prepare(read,edit.Key.ObjectId,edit.Key.FieldId,edit.After);
+                    LegacyDirectDataEdit.Prepare(read,edit.Key.ObjectId,edit.Key.FieldId,edit.After,edit.ReferenceKind=="function");
                 var changes = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [objectPath] = objectBytes };
                 var candidate = new LegacyRead(manifest, changes, ReadCaptured);
                 if(edit.ReferenceSchema is null)LegacyScalarEdit.VerifyEdits(candidate, changes,edit.EnumId);
-                else LegacyDirectDataEdit.Verify(read,candidate,edit.Key.ObjectId,edit.Key.FieldId,edit.After,objectPath,objectBytes);
+                else LegacyDirectDataEdit.Verify(read,candidate,edit.Key.ObjectId,edit.Key.FieldId,edit.After,objectPath,objectBytes,edit.ReferenceKind=="function");
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }
@@ -388,7 +390,7 @@ internal static class OverlayBuild
             {
                 var actual=snapshot.Registry!.Get(semanticSpec!.DeclarationId(declaration),declaration.Kind);
                 var folder=semanticEdits.SingleOrDefault(edit=>edit.Id==actual.Id&&edit.Field==SemanticDeclarationCreation.Folder);
-                if(actual.Description!=declaration.Description||actual.Parent is not null||
+                if(actual.Description!=declaration.Description||actual.Parent!=declaration.Parent||
                     actual.Values.Count!=(declaration.Group is null?0:1)+(folder is null?0:1)||
                     (declaration.Group is not null&&actual.Values["editorBrowserGroup"].Value.GetString()!=declaration.Group))
                     throw new InvalidDataException("Reconstructed semantic declaration differs");
@@ -402,6 +404,11 @@ internal static class OverlayBuild
                     var refs=SemanticDeclarationCreation.RelationKind(relationTarget)=="contain"?actual.Contains:actual.Uses;
                     if(refs.Count(edge=>edge.Id==SemanticDeclarationCreation.RelationDestination(relationTarget))!=(edit.Value=="true"?1:0))
                         throw new InvalidDataException("Confirmed native relation reconstruction differs");
+                    continue;
+                }
+                if(edit.Field==SemanticDeclarationCreation.Parent)
+                {
+                    if(actual.Parent!=(edit.Value.Length==0?null:edit.Value))throw new InvalidDataException("Confirmed native inheritance differs");
                     continue;
                 }
                 if(edit.Field==SemanticDeclarationCreation.Description?actual.Description!=edit.Value:

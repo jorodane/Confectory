@@ -18,7 +18,7 @@ internal static class LegacyDirectDataEdit
 {
     private static readonly Regex ReferenceToken = new(@"\G[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*::[A-Za-z_][A-Za-z_0-9]*", RegexOptions.CultureInvariant);
 
-    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string id, string field, JsonElement value)
+    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string id, string field, JsonElement value,bool functionReference=false)
     {
         var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required for direct data Save");
         if (PackPaths.Namespace(id) != registry.Project.Namespace)
@@ -26,11 +26,13 @@ internal static class LegacyDirectDataEdit
         var local = registry.Get(id, "object");
         var fields = SchemaContracts.Fields(registry, id);
         if (!fields.TryGetValue(field, out var contract) || contract.Cardinality != "single" ||
-            !(contract.Kind == "reference" || contract.Kind == "general" &&
+            (functionReference&&contract.Kind!="function")||
+            !(contract.Kind == "reference" || functionReference&&contract.Kind=="function" || contract.Kind == "general" &&
                 contract.Type is "bool" or "int" or "long" or "float" or "double" or "string"))
             throw new InvalidOperationException("Existing effective single primitive or object-reference schema field required");
         var requested = SchemaContracts.FromTransport(value, id);
-        if (requested.Kind != contract.Kind)
+        string expectedKind=functionReference?"reference":contract.Kind;
+        if (requested.Kind != expectedKind)
             throw new InvalidOperationException("Requested value does not match the data field kind");
 
         string path = read.ElementPath(id);
@@ -39,7 +41,7 @@ internal static class LegacyDirectDataEdit
         string edited;
         if (local.Data.TryGetValue(field, out var datum))
         {
-            if (datum.Kind != contract.Kind)
+            if (datum.Kind != expectedKind)
                 throw new InvalidOperationException("Existing direct value has an unsupported shape");
             int start = LegacyScalarEdit.Offset(text, datum.Loc);
             var token = (datum.Kind == "reference" ? ReferenceToken : LegacyScalarEdit.ScalarToken).Match(text, start);
@@ -67,11 +69,11 @@ internal static class LegacyDirectDataEdit
     }
 
     internal static void Verify(LegacyRead baseline, LegacyRead candidate, string owner, string field,
-        JsonElement value, string path, byte[] bytes)
+        JsonElement value, string path, byte[] bytes,bool functionReference=false)
     {
         // Reconstruct the single allowed substitution/insertion from the exact
         // baseline. No general text diff can authorize unrelated changes.
-        var exact = Prepare(baseline, owner, field, value);
+        var exact = Prepare(baseline, owner, field, value,functionReference);
         if (exact.Path != path || !exact.Bytes.AsSpan().SequenceEqual(bytes) ||
             !candidate.Read(path).AsSpan().SequenceEqual(bytes))
             throw new InvalidDataException("Candidate is not the exact requested data edit");

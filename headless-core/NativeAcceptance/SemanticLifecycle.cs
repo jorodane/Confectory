@@ -66,9 +66,16 @@ sealed partial class Scenarios
             await q.Confirm(created,desc,"Created, retained");
             That((await p.Eval("!windows.get("+J(empty)+").semanticRetired&&!"+Page.State(empty,desc)+".input.disabled"))!.GetValue<bool>(),"Undo did not restore editable declaration");
             await ProposeRefusal(p,empty,presence,2,409,"stale_revision");
+            // A newly confirmed inheritance edge must prevent retirement of
+            // its parent, even though the original proof found it isolated.
+            await p.Save(created,"$extends",empty,empty);await q.Confirm(created,"$extends",empty);
+            var before=Snapshot(store);await p.Input(empty,presence,"false");await p.Button(empty,presence,"선언 삭제 저장");
+            await p.Wait(Page.State(empty,presence)+".state.textContent.includes('semantic_dependency')");Same(store,before);
+            await p.Button(empty,presence,"초안 취소");
+            await p.Save(created,"$extends","","");await q.Confirm(created,"$extends","");
         }
-        That(Frames(store).Count==revision+2,"Undo should be one commit per declaration group");
-        var restored=await Build(store,revision+2,digest,"portable",authored:false);
+        That(Frames(store).Count==revision+4,"Two group Undo commits and two native parent edge commits expected");
+        var restored=await Build(store,revision+4,digest,"portable",authored:false);
         try
         {
             string output=restored["output"].S();

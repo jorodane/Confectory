@@ -138,11 +138,28 @@ internal sealed class SemanticProjectCatalog
         back.RemoveAll(edge=>edge.RelationKind==reverseKind&&edge.Id==id);
         if(present){forward.Add(new(relation,destination,kinds[destination]));back.Add(new(reverseKind,id,kinds[id]));}
     }
-    public JsonElement SemanticDefinition(string id,bool editableDescription,bool editableFolder)
+    public void SetParent(string id,string parent)
+    {
+        if(relations.TryGetValue(id,out var outgoing))
+        {
+            foreach(var prior in outgoing.Where(edge=>edge.RelationKind=="extends").ToArray())
+                if(relations.TryGetValue(prior.Id,out var reverse))
+                    reverse.RemoveAll(edge=>edge.RelationKind=="derived"&&edge.Id==id);
+            outgoing.RemoveAll(edge=>edge.RelationKind=="extends");
+        }
+        if(provenance.TryGetValue(id,out var origin))
+            provenance[id]=(origin.Owner,origin.Ownership,parent.Length!=0);
+        if(parent.Length==0)return;
+        if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
+        if(!relations.TryGetValue(parent,out var back))relations.Add(parent,back=[]);
+        forward.Add(new("extends",parent,kinds[parent]));back.Add(new("derived",id,kinds[id]));
+    }
+    public JsonElement SemanticDefinition(string id,bool editableDescription,bool editableFolder,bool editableParent=false)
     {
         var value=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(definitions[id].Value.GetString()!)!;
         if(editableDescription)value.Remove("description");
         if(editableFolder)value.Remove("explicitFolder");
+        if(editableParent)value.Remove("parent");
         value.Remove("uses");value.Remove("contains"); // live navigation is authoritative
         return Text(value);
     }
@@ -179,7 +196,7 @@ internal sealed class SemanticProjectCatalog
         var operations=new List<string>{"inspect"};
         if(writer)
         {
-            if(fields.Any(field=>field.Writable&&field.Type is "int" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type))operations.Add("save-value");
+            if(fields.Any(field=>field.Writable&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type))operations.Add("save-value");
             if(fields.Any(field=>field.Writable&&field.Type==AuthoredSourceTarget.Type))operations.Add("save-source");
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
             if(fields.Any(field=>field.Type is SchemaAddTarget.Type or SchemaAddTarget.CreateType))operations.Add("add-schema-field");

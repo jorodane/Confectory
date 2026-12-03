@@ -28,7 +28,7 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
                 return semantic.ValidateCreation(commit,state);
             if(commit.Changes.Any(change=>SemanticDeclarationCreation.IsMetadata(change.Target)))
                 return commit.Changes is [var edit]&&semantic.ValidMetadata(edit.Target,edit.Value)&&
-                    (state.ContainsKey(edit.Target)||semantic.CanCreateFolder(edit.Target,edit.Value)||semantic.CanCreateRelation(edit.Target,edit.Value)||semantic.CanCreatePresence(edit.Target,edit.Value));
+                    (state.ContainsKey(edit.Target)||semantic.CanCreateFolder(edit.Target,edit.Value)||semantic.CanCreateRelation(edit.Target,edit.Value)||semantic.CanCreatePresence(edit.Target,edit.Value)||semantic.CanCreateParent(edit.Target,edit.Value));
             if(commit.Changes.Any(change=>change.Target.FieldId.StartsWith("semantic:create:",StringComparison.Ordinal)||
                 change.Target.FieldId is SemanticDeclarationCreation.Description or SemanticDeclarationCreation.Group||
                 change.Target.FieldId=="$declaration"&&change.Value.ValueKind==System.Text.Json.JsonValueKind.String&&change.Value.GetString()!.StartsWith("semantic:",StringComparison.Ordinal)))return false;
