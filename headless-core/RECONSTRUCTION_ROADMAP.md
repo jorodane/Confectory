@@ -466,3 +466,15 @@ keyed presentation and focused draft preservation. No new authoring
 model or server window state. Remaining B03/B05: broader device/IME
 validation, native arbitrary cell topology moves/copy and unsupported
 private/async graph contracts; richer product home/run/output surface.
+
+Validation: uninterrupted Linux NativeAcceptance 60 PASS / 1438.7s,
+143 owned descendants reaped, zero remaining; ordinary original-source,
+compiler and DLL audit passed, unchanged 226B frame and zero cached
+reopen traffic. Actual floating-pointer and nested branch visual
+scenarios verified. New layout introduces small measured browser
+presentation overhead (405 six-open median 53.1ms vs prior 19.15ms,
+separate acceptance samples). Win-x64 NativeAcceptance, LocalWebProbe
+and LegacyDemo cross-builds passed with zero warnings/errors; native
+Windows runtime unverified. Exact v821 Library reference transfer
+returned proxy tunnel HTTP 403, so no local archive/pixel comparison
+is claimed; retain the v821 baseline and source behavior.

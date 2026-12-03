@@ -905,3 +905,28 @@ Build/Run observes the saved authored code. The existing native branch
 scenario additionally verifies nested child controls and explicit
 true/false port identities. Synthetic browser screenshot evidence
 is recorded in the test evidence directory only, not committed.
+
+Final focused floating test passed in 21.1s and native branch in
+38.3s; an earlier snap assertion erroneously expected the viewport
+margin when the adjacent panel was closer. Both exact 8px adjacency
+and viewport margin now have actual pointer assertions. The final
+revision completed uninterrupted Linux NativeAcceptance
+**60 PASS / 1438.7s**, 143 owned descendants reaped, zero remaining.
+Ordinary source/compiler/project DLL syscall audit passed.
+15/405-object median durable ACK 7.1/5.15ms (p95 729.1/681.1ms),
+first editable 30.4/22.9ms, six parallel first editable 48.75/53.1ms,
+warm reopen 3.9/3.15ms, peer visible 178.7/177.5ms. Scalar journal
+frame 226B, response 132B, selected read 803B and zero cached reopen
+network bytes. Compared with the immediately preceding separate
+acceptance run, the new default floating presentation incurs
+additional browser layout cost (405 six-open median 19.15 -> 53.1ms,
+warm reopen 0.6 -> 3.15ms); this is not a paired benchmark or a claim
+of unchanged render latency. The confirmed Save/storage contract and
+network payload remain unchanged.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed, zero warnings/errors. Native Windows runtime is unverified.
+The exact v821 archive transfer was prepared successfully via Library,
+but the supported transfer returned proxy tunnel HTTP 403; no local
+archive or verified SHA was obtained. The implementation uses the
+documented v821 behavior and existing native graph, not an asserted
+pixel match to the archive.
