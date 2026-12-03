@@ -872,3 +872,20 @@ panel order/collapse/width/active state after a source-offline restart.
 The explicitly built and executed native project contains the confirmed
 value; original bytes are preserved. No arbitrary browser execution
 or parallel editor model is introduced.
+
+Focused functional workspace passed in 20.7s; the existing semantic
+navigation scenario passed in 49.7s before the final full run. Full
+uninterrupted Linux NativeAcceptance **59 PASS / 1402.9s**, 140 owned
+descendants reaped, zero remaining. Ordinary source/compiler/project
+DLL syscall audit passed. Median durable ACK for 15/405 objects:
+6.45/5.45ms; p95 690.5/792.4ms. Warm reopen 0.6/0.6ms with zero
+network bytes; six parallel first-editable 18.9/19.15ms. Scalar
+journal frame 226B and response 132B unchanged. The new
+authorized semantic catalog metadata increased the 405-object connect
+payload from 92,956B to 118,024B and selected read from 742B to 803B;
+connect medians 142.7ms previously and 183.45ms in this run. These
+are observations from separate acceptance runs, not paired benchmarks.
+No eager object-value download or new source observation occurs, and
+the browser bounds visible Finder rows to 48.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed, zero warnings/errors. Native Windows execution is unverified.

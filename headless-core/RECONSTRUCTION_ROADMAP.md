@@ -446,3 +446,12 @@ No server panel state or extra source reads. Keep explicit host-approved
 Build/Run. Remaining: free-floating pointer placement/resize/snap,
 multi-selection real data sheets, comprehensive function-cell visual
 editor, native project home and explicit Run/Stop/output presentation.
+
+Validation: uninterrupted Linux NativeAcceptance 59 PASS / 1402.9s,
+140 owned descendants reaped, zero remaining. Unchanged scalar journal
+frame 226B, zero cached panel traffic, ordinary original-source/compiler/
+project DLL audit passed. The richer authorized catalog increases
+initial metadata bytes; it does not add ordinary Save or open/close
+source reads. Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo
+cross-builds passed with zero warnings/errors; native Windows runtime
+unverified. See NativeAcceptance/COVERAGE.md for measured payloads.
