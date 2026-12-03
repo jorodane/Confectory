@@ -329,3 +329,11 @@ grouped removal/Undo. Next: actual native ref/out local storage,
 definite-assignment and return/export dataflow, wider control-flow
 profiles, and explicit typed connected migration with stronger consumer
 proof. Do not claim arbitrary authored-code ABI rewriting.
+
+Validation: uninterrupted Linux NativeAcceptance **51 PASS / 1027.2s**,
+96 descendants reaped and zero remaining. Ordinary syscall audit passed
+(no source opens, compiler executions or project DLL opens after
+readiness); 226B scalar frames and zero warm panel traffic. Win-x64
+NativeAcceptance, LocalWebProbe and LegacyDemo builds passed with zero
+warnings/errors; native Windows runtime not yet rerun. See
+NativeAcceptance/COVERAGE.md for measured timings and concrete scope.

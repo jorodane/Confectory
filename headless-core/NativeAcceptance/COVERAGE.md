@@ -642,3 +642,33 @@ and response 132B unchanged. Initial catalog includes new eligible
 attachment affordances (11054/92956B). Linux ordinary syscall audit
 reports zero original source opens, compiler executions and project DLL
 opens after readiness. These are observations, not a timing improvement.
+
+### Connected named contract permutation and native conditional flow
+
+`connected-contract-migration` exercises a native admitted closed-source
+project with a linked function, active and archived call cells in distinct
+graphs, and real Build/Run returning 58 before and after changing parameter
+order. The peer's argument draft can rebut or consent without transmitting
+its content; the commit is exactly one four-change frame. The current
+named bindings and later independent argument Save (including the
+separately edited bonus) survive grouped Undo. Wrong name, stale input
+and opaque confirmed source disable unsafe migration. Native source files
+remain unchanged, including across restart.
+`native-branch` exercises true/false exclusive native lowering, editable
+condition and independent branch body, descendant conflict, grouped
+removal and restart Undo with actual Build/Run; the untaken branch does
+not execute. The supported branch is a bounded nested conditional with
+bool condition and void code children, not arbitrary control-flow wiring.
+
+Uninterrupted Linux NativeAcceptance completed **51 PASS / 1027.2s**,
+96 owned descendants reaped, zero remaining. Linux ordinary syscall audit
+passed: zero original source opens, compiler executions and project DLL
+opens after readiness. Win-x64 NativeAcceptance, LocalWebProbe and
+LegacyDemo cross-builds all passed with zero warnings/errors; native
+Windows execution of this revision remains unverified.
+15/405 local objects: median warm reopen 0.4/0.35ms (zero panel traffic),
+first editable 10.55/9.9ms, six parallel 92.05/23.7ms, durable ACK
+6.65/6.3ms (p95 789.9/631.3ms), peer visible 177.7/180.9ms.
+Scalar frame 226B, response 132B, first selected read 742B at both
+sizes; initial catalog response 11054/92956B. This is a regression
+observation, not a paired speedup or latency guarantee.
