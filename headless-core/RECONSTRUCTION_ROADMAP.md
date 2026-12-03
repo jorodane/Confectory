@@ -524,3 +524,15 @@ Outstanding B02/B05/B06 includes original generated code previews,
 multiselection/category creation presets, full typed context contracts,
 receiver/parameter mapping, effect semantics, and instant calculation
 tables. No visual archive comparison or native Windows execution claimed.
+
+Validation of implementation `c51f05d5`: full uninterrupted Linux
+NativeAcceptance **62 PASS**, 1563.4 seconds, 146 reaped descendants,
+zero remaining. Targeted Finder test 23.6 seconds. Ordinary Save
+syscall audit passed (no compiler/project DLL or original source reads).
+15/405-object medians: first editable 23.15/31.2 ms, six parallel
+37.8/59.45 ms, warm reopen 4.3/3.35 ms, durable ack 7.2/4.95 ms,
+peer visible 173.25/171.65 ms, 226-byte journal frame in both.
+The paired sample's durable-ack p95 was 829.4/807.1 ms; do not interpret
+medians as latency guarantees. NativeAcceptance, LocalWebProbe and
+LegacyDemo win-x64 cross-builds all passed; Windows native runtime
+remains unverified for this slice.
