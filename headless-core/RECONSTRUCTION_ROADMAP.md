@@ -406,3 +406,10 @@ fixed local type/storage-kind policy. Next native structural gap:
 execution enum member metadata/source reapply with exact definition
 hashes and dynamic stable port identity; explicit async contract
 authoring, private frames and broader native declaration operations.
+
+Validation: uninterrupted Linux NativeAcceptance 57 PASS / 1374.8s,
+132 descendants reaped, zero remaining; ordinary source/compiler/DLL
+audit passed, scalar frame 226B, zero cached panel traffic.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed with zero warnings/errors, native Windows runtime unverified.
+See NativeAcceptance/COVERAGE.md.

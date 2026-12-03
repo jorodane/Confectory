@@ -783,3 +783,45 @@ observations, not a paired speed improvement or latency guarantee.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 passed with zero warnings/errors; no native Windows execution of
 this revision.
+
+### Native Set cells and optional connection lifecycle
+
+`set-cells` creates a native Set of an explicit local and another Set
+of an existing alias with independent exact value bindings. No C# node
+record is created; the receipt has one structural change. Incompatible
+literal type and missing target are refused. Real repeated CLR result
+`20,20,20` demonstrates assignment to both storage locations; a peer's
+value draft rebuts deletion and grouped removal changes the execution
+to `8,20,8`. Even after both referencing Set cells are archived,
+deleting the required local is refused by retained graph proof.
+Restoration after source-offline replay returns `20,20,20`; original
+files remain byte-identical.
+
+Extended `flow-routes` disconnects an existing native enum case and
+async completion edge, confirms absence rather than a synthetic
+destination, then creates a previously unconnected native default or
+reconnects the completion using an existing typed route. It verifies
+selected default and awaited completion order in real Run, restores
+prior absence via Undo, then restores the original captured edge
+triples in original relative order. Earlier stale/rebuttal and prior
+destination Undo tests remain. This edits connections to native
+declared ports, not enum member or async contract definitions. The
+fixed local type/storage kind rule remains as documented in the
+original native specification.
+
+Initial focused attempts exposed an unfinished Set draft resetting
+to the code mode, stale build output from concurrent build invocations,
+and an overly strict JSON property order assertion. After correcting
+the UI, force rebuilding and comparing exact ordered edge triples,
+focused set-cells and flow-routes succeeded (58.4s/130.3s). The final
+checkpoint then completed one uninterrupted Linux NativeAcceptance
+**57 PASS / 1374.8s**, 132 owned descendants reaped, zero remaining.
+Ordinary syscall audit: zero original source opens, compiler
+executions and project DLL opens after readiness.
+15/405 object medians: warm reopen 0.3/0.3ms, six parallel 21.2/25.25ms,
+durable ACK 7.95/5.7ms (p95 994.9/838.2ms), peer visible 171.6/177.25ms.
+Scalar frame 226B, response 132B, selected read 742B, zero cached
+panel traffic. These are regression observations, not a paired
+improvement or latency guarantee.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed, zero warnings/errors. Native Windows runtime is unverified.
