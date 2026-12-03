@@ -839,3 +839,22 @@ branches, preserves the previous private successful output on an
 invalid later C# body, and requires exact authored approval. Parent/member
 draft conflict decisions are entirely local; confirmed source/graph
 bytes are reconstructed only in the private build tree.
+
+The focused scenario exposed a grouped body event that lacked its
+proposal identity: the receiving UI incorrectly cleared a consenting
+peer's draft. The publication now carries the exact proposal ID; the
+same browser test verifies the peer retains its independent draft.
+Final focused verification passed in 90.4s, including an isolated Linux
+syscall audit (zero original-source opens, compiler execution or project
+DLL opens after readiness), identical-body reapplication and native
+CS0117 for a removed member named by the saved body.
+
+Uninterrupted Linux NativeAcceptance: **58 PASS / 1410.7s**, 140 owned
+descendants reaped, zero remaining. Whole-suite ordinary source/compiler/
+DLL syscall audit passed. 15/405 object median durable save ACK
+6.75/6.2ms (p95 707.8/811.9ms), warm reopen 0.4/0.3ms, peer visible
+179.1/186.1ms. Scalar frame 226B, response 132B, selected read 742B, zero
+cached panel traffic. These are regression observations, not a paired
+improvement or latency guarantee.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed, zero warnings/errors. Native Windows runtime is unverified.
