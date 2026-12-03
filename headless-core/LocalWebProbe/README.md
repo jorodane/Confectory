@@ -3655,3 +3655,42 @@ shapes, dependency/import contexts and ambiguous contracts are refused.
 Ordinary saves continue to append confirmed deltas without source-file
 writes, C# compilation or project DLL work. See NativeAcceptance
 `imported-storage` and `imported-control-flow`.
+
+### Native local lifetime and existing execution-route editing
+
+The serial root local form `$local-new` accepts a stable native ID, display
+name, primitive type, and explicit initializer or alias source. For
+example `{"id":"count","name":"Count","type":"int","initial":{"constant":0}}`
+or `{"id":"borrowed","name":"Borrowed","type":"int","source":{"input":"n"}}`.
+The source may instead select an existing typed native output by its
+node/optional output name. This is a local draft in the browser; the
+preflight only identifies the new local's stable operation target.
+The exact native grammar and existing lowering validate the declaration
+and every retained/visible graph. Aliases are admitted only on native
+alias-capable profiles. No implicit graph conversion or name/type
+inference occurs. Confirmed local declarations become independently
+editable storage selections for existing supported call/output/set
+binding operations. Removing a used local is refused, including use in
+retained cells. A removal is one presence receipt; restoring the same ID
+restores the latest confirmed initializer or alias source, rather than
+the original baseline. Removed IDs are not reusable for new declarations.
+
+Small existing owned switch/async roots (up to 16 nodes and 32 explicit
+edges) expose native route destination selections. Stable targets are
+`$route:<from>:<port>` for existing next, case, default or completion
+ports. Candidate destinations are native node/exit/return IDs admitted
+by the original lowering; the current entire graph is revalidated when
+an explicit route change is committed. Exact previous destination is
+available for Undo and replay. For the first bounded path, route changes
+in the same graph conservatively share structural dependencies; authored
+cell text drafts remain independent. The original record hashes,
+enum members, completion contract and port set never change. Empty
+switch case return and changed Task completion route are tested through
+real native Build/Run; no invented execution model or synchronous
+adapter is used.
+
+This does not yet author new set cells or local metadata/type/role
+migration, add/remove enum members/ports or async contracts, create
+arbitrary new async/switch frames, or edit larger/private/imported
+opaque routes. Existing unsupported contexts retain protected topology.
+NativeAcceptance `local-lifecycle` and `flow-routes` cover this slice.

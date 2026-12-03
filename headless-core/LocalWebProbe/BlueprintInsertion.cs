@@ -12,6 +12,80 @@ internal sealed class BlueprintInsertion
     public const string Type="insert-code";
     public const string PresenceType="cell-presence";
     public const string BindingType="call-binding";
+    public const string LocalForm="$local-new",LocalCreateType="local-create",LocalPresenceType="local-presence";
+    const string LocalPrefix="$local-create:",LocalPresencePrefix="$local-presence:";
+    (Guid Commit,JsonObject Declaration)? preparedLocal;
+    public bool SupportsLocalCreation=>serial is not null&&expanded["profile"]?.ToString() is FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile
+        or FeatureBlueprint.ExternalRefsProfile or FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile;
+    RevisionTarget LocalCreation(string id)=>new(observed.Implementation,LocalPrefix+id);
+    RevisionTarget LocalPresence(string id)=>new(observed.Implementation,LocalPresencePrefix+id);
+    string? LocalName(RevisionTarget target)=>SupportsLocalCreation&&target.ObjectId==observed.Implementation&&target.FieldId.StartsWith(LocalPrefix,StringComparison.Ordinal)&&
+        System.Text.RegularExpressions.Regex.IsMatch(target.FieldId[LocalPrefix.Length..],@"\A[A-Za-z_][A-Za-z_0-9.-]{0,63}\z")?target.FieldId[LocalPrefix.Length..]:null;
+    public bool IsLocalCreation(RevisionTarget target)=>LocalName(target) is not null;
+    Binding? LocalForPresence(RevisionTarget target)=>target.ObjectId==observed.Implementation&&target.FieldId.StartsWith(LocalPresencePrefix,StringComparison.Ordinal)&&
+        bindings.GetValueOrDefault(new(target.ObjectId,"$local-binding:"+target.FieldId[LocalPresencePrefix.Length..])) is {LocalId:not null} local?local:null;
+    public bool IsLocalPresence(RevisionTarget target)=>SupportsLocalCreation&&LocalForPresence(target) is not null;
+    bool LocalPresent(Binding binding,Func<RevisionTarget,RevisionValue?> get)=>binding.LocalId is null||get(LocalPresence(binding.LocalId))?.Value.GetBoolean()!=false;
+    public IEnumerable<RevisionTarget> LocalPresenceTargets()=>SupportsLocalCreation?bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalPresence(binding.LocalId!)):[];
+    public RevisionValue LocalPresenceValue(RevisionTarget target,RevisionJournal journal)=>journal.Contains(target)?journal.Get(target):new(0,JsonSerializer.SerializeToElement(true));
+    JsonObject? LocalDeclaration(RevisionTarget target,JsonElement value)
+    {
+        if(LocalName(target) is not { } id||expanded["locals"]?.AsArray().Any(row=>row?["id"]?.ToString()==id)==true||
+            (expanded["locals"]?.AsArray().Count??0)>=64||!(ExactKeys(value,"name","type","initial")||ExactKeys(value,"name","type","source"))||
+            value.GetProperty("name").ValueKind!=JsonValueKind.String||value.GetProperty("name").GetString() is not {Length:>0 and <=256} name||string.IsNullOrWhiteSpace(name)||
+            value.GetProperty("type").ValueKind!=JsonValueKind.String||value.GetProperty("type").GetString() is not { } type||!Primitive(type))return null;
+        bool alias=value.TryGetProperty("source",out var binding);
+        if(!alias)binding=value.GetProperty("initial");
+        if(alias)
+        {
+            if(expanded["profile"]?.ToString() is not(FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile))return null;
+            if(ExactKeys(binding,"input")&&binding.GetProperty("input").ValueKind==JsonValueKind.String)
+            {if(!CallerInputs().Any(input=>input.Name==binding.GetProperty("input").GetString()&&input.Type==type))return null;}
+            else if(ReadOutputKey(binding) is not { } output||!ComputePriorOutputs(new(target,null,id,type,binding,LocalId:id,Alias:true)).Contains(output,StringComparer.Ordinal))return null;
+        }
+        else if(!ConstantValid(type,binding))return null;
+        return new JsonObject{["id"]=id,["name"]=name,["type"]=type,[alias?"source":"initial"]=JsonNode.Parse(binding.GetRawText())};
+    }
+    static void AddLocal(JsonObject graph,JsonObject row)
+    {
+        if(graph["locals"] is not JsonArray rows)graph["locals"]=rows=new JsonArray();
+        rows.Add(row.DeepClone());
+    }
+    void InstallLocal(JsonObject local)
+    {
+        string id=local["id"]!.GetValue<string>(),type=local["type"]!.GetValue<string>();
+        bool alias=local.ContainsKey("source");
+        var target=new RevisionTarget(observed.Implementation,"$local-binding:"+id);
+        bindings.Add(target,new(target,null,id,type,JsonSerializer.SerializeToElement(local[alias?"source":"initial"]),LocalId:id,Alias:alias));
+    }
+    bool VerifyLocalCreation(JsonObject declaration,Func<RevisionTarget,RevisionValue?> get)
+    {
+        try
+        {
+            var verifier=Verifier(active);var full=ApplyBindings(expanded.DeepClone().AsObject(),get);
+            AddLocal(full,declaration);_=verifier.Lower(full);
+            var visible=ProjectView(expanded,CompoundPresent(get),get);AddLocal(visible,declaration);
+            if(!JsonNode.DeepEquals(full,visible))_=verifier.Lower(visible);
+            return true;
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return false;}
+    }
+    bool VerifyLocalPresence(RevisionChange change,Func<RevisionTarget,RevisionValue?> get)
+    {
+        RevisionValue? Changed(RevisionTarget target)=>target==change.Target?new(change.BaseVersion+1,change.Value):get(target);
+        try
+        {
+            // Validate against all retained cells as well as the visible
+            // projection; an archived live reference must not become
+            // unrecoverable because a local was removed.
+            var verifier=Verifier(active);var full=ApplyBindings(expanded.DeepClone().AsObject(),Changed);
+            _=verifier.Lower(full);
+            var visible=ProjectView(expanded,CompoundPresent(Changed),Changed);
+            if(!JsonNode.DeepEquals(full,visible))_=verifier.Lower(visible);
+            return true;
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return false;}
+    }
     public sealed record SourceRecord(RevisionTarget Target,string Node,string Key,string Path,string Hash)
     {
         public string File=>System.IO.Path.GetFileName(Path);
@@ -102,8 +176,7 @@ internal sealed class BlueprintInsertion
                 string id=local["id"]!.GetValue<string>(),type=local["type"]!.GetValue<string>();
                 bool alias=local.ContainsKey("source");
                 if(!Primitive(type)||local[alias?"source":"initial"] is not JsonObject value)continue;
-                var target=new RevisionTarget(observed.Implementation,"$local-binding:"+id);
-                bindings.Add(target,new(target,null,id,type,JsonSerializer.SerializeToElement(value),LocalId:id,Alias:alias));
+                InstallLocal(local);
             }
             foreach(var node in expanded["nodes"]!.AsArray().OfType<JsonObject>().Where(item=>item["kind"]?.ToString()=="set"))
             {
@@ -451,7 +524,7 @@ internal sealed class BlueprintInsertion
         }
         nodes.Insert(nodes.IndexOf(source)+1,node);
     }
-    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(bindings.Keys).Concat(serialGroup is null?[]:new[]{serialGroup})
+    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(bindings.Keys).Concat(LocalPresenceTargets()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
         .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
     public IEnumerable<Slot> Slots(string objectId)=>ordered.Where(slot=>slot.Target.ObjectId==objectId);
     public IEnumerable<Slot> VisibleSlots(string objectId,RevisionJournal journal)=>Slots(objectId);
@@ -532,14 +605,14 @@ internal sealed class BlueprintInsertion
         return targets;
     }
     public sealed record LocalChoice(string Id,string Type,bool Alias);
-    public LocalChoice[] LocalChoices()=>bindings.Values.Where(binding=>binding.LocalId is not null)
+    public LocalChoice[] LocalChoices(RevisionJournal? journal=null)=>bindings.Values.Where(binding=>binding.LocalId is not null&&(journal is null||LocalPresent(binding,target=>journal.Contains(target)?journal.Get(target):null)))
         .Select(binding=>new LocalChoice(binding.LocalId!,binding.ValueType,binding.Alias)).ToArray();
     bool RootStorage(Binding binding)=>binding.Owner is null||binding.Owner.Parent.Length==0;
     IEnumerable<RevisionTarget> LocalGuards(Binding binding)=>binding.LocalId is null&&RootStorage(binding)?
-        bindings.Values.Where(local=>local.LocalId is not null&&local.ValueType==binding.ValueType).Select(local=>local.Target):[];
+        bindings.Values.Where(local=>local.LocalId is not null&&local.ValueType==binding.ValueType).SelectMany(local=>new[]{local.Target,LocalPresence(local.LocalId!)}):[];
     IEnumerable<RevisionTarget> LocalUsers(Binding binding)=>binding.LocalId is not null&&binding.Alias?
         bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==binding.ValueType).Select(other=>other.Target):[];
-    public RevisionTarget[] BindingGuards(Binding binding)=>binding.Owner is not { } owner?[]:
+    public RevisionTarget[] BindingGuards(Binding binding)=>binding.LocalId is { } local&&SupportsLocalCreation?[LocalPresence(local)]:binding.Owner is not { } owner?[]:
         (serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup})
         .Concat(ParentBasis(owner)).Append(PresenceTarget(owner)).ToArray();
     bool ProducerVisible(Binding binding,string name,Func<RevisionTarget,RevisionValue?> get)
@@ -552,7 +625,7 @@ internal sealed class BlueprintInsertion
         RevisionValue? Get(RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
         if(binding.LocalId is not null&&!binding.Alias)return [new("constant","호출별 초기값")];
         return (Primitive(binding.ValueType)&&binding.Mode!="ref"&&!binding.Alias?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
-            .Concat(binding.LocalId is null&&RootStorage(binding)?LocalChoices().Where(local=>local.Type==binding.ValueType)
+            .Concat(binding.LocalId is null&&RootStorage(binding)?LocalChoices(journal).Where(local=>local.Type==binding.ValueType)
                 .Select(local=>new BindingOption("local:"+local.Id,(local.Alias?"별칭 저장소: ":"로컬 저장소: ")+local.Id)):[])
             .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
                 CallerInputs().Where(input=>input.Type==binding.ValueType).Select(input=>new BindingOption("input:"+input.Name,"함수 입력: "+input.Name)):[])
@@ -635,7 +708,16 @@ internal sealed class BlueprintInsertion
         {
             var value=JsonNode.Parse((get(binding.Target)?.Value??binding.Initial).GetRawText());
             if(binding.LocalId is { } local)
-                graph["locals"]!.AsArray().Single(item=>item?["id"]?.ToString()==local)![binding.Alias?"source":"initial"]=value;
+            {
+                var row=graph["locals"]?.AsArray().SingleOrDefault(item=>item?["id"]?.ToString()==local);
+                if(row is null)
+                {
+                    AddLocal(graph,expanded["locals"]!.AsArray().Single(item=>item?["id"]?.ToString()==local)!.AsObject());
+                    row=graph["locals"]!.AsArray().Last();
+                }
+                if(LocalPresent(binding,get))row![binding.Alias?"source":"initial"]=value;
+                else graph["locals"]!.AsArray().Remove(row);
+            }
             else if(binding.ValueNode is { } export)nodes[export]["arguments"]!["value"]=value;
             else if(binding.Owner is null)graph["exits"]!["return"]=value;
             else if(nodes.TryGetValue(binding.Owner.Key,out var owner))owner["arguments"]![binding.Name]=value;
@@ -666,12 +748,15 @@ internal sealed class BlueprintInsertion
     {
         if(target==serialGroup)return ordered.SelectMany(slot=>SlotFields(slot,contains))
             .Concat(bindings.Values.Where(binding=>binding.Owner is null&&ProducerGuards(binding).Any()).Select(binding=>binding.Target)).Distinct().ToArray();
+        if(IsLocalPresence(target)&&LocalForPresence(target) is { } local)
+            return new[]{local.Target}.Concat(bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==local.ValueType).Select(other=>other.Target))
+                .Concat(ProducerGuards(local)).Distinct().ToArray();
         if(bindings.TryGetValue(target,out var binding))
             return BindingGuards(binding).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
                 .Concat(ProducerGuards(binding)).Concat(LocalGuards(binding)).Concat(LocalUsers(binding)).Distinct().ToArray();
         var group=serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup};
         if(slots.TryGetValue(target,out var slot))
-            return SlotGuards(slot).Concat(SlotProducerGuards(slot)).Concat(slot.Parent.Length==0?bindings.Values.Where(local=>local.LocalId is not null).Select(local=>local.Target):[]).Distinct().ToArray();
+            return SlotGuards(slot).Concat(SlotProducerGuards(slot)).Concat(slot.Parent.Length==0?bindings.Values.Where(local=>local.LocalId is not null).SelectMany(local=>new[]{local.Target,LocalPresence(local.LocalId!)}):[]).Distinct().ToArray();
         if(cells.TryGetValue(target,out var cell))
         {
             var own=cell.Inserted;
@@ -691,8 +776,10 @@ internal sealed class BlueprintInsertion
     {
         bool Has(RevisionTarget key)=>get(key) is not null;
         if(target==serialGroup)return HasPresentCell(get);
-        if(bindings.TryGetValue(target,out var binding))return binding.Owner is null||
-            GroupPresent(get)&&ParentPresent(binding.Owner,get)&&get(PresenceTarget(binding.Owner))?.Value.GetBoolean()!=false;
+        if(IsLocalCreation(target))return LocalName(target) is { } name&&expanded["locals"]?.AsArray().Any(row=>row?["id"]?.ToString()==name)!=true&&!Has(target);
+        if(IsLocalPresence(target))return true;
+        if(bindings.TryGetValue(target,out var binding))return LocalPresent(binding,get)&&(binding.Owner is null||
+            GroupPresent(get)&&ParentPresent(binding.Owner,get)&&get(PresenceTarget(binding.Owner))?.Value.GetBoolean()!=false);
         if(slots.TryGetValue(target,out var slot))
         {
             if(!GroupPresent(get)||!ParentPresent(slot,get)||Has(target)||nodeCount>=256||!edges.Contains((slot.Parent,slot.From,slot.To)))return false;
@@ -835,6 +922,8 @@ internal sealed class BlueprintInsertion
         return children.Select((child,index)=>child.GetString()!.Length==0?(BranchValue(value)&&index==0?"return false;":"return;"):child.GetString()!).ToArray();
     }
     public bool Valid(RevisionTarget target,JsonElement value)=>
+        IsLocalCreation(target)?LocalDeclaration(target,value) is not null:
+        IsLocalPresence(target)?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         slots.TryGetValue(target,out var slot)?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!)||
@@ -844,6 +933,12 @@ internal sealed class BlueprintInsertion
     {
         if(!Valid(target,value)||!Available(target,journal))return null;
         RevisionValue? Get(RevisionTarget key)=>journal.Contains(key)?journal.Get(key):null;
+        if(IsLocalCreation(target))return LocalDeclaration(target,value) is { } declaration&&VerifyLocalCreation(declaration,Get)?[new(target,0,value)]:null;
+        if(IsLocalPresence(target))
+        {
+            var prior=LocalPresenceValue(target,journal);var change=new RevisionChange(target,prior.Version,value);
+            return value.GetBoolean()!=prior.Value.GetBoolean()&&VerifyLocalPresence(change,Get)?[change]:null;
+        }
         if(bindings.TryGetValue(target,out var binding))
         {
             var prior=BindingValue(binding,journal);var change=new RevisionChange(target,prior.Version,value);
@@ -932,8 +1027,18 @@ internal sealed class BlueprintInsertion
     }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state,Func<string,bool> reserved)
     {
-        prepared=null;
+        prepared=null;preparedLocal=null;
         RevisionValue? Get(RevisionTarget target)=>state.TryGetValue(target,out var value)?value:null;
+        if(commit.Changes.Any(change=>IsLocalCreation(change.Target)||IsLocalPresence(change.Target)))
+        {
+            if(commit.Changes is not [var change]||!Valid(change.Target,change.Value)||!Available(change.Target,Get))return false;
+            if(IsLocalCreation(change.Target))
+            {
+                if(change.BaseVersion!=0||LocalDeclaration(change.Target,change.Value) is not { } declaration||!VerifyLocalCreation(declaration,Get))return false;
+                preparedLocal=(commit.Id,declaration);return true;
+            }
+            return change.Value.GetBoolean()!=(Get(change.Target)?.Value.GetBoolean()??true)&&VerifyLocalPresence(change,Get);
+        }
         var bound=commit.Changes.Where(change=>bindings.ContainsKey(change.Target)).ToArray();
         if(bound.Length!=0)
         {
@@ -1004,6 +1109,8 @@ internal sealed class BlueprintInsertion
     }
     public string[] ObserveApplied(RevisionCommit commit)
     {
+        if(preparedLocal is { } local&&local.Commit==commit.Id)
+        {preparedLocal=null;AddLocal(expanded,local.Declaration);InstallLocal(local.Declaration);priorOutputIndex.Clear();dependentIndex.Clear();return [];}
         if(prepared is not { } accepted||accepted.Commit!=commit.Id)return [];
         prepared=null;expanded=accepted.Graph;priorOutputIndex.Clear();dependentIndex.Clear();active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?accepted.Slot.Records.Length+1:1;
         var slot=accepted.Slot;

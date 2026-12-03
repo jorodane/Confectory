@@ -588,6 +588,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         if((schemaParents?.Has(input.Id)==true||contracts?.Known(input.Id)==true)&&catalog.ReadDefinition(input.Id) is { } schemaDefinition)
             fields.Add("$definition",new {schemaDefinition.Version,schemaDefinition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null});
+        if(blueprints.FindScope(input.Id)?.Routes is { } routeEditor)
+            foreach(var route in routeEditor.Routes)
+            {
+                var routeValue=routeEditor.Value(route,journal);
+                fields.Add(route.Target.FieldId,new {routeValue.Version,routeValue.Value,type=BlueprintRouteEditor.Type,canWrite=session.Role.Write,
+                    choices=route.Choices,previousValue=routeEditor.Previous(route.Target),related=Related(route.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null});
+            }
         if(semantic?.HasRelationPanel(input.Id)==true&&FullRole(session.Role))
             foreach(var target in journal.Targets(input.Id).Where(target=>SemanticDeclarationCreation.IsRelation(target)&&!fields.ContainsKey(target.FieldId)&&CanReadField(session.Role,target)))
             {
@@ -668,8 +675,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
         string? schema=creation?.SchemaForObject(journal,input.Id);
         var insertion=blueprints.FindScope(input.Id)?.Insertion;
         if(insertion is not null)
+        {
             foreach(var binding in insertion.Bindings())
                 fields.Add(binding.Target.FieldId,BindingField(insertion,binding,session.Role.Write));
+            if(insertion.SupportsLocalCreation)
+            {
+                fields.Add(BlueprintInsertion.LocalForm,new {version=0,value="",type=BlueprintInsertion.LocalCreateType,canWrite=session.Role.Write,graph=(object?)null});
+                foreach(var presence in insertion.LocalPresenceTargets())
+                    fields.Add(presence.FieldId,LocalPresenceField(insertion,presence,session.Role.Write));
+            }
+        }
         if(semantic?.HasRelationPanel(input.Id)==true&&FullRole(session.Role))
         {
             var relationChoices=semantic.RelationChoices(input.Id,session.Role.Read.Contains);
@@ -678,7 +693,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return schema is null ? Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,optionalSchema=optionalSchemaId,
             callCatalog=blueprints.CallChoices(insertion,id=>CallVisible(input.Id,id)),
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
-            callInputs=insertion?.CallerInputs()??[],localChoices=insertion?.LocalChoices()??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,optionalSchemaVersion,optionalSchema=optionalSchemaId});
+            callInputs=insertion?.CallerInputs()??[],localChoices=insertion?.LocalChoices(journal)??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,optionalSchemaVersion,optionalSchema=optionalSchemaId});
     }
     IResult History(Session session,long? before,int? limit)
     {
@@ -783,6 +798,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
             related=Related(binding.Target).Select(item=>item.FieldId).ToArray()};
     }
 
+    object LocalPresenceField(BlueprintInsertion insertion,RevisionTarget target,bool canWrite)
+    {
+        var value=insertion.LocalPresenceValue(target,journal);
+        return new {field=target.FieldId,value.Version,value.Value,type=BlueprintInsertion.LocalPresenceType,canWrite,related=Related(target).Select(item=>item.FieldId).ToArray()};
+    }
+
     bool CallVisible(string graph,string feature)=>roles.Values.Where(role=>role.Read.Contains(graph))
         .All(role=>role.Read.Contains(feature));
 
@@ -799,7 +820,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         (descriptors.TryGetValue(t,out var field) ? field.Writable && field.Type is not (SchemaAddTarget.CreateType or ObjectCreationSpec.Type) :
             schemaParents?.CanEditValue(t)==true||kinds?.Marker(t) is not null||contracts?.Marker(t) is not null||
             (t.FieldId==SemanticDeclarationCreation.Folder&&semantic?.CanEditFolder(t.ObjectId)==true)||
-            semantic?.CanEditRelation(t)==true||(t.FieldId==SemanticDeclarationCreation.Parent&&semantic?.CanEditParent(t.ObjectId)==true)||(t.FieldId==SemanticDeclarationCreation.Presence&&semantic?.CanRetirePotential(t.ObjectId)==true)||blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.FindBinding(t) is not null || blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || semantic?.Marker(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
+            semantic?.CanEditRelation(t)==true||(t.FieldId==SemanticDeclarationCreation.Parent&&semantic?.CanEditParent(t.ObjectId)==true)||(t.FieldId==SemanticDeclarationCreation.Presence&&semantic?.CanRetirePotential(t.ObjectId)==true)||blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.FindBinding(t) is not null || blueprints.IsLocalCreation(t)||blueprints.IsLocalPresence(t)||blueprints.IsRoute(t)||blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || semantic?.Marker(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
     long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
     IResult Propose(Session author,ProposeRequest input)
     {
@@ -871,6 +892,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision,long? projectionCursor=null)
     {
+        if(blueprints.IsRoute(target))return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version?blueprints.FindScope(target.ObjectId)!.Routes!.Previous(target):null,projectionCursor};
         if(functions?.IsReorder(target)==true)return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version?blueprints.PreviousReorder(target.ObjectId):null};
         if(contracts?.Marker(target) is { } contract)return new {createdId=contracts.Id(contract.Name),revision,saved.Version};
         if(contracts?.IsAttachment(target)==true)return new {saved.Version,saved.Value,revision,canWrite=true};
@@ -952,7 +974,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var insertedSlot=blueprints.Find(target);
         var lifecycleCell=blueprints.FindCell(target);
         var binding=blueprints.FindBinding(target);
-        bool grouped=blueprints.IsSerialGroup(target);
+        bool grouped=blueprints.IsSerialGroup(target),localCreation=blueprints.IsLocalCreation(target),localPresence=blueprints.IsLocalPresence(target),routeEdit=blueprints.IsRoute(target);
         var functionName=functions?.MarkerName(target);
         var semanticMarker=semantic?.Marker(target);
         var kindMarker=kinds?.Marker(target);
@@ -976,13 +998,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(SchemaParentCatalog.IsValue(target)&&input.Version==0&&(!TypedDataCatalog.Shape(stored)||!TypedDataCatalog.Local(stored)))
         {Cancel(p);return Results.Conflict(new {error="No net change",code="no_change"});}
         var planned=functions?.IsReorder(target)==true?blueprints.PlanReorder(target,stored,key=>journal.Contains(key)?journal.Get(key):null):functions?.IsContractEdit(target)==true?functions.PlanEdit(target,stored,key=>journal.Contains(key)?journal.Get(key):null):contractMarker is not null||contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?
-            contracts!.Plan(target,stored,key=>journal.Contains(key)?journal.Get(key):null):kindMarker is not null?kinds!.Plan(target,stored,journal.Contains):semanticMarker is not null?semantic!.Plan(target,stored,journal.Contains):functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?blueprints.Plan(target,stored,journal):createdName is null?(typedData?.IsGrouped(target)==true?typedData.Plan(target,stored,journal.Get):
+            contracts!.Plan(target,stored,key=>journal.Contains(key)?journal.Get(key):null):kindMarker is not null?kinds!.Plan(target,stored,journal.Contains):semanticMarker is not null?semantic!.Plan(target,stored,journal.Contains):functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit?blueprints.Plan(target,stored,journal):createdName is null?(typedData?.IsGrouped(target)==true?typedData.Plan(target,stored,journal.Get):
                 Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
             creation!.Plan(target,stored,journal);
         if(planned is null)
         {
             Cancel(p);
-            if((lifecycleCell is not null||grouped)&&stored.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            if((lifecycleCell is not null||grouped||localPresence)&&stored.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 return Results.Conflict(new {error="Native graph or dependent value prevents cell removal/restore",code="graph_dependency"});
             return Results.BadRequest(new {error="Invalid field value"});
         }
@@ -1271,7 +1293,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 notice=new {kind="function-committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,createdId=feature,implementationId=implementation,revision=commit.Revision,participant=author.Role.Name};
             }
-            else if(insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped)
+            else if(routeEdit)
+            {
+                var scope=blueprints.FindScope(target.ObjectId)!;
+                var view=scope.ViewTarget;var viewValue=journal.Get(view);
+                foreach(var recipient in Viewers(p))
+                    EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph=scope.View(journal),graphRevision=scope.Revision(journal)});
+                notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
+                    version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=scope.Routes!.Previous(target)};
+            }
+            else if(insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence)
             {
                 if(insertedSlot is not null)
                 {
@@ -1304,10 +1335,25 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         relations[slot.Target.FieldId]=Related(slot.Target).Select(key=>key.FieldId).ToArray();
                     foreach(var entry in insertion.Bindings())
                         relations[entry.Target.FieldId]=Related(entry.Target).Select(key=>key.FieldId).ToArray();
+                    foreach(var presenceTarget in insertion.LocalPresenceTargets())relations[presenceTarget.FieldId]=Related(presenceTarget).Select(key=>key.FieldId).ToArray();
                     foreach(var recipient in Viewers(p))
                         EmitProposal(recipient,p,new {kind="cell-inserted",id=target.ObjectId,
                             fields=addedFields.Concat(insertion.Bindings().Select(entry=>BindingField(insertion,entry,recipient.Role.Write))).ToArray(),relations});
 
+                }
+                if(localCreation||localPresence)
+                {
+                    var insertion=blueprints.Insertion(target)!;
+                    var relations=insertion.Bindings().Select(entry=>entry.Target).Concat(insertion.LocalPresenceTargets())
+                        .Concat(blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)).Select(slot=>slot.Target))
+                        .Concat(blueprints.VisibleCells(target.ObjectId,journal).Select(cell=>cell.Presence))
+                        .Distinct().ToDictionary(key=>key.FieldId,key=>Related(key).Select(item=>item.FieldId).ToArray(),StringComparer.Ordinal);
+                    if(blueprints.SerialGroup(target.ObjectId) is { } serial)
+                        relations[serial.FieldId]=Related(serial).Select(key=>key.FieldId).ToArray();
+                    foreach(var recipient in Viewers(p))
+                        EmitProposal(recipient,p,new {kind="cell-inserted",id=target.ObjectId,
+                            fields=insertion.Bindings().Select(entry=>BindingField(insertion,entry,recipient.Role.Write))
+                                .Concat(insertion.LocalPresenceTargets().Select(key=>LocalPresenceField(insertion,key,recipient.Role.Write))).ToArray(),relations});
                 }
                 var view=blueprints.FindScope(target.ObjectId)!.ViewTarget;
                 var viewValue=journal.Get(view);
@@ -1318,8 +1364,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var options=binding is not null?null:scopeInsertion.Bindings().ToDictionary(entry=>entry.Target.FieldId,
                     entry=>scopeInsertion.BindingOptions(entry,journal),StringComparer.Ordinal);
                 foreach(var recipient in Viewers(p))
-                    EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph,graphRevision=GraphRevision(view),bindingOptions=options,slotOptions});
-                notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
+                    EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph,graphRevision=GraphRevision(view),bindingOptions=options,slotOptions,localChoices=scopeInsertion.LocalChoices(journal)});
+                notice=new {kind=localCreation?"local-committed":"committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=(object?)null};
             }
             else if (createdName is not null)
@@ -1444,7 +1490,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=Graph(target,saved.Value),graphRevision=GraphRevision(target)};
             foreach(var recipient in Viewers(p)) EmitProposal(recipient,p,notice);
             Finish(p);
-            return Results.Json(SavedResponse(target,saved,commit.Revision,insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?author.Cursor:null));
+            return Results.Json(SavedResponse(target,saved,commit.Revision,insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit?author.Cursor:null));
         }
         catch(RevisionFrameLimitException)
         {

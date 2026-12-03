@@ -377,3 +377,14 @@ syscall audit passed, scalar journal frame 226B and zero cached panel
 traffic. Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo
 cross-builds passed with zero warnings/errors; native Windows runtime
 not yet checked. See NativeAcceptance/COVERAGE.md.
+
+Native storage lifecycle and route checkpoint: stable root local and
+alias declaration creation, independently confirmed initializer/source,
+reference-protected atomic presence/Undo, replay and true slot semantics.
+Existing small native switch/async roots expose proven destination
+changes on their fixed next/case/default/completion ports with exact
+previous-destination Undo, no new syntax or execution semantics.
+Remaining next: native set cell creation/lifecycle, broader local
+metadata/type and private scope editing; explicit enum/async member
+and port authoring with native output/continuation proofs, not an
+invented freeform flow model.

@@ -94,13 +94,17 @@ internal static class DeclaredBlueprintFixture
         {
           "schema":1,"profile":"async-acyclic-switch-v1","entry":"task",
           "nodes":[{"id":"task","kind":"code","control":"next","async":true,"intent":"Await work","implementation":"task.node.json",
-            "signature":{"args":[],"return":"int"},"arguments":{}}],
-          "edges":[{"from":"task","to":"exit:return","port":"next"}],
+            "signature":{"args":[],"return":"int"},"arguments":{}},
+            {"id":"complete_a","kind":"code","control":"next","branchOwner":"task","intent":"Completion A","implementation":"complete_a.node.json","signature":{"args":[],"return":"void"},"arguments":{}},
+            {"id":"complete_b","kind":"code","control":"next","branchOwner":"task","intent":"Completion B","implementation":"complete_b.node.json","signature":{"args":[],"return":"void"},"arguments":{}},
+            {"id":"continuation","kind":"code","control":"next","intent":"Continuation","implementation":"continuation.node.json","signature":{"args":[],"return":"void"},"arguments":{}}],
+          "edges":[{"from":"task","to":"continuation","port":"next"},{"from":"task","to":"complete_a","port":"completion"},
+                   {"from":"complete_a","to":"return:task","port":"next"},{"from":"complete_b","to":"return:task","port":"next"},{"from":"continuation","to":"exit:return","port":"next"}],
           "exits":{"return":{"node":"task"}}
         }
         """)!.AsObject();
         return RootFiles(id,feature,source,"async.graph.json","start.celem","start-body.celem",graph,new()
-        {["task"]="Console.WriteLine(\"async-before\"); await global::System.Threading.Tasks.Task.Delay(10); Console.WriteLine(\"async-after\"); return 0;"});
+        {["task"]="Console.WriteLine(\"async-before\"); await global::System.Threading.Tasks.Task.Delay(10); Console.WriteLine(\"async-after\"); return 0;",["complete_a"]="Console.WriteLine(\"completion-a\"); return;",["complete_b"]="Console.WriteLine(\"completion-b\"); return;",["continuation"]="Console.WriteLine(\"async-continuation\"); return;"});
     }
 
     static Dictionary<string,string> RootFiles(string id,string feature,string implementation,string graphPath,string featurePath,string implementationPath,

@@ -153,3 +153,12 @@ topology for source-only editing and real separate Build/Run. New local/
 alias/set declaration lifecycle, arbitrary private or imported call
 contract editing and execution-enum/async topology authoring remain
 unimplemented. No automatic profile conversion or new flow syntax.
+
+Native storage and route lifetime checkpoint: serial local/alias
+creation with explicit primitive initial/source, stable-ID tombstones,
+reference-protected removal and exact latest-state Undo; existing
+native switch and async root explicit route destination edit with
+lowering-proven choices and restartable Undo. No new control-flow
+model or ordinary compile. New set cells, alias metadata/type migration,
+new enum/async contracts and port lifecycle, private/opaque/general
+structural editing remain partial/deferred.

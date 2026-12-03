@@ -10,16 +10,16 @@ using Confectory.Headless.Legacy;
 internal sealed class BlueprintScopeIndex
 {
     internal sealed record Scope(RevisionTarget ViewTarget,OverlayCompound? Compound,ObservedBlueprint? Observed,
-        string? Path,CompoundTargets Relations,BlueprintInsertion? Insertion,bool Created=false)
+        string? Path,CompoundTargets Relations,BlueprintInsertion? Insertion,bool Created=false,BlueprintRouteEditor? Routes=null)
     {
         public string Id=>ViewTarget.ObjectId;
         public JsonObject View(RevisionJournal journal)
         {
             bool present=Compound is null||journal.Get(ViewTarget).Value.GetBoolean();
-            return Insertion?.View(present,journal)??(Compound is null?ObservedBlueprint.ParseObject(Observed!.GraphBytes):Compound.View(present));
+            return Routes?.View()??Insertion?.View(present,journal)??(Compound is null?ObservedBlueprint.ParseObject(Observed!.GraphBytes):Compound.View(present));
         }
-        public long Revision(RevisionJournal journal)=>checked(journal.Get(ViewTarget).Version+(Insertion?.StructuralRevision(journal)??0));
-        public bool Structural=>Compound is not null||Insertion is not null;
+        public long Revision(RevisionJournal journal)=>checked(journal.Get(ViewTarget).Version+(Insertion?.StructuralRevision(journal)??0)+(Routes?.Revision(journal)??0));
+        public bool Structural=>Compound is not null||Insertion is not null||Routes is not null;
     }
     readonly Dictionary<string,Scope> scopes;
     readonly FunctionCreation? functions;
@@ -47,7 +47,7 @@ internal sealed class BlueprintScopeIndex
             return new Scope(new(compound.ObjectId,compound.TargetCell),compound.Plain?null:compound,compound.Imported,row.Path,
                 new CompoundTargets(compound.Plain?null:compound,byObject[compound.ObjectId]),
                 compound.Plain?(compound.Imported!.SerialEditable()?BlueprintInsertion.AdmitPlain(compound.Imported,row.Path!,Reserved,nominal):null):
-                    BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path));
+                    BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path),Routes:compound.Plain?BlueprintRouteEditor.Admit(compound.Imported!):null);
         })
             .ToDictionary(row=>row.Id,StringComparer.Ordinal);
         foreach(var scope in scopes.Values)
@@ -84,7 +84,7 @@ internal sealed class BlueprintScopeIndex
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,RevisionJournal journal)
     {
         var scope=FindScope(target.ObjectId);
-        return scope is null?[]:scope.Relations.Related(target).Concat(scope.Insertion?.Related(target,journal.Contains)??[]).ToArray();
+        return scope is null?[]:scope.Relations.Related(target).Concat(scope.Insertion?.Related(target,journal.Contains)??[]).Concat(scope.Routes?.Related(target)??[]).ToArray();
     }
     public bool CanReorder(RevisionTarget target)=>closure.Allows(target.ObjectId)&&functions?.IsReorder(target)==true&&
         callSites.TryGetValue(target.ObjectId,out var sites)&&sites.Count>0&&Signature(target.ObjectId)?.Args.Count>1;
@@ -167,7 +167,7 @@ internal sealed class BlueprintScopeIndex
         var affected=commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal)
             .Select(FindScope).OfType<Scope>().ToArray();
         if(affected.Length>1||!affected.All(scope=>scope.Relations.ValidateCommit(commit,state)&&
-            (scope.Insertion?.ValidateCommit(commit,state,Reserved)??true)))return false;
+            (scope.Insertion?.ValidateCommit(commit,state,Reserved)??true)&&(scope.Routes?.ValidateCommit(commit)??true)))return false;
         if(functions?.BlueprintScope(commit) is { } admitted)
         {
             if(scopes.ContainsKey(admitted.ViewTarget.ObjectId)||affected.Length!=0)return false;
@@ -193,8 +193,12 @@ internal sealed class BlueprintScopeIndex
         }
         pending=null;
         foreach(string id in commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal))
-            if(FindScope(id)?.Insertion is { } insertion)
+        {
+            var scope=FindScope(id);
+            scope?.Routes?.ObserveApplied(commit);
+            if(scope?.Insertion is { } insertion)
                 foreach(string path in insertion.ObserveApplied(commit))Reserve(path);
+        }
         foreach(var change in commit.Changes)
             if(BlueprintInsertion.IsCallValue(change.Value)&&Find(change.Target)?.IsCall==true)
             {
@@ -220,10 +224,13 @@ internal sealed class BlueprintScopeIndex
     public BlueprintInsertion.CallChoice[] CallChoices(BlueprintInsertion? insertion,Func<string,bool> permit)=>
         insertion?.CallChoices(permit).Select(choice=>functions?.IsUnbound(choice.Id)==true?
             choice with{Signature=new Parser(callContracts[choice.Id],"<unbound-call>").ParseElement().Signature!.Format()}:choice).ToArray()??[];
-    public bool Valid(RevisionTarget target,JsonElement value)=>IsReorderValue(target)?ValidReorderValue(target,value):Insertion(target)?.Valid(target,value)??false;
+    public bool Valid(RevisionTarget target,JsonElement value)=>IsReorderValue(target)?ValidReorderValue(target,value):Insertion(target)?.Valid(target,value)==true||FindScope(target.ObjectId)?.Routes?.Valid(target,value)==true;
     public BlueprintInsertion.Slot? Find(RevisionTarget target)=>Insertion(target)?.Find(target);
     public BlueprintInsertion.Cell? FindCell(RevisionTarget target)=>Insertion(target)?.FindCell(target);
     public BlueprintInsertion.Binding? FindBinding(RevisionTarget target)=>Insertion(target)?.FindBinding(target);
+    public bool IsRoute(RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.Find(target) is not null;
+    public bool IsLocalCreation(RevisionTarget target)=>Insertion(target)?.IsLocalCreation(target)==true;
+    public bool IsLocalPresence(RevisionTarget target)=>Insertion(target)?.IsLocalPresence(target)==true;
     public bool IsSerialGroup(RevisionTarget target)=>Insertion(target)?.SerialGroup==target;
     public IEnumerable<BlueprintInsertion.Slot> Slots(string id,RevisionJournal journal)=>FindScope(id)?.Insertion?.VisibleSlots(id,journal)??[];
     public RevisionTarget? SerialGroup(string id)=>FindScope(id)?.Insertion?.SerialGroup;
@@ -231,7 +238,7 @@ internal sealed class BlueprintScopeIndex
     public IEnumerable<BlueprintInsertion.Cell> VisibleCells(string id,RevisionJournal journal)=>FindScope(id)?.Insertion?.VisibleCells(id,journal)??[];
     public IEnumerable<BlueprintInsertion.Slot> Active(RevisionJournal journal)=>Scopes.SelectMany(scope=>scope.Insertion?.Active(journal)??[]);
     public RevisionValue Presence(BlueprintInsertion.Cell cell,RevisionJournal journal)=>Insertion(cell.Presence)!.Presence(cell,journal);
-    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>Insertion(target)?.Plan(target,value,journal,Reserved);
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>Insertion(target)?.Plan(target,value,journal,Reserved)??FindScope(target.ObjectId)?.Routes?.Plan(target,value,journal);
     public JsonObject? Graph(RevisionTarget target,RevisionJournal journal)=>
         FindScope(target.ObjectId) is { } scope&&target==scope.ViewTarget?scope.View(journal):null;
     public long? GraphRevision(RevisionTarget target,RevisionJournal journal)=>
