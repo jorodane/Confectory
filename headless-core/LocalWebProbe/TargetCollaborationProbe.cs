@@ -126,7 +126,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
             reservations=new(creation,functions,semantic);
-            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound,semantic is not null,baseline.ActiveSchemaParents);
+            catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound,semantic is not null,baseline.ActiveSchemaParents,baseline.OptionalSchemaInheritance);
             schemaParents=catalog.SchemaParents;
             nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
             references=baseline.ReferenceFields();
@@ -319,7 +319,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
                 catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, historyAvailable=integrated&&FullRole(role),
                 schemas=integrated?catalog.SchemaDescriptors(role.Read):[],
-                schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[] });
+                schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
+                nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[] });
         }
     }
     IResult WithSession(HttpContext c,Func<Session,IResult> operation)
@@ -485,6 +486,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
                 graph=Graph(target,saved.Value),graphRevision=GraphRevision(target), related=related.Select(item => item.FieldId).ToArray()};
         },StringComparer.Ordinal);
+        long? optionalSchemaVersion=null;
+        if(schemaParents?.OptionalSchema(input.Id) is { } optionalSchema&&FullRole(session.Role))
+        {
+            optionalSchemaVersion=journal.Get(new(optionalSchema,SchemaParentCatalog.Field)).Version;
+            foreach(var unset in schemaParents.UnsetFields(input.Id))
+                fields.Add(SchemaParentCatalog.UnsetPrefix+unset.Name,new {version=optionalSchemaVersion,
+                    value="미설정 · "+unset.Type+" · "+unset.Origin,type="string",canWrite=false,graph=(object?)null});
+        }
         if(schemaParents?.Has(input.Id)==true&&catalog.ReadDefinition(input.Id) is { } schemaDefinition)
             fields.Add("$definition",new {schemaDefinition.Version,schemaDefinition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null});
         if(semantic?.HasRelationPanel(input.Id)==true&&FullRole(session.Role))
@@ -554,7 +563,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             fields.Add(target.FieldId, new { saved.Version, addition.Value, addition.Type, canWrite = session.Role.Write, graph = (object?)null });
         }
         if(semantic?.IsKnown(input.Id)==true)
-            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,
+            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,
                 relationChoices=semantic.RelationChoices(input.Id,session.Role.Read.Contains)});
         if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
             return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schemas=creation.Schemas(journal).ToArray()});
@@ -566,12 +575,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(semantic?.HasRelationPanel(input.Id)==true&&FullRole(session.Role))
         {
             var relationChoices=semantic.RelationChoices(input.Id,session.Role.Read.Contains);
-            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schema,relationChoices});
+            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schema,relationChoices,optionalSchemaVersion});
         }
-        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,
+        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,
             callCatalog=insertion?.CallChoices(id=>CallVisible(input.Id,id))??[],
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
-            callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schema});
+            callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schema,optionalSchemaVersion});
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -769,7 +778,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         typedData?.Find(target) is not null?typedData.Valid(target,value):
         semantic is not null&&SemanticDeclarationCreation.IsMetadata(target)?semantic.ValidMetadata(target,value):
         descriptors.TryGetValue(target,out var field)
-            ? field.Writable&&(TypedDataCatalog.IsFixedType(field.Type)?creation?.ValidFixedField(field.Type,target,value)==true:
+            ? field.Writable&&((TypedDataCatalog.IsFixedType(field.Type)||CreatedValue.IsNominal(field.Type))?creation?.ValidCreatedField(field.Type,target,value,journal)==true:
                 TargetProjectBaseline.AdmissibleEdit(field,value,nominal,target,references)) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
             : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.ValidField(target,value)==true;
@@ -909,6 +918,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var definition=catalog.ReadDefinition(target.ObjectId)!;
                 foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(target.ObjectId)))
                     Emit(recipient,new(target.ObjectId,"$definition"),new CatalogDefinitionNotice("catalog-definition",target.ObjectId,"$definition",definition.Version,definition.Value));
+                foreach(string owner in schemaParents.OptionalConsumers(target.ObjectId))
+                    foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Open.Contains(owner)&&session.Role.Read.Contains(owner)))
+                        Emit(recipient,new(owner,SchemaParentCatalog.Field),new {kind="schema-unset-fields",id=owner,version=saved.Version,fields=schemaParents.UnsetFields(owner)});
                 foreach(string affectedId in new[]{target.ObjectId,previousSchemaParent,nextParent}.Where(value=>value.Length>0).Distinct(StringComparer.Ordinal))
                     foreach(var recipient in sessions.Values.Where(session=>session.Open.Contains(affectedId)&&session.Role.Read.Contains(affectedId)))
                         Emit(recipient,new(affectedId,SchemaParentCatalog.Field),new {kind="navigation-updated",id=affectedId,

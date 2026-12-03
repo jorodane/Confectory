@@ -37,7 +37,7 @@ internal static class OverlayBuild
             var semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
             var reservations=new DeclarationReservations(creation,functions,semantic);
             var typedData=baseline.TypedData();
-            var schemaParents=SchemaParentCatalog.Admit(baseline.Reconstruction,baseline.ActiveSchemaParents);
+            var schemaParents=SchemaParentCatalog.Admit(baseline.Reconstruction,baseline.ActiveSchemaParents,baseline.OptionalSchemaInheritance);
             if(schemaParents is not null)
                 foreach(var item in schemaParents.InitialFields())descriptors.Add(new(item.Id,item.Field.Name),item.Field);
             if(semantic is not null)
@@ -269,19 +269,6 @@ internal static class OverlayBuild
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }
-            foreach(var edit in typedEdits)
-            {
-                bool isDefault=edit.Key.FieldId.StartsWith(TypedDataCatalog.DefaultPrefix,StringComparison.Ordinal);
-                string field=edit.Key.FieldId[(isDefault?TypedDataCatalog.DefaultPrefix.Length:TypedDataCatalog.Prefix.Length)..];
-                var read=new LegacyRead(manifest,rawReader:ReadCaptured);
-                var native=TypedDataCatalog.Native(edit.After);
-                var (objectPath,objectBytes)=isDefault?LegacyTypedDataEdit.PrepareDefault(read,edit.Key.ObjectId,field,native):
-                    LegacyTypedDataEdit.Prepare(read,edit.Key.ObjectId,field,native);
-                var candidate=new LegacyRead(manifest,new Dictionary<string,byte[]>{{objectPath,objectBytes}},ReadCaptured,candidateKind:isDefault?"schema":"object");
-                if(isDefault)LegacyTypedDataEdit.VerifyDefault(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
-                else LegacyTypedDataEdit.Verify(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
-                File.WriteAllBytes(objectPath,objectBytes);files[objectPath]=objectBytes;
-            }
             // Reuse the same exact schema/data validators, applying the
             // new definition once and each confirmed consumer value once.
             foreach (var item in additions)
@@ -312,6 +299,22 @@ internal static class OverlayBuild
             }
             foreach (var item in createdObjects)
                 creationSpec!.Materialize(manifest,item.Name,item.Definition,item.Values,files,item.Present);
+            // Typed values may reference a previously confirmed dynamic
+            // object. Its exact registration and data must exist before
+            // native candidate validation of the referring value.
+            foreach(var edit in typedEdits)
+            {
+                bool isDefault=edit.Key.FieldId.StartsWith(TypedDataCatalog.DefaultPrefix,StringComparison.Ordinal);
+                string field=edit.Key.FieldId[(isDefault?TypedDataCatalog.DefaultPrefix.Length:TypedDataCatalog.Prefix.Length)..];
+                var read=new LegacyRead(manifest,rawReader:ReadCaptured);
+                var native=TypedDataCatalog.Native(edit.After);
+                var (objectPath,objectBytes)=isDefault?LegacyTypedDataEdit.PrepareDefault(read,edit.Key.ObjectId,field,native):
+                    LegacyTypedDataEdit.Prepare(read,edit.Key.ObjectId,field,native);
+                var candidate=new LegacyRead(manifest,new Dictionary<string,byte[]>{{objectPath,objectBytes}},ReadCaptured,candidateKind:isDefault?"schema":"object");
+                if(isDefault)LegacyTypedDataEdit.VerifyDefault(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
+                else LegacyTypedDataEdit.Verify(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
+                File.WriteAllBytes(objectPath,objectBytes);files[objectPath]=objectBytes;
+            }
             functionSpec?.Materialize(root,manifest,createdFunctions,files);
             semanticSpec?.Materialize(manifest,files,semanticDeclarations);
             SemanticDeclarationCreation.ApplyMetadata(manifest,files,semanticEdits);

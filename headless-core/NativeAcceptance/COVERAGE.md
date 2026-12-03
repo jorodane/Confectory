@@ -408,3 +408,40 @@ Warm selected response 544 bytes, Save response 132 bytes and journal
 frame 226 bytes at both sizes. Initial/connect and p95 variation are not
 a demonstrated performance gain or regression; these timings are unpaired.
 Native Windows execution remains unverified for these changes.
+
+### Native nominal schema authoring, dynamic references and optional ancestry
+
+- `nominal-authoring`: actual browser creates a new local schema/object
+  pair using mapped existing Kind and admitted immutable compound type.
+  A subsequent pair uses that previously confirmed nominal schema for a
+  compound and reference field, with a multiple Kind field and exact
+  signed64 nested data. Wrong member, missing and incompatible target
+  refused; reuses the created schema and edits reference to another
+  newly confirmed object. A captured fixed-schema reuse becomes a dynamic
+  reference target in an existing structured array field. Nominal
+  schema mutation and deletion remain refused. Replay and actual native
+  Build verify registrations, native field grammar and linked values.
+  The existing separate nominal scenario still verifies CLR contracts;
+  new nominal function-signature authoring is not claimed here.
+- Expanded `active-schema-inheritance`: the exact-shape route remains;
+  independently confirms optional single primitive inherited field for
+  exclusively bound direct/inherited local consumers, read-only unset
+  projections and preserved independent drafts; incompatible original
+  field and mixed-contract expansion refusal. Restart, grouped parent
+  Undo and explicit detach reconstruct native values and original bytes.
+- Existing `compound-paths` remains green: true disjoint named member
+  deltas, parent/child guards and atomic named arrays.
+
+Focused Linux passes: nominal-authoring 37.8s (including existing
+structured reference to confirmed new object), active-schema-inheritance
+42.9s. Final cumulative Linux .NET command:
+**45 PASS / two PERF / 706.6s**. Linux syscall audit passed: no ordinary
+compiler process, project DLL access or original source opens after
+readiness. Median 15/405-object warm reopen 3.45/3.55ms, six parallel
+editable 17.95/27.5ms, durable ack 6.25/5.4ms, peer-visible 139.6/130.6ms;
+admission 855.056/1642.875ms. Selected open response 573 bytes (previous
+544, due to optional schema version metadata), Save response 132 bytes and
+scalar journal frame 226 bytes at both sizes. Connect includes the new
+authorized nominal type metadata. Unpaired Linux timing, not a performance
+improvement claim. Native Windows execution remains unverified for this
+slice.

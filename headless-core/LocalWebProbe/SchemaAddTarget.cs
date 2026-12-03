@@ -48,8 +48,9 @@ internal sealed record SchemaAddTarget(string Schema, string Owner, string[] Res
             value.GetProperty("name").ValueKind == JsonValueKind.String &&
             value.GetProperty("type").ValueKind == JsonValueKind.String &&
             value.GetProperty("name").GetString()!.Length is > 0 and <= 64 &&
-            (newPair?CreatedValue.Types:CreatedValue.Scalars).Contains(value.GetProperty("type").GetString()!) &&
-            TargetProjectBaseline.AdmissibleEdit(value.GetProperty("type").GetString()!, value.GetProperty("value"));
+            ((newPair?CreatedValue.Types:CreatedValue.Scalars).Contains(value.GetProperty("type").GetString()!) &&
+                TargetProjectBaseline.AdmissibleEdit(value.GetProperty("type").GetString()!,value.GetProperty("value"))||
+             newPair&&CreatedValue.IsNominal(value.GetProperty("type").GetString()!)&&TypedDataCatalog.FixedShape(value.GetProperty("value")));
     }
 
     public bool CanName(string name)

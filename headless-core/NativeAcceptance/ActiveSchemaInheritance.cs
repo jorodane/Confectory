@@ -4,22 +4,37 @@ sealed partial class Scenarios
 {
     public async Task ActiveSchemaInheritance()
     {
-        string source=Path.Combine(tools.Root,"active-schema-parent"),store=source+"-store",schema=Id("ActiveSchema"),parent=Id("ExactParent"),bad=Id("ExpandingParent"),first=Id("Activeone"),second=Id("Activetwo"),child=Id("Activechild");
+        string source=Path.Combine(tools.Root,"active-schema-parent"),store=source+"-store",schema=Id("ActiveSchema"),parent=Id("ExactParent"),bad=Id("ExpandingParent"),first=Id("Activeone"),second=Id("Activetwo"),child=Id("Activechild"),optional=Id("OptionalParent"),mixed=Id("MixedActive");
         await tools.Emit(source);
         Append(source,"project.cproj","""
             element ActiveSchema schema "active-schema.celem";
             element ExactParent schema "exact-parent.celem";
             element ExpandingParent schema "expanding-parent.celem";
+            element OptionalParent schema "optional-parent.celem";
+            element MixedActive schema "mixed-active.celem";
+            element Auxiliary schema "auxiliary.celem";
+            element Mixedone object "mixed-one.celem";
+            element Mixedtwo object "mixed-two.celem";
+            element Mixedchild object "mixed-child.celem";
             element Activeone object "active-one.celem";
             element Activetwo object "active-two.celem";
             element Activechild object "active-child.celem";
             always Integrated.App::Activeone;
             always Integrated.App::Activetwo;
             always Integrated.App::Activechild;
+            always Integrated.App::Mixedone;
+            always Integrated.App::Mixedtwo;
+            always Integrated.App::Mixedchild;
             """);
         Write(source,"active-schema.celem",$"schema {schema} {{ field Score single general int; field Wide single general long; }}");
         Write(source,"exact-parent.celem",$"schema {parent} {{ field Score single general int; }}");
-        Write(source,"expanding-parent.celem",$"schema {bad} {{ field Extra single general bool; }}");
+        Write(source,"expanding-parent.celem",$"schema {bad} {{ field Score single general string; }}");
+        Write(source,"optional-parent.celem",$"schema {optional} {{ field Score single general int; field Extra single general bool; }}");
+        Write(source,"mixed-active.celem",$"schema {mixed} {{ field Score single general int; }}");
+        Write(source,"auxiliary.celem",$"schema {Id("Auxiliary")} {{ field Extra single general string; }}");
+        Write(source,"mixed-one.celem",$"object {Id("Mixedone")} {{ use schema {mixed}; data Score = 1; }}");
+        Write(source,"mixed-two.celem",$"object {Id("Mixedtwo")} {{ use schema {mixed}; data Score = 2; }}");
+        Write(source,"mixed-child.celem",$"object {Id("Mixedchild")} extends {Id("Mixedone")} {{ use schema {Id("Auxiliary")}; data Extra = \"retained\"; }}");
         Write(source,"active-one.celem",$"object {first} {{ use schema {schema}; data Score = 5; data Wide = 9007199254740993; }}");
         Write(source,"active-two.celem",$"object {second} {{ use schema {schema}; data Score = 7; data Wide = 10; }}");
         Write(source,"active-child.celem",$"object {child} extends {first} {{ data Score = 6; }}");
@@ -28,7 +43,7 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
-            foreach(var page in new[]{p,q,r})foreach(var id in new[]{schema,parent,bad,first,second,child})await page.Open(id);
+            foreach(var page in new[]{p,q,r})foreach(var id in new[]{schema,parent,bad,first,second,child,optional,mixed})await page.Open(id);
             await Monitor(p);await Monitor(q);
             await p.Confirm(schema,field,"");
             await p.Input(schema,field,bad);var before=Snapshot(store);await p.Button(schema,field);await p.Wait(Page.State(schema,field)+".state.textContent.includes('schema_inheritance_invalid')");Same(store,before);
@@ -43,18 +58,32 @@ sealed partial class Scenarios
             // schema; a new derived contract would invalidate our proof.
             await p.Input(bad,field,schema);before=Snapshot(store);await p.Button(bad,field);await p.Wait(Page.State(bad,field)+".state.textContent.includes('schema_inheritance_invalid')");Same(store,before);
             await p.Button(bad,field,"초안 취소");
+            // Mixed applied schemas cannot acquire optional fields because
+            // the inherited object already consumes another field contract.
+            await p.Input(mixed,field,optional);before=Snapshot(store);await p.Button(mixed,field);
+            await p.Wait(Page.State(mixed,field)+".state.textContent.includes('schema_inheritance_invalid')");Same(store,before);
+            await p.Button(mixed,field,"초안 취소");
+            // Exact active parent proof can now expand only absent optional
+            // primitive fields across all exclusively bound consumers.
+            await q.Input(second,"Score","9");await p.Input(schema,field,optional);await p.Button(schema,field);
+            foreach(var page in new[]{p,q,r})await page.Confirm(schema,field,optional);
+            foreach(var id in new[]{first,second,child})await r.Wait(Page.State(id,"$inherited-unset:Extra")+".input.disabled");
+            That((await q.Eval(Page.State(second,"Score")+".dirty&&"+Page.State(second,"Score")+".input.value==='9'"))!.GetValue<bool>(),"Optional schema edit overwrote unrelated input");
+            await q.Button(second,"Score","초안 취소");await ProposeRefusal(p,second,"$inherited-unset:Extra",0,403);
+            await r.Wait(DefinitionFields(schema)+".some(f=>f.name==='Extra'&&f.origin==="+J(optional)+")");
             await TargetOnly(p);await TargetOnly(q);Same(source,original);
         }
-        int revision=Frames(store).Count;That(revision==2,"Expected active parent and independent data commit");
+        int revision=Frames(store).Count;That(revision==3,"Expected exact/optional active parent and independent data commits");
         Directory.Move(source,source+"-offline");
         var receipt=await Build(store,revision,digest,"portable");
         try
         {
             var output=receipt["output"].S();
-            That(File.ReadAllText(Path.Combine(output,"active-schema.celem")).Contains("extends "+parent,StringComparison.Ordinal)&&
+            That(File.ReadAllText(Path.Combine(output,"active-schema.celem")).Contains("extends "+optional,StringComparison.Ordinal)&&
                 File.ReadAllText(Path.Combine(output,"active-one.celem"))==File.ReadAllText(Path.Combine(source+"-offline","active-one.celem"))&&
                 Element(receipt,second)["typedData"]!["Score"]!["scalar"].I()==8&&
-                Element(receipt,child)["typedData"]!["Wide"]!["scalar"]!.GetValue<long>()==9007199254740993L,
+                Element(receipt,child)["typedData"]!["Wide"]!["scalar"]!.GetValue<long>()==9007199254740993L&&
+                Element(receipt,second)["typedData"]!["Extra"] is null,
                 "Active schema exact contract, values or inherited consumer differed");
             Same(source+"-offline",original);
         }
@@ -63,15 +92,17 @@ sealed partial class Scenarios
         {
             await using var p=await Login(server,"writerA");await using var r=await Login(server,"reader");
             foreach(var page in new[]{p,r})foreach(var id in new[]{schema,second,child})await page.Open(id);
-            await p.Confirm(schema,field,parent);await p.Button(schema,field,"상속 Undo 저장");await r.Confirm(schema,field,"");await r.Confirm(second,"Score",8);
+            await p.Confirm(schema,field,optional);await r.Wait(Page.State(second,"$inherited-unset:Extra")+".input.disabled");
+            await p.Button(schema,field,"상속 Undo 저장");await r.Confirm(schema,field,parent);await r.Wait("!"+Page.State(second,"$inherited-unset:Extra"));
+            await p.Confirm(schema,field,parent);await p.Save(schema,field,"","");await r.Confirm(second,"Score",8);
         }
-        var restored=await Build(store,revision+1,digest,"portable");
+        var restored=await Build(store,revision+2,digest,"portable");
         try
         {
             That(File.ReadAllText(Path.Combine(restored["output"].S(),"active-schema.celem"))==File.ReadAllText(Path.Combine(source+"-offline","active-schema.celem")),"Active schema Undo changed native bytes");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(restored,tools.BuildTemp);}
-        pass("active local schema exact field/origin-preserving parent change with existing direct and inherited consumers, expansion and unsafe derived refusal, independent data, restart and native Build/Undo");
+        pass("active local schema exact parent and optional unset-field expansion with existing direct and inherited consumers, mixed contract and unsafe derived refusal, independent data, restart and native Build/Undo");
     }
 }

@@ -3164,3 +3164,67 @@ cycles are rejected. Explicit Build independently verifies the reconstructed
 native effective schema; Undo restores the previous parent. General shape
 changes/rebinding and mutable object/module/provider inheritance remain
 future work.
+
+### Native nominal schema creation and confirmed dynamic references
+
+Fresh integrated baselines in the existing no-removal scope can choose
+native compound, reference and mapped Kind enum field types in the atomic
+new schema/object form. Each type has a canonical namespace-qualified owner
+and explicit single/multiple cardinality. The transport ID
+`native:single:compound:Namespace::Schema` is not native pack syntax;
+Build emits the original `field ... single compound Namespace::Schema;`
+declaration. The actual native Parser, SchemaContracts validator and
+Kind member mapping are used; no guessed CLR representation or positional
+item identity is introduced.
+
+Choices include directly visible captured immutable schemas (already
+referenced by a field, fixed local reuse contracts, or registered dependency
+packs) and mapped existing Kind definitions. Newly authored nominal
+schemas become selectable for subsequent compound/reference contracts only
+after their own confirmed transaction. Their contracts are immutable in
+this slice; field evolution and removal are refused. Newly authored plain
+primitive schemas remain governed by the existing evolution route and
+are not nominal type choices. Recursive/self/forward type declarations and
+general Kind declaration creation are not supported.
+
+The in-memory native Registry admits synthetic schema/object registration
+records exclusively from validated, durable transactions. New object
+records include only their declared schema edge for compatibility
+validation, not a duplicate object-value store; the journal remains
+authoritative. During validation an intended new schema is staged against
+that same captured registry, removed on rejection, and only registered
+after confirmation. Replaying the exact confirmed journal recreates the
+same index. This permits a reference to a genuinely existing confirmed new
+object even in another currently edited schema/object or an existing
+structured field. Wrong schema, missing and unconfirmed object IDs are
+rejected. The no-removal scope prevents dangling targets; do not interpret
+it as a dynamic reference-aware deletion or lifetime GC implementation.
+
+Actual compound and reference initial values and Kind member IDs use exact
+JSON text (including signed64 and nested arrays). Save neither compiles nor
+reconstructs source files. Explicit Build creates registered native
+declarations and object files before validating existing structured values
+that reference them, and independently validates the final native project.
+This proves native schema/data authoring; creating new nominal CLR function
+signatures is still separate. Existing admitted named compound member
+deltas retain their granular merge semantics. Newly created nominal
+compound values use field-wide stale-safe transactions, not positional
+or blind subpath merging. Direct scalar reference choice UI and new-object
+selectors remain separate work.
+
+### Optional contract expansion on active schema inheritance
+
+For the narrower active-schema proof where all transitive object consumers
+are local and exclusively apply the same schema, a parent change may
+add/remove additional **single primitive inherited fields**. The original
+direct field set, types, cardinalities and declaring origins must remain
+identical. No data is inferred. Newly inherited fields are explicitly
+projected in each affected object panel as **read-only unset** fields; they
+are not writable journal attributes yet. Mixed applied schema contracts,
+attempts to alter original fields, reference/ABI-bound ancestry and
+nonprimitive expansion remain refused. The projection is sent only after
+the durable parent revision; unrelated object values and drafts remain
+intact. A later parent change or Undo removes the optional projection.
+Explicit native Build verifies the effective expanded contract and
+existing data. Previous baselines retain their prior exact-shape-only
+rule rather than acquiring new mutation authority implicitly.

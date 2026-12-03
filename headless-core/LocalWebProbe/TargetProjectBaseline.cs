@@ -16,7 +16,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool SchemaDefaultsProjection=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool CompoundPathProjection=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FixedTypedCreation=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ActiveSchemaParents=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ActiveSchemaParents=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NominalAuthoring=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool OptionalSchemaInheritance=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -119,6 +121,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if(typed is null&&ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)&&
             reconstruction!.Files.Any(pair=>pair.Key.EndsWith(".celem",StringComparison.OrdinalIgnoreCase)&&
                 pair.Value.AsSpan().IndexOf("editorInformationDefaults"u8)>=0))typed=reconstruction.TypedData();
+        var creation=reconstruction?.ObjectCreation();
+        bool nominalAuthoring=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)&&creation is {Pair:true,RemovalProof:false};
+        if(typed is null&&nominalAuthoring)typed=reconstruction!.TypedData();
         typed?.EnableDefaults();
         typed?.EnablePaths();
         var projection = objects.Select(item =>
@@ -171,9 +176,14 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, target.Descriptor(reconstruction?.Selection?.DynamicFields == true)] };
         }
         bool fixedTypedCreation=false;
-        if (reconstruction?.ObjectCreation() is { } creation)
+        if (creation is not null)
         {
-            if(typed is not null){creation.EnableFixed(typed);fixedTypedCreation=creation.HasFixed;}
+            if(typed is not null)
+            {
+                if(nominalAuthoring)creation.EnableNominal(typed);
+                else creation.EnableFixed(typed);
+                fixedTypedCreation=creation.HasFixed;
+            }
             creation.ValidateImportedProjection(projection);
             int index = Array.FindIndex(projection, item => item.Id == creation.Anchor);
             if (index < 0 || projection[index].Fields.Any(field => field.Name == ObjectCreationSpec.Form))
@@ -182,7 +192,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         if(typed?.HasDefaults==true)projection=[..projection,..typed.DefaultObjects()];
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -223,7 +233,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
 
     public TypedDataCatalog? TypedData()
     {
-        var catalog=TypedDataProjection?Reconstruction?.TypedData():null;
+        var catalog=TypedDataProjection||NominalAuthoring?Reconstruction?.TypedData():null;
         if(SchemaDefaultsProjection)catalog?.EnableDefaults();
         if(CompoundPathProjection)catalog?.EnablePaths();
         if(CompoundPathProjection&&catalog?.HasPaths!=true)throw new InvalidDataException("Approved compound paths required");
@@ -233,11 +243,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public ObjectCreationSpec? ObjectCreation()
     {
         var creation=Reconstruction?.ObjectCreation();
-        if(FixedTypedCreation)
+        if(FixedTypedCreation||NominalAuthoring)
         {
             if(creation is null||TypedData() is not { } catalog)throw new InvalidDataException("Captured typed creation required");
-            creation.EnableFixed(catalog);
-            if(!creation.HasFixed)throw new InvalidDataException("Fixed typed creation proof missing");
+            if(NominalAuthoring)creation.EnableNominal(catalog);
+            else creation.EnableFixed(catalog);
+            if(NominalAuthoring&&!creation.NominalAuthoring)throw new InvalidDataException("Captured nominal authoring proof missing");
+            if(FixedTypedCreation&&!creation.HasFixed)throw new InvalidDataException("Fixed typed creation proof missing");
         }
         return creation;
     }

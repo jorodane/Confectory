@@ -19,7 +19,7 @@ internal sealed class SemanticProjectCatalog
     static readonly JsonSerializerOptions Indented=new(JsonSerializerDefaults.Web){WriteIndented=true};
     readonly bool approved;
     SemanticProjectCatalog(bool approved)=>this.approved=approved;
-    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false,bool activeSchemaParents=false)
+    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false,bool activeSchemaParents=false,bool optionalSchemaInheritance=false)
     {
         var catalog=new SemanticProjectCatalog(inputs?.Selection is not null);
         if(inputs?.Selection is { } selection)
@@ -75,7 +75,7 @@ internal sealed class SemanticProjectCatalog
             if(integrated||semanticScope)catalog.IndexRelations(declarations);
             if(project is not null)
             {
-                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated,activeSchemaParents);
+                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated,activeSchemaParents,optionalSchemaInheritance);
                 if(catalog.SchemaParents is { } parentCatalog)
                     foreach(var item in parentCatalog.InitialFields())catalog.SetSchemaInheritance(item.Id,parentCatalog.Parent(item.Id),parentCatalog.Fields(item.Id),1);
             }
@@ -202,7 +202,7 @@ internal sealed class SemanticProjectCatalog
         bool added=!definitions.ContainsKey(schema.Id);
         definitions[schema.Id]=new(schema.Version+1,Text(new{
             id=schema.Id,kind="schema",parent=(string?)null,consumers=schema.Consumers,nominal=NominalTypeCatalog.Information(schema.Id),
-            fields=schema.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{name=row.Key,type=CreatedValue.NativeType(row.Value),kind="general",cardinality=CreatedValue.Cardinality(row.Value)}).ToArray()
+            fields=schema.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{name=row.Key,type=CreatedValue.NativeType(row.Value),kind=CreatedValue.Kind(row.Value),cardinality=CreatedValue.Cardinality(row.Value)}).ToArray()
         }));
         return added;
     }

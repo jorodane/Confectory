@@ -11,14 +11,19 @@ using Confectory.Headless.Core;
 // selected ancestry and compares the exact native field contracts.
 internal sealed class SchemaParentCatalog
 {
-    public const string Field="$schema-extends";
+    public const string Field="$schema-extends",UnsetPrefix="$inherited-unset:";
+    public sealed record UnsetField(string Name,string Type,string Origin);
+    readonly Dictionary<string,string[]> optionalConsumers;
+    readonly Dictionary<string,string> optionalOwner;
     readonly Dictionary<string,Element> schemas;
     readonly Dictionary<string,string> initialParents=new(StringComparer.Ordinal),parents=new(StringComparer.Ordinal),previous=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> children=new(StringComparer.Ordinal);
     readonly HashSet<string> targets=new(StringComparer.Ordinal),active;
-    SchemaParentCatalog(Dictionary<string,Element> schemas,HashSet<string> active)
+    SchemaParentCatalog(Dictionary<string,Element> schemas,HashSet<string> active,Dictionary<string,string[]> optionalConsumers)
     {
-        this.schemas=schemas;this.active=active;
+        this.schemas=schemas;this.active=active;this.optionalConsumers=optionalConsumers;
+        optionalOwner=optionalConsumers.SelectMany(pair=>pair.Value.Select(owner=>(owner,pair.Key)))
+            .ToDictionary(row=>row.owner,row=>row.Key,StringComparer.Ordinal);
         foreach(var (id,schema) in schemas)
         {
             string parent=schema.Parent??"";
@@ -28,7 +33,7 @@ internal sealed class SchemaParentCatalog
             if(Effective(id,null) is not null)targets.Add(id);
     }
     void Count(string id,int delta){if(id.Length!=0)children[id]=checked(children.GetValueOrDefault(id)+delta);}
-    public static SchemaParentCatalog? Admit(Manifest project,IEnumerable<Element> admitted,bool integrated,bool activeProof=false)
+    public static SchemaParentCatalog? Admit(Manifest project,IEnumerable<Element> admitted,bool integrated,bool activeProof=false,bool optionalProof=false)
     {
         if(!integrated)return null;
         var elements=admitted.ToArray();
@@ -40,6 +45,7 @@ internal sealed class SchemaParentCatalog
         var candidates=shape.Where(element=>!elements.Any(row=>ObjectCreationSpec.References(row,element.Id,includeParent:false)))
             .ToDictionary(element=>element.Id,StringComparer.Ordinal);
         var active=new HashSet<string>(StringComparer.Ordinal);
+        var optionalConsumers=new Dictionary<string,string[]>(StringComparer.Ordinal);
         if(activeProof)
         {
             var derivedObjects=elements.Where(row=>row.Kind=="object"&&row.Parent is not null).Select(row=>row.Parent!).ToHashSet(StringComparer.Ordinal);
@@ -54,6 +60,24 @@ internal sealed class SchemaParentCatalog
                     !users.Any(row=>derivedObjects.Contains(row.Id))||
                     elements.Any(row=>row.Parent==schema.Id||ObjectCreationSpec.References(row,schema.Id,includeParent:false,ignoreDirectSchemaUse:true)))continue;
                 candidates.Add(schema.Id,schema);active.Add(schema.Id);
+                if(optionalProof)
+                {
+                    // The original native validator has already proved that
+                    // all declared data belongs to the applied schemas. For
+                    // optional expansion, every transitively affected object
+                    // must apply only this schema, so a new name cannot collide
+                    // with another contract or existing datum. It remains
+                    // unset/read-only until a versioned value slot is designed.
+                    var consumers=users.ToDictionary(row=>row.Id,StringComparer.Ordinal);
+                    var queue=new Queue<Element>(users);
+                    var childIndex=elements.Where(row=>row.Kind=="object"&&row.Parent is not null)
+                        .ToLookup(row=>row.Parent!,StringComparer.Ordinal);
+                    while(queue.TryDequeue(out var owner))
+                        foreach(var child in childIndex[owner.Id])if(consumers.TryAdd(child.Id,child))queue.Enqueue(child);
+                    if(consumers.Values.All(row=>PackPaths.Namespace(row.Id)==project.Namespace&&
+                        row.Uses.Where(use=>use.Kind=="schema").All(use=>use.Id==schema.Id)))
+                        optionalConsumers.Add(schema.Id,consumers.Keys.Order(StringComparer.Ordinal).ToArray());
+                }
             }
         }
         if(candidates.Count==0)return null;
@@ -68,16 +92,16 @@ internal sealed class SchemaParentCatalog
             while(candidates.Remove(current,out var removed)&&removed.Parent is { } next)current=next;
         }
         if(candidates.Count==0)return null;
-        var result=new SchemaParentCatalog(candidates,active);
+        var result=new SchemaParentCatalog(candidates,active,optionalConsumers.Where(pair=>candidates.ContainsKey(pair.Key)).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal));
         return result.targets.Count==0?null:result;
     }
-    public static SchemaParentCatalog? Admit(ReconstructionInputs? inputs,bool activeProof=false)
+    public static SchemaParentCatalog? Admit(ReconstructionInputs? inputs,bool activeProof=false,bool optionalProof=false)
     {
         if(inputs?.Selection is not { } selection||!ObjectCreationSpec.Integrated(selection.ObjectSchema))return null;
         var manifests=inputs.CatalogManifests().ToArray();
         // Native catalog admission on the build path. No per-save scan.
         var declarations=manifests.SelectMany(row=>row.Manifest.Elements.Values.Select(locator=>inputs.CatalogDeclaration(row.Path,locator)));
-        return Admit(manifests[0].Manifest,declarations,true,activeProof);
+        return Admit(manifests[0].Manifest,declarations,true,activeProof,optionalProof);
     }
     // The native Registry.Effective rule is exact equality of
     // cardinality/kind/type for an overlapping inherited field. Only the
@@ -117,9 +141,11 @@ internal sealed class SchemaParentCatalog
         // identical. No inherited metadata, reference ancestry or ABI type
         // consumer was admitted. This preserves the captured data contract
         // and leaves existing owner values/overrides independently writable.
-        var before=Fields(target.ObjectId);
-        return before.Count==next.Count&&before.All(row=>next.TryGetValue(row.Key,out var field)&&
-            field.Cardinality==row.Value.Cardinality&&field.Kind==row.Value.Kind&&field.Type==row.Value.Type&&field.Origin==row.Value.Origin);
+        bool optional=optionalConsumers.ContainsKey(target.ObjectId);
+        var before=optional?schemas[target.ObjectId].Fields:Fields(target.ObjectId);
+        return (optional?next.Where(row=>!before.ContainsKey(row.Key)).All(row=>row.Value.Kind=="general"&&row.Value.Cardinality=="single"):before.Count==next.Count)&&
+            before.All(row=>next.TryGetValue(row.Key,out var field)&&field.Cardinality==row.Value.Cardinality&&
+            field.Kind==row.Value.Kind&&field.Type==row.Value.Type&&field.Origin==row.Value.Origin);
     }
     public bool ValidateCommit(RevisionCommit commit)=>!commit.Changes.Any(change=>change.Target.FieldId==Field)||
         commit.Changes is [var change]&&Valid(change.Target,change.Value);
@@ -133,6 +159,14 @@ internal sealed class SchemaParentCatalog
                 string id=change.Target.ObjectId,old=parents[id],next=change.Value.GetString()!;
                 previous[id]=old;Count(old,-1);parents[id]=next;Count(next,1);
             }
+    }
+    public string[] OptionalConsumers(string schema)=>optionalConsumers.GetValueOrDefault(schema,[]);
+    public string? OptionalSchema(string owner)=>optionalOwner.GetValueOrDefault(owner);
+    public UnsetField[] UnsetFields(string owner)
+    {
+        if(!optionalOwner.TryGetValue(owner,out var schema))return [];
+        return Fields(schema).Where(row=>!schemas[schema].Fields.ContainsKey(row.Key)).OrderBy(row=>row.Key,StringComparer.Ordinal)
+            .Select(row=>new UnsetField(row.Key,row.Value.Type,row.Value.Origin)).ToArray();
     }
     public Dictionary<string,SchemaField> Fields(string id)=>Effective(id,null)??throw new InvalidDataException("Invalid confirmed schema inheritance");
 }

@@ -14,6 +14,130 @@ internal sealed class TypedDataCatalog
     public sealed record Entry(RevisionTarget Target,string Field,SchemaField Contract,TargetProjectField Descriptor,
         bool CanInherit,string? Fallback,string? FallbackOrigin,bool IsDefault=false);
     readonly Registry registry;
+    readonly HashSet<string> capturedIds;
+    readonly HashSet<string> immutableSchemas=new(StringComparer.Ordinal),nominalSchemas=new(StringComparer.Ordinal),kindIds=new(StringComparer.Ordinal);
+    bool authoringEnabled;
+    public bool AuthoringEnabled=>authoringEnabled;
+    public bool IsNominalSchema(string id)=>nominalSchemas.Contains(id);
+    public sealed record TypeChoice(string Type,string Caption);
+    public TypeChoice[] TypeChoices()=>immutableSchemas.Concat(nominalSchemas).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+        .SelectMany(id=>new[]{"compound","reference"}.SelectMany(kind=>new[]{"single","multiple"}
+            .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,kind,id),kind+" "+id+(cardinality=="multiple"?" []":"")))))
+        .Concat(kindIds.Order(StringComparer.Ordinal).SelectMany(id=>new[]{"single","multiple"}
+            .Select(cardinality=>new TypeChoice(CreatedValue.NominalType(cardinality,"enum",id),"Kind "+id+(cardinality=="multiple"?" []":""))))).ToArray();
+    public void EnableAuthoring()
+    {
+        if(authoringEnabled)return;
+        authoringEnabled=true;
+        // A captured local schema already used by a native field is outside
+        // every current structural/schema-parent mutation proof. A fixed
+        // schema or foreign pack is likewise immutable in this slice.
+        var declarations=capturedIds.Select(id=>registry.Get(id)).ToArray();
+        var usedTypes=declarations.SelectMany(row=>row.Fields.Values).Where(field=>field.Kind is "compound" or "reference")
+            .Select(field=>field.Type).ToHashSet(StringComparer.Ordinal);
+        var fixedIds=FixedSchemas().Select(schema=>schema.Id).ToHashSet(StringComparer.Ordinal);
+        bool Supported(string id,HashSet<string> path,int depth)
+        {
+            if(depth>16||!path.Add(id))return false;
+            bool result=registry.Effective(id).Fields.Values.All(field=>field.Kind!="function"&&
+                (field.Kind!="compound"||Supported(field.Type,path,depth+1)));
+            path.Remove(id);return result;
+        }
+        foreach(var element in declarations)
+        {
+            // Actual dependency check is still performed by the native
+            // validator for each submitted field and value.
+            bool visible=PackPaths.Namespace(element.Id)==registry.Project.Namespace||registry.Project.Dependencies.ContainsKey(PackPaths.Namespace(element.Id));
+            if(!visible)continue;
+            if(element.Kind=="schema"&&(PackPaths.Namespace(element.Id)!=registry.Project.Namespace||
+                usedTypes.Contains(element.Id)||fixedIds.Contains(element.Id))&&Supported(element.Id,new(StringComparer.Ordinal),0))
+                immutableSchemas.Add(element.Id);
+            if(element.Kind=="enum"&&element.Values.TryGetValue(EnumDefinition.ProfileKey,out var profile)&&profile.Value.GetString()==EnumNumbers.Profile)
+            {
+                _=InformationEnums.Generate(element);kindIds.Add(element.Id);
+            }
+        }
+    }
+    bool AllowedNominal(string type)=>CreatedValue.TryNominal(type,out var spec)&&
+        (spec.Kind=="enum"?kindIds.Contains(spec.Id):immutableSchemas.Contains(spec.Id)||nominalSchemas.Contains(spec.Id));
+    // All dynamic registry entries are reconstructed from exact confirmed
+    // journal transactions, never from proposals or untrusted file paths.
+    Element NewSchema(string id,IReadOnlyDictionary<string,string> definition)
+    {
+        var schema=new Element{Id=id,Kind="schema"};
+        foreach(var (name,type) in definition)
+            SchemaContracts.SetField(schema,name,JsonSerializer.SerializeToElement(new{cardinality=CreatedValue.Cardinality(type),
+                kind=CreatedValue.Kind(type),type=CreatedValue.NativeType(type)}));
+        return schema;
+    }
+    void AddSynthetic(Element element)
+    {
+        if(PackPaths.Namespace(element.Id)!=registry.Project.Namespace||registry.Elements.ContainsKey(element.Id))
+            throw new InvalidDataException("Synthetic registry identity conflict");
+        string name=element.Id[(registry.Project.Namespace.Length+2)..];
+        if(!registry.Project.Elements.TryAdd(name,new(element.Kind,"<confirmed-registry>",element.Loc)))
+            throw new InvalidDataException("Synthetic locator identity conflict");
+        registry.Elements.Add(element.Id,element);
+    }
+    void RemoveSynthetic(Element element)
+    {
+        registry.Project.Elements.Remove(element.Id[(registry.Project.Namespace.Length+2)..]);
+        registry.Elements.Remove(element.Id);
+        // Native effective values are memoized. A temporary candidate cannot
+        // survive a rejected proposal; invalidate only the in-memory cache.
+        registry.BeginReadProjection(_=>{});
+    }
+    public bool ValidNewSchema(string schemaId,string owner,IReadOnlyDictionary<string,string> definition,IReadOnlyDictionary<string,JsonElement> values)
+    {
+        if(!authoringEnabled||definition.Values.Any(type=>CreatedValue.IsNominal(type)&&!AllowedNominal(type)))return false;
+        Element? candidate=null;bool added=false;
+        try
+        {
+            if(registry.Project.Elements.ContainsKey(schemaId[(registry.Project.Namespace.Length+2)..]))return false;
+            candidate=NewSchema(schemaId,definition);
+            AddSynthetic(candidate);added=true;
+            var members=definition.ToDictionary(row=>row.Key,row=>SchemaContracts.FromTransport(CreatedValue.ForBuild(row.Value,values[row.Key]),owner),StringComparer.Ordinal);
+            _=SchemaContracts.Validate(registry,schemaId,members);
+            return true;
+        }
+        catch(Exception error) when(error is JsonException or BuildError or InvalidOperationException or ArgumentException or KeyNotFoundException or InvalidDataException){return false;}
+        finally{if(added)RemoveSynthetic(candidate!);}
+    }
+    public void RegisterCreatedSchema(string id,IReadOnlyDictionary<string,string> fields)
+    {
+        if(!authoringEnabled)return;
+        AddSynthetic(NewSchema(id,fields));
+        if(fields.Values.Any(CreatedValue.IsNominal))nominalSchemas.Add(id);
+    }
+    public void RegisterCreatedObject(string id,string schema)
+    {
+        if(!authoringEnabled)return;
+        _=registry.Get(schema,"schema",id);
+        var element=new Element{Id=id,Kind="object"};
+        element.Uses.Add(new(schema,element.Loc,id,"schema"));
+        AddSynthetic(element);
+    }
+    public void UpdateCreatedSchema(string id,IReadOnlyDictionary<string,string> fields)
+    {
+        if(!authoringEnabled||capturedIds.Contains(id))return;
+        if(nominalSchemas.Contains(id))throw new InvalidDataException("Immutable nominal contract changed");
+        var schema=registry.Get(id,"schema");
+        schema.Fields=NewSchema(id,fields).Fields;
+        registry.BeginReadProjection(_=>{});
+    }
+    public bool ValidAuthored(string schemaId,string field,string type,string owner,JsonElement value)
+    {
+        if(!authoringEnabled||!AllowedNominal(type)||!FixedShape(value))return false;
+        try
+        {
+            var schema=registry.Get(schemaId,"schema");
+            if(!schema.Fields.TryGetValue(field,out var contract)||contract.Kind!=CreatedValue.Kind(type)||
+                contract.Cardinality!=CreatedValue.Cardinality(type)||contract.Type!=CreatedValue.NativeType(type))return false;
+            _=SchemaContracts.Validate(registry,schemaId,new Dictionary<string,SchemaDatum>{{field,SchemaContracts.FromTransport(NativeText(value),owner)}});
+            return true;
+        }
+        catch(Exception error) when(error is JsonException or BuildError or InvalidOperationException or ArgumentException or KeyNotFoundException){return false;}
+    }
     readonly Dictionary<RevisionTarget,Entry> entries=[];
     readonly Dictionary<string,List<Entry>> byOwner=new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget,JsonElement> latest=[],previous=[];
@@ -144,7 +268,8 @@ internal sealed class TypedDataCatalog
     public bool AllowGroupedTouch(RevisionCommit commit,RevisionTarget target)=>IsGroup(target)&&commit.Changes[0].Target==target;
 
     TypedDataCatalog(Registry registry)
-    {this.registry=registry;targets=registry.Project.Targets.Keys.ToArray();}
+    {this.registry=registry;targets=registry.Project.Targets.Keys.ToArray();
+        capturedIds=registry.Packs.Values.SelectMany(pack=>pack.Elements.Keys.Select(name=>pack.Namespace+"::"+name)).ToHashSet(StringComparer.Ordinal);}
     static RevisionTarget Key(string owner,string field)=>new(owner,Prefix+field);
     public Entry? Find(RevisionTarget target)=>entries.GetValueOrDefault(target);
     // Schema-derived visual metadata has a finite recursion/size budget.
@@ -224,11 +349,9 @@ internal sealed class TypedDataCatalog
     public sealed record FixedSchema(string Id,Dictionary<string,SchemaField> Fields,int Consumers);
     public IEnumerable<FixedSchema> FixedSchemas()
     {
-        var schemas=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="schema")
-            .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"schema"))).ToArray();
+        var schemas=capturedIds.Select(id=>registry.Get(id)).Where(row=>row.Kind=="schema").ToArray();
         var parents=schemas.Select(schema=>schema.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        var objects=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="object")
-            .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"object"))).ToArray();
+        var objects=capturedIds.Select(id=>registry.Get(id)).Where(row=>row.Kind=="object").ToArray();
         bool Supported(SchemaField field, HashSet<string> path,int depth)
         {
             if(depth>16||field.Kind=="function")return false;
@@ -273,8 +396,10 @@ internal sealed class TypedDataCatalog
         var value=get(target)?.Value??entries[target].Descriptor.Value;
         return Local(value)?Text(value):null;
     }
-    public static JsonElement FixedNative(string type,JsonElement value)=>IsFixedType(type)&&FixedShape(value)?
-        DecodeText(value.GetString()!):throw new InvalidDataException("Invalid fixed typed data transport");
+    public static JsonElement NativeText(JsonElement value)=>FixedShape(value)?
+        DecodeText(value.GetString()!):throw new InvalidDataException("Invalid native typed data transport");
+    public static JsonElement FixedNative(string type,JsonElement value)=>IsFixedType(type)?
+        NativeText(value):throw new InvalidDataException("Invalid fixed typed data transport");
     public TargetProjectField[] Fields(string id)=>byOwner.TryGetValue(id,out var rows)?rows.Select(row=>row.Descriptor).ToArray():[];
     public static JsonElement Envelope(bool local,string? text)=>JsonSerializer.SerializeToElement(new {local,text});
     public static bool Shape(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==2&&
