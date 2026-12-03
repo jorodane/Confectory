@@ -21,6 +21,11 @@ sealed partial class Scenarios
             await r.Wait(Page.State(graph,"group")+".saved.graph.nodes.some(n=>n.graph?.entry==='condition')");
             node=(await r.Eval(Page.State(graph,"group")+".saved.graph.nodes.find(n=>n.graph?.entry==='condition').id")).S();
             await r.Confirm(graph,"node:"+node+"/condition","return true;");
+            string root="windows.get("+J(graph)+").card";
+            await r.Wait(root+".querySelector("+J("[data-cell-id='"+node+"/condition']")+")!==null");
+            That((await r.Eval(Page.State(graph,"node:"+node+"/yes")+".section.closest('.blueprint-cell').dataset.cellId==="+J(node+"/yes")+
+                "&&"+root+".querySelector("+J("[data-from='"+node+"/condition'][data-port=true][data-to='"+node+"/yes']")+")!==null"+
+                "&&"+root+".querySelector("+J("[data-from='"+node+"/condition'][data-port=false][data-to='"+node+"/no']")+")!==null"))!.GetValue<bool>(),"Visual branch paths not bound to native child IDs/ports");
             await q.Save(graph,"node:"+node+"/yes",yesEdited,yesEdited);await r.Confirm(graph,"node:"+node+"/yes",yesEdited);
             string entry="Console.WriteLine(\"first=\"+calls.First.Invoke()); return 0;";
             await p.Save(caller,"body:common",entry,entry);

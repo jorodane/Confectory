@@ -3811,3 +3811,47 @@ mockup's simulated data or a second editor model.
   existing explicit host-approved command on a confirmed revision, not a
   browser-exposed arbitrary execution API. Original project sources
   remain read-only. No runtime/AI/network feature or old editor changes.
+
+### Floating workspace and native vertical cells
+
+The integrated workspace now defaults to free local floating panels;
+the grid arrangement remains available. The v666 reference's independent
+window behavior and v821 document/vertical-cell baseline guide this
+presentation without importing their simulated data or old desktop
+state model.
+
+- Drag the title area or resize at the lower-right handle. Panels keep
+  independent coordinates, dimensions, focus stacking, collapse and
+  content scroll. New panels spread across available columns and
+  cascade; movement snaps to the workspace or nearby panel edges within
+  14px, with an 8px gap. Canvas and panel sizes are bounded. Activating
+  a panel from the workspace bar raises and reveals it. Grid/wide
+  views reuse the same controls.
+- The window menu is outside the panel stacking context and above
+  overlapping panels. Outside click, scrolling, Escape, resize and
+  owner close dismiss it. Pointer capture is released on completion or
+  cancellation. No server command represents geometry, focus, scroll
+  or panel visibility.
+- The same store/role scoped tab-local layout now includes bounded
+  coordinates, width/height, stacking order, panel and canvas scroll,
+  and preferred Blueprint view. The earlier ID-only and panel metadata
+  formats remain readable. No project values, code, drafts, auth
+  tokens or collaboration state persist in this layout.
+- A Blueprint panel defaults to the confirmed graph's vertical cell
+  document. Traverse native entry/edges, show actual port labels,
+  qualified child identities, inputs/outputs and nested compounds.
+  Branch display order is not a claim that all arms execute.
+  Existing source, insertion, presence/Undo, typed argument, local,
+  output and route controls appear on their exact native cell/edge.
+  The same field DOM is moved between presentations, not cloned or
+  stored in a parallel graph. Unavailable/removed cells' commands
+  remain in the fallback section for explicit Undo or safe refusal.
+  The native field/graph view is still selectable. A confirmed
+  structural projection reuses keyed presentation elements; a peer
+  edit preserves the focused unrelated draft and its caret.
+- This implements local window movement/resize and editing existing
+  supported graph operations through a vertical document. It does
+  not yet move a semantic cell between native scopes, copy arbitrary
+  subgraphs, author private/unsupported contracts or provide a
+  freeform wire editor. All semantic Save and explicit authorized
+  Build/Run boundaries remain unchanged.

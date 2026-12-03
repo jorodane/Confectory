@@ -49,6 +49,33 @@ button:disabled{opacity:.5}
 input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 #grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:1rem}
 .window{border:1px solid #658293;border-radius:.5rem;padding:1rem;background:#21333e}
+#workspace-surface[data-mode="floating"]{height:clamp(460px,75vh,900px);overflow:auto;position:relative;border:1px solid #415d69;border-radius:.55rem;background:#14232b}
+#workspace-surface[data-mode="floating"] #grid{display:block;position:relative;min-width:100%;min-height:100%;isolation:isolate}
+#workspace-surface[data-mode="floating"] .window{position:absolute;display:flex;flex-direction:column;min-width:320px;padding:.65rem;box-shadow:0 8px 26px #0006;overflow:hidden}
+#workspace-surface[data-mode="floating"] .window[data-collapsed="true"]{height:auto!important}
+#workspace-surface[data-mode="floating"] .panel-heading{flex-shrink:0;cursor:move;touch-action:none;user-select:none;min-height:2rem;max-height:14rem;overflow:auto}
+#workspace-surface[data-mode="floating"] .panel-body{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
+#workspace-surface[data-mode="floating"] .window-resize{display:block;position:absolute;right:0;bottom:0;width:24px;height:24px;border:0;background:linear-gradient(135deg,transparent 45%,#92ddc9 47%,transparent 53%,#92ddc9 55%,transparent 61%);cursor:nwse-resize;touch-action:none;margin:0;padding:0}
+.window-resize{display:none}
+.window[data-collapsed="true"] .window-resize{display:none!important}
+#workspace-surface[data-mode="floating"] .window[data-active="true"] .panel-heading{background:#294653;border-radius:.3rem}
+.panel-heading .panel-actions{gap:.2rem}
+.panel-heading button{padding:.25rem .4rem;font-size:.8rem;margin:0}
+#window-popup{position:fixed;z-index:2147483000;min-width:9rem;max-width:calc(100vw - 16px);background:#21333e;border:1px solid #92ddc9;border-radius:.45rem;box-shadow:0 8px 25px #0009;padding:.3rem;display:grid;gap:.2rem}
+#window-popup button{text-align:left;margin:0}
+.blueprint-toolbar{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;border-bottom:1px solid #415d69}
+.blueprint-document{padding:.4rem 0}
+.blueprint-cell{border:1px solid #658293;border-radius:.45rem;background:#182b35;margin:.45rem 0;padding:.45rem;overflow-wrap:anywhere}
+.blueprint-cell[data-kind="graph"]{border-color:#92ddc9;background:#20343e}
+.blueprint-cell-title{display:flex;gap:.4rem;align-items:center;justify-content:space-between}
+.blueprint-cell-title strong{font-size:1rem}
+.blueprint-pins{display:flex;justify-content:space-between;gap:.5rem;font-size:.78rem;color:#b7c8cd}
+.blueprint-children{margin-left:.55rem;padding-left:.5rem;border-left:2px solid #658293}
+.blueprint-edge{font-size:.8rem;color:#92ddc9;margin:.3rem 0}
+.blueprint-edge .field{color:#f1f6f8}
+.blueprint-endpoint{font-size:.85rem;color:#b7c8cd;padding:.4rem;border:1px dashed #658293}
+.blueprint-native>h4{margin:.65rem 0}
+
 .field{border-top:1px solid #658293;padding:.65rem 0}
 .field input{display:block;width:90%;margin:.4rem 0}
 .typed-child{margin:.3rem 0 .3rem .7rem;padding-left:.5rem;border-left:1px solid #658293}.typed-tree button{margin:.2rem}.typed-node input{width:85%}
@@ -79,6 +106,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
   <details open><summary>직접 ID 선택 / 일괄 열기</summary><label>선언 <select id="objects"></select></label><button id="open">창 열기</button><button id="open-six">전체 창 열기</button></details>
 </aside>
 <div id="panel-workspace">
+<label>창 배치 <select id="workspace-mode"><option value="floating">자유 배치</option><option value="grid">격자</option></select></label>
 <nav id="window-bar" aria-label="열린 작업 창"></nav>
 <button id="history-toggle" hidden>확정 이력</button>
 <aside id="history" hidden aria-label="확정 이력">
@@ -87,12 +115,14 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
   <p id="history-status" role="status"></p><div id="history-entries"></div>
 </aside>
 <aside id="closed-drafts" hidden aria-label="닫힌 창 초안 및 충돌"></aside>
-<div id="grid"></div>
+<div id="workspace-surface" data-mode="floating"><div id="grid"></div></div>
 </div></div></main>
+<div id="window-popup" role="menu" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
 let token='',session='',cursor=0,canWrite=false,connected=false;
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
+let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,layoutScrollTimer=null;
 const catalogEntries=new Map();
 let browserRoot='',browserPage=0,browserScheduled=false;
 let historyCursor=null,historyBusy=false,historyRequest=0;
@@ -216,20 +246,21 @@ function render(field){
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
   if(field.typedForm)field.confirmed.textContent=(field.saved.value.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(field.saved.value.text??'(미설정)');
   if(field.name==='$graph'&&field.saved.graph){
-    field.input.value=JSON.stringify(field.saved.graph,null,2);
+    if(field.renderedGraph!==field.saved.graph){field.input.value=JSON.stringify(field.saved.graph,null,2);field.renderedGraph=field.saved.graph;}
     field.confirmed.textContent='그래프 리비전 '+field.saved.graphRevision;
   }
-  if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
+  if(field.graph&&field.renderedGraph!==field.saved.graph){field.graph.textContent=JSON.stringify(field.saved.graph,null,2);field.renderedGraph=field.saved.graph;}
   if(field.name==='$semantic-presence')field.save.textContent=field.input.value==='true'?'선언 그룹 Undo 저장':'선언 삭제 저장';
   if(field.type==='local-presence')field.save.textContent=field.input.value==='true'?'로컬 Undo 저장':'로컬 삭제 저장';
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
-function renderRow(row){for(const field of row.fields.values())render(field);renderPanelStatus(row)}
+function renderRow(row){for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row)}
 function renderAffected(field){
   trackDraft(field);renderPanelStatus(field.row);
   render(field);for(const other of relatedFields(field))render(other);
   for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
+  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);
 }
 function schemaDraft(field){
   const {name,type,value}=field.schema;
@@ -1049,11 +1080,11 @@ function addField(row,name,saved){
     section.append(field.graph);
   }
   if(functionForm){refreshFunctionTypes(field);functionForm.mode?.addEventListener('input',()=>refreshFunctionTypes(field))}
-  row.fields.set(name,field);
+  row.fields.set(name,field);row.blueprintNeedsLayout=true;
   if(isPropertyField(row,field)){
     const type=document.createElement('small');type.className='field-type';type.textContent=propertyType(saved);
     section.prepend(type);row.properties.append(section);row.properties.hidden=false;
-  }else row.body.append(section);
+  }else row.nativeFields.append(section);
   renderAffected(field);
 }
 // Layout is deliberately tab-local metadata. No token, session, source,
@@ -1101,17 +1132,267 @@ function renderPanelStatus(row){
   if(row.tab){row.tab.dataset.dirty=String(dirty>0);row.tab.textContent=shortName(row.id)+(dirty?' · '+dirty:'');}
 }
 function orderedPanels(){return [...windows.values()].sort((a,b)=>a.order-b.order);}
+// Presentation only: the native graph and existing stable field controls
+// remain the sole authoritative view/command model.
+function graphField(row){for(const field of row.fields.values())if(field.saved.graph&&Array.isArray(field.saved.graph.nodes))return field;}
+function placeChild(parent,child,index){
+  const before=parent.children[index]||null;if(before===child)return;
+  if(typeof parent.moveBefore==='function'&&child.isConnected&&parent.isConnected)parent.moveBefore(child,before);
+  else parent.insertBefore(child,before);
+}
+function arrangeChildren(parent,children){
+  children.forEach((child,index)=>placeChild(parent,child,index));
+  const retained=new Set(children);for(const child of [...parent.children])if(!retained.has(child))child.remove();
+}
+function orderedNativeNodes(graph){
+  const byId=new Map(graph.nodes.map(node=>[node.id,node])),visited=new Set(),order=[];
+  const adjacency=new Map();
+  for(const edge of graph.edges||[]){if(!adjacency.has(edge.from))adjacency.set(edge.from,[]);adjacency.get(edge.from).push(edge);}
+  // Traverse the explicit entry/ports. For branches this is a display
+  // traversal, not an assertion that every listed cell executes.
+  function visit(id){
+    if(!byId.has(id)||visited.has(id))return;
+    visited.add(id);order.push(byId.get(id));
+    const ports=[...(adjacency.get(id)||[])].sort((a,b)=>Number(a.port==='next')-Number(b.port==='next'));
+    for(const edge of ports)visit(edge.to);
+  }
+  visit(graph.entry);for(const node of graph.nodes)visit(node.id);
+  return order;
+}
+function setBlueprintMode(row,mode){
+  row.blueprintMode=mode==='native'?'native':'cells';renderBlueprint(row,true);rememberLayout();
+}
+function createBlueprintUI(row){
+  const toolbar=document.createElement('div');toolbar.className='blueprint-toolbar';
+  const caption=document.createElement('strong');caption.textContent='Blueprint · 확정 셀';
+  const cells=button('수직 셀',()=>setBlueprintMode(row,'cells')),native=button('네이티브 보기',()=>setBlueprintMode(row,'native'));
+  const revision=document.createElement('small');toolbar.append(caption,cells,native,revision);
+  const documentView=document.createElement('div');documentView.className='blueprint-document';
+  const nativeCaption=document.createElement('h4');nativeCaption.className='blueprint-fallback-caption';
+  row.blueprintUI={toolbar,cells,native,revision,documentView,nativeCaption,containers:new Map(),graph:null,mode:null,fieldKeys:''};
+  row.body.insertBefore(toolbar,row.nativeFields);row.body.insertBefore(documentView,row.nativeFields);row.body.insertBefore(nativeCaption,row.nativeFields);
+}
+function renderBlueprint(row,force=false){
+  const field=graphField(row);
+  if(!field)return;
+  if(!row.blueprintUI)createBlueprintUI(row);
+  const ui=row.blueprintUI,graph=field.saved.graph,mode=row.blueprintMode||'cells',fieldKeys=[...row.fields.keys()].join('');
+  if(!force&&!row.blueprintNeedsLayout&&ui.graph===graph&&ui.mode===mode&&ui.fieldKeys===fieldKeys)return;
+  ui.graph=graph;ui.mode=mode;ui.fieldKeys=fieldKeys;row.blueprintNeedsLayout=false;
+  ui.cells.setAttribute('aria-pressed',String(mode==='cells'));ui.native.setAttribute('aria-pressed',String(mode==='native'));
+  ui.revision.textContent='그래프 리비전 '+(field.saved.graphRevision??field.saved.version)+' · 분기는 실제 포트 연결 기준';
+  ui.nativeCaption.textContent=mode==='cells'?'기타 명령 · 제거된 셀 복구':'네이티브 필드';
+  if(field.graph)field.graph.hidden=mode==='cells';
+  if(field.name==='$graph')field.section.hidden=mode==='cells';
+  const active=document.activeElement,retainFocus=active&&row.card.contains(active),selection=retainFocus&&typeof active.selectionStart==='number'?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
+  const scroll=row.body.scrollTop,usedFields=new Set(),usedContainers=new Set(),routesByNode=new Map();
+  for(const name of row.fields.keys())if(name.startsWith('$route:')){
+    const id=name.slice(7).split(':',1)[0];if(!routesByNode.has(id))routesByNode.set(id,[]);routesByNode.get(id).push(name);
+  }
+  function take(name){
+    const item=row.fields.get(name);
+    if(!item||row.properties.contains(item.section)||usedFields.has(name))return null;
+    usedFields.add(name);return item.section;
+  }
+  function container(key,kind){
+    let item=ui.containers.get(key);
+    if(!item){
+      const box=document.createElement(kind==='cell'?'article':'div');
+      box.className=kind==='cell'?'blueprint-cell':kind==='edge'?'blueprint-edge':'blueprint-endpoint';
+      const title=document.createElement('div'),controls=document.createElement('div');
+      title.className='blueprint-cell-title';const text=document.createElement('strong'),pins=document.createElement('small');pins.className='blueprint-pins';
+      title.append(text,pins);box.append(title,controls);
+      const children=document.createElement('div');children.className='blueprint-children';box.append(children);
+      item={box,text,pins,controls,children};ui.containers.set(key,item);
+    }
+    usedContainers.add(key);return item;
+  }
+  function endpoint(key,title,fields){
+    const item=container(key,'endpoint');item.text.textContent=title;item.pins.textContent='';
+    arrangeChildren(item.controls,fields.filter(Boolean));arrangeChildren(item.children,[]);return item.box;
+  }
+  function scope(graph,path,depth){
+    if(depth>8||!Array.isArray(graph.nodes)||!Array.isArray(graph.edges))return [];
+    const qualify=id=>path?path+'/'+id:id;
+    const items=[endpoint('entry:'+path,'시작 · '+graph.entry,path?[]:[take('$local-new'),...([...row.fields.keys()].filter(name=>name.startsWith('$local-binding:')||name.startsWith('$local-presence:')).map(take))])];
+    const byFrom=new Map(),byTo=new Map();
+    for(const edge of graph.edges){if(!byFrom.has(edge.from))byFrom.set(edge.from,[]);byFrom.get(edge.from).push(edge);
+      if(!byTo.has(edge.to))byTo.set(edge.to,[]);byTo.get(edge.to).push(edge);}
+
+    for(const node of orderedNativeNodes(graph)){
+      const key=qualify(node.id),item=container('node:'+key,'cell');
+      item.box.dataset.cellId=key;item.box.dataset.kind=node.kind;
+      const kind=({code:'C#',graph:'복합 셀',call:'함수 호출',set:'값 설정',export:'출력'})[node.kind]||node.kind;
+      const incoming=(byTo.get(node.id)||[]).filter(edge=>edge.port!=='next').map(edge=>edge.from+' / '+edge.port);
+      item.text.textContent=(node.intent||node.feature&&shortName(node.feature)||node.id)+' · '+kind+(incoming.length?' · '+incoming.join(', '):'');
+      item.text.title=key;
+      const args=node.signature?.args||[],returns=node.signature?.return;
+      item.pins.textContent=(args.length?'입력 '+args.map(arg=>arg.name+' : '+arg.type).join(', '):'입력 없음')+'  →  '+(returns&&returns!=='void'?'출력 '+returns:'실행');
+      const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name)];
+      if(node.kind==='export'&&node.output)names.push('$output-binding:'+node.output);
+      arrangeChildren(item.controls,names.map(take).filter(Boolean));
+      arrangeChildren(item.children,node.kind==='graph'&&node.graph?scope(node.graph,key,depth+1):[]);
+      items.push(item.box);
+      for(const [index,edge] of (byFrom.get(node.id)||[]).entries()){
+        const edgeItem=container('edge:'+path+'|'+edge.from+'|'+edge.port+'|'+edge.to+'|'+index,'edge');
+        edgeItem.box.dataset.from=qualify(edge.from);edgeItem.box.dataset.to=qualify(edge.to);edgeItem.box.dataset.port=edge.port;
+        edgeItem.text.textContent=String(edge.port)+' → '+String(edge.to);edgeItem.pins.textContent='';
+        arrangeChildren(edgeItem.controls,[take('insert:'+qualify(edge.from)+':'+qualify(edge.to)),take('$route:'+key+':'+edge.port)].filter(Boolean));
+        arrangeChildren(edgeItem.children,[]);items.push(edgeItem.box);
+      }
+      for(const name of routesByNode.get(key)||[])if(!usedFields.has(name)){
+        const optional=container('optional:'+name,'edge');optional.text.textContent='선택 연결 · '+name.slice(('$route:'+key+':').length);
+        arrangeChildren(optional.controls,[take(name)].filter(Boolean));arrangeChildren(optional.children,[]);items.push(optional.box);
+      }
+    }
+    items.push(endpoint('exit:'+path,'종료 / 출력'+(Object.keys(graph.exits||{}).length?' · '+Object.keys(graph.exits).join(', '):''),path?[]:[take('$return-binding')]));
+    return items;
+  }
+  if(mode==='cells'){
+    const nodes=scope(graph,'',0);
+    // Move ordinary controls first: removed-cell Undo, unresolved fields,
+    // original graph data and advanced commands remain explicitly available.
+    const fallback=[...row.fields.values()].filter(item=>!usedFields.has(item.name)&&!row.properties.contains(item.section)).map(item=>item.section);
+    arrangeChildren(row.nativeFields,fallback);
+    arrangeChildren(ui.documentView,nodes);
+    for(const [key,item] of ui.containers)if(!usedContainers.has(key)){item.box.remove();ui.containers.delete(key);}
+    ui.documentView.hidden=false;
+  }else{
+    arrangeChildren(row.nativeFields,[...row.fields.values()].filter(item=>!row.properties.contains(item.section)).map(item=>item.section));
+    ui.documentView.hidden=true;
+  }
+  if(retainFocus&&active.isConnected&&document.activeElement!==active&&!active.disabled){
+    active.focus({preventScroll:true});if(selection)try{active.setSelectionRange(...selection)}catch{}
+  }
+  row.body.scrollTop=scroll;
+}
+const CanvasLimit=8192,MinPanel={width:320,height:230};
+const bounded=(number,min,max,fallback)=>Number.isFinite(number)?Math.round(Math.max(min,Math.min(max,number))):fallback;
+function validGeometry(value,row){
+  let originX=12,offset=0;
+  if(!Number.isFinite(value?.x)||!Number.isFinite(value?.y)){
+    const columns=Math.max(1,Math.floor(($('workspace-surface').clientWidth-16)/488));
+    offset=(Math.floor(row.order/columns)%9)*26;originX=12+(row.order%columns)*488+offset;
+  }
+  const width=bounded(value?.width,MinPanel.width,1500,480),height=bounded(value?.height,MinPanel.height,1200,520);
+  return {x:bounded(value?.x,8,CanvasLimit-width-8,originX),y:bounded(value?.y,8,CanvasLimit-height-8,12+offset),width,height};
+}
+function panelRect(row){
+  const g=row.geometry;
+  if(!row.wide)return g;
+  return {...g,width:Math.min(CanvasLimit-g.x-8,Math.max(g.width,$('workspace-surface').clientWidth-16))};
+}
+function applyGeometry(row){
+  if(!row.geometry)row.geometry=validGeometry(null,row);
+  row.card.style.zIndex=String(row.z||1);
+  if(workspaceMode==='floating'){
+    const g=panelRect(row);
+    Object.assign(row.card.style,{left:g.x+'px',top:g.y+'px',width:g.width+'px',height:g.height+'px'});
+  }else for(const name of ['left','top','width','height','zIndex'])row.card.style[name]='';
+}
+function sizeCanvas(){
+  if(workspaceMode!=='floating'){$('grid').style.width='';$('grid').style.height='';return}
+  let right=$('workspace-surface').clientWidth,bottom=$('workspace-surface').clientHeight;
+  for(const row of windows.values()){
+    const g=panelRect(row);right=Math.max(right,g.x+g.width+32);bottom=Math.max(bottom,g.y+(row.collapsed?row.card.offsetHeight:g.height)+32);
+  }
+  $('grid').style.width=Math.min(CanvasLimit,right)+'px';$('grid').style.height=Math.min(CanvasLimit,bottom)+'px';
+}
+function setWorkspaceMode(mode,persist=true){
+  closeWindowPopup();endWindowGesture(true);
+  workspaceMode=mode==='grid'?'grid':'floating';$('workspace-mode').value=workspaceMode;$('workspace-surface').dataset.mode=workspaceMode;
+  for(const row of windows.values())applyGeometry(row);sizeCanvas();if(persist)rememberLayout();
+}
+$('workspace-mode').onchange=()=>setWorkspaceMode($('workspace-mode').value);
+function raisePanel(row){
+  if(row.z===nextZ&&nextZ>0)return;
+  if(nextZ>=10000){
+    [...windows.values()].sort((a,b)=>(a.z||0)-(b.z||0)).forEach((panel,index)=>{panel.z=index+1;applyGeometry(panel)});
+    nextZ=windows.size;
+  }
+  row.z=++nextZ;applyGeometry(row);
+}
+function snapMove(row,g,gesture){
+  const surface=$('workspace-surface'),xs=[surface.scrollLeft+8,surface.scrollLeft+gesture.viewportWidth-g.width-8],
+    ys=[surface.scrollTop+8,surface.scrollTop+gesture.viewportHeight-gesture.visualHeight-8];
+  for(const b of gesture.neighbors){
+    if(g.y<b.y+b.height+14&&g.y+gesture.visualHeight>b.y-14)xs.push(b.x+b.width+8,b.x-g.width-8);
+    if(g.x<b.x+b.width+14&&g.x+g.width>b.x-14)ys.push(b.y+b.height+8,b.y-gesture.visualHeight-8);
+  }
+  const nearest=(v,values)=>{let best=v,distance=Infinity;for(const x of values){const delta=Math.abs(x-v);if(delta<=14&&delta<distance){best=x;distance=delta}}return best};
+  return validGeometry({...g,x:nearest(g.x,xs),y:nearest(g.y,ys)},row);
+}
+function startWindowGesture(event,row,kind){
+  if(workspaceMode!=='floating'||event.button!==0||windowGesture||(kind==='resize'&&row.collapsed))return;
+  if(kind==='move'&&event.target.closest('button,input,select,textarea,a,[contenteditable]'))return;
+  event.preventDefault();focusPanel(row);closeWindowPopup();
+  const surface=$('workspace-surface'),handle=event.currentTarget;
+  windowGesture={row,kind,handle,pointer:event.pointerId,clientX:event.clientX,clientY:event.clientY,scrollX:surface.scrollLeft,scrollY:surface.scrollTop,
+    original:{...row.geometry},wide:!!row.wide,base:{...panelRect(row)},
+    viewportWidth:surface.clientWidth,viewportHeight:surface.clientHeight,visualHeight:row.collapsed?row.card.offsetHeight:row.geometry.height,
+    neighbors:[...windows.values()].filter(panel=>panel!==row).map(panel=>({...panelRect(panel),height:panel.collapsed?panel.card.offsetHeight:panelRect(panel).height}))};
+  if(row.wide){row.wide=false;row.card.dataset.wide='false';row.width.textContent='넓게';row.geometry={...windowGesture.base};}
+  try{handle.setPointerCapture(event.pointerId)}catch{endWindowGesture(true);return}
+  row.card.dataset.moving='true';
+}
+function moveWindowGesture(event){
+  const gesture=windowGesture;if(!gesture||gesture.pointer!==event.pointerId)return;
+  const surface=$('workspace-surface'),dx=event.clientX-gesture.clientX+surface.scrollLeft-gesture.scrollX,
+    dy=event.clientY-gesture.clientY+surface.scrollTop-gesture.scrollY,base=gesture.base;
+  const candidate=gesture.kind==='move'?snapMove(gesture.row,{...base,x:base.x+dx,y:base.y+dy},gesture):
+    validGeometry({...base,width:base.width+dx,height:base.height+dy},gesture.row);
+  gesture.row.geometry=candidate;applyGeometry(gesture.row);
+}
+function endWindowGesture(cancel=false){
+  const gesture=windowGesture;if(!gesture)return;windowGesture=null;
+  if(gesture.handle.hasPointerCapture(gesture.pointer))gesture.handle.releasePointerCapture(gesture.pointer);
+  if(cancel){gesture.row.geometry=gesture.original;gesture.row.wide=gesture.wide;gesture.row.card.dataset.wide=String(gesture.wide);gesture.row.width.textContent=gesture.wide?'기본 폭':'넓게';}
+  delete gesture.row.card.dataset.moving;applyGeometry(gesture.row);sizeCanvas();rememberLayout();
+}
+function bindWindowGesture(handle,row,kind){
+  handle.addEventListener('pointerdown',event=>startWindowGesture(event,row,kind));
+  handle.addEventListener('pointermove',moveWindowGesture);
+  handle.addEventListener('pointerup',event=>{if(windowGesture?.pointer===event.pointerId)endWindowGesture()});
+  handle.addEventListener('pointercancel',event=>{if(windowGesture?.pointer===event.pointerId)endWindowGesture(true)});
+  handle.addEventListener('lostpointercapture',event=>{if(windowGesture?.pointer===event.pointerId)endWindowGesture(true)});
+}
+function closeWindowPopup(restore=false){
+  const owner=popupOwner;popupOwner=null;$('window-popup').hidden=true;$('window-popup').replaceChildren();
+  if(restore&&owner&&windows.has(owner.id))owner.menu.focus();
+}
+function openWindowPopup(row){
+  closeWindowPopup();focusPanel(row);popupOwner=row;
+  const popup=$('window-popup');
+  for(const [label,action] of [[row.collapsed?'펼치기':'접기',()=>setCollapsed(row,!row.collapsed)],[row.wide?'기본 폭':'넓게',()=>setWide(row,!row.wide)],['창 위치 초기화',()=>{row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout()}],['닫기',()=>hideRow(row)]]){
+    const item=button(label,()=>{closeWindowPopup();action()});item.setAttribute('role','menuitem');popup.append(item);
+  }
+  popup.hidden=false;const anchor=row.menu.getBoundingClientRect();
+  popup.style.left=Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px';
+  popup.style.top=Math.max(8,Math.min(anchor.bottom+4,innerHeight-popup.offsetHeight-8))+'px';
+  popup.firstElementChild?.focus();
+}
+document.addEventListener('pointerdown',event=>{if(popupOwner&&!$('window-popup').contains(event.target)&&event.target!==popupOwner.menu)closeWindowPopup()});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(windowGesture)endWindowGesture(true);else if(popupOwner)closeWindowPopup(true)}});
+window.addEventListener('resize',()=>{closeWindowPopup();for(const row of windows.values())applyGeometry(row);sizeCanvas()});
+document.addEventListener('scroll',()=>{if(popupOwner)closeWindowPopup()},true);
+function scheduleLayoutScroll(){
+  if(restoring||!layoutKey)return;
+  clearTimeout(layoutScrollTimer);layoutScrollTimer=setTimeout(()=>{layoutScrollTimer=null;rememberLayout()},180);
+}
+$('workspace-surface').addEventListener('scroll',scheduleLayoutScroll,{passive:true});
 function focusPanel(row,scroll=false){
   if(!row||!windows.has(row.id))return;
-  activePanel=row.id;
+  activePanel=row.id;raisePanel(row);
   for(const panel of windows.values()){panel.card.dataset.active=String(panel===row);panel.tab?.setAttribute('aria-current',String(panel===row));}
   if(scroll){setCollapsed(row,false);row.header.scrollIntoView({block:'nearest'});}
   rememberLayout();
 }
-function setWide(row,value){row.wide=value;row.card.dataset.wide=String(value);row.width.textContent=value?'기본 폭':'넓게';rememberLayout();}
+function setWide(row,value){row.wide=value;row.card.dataset.wide=String(value);row.width.textContent=value?'기본 폭':'넓게';applyGeometry(row);sizeCanvas();rememberLayout();}
 function setCollapsed(row,value){
-  row.collapsed=value;row.body.hidden=value;row.collapse.textContent=value?'펼치기':'접기';row.collapse.setAttribute('aria-expanded',String(!value));
-  rememberLayout();
+  if(value&&!row.collapsed)row.collapsedScroll=row.body.scrollTop;
+  row.collapsed=value;row.card.dataset.collapsed=String(value);row.body.hidden=value;
+  if(!value&&row.collapsedScroll!=null){row.body.scrollTop=row.collapsedScroll;row.collapsedScroll=null;}row.collapse.textContent=value?'펼치기':'접기';row.collapse.setAttribute('aria-expanded',String(!value));
+  sizeCanvas();rememberLayout();
 }
 function renderWindowBar(){
   const bar=$('window-bar');bar.replaceChildren();
@@ -1128,13 +1409,14 @@ function movePanel(row,delta){
 function showRow(row,keepOrder=false){
   if(!row||windows.has(row.id))return;
   if(!keepOrder)row.order=nextPanelOrder++;row.card.style.order=row.order;
-  windows.set(row.id,row);$('grid').append(row.card);renderRow(row);renderWindowBar();
+  windows.set(row.id,row);$('grid').append(row.card);applyGeometry(row);sizeCanvas();renderRow(row);renderWindowBar();
   if(!restoring)focusPanel(row);rememberLayout();updateClosedDrafts();
 }
 function hideRow(row){
+  if(popupOwner===row)closeWindowPopup();if(windowGesture?.row===row)endWindowGesture(true);
   windows.delete(row.id);row.card.remove();row.tab=null;
   if(activePanel===row.id)activePanel=orderedPanels()[0]?.id??null;
-  renderWindowBar();if(activePanel)focusPanel(windows.get(activePanel));
+  sizeCanvas();renderWindowBar();if(activePanel)focusPanel(windows.get(activePanel));
   rememberLayout();updateClosedDrafts();pruneCache();
 }
 function snapshotRow(id,event){
@@ -1147,14 +1429,14 @@ function unsettled(){return [...documents.values()].some(row=>busy(row)||row.rel
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
-    const panels=orderedPanels().map(row=>({id:row.id,collapsed:!!row.collapsed,wide:!!row.wide}));
-    sessionStorage.setItem(layoutKey,JSON.stringify({panels:panels.slice(0,MaxLayoutPanels),active:activePanel}));
+    const panels=orderedPanels().map(row=>({id:row.id,collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',scroll:row.collapsed?(row.collapsedScroll||0):row.body.scrollTop}));
+    sessionStorage.setItem(layoutKey,JSON.stringify({panels:panels.slice(0,MaxLayoutPanels),active:activePanel,mode:workspaceMode,surfaceScroll:{x:$('workspace-surface').scrollLeft,y:$('workspace-surface').scrollTop}}));
     if(panels.length>MaxLayoutPanels)status('창 복원 목록은 처음 '+MaxLayoutPanels+'개까지 보관됩니다.');
   }catch(e){status('이 브라우저에서 창 복원 목록을 보관할 수 없습니다.')}
 }
 async function restoreLayout(){
   if(!layoutKey)return;
-  let previous=[],active=null;
+  let previous=[],active=null,surfaceScroll=null;
   try{
     const value=JSON.parse(sessionStorage.getItem(layoutKey)||'[]');
     const entries=Array.isArray(value)?value.map(id=>({id})):value?.panels;
@@ -1163,6 +1445,7 @@ async function restoreLayout(){
       previous=entries.filter(entry=>typeof entry?.id==='string'&&!seen.has(entry.id)&&seen.add(entry.id)).slice(0,MaxLayoutPanels);
     }
     if(typeof value?.active==='string')active=value.active;
+    surfaceScroll=value?.surfaceScroll;setWorkspaceMode(value?.mode,false);
   }catch{}
   const authorized=new Set([...$('objects').options].map(option=>option.value));
   const selected=previous.filter(entry=>authorized.has(entry.id));
@@ -1170,9 +1453,9 @@ async function restoreLayout(){
   restoring=true;
   try{
     await Promise.all(selected.map(entry=>openObject(entry.id)));
-    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;row.card.style.order=index;setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);}});
+    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';renderBlueprint(row,true);setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
     nextPanelOrder=Math.max(nextPanelOrder,selected.length);
-    renderWindowBar();focusPanel(windows.get(active)||orderedPanels()[0]);
+    renderWindowBar();focusPanel(windows.get(active)||orderedPanels()[0]);$('workspace-surface').scrollLeft=bounded(surfaceScroll?.x,0,CanvasLimit,0);$('workspace-surface').scrollTop=bounded(surfaceScroll?.y,0,CanvasLimit,0);
   }finally{
     restoring=false;rememberLayout();
     if(previous.length!==selected.length)status('현재 열람 가능한 창만 복원했습니다.');
@@ -1294,17 +1577,21 @@ async function openObject(id){
     const header=document.createElement('header');header.className='panel-heading';row.header=header;
     const actions=document.createElement('div');actions.className='panel-actions';
     row.panelState=document.createElement('small');row.panelState.className='panel-state';
-    row.body=document.createElement('div');row.body.className='panel-body';
+    row.body=document.createElement('div');row.body.className='panel-body';row.body.addEventListener('scroll',scheduleLayoutScroll,{passive:true});
     row.width=button('넓게',()=>setWide(row,!row.wide));
     row.collapse=button('접기',()=>setCollapsed(row,!row.collapsed));row.collapse.setAttribute('aria-expanded','true');
     const earlier=button('앞으로',()=>movePanel(row,-1)),later=button('뒤로',()=>movePanel(row,1));
     earlier.title='작업 창 순서를 앞으로 이동';later.title='작업 창 순서를 뒤로 이동';
-    header.addEventListener('pointerdown',()=>focusPanel(row));header.append(title,actions,row.panelState);
-    actions.append(earlier,later,row.width,row.collapse,button('닫기',()=>hideRow(row)));
-    card.append(header,row.body);
+    card.addEventListener('pointerdown',()=>{if(activePanel!==row.id)focusPanel(row)});card.addEventListener('focusin',()=>{if(activePanel!==row.id)focusPanel(row)});
+    bindWindowGesture(header,row,'move');header.append(title,actions,row.panelState);
+    row.menu=button('⋯',()=>openWindowPopup(row));row.menu.title='창 메뉴';row.menu.setAttribute('aria-haspopup','menu');
+    actions.append(earlier,later,row.width,row.collapse,row.menu,button('닫기',()=>hideRow(row)));
+    row.resize=button('',()=>{});row.resize.className='window-resize';row.resize.title='창 크기 조절';row.resize.setAttribute('aria-label','창 크기 조절');bindWindowGesture(row.resize,row,'resize');
+    card.append(header,row.body,row.resize);
     row.properties=document.createElement('div');row.properties.className='property-grid';row.properties.hidden=true;
     const propertyTitle=document.createElement('h4');propertyTitle.textContent='데이터 · 스키마 속성';row.properties.append(propertyTitle);
     row.body.append(row.properties);
+    row.nativeFields=document.createElement('div');row.nativeFields.className='blueprint-native';row.body.append(row.nativeFields);
     row.schemaPreview=document.createElement('div');row.schemaPreview.className='schema-preview';row.body.prepend(row.schemaPreview);
     renderSchemaPreview(row);
     renderNavigation(row,response.navigation);
@@ -1354,7 +1641,7 @@ $('connect').onclick=async()=>{
     }
     sessionIdentity=identity;canWrite=response.canWrite;connected=true;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
-    if(!resuming){nextPanelOrder=0;activePanel=null;}
+    if(!resuming){nextPanelOrder=0;nextZ=0;activePanel=null;setWorkspaceMode('floating',false);}
     resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];functionTypeChoices=response.functionTypes||[];moduleChoices=response.moduleChoices||[];moduleIds=response.moduleIds||[];
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
@@ -1377,7 +1664,7 @@ $('disconnect').onclick=async()=>{
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
   session='';token='';layoutKey=null;resetHistory();deferred.length=0;windows.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();
-  schemaBootstrap.clear();schemaEditBootstrap.clear();catalogEntries.clear();activePanel=null;renderWindowBar();scheduleBrowser();$('objects').replaceChildren();$('token').value='';
+  schemaBootstrap.clear();schemaEditBootstrap.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();$('objects').replaceChildren();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;status(message);
 };
 // Page reload is not a silent draft-save mechanism. The browser's own

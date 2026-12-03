@@ -190,3 +190,11 @@ editing. Client-local panel order/width/collapse/focus and restoration
 do not change persisted domain state or send layout/dirty data. Ordinary
 Save remains the exact confirmed delta with client-local overlap
 handling; explicit host Build/Run remains independent.
+
+Floating/vertical document checkpoint (partial): browser-only bounded
+panel position, dimensions, drag/resize/snap, focus stacking and
+scroll/layout restoration plus independent topmost popup. Native
+confirmed Blueprint cells/nested paths/ports control the logical
+document; the same existing typed fields and exact commands remain
+available in native view. No new graph grammar, hidden draft
+transmission, file scan, compiler or DLL work on ordinary Save.

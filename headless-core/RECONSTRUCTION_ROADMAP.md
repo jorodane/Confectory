@@ -77,9 +77,9 @@ the previous narrow scope's evidence and regression are known.
 |---|---|---|
 | B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Open beyond CLI initialization, opt-in host import and basic local browser. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
 | B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
-| B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent local browser documents with panel bar, activation/order/collapse/wide, exact input DOM retention, zero server open/close transitions, cached reopen and role/store layout restoration. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
+| B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent floating local browser documents with actual drag/resize/snap, activation/stacking/order/collapse/wide, topmost popup, scroll/geometry restoration and exact input DOM retention, zero server open/close transitions. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
-| B05 function document / vertical cells / native preview | Partial probe tree/serial fields, actual native graph commands. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
+| B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Open reconstructed; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial explicit CLI Build/Run, passive history; no product shell. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
@@ -455,3 +455,14 @@ initial metadata bytes; it does not add ordinary Save or open/close
 source reads. Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo
 cross-builds passed with zero warnings/errors; native Windows runtime
 unverified. See NativeAcceptance/COVERAGE.md for measured payloads.
+
+Floating workspace and vertical-cell checkpoint (B03/B05): local
+pointer-captured window drag/resize, edge snapping, independent scroll,
+focus/stacking and topmost dismissible menu, role/store-scoped geometry
+and view restoration. Default native Blueprint vertical document
+attaches existing exact field controls to confirmed qualified cell/
+edge/port identities, nested scopes and I/O with native view toggle;
+keyed presentation and focused draft preservation. No new authoring
+model or server window state. Remaining B03/B05: broader device/IME
+validation, native arbitrary cell topology moves/copy and unsupported
+private/async graph contracts; richer product home/run/output surface.

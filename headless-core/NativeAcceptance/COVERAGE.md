@@ -889,3 +889,19 @@ No eager object-value download or new source observation occurs, and
 the browser bounds visible Finder rows to 48.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 passed, zero warnings/errors. Native Windows execution is unverified.
+
+### Floating workspace and native vertical document
+
+`floating-blueprint` exercises real CDP mouse pointer drag/resize,
+adjacent and viewport edge snapping, focus stacking, popup hit-testing
+and Escape/collapse, layout-mode switching, local close/reopen, and
+retained input identity. It edits the actual C# field from a vertical
+cell, switches native/document view, confirms source, receives a
+peer insertion at the native edge while retaining a focused unrelated
+body and caret, edits the inserted cell, deletes and restores it
+through the same presence command, and reopens after source-offline
+restart with floating geometry and scroll restored. Explicit native
+Build/Run observes the saved authored code. The existing native branch
+scenario additionally verifies nested child controls and explicit
+true/false port identities. Synthetic browser screenshot evidence
+is recorded in the test evidence directory only, not committed.

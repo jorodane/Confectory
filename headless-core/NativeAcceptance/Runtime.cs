@@ -287,6 +287,38 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
         await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.hidden&&el.offsetParent!==null&&!el.closest('[inert]')})()");
         await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
     }
+    public async Task Viewport(int width,int height)=>_ = await browser.Send("Emulation.setDeviceMetricsOverride",new{width,height,deviceScaleFactor=1,mobile=false},session);
+    async Task<(double X,double Y)> PointerPosition(string selector)
+    {
+        await Wait("Boolean("+selector+")");
+        await Eval("("+selector+").scrollIntoView({block:'nearest',inline:'nearest'})");
+        var point=await Eval("(()=>{const e="+selector+",r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return {x,y,hit:e.contains(document.elementFromPoint(x,y))}})()");
+        Check.That(point?["hit"]?.GetValue<bool>()==true,"Pointer target is not topmost: "+selector);
+        return(point!["x"].D(),point["y"].D());
+    }
+    public async Task PointerClick(string selector)
+    {
+        var(x,y)=await PointerPosition(selector);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x,y,button="left",buttons=0,clickCount=1},session);
+    }
+    public async Task PointerDrag(string selector,int dx,int dy)
+    {
+        var(x,y)=await PointerPosition(selector);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1},session);
+        for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx*i/8.0,y=y+dy*i/8.0,button="left",buttons=1},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=x+dx,y=y+dy,button="left",buttons=0,clickCount=1},session);
+    }
+    public async Task Capture(string path)
+    {
+        var result=await browser.Send("Page.captureScreenshot",new{format="png",captureBeyondViewport=false},session);
+        File.WriteAllBytes(path,Convert.FromBase64String(result["data"].S()));
+    }
+    public async Task Escape()
+    {
+        await browser.Send("Input.dispatchKeyEvent",new{type="keyDown",key="Escape",code="Escape",windowsVirtualKeyCode=27},session);
+        await browser.Send("Input.dispatchKeyEvent",new{type="keyUp",key="Escape",code="Escape",windowsVirtualKeyCode=27},session);
+    }
     public async Task Button(string id,string name,string text="저장")=>await Click("[...("+Field(id,name)+"?.querySelectorAll('button')??[])].find(b=>b.textContent==="+Check.J(text)+")");
     public const string WorkspaceReady="!document.querySelector('#workspace').hidden";
     public async Task Login(string token)
