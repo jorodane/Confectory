@@ -388,3 +388,10 @@ Remaining next: native set cell creation/lifecycle, broader local
 metadata/type and private scope editing; explicit enum/async member
 and port authoring with native output/continuation proofs, not an
 invented freeform flow model.
+
+Validation: uninterrupted Linux NativeAcceptance 56 PASS / 1244.5s,
+121 descendants reaped, zero remaining. Ordinary source/compiler/
+project DLL syscall audit passed, 226B scalar frame and zero cached
+panel traffic. Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo
+cross-builds passed with zero warnings/errors; native Windows runtime
+not checked. See NativeAcceptance/COVERAGE.md.

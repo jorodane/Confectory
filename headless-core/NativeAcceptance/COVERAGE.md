@@ -746,3 +746,40 @@ observations, not a paired improvement or latency guarantee.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 passed with zero warnings/errors. No native Windows execution of this
 revision.
+
+### Local lifetime and native enum/async route editing
+
+`local-lifecycle` creates initialized and alias storage independently
+through actual Chromium; same stable local ID prompts a client-local
+rebuttal, while disjoint IDs are committed independently. The original
+used local and new used local/alias cannot be removed. Separate input
+and alias source edits establish native repeated invocation output
+`8,12,3`. A peer's draft protects the corresponding removal; after
+explicitly rebinding users, a single durable deletion receipt hides
+the declaration and a new binding cannot edit the removed storage.
+With source offline, restart verifies value and alias-source retention,
+the native result changes to `8,3,8`, and grouped Undo restores
+`8,12,3`. Source files remain byte-identical.
+
+`flow-routes` selects an alternate native destination of an existing
+stable enum case or async completion port. An invalid destination,
+stale revision and same-target peer draft cannot commit. Neither
+unrelated code draft nor original node/source records are changed.
+An explicit empty enum case skips the case body while executing its
+continuation; changing the real Task completion route executes only
+the selected completion after await and before its main continuation.
+Exact previous-destination Undo after source-offline replay restores
+each original execution sequence. No new port/enum/async contract or
+arbitrary routing grammar is asserted.
+
+Uninterrupted Linux NativeAcceptance completed **56 PASS / 1244.5s**,
+121 owned descendants reaped, zero remaining. Ordinary syscall audit:
+zero original source opens, compiler executions, project DLL opens
+after readiness. 15/405 object medians: warm reopen 0.35/0.35ms, six
+parallel 32.15/23.2ms, durable ACK 9.8/4.8ms (p95 819.2/734.9ms),
+peer visible 188.2/181.7ms. Scalar journal frame 226B, response 132B,
+selected read 742B and zero cached-panel traffic. These are regression
+observations, not a paired speed improvement or latency guarantee.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+passed with zero warnings/errors; no native Windows execution of
+this revision.
