@@ -351,3 +351,9 @@ Remaining: existing arbitrary root/private output editing, local and
 alias authoring, broader linked role migration under proven complete
 dependency/storage rules, execution-enum/async and other native
 vertical-cell profiles. Avoid inventing a freeform flow UI.
+
+Validation: uninterrupted Linux 52 PASS / 1055.6s, 102 descendants
+reaped, zero remaining. Ordinary syscall audit passed; 226B scalar
+frames, zero cached panel traffic. Win-x64 NativeAcceptance,
+LocalWebProbe and LegacyDemo compiled with zero warnings/errors,
+native Windows runtime unverified. See NativeAcceptance/COVERAGE.md.

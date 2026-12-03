@@ -672,3 +672,39 @@ first editable 10.55/9.9ms, six parallel 92.05/23.7ms, durable ACK
 Scalar frame 226B, response 132B, first selected read 742B at both
 sizes; initial catalog response 11054/92956B. This is a regression
 observation, not a paired speedup or latency guarantee.
+
+### Native primitive ref/out and named Blueprint exports
+
+`native-io` creates both a native C# function and a native Blueprint
+with explicit primitive parameter modes through actual Chromium.
+Two ref inputs bind the same caller slot; initial value 4 becomes 21
+after the Blueprint initial cell and aliased native call. Its named
+out amount (42) is selected as a subsequent ref storage slot and becomes
+52; two independent out exports and single return produce the real CLR
+output `io=21,52,52,True`. Constant ref input, wrong-type named output,
+and removing a live producer are refused; a peer's local draft rebuts
+the same arg target. Rebinding the return and removing the subsequent
+cell gives `io=21,42,42,True`; restart and grouped Undo restore 52 with
+the same native output binding. Invalid out assignment saves as text,
+explicit Build reports CS0177, retained successful executable still
+runs, and correction rebuilds. Original source bytes are unchanged.
+No general caller alias/role migration or arbitrary imported graph
+output editing is claimed.
+
+The first full run detected a stale unrelated call insertion when the
+initial primitive-output catalogue became too broad. Initial insertion
+now preserves the earlier dependency boundary for ordinary primitive
+returns; a confirmed call can still bind such a return through its
+argument editor. Focused typed-calls and native-io passed after this
+correction (39.6s/64.5s); then one uninterrupted Linux NativeAcceptance
+completed **52 PASS / 1055.6s**, 102 owned descendants reaped and zero
+remaining. Ordinary syscall audit reports zero original source opens,
+compiler executions and project DLL opens after readiness.
+15/405 medians: warm reopen 0.3/0.4ms, six parallel 19.45/21.05ms,
+durable ACK 4.9/6.1ms (p95 574.2/564.5ms), peer visible
+186.45/194.25ms. Scalar journal frame 226B, response 132B, selected
+read 742B, zero cached panel traffic. These are measured regression
+observations, not a paired performance improvement.
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
+all passed with zero warnings/errors; this revision has not run on
+native Windows.
