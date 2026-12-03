@@ -3,7 +3,7 @@ using Confectory.Headless.Core;
 // Existing native declaration receipts remain unchanged. A virtual shared
 // claim identity composes their distinct exact journal layouts in the
 // combined scope; replay rejects name reuse in either direction.
-internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null,ContractAuthoring? contracts=null)
+internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null,ContractAuthoring? contracts=null,BlueprintScopeIndex? blueprints=null)
 {
     public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null||kinds is not null||contracts is not null;
     public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor,kinds?.Anchor,contracts?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
@@ -25,6 +25,7 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(contracts?.Handles(commit)==true)return contracts.ValidateCommit(commit,state);
+        if(functions?.IsReorder(commit.Changes[0].Target)==true)return blueprints?.ValidReorderReceipt(commit,state)==true;
         if(functions?.IsContractEdit(commit.Changes[0].Target)==true)return functions.ValidateCommit(commit,state);
         if(kinds is not null)
         {

@@ -117,3 +117,16 @@ archived for Undo, lock subsequent contract mutation. General used ABI
 migration, arbitrary caller source rewrites, detach/reparent, existing
 provider-bearing/inherited owner mutation and nonprimitive/async contract
 changes remain outside this slice.
+
+**Connected contract permutation / native branch (partial):** new
+unbound-origin primitive function contracts in positively proven closed
+source scopes may reorder unchanged named typed parameters; every
+confirmed call marker, including archived cells, migrates in the same
+grouped revision and native affected-graph lowering validates it.
+Undo restores order without overwriting separate bindings. Opaque source
+confirmation closes the scope; no arbitrary C# dependency guesses.
+Native private bool branch insertion, individual condition/true/false
+source edits and grouped removal/Undo preserve the original serial
+profile and actual exclusive execution. General connected ABI migration,
+parameter renaming/type/arity changes, arbitrary branching topology,
+ref/out lvalue and definite-assignment bindings remain unsupported.

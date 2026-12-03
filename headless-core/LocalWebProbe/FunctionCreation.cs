@@ -15,7 +15,7 @@ internal sealed class FunctionCreation
     const string Prefix="function:create:";
     const string BlueprintPrefix="function:create-blueprint:";
     const string UnboundPrefix="function:create-unbound:";
-    public const string ContractEdit="$contract-edit",ContractEditType="function-contract-edit";
+    public const string ContractEdit="$contract-edit",ContractEditType="function-contract-edit",ContractReorder="$contract-reorder",ContractReorderType="function-contract-reorder";
     readonly HashSet<string> unbound=new(StringComparer.Ordinal),linked=new(StringComparer.Ordinal),lockTransitions=new(StringComparer.Ordinal);
     const string GraphField="$graph";
     const string ImportPrefix="import:";
@@ -189,6 +189,7 @@ internal sealed class FunctionCreation
     }
     static bool PrimitiveSignature(FunctionSignature signature)=>signature.Args.All(arg=>Primitive(arg.Type))&&(Primitive(signature.Return)||signature.Return=="void");
     public bool IsUnbound(string id)=>unbound.Contains(id);
+    public bool IsReorder(RevisionTarget target)=>target.FieldId==ContractReorder&&unbound.Contains(target.ObjectId)&&linked.Contains(target.ObjectId);
     public bool IsContractEdit(RevisionTarget target)=>target.FieldId==ContractEdit&&unbound.Contains(target.ObjectId);
     public bool CanEvolve(RevisionTarget target)=>IsContractEdit(target)&&!linked.Contains(target.ObjectId);
     public void ObserveApplied(RevisionCommit commit)
@@ -197,9 +198,9 @@ internal sealed class FunctionCreation
     }
     public void MarkCalled(string id){if(unbound.Contains(id)&&linked.Add(id))lockTransitions.Add(id);}
     public string[] DrainLocks(){var result=lockTransitions.ToArray();lockTransitions.Clear();return result;}
-    FunctionSignature? EditSignature(RevisionTarget target,JsonElement value)
+    FunctionSignature? EditSignature(RevisionTarget target,JsonElement value,bool reorder=false)
     {
-        if(!CanEvolve(target)||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:>0 and <=16384} text)return null;
+        if(!(reorder?IsReorder(target):CanEvolve(target))||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:>0 and <=16384} text)return null;
         try
         {
             using var doc=JsonDocument.Parse(text);var root=doc.RootElement;
@@ -213,7 +214,7 @@ internal sealed class FunctionCreation
         target.FieldId==Contract&&unbound.Contains(target.ObjectId)&&!linked.Contains(target.ObjectId)&&value.ValueKind==JsonValueKind.String&&
         ParseSignature(target.ObjectId,value.GetString()!) is { } signature&&PrimitiveSignature(signature);
     public bool IsEditValue(RevisionTarget target)=>IsContractEdit(target)||target.FieldId==Contract&&unbound.Contains(target.ObjectId);
-    static FunctionSignature? ParseSignature(string id,string text)
+    public static FunctionSignature? ParseSignature(string id,string text)
     {
         try
         {
@@ -227,11 +228,26 @@ internal sealed class FunctionCreation
         if(EditSignature(target,value) is not { } signature||get(new(target.ObjectId,Contract)) is not { } old||old.Value.GetString()==signature.Format())return null;
         return [new(target,get(target)?.Version??0,value),new(new(target.ObjectId,Contract),old.Version,JsonSerializer.SerializeToElement(signature.Format()))];
     }
-    public RevisionValue EditValue(RevisionTarget target,RevisionJournal journal)
+    public FunctionSignature? Reordered(RevisionTarget target,JsonElement value,string oldText)
+    {
+        if(EditSignature(target,value,reorder:true) is not { } next||ParseSignature(target.ObjectId,oldText) is not { } old||
+            next.Return!=old.Return||next.Args.Count!=old.Args.Count||next.Format()==old.Format()||
+            !next.Args.OrderBy(arg=>arg.Name,StringComparer.Ordinal).SequenceEqual(old.Args.OrderBy(arg=>arg.Name,StringComparer.Ordinal)))return null;
+        return next;
+    }
+    public string ReorderSource(string id,FunctionSignature signature)=>FeatureSource(id[(projectNamespace.Length+2)..],signature);
+    public RevisionTarget BodyOf(string id)=>BodyTarget(id[(projectNamespace.Length+2)..]);
+    public RevisionValue ReorderValue(RevisionTarget target,RevisionJournal journal)
     {
         if(journal.Contains(target))return journal.Get(target);
         var signature=ParseSignature(target.ObjectId,journal.Get(new(target.ObjectId,Contract)).Value.GetString()!)!;
         return new(0,JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new{parameters=signature.Args.Select(arg=>new{name=arg.Name,type=arg.Type}),returns=signature.Return})));
+    }
+    public RevisionValue EditValue(RevisionTarget target,RevisionJournal journal)
+    {
+        if(journal.Contains(target)&&!linked.Contains(target.ObjectId))return journal.Get(target);
+        var signature=ParseSignature(target.ObjectId,journal.Get(new(target.ObjectId,Contract)).Value.GetString()!)!;
+        return new(journal.Contains(target)?journal.Get(target).Version:0,JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new{parameters=signature.Args.Select(arg=>new{name=arg.Name,type=arg.Type}),returns=signature.Return})));
     }
     public bool CanInitialize(RevisionTarget target,JsonElement value)=>
         IsContractEdit(target)?ValidEdit(target,value):MarkerName(target) is { } name?Read(Qualified(name),value,BlueprintMarker(target)) is not null:
@@ -279,7 +295,7 @@ internal sealed class FunctionCreation
     public bool IsBlueprint(string name,RevisionJournal journal)=>journal.Contains(Marker(name,true));
     public TargetProjectObject ContractView(string name,RevisionJournal journal)=>new(Qualified(name),
         [new(Contract,"string",false,journal.Get(ContractTarget(name)).Value),..IsUnbound(Qualified(name))?
-            new[]{new TargetProjectField(ContractEdit,ContractEditType,true,EditValue(new(Qualified(name),ContractEdit),journal).Value)}:[]]);
+            new[]{new TargetProjectField(ContractEdit,ContractEditType,true,EditValue(new(Qualified(name),ContractEdit),journal).Value),new TargetProjectField(ContractReorder,ContractReorderType,true,ReorderValue(new(Qualified(name),ContractReorder),journal).Value)}:[]]);
     public TargetProjectObject BodyView(string name,RevisionJournal journal)=>new(Qualified(name+"_Body"),
         IsBlueprint(name,journal)?[new(GraphField,AuthoredSourceTarget.Type,false,journal.Get(GraphTarget(name)).Value),
             new(NodeTarget(name).FieldId,AuthoredSourceTarget.Type,true,journal.Get(NodeTarget(name)).Value)]:
@@ -288,7 +304,7 @@ internal sealed class FunctionCreation
 
     internal (string Id,string Source)? ConfirmedCallContract(RevisionCommit commit)
     {
-        if(IsContractEdit(commit.Changes[0].Target))
+        if(IsContractEdit(commit.Changes[0].Target)||IsReorder(commit.Changes[0].Target))
         {
             var first=commit.Changes[0];var updated=commit.Changes.Single(change=>change.Target==new RevisionTarget(first.Target.ObjectId,Contract));
             string changedName=first.Target.ObjectId[(projectNamespace.Length+2)..];

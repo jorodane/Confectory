@@ -3514,3 +3514,55 @@ explicit Build/Run boundary; no C# semantic analysis occurs during Save.
 Functions with the older automatic entry import, already linked arbitrary
 authored contracts, captured external functions and nominal/async/ref/out
 signature migration remain refused.
+
+### Connected contract permutation with a positive closed-source proof
+
+The new unbound-function workflow has a separate linked
+`$contract-reorder` command for **same named primitive parameter
+identities, types and return**, changing only their native declaration
+order. It is not the general unbound signature editor. A positive
+closed-source proof is required: all approved captured C# bodies and
+Blueprint node records must fit a strict literal-return subset
+(or a direct declared-import literal-argument call in a C# body).
+New unbound implementation bodies may also use simple integer
+arithmetic over exact named native parameters. Original captured
+declaration/graph identities conservatively reserve names that appeared
+before creation. This does not analyze arbitrary C# or search for
+absence of symbol names in it. Any unknown authored source confirmed
+after admission permanently closes this capability for that store;
+ordinary source saving itself remains independent of compilation.
+The proof is reconstructed from captured bytes and confirmed receipts
+on restart, and only changed source targets are checked during Save.
+
+When eligible, the complete replay-built index of confirmed calls to the
+unbound-origin function includes archived cells. The proposal identifies
+the function, implementation body, affected call markers, presence and
+typed binding targets without transmitting the new signature or values.
+Each call retains its exact argument names, separately confirmed current
+bindings, output type, identity, execution position and authored text.
+One grouped revision changes the actual native function signature and
+every indexed call-marker signature. The existing lowerer revalidates
+only affected full/archived/current graphs before commit. Undo of the
+previous permutation applies another exact grouped revision to the current
+complete call index; it never rolls back subsequently edited argument
+values. The standard signature editor remains locked once linked.
+Removal, rename, type/return changes, general authored C# migration,
+nominal/ref/out/async signatures and arbitrary imported caller rewrites
+are not supported by this proof.
+
+### Native conditional branch cell
+
+An eligible serial edge now also accepts a **분기 셀 (조건 + 참/거짓 본문)**.
+The native private graph has a parameterless bool code condition with
+true/false control ports, two individually editable void code children,
+and converges to the enclosing serial edge's continuation. The existing
+native node-definition generator and lowering validate all three source
+record identities and the group graph before publishing one atomic
+marker/source transaction. Exactly one selected branch executes when
+explicitly built and run. Condition and branch texts are normal source
+edits (Save does not compile); the full subtree and source references
+survive group removal/Undo and restart. No branch-internal arbitrary
+edge/call insertion, non-bool condition binding, switch/loop/async
+creation or ref/out storage semantics are inferred. These require the
+original native profile's dataflow and definite-assignment validation
+in a subsequent slice.

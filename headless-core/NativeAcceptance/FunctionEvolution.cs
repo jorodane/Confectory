@@ -38,6 +38,7 @@ sealed partial class Scenarios
             await q.Button(graph,slot);await r.Confirm(graph,slot,call);
             await p.Wait(Page.State(feature,edit)+".input.disabled");
             await ProposeRefusal(p,feature,edit,1,403);
+            await ProposeRefusal(p,feature,"$contract-reorder",0,403);
             await r.Wait(Page.State(graph,"group")+".saved.graph.nodes.some(n=>n.feature==="+J(feature)+")");
             string node=(await r.Eval(Page.State(graph,"group")+".saved.graph.nodes.find(n=>n.feature==="+J(feature)+").id")).S();
             string presence="cell:presence:"+node;

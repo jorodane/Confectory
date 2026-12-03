@@ -136,7 +136,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             kinds=KindAuthoring.Admit(baseline,creation,typedData);
             contracts=ContractAuthoring.Admit(baseline,creation,typedData,semantic);
             if(contracts is not null)functions?.AttachNominalTypes(contracts.FunctionType);
-            reservations=new(creation,functions,semantic,kinds,contracts);
+            reservations=new(creation,functions,semantic,kinds,contracts,blueprints);
             var ids = objectFields.Keys.ToArray();
             if(semantic is not null)
                 foreach(var item in semantic.InitialFields())
@@ -167,7 +167,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
+                    createTarget: (target,value) => blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
                     {
@@ -268,6 +268,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
         objectFields[slot.Target.ObjectId]=[..objectFields[slot.Target.ObjectId],field];
     }
 
+    void PublishReorderState(string id)
+    {
+        var target=new RevisionTarget(id,FunctionCreation.ContractReorder);
+        var value=functions!.ReorderValue(target,journal);
+        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(id)))
+            Emit(recipient,target,new {kind="contract-reorder-state",id,field=target.FieldId,value.Version,value.Value,canWrite=recipient.Role.Write&&blueprints.CanReorder(target),previousValue=blueprints.PreviousReorder(id)});
+    }
     void PublishUnboundCall(RevisionCommit commit)
     {
         if(functions?.ConfirmedCallContract(commit) is not { } contract||!functions.IsUnbound(contract.Id))return;
@@ -446,6 +453,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Get(item).Version)));
         if(schemaParents?.IsTarget(target)==true&&schemaParents.ValueTargets(target.ObjectId) is {Length:>0} optionalTargets)
             ordinary=ordinary.Concat(optionalTargets.Append(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)));
+        ordinary=ordinary.Concat(blueprints.ReorderAffected(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)));
         if(contracts is not null)ordinary=ordinary.Concat(contracts.Affected(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Contains(item)?journal.Get(item).Version:0)));
         return ordinary.Concat(reservations.Claims(target).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,
             journal.Contains(item)?journal.Get(item).Version:0))).Distinct().ToArray();
@@ -528,6 +536,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var savedAttachment=journal.Contains(target)?journal.Get(target):new RevisionValue(0,JsonSerializer.SerializeToElement(""));
                 return (object)new {savedAttachment.Version,savedAttachment.Value,field.Type,canWrite=session.Role.Write&&contracts.CanAttach(target),
                     choices=contracts.Modules().Where(session.Role.Read.Contains).ToArray(),graph=(object?)null};
+            }
+            if(target.FieldId==FunctionCreation.ContractReorder&&functions?.IsUnbound(target.ObjectId)==true)
+            {
+                var reorder=functions.ReorderValue(target,journal);
+                return (object)new{reorder.Version,reorder.Value,field.Type,canWrite=session.Role.Write&&blueprints.CanReorder(target),previousValue=blueprints.PreviousReorder(target.ObjectId),graph=(object?)null};
             }
             if(functions?.IsContractEdit(target)==true)
             {
@@ -776,6 +789,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         (contracts?.IsAttachment(t)!=true||contracts.CanAttach(t))&&
         (contracts?.CanEdit(t)!=false)&&
         (functions?.IsContractEdit(t)!=true||functions.CanEvolve(t))&&
+        (t.FieldId!=FunctionCreation.ContractReorder||blueprints.CanReorder(t))&&
         (semantic?.Retired(t.ObjectId)!=true||t.FieldId==SemanticDeclarationCreation.Presence)&&
         (t.FieldId!=SchemaParentCatalog.Field||schemaParents?.CanEdit(t.ObjectId)==true)&&
         (typedData?.Available(t,journal.Get)!=false)&&
@@ -842,7 +856,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
     bool Valid(RevisionTarget target,JsonElement value) =>
-        functions?.IsEditValue(target)==true?functions.ValidEdit(target,value):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,value):
+        blueprints.IsReorderValue(target)?blueprints.ValidReorderValue(target,value):functions?.IsEditValue(target)==true?functions.ValidEdit(target,value):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,value):
         kinds?.IsMemberTarget(target)==true?kinds.ValidEdit(target,value):
         target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,value)==true:
         SchemaParentCatalog.IsValue(target)?schemaParents?.ValidValue(target,value)==true:
@@ -856,6 +870,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     object SavedResponse(RevisionTarget target, RevisionValue saved, long revision,long? projectionCursor=null)
     {
+        if(functions?.IsReorder(target)==true)return new {saved.Version,saved.Value,revision,previousValue=journal.Get(target).Version==saved.Version?blueprints.PreviousReorder(target.ObjectId):null};
         if(contracts?.Marker(target) is { } contract)return new {createdId=contracts.Id(contract.Name),revision,saved.Version};
         if(contracts?.IsAttachment(target)==true)return new {saved.Version,saved.Value,revision,canWrite=true};
         if(contracts?.IsEdit(target)==true)return new {saved.Version,saved.Value,revision};
@@ -959,7 +974,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {Cancel(p);return Results.Conflict(new {error="Schema parent requires an admitted leaf and exact compatible native field contracts",code="schema_inheritance_invalid"});}
         if(SchemaParentCatalog.IsValue(target)&&input.Version==0&&(!TypedDataCatalog.Shape(stored)||!TypedDataCatalog.Local(stored)))
         {Cancel(p);return Results.Conflict(new {error="No net change",code="no_change"});}
-        var planned=functions?.IsContractEdit(target)==true?functions.PlanEdit(target,stored,key=>journal.Contains(key)?journal.Get(key):null):contractMarker is not null||contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?
+        var planned=functions?.IsReorder(target)==true?blueprints.PlanReorder(target,stored,key=>journal.Contains(key)?journal.Get(key):null):functions?.IsContractEdit(target)==true?functions.PlanEdit(target,stored,key=>journal.Contains(key)?journal.Get(key):null):contractMarker is not null||contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?
             contracts!.Plan(target,stored,key=>journal.Contains(key)?journal.Get(key):null):kindMarker is not null?kinds!.Plan(target,stored,journal.Contains):semanticMarker is not null?semantic!.Plan(target,stored,journal.Contains):functionName is not null?functions!.Plan(target,stored,journal.Contains):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped?blueprints.Plan(target,stored,journal):createdName is null?(typedData?.IsGrouped(target)==true?typedData.Plan(target,stored,journal.Get):
                 Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
             creation!.Plan(target,stored,journal);
@@ -983,16 +998,42 @@ internal sealed class TargetCollaborationProbe : IDisposable
             string? previousSchemaParent=target.FieldId==SchemaParentCatalog.Field?schemaParents!.Parent(target.ObjectId):null;
             string? previousParent=target.FieldId==SemanticDeclarationCreation.Parent?semantic!.ParentOf(target.ObjectId):null;
             string? previousAttachment=contracts?.IsAttachment(target)==true?contracts.AttachedModule(target.ObjectId):null;
+            bool priorProof=blueprints.ClosedMigration;
             var commit=journal.Commit(id,author.Role.Name,planned);
             foreach(string locked in functions?.DrainLocks()??[])
+            {
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(locked)))
                     Emit(recipient,new(locked,FunctionCreation.ContractEdit),new {kind="contract-lock",id=locked,field=FunctionCreation.ContractEdit});
-            if(functions?.IsContractEdit(target)==true)
+                PublishReorderState(locked);
+            }
+            if(priorProof&&!blueprints.ClosedMigration)foreach(string linked in blueprints.LinkedFunctions())PublishReorderState(linked);
+            if(functions?.IsContractEdit(target)==true||functions?.IsReorder(target)==true)
             {
                 var contractTarget=new RevisionTarget(target.ObjectId,"$contract");var current=journal.Get(contractTarget);
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
                     Emit(recipient,contractTarget,new {kind="committed",id=target.ObjectId,field=contractTarget.FieldId,current.Version,current.Value,canWrite=false,revision=commit.Revision});
                 PublishUnboundCall(commit);
+                PublishReorderState(target.ObjectId);
+                if(functions.IsReorder(target))
+                {
+                    var edit=functions.EditValue(new(target.ObjectId,FunctionCreation.ContractEdit),journal);
+                    foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
+                        Emit(recipient,target,new {kind="contract-fields-projected",id=target.ObjectId,field=FunctionCreation.ContractEdit,edit.Version,edit.Value,canWrite=false});
+                    foreach(var group in commit.Changes.Skip(2).GroupBy(change=>change.Target.ObjectId))
+                    {
+                        var scope=blueprints.FindScope(group.Key)!;
+                        var view=scope.ViewTarget;var currentView=journal.Get(view);var projection=scope.View(journal);long projectionRevision=scope.Revision(journal);
+                        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(group.Key)))
+                        {
+                            foreach(var change in group)
+                            {
+                                var marker=journal.Get(change.Target);
+                                Emit(recipient,change.Target,new {kind="committed",id=change.Target.ObjectId,field=change.Target.FieldId,marker.Version,marker.Value,canWrite=false,revision=commit.Revision});
+                            }
+                            Emit(recipient,view,new{kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=currentView.Version,graph=projection,graphRevision=projectionRevision});
+                        }
+                    }
+                }
             }
             var contractLocks=contracts?.DrainLocks()??[];
             foreach(string used in contractLocks)
@@ -1390,6 +1431,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             else if(SchemaParentCatalog.IsValue(target))
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=schemaParents?.PreviousValue(target)};
+            else if(functions?.IsReorder(target)==true)
+                notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=blueprints.PreviousReorder(target.ObjectId)};
             else if(typedData?.Find(target) is not null)
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=typedData.Previous(target)};

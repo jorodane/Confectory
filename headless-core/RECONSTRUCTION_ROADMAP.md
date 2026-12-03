@@ -316,3 +316,16 @@ descendants reaped, zero remaining. Ordinary source/compiler/project
 DLL syscall audit passed; 15/405 median cached reopen 0.3/0.3ms, scalar
 frame 226B. Win-x64 NativeAcceptance, LocalWebProbe, LegacyDemo builds
 passed, zero warnings/errors. Native Windows runtime remains unverified.
+
+Connected contract and control-flow checkpoint: exact named primitive
+parameter permutation and grouped Undo for unbound-origin linked
+functions only under a positive closed authored-source proof. Indexed
+active and archived call sites carry exact current native signatures;
+their typed bindings and execution edges remain unchanged. A confirmed
+opaque body closes migration rather than inferring arbitrary source
+dependencies. Native nested bool condition + exclusive true/false cells
+insert at an eligible serial edge, retain three source records and one
+grouped removal/Undo. Next: actual native ref/out local storage,
+definite-assignment and return/export dataflow, wider control-flow
+profiles, and explicit typed connected migration with stronger consumer
+proof. Do not claim arbitrary authored-code ABI rewriting.

@@ -19,7 +19,7 @@ internal sealed class BlueprintInsertion
             {schema=1,node=Node,definitionHash=Hash,source=text});
     }
     public sealed record Slot(RevisionTarget Target,RevisionTarget Source,string From,string To,string Name,string Path,string Hash,
-        string Parent="",SourceRecord[]? CompoundRecords=null,JsonObject? Call=null,KindValue? KindConstant=null)
+        string Parent="",SourceRecord[]? CompoundRecords=null,JsonObject? Call=null,KindValue? KindConstant=null,bool Branch=false)
     {
         public string Key=>Parent.Length==0?Name:Parent+"/"+Name;
         public bool IsCompound=>CompoundRecords is not null;
@@ -204,7 +204,7 @@ internal sealed class BlueprintInsertion
         string file="overlay-cell-"+name+".node.json",path=dir.Length==0?file:dir+"/"+file;
         return new(new(id,"insert:"+Qualified(parent,from)+":"+Qualified(parent,to)),new(id,"node:"+Qualified(parent,name)),from,to,name,path,"",parent);
     }
-    SourceRecord[] InitialRecords(Slot slot)=>new[]{"first","second"}.Select(name=>
+    SourceRecord[] InitialRecords(Slot slot,bool branch=false)=>(branch?new[]{"condition","yes","no"}:new[]{"first","second"}).Select(name=>
     {
         string file="overlay-cell-"+slot.Name+"-"+name+".node.json",path=graphDir.Length==0?file:graphDir+"/"+file;
         string key=Qualified(slot.Key,name);
@@ -213,7 +213,7 @@ internal sealed class BlueprintInsertion
     void IndexChildren(Slot slot)
     {
         if(slot.AllowsCompound)
-            foreach(var child in InitialRecords(slot))initialChildren.Add(child.Target,slot);
+            foreach(var child in InitialRecords(slot).Concat(InitialRecords(slot,true)))initialChildren.Add(child.Target,slot);
     }
     void AddSlot(Slot slot)
     {
@@ -243,17 +243,17 @@ internal sealed class BlueprintInsertion
             ["bodyTarget"]="common"
         });
     }
-    Slot? ProveCompound(Slot slot,Func<string,bool> reserved)
+    Slot? ProveCompound(Slot slot,Func<string,bool> reserved,bool branch=false)
     {
-        if(!slot.AllowsCompound||nodeCount>253)return null;
-        var children=InitialRecords(slot);
-        if(children.Any(record=>reserved(record.Path))||children.Select(record=>record.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=2)return null;
+        if(!slot.AllowsCompound||nodeCount>(branch?252:253))return null;
+        var children=InitialRecords(slot,branch);
+        if(children.Any(record=>reserved(record.Path))||children.Select(record=>record.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=children.Length)return null;
         try
         {
-            var candidate=expanded.DeepClone().AsObject();Insert(candidate,slot with {CompoundRecords=children});
+            var candidate=expanded.DeepClone().AsObject();Insert(candidate,slot with {CompoundRecords=children,Branch=branch});
             var definitions=NativeDefinitions(candidate);
             if(definitions["state"]?.ToString()!="node-definitions")return null;
-            var result=slot with {CompoundRecords=children.Select(record=>record with
+            var result=slot with {Branch=branch,CompoundRecords=children.Select(record=>record with
             {Hash=Definitions(definitions).Single(node=>node?["id"]?.ToString()==record.Key)!["definitionHash"]!.GetValue<string>()}).ToArray()};
             VerifyGraph(candidate,active.Append(result));
             return result;
@@ -284,7 +284,7 @@ internal sealed class BlueprintInsertion
     ObservedBlueprint Verifier(IEnumerable<Slot> inserted)
     {
         var records=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
-        foreach(var slot in inserted)foreach(var record in slot.Records)records.Add(record.Key,record.Record(slot.KindConstant?.Body??"return;"));
+        foreach(var slot in inserted)foreach(var record in slot.Records)records.Add(record.Key,record.Record(slot.KindConstant?.Body??(slot.Branch&&record.Node=="condition"?"return false;":"return;")));
         return observed with {Sources=records};
     }
     void VerifyGraph(JsonObject graph,IEnumerable<Slot> inserted)
@@ -383,8 +383,23 @@ internal sealed class BlueprintInsertion
         }
         if(slot.CompoundRecords is { } children)
         {
-            node.Remove("implementation");node["kind"]="graph";node["intent"]="Inserted compound cell";
-            node["graph"]=new JsonObject
+            node.Remove("implementation");node["kind"]="graph";node["intent"]=slot.Branch?"Inserted native branch":"Inserted compound cell";
+            if(slot.Branch)
+            {
+                var condition=CodeNode(children[0].Node,children[0].File);
+                condition["control"]="branch";condition["signature"]=FeatureBlueprint.SignatureDocument(new([],"bool"));
+                node["graph"]=new JsonObject
+                {
+                    ["schema"]=1,["profile"]=FeatureBlueprint.NestedProfile,["entry"]="condition",
+                    ["nodes"]=new JsonArray(condition,CodeNode(children[1].Node,children[1].File),CodeNode(children[2].Node,children[2].File)),
+                    ["edges"]=new JsonArray(new JsonObject{["from"]="condition",["to"]="yes",["port"]="true"},
+                        new JsonObject{["from"]="condition",["to"]="no",["port"]="false"},
+                        new JsonObject{["from"]="yes",["to"]="exit:return",["port"]="next"},
+                        new JsonObject{["from"]="no",["to"]="exit:return",["port"]="next"}),
+                    ["exits"]=new JsonObject{["return"]=null}
+                };
+            }
+            else node["graph"]=new JsonObject
             {
                 ["schema"]=1,["profile"]=FeatureBlueprint.NestedProfile,["entry"]="first",
                 ["nodes"]=new JsonArray(children.Select(record=>(JsonNode)CodeNode(record.Node,record.File)).ToArray()),
@@ -716,14 +731,15 @@ internal sealed class BlueprintInsertion
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return null;}
     }
 
+    static bool BranchValue(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("kind",out var kind)&&kind.ValueKind==JsonValueKind.String&&kind.GetString()=="branch";
     static string[]? CompoundText(JsonElement value)
     {
-        if(value.ValueKind!=JsonValueKind.Object||value.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(new[]{"children","kind"})==false||
-            value.GetProperty("kind").ValueKind!=JsonValueKind.String||value.GetProperty("kind").GetString()!="compound"||
-            value.GetProperty("children").ValueKind!=JsonValueKind.Array||value.GetProperty("children").GetArrayLength()!=2)return null;
+        if(value.ValueKind!=JsonValueKind.Object||!value.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(new[]{"children","kind"})||
+            value.GetProperty("kind").ValueKind!=JsonValueKind.String||value.GetProperty("kind").GetString() is not ("compound" or "branch")||
+            value.GetProperty("children").ValueKind!=JsonValueKind.Array||value.GetProperty("children").GetArrayLength()!=(BranchValue(value)?3:2))return null;
         var children=value.GetProperty("children").EnumerateArray().ToArray();
         if(children.Any(child=>child.ValueKind!=JsonValueKind.String||!AuthoredSourceTarget.Valid(child.GetString()!)))return null;
-        return children.Select(child=>child.GetString()!.Length==0?"return;":child.GetString()!).ToArray();
+        return children.Select((child,index)=>child.GetString()!.Length==0?(BranchValue(value)&&index==0?"return false;":"return;"):child.GetString()!).ToArray();
     }
     public bool Valid(RevisionTarget target,JsonElement value)=>
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
@@ -763,7 +779,7 @@ internal sealed class BlueprintInsertion
             }
             if(CompoundText(value) is { } children)
             {
-                if(ProveCompound(slot,reserved) is not { } variant||variant.Records.Any(record=>journal.Contains(record.Target)))return null;
+                if(ProveCompound(slot,reserved,BranchValue(value)) is not { } variant||variant.Records.Any(record=>journal.Contains(record.Target)))return null;
                 return [new(target,0,value),..variant.Records.Select((record,index)=>new RevisionChange(record.Target,0,JsonSerializer.SerializeToElement(children[index])))];
             }
             return !journal.Contains(slot.Source)?[new(target,0,value),new(slot.Source,0,value)]:null;
@@ -775,6 +791,51 @@ internal sealed class BlueprintInsertion
             return value.GetBoolean()!=prior.Value.GetBoolean()&&VerifyPresenceChange(change,Get)?[change]:null;
         }
         return null;
+    }
+    internal sealed record CallMigration(JsonObject Graph,IReadOnlyDictionary<RevisionTarget,Slot> Slots);
+    internal CallMigration? PrepareCallMigration(IEnumerable<RevisionChange> changes,Func<RevisionTarget,RevisionValue?> get)
+    {
+        try
+        {
+            var candidate=expanded.DeepClone().AsObject();var replacement=new Dictionary<RevisionTarget,Slot>();
+            foreach(var change in changes)
+            {
+                if(!slots.TryGetValue(change.Target,out var slot)||!slot.IsCall||CallNode(slot,change.Value) is not { } call)return null;
+                replacement.Add(slot.Target,slot with{Call=call});
+                var node=BlueprintTree.Nodes(candidate).Single(row=>row.Key==slot.Key).Node;
+                // Only the native signature changes: identity, control,
+                // edges, all named bindings and authored bodies stay fixed.
+                node["signature"]=call["signature"]!.DeepClone();
+            }
+            var variants=active.Select(slot=>replacement.GetValueOrDefault(slot.Target,slot)).ToArray();
+            var verifier=Verifier(variants);
+            _=verifier.Lower(ApplyBindings(candidate.DeepClone().AsObject(),get));
+            if(compound is not null)_=verifier.Lower(ApplyBindings(WithoutOriginalCompound(variants),get));
+            _=verifier.Lower(ProjectView(candidate,CompoundPresent(get),get,variants));
+            return new(candidate,replacement);
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return null;}
+    }
+    internal void ApplyCallMigration(CallMigration migration)
+    {
+        expanded=migration.Graph;
+        foreach(var (target,slot) in migration.Slots)
+        {
+            slots[target]=slot;
+            int a=active.FindIndex(item=>item.Target==target),o=ordered.FindIndex(item=>item.Target==target);
+            if(a<0||o<0)throw new InvalidDataException("Confirmed call identity disappeared");
+            active[a]=slot;ordered[o]=slot;
+            var presence=PresenceTarget(slot);
+            var cell=cells[presence] with{Inserted=slot};
+            cells[presence]=cell;cellsBySource[cell.Source]=cell;
+            foreach(var binding in OwnBindings(slot).ToArray())bindings[binding.Target]=binding with{Owner=slot};
+        }
+        priorOutputIndex.Clear();dependentIndex.Clear();
+    }
+    public RevisionTarget[] MigrationDependencies(RevisionTarget marker)
+    {
+        if(!slots.TryGetValue(marker,out var slot)||!slot.IsCall)return [];
+        return [marker,PresenceTarget(slot),..ParentBasis(slot),..OwnBindings(slot).Select(binding=>binding.Target)];
     }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state,Func<string,bool> reserved)
     {
@@ -809,7 +870,7 @@ internal sealed class BlueprintInsertion
                 }
                 else if(CompoundText(marker.Value) is { } children)
                 {
-                    if(ProveCompound(slot,reserved) is not { } variant||commit.Changes.Length!=3)return false;
+                    if(ProveCompound(slot,reserved,BranchValue(marker.Value)) is not { } variant||commit.Changes.Length!=children.Length+1)return false;
                     slot=variant;
                     for(int index=0;index<children.Length;index++)
                     {
@@ -825,7 +886,7 @@ internal sealed class BlueprintInsertion
                 _=Verifier(active.Append(slot)).Lower(ProjectView(candidate,CompoundPresent(Get),Get,active.Append(slot)));
                 var next=new List<Slot>();
                 var newEdges=new List<(string Parent,string From,string To)>{(slot.Parent,slot.From,slot.Name),(slot.Parent,slot.Name,slot.To)};
-                if(slot.IsCompound){newEdges.Add((slot.Key,"first","second"));newEdges.Add((slot.Key,"second","exit:return"));}
+                if(slot.IsCompound&&!slot.Branch){newEdges.Add((slot.Key,"first","second"));newEdges.Add((slot.Key,"second","exit:return"));}
                 foreach(var edge in newEdges)
                 {
                     var proposed=MakeSlot(slot.Target.ObjectId,graphDir,edge.From,edge.To,edge.Parent);
@@ -851,7 +912,7 @@ internal sealed class BlueprintInsertion
     public string[] ObserveApplied(RevisionCommit commit)
     {
         if(prepared is not { } accepted||accepted.Commit!=commit.Id)return [];
-        prepared=null;expanded=accepted.Graph;priorOutputIndex.Clear();dependentIndex.Clear();active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?3:1;
+        prepared=null;expanded=accepted.Graph;priorOutputIndex.Clear();dependentIndex.Clear();active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?accepted.Slot.Records.Length+1:1;
         var slot=accepted.Slot;
         edges.Remove((slot.Parent,slot.From,slot.To));
         edges.Add((slot.Parent,slot.From,slot.Name));edges.Add((slot.Parent,slot.Name,slot.To));
@@ -862,7 +923,7 @@ internal sealed class BlueprintInsertion
             ordered[ordered.FindIndex(row=>row.Target==slot.Target)]=slot;
             var cell=cells[PresenceTarget(slot)] with {Inserted=slot};
             cells[cell.Presence]=cell;cellsBySource[cell.Source]=cell;
-            if(slot.IsCompound){edges.Add((slot.Key,"first","second"));edges.Add((slot.Key,"second","exit:return"));}
+            if(slot.IsCompound&&!slot.Branch){edges.Add((slot.Key,"first","second"));edges.Add((slot.Key,"second","exit:return"));}
             if(slot.Call is { } call)
                 foreach(var arg in call["signature"]!["args"]!.AsArray())
                 {
