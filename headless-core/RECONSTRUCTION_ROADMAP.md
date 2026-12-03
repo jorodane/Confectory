@@ -395,3 +395,14 @@ project DLL syscall audit passed, 226B scalar frame and zero cached
 panel traffic. Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo
 cross-builds passed with zero warnings/errors; native Windows runtime
 not checked. See NativeAcceptance/COVERAGE.md.
+
+Native Set and port connection checkpoint: native structural value-set
+cell on an eligible serial edge, fixed typed local/alias target,
+independently editable input and retained-reference protection across
+group removal/Undo. Existing declared native case/default/completion
+ports can be connected or unbound, exact previous destination and
+presence restored; no synthetic execution edges. Preserve native
+fixed local type/storage-kind policy. Next native structural gap:
+execution enum member metadata/source reapply with exact definition
+hashes and dynamic stable port identity; explicit async contract
+authoring, private frames and broader native declaration operations.

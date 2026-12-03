@@ -64,7 +64,53 @@ sealed partial class Scenarios
                 await p.Button(graph,route,"값 그룹 Undo 저장");await p.Confirm(graph,route,prior);
             }
             await Run(false);Same(source+"-offline",original);
+            const string empty="$unconnected";
+            string optional=async?route:"$route:choose:default";
+            await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+            {
+                await using var p=await Login(server,"writerA");await using var r=await Login(server,"reader");await p.Open(graph);await r.Open(graph);
+                await p.Input(graph,route,empty);await p.Button(graph,route);
+                try{await r.Confirm(graph,route,empty);await p.Confirm(graph,route,empty);}
+                catch(TimeoutException error){throw new TimeoutException("Route absence did not commit: "+await p.Eval("({state:"+Page.State(graph,route)+".state.textContent,value:"+Page.State(graph,route)+".input.value,choices:[..."+Page.State(graph,route)+".input.options].map(o=>o.value),pending:Boolean("+Page.State(graph,route)+".pending)})"),error);}
+                await r.Wait(Page.State(graph,"$graph")+".saved.graph.edges.every(e=>!(e.from==="+J(async?"task":"choose")+"&&e.port==="+J(async?"completion":"case:yes")+"))");
+                if(!async)await p.Confirm(graph,optional,empty);
+            }
+            async Task RunOptional(bool connected)
+            {
+                var receipt=await Build(store,Frames(store).Count,digest,"portable");
+                try
+                {
+                    string stdout=receipt["stdout"].S();
+                    if(async)That(stdout.Contains("async-before",StringComparison.Ordinal)&&stdout.Contains("async-after",StringComparison.Ordinal)&&stdout.Contains("async-continuation",StringComparison.Ordinal)&&
+                        stdout.Contains("completion-b",StringComparison.Ordinal)==connected&&!stdout.Contains("completion-a",StringComparison.Ordinal),"Optional async completion: "+stdout);
+                    else That(stdout.Contains("switch-after",StringComparison.Ordinal)&&!stdout.Contains("switch-yes",StringComparison.Ordinal)&&
+                        stdout.Contains("switch-no",StringComparison.Ordinal)==connected,"Optional native default: "+stdout);
+                }
+                finally{DeleteBuild(receipt,tools.BuildTemp);}
+            }
+            await RunOptional(false);
+            await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+            {
+                await using var p=await Login(server,"writerA");await p.Open(graph);await p.Confirm(graph,optional,empty);
+                await p.Input(graph,optional,async?"complete_b":"no");await p.Button(graph,optional);await p.Confirm(graph,optional,async?"complete_b":"no");
+            }
+            await RunOptional(true);
+            await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+            {
+                await using var p=await Login(server,"writerA");await p.Open(graph);
+                await p.Button(graph,optional,"값 그룹 Undo 저장");await p.Confirm(graph,optional,empty);
+            }
+            await RunOptional(false);
+            await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+            {
+                await using var p=await Login(server,"writerA");await p.Open(graph);
+                await p.Input(graph,route,prior);await p.Button(graph,route);await p.Confirm(graph,route,prior);
+                string path=Path.Combine(source+"-offline",async?"async.graph.json":"alpha/graph.json");
+                var edges=Parse(File.ReadAllText(path))["edges"];
+                await p.Wait("JSON.stringify("+Page.State(graph,"$graph")+".saved.graph.edges.map(e=>[e.from,e.port,e.to]))===JSON.stringify("+J(edges)+".map(e=>[e.from,e.port,e.to]))");
+            }
+            await Run(false);Same(source+"-offline",original);
         }
-        pass("existing native enum case and async completion destination edit, exact port identity and lowerer proof, target-only rebuttal, stale and invalid route refusal, independent draft, grouped Undo and real ordered execution after restart");
+        pass("existing native enum case and async completion destination edit, optional case/default/completion edge creation and removal, exact port identity, target-only rebuttal, stale/invalid route refusal, independent draft, grouped Undo and real ordered execution after restart");
     }
 }

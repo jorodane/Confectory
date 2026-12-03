@@ -93,16 +93,17 @@ internal sealed class BlueprintInsertion
             {schema=1,node=Node,definitionHash=Hash,source=text});
     }
     public sealed record Slot(RevisionTarget Target,RevisionTarget Source,string From,string To,string Name,string Path,string Hash,
-        string Parent="",SourceRecord[]? CompoundRecords=null,JsonObject? Call=null,KindValue? KindConstant=null,bool Branch=false)
+        string Parent="",SourceRecord[]? CompoundRecords=null,JsonObject? Call=null,KindValue? KindConstant=null,bool Branch=false,JsonObject? Set=null)
     {
         public string Key=>Parent.Length==0?Name:Parent+"/"+Name;
         public bool IsCompound=>CompoundRecords is not null;
         public bool IsCall=>Call is not null;
+        public bool IsSet=>Set is not null;
         public bool IsKindValue=>KindConstant is not null;
         // Match BlueprintTree.Select/Nodes native private graph depth budget.
         public bool AllowsCompound=>Parent.Length==0||Parent.Count(character=>character=='/')<7;
         public string File=>System.IO.Path.GetFileName(Path);
-        public SourceRecord[] Records=>IsCall?[]:CompoundRecords??[new(Source,Name,Key,Path,Hash)];
+        public SourceRecord[] Records=>IsCall||IsSet?[]:CompoundRecords??[new(Source,Name,Key,Path,Hash)];
         public byte[] Record(string text)=>Records.Single().Record(text);
     }
     public sealed record KindValue(string Id,string Member,string ClrType,string Body);
@@ -489,7 +490,7 @@ internal sealed class BlueprintInsertion
         edges.RemoveAt(at);
         edges.Insert(at,new JsonObject{["from"]=slot.From,["to"]=slot.Name,["port"]="next"});
         edges.Insert(at+1,new JsonObject{["from"]=slot.Name,["to"]=slot.To,["port"]="next"});
-        JsonObject node=slot.Call?.DeepClone().AsObject()??CodeNode(slot.Name,slot.File);
+        JsonObject node=slot.Call?.DeepClone().AsObject()??slot.Set?.DeepClone().AsObject()??CodeNode(slot.Name,slot.File);
         if(slot.KindConstant is { } kind)
         {
             node["intent"]="Kind member "+kind.Id;
@@ -763,7 +764,7 @@ internal sealed class BlueprintInsertion
             if(own?.IsCompound==true)
                 return group.Concat(ParentBasis(own)).Concat(own.Records.Select(record=>record.Target)).Concat(Incident(cell,contains))
                     .Concat(ordered.Where(child=>Descendant(child,own)).SelectMany(child=>SlotFields(child,contains))).Distinct().ToArray();
-            return group.Concat(own is null?[]:ParentBasis(own)).Concat(own?.IsCall==true?OwnBindings(own).Select(binding=>binding.Target):own?.IsKindValue==true?[]:new[]{cell.Source})
+            return group.Concat(own is null?[]:ParentBasis(own)).Concat((own?.IsCall==true||own?.IsSet==true)?OwnBindings(own).Select(binding=>binding.Target):own?.IsKindValue==true?[]:new[]{cell.Source})
                 .Concat(PotentialDependents(cell)).Concat(PotentialInsertionDependents(cell,contains)).Concat(Incident(cell,contains)).Distinct().ToArray();
         }
         if(cellsBySource.TryGetValue(target,out cell))
@@ -788,11 +789,11 @@ internal sealed class BlueprintInsertion
         }
         if(cells.TryGetValue(target,out var cell))
             return GroupPresent(get)&&(cell.Inserted is null||ParentPresent(cell.Inserted,get))&&Exists(cell,Has)&&
-                (cell.Inserted?.IsCall==true||cell.Inserted?.IsKindValue==true?true:cell.Inserted?.IsCompound==true?cell.Inserted.Records.All(record=>Has(record.Target)):Has(cell.Source))&&
+                (cell.Inserted?.IsSet==true||cell.Inserted?.IsCall==true||cell.Inserted?.IsKindValue==true?true:cell.Inserted?.IsCompound==true?cell.Inserted.Records.All(record=>Has(record.Target)):Has(cell.Source))&&
                 (cell.Inserted is not null||Incident(cell,Has).All(key=>!Has(key)));
         if(cellsBySource.TryGetValue(target,out cell))
             return GroupPresent(get)&&(cell.Inserted is null||ParentPresent(cell.Inserted,get))&&Exists(cell,Has)&&Present(cell,get)&&
-                cell.Inserted?.IsCompound!=true&&cell.Inserted?.IsCall!=true&&cell.Inserted?.IsKindValue!=true;
+                cell.Inserted?.IsCompound!=true&&cell.Inserted?.IsCall!=true&&cell.Inserted?.IsSet!=true&&cell.Inserted?.IsKindValue!=true;
         if(initialChildren.TryGetValue(target,out var parent))
             return GroupPresent(get)&&compounds.ContainsKey(parent.Key)&&ParentPresent(parent,get)&&Has(target)&&get(PresenceTarget(parent))?.Value.GetBoolean()!=false;
         return true;
@@ -838,6 +839,24 @@ internal sealed class BlueprintInsertion
         return type=="int"?constant.ValueKind==JsonValueKind.Number&&constant.TryGetInt32(out _):
             type=="bool"?constant.ValueKind is JsonValueKind.True or JsonValueKind.False:
             type=="string"&&constant.ValueKind==JsonValueKind.String&&constant.GetString()!.Length<=4096;
+    }
+    JsonObject? SetNode(Slot slot,JsonElement value)
+    {
+        if(!SupportsLocalCreation||slot.Parent.Length!=0||!ExactKeys(value,"kind","local","value")||
+            value.GetProperty("kind").ValueKind!=JsonValueKind.String||value.GetProperty("kind").GetString()!="set"||
+            value.GetProperty("local").ValueKind!=JsonValueKind.String||
+            LocalChoices().SingleOrDefault(local=>local.Id==value.GetProperty("local").GetString()) is not { } local)return null;
+        var binding=value.GetProperty("value");
+        if(!(ConstantValid(local.Type,binding)||LocalValueValid(local.Type,binding)||
+            ExactKeys(binding,"input")&&binding.GetProperty("input").ValueKind==JsonValueKind.String&&
+                CallerInputs().Any(input=>input.Name==binding.GetProperty("input").GetString()&&input.Type==local.Type)||
+            ReadOutputKey(binding) is { } key&&PotentialOutputs(slot).Any(output=>output.Name==key&&output.Type==local.Type)))return null;
+        return new JsonObject
+        {
+            ["id"]=slot.Name,["kind"]="set",["control"]="next",["intent"]="Set "+local.Id,["local"]=local.Id,
+            ["signature"]=FeatureBlueprint.SignatureDocument(new FunctionSignature([new(local.Type,"value")],"void")),
+            ["arguments"]=new JsonObject{["value"]=JsonNode.Parse(binding.GetRawText())}
+        };
     }
     public static bool IsCallValue(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("kind",out var kind)&&
         kind.ValueKind==JsonValueKind.String&&kind.GetString()=="call";
@@ -927,7 +946,7 @@ internal sealed class BlueprintInsertion
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         slots.TryGetValue(target,out var slot)?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!)||
-            slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null||ReadKind(value) is not null:
+            slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null||SetNode(slot,value) is not null||ReadKind(value) is not null:
         (cellsBySource.ContainsKey(target)||initialChildren.ContainsKey(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal,Func<string,bool> reserved)
     {
@@ -954,11 +973,11 @@ internal sealed class BlueprintInsertion
         {
             if(ReadKind(value) is { } kind)
                 return ProveKind(slot,kind) is not null?[new(target,0,value)]:null;
-            if(CallNode(slot,value) is { } call)
+            if((CallNode(slot,value)??SetNode(slot,value)) is { } call)
             {
                 try
                 {
-                    var candidate=expanded.DeepClone().AsObject();var variant=slot with {Call=call};Insert(candidate,variant);
+                    var candidate=expanded.DeepClone().AsObject();var variant=call["kind"]?.ToString()=="set"?slot with {Set=call}:slot with {Call=call};Insert(candidate,variant);
                     VerifyGraph(candidate,active.Append(variant));
                     _=Verifier(active.Append(variant)).Lower(ProjectView(candidate,CompoundPresent(Get),Get,active.Append(variant)));
                     return [new(target,0,value)];
@@ -1061,10 +1080,10 @@ internal sealed class BlueprintInsertion
                     if(commit.Changes.Length!=1||ProveKind(slot,kind) is not { } variant)return false;
                     slot=variant;
                 }
-                else if(CallNode(slot,marker.Value) is { } call)
+                else if((CallNode(slot,marker.Value)??SetNode(slot,marker.Value)) is { } call)
                 {
                     if(commit.Changes.Length!=1)return false;
-                    slot=slot with {Call=call};
+                    slot=call["kind"]?.ToString()=="set"?slot with {Set=call}:slot with {Call=call};
                 }
                 else if(CompoundText(marker.Value) is { } children)
                 {
@@ -1116,7 +1135,7 @@ internal sealed class BlueprintInsertion
         var slot=accepted.Slot;
         edges.Remove((slot.Parent,slot.From,slot.To));
         edges.Add((slot.Parent,slot.From,slot.Name));edges.Add((slot.Parent,slot.Name,slot.To));
-        if(slot.IsCompound||slot.IsCall||slot.IsKindValue)
+        if(slot.IsCompound||slot.IsCall||slot.IsKindValue||slot.IsSet)
         {
             if(slot.IsCompound)compounds.Add(slot.Key,slot);
             slots[slot.Target]=slot;
@@ -1124,7 +1143,7 @@ internal sealed class BlueprintInsertion
             var cell=cells[PresenceTarget(slot)] with {Inserted=slot};
             cells[cell.Presence]=cell;cellsBySource[cell.Source]=cell;
             if(slot.IsCompound&&!slot.Branch){edges.Add((slot.Key,"first","second"));edges.Add((slot.Key,"second","exit:return"));}
-            if(slot.Call is { } call)
+            if((slot.Call??slot.Set) is { } call)
                 foreach(var arg in call["signature"]!["args"]!.AsArray())
                 {
                     if(arg?["mode"]?.ToString()=="out")continue;

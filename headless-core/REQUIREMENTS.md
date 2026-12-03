@@ -162,3 +162,12 @@ lowering-proven choices and restartable Undo. No new control-flow
 model or ordinary compile. New set cells, alias metadata/type migration,
 new enum/async contracts and port lifecycle, private/opaque/general
 structural editing remain partial/deferred.
+
+Native Set and optional edge checkpoint: root Set insertion, independent
+typed value binding, real local/alias mutation and grouped cell
+remove/Undo with retained storage dependencies; lowerer-proven optional
+case/default/completion connection creation, removal and Undo. Local
+types/storage kind remain fixed under original native specification
+(new explicitly typed declaration and compatible binding selection).
+Actual enum member metadata and async contract/declared-port lifecycle
+require explicit source/definition reapply and remain deferred.

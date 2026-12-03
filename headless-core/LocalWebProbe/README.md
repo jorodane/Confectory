@@ -3694,3 +3694,36 @@ migration, add/remove enum members/ports or async contracts, create
 arbitrary new async/switch frames, or edit larger/private/imported
 opaque routes. Existing unsupported contexts retain protected topology.
 NativeAcceptance `local-lifecycle` and `flow-routes` cover this slice.
+
+### Native structural Set cells and optional native connections
+
+A serial root insertion slot now allows a native `set` cell targeting
+an existing confirmed typed local/alias storage ID. Its explicit
+value binding is selected with the native constant/input/local/node
+shape. The signature is exactly one `value` input of the destination's
+type and void return; no authored C# record, invented callable or
+synthetic copy is created. A confirmed Set's value has its own stable
+argument target, cell removal/Undo retains the last confirmed binding
+and position, and even archived Set references prevent removing their
+required local declaration. Explicit native execution updates the real
+alias/storage. The existing native specification fixes a local's type
+and storage kind after creation (BLUEPRINT_LOCAL_VALUES and
+BLUEPRINT_ALIAS_LOCALS); retain that rule rather than silently migrating
+or casting connected values. Author a distinct typed local and explicitly
+rebind compatible existing connections.
+
+The small native route editor also exposes the absent state for an
+existing declared enum case/default or async completion port, with
+the original native lowerer's proof of each candidate. A journal-only
+`$unconnected` selection removes the actual edge, not a synthetic
+graph destination. Adding a compatible connection creates exactly that
+native edge. Undo restores the prior presence/destination; restoring
+an original captured edge retains its relative order. Native main
+next connections remain required by this editor slice. Real switch
+default routing and awaited completion routing are tested before,
+after disconnect, reconnect and Undo. The underlying enum member IDs,
+async signature, completion declaration and code record definitions
+stay unchanged. Creating/removing enum members or new async contracts
+requires an explicit native definition-hash/source reapply operation
+and dynamic port-index lifecycle; that is not silently simulated by
+edge creation. No ordinary save compiles or writes source files.

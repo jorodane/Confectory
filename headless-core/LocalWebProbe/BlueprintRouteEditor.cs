@@ -4,21 +4,24 @@ using Confectory.Core;
 using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
 
-// Native existing next/case/completion destinations only. The graph's
-// stable node IDs, enum/async contract, node-record hashes and port set
-// do not change. The native lowerer is the proof, not a new flow model.
+// Native existing next/case/completion destinations and optional edge presence.
+// Stable node IDs, enum/async contracts, node-record hashes and declared
+// port identities do not change. The native lowerer is the proof, not a new flow model.
 internal sealed class BlueprintRouteEditor
 {
-    public const string Type="route";
+    public const string Type="route",Unconnected="$unconnected";
     public sealed record Route(RevisionTarget Target,string From,string Port,string Initial,string[] Choices);
     readonly ObservedBlueprint observed;
     JsonObject current;
     readonly Dictionary<RevisionTarget,Route> routes=new();
+    readonly Dictionary<(string From,string Port),int> originalEdgeOrder;
     readonly Dictionary<RevisionTarget,string> previous=new();
     (Guid Commit,RevisionTarget Target,string Before,JsonObject Graph)? prepared;
     BlueprintRouteEditor(ObservedBlueprint observed,JsonObject graph)
     {
         this.observed=observed;current=graph;
+        originalEdgeOrder=graph["edges"]!.AsArray().Select((edge,index)=>(Key:(edge!["from"]!.GetValue<string>(),edge["port"]!.GetValue<string>()),Index:index))
+            .ToDictionary(row=>row.Key,row=>row.Index);
     }
     public static BlueprintRouteEditor? Admit(ObservedBlueprint observed)
     {
@@ -36,13 +39,32 @@ internal sealed class BlueprintRouteEditor
             .Concat(nodes.Where(node=>node["control"]?.ToString()=="switch"||node["async"]?.GetValue<bool>()==true)
                 .Select(node=>"return:"+node["id"]!.GetValue<string>()))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        foreach(var edge in edges)
+        // Native enum member IDs already define optional case ports;
+        // an async declaration already defines its completion port. The
+        // editor may bind/unbind those edges, never invent a new port ID.
+        var ports=edges.Where(edge=>edge.Count==3).Select(edge=>(
+            From:edge["from"]!.GetValue<string>(),Port:edge["port"]!.GetValue<string>())).ToHashSet();
+        foreach(var node in nodes)
         {
-            string from=edge["from"]!.GetValue<string>(),port=edge["port"]!.GetValue<string>(),to=edge["to"]!.GetValue<string>();
-            if(edge.Count!=3||!(port is "next" or "completion" or "default"||port.StartsWith("case:",StringComparison.Ordinal)))continue;
+            string id=node["id"]!.GetValue<string>();
+            if(node["control"]?.ToString()=="switch"&&node["executionEnum"]?["members"] is JsonArray members)
+            {
+                foreach(var member in members)ports.Add((id,"case:"+member!["id"]!.GetValue<string>()));
+                ports.Add((id,"default"));
+            }
+            if(node["async"]?.GetValue<bool>()==true)ports.Add((id,"completion"));
+        }
+        if(ports.Count>64)return null;
+        foreach(var (from,port) in ports.OrderBy(pair=>pair.From,StringComparer.Ordinal).ThenBy(pair=>pair.Port,StringComparer.Ordinal))
+        {
+            if(!(port is "next" or "completion" or "default"||port.StartsWith("case:",StringComparison.Ordinal)))continue;
             var target=new RevisionTarget(observed.Implementation,"$route:"+from+":"+port);
+            var edge=edges.SingleOrDefault(item=>item["from"]?.ToString()==from&&item["port"]?.ToString()==port);
+            if(edge is null&&port=="next")continue;
+            string to=edge?["to"]?.GetValue<string>()??Unconnected;
             var route=new Route(target,from,port,to,[]);
-            string[] choices=destinations.Where(value=>value==to||result.Candidate(route,value) is not null).Append(to).Distinct(StringComparer.Ordinal).ToArray();
+            var options=port=="next"?destinations:destinations.Append(Unconnected);
+            string[] choices=options.Where(value=>value==to||result.Candidate(route,value) is not null).Append(to).Distinct(StringComparer.Ordinal).ToArray();
             if(choices.Length>1)result.routes.Add(target,route with {Choices=choices});
         }
         return result.routes.Count==0?null:result;
@@ -52,8 +74,24 @@ internal sealed class BlueprintRouteEditor
         try
         {
             var graph=current.DeepClone().AsObject();
-            var edge=graph["edges"]!.AsArray().OfType<JsonObject>().Single(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port);
-            edge["to"]=destination;
+            var edges=graph["edges"]!.AsArray();
+            var edge=edges.OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port);
+            if(destination==Unconnected)
+            {
+                if(route.Port=="next")return null;
+                if(edge is not null)edges.Remove(edge);
+            }
+            else if(edge is null)
+            {
+                // Restoring a captured explicit edge also restores its
+                // original relative position, without moving other edges.
+                var added=new JsonObject{["from"]=route.From,["port"]=route.Port,["to"]=destination};
+                int order=originalEdgeOrder.GetValueOrDefault((route.From,route.Port),int.MaxValue);
+                var successor=edges.OfType<JsonObject>().FirstOrDefault(item=>originalEdgeOrder.GetValueOrDefault(
+                    (item["from"]!.GetValue<string>(),item["port"]!.GetValue<string>()),int.MaxValue)>order);
+                if(successor is null)edges.Add(added);else edges.Insert(edges.IndexOf(successor),added);
+            }
+            else edge["to"]=destination;
             _=observed.Lower(graph);
             return graph;
         }
@@ -66,7 +104,7 @@ internal sealed class BlueprintRouteEditor
     public long Revision(RevisionJournal journal)=>routes.Keys.Where(journal.Contains).Sum(key=>journal.Get(key).Version);
     public string? Previous(RevisionTarget target)=>previous.GetValueOrDefault(target);
     public RevisionValue Value(Route route,RevisionJournal journal)=>journal.Contains(route.Target)?journal.Get(route.Target):new(0,JsonSerializer.SerializeToElement(route.Initial));
-    string Destination(Route route)=>current["edges"]!.AsArray().OfType<JsonObject>().Single(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)["to"]!.GetValue<string>();
+    string Destination(Route route)=>current["edges"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)?["to"]?.GetValue<string>()??Unconnected;
     public bool Valid(RevisionTarget target,JsonElement value)=>Find(target) is { } route&&value.ValueKind==JsonValueKind.String&&
         route.Choices.Contains(value.GetString(),StringComparer.Ordinal);
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>
