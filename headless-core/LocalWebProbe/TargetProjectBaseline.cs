@@ -22,7 +22,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool DynamicCompoundPaths=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool WritableOptionalInheritance=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAuthoring=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAdditive=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAdditive=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ContractAuthoring=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -196,7 +197,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         if(typed?.HasDefaults==true)projection=[..projection,..typed.DefaultObjects()];
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,nominalAuthoring));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,nominalAuthoring,nominalAuthoring));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }

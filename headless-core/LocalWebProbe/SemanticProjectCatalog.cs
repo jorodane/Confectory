@@ -195,6 +195,16 @@ internal sealed class SemanticProjectCatalog
                 name=row.Key,row.Value.Type,row.Value.Kind,row.Value.Cardinality,origin=row.Value.Origin,direct=row.Value.Origin==id}).ToArray()
         }));
     }
+    public bool SetContract(string id,string kind,object definition,long version)
+    {
+        bool added=!definitions.ContainsKey(id);Register(id,kind);definitions[id]=new(version,Text(definition));return added;
+    }
+    public void SetModuleAttachment(string id,string module)
+    {
+        if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
+        if(!relations.TryGetValue(module,out var back))relations.Add(module,back=[]);
+        if(!forward.Any(edge=>edge.RelationKind=="module"&&edge.Id==module)){forward.Add(new("module",module,"module"));back.Add(new("module-user",id,"object"));}
+    }
     public void SetKind(string id,object contract,long version)
     {
         Register(id,"enum");
@@ -221,6 +231,9 @@ internal sealed class SemanticProjectCatalog
             if(fields.Any(field=>field.Writable&&field.Name!=SchemaParentCatalog.Field&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type or TypedDataCatalog.Type))operations.Add("save-value");
             if(fields.Any(field=>field.Writable&&field.Type==AuthoredSourceTarget.Type))operations.Add("save-source");
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
+            if(fields.Any(field=>field.Type==ContractAuthoring.FieldsType))operations.Add("edit-information-contract");
+            if(fields.Any(field=>field.Type==ContractAuthoring.ProviderType))operations.Add("set-module-default");
+            if(fields.Any(field=>field.Type==ContractAuthoring.AttachmentType))operations.Add("attach-module");
             if(fields.Any(field=>field.Type is SchemaAddTarget.Type or SchemaAddTarget.CreateType))operations.Add("add-schema-field");
             if(fields.Any(field=>field.Name==SchemaParentCatalog.Field)&&SchemaParents?.CanEdit(id)==true)operations.Add("schema-parent");
             if(createFunction)operations.Add("create-function");

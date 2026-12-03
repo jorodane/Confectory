@@ -16,7 +16,19 @@ internal sealed class TypedDataCatalog
     readonly Registry registry;
     readonly HashSet<string> capturedIds;
     readonly HashSet<string> immutableSchemas=new(StringComparer.Ordinal),nominalSchemas=new(StringComparer.Ordinal),kindIds=new(StringComparer.Ordinal);
+    readonly HashSet<string> standaloneSchemas=new(StringComparer.Ordinal),structuredUses=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> createdObjects=new(StringComparer.Ordinal);
+    readonly HashSet<string> useTransitions=new(StringComparer.Ordinal);
+    void MarkUsed(string id){if(structuredUses.Add(id))useTransitions.Add(id);}
+    public string[] DrainUses(){var result=useTransitions.ToArray();useTransitions.Clear();return result;}
     bool authoringEnabled;
+    public bool Used(string id)=>structuredUses.Contains(id);
+    public bool IsStandaloneObject(string id)=>createdObjects.TryGetValue(id,out var schema)&&standaloneSchemas.Contains(schema);
+    void TrackTypes(IReadOnlyDictionary<string,string> fields)
+    {
+        foreach(string type in fields.Values)if(CreatedValue.TryNominal(type,out var nominal))MarkUsed(nominal.Id);
+    }
+
     public bool AuthoringEnabled=>authoringEnabled;
     public bool IsNominalSchema(string id)=>nominalSchemas.Contains(id);
     public sealed record TypeChoice(string Type,string Caption);
@@ -118,7 +130,7 @@ internal sealed class TypedDataCatalog
     public void RegisterCreatedSchema(string id,IReadOnlyDictionary<string,string> fields)
     {
         if(!authoringEnabled)return;
-        AddSynthetic(NewSchema(id,fields));
+        AddSynthetic(NewSchema(id,fields));TrackTypes(fields);
         if(fields.Values.Any(CreatedValue.IsNominal))nominalSchemas.Add(id);
     }
     public void RegisterCreatedObject(string id,string schema)
@@ -127,7 +139,7 @@ internal sealed class TypedDataCatalog
         _=registry.Get(schema,"schema",id);
         var element=new Element{Id=id,Kind="object"};
         element.Uses.Add(new(schema,element.Loc,id,"schema"));
-        AddSynthetic(element);
+        AddSynthetic(element);createdObjects.Add(id,schema);MarkUsed(schema);
     }
     public void UpdateCreatedSchema(string id,IReadOnlyDictionary<string,string> fields)
     {
@@ -136,6 +148,127 @@ internal sealed class TypedDataCatalog
         var schema=registry.Get(id,"schema");
         schema.Fields=NewSchema(id,fields).Fields;
         registry.BeginReadProjection(_=>{});
+    }
+    public Element? StandaloneCandidate(string id,IReadOnlyDictionary<string,string> fields,bool edit)
+    {
+        if(!authoringEnabled||fields.Values.Any(type=>CreatedValue.IsNominal(type)&&!AllowedNominal(type))||
+            edit&&(!standaloneSchemas.Contains(id)||Used(id)))return null;
+        try
+        {
+            var candidate=NewSchema(id,fields);
+            return CheckCandidate(candidate,edit,()=>{_=SchemaContracts.Validate(registry,id);return InformationStructs.Describe(registry,id);}) is null?null:candidate;
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or InvalidDataException){return null;}
+    }
+    public void RegisterStandalone(Element element,IReadOnlyDictionary<string,string> fields,bool edit)
+    {
+        if(edit){registry.Elements[element.Id]=element;registry.BeginReadProjection(_=>{});}
+        else {AddSynthetic(element);standaloneSchemas.Add(element.Id);nominalSchemas.Add(element.Id);}
+        TrackTypes(fields);
+    }
+    // Candidate only changes the in-memory exact captured registry. No
+    // compiler, project source or project DLL access.
+    InformationStructs.Definition? CheckCandidate(Element candidate,bool edit,Func<InformationStructs.Definition> validate)
+    {
+        Element? old=null;bool staged=false;
+        try
+        {
+            if(edit){old=registry.Get(candidate.Id,candidate.Kind);registry.Elements[candidate.Id]=candidate;registry.BeginReadProjection(_=>{});staged=true;}
+            else {AddSynthetic(candidate);staged=true;}
+            return validate();
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or InvalidDataException or KeyNotFoundException){return null;}
+        finally
+        {
+            if(staged)
+            {
+                if(edit){registry.Elements[candidate.Id]=old!;registry.BeginReadProjection(_=>{});}
+                else RemoveSynthetic(candidate);
+            }
+        }
+    }
+    public sealed record ModuleChoice(string Function,string Signature,string[] Providers);
+    public ModuleChoice[] ModuleChoices()
+    {
+        // Admission-only inventory from already captured native declarations.
+        // A scoped default cannot be overridden by a public function-level
+        // provider in this slice; every candidate covers the captured targets.
+        var declarations=capturedIds.Select(id=>registry.Get(id)).ToArray();
+        var implementations=declarations.Where(e=>e.Kind=="implementation"&&e.Parent is null&&e.Imports.Count==0&&e.Modules.Count==0&&e.Includes.Count==0&&e.Uses.Count==0&&e.Contains.Count==0&&e.Provides.Count==0&&
+            targets.All(target=>e.Bodies.ContainsKey(target)||e.Bodies.ContainsKey("common"))&&e.Bodies.Values.All(body=>body.SourceKind=="csharp"))
+            .ToLookup(e=>e.Function,StringComparer.Ordinal);
+        var result=new List<ModuleChoice>();
+        foreach(var function in declarations.Where(e=>e.Kind=="function"&&e.Parent is null&&e.Provides.Count==0&&e.Modules.Count==0&&
+            e.Uses.Count==0&&e.Contains.Count==0&&e.Values.Count==0&&e.Signature is not null&&
+            (PackPaths.Namespace(e.Id)==registry.Project.Namespace||registry.Project.Dependencies.ContainsKey(PackPaths.Namespace(e.Id)))))
+        {
+            var providers=implementations[function.Id].Where(impl=>function.Signature!.Matches(impl.Signature)&&
+                (PackPaths.Namespace(impl.Id)==registry.Project.Namespace||registry.Project.Dependencies.ContainsKey(PackPaths.Namespace(impl.Id))))
+                .Select(impl=>impl.Id).Order(StringComparer.Ordinal).ToArray();
+            if(providers.Length!=0)result.Add(new(function.Id,function.Signature!.Format(false),providers));
+        }
+        return result.OrderBy(row=>row.Function,StringComparer.Ordinal).ToArray();
+    }
+    public Element ModuleCandidate(string id,IReadOnlyDictionary<string,string> slots)
+    {
+        var module=new Element{Id=id,Kind="module"};
+        foreach(var (function,provider) in slots)
+        {
+            var contract=registry.Get(function,"function");
+            module.Requires.Add(function,new(contract.Signature!,new(),id));
+            module.Defaults.Add(function,new(provider,new(),id,"implementation"));
+        }
+        return module;
+    }
+    // The native generated interface's source and shape depend on required
+    // method contracts, not defaults. The admission choice index proves the
+    // same direct function contract and target coverage; recheck the exact
+    // selected implementation using native resolution without regenerating
+    // the entire nominal closure on an ordinary provider edit.
+    public bool ValidModuleDefault(string module,string function,string provider)
+    {
+        try
+        {
+            var declaration=registry.Get(module,"module");var requirement=declaration.Requires[function];
+            registry.Signature(function,requirement.Signature,module,requirement.Loc);
+            var impl=registry.Implementation(function,provider,module,new());
+            return targets.All(target=>impl.Bodies.ContainsKey(target)||impl.Bodies.ContainsKey("common"));
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or KeyNotFoundException){return false;}
+    }
+    public InformationStructs.Definition? ValidateModule(Element module,bool edit)=>CheckCandidate(module,edit,()=>InformationStructs.Describe(registry,module.Id));
+    public void RegisterModule(Element element,bool edit)
+    {
+        if(edit){registry.Elements[element.Id]=element;registry.BeginReadProjection(_=>{});}
+        else AddSynthetic(element);
+    }
+    public InformationStructs.Definition Generated(string id,bool reference=false)=>reference?InformationStructs.DescribeReference(registry,id):InformationStructs.Describe(registry,id);
+    public bool ValidAttachment(string owner,string module)
+    {
+        if(!IsStandaloneObject(owner))return false;
+        var element=registry.Get(owner,"object");
+        if(element.Modules.Count!=0)return false;
+        try
+        {
+            var reference=new ElementReference(module,new(),owner,"module");
+            element.Modules.Add(reference);registry.BeginReadProjection(_=>{});
+            foreach(string target in targets)
+            {
+                var planner=new Planner(registry,target);
+                var requirements=planner.ModulesFor(owner).Required.Keys.ToArray();
+                foreach(string function in requirements)planner.Bind(owner,function);
+                if(requirements.Length==0)return false;
+            }
+            return true;
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or KeyNotFoundException){return false;}
+        finally{element.Modules.Clear();registry.BeginReadProjection(_=>{});}
+    }
+    public void RegisterAttachment(string owner,string module)
+    {
+        var element=registry.Get(owner,"object");
+        if(element.Modules.Count!=0)throw new InvalidDataException("Module attachment already exists");
+        element.Modules.Add(new(module,new(),owner,"module"));MarkUsed(module);registry.BeginReadProjection(_=>{});
     }
     public bool ValidAuthored(string schemaId,string field,string type,string owner,JsonElement value)
     {

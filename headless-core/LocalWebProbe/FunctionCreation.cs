@@ -113,20 +113,23 @@ internal sealed class FunctionCreation
     static bool Shape(JsonElement value,params string[] keys)=>value.ValueKind==JsonValueKind.Object&&
         value.EnumerateObject().Select(item=>item.Name).Order(StringComparer.Ordinal).SequenceEqual(keys.Order(StringComparer.Ordinal));
     static bool Primitive(string? type)=>type is "int" or "bool" or "string";
-    static Definition? Read(string id,JsonElement value,bool blueprint=false)
+    Func<string,bool>? nominalAllowed;
+    public void AttachNominalTypes(Func<string,bool> allowed)=>nominalAllowed=allowed;
+    bool Allowed(string? type,bool blueprint)=>Primitive(type)||(!blueprint&&type is not null&&nominalAllowed?.Invoke(type)==true);
+    Definition? Read(string id,JsonElement value,bool blueprint=false)
     {
         if(!Shape(value,"parameters","returns","source")||value.GetProperty("source").ValueKind!=JsonValueKind.String||
             value.GetProperty("returns").ValueKind!=JsonValueKind.String||value.GetProperty("parameters").ValueKind!=JsonValueKind.Array||
             value.GetProperty("parameters").GetArrayLength()>4)return null;
         string source=value.GetProperty("source").GetString()!,returns=value.GetProperty("returns").GetString()!;
-        if(!AuthoredSourceTarget.Valid(source)||!(returns=="void"||Primitive(returns)))return null;
+        if(!AuthoredSourceTarget.Valid(source)||!(returns=="void"||Allowed(returns,blueprint)))return null;
         var args=new List<Parameter>();
         foreach(var arg in value.GetProperty("parameters").EnumerateArray())
         {
             if(!Shape(arg,"name","type")||arg.GetProperty("name").ValueKind!=JsonValueKind.String||
                 arg.GetProperty("type").ValueKind!=JsonValueKind.String)return null;
             string name=arg.GetProperty("name").GetString()!,type=arg.GetProperty("type").GetString()!;
-            if(!Primitive(type)||!Regex.IsMatch(name,@"\A[a-z][A-Za-z0-9_]{0,31}\z",RegexOptions.CultureInvariant)||
+            if(!Allowed(type,blueprint)||!Regex.IsMatch(name,@"\A[a-z][A-Za-z0-9_]{0,31}\z",RegexOptions.CultureInvariant)||
                 args.Any(item=>item.Name==name))return null;
             args.Add(new(type,name));
         }

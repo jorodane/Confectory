@@ -44,6 +44,13 @@ internal sealed class ObjectCreationSpec
     readonly Dictionary<string,List<string>> consumersBySchema = new(StringComparer.Ordinal);
     readonly Dictionary<string,TypedDataCatalog.FixedSchema> fixedSchemas=new(StringComparer.Ordinal);
     TypedDataCatalog? typed;
+    readonly HashSet<string> standalone=new(StringComparer.Ordinal);
+    public void RegisterStandalone(string id)=>standalone.Add(id);
+    public bool IsStandalone(string id)=>standalone.Contains(id);
+    public static RevisionChange StandaloneEvolution(string id,long version,IReadOnlyDictionary<string,string> fields)=>
+        new(new(id,Evolution),version,JsonSerializer.SerializeToElement(new EvolutionState(0,fields.ToDictionary(row=>row.Key,row=>row.Value,StringComparer.Ordinal))));
+    public static long StandaloneVersion(string id,Func<RevisionTarget,RevisionValue?> get)=>get(new(id,Evolution))?.Version??0;
+
     public bool HasFixed=>fixedSchemas.Count!=0;
     public bool NominalAuthoring=>typed?.AuthoringEnabled==true;
     public bool DynamicPaths {get;private set;}
@@ -255,6 +262,8 @@ internal sealed class ObjectCreationSpec
             ? members.Order(StringComparer.Ordinal).ToArray():null;
     public RevisionTarget[] AffectedFields(RevisionTarget target,RevisionJournal journal)
     {
+        if(MarkerName(target) is { } reuse&&IsReuse(reuse)&&standalone.Contains(SchemaFor(reuse)))
+            return [new(SchemaFor(reuse),ContractAuthoring.Fields),new(SchemaFor(reuse),Evolution)];
         if(MarkerName(target) is not { } key||!(IsField(key)||IsPresence(key))||SchemaViewFor(key,journal) is not { } schema||
             Consumers(key,schema) is not { } members)return [];
         if(IsPresence(key))
@@ -388,6 +397,12 @@ internal sealed class ObjectCreationSpec
     {
         if(!Pair)return null;
         string schema=SchemaFor(key);
+        if(standalone.Contains(schema))
+        {
+            var entry=get(EvolutionTarget(key));
+            var current=entry?.Value.Deserialize<EvolutionState>();
+            return current is null?null:new(LocalSchema(key),schema,Anchor,current.Consumers,entry!.Version,current.Fields,Nominal:true);
+        }
         if(fixedSchemas.TryGetValue(schema,out var fixedSchema))
         {
             var entry=get(EvolutionTarget(key));var current=entry?.Value.Deserialize<EvolutionState>();
@@ -422,6 +437,7 @@ internal sealed class ObjectCreationSpec
         SchemaViewFor("use:"+id[(projectNamespace.Length+2)..]+":_",journal):null;
     public IEnumerable<SchemaView> Schemas(RevisionJournal journal)=>Created(journal).Where(key=>!IsReuse(key))
         .Select(key=>SchemaViewFor(key,journal)!).Concat(importedSchemas.Values.Select(schema=>SchemaViewFor("field:"+schema.Name+":_",journal)!))
+        .Concat(standalone.Order(StringComparer.Ordinal).Select(id=>SchemaViewFor("use:"+id[(projectNamespace.Length+2)..]+":_",journal)!))
         .Concat(fixedSchemas.Keys.Order(StringComparer.Ordinal).Select(id=>SchemaViewFor("use:"+id[(projectNamespace.Length+2)..]+":_",journal)!));
     public long? BasisVersion(RevisionTarget target,RevisionJournal journal)=>
         MarkerName(target) is { } key&&IsEvolution(key)?SchemaViewFor(key,journal)?.Version:null;

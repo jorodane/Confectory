@@ -116,7 +116,7 @@ unverified platforms and remaining cases as well as success. Keep
 `work/current` as the verified branch, no main or deployment. Do not transfer
 old editor state into the new core by replacing the architecture.
 
-Near-term order: A06–A08 standalone native Information schema and Module declaration authoring, provider/contract editing with affected consumer/ABI proofs; A04/A05 dynamic typed selectors, inherited/compound effective data, and broader reference lifetime → A10/A11 graph coverage. Closed A07 imported primitive object retirement after retargeting confirmed references is verified; complex source objects, linked semantic/type declarations and authored-project retirement must obtain stronger dependency proof. A02/A15 are concurrent correctness
+Near-term order: A06–A08 extend the verified standalone Information/Module creation and default/attachment slice toward requirement-set evolution, module include/provider overrides, existing owner inheritance and ABI rebind; A04/A05 dynamic typed selectors, inherited/compound effective data, and broader reference lifetime → A10/A11 graph coverage. Closed A07 imported primitive object retirement after retargeting confirmed references is verified; complex source objects, linked semantic/type declarations and authored-project retirement must obtain stronger dependency proof. A02/A15 are concurrent correctness
 gates on every slice, not deferred cleanup. Do not stop at this inventory:
 the current implementation includes the A03/A05 navigation/reference, A03
 metadata/relationship and closed A07 isolated lifecycle code and tests.
@@ -222,7 +222,7 @@ Newly created Kind contracts in fresh nominal-authoring baselines allow
 additive IDs with stable existing numbers/type and native explicit Build.
 General authored-project dependency proof, complex object retirement,
 existing Kind member retirement, standalone Information declaration
-creation and Module declaration/provider/ABI editing remain open.
+creation and Module declaration/provider/ABI editing were still open at that checkpoint.
 
 Cumulative Linux NativeAcceptance: 46 PASS / two PERF / 761.6s, ordinary
 source/compile/DLL syscall audit passed, zero remaining owned test
@@ -244,3 +244,26 @@ Cumulative Linux NativeAcceptance 47 PASS / two PERF / 769.1s; no
 ordinary source/compiler/DLL access, zero residual owned processes.
 15/405 cached reopen 0.4/0.3ms with no panel network requests,
 scalar journal 226B. Native Windows runtime unverified.
+
+Latest native contract authoring checkpoint: local standalone Information
+declarations share original native field contracts and distinct generated
+value/reference identities, support additive fields before structured
+use and object reuse; structured dependency locks and target-only schema
+conflicts preserve old drafts. Module declarations select exact captured
+required functions, typed interface and independent compatible default
+providers. A new standalone-schema object may attach one confirmed module,
+with native Planner execution selection. New C# function signatures may
+use those confirmed nominal identities, and actual native final Build plus
+existing independent module Compile/Run verifies interface dispatch.
+Next: Module requirement-set growth, include/default/explicit provider
+and inherited owner editing; Information defaults/contract migration,
+nominal Blueprint signatures and remaining lifecycle proof.
+
+Full Linux NativeAcceptance 48 PASS / 802.3s, 86 owned descendants
+reaped and 0 remaining. Ordinary source/compiler/project DLL syscall
+audit passed at 15 and 405 objects; cached reopen median 0.25/0.3ms
+with zero panel traffic; scalar journal frame remains 226B.
+Native Windows runtime remains unverified for this slice.
+
+Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo builds passed
+with zero warnings/errors.

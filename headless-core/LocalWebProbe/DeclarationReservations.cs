@@ -3,13 +3,14 @@ using Confectory.Headless.Core;
 // Existing native declaration receipts remain unchanged. A virtual shared
 // claim identity composes their distinct exact journal layouts in the
 // combined scope; replay rejects name reuse in either direction.
-internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null)
+internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null,ContractAuthoring? contracts=null)
 {
-    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null||kinds is not null;
-    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor,kinds?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
+    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null||kinds is not null||contracts is not null;
+    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor,kinds?.Anchor,contracts?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
     public RevisionTarget[] Claims(RevisionTarget target)
     {
         if(!Combined)return [];
+        if(contracts?.Marker(target) is not null)return contracts.Claims(target);
         if(kinds?.Marker(target) is not null)return kinds.Claims(target);
         if(semantic?.Marker(target) is not null)return semantic.Claims(target);
         if(functions?.MarkerName(target) is { } name)return [new(functions.ContractTarget(name).ObjectId,"$declaration")];
@@ -23,6 +24,7 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
     public bool Overlaps(RevisionTarget left,RevisionTarget right)=>Claims(left).Intersect(Claims(right)).Any();
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(contracts?.Handles(commit)==true)return contracts.ValidateCommit(commit,state);
         if(kinds is not null)
         {
             if(commit.Changes.Any(change=>kinds.Marker(change.Target) is not null))

@@ -1,0 +1,273 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Confectory.Core;
+using Confectory.Headless.Core;
+using Confectory.Headless.Legacy;
+
+// The Information and Module identities are native declarations, not a
+// browser type system. All mutable facts derive from exact applied receipts.
+internal sealed class ContractAuthoring
+{
+    public const string Form="contract:new",FormType="contract-create",Fields="$information-fields",FieldsType="information-fields",
+        ProviderPrefix="$module-default:",ProviderType="module-provider",Attachment="$module-attachment",AttachmentType="module-attachment";
+    const string Prefix="contract:create:",Claim="$declaration";
+    readonly string ns;
+    readonly HashSet<string> names,paths;
+    readonly TypedDataCatalog typed;
+    readonly ObjectCreationSpec creation;
+    readonly Dictionary<string,Element> definitions=new(StringComparer.Ordinal);
+    readonly Dictionary<string,Dictionary<string,string>> information=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> attachments=new(StringComparer.Ordinal);
+    readonly Dictionary<string,TypedDataCatalog.ModuleChoice> choices;
+    readonly Dictionary<string,string> nominalTypes=new(StringComparer.Ordinal);
+    readonly HashSet<string> signatureUsers=new(StringComparer.Ordinal),signatureTransitions=new(StringComparer.Ordinal);
+    readonly Dictionary<string,InformationStructs.Definition> moduleContracts=new(StringComparer.Ordinal);
+    public string[] DrainLocks()
+    {
+        var result=typed.DrainUses().Concat(signatureTransitions).Where(IsInfo).Distinct(StringComparer.Ordinal).ToArray();
+        signatureTransitions.Clear();return result;
+    }
+    public string Anchor=>creation.Anchor;
+    ContractAuthoring(string ns,IEnumerable<string> names,IEnumerable<string> paths,ObjectCreationSpec creation,TypedDataCatalog typed)
+    {
+        this.ns=ns;this.creation=creation;this.typed=typed;
+        this.names=names.ToHashSet(StringComparer.OrdinalIgnoreCase);this.paths=paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        choices=typed.ModuleChoices().ToDictionary(row=>row.Function,StringComparer.Ordinal);
+    }
+    public static ContractAuthoring? Admit(TargetProjectBaseline baseline,ObjectCreationSpec? creation,TypedDataCatalog? typed)
+    {
+        if(!baseline.ContractAuthoring||creation is not {NominalAuthoring:true}||typed is null||baseline.Reconstruction?.Selection is not { } selection)return null;
+        var inputs=baseline.Reconstruction;
+        var project=new Parser(LegacyRead.Decode(inputs.Files[selection.Project]),selection.Project).ParseManifest();
+        string directory=DeclarationInventory.DirectoryPart(selection.Project).Replace('\\','/');
+        string prefix=directory.Length==0?"":directory+"/";
+        return new(project.Namespace,project.Elements.Keys,inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+            .Select(path=>path[prefix.Length..].Split('/')[0]),creation,typed);
+    }
+    public string Id(string name)=>ns+"::"+name;
+    static string FileName(string name)=>"overlay-contract-"+name+".celem";
+    bool CanName(string name)=>Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)&&!names.Contains(name)&&!paths.Contains(FileName(name));
+    bool CanId(string id)=>id.StartsWith(ns+"::",StringComparison.Ordinal)&&CanName(id[(ns.Length+2)..]);
+    public (string Kind,string Name)? Marker(RevisionTarget target)
+    {
+        if(target.ObjectId!=Anchor||!target.FieldId.StartsWith(Prefix,StringComparison.Ordinal))return null;
+        var parts=target.FieldId[Prefix.Length..].Split(':');
+        return parts is [var kind,var name]&&kind is "schema" or "module"&&CanName(name)?(kind,name):null;
+    }
+    public RevisionTarget[] Affected(RevisionTarget target)=>target.FieldId==Fields&&IsInfo(target.ObjectId)?[new(target.ObjectId,"$schema-state")]:[];
+    public RevisionTarget[] Claims(RevisionTarget target)=>Marker(target) is { } marker?[new(Id(marker.Name),Claim)]:[];
+    public bool Known(string id)=>definitions.ContainsKey(id);
+    public bool IsInfo(string id)=>information.ContainsKey(id);
+    public bool CanEditInfo(string id)=>IsInfo(id)&&!signatureUsers.Contains(id)&&!typed.Used(id);
+    public bool IsModule(string id)=>definitions.TryGetValue(id,out var element)&&element.Kind=="module";
+    public bool IsEdit(RevisionTarget target)=>IsInfo(target.ObjectId)&&target.FieldId==Fields||
+        IsModule(target.ObjectId)&&ProviderFunction(target) is { } function&&definitions[target.ObjectId].Requires.ContainsKey(function);
+    public bool IsAttachment(RevisionTarget target)=>target.FieldId==Attachment&&typed.IsStandaloneObject(target.ObjectId);
+    public bool CanAttach(RevisionTarget target)=>IsAttachment(target)&&!attachments.ContainsKey(target.ObjectId);
+    public bool IsSpecial(RevisionTarget target)=>target.FieldId.StartsWith(Prefix,StringComparison.Ordinal)||target.FieldId==Fields||
+        target.FieldId.StartsWith(ProviderPrefix,StringComparison.Ordinal)||target.FieldId==Attachment;
+    static string? Text(JsonElement value)=>value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:>0 and <=16384} text?text:null;
+    static bool Shape(JsonElement row,string first,string second)=>row.ValueKind==JsonValueKind.Object&&row.EnumerateObject().Count()==2&&
+        row.TryGetProperty(first,out var a)&&a.ValueKind==JsonValueKind.String&&row.TryGetProperty(second,out var b)&&b.ValueKind==JsonValueKind.String;
+    static Dictionary<string,string>? Rows(JsonElement value,string first,string second,int max)
+    {
+        if(Text(value) is not { } text)return null;
+        try
+        {
+            using var doc=JsonDocument.Parse(text,new(){MaxDepth=4});
+            if(doc.RootElement.ValueKind!=JsonValueKind.Array||doc.RootElement.GetArrayLength() is 0||doc.RootElement.GetArrayLength()>max)return null;
+            var result=new Dictionary<string,string>(StringComparer.Ordinal);var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var row in doc.RootElement.EnumerateArray())
+            {
+                if(!Shape(row,first,second))return null;
+                string key=row.GetProperty(first).GetString()!,item=row.GetProperty(second).GetString()!;
+                if(!names.Add(key))return null;
+                result.Add(key,item);
+            }
+            return result;
+        }
+        catch(JsonException){return null;}
+    }
+    Dictionary<string,string>? Info(string id,JsonElement value,bool edit)
+    {
+        var fields=Rows(value,"name","type",32);
+        if(fields is null)return null;
+        try
+        {
+            foreach(var (name,type) in fields)
+            {
+                if(!CreatedValue.Types.Contains(type)&&!CreatedValue.IsNominal(type))return null;
+                CreatedValue.ValidateField(id,name,type);
+            }
+            if(edit&&(!information.TryGetValue(id,out var old)||signatureUsers.Contains(id)||typed.Used(id)||fields.Count<=old.Count||
+                old.Any(row=>!fields.TryGetValue(row.Key,out var type)||type!=row.Value)))return null;
+            return typed.StandaloneCandidate(id,fields,edit) is null?null:fields;
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException){return null;}
+    }
+    bool Provider(string function,string provider)=>choices.TryGetValue(function,out var choice)&&choice.Providers.Contains(provider,StringComparer.Ordinal);
+    Element? Module(string id,JsonElement value)
+    {
+        var slots=Rows(value,"function","provider",16);
+        if(slots is null||slots.Any(row=>!Provider(row.Key,row.Value)))return null;
+        var candidate=typed.ModuleCandidate(id,slots);
+        return typed.ValidateModule(candidate,false) is null?null:candidate;
+    }
+    static string? ProviderFunction(RevisionTarget target)=>target.FieldId.StartsWith(ProviderPrefix,StringComparison.Ordinal)?target.FieldId[ProviderPrefix.Length..]:null;
+    Element? ProviderEdit(RevisionTarget target,JsonElement value)
+    {
+        if(!IsModule(target.ObjectId)||ProviderFunction(target) is not { } function||Text(value) is not { } provider||
+            !definitions[target.ObjectId].Requires.ContainsKey(function)||!Provider(function,provider))return null;
+        var candidate=JsonData.Clone(definitions[target.ObjectId]);
+        candidate.Defaults[function]=new(provider,new(),candidate.Id,"implementation");
+        return typed.ValidModuleDefault(candidate.Id,function,provider)?candidate:null;
+    }
+    bool Attach(RevisionTarget target,JsonElement value)=>CanAttach(target)&&Text(value) is { } id&&IsModule(id)&&typed.ValidAttachment(target.ObjectId,id);
+    public bool ValidEdit(RevisionTarget target,JsonElement value)=>target.FieldId==Fields&&IsInfo(target.ObjectId)?Info(target.ObjectId,value,true) is not null:
+        IsAttachment(target)?Attach(target,value):ProviderEdit(target,value) is not null;
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(Marker(target) is { } marker)
+        {
+            string id=Id(marker.Name);
+            if(get(target) is not null||get(new(id,Claim)) is not null||get(new(id,"$contract")) is not null)return null;
+            if(marker.Kind=="schema"&&Info(id,value,false) is { } fields)
+                return [new(target,0,value),new(new(id,Claim),0,JsonSerializer.SerializeToElement("contract:schema")),new(new(id,Fields),0,value),
+                    ObjectCreationSpec.StandaloneEvolution(id,0,fields)];
+            if(marker.Kind=="module"&&Module(id,value) is { } module)
+                return [new(target,0,value),new(new(id,Claim),0,JsonSerializer.SerializeToElement("contract:module")),
+                    ..module.Defaults.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new RevisionChange(new(id,ProviderPrefix+row.Key),0,JsonSerializer.SerializeToElement(row.Value.Id)))];
+            return null;
+        }
+        if(IsInfo(target.ObjectId)&&target.FieldId==Fields&&get(target) is { } prior&&Info(target.ObjectId,value,true) is { } next)
+        {
+            long version=ObjectCreationSpec.StandaloneVersion(target.ObjectId,get);
+            if(version==0)return null;
+            return [new(target,prior.Version,value),ObjectCreationSpec.StandaloneEvolution(target.ObjectId,version,next)];
+        }
+        if(IsAttachment(target)&&get(target) is null&&Attach(target,value))return [new(target,0,value)];
+        if(IsEdit(target)&&get(target) is { } old&&ProviderEdit(target,value) is not null)return [new(target,old.Version,value)];
+        return null;
+    }
+    public bool CanInitialize(RevisionTarget target,JsonElement value)
+    {
+        if(Marker(target) is { } marker)return marker.Kind=="schema"?Info(Id(marker.Name),value,false) is not null:Module(Id(marker.Name),value) is not null;
+        if(IsAttachment(target))return Attach(target,value);
+        if(!CanId(target.ObjectId))return false;
+        if(target.FieldId==Claim)return Text(value) is "contract:schema" or "contract:module";
+        if(target.FieldId==Fields)return Info(target.ObjectId,value,false) is not null;
+        return ProviderFunction(target) is { } function&&Text(value) is { } provider&&Provider(function,provider);
+    }
+    public bool Handles(RevisionCommit commit)=>commit.Changes.Any(change=>IsSpecial(change.Target)||
+        change.Target.FieldId==Claim&&Text(change.Value) is "contract:schema" or "contract:module");
+    public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)=>
+        Plan(commit.Changes[0].Target,commit.Changes[0].Value,key=>state.TryGetValue(key,out var v)?v:null) is { } expected&&expected.Length==commit.Changes.Length&&
+        expected.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&
+            JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
+    public void ObserveApplied(RevisionCommit commit)
+    {
+        var change=commit.Changes[0];var target=change.Target;
+        if(Marker(target) is { } marker)
+        {
+            string id=Id(marker.Name);
+            if(marker.Kind=="schema")
+            {
+                var fields=Info(id,change.Value,false)!;var element=typed.StandaloneCandidate(id,fields,false)!;
+                typed.RegisterStandalone(element,fields,false);information.Add(id,fields);definitions.Add(id,element);creation.RegisterStandalone(id);
+                nominalTypes.Add(InformationStructs.Type(id),id);nominalTypes.Add(InformationReferences.Type(id),id);
+            }
+            else
+            {
+                var module=Module(id,change.Value)!;typed.RegisterModule(module,false);definitions.Add(id,module);moduleContracts.Add(id,typed.Generated(id));
+                nominalTypes.Add(InformationStructs.Type(id),id);
+            }
+            return;
+        }
+        if(IsInfo(target.ObjectId)&&target.FieldId==Fields)
+        {
+            var fields=Info(target.ObjectId,change.Value,true)!;var element=typed.StandaloneCandidate(target.ObjectId,fields,true)!;
+            typed.RegisterStandalone(element,fields,true);information[target.ObjectId]=fields;definitions[target.ObjectId]=element;
+        }
+        else if(IsAttachment(target))
+        {
+            string module=change.Value.GetString()!;typed.RegisterAttachment(target.ObjectId,module);attachments.Add(target.ObjectId,module);
+        }
+        else if(IsEdit(target))
+        {
+            var element=ProviderEdit(target,change.Value)!;typed.RegisterModule(element,true);definitions[target.ObjectId]=element;
+        }
+    }
+    public bool FunctionType(string type)=>nominalTypes.ContainsKey(type);
+    public object[] FunctionTypes()=>nominalTypes.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>(object)new{type=row.Key,id=row.Value,
+        representation=IsModule(row.Value)?"interface":InformationReferences.IsType(row.Key)?"reference":"struct"}).ToArray();
+    public void ObserveFunction(RevisionCommit commit,FunctionCreation? functions)
+    {
+        if(functions?.ConfirmedCallContract(commit) is not { } contract)return;
+        var signature=new Parser(contract.Source,"<confirmed-function>").ParseElement().Signature!;
+        foreach(string type in InformationStructs.SignatureTypes(signature))
+            if(nominalTypes.TryGetValue(type,out var id)&&signatureUsers.Add(id))signatureTransitions.Add(id);
+    }
+    public TypedDataCatalog.ModuleChoice[] ModuleChoices()=>choices.Values.OrderBy(row=>row.Function,StringComparer.Ordinal).ToArray();
+    public string[] ProviderChoices(RevisionTarget target)=>ProviderFunction(target) is { } fn&&choices.TryGetValue(fn,out var choice)?choice.Providers:[];
+    public string[] Modules()=>definitions.Values.Where(row=>row.Kind=="module").Select(row=>row.Id).Order(StringComparer.Ordinal).ToArray();
+    public IReadOnlyDictionary<string,string> Attachments=>attachments;
+    public string[] Ids()=>definitions.Keys.Order(StringComparer.Ordinal).ToArray();
+    public object Definition(string id)
+    {
+        var element=definitions[id];var generated=element.Kind=="module"?moduleContracts[id]:typed.Generated(id);
+        if(element.Kind=="schema")
+        {
+            var reference=typed.Generated(id,true);
+            return new {id,kind="schema",parent=(string?)null,nominal=NominalTypeCatalog.Information(id),
+                shapeHash=generated.ShapeHash,referenceShapeHash=reference.ShapeHash,
+                fields=element.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{name=row.Key,row.Value.Type,row.Value.Kind,row.Value.Cardinality}).ToArray()};
+        }
+        return new {id,kind="module",nominal=new {clrType=generated.ClrType,representation="interface",supported=true,generated.NativeProfile,generated.ShapeHash,
+            methods=generated.Members,dependencies=generated.Dependencies},requirements=element.Requires.Select(row=>new{function=row.Key,signature=row.Value.Signature.Format(false)}).ToArray(),
+            defaults=element.Defaults.Select(row=>new{function=row.Key,implementation=row.Value.Id}).ToArray()};
+    }
+    public TargetProjectField[] Descriptors(string id,RevisionJournal journal)=>IsInfo(id)?
+        [new(Fields,FieldsType,true,journal.Get(new(id,Fields)).Value)]:
+        definitions[id].Requires.Keys.Order(StringComparer.Ordinal).Select(function=>new TargetProjectField(ProviderPrefix+function,ProviderType,true,
+            journal.Get(new(id,ProviderPrefix+function)).Value)).ToArray();
+    public Element[] Created()=>definitions.Values.OrderBy(row=>row.Id,StringComparer.Ordinal).ToArray();
+    public static void Materialize(string manifest,Dictionary<string,byte[]> files,Element[] definitions)
+    {
+        if(definitions.Length==0)return;
+        byte[] prior=files[manifest];string text=LegacyRead.Decode(prior);
+        foreach(var element in definitions)
+        {
+            string name=element.Id.Split("::")[1],path=Path.Combine(Path.GetDirectoryName(manifest)!,FileName(name));
+            string contents=element.Kind=="schema"?string.Join(" ",element.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal)
+                .Select(row=>$"field {row.Key} {row.Value.Cardinality} {row.Value.Kind} {row.Value.Type};")):
+                string.Join(" ",element.Requires.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>$"require {row.Key} {row.Value.Signature.Format(false)}; default {row.Key} with {element.Defaults[row.Key].Id};"));
+            string source=$"{element.Kind} {element.Id} {{ {contents} }}\n";
+            var parsed=new Parser(source,path).ParseElement();
+            if(parsed.Id!=element.Id||parsed.Kind!=element.Kind||parsed.Fields.Count!=element.Fields.Count||
+                element.Fields.Any(row=>!parsed.Fields.TryGetValue(row.Key,out var field)||field.Type!=row.Value.Type||field.Kind!=row.Value.Kind||field.Cardinality!=row.Value.Cardinality)||
+                parsed.Requires.Count!=element.Requires.Count||element.Requires.Any(row=>!parsed.Requires.TryGetValue(row.Key,out var req)||!req.Signature.Matches(row.Value.Signature)||
+                    parsed.Defaults[row.Key].Id!=element.Defaults[row.Key].Id))
+                throw new InvalidDataException("Reconstructed native contract differs");
+            byte[] bytes=LegacyRead.Encode(source,false);
+            if(files.ContainsKey(path))throw new InvalidDataException("Contract source path collision");
+            using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write))stream.Write(bytes);
+            files.Add(path,bytes);
+            text=LegacyDirectDataEdit.InsertStatement(text,$"element {name} {element.Kind} {JsonSerializer.Serialize(FileName(name))};");
+        }
+        byte[] edited=LegacyRead.Encode(text,LegacyRead.HasBom(prior));File.WriteAllBytes(manifest,edited);files[manifest]=edited;
+    }
+    public static void MaterializeAttachments(string manifest,Dictionary<string,byte[]> files,IReadOnlyDictionary<string,string> attachments)
+    {
+        foreach(var (owner,module) in attachments)
+        {
+            string name=owner.Split("::")[1],path=Path.Combine(Path.GetDirectoryName(manifest)!,ObjectCreationSpec.FileName(name));
+            byte[] before=files[path];string text=LegacyRead.Decode(before);
+            var parsed=new Parser(text,path).ParseElement();
+            if(parsed.Id!=owner||parsed.Kind!="object"||parsed.Modules.Count!=0)throw new InvalidDataException("Module attachment owner differs");
+            string edited=LegacyDirectDataEdit.InsertStatement(text,$"module {module};");
+            var after=new Parser(edited,path).ParseElement();
+            if(after.Modules is not [var reference]||reference.Id!=module)throw new InvalidDataException("Module attachment reconstruction differs");
+            byte[] bytes=LegacyRead.Encode(edited,LegacyRead.HasBom(before));File.WriteAllBytes(path,bytes);files[path]=bytes;
+        }
+    }
+}

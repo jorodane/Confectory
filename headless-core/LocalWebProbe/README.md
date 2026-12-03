@@ -3337,3 +3337,75 @@ valid, and a new ID can be selected in native schema data after the Kind
 commit. No ordinary Save compiles. Existing stored baselines retain their
 display-only proof; deletion of a member, editing captured Kind contracts,
 and general Information/Module ABI rebinding remain unsupported.
+
+### Independent native Information and Module contract authoring
+
+Fresh authorized integrated nominal-authoring baselines enable an explicit
+contract-authoring capability. Existing stores retain their earlier
+mutation rules. The local anchor has one **독립 Information / Module 선언**
+form. It accepts a declaration name and a bounded typed definition, not a
+filesystem path or arbitrary declaration source.
+
+- **Information:** a native schema registered independently of an object.
+  Example transport: `[{"name":"Count","type":"int"}]`. Primitive/array and
+  previously admitted native compound/reference/Kind type IDs use the same
+  native field contract validator and generator as other schema creation.
+  Both the value struct and the distinct readonly reference struct use
+  the declaration's canonical CLR identity. A newly confirmed Information
+  appears in the existing object reuse form and native type choices.
+  Adding a field to an unused new Information retains all previous field
+  contracts. The field definition and schema evolution version advance in
+  the same frame; older object creation drafts cannot silently use the
+  changed schema. Any confirmed structured type dependency, object
+  registration or authored function signature using the Information locks
+  further field additions. Affected clients receive the contract lock
+  without surrendering local drafts. This does not infer arbitrary
+  C# source references or claim a general ABI migration.
+- **Module:** a native registered module declaration, with one to sixteen
+  selected captured function requirements. Example transport:
+  `[{"function":"Pack::RequiredFunction","provider":"Pack::Provider"}]`.
+  The host admits direct, context-free function implementations with the
+  exact native signature and a supported body for every captured target
+  (specific or common fallback). The function must not already select a
+  higher-precedence public provider. The actual native module interface
+  generator validates nominal parameter/result types and dependency
+  identities. Each confirmed default is an independent stable slot target.
+  Default edits validate the exact captured function and implementation
+  with the native resolver; their method interface and CLR shape remain
+  unchanged. A different slot may commit concurrently.
+- **Attachment:** an explicitly selected new object created from one of
+  these standalone Information schemas can acquire one such confirmed
+  Module. The native Planner verifies its complete required binding on
+  each admitted target. The object's stable attachment target is committed
+  once, the module relationship projected in the catalog, and the
+  reconstructed native object carries the actual `module Namespace::Id;`
+  declaration. Default edits then choose the provider for that owner under
+  the same native Planner rules. Exact retries retain their original
+  receipt. Existing/inherited objects, multiple modules, detach and
+  explicit higher-precedence provider overrides are not supported here.
+- **Typed C# function creation:** the existing local function + common
+  implementation + entry import authoring command accepts canonical
+  value/reference/interface type identities of these confirmed new
+  contracts as by-value parameters/results. No arbitrary CLR type string
+  or unresolved future name is accepted. Newly authored Blueprint
+  signatures retain their previous bounded primitive shape.
+
+Every command uses the existing namespace reservation and confirmed
+journal, with the local dirty-object/claim/schema-dependency index and
+target-only preflight. No panel subscription, draft disclosure, review,
+compiler or project DLL access occurs during Save. Candidate contract
+generation uses the captured in-memory native registry; actual selected
+provider compilation and invocation require explicit execution. Private
+Build materializes native declarations, attached objects and authored
+functions without changing original source. The cumulative C# acceptance
+also executes the existing headless module Compile/Run API against the
+disposable reconstructed project, exercising actual generated interface
+dispatch for both selected typed providers.
+
+Remaining: module requirement-set changes, module include/inheritance,
+provider creation targeted at a module-only requirement, existing
+Information/Module contract migration, detach/rebind of inherited or
+existing owners, broader function nominal/array/ref/out and Blueprint
+signature authoring, and reference-aware retirement. Unsupported cases
+remain refused; arbitrary authored C# is not analyzed as a dependency
+oracle.

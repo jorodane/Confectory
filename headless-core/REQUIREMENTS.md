@@ -71,3 +71,18 @@ to stable affected targets. Closed drafts participate without disclosure;
 snapshot-bound event replay and same-tab reconnect preserve stale inputs.
 Production permission revocation and browser-restart draft persistence are
 not part of this proof.
+
+
+**Independent native contract authoring (partial):** fresh integrated
+baselines create standalone Information schemas with canonical separate
+value/reference types and additive fields before structured use, reuse
+them for native objects, and generate their typed C# function signatures.
+Native Module declarations select exact captured required function
+contracts and target-compatible direct defaults; defaults are independent
+versioned targets, without changing interface shape. One explicit module
+attachment on a new standalone-schema object is validated by the original
+Planner; reconstruction and actual existing CompileModule/RunModule
+dispatch verify the chosen implementations. Original sources and ordinary
+Save compiler/DLL guarantees are unchanged. Existing contract migration,
+required-slot changes, module include/override/inheritance/detach, new
+nominal Blueprint signatures and broader provider scopes remain deferred.

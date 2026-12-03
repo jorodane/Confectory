@@ -543,3 +543,33 @@ zero read/close bytes, previous separately measured 3.2/3.25ms and
 frame remains 226B, Save response 132B at both sizes. Native Windows
 execution of this protocol is unverified. Older Python panel-subscription
 tests are superseded, not rerun.
+
+### Native Information and Module authoring (contract-authoring)
+
+Actual independent browser sessions exercise standalone Information creation,
+additive edits before use, reuse as an object schema, dependency-aware
+contract locking, cross-target draft rebuttal and role-scoped notifications.
+Two same-shaped declarations produce separate native nominal identities.
+C# signatures use confirmed value/reference/interface types; explicit Build/Run
+proves the generated CLR identities. Two exact native Module requirements
+have independently edited default implementations, validated by the original
+Planner on attachment to a new standalone-schema object. The existing
+LegacyDemo CompileModule/RunModule explicitly dispatches these defaults with
+results 17 (typed Information argument) and 9 (primitive argument). Source
+bytes are preserved; restart reconstructs the confirmed journal. Module
+requirements, general provider overrides and attachment migration remain
+unsupported, as do used Information contract changes. No execution is
+activated by ordinary Save.
+
+Full Linux NativeAcceptance: **48 PASS / 802.3s**, 86 owned descendants
+reaped, zero remaining. Independent ordinary syscall audits passed (0
+original source opens, compiler invocations and project DLL opens). Two
+reverse-order runs at 15/405 objects: median cached reopen 0.25/0.3ms,
+zero read/close bytes, first selected read 611B, first editable 11.8/12.3ms,
+six parallel 17.1/20.95ms, durable ACK 5.9/7.1ms, peer visible
+184.25/184ms. Save response 132B and journal frame 226B at both sizes.
+These are observations, not a claimed speedup. Native Windows runtime of
+this slice is unverified.
+
+Win-x64 cross-builds of NativeAcceptance, LocalWebProbe and LegacyDemo
+passed with zero warnings/errors; no native Windows runtime claim.
