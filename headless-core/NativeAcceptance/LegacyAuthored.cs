@@ -30,7 +30,7 @@ sealed partial class Scenarios
             await Rebut(p,q,impl,"body:common",impl,"body:common",store);await Consent(p,q,impl,"body:common",impl,"body:common");
             await r.Confirm(impl,"body:common",TextareaValue(edited));await p.Confirm(impl,"body:common",TextareaValue(edited));
             await q.Button(impl,"body:common");await q.Wait(Page.State(impl,"body:common")+".state.textContent.includes('stale_revision')");await q.Button(impl,"body:common","초안 취소");
-            await p.Save(Pair,child,latest,latest);await r.Confirm(Pair,child,latest);
+            await p.Save(Pair,child,latest,latest);await r.Confirm(Pair,child,latest);await q.Confirm(Pair,child,latest);
             await q.Input(Pair,child,"return;");
             await p.Input(Pair,"group","false");
             await Rebut(p,q,Pair,"group",Pair,"group",store,"복합 셀 삭제 저장");
