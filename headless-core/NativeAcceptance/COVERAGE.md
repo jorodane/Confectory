@@ -825,3 +825,17 @@ panel traffic. These are regression observations, not a paired
 improvement or latency guarantee.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 passed, zero warnings/errors. Native Windows runtime is unverified.
+
+### Execution enum definition lifecycle
+
+`execution-enum-lifecycle` drives the actual Chromium editor with two
+writers and a reader against the approved captured native switch fixture.
+It exercises stable member creation, grouped definition/body reapply,
+case-port projection and connection, rejection of connected removal,
+stale hashes and archived ID mutation, exact grouped Undo after restart,
+a body-preserving grouped touch, and a subsequent body edit invalidating
+the earlier Undo. The explicit native Build invokes the changed enum and
+branches, preserves the previous private successful output on an
+invalid later C# body, and requires exact authored approval. Parent/member
+draft conflict decisions are entirely local; confirmed source/graph
+bytes are reconstructed only in the private build tree.

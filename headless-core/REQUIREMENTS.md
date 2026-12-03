@@ -171,3 +171,13 @@ types/storage kind remain fixed under original native specification
 (new explicitly typed declaration and compatible binding selection).
 Actual enum member metadata and async contract/declared-port lifecycle
 require explicit source/definition reapply and remain deferred.
+
+Execution enum definition checkpoint (partial): one member addition or
+unconnected removal on a bounded admitted native synchronous root code
+enum; stable primary/unchanged members, archived identity reservations,
+explicit current definition and body hash receipt, exact source reapply
+and grouped Undo, native lowering and private Build record rebind.
+Existing async completion connection behavior remains separate; creating
+async declarations, private wrappers and arbitrary graphs remains
+unsupported. No compiler or original source reads/writes in ordinary
+Save; C# semantic diagnostics are deferred to explicit Build.

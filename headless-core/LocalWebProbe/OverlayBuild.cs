@@ -59,7 +59,7 @@ internal static class OverlayBuild
                     creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true || semantic?.ValidField(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation);
@@ -113,7 +113,7 @@ internal static class OverlayBuild
 
     public static void InspectAuthored(string store, long revision, string approval)
     {
-        var (identity, changes, digest, declarations, specializations) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
+        var (identity, changes, digest, declarations, specializations, executionEnums) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
             if (baseline.Reconstruction?.Selection is not { Authored: true } || baseline.Reconstruction.Approval != approval)
                 throw new InvalidOperationException("Exact authored project approval required");
@@ -126,10 +126,10 @@ internal static class OverlayBuild
             }).ToArray()??[];
             var specializations=TargetBodySpec.Admit(baseline.Reconstruction,functions)?.Created(journal).Select(addition=>new{
                 implementation=addition.Slot.Target.ObjectId,target=addition.Slot.Variant,path=addition.Slot.BodyPath}).ToArray()??[];
-            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed,blueprints.Active(journal).Any(slot=>slot.IsCall)),declarations,specializations);
+            return (scope, changed, AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), changed,(blueprints.Active(journal).Any(slot=>slot.IsCall)||blueprints.HasEnumEdits)),declarations,specializations,blueprints.Scopes.SelectMany(scope=>scope.Routes?.ConfirmedEnums()??[]).ToArray());
         });
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision,
-            sourceApproval = digest,functionDeclarations=declarations,targetBodies=specializations,
+            sourceApproval = digest,functionDeclarations=declarations,targetBodies=specializations,executionEnums,
             changes = changes.Select(change => new { change.Source.Target, change.Text }) },
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
@@ -188,7 +188,7 @@ internal static class OverlayBuild
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
                 throw new InvalidOperationException("Exact host input approval required");
             var authored = AuthoredChanges(baseline, journal,blueprints,functions);
-            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), authored,blueprints.Active(journal).Any(slot=>slot.IsCall)) != sourceApproval)
+            if (AuthoredDigest(scope, revision, ConfirmedStateDigest(journal, journal.Targets()), authored,(blueprints.Active(journal).Any(slot=>slot.IsCall)||blueprints.HasEnumEdits)) != sourceApproval)
                 throw new InvalidOperationException("Exact confirmed authored source approval required");
             if (!captured.ApprovedTargets().Contains(target, StringComparer.Ordinal))
                 throw new InvalidOperationException("Target is not in the approved project mapping");
@@ -204,7 +204,7 @@ internal static class OverlayBuild
                     throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
                 var graph=scope.View(journal);
                 string implementation=observed.ImplementationWithCalls(graph);
-                return (Path:path,Graph:graph,Implementation:scope.Id,Before:observed.ImplementationSource,After:implementation);
+                return (Path:path,Graph:graph,Implementation:scope.Id,Before:observed.ImplementationSource,After:implementation,Rebinds:scope.Routes?.Rebindings(journal)??[]);
             }).ToArray();
             int importedCount=blueprints.Scopes.Count(scope=>!scope.Created);
             if(captured.Selection is null&&importedCount!=1||
@@ -356,6 +356,20 @@ internal static class OverlayBuild
                     bytes=edit.Source.Replace(files[path],edit.Text);
                     File.WriteAllBytes(path,bytes);files[path]=bytes;
                 }
+            }
+            // Explicitly confirmed definition reapplication updates the
+            // native node record only inside the private Build tree.
+            foreach(var confirmed in graphs)
+            foreach(var rebind in confirmed.Rebinds)
+            {
+                var authoredTarget=inputs.AuthoredTargets().Single(x=>x.Target==new RevisionTarget(confirmed.Implementation,"node:"+rebind.Node));
+                string path=Destination(authoredTarget.Path);
+                var record=ObservedBlueprint.ParseObject(files[path]);
+                if(record["definitionHash"]?.ToString()!=rebind.OriginalHash||record["source"]?.ToString()!=rebind.Source||
+                    record["node"]?.ToString()!=rebind.Node||record.Count!=4)throw new InvalidDataException("Reapplication source or definition mismatch");
+                record["definitionHash"]=rebind.Hash;
+                var bytes=System.Text.Encoding.UTF8.GetBytes(record.ToJsonString());
+                File.WriteAllBytes(path,bytes);files[path]=bytes;
             }
             // Canonical imports are reconstructed from the exact visible call
             // graph only in the private explicit Build tree. Verify the owning

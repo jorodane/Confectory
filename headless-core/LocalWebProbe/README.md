@@ -3727,3 +3727,43 @@ stay unchanged. Creating/removing enum members or new async contracts
 requires an explicit native definition-hash/source reapply operation
 and dynamic port-index lifecycle; that is not silently simulated by
 edge creation. No ordinary save compiles or writes source files.
+
+### Native execution enum definition and explicit body reapplication
+
+For the already admitted small, locally owned direct synchronous native
+switch root, each code node with a native execution enum has a separate
+`$execution-enum:<node-id>` editor. Its confirmed JSON contains the primary
+stable member ID, ordered `members` (explicit stable ID, C# name, int32
+value), exact current `definitionHash` and UTF-8 `sourceHash`, and the
+current authored C# `source`. Edit one member (add or remove) and explicitly
+supply the body in this same editor, even if the body is unchanged.
+This creates one confirmed journal transaction with the definition and the
+body; it does not modify original graph/source files or run a compiler.
+The native definition generator computes the new binding, and native
+lowering checks the bounded graph and prospective route choices before
+the journal is written. A removed member must have no connected case
+edge; first disconnect it explicitly. The primary, unchanged member
+identities, order and values are locked. Retired IDs remain reserved;
+restoring one requires its exact archived declaration.
+
+The projected case ports appear/disappear from the same native graph.
+Undo is a new explicit grouped transaction restoring the preceding
+definition and body, permitted only while the exact reapplication's body
+revision is current and the applicable route dependency still holds.
+A later body edit disables the old group Undo. An invalid or stale
+definition/body receipt is rejected without committing either part.
+Peers compare target IDs against local drafts, including the body and
+affected route targets; no proposed source/hash/member values travel
+in the notification. The JSON body and member values are sent only in
+the approved submission. All committed target changes are delivered
+after the durable journal append.
+
+Explicit `--inspect-overlay-authored` lists the confirmed execution
+enum contract and its definition hash; the existing exact revision
+source-approval digest binds the entire confirmed state. Only explicit
+Build reconstructs the native graph and corresponding node record hash
+in its separate private build tree, verifies the source binding, and
+compiles. Invalid authored C# is retained as text and diagnosed on
+explicit Build; no fallback to another artifact. This does not change
+the old editor, admit private wrappers or larger/opaque graphs, create
+new async contracts, or authorize shared/unknown source records.

@@ -133,7 +133,7 @@ function render(field){
   // The exact durable receipt can precede graph relation deltas. Only
   // dependent structural controls wait for that author event cursor.
   const graphWaiting=(field.row.projectionWait??0)>(field.row.lastEventCursor??0)&&
-    (field.type==='compound'||field.type==='cell-presence'||field.type==='local-presence'||field.type==='local-create'||field.type==='route'||field.type==='insert-code'||field.bindingForm);
+    (field.type==='compound'||field.type==='cell-presence'||field.type==='local-presence'||field.type==='local-create'||field.type==='route'||field.type==='execution-enum-edit'||field.type==='insert-code'||field.bindingForm);
   const locked=Boolean(field.row.reloading||graphWaiting||field.pending||field.incoming||relatedFields(field).some(other=>other.pending||other.incoming));
   const active=available(field);
   field.input.disabled=!field.canWrite||locked||!connected||!active;
@@ -748,7 +748,7 @@ function addField(row,name,saved){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','local-create','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
+  const input=document.createElement(group?'fieldset':['source','local-create','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder','execution-enum-edit'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
     ['bool','compound','cell-presence','local-presence','route','enum','reference','module-provider','module-attachment','module-override','module-parent','module-member'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null,typedForm=null;
   if(saved.type==='typed-data'){
@@ -778,6 +778,7 @@ function addField(row,name,saved){
     label.textContent='새 로컬 / 별칭 (안정 ID, 타입, 명시 초기값 또는 원본 선택)';
     input.placeholder='{"id":"counter","name":"Counter","type":"int","initial":{"constant":0}}';
   }
+  if(saved.type==='execution-enum-edit')label.textContent='실행 enum 정의 + C# 본문 명시 재적용 · '+name.slice('$execution-enum:'.length);
   if(saved.type==='route'){
     label.textContent='실행 연결 · '+name.slice('$route:'.length);
     for(const destination of saved.choices||[])input.append(new Option(destination==='$unconnected'?'연결 없음':destination,destination));
@@ -796,7 +797,7 @@ function addField(row,name,saved){
     for(const id of saved.choices||[])input.append(new Option(id,id));
   }else if(saved.type==='module-member')input.append(new Option('포함 / Undo','true'),new Option('요구 함수 제거','false'));
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','local-create','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(['source','local-create','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder','execution-enum-edit'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices){
@@ -968,7 +969,7 @@ function addField(row,name,saved){
   if(bindingForm)bindingForm.choice.oninput=()=>{input.hidden=bindingForm.choice.value!=='constant';input.oninput()};
   if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;compoundForm.third.oninput=input.oninput;compoundForm.callee.oninput=input.oninput;compoundForm.kindDefinition.oninput=input.oninput;compoundForm.kindMember.oninput=input.oninput;compoundForm.setLocal.oninput=input.oninput;}
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
-  if(typedForm||field.isTypedGroup||saved.type==='function-contract-reorder'||saved.type==='route'){
+  if(typedForm||field.isTypedGroup||saved.type==='function-contract-reorder'||saved.type==='route'||saved.type==='execution-enum-edit'){
     field.dataUndo=button('값 그룹 Undo 저장',()=>{
       if(field.dataUndo.disabled)return;
       const prior=field.saved.previousValue;
@@ -1271,7 +1272,7 @@ async function propose(field){
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
   if(!connected||field.row.reloading||field.pending||field.incoming||!field.dirty||!available(field))return;
-  if((field.type==='compound'||['cell-presence','local-presence'].includes(field.type)&&field.input.value==='false'||(field.typedForm||field.isTypedGroup)&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
+  if((field.type==='execution-enum-edit'||field.type==='compound'||['cell-presence','local-presence'].includes(field.type)&&field.input.value==='false'||(field.typedForm||field.isTypedGroup)&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
   }
@@ -1614,6 +1615,26 @@ function handle(event){
     if(field.dirty){field.removed=true;field.state.textContent='계약 제거 · 초안 보존';renderAffected(field)}
     else {row.fields.delete(name);field.section.remove()}}
     renderRow(row);return;}
+  if(event.kind==='flow-contract-projected'){
+    const active=new Set(event.activeRoutes);
+    for(const [name,field] of row.fields)if(field.type==='route'&&!active.has(name)){
+      if(field.dirty){field.removed=true;field.state.textContent='포트 제거 · 초안 보존';renderAffected(field)}
+      else {row.fields.delete(name);field.section.remove()}
+    }
+    for(const item of event.fields){
+      const field=row.fields.get(item.field);
+      if(field?.type==='route'){
+        const selected=field.input.value;
+        field.input.replaceChildren(...item.choices.map(value=>new Option(value==='$unconnected'?'연결 없음':value,value)));
+        if(field.dirty&&!item.choices.includes(selected)){const old=new Option(selected+' (사용 불가)',selected);old.disabled=true;field.input.append(old)}
+        if(field.dirty)field.input.value=selected;
+      }
+      publishDynamic(row,item.field,item);
+      const current=row.fields.get(item.field);current.related=item.related;current.canWrite=item.canWrite;
+    }
+    for(const field of row.fields.values())if(!field.dirty)field.baseBasis=currentBasis(field);
+    renderRow(row);return;
+  }
   if(event.kind==='cell-inserted'){
     const added=[];
     for(const item of event.fields)if(!row.fields.has(item.field)){

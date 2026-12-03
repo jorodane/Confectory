@@ -1,47 +1,73 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Confectory.Core;
 using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
 
-// Native existing next/case/completion destinations and optional edge presence.
-// Stable node IDs, enum/async contracts, node-record hashes and declared
-// port identities do not change. The native lowerer is the proof, not a new flow model.
+// Native existing root flow editing; implementation definitions are
+// re-bound only by an explicit grouped enum + authored body receipt.
 internal sealed class BlueprintRouteEditor
 {
-    public const string Type="route",Unconnected="$unconnected";
+    public const string Type="route",Unconnected="$unconnected",EnumType="execution-enum-edit";
     public sealed record Route(RevisionTarget Target,string From,string Port,string Initial,string[] Choices);
+    public sealed record EnumEdit(RevisionTarget Target,string Node,RevisionTarget Source);
+    public sealed record RecordRebind(string Node,string OriginalHash,string Hash,string Source);
+    sealed record EnumPlan(JsonObject Graph,Dictionary<string,byte[]> Sources,JsonObject Prior,string Body,long SourceVersion,EnumEdit Edit,Dictionary<RevisionTarget,Route> Routes);
     readonly ObservedBlueprint observed;
+    Dictionary<string,byte[]> currentSources;
     JsonObject current;
     readonly Dictionary<RevisionTarget,Route> routes=new();
+    readonly HashSet<RevisionTarget> allRoutes=new();
+    readonly Dictionary<RevisionTarget,EnumEdit> enums=new();
+    readonly Dictionary<string,Dictionary<string,JsonObject>> knownMembers=new(StringComparer.Ordinal);
     readonly Dictionary<(string From,string Port),int> originalEdgeOrder;
     readonly Dictionary<RevisionTarget,string> previous=new();
+    readonly Dictionary<RevisionTarget,(JsonObject Contract,string Body,long Version)> previousEnums=new();
     (Guid Commit,RevisionTarget Target,string Before,JsonObject Graph)? prepared;
+    (Guid Commit,EnumPlan Plan)? preparedEnum;
     BlueprintRouteEditor(ObservedBlueprint observed,JsonObject graph)
     {
-        this.observed=observed;current=graph;
+        this.observed=observed;current=graph;currentSources=new(observed.Sources,StringComparer.Ordinal);
         originalEdgeOrder=graph["edges"]!.AsArray().Select((edge,index)=>(Key:(edge!["from"]!.GetValue<string>(),edge["port"]!.GetValue<string>()),Index:index))
             .ToDictionary(row=>row.Key,row=>row.Index);
+        // Direct synchronous native code enums only; private/public
+        // wrapper/async contracts remain separate scopes.
+        if(graph["profile"]?.ToString()==FeatureBlueprint.SwitchProfile)
+            foreach(var node in graph["nodes"]!.AsArray().OfType<JsonObject>().Where(node=>node["kind"]?.ToString()=="code"&&
+                node["control"]?.ToString()=="switch"&&node["executionEnum"] is JsonObject&&node["implementationContext"] is null&&
+                node["signature"]?["return"]?.ToString()=="void"))
+            {
+                string id=node["id"]!.GetValue<string>();
+                if(!currentSources.ContainsKey(id))continue;
+                var target=new RevisionTarget(observed.Implementation,"$execution-enum:"+id);
+                enums.Add(target,new(target,id,new(observed.Implementation,"node:"+id)));
+                knownMembers[id]=Members(Contract(id)).ToDictionary(row=>row["id"]!.GetValue<string>(),row=>row.DeepClone().AsObject(),StringComparer.Ordinal);
+            }
     }
     public static BlueprintRouteEditor? Admit(ObservedBlueprint observed)
     {
         if(observed.Cell.Length!=0)return null;
         var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
         if(graph["profile"]?.ToString() is not (FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile))return null;
+        if(graph["nodes"]!.AsArray().Count>16||graph["edges"]!.AsArray().Count>32)return null;
+        var result=new BlueprintRouteEditor(observed,graph);
+        if(result.CreateRoutes(graph,result.currentSources) is not { } routes)return null;
+        result.InstallRoutes(routes);
+        return result.routes.Count==0&&result.enums.Count==0?null:result;
+    }
+    static JsonObject[] Members(JsonObject contract)=>contract["members"]!.AsArray().OfType<JsonObject>().ToArray();
+    JsonObject Node(string id)=>current["nodes"]!.AsArray().OfType<JsonObject>().Single(node=>node["id"]?.ToString()==id);
+    JsonObject Contract(string id)=>Node(id)["executionEnum"]!.AsObject();
+    Dictionary<RevisionTarget,Route>? CreateRoutes(JsonObject graph,Dictionary<string,byte[]> sources)
+    {
         var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToArray();
         var edges=graph["edges"]!.AsArray().OfType<JsonObject>().ToArray();
-        // A bounded per-graph proof budget for this first editor slice.
-        // Larger native graphs keep the existing immutable topology.
-        if(nodes.Length>16||edges.Length>32)return null;
-        var result=new BlueprintRouteEditor(observed,graph);
         string[] destinations=nodes.Select(node=>node["id"]!.GetValue<string>())
             .Concat(graph["exits"]!.AsObject().Select(exit=>"exit:"+exit.Key))
             .Concat(nodes.Where(node=>node["control"]?.ToString()=="switch"||node["async"]?.GetValue<bool>()==true)
                 .Select(node=>"return:"+node["id"]!.GetValue<string>()))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        // Native enum member IDs already define optional case ports;
-        // an async declaration already defines its completion port. The
-        // editor may bind/unbind those edges, never invent a new port ID.
         var ports=edges.Where(edge=>edge.Count==3).Select(edge=>(
             From:edge["from"]!.GetValue<string>(),Port:edge["port"]!.GetValue<string>())).ToHashSet();
         foreach(var node in nodes)
@@ -55,6 +81,7 @@ internal sealed class BlueprintRouteEditor
             if(node["async"]?.GetValue<bool>()==true)ports.Add((id,"completion"));
         }
         if(ports.Count>64)return null;
+        var result=new Dictionary<RevisionTarget,Route>();
         foreach(var (from,port) in ports.OrderBy(pair=>pair.From,StringComparer.Ordinal).ThenBy(pair=>pair.Port,StringComparer.Ordinal))
         {
             if(!(port is "next" or "completion" or "default"||port.StartsWith("case:",StringComparison.Ordinal)))continue;
@@ -64,16 +91,21 @@ internal sealed class BlueprintRouteEditor
             string to=edge?["to"]?.GetValue<string>()??Unconnected;
             var route=new Route(target,from,port,to,[]);
             var options=port=="next"?destinations:destinations.Append(Unconnected);
-            string[] choices=options.Where(value=>value==to||result.Candidate(route,value) is not null).Append(to).Distinct(StringComparer.Ordinal).ToArray();
-            if(choices.Length>1)result.routes.Add(target,route with {Choices=choices});
+            string[] choices=options.Where(value=>value==to||Candidate(route,value,graph,sources) is not null).Append(to).Distinct(StringComparer.Ordinal).ToArray();
+            if(choices.Length>1)result.Add(target,route with {Choices=choices});
         }
-        return result.routes.Count==0?null:result;
+        return result;
     }
-    JsonObject? Candidate(Route route,string destination)
+    void InstallRoutes(Dictionary<RevisionTarget,Route> next)
+    {
+        routes.Clear();
+        foreach(var (key,route) in next){routes.Add(key,route);allRoutes.Add(key);}
+    }
+    JsonObject? Candidate(Route route,string destination,JsonObject? basis=null,Dictionary<string,byte[]>? sources=null)
     {
         try
         {
-            var graph=current.DeepClone().AsObject();
+            var graph=(basis??current).DeepClone().AsObject();
             var edges=graph["edges"]!.AsArray();
             var edge=edges.OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port);
             if(destination==Unconnected)
@@ -83,8 +115,6 @@ internal sealed class BlueprintRouteEditor
             }
             else if(edge is null)
             {
-                // Restoring a captured explicit edge also restores its
-                // original relative position, without moving other edges.
                 var added=new JsonObject{["from"]=route.From,["port"]=route.Port,["to"]=destination};
                 int order=originalEdgeOrder.GetValueOrDefault((route.From,route.Port),int.MaxValue);
                 var successor=edges.OfType<JsonObject>().FirstOrDefault(item=>originalEdgeOrder.GetValueOrDefault(
@@ -92,35 +122,154 @@ internal sealed class BlueprintRouteEditor
                 if(successor is null)edges.Add(added);else edges.Insert(edges.IndexOf(successor),added);
             }
             else edge["to"]=destination;
-            _=observed.Lower(graph);
+            _=(observed with {Sources=sources??currentSources}).Lower(graph);
             return graph;
         }
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return null;}
     }
     public IEnumerable<Route> Routes=>routes.Values;
+    public IEnumerable<EnumEdit> Enums=>enums.Values;
+    public bool HasEnumEdits=>previousEnums.Count!=0;
     public Route? Find(RevisionTarget target)=>routes.GetValueOrDefault(target);
-    public RevisionTarget[] Related(RevisionTarget target)=>Find(target) is null?[]:routes.Keys.Where(key=>key!=target).ToArray();
+    public EnumEdit? FindEnum(RevisionTarget target)=>enums.GetValueOrDefault(target);
+    public EnumEdit? EnumForSource(RevisionTarget target)=>enums.Values.SingleOrDefault(edit=>edit.Source==target);
+    public RevisionTarget[] Related(RevisionTarget target)=>Find(target) is not null?routes.Keys.Concat(enums.Keys).Where(key=>key!=target).ToArray():
+        FindEnum(target) is { } edit?[edit.Source,..routes.Keys,..enums.Keys.Where(key=>key!=target)]:
+        EnumForSource(target) is { } owner?[owner.Target]:[];
     public JsonObject View()=>current.DeepClone().AsObject();
-    public long Revision(RevisionJournal journal)=>routes.Keys.Where(journal.Contains).Sum(key=>journal.Get(key).Version);
+    public long Revision(RevisionJournal journal)=>allRoutes.Concat(enums.Keys).Where(journal.Contains).Sum(key=>journal.Get(key).Version);
     public string? Previous(RevisionTarget target)=>previous.GetValueOrDefault(target);
     public RevisionValue Value(Route route,RevisionJournal journal)=>journal.Contains(route.Target)?journal.Get(route.Target):new(0,JsonSerializer.SerializeToElement(route.Initial));
     string Destination(Route route)=>current["edges"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)?["to"]?.GetValue<string>()??Unconnected;
-    public bool Valid(RevisionTarget target,JsonElement value)=>Find(target) is { } route&&value.ValueKind==JsonValueKind.String&&
-        route.Choices.Contains(value.GetString(),StringComparer.Ordinal);
-    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)=>
-        Valid(target,value)&&Find(target) is { } route&&Destination(route)!=value.GetString()&&Candidate(route,value.GetString()!) is not null?
-        [new(target,Value(route,journal).Version,value)]:null;
-    public bool ValidateCommit(RevisionCommit commit)
+    string Hash(string node)=>ObservedBlueprint.ParseObject(currentSources[node])["definitionHash"]!.GetValue<string>();
+    static string SourceHash(string source)=>JsonData.HashBytes(Encoding.UTF8.GetBytes(source)).ToLowerInvariant();
+    JsonElement Payload(EnumEdit edit,JsonObject contract,string body,string currentBody)=>JsonSerializer.SerializeToElement(new JsonObject
     {
-        prepared=null;
+        ["primary"]=contract["primary"]!.DeepClone(),["members"]=contract["members"]!.DeepClone(),
+        ["source"]=body,["definitionHash"]=Hash(edit.Node),["sourceHash"]=SourceHash(currentBody)
+    }.ToJsonString());
+    public RevisionValue EnumValue(EnumEdit edit,RevisionJournal journal)
+    {
+        string body=journal.Get(edit.Source).Value.GetString()!;
+        return new(journal.Contains(edit.Target)?journal.Get(edit.Target).Version:0,Payload(edit,Contract(edit.Node),body,body));
+    }
+    public JsonElement? EnumPrevious(EnumEdit edit,RevisionJournal journal)
+    {
+        if(!previousEnums.TryGetValue(edit.Target,out var prior)||journal.Get(edit.Source).Version!=prior.Version)return null;
+        return Payload(edit,prior.Contract,prior.Body,journal.Get(edit.Source).Value.GetString()!);
+    }
+    static JsonObject? ReadEnum(JsonElement value)
+    {
+        try
+        {
+            if(value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:>0 and <=100000} text)return null;
+            using var doc=JsonDocument.Parse(text);
+            if(doc.RootElement.ValueKind!=JsonValueKind.Object||!doc.RootElement.EnumerateObject().Select(row=>row.Name).Order(StringComparer.Ordinal)
+                .SequenceEqual(new[]{"definitionHash","members","primary","source","sourceHash"}))return null;
+            var data=JsonNode.Parse(text)!.AsObject();
+            if(data["source"] is not JsonValue body||!body.TryGetValue<string>(out var source)||!AuthoredSourceTarget.Valid(source))return null;
+            return data;
+        }
+        catch(Exception error) when(error is JsonException or ArgumentException or InvalidOperationException){return null;}
+    }
+    static bool KeysEqual(JsonObject left,JsonObject right)=>JsonNode.DeepEquals(left,right);
+    EnumPlan? PrepareEnum(EnumEdit edit,JsonElement value,RevisionValue source)
+    {
+        try
+        {
+            if(ReadEnum(value) is not { } data||source.Value.ValueKind!=JsonValueKind.String||source.Value.GetString() is not { } currentBody||
+                data["definitionHash"]?.ToString()!=Hash(edit.Node)||data["sourceHash"]?.ToString()!=SourceHash(currentBody))return null;
+            var prior=Contract(edit.Node);
+            var native=BlueprintEnumContract.Validate(new JsonObject
+            {
+                ["schema"]=1,["kind"]="execution-enum-proposal",["sourceId"]=edit.Source.ObjectId+"/"+edit.Source.FieldId,
+                ["definitionHash"]=Hash(edit.Node),["sourceHash"]=SourceHash(currentBody),
+                ["primary"]=data["primary"]?.DeepClone(),["members"]=data["members"]?.DeepClone()
+            });
+            var next=new JsonObject{["primary"]=native["primary"]!.DeepClone(),["members"]=native["members"]!.DeepClone()};
+            if(next["primary"]?.ToString()!=prior["primary"]?.ToString())return null;
+            var a=Members(prior);var b=Members(next);
+            var old=a.ToDictionary(row=>row["id"]!.GetValue<string>(),StringComparer.Ordinal);
+            var updated=b.ToDictionary(row=>row["id"]!.GetValue<string>(),StringComparer.Ordinal);
+            var added=updated.Keys.Except(old.Keys,StringComparer.Ordinal).ToArray();
+            var removed=old.Keys.Except(updated.Keys,StringComparer.Ordinal).ToArray();
+            if(added.Length+removed.Length!=1||
+                a.Where(row=>updated.ContainsKey(row["id"]!.GetValue<string>())).Select(row=>row["id"]!.GetValue<string>()).SequenceEqual(
+                b.Where(row=>old.ContainsKey(row["id"]!.GetValue<string>())).Select(row=>row["id"]!.GetValue<string>()))==false||
+                old.Keys.Intersect(updated.Keys,StringComparer.Ordinal).Any(id=>!KeysEqual(old[id],updated[id])))return null;
+            if(removed.Any(id=>current["edges"]!.AsArray().Any(edge=>edge?["from"]?.ToString()==edit.Node&&edge?["port"]?.ToString()=="case:"+id)))return null;
+            if(added.Any(id=>knownMembers[edit.Node].TryGetValue(id,out var known)&&!KeysEqual(known,updated[id])))return null;
+            // Bound native route proof budget, including optional ports.
+            if(current["edges"]!.AsArray().Count+current["nodes"]!.AsArray().OfType<JsonObject>().Sum(node=>
+                (node["id"]?.ToString()==edit.Node?b.Length:(node["executionEnum"]?["members"]?.AsArray().Count??0))+2)>64)return null;
+            var graph=current.DeepClone().AsObject();
+            graph["nodes"]!.AsArray().OfType<JsonObject>().Single(node=>node["id"]?.ToString()==edit.Node)["executionEnum"]=next;
+            var implementation=new Parser(observed.ImplementationWithCalls(graph),"<enum-reapply>").ParseElement();
+            var definitions=FeatureBlueprint.Execute(new JsonObject
+            {
+                ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=graph.DeepClone(),
+                ["featureContracts"]=observed.Contracts(graph),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]="common"
+            });
+            if(definitions["state"]?.ToString()!="node-definitions")return null;
+            var hashes=definitions["nodes"]!.AsArray().ToDictionary(row=>row!["id"]!.GetValue<string>(),row=>row!["definitionHash"]!.GetValue<string>(),StringComparer.Ordinal);
+            if(!hashes.TryGetValue(edit.Node,out var hash)||currentSources.Keys.Where(id=>id!=edit.Node).Any(id=>!hashes.TryGetValue(id,out var unchanged)||unchanged!=Hash(id)))return null;
+            var sources=new Dictionary<string,byte[]>(currentSources,StringComparer.Ordinal);
+            var record=ObservedBlueprint.ParseObject(sources[edit.Node]);record["definitionHash"]=hash;record["source"]=data["source"]!.GetValue<string>();
+            sources[edit.Node]=Encoding.UTF8.GetBytes(record.ToJsonString());
+            _=(observed with {Sources=sources}).Lower(graph);
+            if(CreateRoutes(graph,sources) is not { } nextRoutes)return null;
+            return new(graph,sources,prior.DeepClone().AsObject(),currentBody,source.Version+1,edit,nextRoutes);
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError or JsonException){return null;}
+    }
+    public IEnumerable<object> ConfirmedEnums()=>enums.Values.Where(edit=>previousEnums.ContainsKey(edit.Target))
+        .Select(edit=>new {target=edit.Target,definitionHash=Hash(edit.Node),contract=Contract(edit.Node).DeepClone()});
+    public RecordRebind[] Rebindings(RevisionJournal journal)=>enums.Values.Select(edit=>
+        new RecordRebind(edit.Node,ObservedBlueprint.ParseObject(observed.Sources[edit.Node])["definitionHash"]!.GetValue<string>(),Hash(edit.Node),journal.Get(edit.Source).Value.GetString()!))
+        .Where(row=>row.Hash!=row.OriginalHash).ToArray();
+    public bool Valid(RevisionTarget target,JsonElement value)=>FindEnum(target) is not null?ReadEnum(value) is not null:
+        Find(target) is { } route&&value.ValueKind==JsonValueKind.String&&route.Choices.Contains(value.GetString(),StringComparer.Ordinal);
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal)
+    {
+        if(FindEnum(target) is { } edit)
+        {
+            var source=journal.Get(edit.Source);
+            if(PrepareEnum(edit,value,source) is not { } plan)return null;
+            return [new(target,journal.Contains(target)?journal.Get(target).Version:0,value),
+                new(edit.Source,source.Version,JsonSerializer.SerializeToElement(ReadEnum(value)!["source"]!.GetValue<string>()))];
+        }
+        return Valid(target,value)&&Find(target) is { } route&&Destination(route)!=value.GetString()&&Candidate(route,value.GetString()!) is not null?
+            [new(target,Value(route,journal).Version,value)]:null;
+    }
+    public bool AllowsEnumTouch(RevisionCommit commit,RevisionTarget target)=>commit.Changes.Length==2&&FindEnum(commit.Changes[0].Target) is { } edit&&
+        target==edit.Source&&commit.Changes[1].Target==target;
+    public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+    {
+        prepared=null;preparedEnum=null;
+        if(commit.Changes.Any(change=>FindEnum(change.Target) is not null))
+        {
+            if(commit.Changes is not [var change,var body]||FindEnum(change.Target) is not { } edit||body.Target!=edit.Source||
+                !state.TryGetValue(edit.Source,out var source)||body.BaseVersion!=source.Version||ReadEnum(change.Value) is not { } data||
+                body.Value.ValueKind!=JsonValueKind.String||body.Value.GetString()!=data["source"]!.GetValue<string>()||
+                PrepareEnum(edit,change.Value,source) is not { } plan)return false;
+            preparedEnum=(commit.Id,plan);return true;
+        }
         if(!commit.Changes.Any(change=>Find(change.Target) is not null))return true;
-        if(commit.Changes is not [var change]||!Valid(change.Target,change.Value)||Find(change.Target) is not { } route||
-            Destination(route)==change.Value.GetString()||Candidate(route,change.Value.GetString()!)is not { } graph)return false;
-        prepared=(commit.Id,change.Target,Destination(route),graph);return true;
+        if(commit.Changes is not [var routeChange]||!Valid(routeChange.Target,routeChange.Value)||Find(routeChange.Target) is not { } route||
+            Destination(route)==routeChange.Value.GetString()||Candidate(route,routeChange.Value.GetString()!)is not { } graph)return false;
+        prepared=(commit.Id,routeChange.Target,Destination(route),graph);return true;
     }
     public void ObserveApplied(RevisionCommit commit)
     {
-        if(prepared is not { } plan||plan.Commit!=commit.Id)return;
-        previous[plan.Target]=plan.Before;current=plan.Graph;prepared=null;
+        if(preparedEnum is { } e&&e.Commit==commit.Id)
+        {
+            var plan=e.Plan;current=plan.Graph;currentSources=plan.Sources;
+            previousEnums[plan.Edit.Target]=(plan.Prior,plan.Body,plan.SourceVersion);
+            foreach(var member in Members(Contract(plan.Edit.Node)))knownMembers[plan.Edit.Node].TryAdd(member["id"]!.GetValue<string>(),member.DeepClone().AsObject());
+            InstallRoutes(plan.Routes);
+            preparedEnum=null;return;
+        }
+        if(prepared is not { } routePlan||routePlan.Commit!=commit.Id)return;
+        previous[routePlan.Target]=routePlan.Before;current=routePlan.Graph;prepared=null;
     }
 }

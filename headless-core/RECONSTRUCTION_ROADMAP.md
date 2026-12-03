@@ -413,3 +413,16 @@ audit passed, scalar frame 226B, zero cached panel traffic.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 passed with zero warnings/errors, native Windows runtime unverified.
 See NativeAcceptance/COVERAGE.md.
+
+Native execution enum definition slice: add or remove one stable
+member in a bounded direct synchronous switch code contract, requiring
+explicit source and definition binding; connected cases and primary
+changes are refused. Grouped body reapplication and reversal, exact
+private Build node record rebind and dynamic case ports use the same
+confirmed journal and original native lowerer. Async definition authoring,
+private frames and generalized graph operations remain open.
+Next product priority after native semantic coverage: consolidate the
+existing generic catalog/UI into practical editor workflows (readable
+property, function, graph and relation editing, visual stable-ID
+selection and local workspaces) rather than adding isolated fixture
+forms. Preserve legacy UI/format and local collaboration boundaries.

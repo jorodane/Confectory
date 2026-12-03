@@ -167,7 +167,7 @@ internal sealed class BlueprintScopeIndex
         var affected=commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal)
             .Select(FindScope).OfType<Scope>().ToArray();
         if(affected.Length>1||!affected.All(scope=>scope.Relations.ValidateCommit(commit,state)&&
-            (scope.Insertion?.ValidateCommit(commit,state,Reserved)??true)&&(scope.Routes?.ValidateCommit(commit)??true)))return false;
+            (scope.Insertion?.ValidateCommit(commit,state,Reserved)??true)&&(scope.Routes?.ValidateCommit(commit,state)??true)))return false;
         if(functions?.BlueprintScope(commit) is { } admitted)
         {
             if(scopes.ContainsKey(admitted.ViewTarget.ObjectId)||affected.Length!=0)return false;
@@ -228,6 +228,9 @@ internal sealed class BlueprintScopeIndex
     public BlueprintInsertion.Slot? Find(RevisionTarget target)=>Insertion(target)?.Find(target);
     public BlueprintInsertion.Cell? FindCell(RevisionTarget target)=>Insertion(target)?.FindCell(target);
     public BlueprintInsertion.Binding? FindBinding(RevisionTarget target)=>Insertion(target)?.FindBinding(target);
+    public bool HasEnumEdits=>Scopes.Any(scope=>scope.Routes?.HasEnumEdits==true);
+    public bool IsEnumEdit(RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.FindEnum(target) is not null;
+    public bool AllowsEnumTouch(RevisionCommit commit,RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.AllowsEnumTouch(commit,target)==true;
     public bool IsRoute(RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.Find(target) is not null;
     public bool IsLocalCreation(RevisionTarget target)=>Insertion(target)?.IsLocalCreation(target)==true;
     public bool IsLocalPresence(RevisionTarget target)=>Insertion(target)?.IsLocalPresence(target)==true;
