@@ -19,6 +19,7 @@ public sealed class RevisionJournal
     const int FrameHeader = 8;
     const int MaxFrame = 1024 * 1024;
     readonly FileStream stream;
+    readonly byte[] header;
     readonly Action verifyFile;
     readonly Func<RevisionTarget, JsonElement, bool> validate;
     readonly Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit;
@@ -50,7 +51,7 @@ public sealed class RevisionJournal
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
         foreach (var target in state.Keys) Index(target);
-        byte[] header = Encoding.ASCII.GetBytes("CFCT-DELTA-1\n").Concat(
+        header = Encoding.ASCII.GetBytes("CFCT-DELTA-1\n").Concat(
             SHA256.HashData(Encoding.UTF8.GetBytes(schemaIdentity))).ToArray();
         verifyFile();
         if (create)
@@ -99,6 +100,48 @@ public sealed class RevisionJournal
         stream.SetLength(start);
         stream.Position = start;
         stream.Flush(true);
+    }
+
+    // Host snapshot only: compare the independently observed file against
+    // live accepted bytes. A known external change blocks further commits.
+    public void BlockForExternalChange()=>uncertain=true;
+    public void CopyConfirmedTo(FileStream destination)
+    {
+        if(uncertain||stream.Length!=end){uncertain=true;throw new IOException("Journal requires restart before snapshot");}
+        if(end>32L*1024*1024||destination.Length!=0)throw new IOException("Explicit snapshot byte limit or destination conflict");
+        void VerifySource()
+        {
+            try{verifyFile();}
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException){uncertain=true;throw;}
+        }
+        byte[] ReadSource(int length)
+        {
+            try{return Read(length);}
+            catch(IOException){uncertain=true;throw;}
+        }
+        void RequireSource(bool condition,string message)
+        {if(!condition){uncertain=true;throw new InvalidDataException(message);}}
+        VerifySource();
+        try
+        {
+            stream.Position=0;
+            byte[] physicalHeader=ReadSource(header.Length);
+            RequireSource(physicalHeader.AsSpan().SequenceEqual(header),"Physical journal header differs");
+            destination.Write(physicalHeader);
+            foreach(var accepted in commits.Values.OrderBy(commit=>commit.Revision))
+            {
+                byte[] frameHeader=ReadSource(FrameHeader);
+                int size=BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
+                RequireSource(size is >0 and <=MaxFrame&&BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4))==~size,"Invalid snapshot frame");
+                byte[] payload=ReadSource(size),hash=ReadSource(32);
+                RequireSource(hash.AsSpan().SequenceEqual(SHA256.HashData(payload))&&
+                    payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(accepted)),"Physical journal differs from the confirmed live revision");
+                destination.Write(frameHeader);destination.Write(payload);destination.Write(hash);
+            }
+            RequireSource(stream.Position==end&&stream.Length==end,"Journal changed during explicit snapshot");
+            VerifySource();destination.Flush(true);
+        }
+        finally{stream.Position=end;}
     }
 
     public long Revision => revision;

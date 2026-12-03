@@ -269,9 +269,12 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         field.EnumId is { } id?field.Type=="enum"&&nominal?.Valid(id,value)==true:AdmissibleEdit(field.Type,value);
 
     public static (TargetProjectBaseline Baseline, string SchemaIdentity, Action Verify) Open(
-        TargetJournalDirectory directory, byte[]? imported)
+        TargetJournalDirectory directory, byte[]? imported) => Open(directory,imported,out _);
+    public static (TargetProjectBaseline Baseline, string SchemaIdentity, Action Verify) Open(
+        TargetJournalDirectory directory,byte[]? imported,out byte[] bytes)
     {
-        var (bytes,verify) = directory.OpenBaseline(imported);
+        var captured=directory.OpenBaseline(imported);
+        bytes=captured.Bytes;var verify=captured.Verify;
         if (imported is not null && !bytes.AsSpan().SequenceEqual(imported))
             throw new IOException("Overlay baseline verification failed");
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes) ??

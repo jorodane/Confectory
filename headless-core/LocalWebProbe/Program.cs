@@ -6,6 +6,22 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if(args is ["--local-project-home",var homeConfig,var homePort]&&int.TryParse(homePort,out int localHomePort)&&localHomePort is >=1024 and <=65535)
+{
+    await LocalProjectHome.Run(homeConfig,localHomePort);
+    return;
+}
+if(args is ["--inspect-home-run-snapshot",var inspectStore,var inspectRevision,var inspectApproval,var inspectSnapshot]&&long.TryParse(inspectRevision,out long inspected)&&inspected>=0)
+{
+    OverlayBuild.InspectAuthored(inspectStore,inspected,inspectApproval,inspectSnapshot);
+    return;
+}
+if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,var executeApproval,var executeTarget,var executeMode,var executeSnapshot,var executeSource]&&
+    long.TryParse(executeRevision,out long executing)&&executing>=0&&executeMode is "build" or "run")
+{
+    OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode=="run",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot);
+    return;
+}
 if(args.FirstOrDefault()=="--initialize-local-project")
 {
     if(args is not [_,var directory,var name])

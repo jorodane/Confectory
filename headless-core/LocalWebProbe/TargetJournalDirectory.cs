@@ -21,6 +21,7 @@ internal abstract class TargetJournalDirectory : IDisposable
     public abstract FileStream OpenJournal(bool create);
     public abstract (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial);
     public abstract void VerifyJournal(FileStream stream);
+    public abstract void VerifyBaselineContents(byte[] expected);
     public abstract void VerifyDirectory();
     public abstract void CompleteInitialization();
     public abstract void Dispose();
@@ -90,6 +91,12 @@ internal sealed class LinuxTargetJournalDirectory : TargetJournalDirectory
         if ((fact.Stat.Mode & 0x1ff) != (int)PrivateFile) throw new IOException("Private baseline file required");
         var metadata = fact.Stat;
         return (fact.Bytes, () => LinuxSourceFiles.VerifyMetadata(BaselinePath, metadata));
+    }
+
+    public override void VerifyBaselineContents(byte[] expected)
+    {
+        var (bytes,verify)=OpenBaseline(null);verify();
+        if(!bytes.AsSpan().SequenceEqual(expected))throw new IOException("Physical baseline differs from admitted bytes");
     }
 
     public override void VerifyJournal(FileStream stream)
@@ -208,6 +215,13 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
             }
         }
         catch { handle.Dispose(); throw; }
+    }
+
+    public override void VerifyBaselineContents(byte[] expected)
+    {
+        VerifyDirectory();
+        if(baselineHandle is null||!WindowsFixtureFiles.Capture(baselineHandle,maxBytes:4*1024*1024).Bytes.AsSpan().SequenceEqual(expected))
+            throw new IOException("Physical baseline differs from admitted bytes");
     }
 
     public override void VerifyJournal(FileStream stream)

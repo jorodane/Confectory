@@ -198,3 +198,15 @@ confirmed Blueprint cells/nested paths/ports control the logical
 document; the same existing typed fields and exact commands remain
 available in native view. No new graph grammar, hidden draft
 transmission, file scan, compiler or DLL work on ordinary Save.
+
+Functional project home/runtime checkpoint (partial): explicit
+host-configured approved project catalog and deterministic new
+template slots, browser-only recent IDs and independent real editor
+lifecycle. Build/Run captures and validates a separate exact confirmed
+physical snapshot, requires exact host console approval and rechecks
+the snapshot in the native child Build entry. Logs reports actual
+final state/output and diagnostics; Stop cancels owned jobs. No
+browser path authority, implicit execution, server draft comparison,
+or ordinary Save source scans/compiler/DLL work. Native host picker,
+production authentication, runtime window/frame/graphics/live logs,
+artifact cleanup and native Windows execution remain separate.

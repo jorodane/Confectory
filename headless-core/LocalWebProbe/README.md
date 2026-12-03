@@ -3855,3 +3855,93 @@ state model.
   subgraphs, author private/unsupported contracts or provide a
   freeform wire editor. All semantic Save and explicit authorized
   Build/Run boundaries remain unchanged.
+
+### Local project home and explicit runtime jobs
+
+The new opt-in `--local-project-home CATALOG.json PORT` entry hosts the
+real integrated editor for up to eight explicitly selected independent
+projects. The host selects the paths and approval; the browser sees
+only opaque IDs and labels. No path picker, upload, arbitrary URL,
+external network access or production authentication is introduced.
+
+Use the existing .NET build and exact admission inspection to obtain an
+existing project's approval. For example (PowerShell, from the repo,
+substitute **host-selected disposable paths**):
+
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release
+$probe = "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+dotnet $probe --inspect-overlay-reconstruction "C:\Work\Copied Project" "C:\Work\Copied Project\project.cproj" "C:\Work\Copied Overlay" --integrated
+```
+
+Create a host-only catalog JSON containing the exact printed digest
+and a new native template slot if desired. All paths must be absolute,
+disjoint source/store roots with existing parents; a new slot's source
+and store must not exist. Replace the example digest with the actual
+inspection result:
+
+```json
+{
+  "projects": [
+    {"id":"existing","label":"Copied project","root":"C:\\Work\\Copied Project","projectFile":"C:\\Work\\Copied Project\\project.cproj","store":"C:\\Work\\Copied Overlay","approval":"<exact inspection digest>"},
+    {"id":"fresh","label":"New project","root":"C:\\Work\\Fresh Project","store":"C:\\Work\\Fresh Overlay","templateName":"Fresh"}
+  ]
+}
+```
+
+```powershell
+dotnet $probe --local-project-home "C:\Work\catalog.json" 8765
+```
+
+The host console prints `HOME_READY` with the private home token.
+Open `http://127.0.0.1:8765/` locally, enter that token, then choose
+an approved existing project or create the fixed new template.
+The existing native creation/admission and exact baseline/replay
+checks remain authoritative. No original project is changed by Save.
+The home retains the actual editor documents while switching between
+projects; closing a dirty editor is refused rather than submitting it.
+Recent project IDs persist only in the browser, separately from
+per-project local layout. A home restart generates fresh tokens and
+resumes the already approved stores without reading original source.
+An interrupted creation with a source directory but no admitted store
+is refused rather than implicitly adopting or overwriting it.
+
+Build and Run request the displayed exact **confirmed** revision and
+registered target. The server copies the complete bounded physical
+confirmed journal (up to 32 MiB) and exact admitted baseline to a
+private independent snapshot, verifies each physical journal frame
+against the accepted live commit, and then releases the live project
+gate. This is an explicit Build/Run cost, not ordinary Save. A known
+live external mutation blocks writes; ambiguous or corrupt data is
+preserved. The native inspector validates the snapshot and prints
+`HOME_REVIEW` in the host console including the exact authored
+changes and snapshot digest. No browser endpoint can approve it.
+The host must inspect and enter the exact printed
+`HOME_APPROVE_COMMAND` (the line beginning `approve`) in the same
+host console. Only that one snapshot, revision, target and operation
+is authorized; the child verifies the exact snapshot bytes again
+under its independent writer lock, then calls the existing Builder.
+An intervening Save in the live project cannot change this job.
+
+Logs displays actual job state, final execution stdout (bounded),
+and compiler diagnostic codes on failure; full inspection and
+diagnostics/artifact paths remain in the host console. Build-only
+does not run. Stop cancels an awaiting approval or stops the owned
+Build/Run child tree. No prior artifact is silently executed on
+failure. The job has a bounded timeout and recent history (24
+terminal/active records, oldest completed records may leave the
+list); private build output/snapshot directories are retained for
+host inspection, not automatically removed. This is final output,
+not a streaming runtime/graphics/frame-control debugger. Trusted
+authored code executes with host privileges after explicit approval,
+not in a sandbox. Never admit untrusted code. Ordinary property or
+source Save remains independent of Build/Run and does not run the
+compiler or read project DLLs.
+
+The actual .NET/Chromium scenario is available as:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=project-home
+```
+
+The same full NativeAcceptance command continues to include it.

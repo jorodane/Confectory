@@ -39,6 +39,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly SchemaParentCatalog? schemaParents;
     readonly string projectName;
     readonly string? workspaceKey;
+    readonly byte[]? homeBaseline;
+    readonly Action? homeVerify;
+    readonly string? homeApproval;
+    readonly string[] homeTargets=[];
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
     readonly object gate = new();
@@ -89,7 +93,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -100,7 +104,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             Action? verifyBaseline = null;
             if (overlay)
             {
-                (baseline,scope,verifyBaseline) = TargetProjectBaseline.Open(directory,imported);
+                (baseline,scope,verifyBaseline) = TargetProjectBaseline.Open(directory,imported,out var baselineBytes);
+                if(expectedHomeApproval is not null)
+                {
+                    if(baseline.Reconstruction?.Selection is not {Authored:true} selection||
+                        !ObjectCreationSpec.Integrated(selection.ObjectSchema)||baseline.Reconstruction.Approval!=expectedHomeApproval)
+                        throw new InvalidDataException("Home requires exact approved integrated baseline");
+                    homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=expectedHomeApproval;
+                    homeTargets=baseline.Reconstruction.ApprovedTargets();
+                }
             }
             else
             {
@@ -1547,6 +1559,53 @@ internal sealed class TargetCollaborationProbe : IDisposable
             foreach(var pendingProposal in proposals.Values.ToArray())Cancel(pendingProposal);
             return Results.Conflict(new {error="Storage uncertain; input retained",code="journal_uncertain"});
         }
+    }
+
+    internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest);
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval)
+        =>new(store,0,create,true,imported,approval);
+    internal object HomeInfo()
+    {
+        lock(gate)return new {name=projectName,revision=journal.Revision,targets=homeTargets,runnableTargets=homeTargets.Where(target=>target!="linux"||OperatingSystem.IsLinux()).ToArray(),uncertain=journal.IsUncertain};
+    }
+    internal HomeSnapshot CaptureHomeSnapshot(long revision,string target)
+    {
+        lock(gate)
+        {
+            if(homeBaseline is null||homeVerify is null||homeApproval is null||journal.IsUncertain||
+                revision!=journal.Revision||!homeTargets.Contains(target,StringComparer.Ordinal))
+                throw new InvalidOperationException("Exact current approved confirmed revision and target required");
+            if(target=="linux"&&!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Linux target requires Linux host");
+            void VerifyLive()
+            {
+                try{homeVerify();directory.VerifyBaselineContents(homeBaseline);directory.VerifyJournal(journalFile);}
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException){journal.BlockForExternalChange();throw;}
+            }
+            VerifyLive();
+            string path=Path.Combine(Path.GetTempPath(),"confectory-home-snapshot-"+Guid.NewGuid().ToString("N"));
+            using var snapshot=TargetJournalDirectory.Open(path,true);
+            var (bytes,verify)=snapshot.OpenBaseline(homeBaseline);
+            if(!bytes.AsSpan().SequenceEqual(homeBaseline))throw new IOException("Snapshot baseline bytes differ");
+            using var copy=snapshot.OpenJournal(true);
+            journal.CopyConfirmedTo(copy);
+            snapshot.VerifyJournal(copy);verify();snapshot.CompleteInitialization();
+            VerifyLive();
+            return new(path,revision,homeApproval,OverlayBuild.SnapshotDigest(bytes,copy));
+        }
+    }
+    internal static void MapHomeRoutes(WebApplication app,Func<string,TargetCollaborationProbe?> project)
+    {
+        var group=app.MapGroup("/project/{id}");
+        IResult Route(string id,Func<TargetCollaborationProbe,IResult> action)=>project(id) is { } state?action(state):Results.NotFound();
+        group.MapGet("/",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html")));
+        group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
+        group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
+        group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
+        group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
+        group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after))));
+        group.MapPost("/api/propose",(string id,HttpContext c,ProposeRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Propose(s,request))));
+        group.MapPost("/api/vote",(string id,HttpContext c,VoteRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Vote(s,request))));
+        group.MapPost("/api/submit",(string id,HttpContext c,SubmitRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Submit(s,request))));
     }
 
     public static async Task Run(string directory,int port,int count,bool create,bool overlay=false,byte[]? imported=null)

@@ -120,6 +120,8 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <div id="window-popup" role="menu" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
+const homeProjectId=location.pathname.match(/^\/project\/([a-z][a-z0-9-]{0,31})\/$/)?.[1]||null;
+const apiBase=homeProjectId?'/project/'+homeProjectId:'';
 let token='',session='',cursor=0,canWrite=false,connected=false;
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
 let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,layoutScrollTimer=null;
@@ -136,7 +138,7 @@ async function call(path,body){
   const headers={Authorization:'Bearer '+token,'X-Target-Session':session};
   const options={headers,cache:'no-store'};
   if(body!==undefined){options.method='POST';headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
-  const response=await fetch(path,options);
+  const response=await fetch(apiBase+path,options);
   const result=await response.json().catch(()=>({}));
   if(!response.ok){
     const code=result.code ? ' ['+result.code+(result.nativeCode!=null?' '+result.nativeCode:'')+']' : '';
@@ -1669,9 +1671,23 @@ $('disconnect').onclick=async()=>{
 };
 // Page reload is not a silent draft-save mechanism. The browser's own
 // confirmation is best effort; the explicit disconnect path refuses drafts.
+if(homeProjectId&&window.parent!==window){
+  window.addEventListener('message',async event=>{
+    if(event.origin!==location.origin||event.source!==window.parent||event.data?.id!==homeProjectId)return;
+    if(event.data.kind==='home-connect'&&typeof event.data.token==='string'&&!connected){
+      $('token').value=event.data.token;await $('connect').onclick();
+      window.parent.postMessage({kind:'home-editor-ready',id:homeProjectId,ready:connected},location.origin);
+    }
+    if(event.data.kind==='home-close'){
+      if(unsettled()||openingIds.size){window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:false},location.origin);return}
+      if(connected)await $('disconnect').onclick();
+      window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:!connected},location.origin);
+    }
+  });
+}
 window.addEventListener('beforeunload',event=>{if(unsettled()){event.preventDefault();event.returnValue=''}});
 window.addEventListener('pagehide',event=>{
-  if(session&&!event.persisted)fetch('/api/disconnect',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Target-Session':session},keepalive:true}).catch(()=>{});
+  if(session&&!event.persisted)fetch(apiBase+'/api/disconnect',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Target-Session':session},keepalive:true}).catch(()=>{});
 });
 $('open').onclick=()=>openObject($('objects').value);
 $('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};

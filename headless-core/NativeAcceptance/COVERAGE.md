@@ -930,3 +930,18 @@ but the supported transfer returned proxy tunnel HTTP 403; no local
 archive or verified SHA was obtained. The implementation uses the
 documented v821 behavior and existing native graph, not an asserted
 pixel match to the archive.
+
+### Actual project home/runtime jobs
+
+`project-home` uses the real loopback home entry, a host-selected
+existing native project and a new fixed native template under paths
+with spaces and Korean text. It tests home/project authentication,
+unknown paths rejected, actual source creation, independent browser
+editor switching and dirty close refusal, recent ID restoration,
+confirmed-only source approval, an intervening newer Save while
+approval is pending, exact captured revision execution, wrong/stale/
+cancelled approval, private-snapshot corruption refusal, invalid
+authored source diagnostic, explicit Build-only, owned job Stop and
+actual Run output in Logs. Both original trees remain byte-identical
+and are moved offline for store restart. Linux adds warm ordinary
+Save syscall audit and known live journal tamper/block evidence.

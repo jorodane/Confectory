@@ -65,9 +65,9 @@ sealed class HostTools(string repo,string root,string evidence,string dotnet)
     public string Dll=>Path.Combine(repo,"headless-core","LocalWebProbe","bin","Release","net10.0","LocalWebProbe.dll");
     public string Dotnet=>dotnet;
     public string BuildTemp=Path.Combine(root,"buildtmp");
-    public Process Start(string executable,IEnumerable<string> args,bool useTemp=false)
+    public Process Start(string executable,IEnumerable<string> args,bool useTemp=false,bool interactive=false)
     {
-        var info=new ProcessStartInfo(executable){WorkingDirectory=repo,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+        var info=new ProcessStartInfo(executable){WorkingDirectory=repo,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=interactive,CreateNoWindow=true};
         foreach(var arg in args)info.ArgumentList.Add(arg);
         info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
         info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";
@@ -263,7 +263,7 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
         await browser.Send("Page.navigate",new{url},session);
         // The connect element exists before the inline script has bound
         // its handler. A click during that interval is silently lost.
-        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.readyState!=='loading'&&typeof document.querySelector('#connect')?.onclick==='function'");
+        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.readyState!=='loading'&&typeof (document.querySelector('#connect')||document.querySelector('#home-connect'))?.onclick==='function'");
     }
     public async Task Wait(string condition,int seconds=25)
     {

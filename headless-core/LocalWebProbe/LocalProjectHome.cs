@@ -1,0 +1,335 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Confectory.Core;
+
+// Explicit loopback operator catalog. A browser never supplies a path,
+// source text, execution approval, or a project role.
+internal sealed class LocalProjectHome : IAsyncDisposable
+{
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record Catalog([property:JsonRequired] Project[] Projects);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record OpenRequest([property:JsonRequired]string Id);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record RunRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,
+        [property:JsonRequired]string Target,[property:JsonRequired]bool Execute);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record StopRequest([property:JsonRequired]string Job);
+    static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
+    static string RandomId()=>Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+    static bool Hex(string? value)=>value is {Length:64}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    static bool Exists(string path)=>Directory.Exists(path)||File.Exists(path)||new DirectoryInfo(path).LinkTarget is not null;
+    static bool Within(string parent,string child)
+    {
+        string relative=Path.GetRelativePath(parent,child);
+        return relative=="."||(!Path.IsPathRooted(relative)&&relative!=".."&&!relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal));
+    }
+    sealed class Slot(Project project,string approval)
+    {
+        readonly object gate=new();
+        volatile TargetCollaborationProbe? state;
+        public Project Project=>project;
+        public TargetCollaborationProbe? State=>state;
+        public TargetCollaborationProbe Open()
+        {
+            lock(gate)
+            {
+                if(state is not null)return state;
+                bool create=!Exists(project.Store);
+                byte[]? baseline=null;
+                if(create)
+                {
+                    if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name);
+                    string file=project.ProjectFile??Path.Combine(project.Root,ReconstructionInputs.ProjectFile);
+                    baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:approval,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+                }
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval);
+                return state;
+            }
+        }
+        public void Dispose(){lock(gate){state?.Dispose();state=null;}}
+    }
+    sealed class Job(string id,Slot slot,long revision,string target,bool execute,long sequence)
+    {
+        public readonly object Gate=new();
+        public string Id=>id;
+        public Slot Slot=>slot;
+        public long Revision=>revision;
+        public string Target=>target;
+        public bool Execute=>execute;
+        public long Sequence=>sequence;
+        public string State="preparing",Message="Preparing exact confirmed snapshot",Output="";
+        public string? Approval,SourceApproval;
+        public TargetCollaborationProbe.HomeSnapshot? Snapshot;
+        public readonly CancellationTokenSource Cancel=new();
+        public Task Task=Task.CompletedTask;
+        public bool Terminal{get{lock(Gate)return State is "completed" or "failed" or "cancelled";}}
+        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,state=State,message=Message,output=includeOutput?Output:null};}
+    }
+    readonly Dictionary<string,Slot> slots;
+    readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
+    readonly object jobGate=new();
+    long nextSequence;
+    readonly string token=RandomId(),catalogKey;
+    readonly CancellationTokenSource shutdown=new();
+
+    LocalProjectHome(string config)
+    {
+        if(new FileInfo(config).Length>65536)throw new InvalidDataException("Home catalog exceeds byte limit");
+        var catalog=JsonSerializer.Deserialize<Catalog>(File.ReadAllBytes(config),Web)??throw new InvalidDataException("Home catalog required");
+        if(catalog.Projects is not {Length:>0 and <=8})throw new InvalidDataException("Select one to eight host projects");
+        slots=new(StringComparer.Ordinal);
+        var locations=new List<string>();
+        foreach(var entry in catalog.Projects)
+        {
+            if(entry.Id is null||!Regex.IsMatch(entry.Id,@"\A[a-z][a-z0-9-]{0,31}\z",RegexOptions.CultureInvariant)||
+                entry.Label is not {Length:>0 and <=128}||entry.Root is null||entry.Store is null||
+                !Path.IsPathFullyQualified(entry.Root)||!Path.IsPathFullyQualified(entry.Store))
+                throw new InvalidDataException("Bounded catalog ID, label and absolute host paths required");
+            string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.Root)),store=Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry.Store));
+            if(new[]{root,store}.Any(path=>locations.Any(other=>Within(path,other)||Within(other,path)))||Within(root,store)||Within(store,root))
+                throw new InvalidDataException("Home source and store roots must be disjoint");
+            locations.Add(root);locations.Add(store);
+            string approval;string? projectFile=null;
+            if(entry.TemplateName is { } name)
+            {
+                if(entry.ProjectFile is not null||entry.Approval is not null||!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))
+                    throw new InvalidDataException("New project slot requires only a fixed native template name");
+                var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
+                approval=ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
+                    path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
+            }
+            else
+            {
+                if(!Hex(entry.Approval)||entry.ProjectFile is null||!Path.IsPathFullyQualified(entry.ProjectFile))
+                    throw new InvalidDataException("Existing project requires exact host approval and manifest path");
+                projectFile=Path.GetFullPath(entry.ProjectFile);
+                if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
+                approval=entry.Approval!;
+            }
+            slots.Add(entry.Id,new(entry with {Root=root,Store=store,ProjectFile=projectFile},approval));
+        }
+        catalogKey=JsonData.Digest(slots.Values.OrderBy(slot=>slot.Project.Id,StringComparer.Ordinal).Select(slot=>new{slot.Project.Id,slot.Project.Store}).ToArray());
+    }
+
+    bool Authorized(HttpContext context)=>CryptographicOperations.FixedTimeEquals(
+        Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString()),Encoding.UTF8.GetBytes("Bearer "+token));
+    IResult Access(HttpContext context,Func<IResult> action)
+    {
+        if(!Authorized(context))return Results.Unauthorized();
+        try{return action();}
+        catch(Exception error) when(error is IOException or InvalidDataException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or BuildError or PlatformNotSupportedException)
+        {
+            Console.WriteLine("HOME_ERROR "+JsonSerializer.Serialize(new{reason=error.Message}));
+            return Results.Conflict(new{error="Host project or revision unavailable; see host console"});
+        }
+    }
+    IResult Open(OpenRequest request)
+    {
+        if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
+        var state=slot.Open();
+        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo()});
+    }
+    IResult RequestRun(RunRequest request)
+    {
+        if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
+        if(request.Revision<0||request.Target is not ("portable" or "windows" or "linux"))return Results.BadRequest(new{error="Explicit confirmed revision and registered target required"});
+        lock(jobGate)
+        {
+            foreach(var prior in jobs.Values.Where(job=>job.Terminal&&job.Task.IsCompleted).OrderBy(job=>job.Sequence))
+            {
+                if(jobs.Count<24)break;
+                if(jobs.TryRemove(prior.Id,out _))prior.Cancel.Dispose();
+            }
+            if(jobs.Count>=24)return Results.Conflict(new{error="Wait for owned job finalization"});
+            if(jobs.Values.Any(job=>job.Slot==slot&&!job.Terminal))return Results.Conflict(new{error="A project job is already active"});
+            if(jobs.Values.Count(job=>!job.Terminal)>=4)return Results.Conflict(new{error="Too many active jobs"});
+            var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence);
+            jobs.TryAdd(job.Id,job);
+            lock(job.Gate)job.Task=Task.Run(()=>Prepare(job,state));
+            return Results.Json(new{id=job.Id});
+        }
+    }
+    async Task Prepare(Job job,TargetCollaborationProbe state)
+    {
+        try
+        {
+            job.Cancel.Token.ThrowIfCancellationRequested();
+            var snapshot=state.CaptureHomeSnapshot(job.Revision,job.Target);
+            job.Cancel.Token.ThrowIfCancellationRequested();
+            var inspection=await Child(job,["--inspect-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,snapshot.Digest]);
+            if(inspection.Code!=0||inspection.Truncated)throw new InvalidOperationException("Confirmed source inspection failed: "+inspection.Err);
+            var reviewed=JsonNode.Parse(inspection.Out)??throw new InvalidDataException("Missing source inspection");
+            if(reviewed["revision"]?.GetValue<long>()!=job.Revision)throw new InvalidDataException("Source inspection revision differs");
+            string? source=reviewed["sourceApproval"]?.GetValue<string>();
+            if(source is not null&&!Hex(source))throw new InvalidDataException("Invalid source approval receipt");
+            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,snapshot.Approval,snapshot.Digest,source});
+            lock(job.Gate)
+            {
+                job.Cancel.Token.ThrowIfCancellationRequested();
+                job.Snapshot=snapshot;job.SourceApproval=source;job.Approval=digest;
+                job.State="awaiting-approval";job.Message="Waiting for exact host console approval";
+                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed},Web));
+                Console.WriteLine("HOME_APPROVE_COMMAND approve "+job.Id+" "+digest);
+            }
+        }
+        catch(OperationCanceledException){Finish(job,"cancelled","Cancelled");}
+        catch(Exception error){Failure(job,error);}
+    }
+    void Approve(string id,string digest)
+    {
+        if(!jobs.TryGetValue(id,out var job)){Console.WriteLine("HOME_APPROVAL_REFUSED");return;}
+        lock(job.Gate)
+        {
+            if(job.State!="awaiting-approval"||job.Approval!=digest||job.Snapshot is null||job.Cancel.IsCancellationRequested)
+            {Console.WriteLine("HOME_APPROVAL_REFUSED");return;}
+            job.State="executing";job.Message=job.Execute?"Building and running approved revision":"Building approved revision";
+            job.Task=Task.Run(()=>Execute(job));
+            Console.WriteLine("HOME_APPROVED "+id);
+        }
+    }
+    async Task Execute(Job job)
+    {
+        try
+        {
+            var snapshot=job.Snapshot!;
+            var result=await Child(job,["--execute-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
+                job.Target,job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-"]);
+            job.Cancel.Token.ThrowIfCancellationRequested();
+            if(result.Code!=0||result.Truncated)throw new InvalidOperationException("Approved build/run failed: "+result.Err);
+            var receipt=JsonNode.Parse(result.Out)??throw new InvalidDataException("Missing native build receipt");
+            if(receipt["revision"]?.GetValue<long>()!=job.Revision||receipt["approval"]?.GetValue<string>()!=snapshot.Approval||
+                receipt["sourceApproval"]?.GetValue<string>()!=job.SourceApproval||receipt["target"]?.GetValue<string>()!=job.Target||
+                receipt["executed"]?.GetValue<bool>()!=job.Execute)
+                throw new InvalidDataException("Native receipt differs from approved job");
+            string output=receipt["stdout"]?.GetValue<string>()??"";
+            if(output.Length>65536)output=output[..65536]+"\n[output truncated]";
+            Finish(job,"completed",job.Execute?"Approved Build/Run completed":"Approved Build completed",output);
+            // The exact private artifact path is host-only.
+            Console.WriteLine("HOME_RESULT "+JsonSerializer.Serialize(new{job=job.Id,revision=job.Revision,artifact=receipt["output"]?.GetValue<string>()}));
+        }
+        catch(OperationCanceledException){Finish(job,"cancelled","Cancelled");}
+        catch(Exception error){Failure(job,error);}
+    }
+    static void Finish(Job job,string state,string message,string output="")
+    {
+        lock(job.Gate)
+        {
+            job.State=job.Cancel.IsCancellationRequested?"cancelled":state;
+            job.Message=job.State=="cancelled"?"Cancelled":message;job.Output=job.State=="cancelled"?"":output;
+        }
+    }
+    static void Failure(Job job,Exception error)
+    {
+        Console.WriteLine("HOME_JOB_FAILURE "+JsonSerializer.Serialize(new{job=job.Id,reason=error.Message}));
+        string diagnostics=string.Join(", ",Regex.Matches(error.Message,@"\bCS\d{4}\b").Select(match=>match.Value).Distinct().Take(10));
+        Finish(job,"failed","Build/Run or snapshot failed; see host console"+(diagnostics.Length>0?" ("+diagnostics+")":""));
+    }
+    static void Stop(Job job)
+    {
+        lock(job.Gate)
+        {
+            if(job.Terminal)return;
+            job.Cancel.Cancel();
+            if(job.State=="awaiting-approval"){job.State="cancelled";job.Message="Cancelled";}
+            else{job.State="stopping";job.Message="Stopping owned job";}
+        }
+    }
+    static async Task<(string Text,bool Truncated)> ReadBounded(StreamReader reader,int limit)
+    {
+        var buffer=new char[4096];var result=new StringBuilder();bool truncated=false;
+        for(int count;(count=await reader.ReadAsync(buffer))!=0;)
+        {
+            int keep=Math.Min(count,limit-result.Length);if(keep>0)result.Append(buffer,0,keep);
+            if(keep<count)truncated=true;
+        }
+        return(result.ToString(),truncated);
+    }
+    static async Task<(int Code,string Out,string Err,bool Truncated)> Child(Job job,string[] args)
+    {
+        job.Cancel.Token.ThrowIfCancellationRequested();
+        var info=new ProcessStartInfo(Processes.DotNet()){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+        info.ArgumentList.Add(typeof(LocalProjectHome).Assembly.Location);
+        foreach(var arg in args)info.ArgumentList.Add(arg);
+        // No home/project bearer token is placed in process arguments or env.
+        foreach(string key in new[]{"TMPDIR","TEMP","TMP"})info.Environment[key]=args[1];
+        info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";info.Environment["MSBUILDDISABLENODEREUSE"]="1";
+        using var process=Process.Start(info)??throw new IOException("Unable to start owned native build");
+        process.StandardInput.Close();
+        var stdout=ReadBounded(process.StandardOutput,8*1024*1024);
+        var stderr=ReadBounded(process.StandardError,256*1024);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token);timeout.CancelAfter(TimeSpan.FromMinutes(4));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            var output=await stdout.WaitAsync(timeout.Token);var error=await stderr.WaitAsync(timeout.Token);
+            return(process.ExitCode,output.Text,error.Text,output.Truncated||error.Truncated);
+        }
+        catch(OperationCanceledException)
+        {
+            if(!process.HasExited)process.Kill(entireProcessTree:true);
+            await process.WaitForExitAsync();
+            try{await Task.WhenAll(stdout,stderr).WaitAsync(TimeSpan.FromSeconds(5));}catch(TimeoutException){}
+            if(job.Cancel.IsCancellationRequested)throw;
+            throw new TimeoutException("Owned build/run time limit");
+        }
+    }
+    async Task OperatorLoop()
+    {
+        try
+        {
+            while(await Console.In.ReadLineAsync(shutdown.Token) is { } line)
+            {
+                string[] args=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+                if(args is ["approve",var id,var digest])Approve(id,digest);
+                else if(args is ["stop",var job]&&jobs.TryGetValue(job,out var active))Stop(active);
+                else Console.WriteLine("HOME_COMMAND_REFUSED");
+            }
+        }
+        catch(OperationCanceledException){ }
+    }
+    public static async Task Run(string config,int port)
+    {
+        await using var home=new LocalProjectHome(config);
+        var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
+        builder.Logging.ClearProviders();builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
+        var app=builder.Build();
+        app.Use(async(context,next)=>
+        {
+            if(!IPAddress.IsLoopback(context.Connection.RemoteIpAddress!)||context.Request.Host.Host is not ("localhost" or "127.0.0.1"))
+            {context.Response.StatusCode=403;return;}
+            context.Response.Headers.CacheControl="no-store";await next();
+        });
+        app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
+        app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
+            template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null})})));
+        app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
+        app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
+            Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
+        app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
+        app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
+        app.MapPost("/home/stop",(HttpContext c,StopRequest request)=>home.Access(c,()=>{if(request.Job is null||!home.jobs.TryGetValue(request.Job,out var job))return Results.NotFound();Stop(job);return Results.Ok();}));
+        TargetCollaborationProbe.MapHomeRoutes(app,id=>home.slots.GetValueOrDefault(id)?.State);
+        Console.WriteLine("HOME_READY "+JsonSerializer.Serialize(new{port,token=home.token}));
+        _=Task.Run(home.OperatorLoop);
+        await app.RunAsync();
+    }
+    public async ValueTask DisposeAsync()
+    {
+        shutdown.Cancel();foreach(var job in jobs.Values)Stop(job);
+        await Task.WhenAll(jobs.Values.Select(job=>job.Task));
+        foreach(var slot in slots.Values)slot.Dispose();
+        foreach(var job in jobs.Values)job.Cancel.Dispose();
+        shutdown.Dispose();
+    }
+}

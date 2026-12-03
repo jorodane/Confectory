@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Confectory · 프로젝트 홈</title>
+<style>
+:root{color-scheme:dark;--bg:#172630;--panel:#21333e;--line:#658293;--mint:#92ddc9}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px system-ui;color:#f1f6f8}
+[hidden]{display:none!important}header{padding:1rem 1.2rem;display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+h1{font-size:1.35rem;margin:0 1rem 0 0;color:var(--mint)}
+input,button,select{font:inherit;color:inherit;background:#162630;border:1px solid var(--line);border-radius:.4rem;padding:.5rem .7rem}
+button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{padding:1rem}
+#catalog{max-width:1000px;margin:auto}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:.75rem}
+.card{padding:1rem;border:1px solid var(--line);background:var(--panel);border-radius:.6rem;display:grid;gap:.6rem}
+.card strong{font-size:1.1rem}.card small{color:#b7c8cd}.card button{text-align:left}
+#project-tabs{display:flex;gap:.4rem;flex-wrap:wrap}#project-tabs button[aria-current=true]{border-color:var(--mint)}
+#project-head{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.45rem 0}
+#project-head strong{font-size:1.15rem;color:var(--mint)}
+#editor-frames iframe{width:100%;height:calc(100vh - 155px);min-height:450px;border:1px solid var(--line);border-radius:.45rem;background:var(--panel)}
+#logs{background:#14232b;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;padding:.65rem;max-height:36vh;overflow:auto}
+.log{padding:.5rem;border-bottom:1px solid #415d69}.log pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:.45rem 0}
+.log small{color:#b7c8cd}#status{color:#ffd898;margin:.35rem 1rem;min-height:1.3rem}
+@media(max-width:700px){#editor-frames iframe{height:70vh}header{padding:.6rem}main{padding:.5rem}}
+</style>
+<header><h1>Confectory</h1><button id="home-button" hidden>프로젝트 홈</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
+<div id="login"><label>호스트 접속 토큰 <input id="home-token" type="password" autocomplete="off"></label><button id="home-connect">접속</button></div>
+</header>
+<p id="status" role="status"></p>
+<main>
+<section id="catalog" hidden>
+<h2>프로젝트 홈</h2><p>호스트가 승인한 목록에서 기존 프로젝트를 열거나 새 네이티브 프로젝트를 생성합니다.</p>
+<h3>최근 프로젝트</h3><div id="recent-projects" class="cards"></div>
+<h3>사용 가능한 프로젝트</h3><div id="project-list" class="cards"></div>
+</section>
+<section id="project-view" hidden>
+<div id="project-head"><strong id="project-title"></strong><span id="revision"></span>
+<label>타깃 <select id="run-target"></select></label><button id="build">Build</button><button id="run">Run</button><button id="stop" disabled>Stop</button><button id="logs-toggle">Logs</button><button id="project-close">프로젝트 닫기</button></div>
+<aside id="logs" hidden aria-label="프로젝트 실행 로그"><strong>Logs · 확정 리비전만 실행</strong><p>호스트 콘솔에서 별도 승인해야 실행합니다. 미저장 초안은 포함하지 않습니다.</p><div id="job-list"></div></aside>
+<div id="editor-frames"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let homeToken='',homeCatalog=null,selected=null,opening=new Set(),statusTimer=null,statusEpoch=0,renderedLogKey='';
+const editors=new Map(),jobLogs=new Map();
+function status(message){$('status').textContent=message}
+function button(text,action){const b=document.createElement('button');b.textContent=text;b.onclick=action;return b}
+async function request(path,body){
+  const options={headers:{Authorization:'Bearer '+homeToken},cache:'no-store'};
+  if(body!==undefined){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
+  const response=await fetch(path,options),value=await response.json().catch(()=>({}));
+  if(!response.ok)throw Error(value.error||'요청 거부 '+response.status);return value;
+}
+function recentKey(){return 'confectory-home-recent-v1:'+homeCatalog.key}
+function recentIds(){
+  try{const ids=JSON.parse(localStorage.getItem(recentKey())||'[]');return Array.isArray(ids)?ids.filter(id=>homeCatalog.projects.some(p=>p.id===id)).slice(0,8):[]}
+  catch{return []}
+}
+function remember(id){try{localStorage.setItem(recentKey(),JSON.stringify([id,...recentIds().filter(x=>x!==id)].slice(0,8)))}catch{}}
+function card(project){
+  const card=document.createElement('article');card.className='card';card.dataset.projectId=project.id;
+  const title=document.createElement('strong');title.textContent=project.label;
+  const hint=document.createElement('small');hint.textContent=editors.has(project.id)?'열린 작업공간':project.available?'기존 관리 기록 확인':project.template?'새 네이티브 프로젝트':'승인된 기존 프로젝트';
+  const open=button(project.template&&!project.available&&!editors.has(project.id)?'새 프로젝트 만들기':'프로젝트 열기',()=>openProject(project.id));
+  open.dataset.openProject=project.id;open.disabled=opening.has(project.id);card.append(title,hint,open);return card;
+}
+function renderCatalog(){
+  if(!homeCatalog)return;
+  $('recent-projects').replaceChildren(...recentIds().map(id=>card(homeCatalog.projects.find(p=>p.id===id))));
+  if(!$('recent-projects').children.length){const empty=document.createElement('p');empty.textContent='최근 프로젝트 없음';$('recent-projects').append(empty)}
+  $('project-list').replaceChildren(...homeCatalog.projects.map(card));
+}
+function renderTabs(){
+  $('project-tabs').replaceChildren(...[...editors.values()].map(editor=>{
+    const tab=button(editor.label,()=>showProject(editor.id));tab.dataset.editor=editor.id;tab.setAttribute('aria-current',String(selected===editor.id));return tab;
+  }));
+}
+function showHome(){
+  selected=null;statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
+}
+function showProject(id){
+  const editor=editors.get(id);if(!editor)return;
+  selected=id;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
+  for(const row of editors.values())row.frame.hidden=row.id!==id;
+  $('project-title').textContent=editor.label;$('logs').hidden=!editor.logs;
+  renderTabs();remember(id);renderProject(editor);refreshStatus(id,statusEpoch);
+}
+async function openProject(id){
+  if(editors.has(id)){showProject(id);return}
+  if(opening.has(id))return;
+  const project=homeCatalog.projects.find(p=>p.id===id);if(!project)return;
+  opening.add(id);renderCatalog();status('프로젝트 확인 중…');
+  try{
+    const result=await request('/home/open',{id});
+    const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
+    const editor={id,label:project.label,frame,info:result.info,jobs:[],logs:false,ready:false};
+    frame.onload=()=>frame.contentWindow.postMessage({kind:'home-connect',id,token:result.token},location.origin);
+    frame.src='/project/'+encodeURIComponent(id)+'/';
+    editors.set(id,editor);$('editor-frames').append(frame);project.available=true;showProject(id);status('편집기 연결 중…');
+  }catch(error){status(error.message)}
+  finally{opening.delete(id);renderCatalog()}
+}
+function renderProject(editor){
+  if(selected!==editor.id)return;
+  $('revision').textContent='확정 r'+editor.info.revision+' · 초안 제외';
+  const target=$('run-target').value,options=editor.info.runnableTargets||editor.info.targets||[];
+  if([...$('run-target').options].map(o=>o.value).join('|')!==options.join('|')){
+    $('run-target').replaceChildren(...options.map(t=>new Option(t,t)));
+    $('run-target').value=options.includes(target)?target:options.includes('portable')?'portable':options[0]||'';
+  }
+  const active=editor.jobs.find(j=>!['completed','failed','cancelled'].includes(j.state));
+  $('build').disabled=$('run').disabled=!!active||!editor.ready||!!editor.info.uncertain||!options.length;
+  $('stop').disabled=!active||active.state==='stopping';
+  $('project-close').disabled=!!active||!editor.ready;
+  const list=$('job-list');if(!editor.logs)return;
+  const key=JSON.stringify([editor.id,editor.jobs,editor.jobs.map(job=>jobLogs.get(job.id))]);if(key===renderedLogKey)return;renderedLogKey=key;
+  list.replaceChildren(...editor.jobs.slice().reverse().map(job=>{
+    const row=document.createElement('article');row.className='log';row.dataset.job=job.id;row.dataset.state=job.state;
+    const title=document.createElement('strong');title.textContent=(job.execute?'Run':'Build')+' · r'+job.revision+' · '+job.target+' · '+job.state;
+    const detail=document.createElement('small');detail.textContent=job.message;row.append(title,detail);
+    const output=jobLogs.get(job.id);if(output){const pre=document.createElement('pre');pre.textContent=output;row.append(pre)}
+    return row;
+  }));
+}
+async function refreshStatus(id,epoch){
+  if(selected!==id||epoch!==statusEpoch)return;
+  try{
+    const result=await request('/home/status?id='+encodeURIComponent(id));if(selected!==id||epoch!==statusEpoch)return;
+    const editor=editors.get(id);editor.info=result.info;editor.jobs=result.jobs;
+    const finished=editor.jobs.filter(job=>['completed','failed','cancelled'].includes(job.state)&&!jobLogs.has(job.id));
+    for(const job of finished){const log=await request('/home/log?job='+encodeURIComponent(job.id));jobLogs.set(job.id,log.output||'');while(jobLogs.size>64)jobLogs.delete(jobLogs.keys().next().value)}
+    if(selected===id&&epoch===statusEpoch)renderProject(editor);
+  }catch(error){if(selected===id&&epoch===statusEpoch)status(error.message)}
+  finally{if(selected===id&&epoch===statusEpoch)statusTimer=setTimeout(()=>refreshStatus(id,epoch),800)}
+}
+async function requestRun(execute){
+  const editor=editors.get(selected);if(!editor)return;const id=editor.id;
+  $('build').disabled=$('run').disabled=true;editor.logs=true;$('logs').hidden=false;
+  try{const result=await request('/home/run',{id,revision:editor.info.revision,target:$('run-target').value,execute});
+    editor.jobs.push({id:result.id,state:'preparing',revision:editor.info.revision,target:$('run-target').value,execute,message:'확정 스냅샷 준비 중'});renderProject(editor);status('호스트 승인 요청을 만들었습니다.');
+  }catch(error){status(error.message);renderProject(editor)}
+}
+$('home-connect').onclick=async()=>{
+  $('home-connect').disabled=true;homeToken=$('home-token').value;
+  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;showHome();status('호스트 프로젝트 목록 연결 완료')}
+  catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
+};
+$('home-button').onclick=showHome;
+$('build').onclick=()=>requestRun(false);$('run').onclick=()=>requestRun(true);
+$('logs-toggle').onclick=()=>{const editor=editors.get(selected);if(editor){editor.logs=!editor.logs;$('logs').hidden=!editor.logs;renderProject(editor)}};
+$('stop').onclick=async()=>{const editor=editors.get(selected),active=editor?.jobs.find(j=>!['completed','failed','cancelled'].includes(j.state));if(!active)return;
+  try{await request('/home/stop',{job:active.id});status('실행 중지 요청')}catch(error){status(error.message)}};
+$('project-close').onclick=()=>{const editor=editors.get(selected);if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
+window.addEventListener('message',event=>{
+  if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
+  if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='home-editor-close'){
+    if(event.data.closed===true){editor.frame.remove();editors.delete(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}
+    else status('미저장 초안 또는 진행 중 작업이 있습니다. 저장 또는 취소 후 닫으세요.');
+  }
+});
+window.addEventListener('beforeunload',event=>{
+  // Child documents hold local drafts. Never auto-save on navigation.
+  if([...editors.values()].some(editor=>{try{return editor.frame.contentWindow.unsettled()}catch{return true}})){event.preventDefault();event.returnValue=''}
+});
+</script>
+</html>
