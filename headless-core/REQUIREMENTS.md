@@ -181,3 +181,12 @@ Existing async completion connection behavior remains separate; creating
 async declarations, private wrappers and arbitrary graphs remains
 unsupported. No compiler or original source reads/writes in ordinary
 Save; C# semantic diagnostics are deferred to explicit Build.
+
+Functional editor presentation checkpoint (partial): the integrated
+authorized semantic catalog drives separate direct classification,
+inheritance and namespace browsing, short names with stable IDs,
+Compact/Preview/Data contract summary and default schema/property
+editing. Client-local panel order/width/collapse/focus and restoration
+do not change persisted domain state or send layout/dirty data. Ordinary
+Save remains the exact confirmed delta with client-local overlap
+handling; explicit host Build/Run remains independent.

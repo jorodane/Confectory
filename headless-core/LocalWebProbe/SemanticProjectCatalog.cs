@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Confectory.Core;
 using Confectory.Headless.Legacy;
 
@@ -7,12 +8,17 @@ using Confectory.Headless.Legacy;
 // targets, and opening them never rereads the original project.
 internal sealed class SemanticProjectCatalog
 {
-    public sealed record Entry(string Id,string Kind,string[] Operations,bool CanWrite,string? Owner,string Ownership,bool Inherited);
+    public sealed record Entry(string Id,string Kind,string[] Operations,bool CanWrite,string? Owner,string Ownership,bool Inherited,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? BrowserGroup=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Folder=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Parent=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Schema=null);
     public sealed record Definition(long Version,JsonElement Value);
     public SchemaParentCatalog? SchemaParents{get;private set;}
     public sealed record Relation(string RelationKind,string Id,string Kind);
     readonly Dictionary<string,List<Relation>> relations=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> kinds=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> browserGroups=new(StringComparer.Ordinal);
     readonly Dictionary<string,(string Owner,string Ownership,bool Inherited)> provenance=new(StringComparer.Ordinal);
     string? projectNamespace;
     readonly Dictionary<string,Definition> definitions=new(StringComparer.Ordinal);
@@ -48,6 +54,7 @@ internal sealed class SemanticProjectCatalog
                     declarations.Add(id,declaration);
                     string kind=locator.Kind=="implementation"&&declaration.Bodies.Values.Any(body=>body.SourceKind=="blueprint")?"blueprint":locator.Kind;
                     catalog.kinds.Add(id,kind);
+                    if(BrowserGroup(declaration) is { } group)catalog.browserGroups.Add(id,group);
                     catalog.provenance.Add(id,(manifest.Namespace,ownership,declaration.Parent is not null));
                     object? view=locator.Kind switch
                     {
@@ -177,9 +184,11 @@ internal sealed class SemanticProjectCatalog
     static JsonElement Text(object value)=>JsonSerializer.SerializeToElement(JsonSerializer.Serialize(value,Indented));
     public IEnumerable<string> DefinitionIds=>definitions.Keys;
     public Definition? ReadDefinition(string id)=>definitions.GetValueOrDefault(id);
-    public void Register(string id,string kind)
+    public void Register(string id,string kind,string? group=null)
     {
         kinds[id]=kind;
+        if(group is not null)browserGroups[id]=group;
+        else browserGroups.TryAdd(id,kind switch {"function" or "implementation" or "blueprint"=>"feature","schema" or "enum"=>"info","module"=>"module",_=>"concept"});
         if(projectNamespace is not null)provenance.TryAdd(id,(projectNamespace,"local",false));
     }
     public bool IsSchema(string id)=>kinds.GetValueOrDefault(id)=="schema";
@@ -236,6 +245,8 @@ internal sealed class SemanticProjectCatalog
         }));
         return added;
     }
+    public string? VisibleRelation(string id,string relation,Func<string,bool> permitted)=>
+        relations.TryGetValue(id,out var edges)?edges.FirstOrDefault(edge=>edge.RelationKind==relation&&permitted(edge.Id))?.Id:null;
     public Entry Describe(string id,IReadOnlyList<TargetProjectField> fields,bool writer,
         bool createFunction,bool specialize,bool structure,bool createSemantic=false)
     {
@@ -257,6 +268,6 @@ internal sealed class SemanticProjectCatalog
             if(structure)operations.Add("blueprint-structure");
         }
         var origin=provenance.GetValueOrDefault(id);
-        return new(id,kind,operations.ToArray(),operations.Count>1,origin.Owner,origin.Ownership??"unknown",origin.Inherited);
+        return new(id,kind,operations.ToArray(),operations.Count>1,origin.Owner,origin.Ownership??"unknown",origin.Inherited,browserGroups.GetValueOrDefault(id));
     }
 }

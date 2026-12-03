@@ -237,6 +237,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         var entry=catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
             FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id)?.Structural==true,FullRole(role)&&semantic?.Anchor==id);
+        string? schema=creation?.SchemaForObject(journal,id);
+        entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
+            Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
+            Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
         if(semantic?.Retired(id)==true)return entry with {Kind="retired-"+entry.Kind,Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
         return entry;
     }
@@ -329,7 +333,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     void PublishSemantic(SemanticDeclarationCreation.Declaration declaration)
     {
         string id=semantic!.DeclarationId(declaration);
-        catalog.Register(id,declaration.Kind);
+        catalog.Register(id,declaration.Kind,declaration.Group);
         var fields=semantic.Fields(declaration,journal);
         objectFields.Add(id,fields);
         foreach(var field in fields)descriptors.Add(new(id,field.Name),field);
@@ -1115,7 +1119,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 catalog.MoveClassification(target.ObjectId,nextFolder);
                 foreach(string affectedId in new[]{target.ObjectId,previousFolder,nextFolder}.Where(value=>value.Length>0).Distinct(StringComparer.Ordinal))
                     foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(affectedId)))
-                        Emit(recipient,new(affectedId,SemanticDeclarationCreation.Folder),new {kind="navigation-updated",id=affectedId,navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
+                        Emit(recipient,new(affectedId,SemanticDeclarationCreation.Folder),new {kind="navigation-updated",id=affectedId,entry=Describe(recipient.Role,affectedId),navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
             }
             var saved=typedData?.IsGrouped(target)==true?typedData.Project(target,journal):journal.Get(target);
             if(previousSchemaParent is not null)
@@ -1165,7 +1169,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 catalog.SetRelationship(target.ObjectId,SemanticDeclarationCreation.RelationKind(target),destination,stored.GetBoolean());
                 foreach(string affectedId in new[]{target.ObjectId,destination}.Distinct(StringComparer.Ordinal))
                     foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(affectedId)))
-                        Emit(recipient,new(affectedId,target.FieldId),new {kind="navigation-updated",id=affectedId,navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
+                        Emit(recipient,new(affectedId,target.FieldId),new {kind="navigation-updated",id=affectedId,entry=Describe(recipient.Role,affectedId),navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
             }
             if(target.FieldId==SemanticDeclarationCreation.Presence)
                 foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(target.ObjectId)))
@@ -1191,7 +1195,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         {
                             Emit(recipient,target,new{kind="contract-lock",id=target.ObjectId,field=ContractAuthoring.Parent});
                             foreach(string relatedId in new[]{target.ObjectId,parent})
-                                Emit(recipient,new(relatedId,"$definition"),new{kind="navigation-updated",id=relatedId,navigation=catalog.Navigation(relatedId,recipient.Role.Read.Contains)});
+                                Emit(recipient,new(relatedId,"$definition"),new{kind="navigation-updated",id=relatedId,entry=Describe(recipient.Role,relatedId),navigation=catalog.Navigation(relatedId,recipient.Role.Read.Contains)});
                         }
                     }
                     if(contracts.IsIncludes(target))
@@ -1200,7 +1204,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         catalog.SetModuleInclusions(target.ObjectId,sources);
                         foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)))
                             foreach(string relatedId in sources.Prepend(target.ObjectId))
-                                Emit(recipient,new(relatedId,"$definition"),new{kind="navigation-updated",id=relatedId,navigation=catalog.Navigation(relatedId,recipient.Role.Read.Contains)});
+                                Emit(recipient,new(relatedId,"$definition"),new{kind="navigation-updated",id=relatedId,entry=Describe(recipient.Role,relatedId),navigation=catalog.Navigation(relatedId,recipient.Role.Read.Contains)});
                     }
                     foreach(string child in contracts.Descendants(target.ObjectId))
                     {
@@ -1243,7 +1247,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         Emit(recipient,new(module,field),new{kind="contract-lock",id=module,field});
                 foreach(string affectedId in new[]{target.ObjectId,module,previousAttachment}.OfType<string>().Distinct(StringComparer.Ordinal))
                     foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(affectedId)))
-                        Emit(recipient,new(affectedId,target.FieldId),new {kind="navigation-updated",id=affectedId,navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
+                        Emit(recipient,new(affectedId,target.FieldId),new {kind="navigation-updated",id=affectedId,entry=Describe(recipient.Role,affectedId),navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});
             }
             if(kinds?.IsMemberTarget(target)==true)
             {

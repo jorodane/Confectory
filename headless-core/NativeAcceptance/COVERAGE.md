@@ -858,3 +858,17 @@ cached panel traffic. These are regression observations, not a paired
 improvement or latency guarantee.
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo cross-builds
 passed, zero warnings/errors. Native Windows runtime is unverified.
+
+### Functional workspace parity
+
+`functional-workspace` uses the visible semantic Finder to navigate
+classification (distinct from inheritance), namespace and searchable
+schema contracts, opens the actual property and Blueprint panels,
+verifies restricted-role visibility and a peer's live classification move
+without opening that declaration, moves/collapses/widens/activates/closes
+and reopens a dirty panel without a POST or input DOM recreation, saves
+another object's real field without a Review dialog, and restores
+panel order/collapse/width/active state after a source-offline restart.
+The explicitly built and executed native project contains the confirmed
+value; original bytes are preserved. No arbitrary browser execution
+or parallel editor model is introduced.

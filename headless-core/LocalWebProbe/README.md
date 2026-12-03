@@ -3767,3 +3767,47 @@ compiles. Invalid authored C# is retained as text and diagnosed on
 explicit Build; no fallback to another artifact. This does not change
 the old editor, admit private wrappers or larger/opaque graphs, create
 new async contracts, or authorize shared/unknown source records.
+
+### Functional local workspace (integrated project)
+
+The existing approved project entry now opens a semantic Finder instead
+of requiring a declaration ID as the primary navigation. The reference
+is the checked-in v666 prototype README (Compact/Preview/Data and
+independent windows), the real editor semantic authoring and declaration
+tree documents, and the already admitted native catalog. It is not the
+mockup's simulated data or a second editor model.
+
+- Use the area (Concept, Information, Function, Module), kind or ID/name
+  search, then browse all declarations, **classification**, **inheritance**,
+  or namespace. Classification and inheritance drill down the respective
+  confirmed direct edges; containment/use remain separate relations.
+  Namespace groups are presentation headings, not new registered packs.
+  Search spans the selected area/kind rather than fabricating descendants.
+  Compact shows the short name and namespace; Preview adds proven
+  relationship/ownership/capability metadata; Data adds available
+  authorized schema contract summaries. Opening a selected declaration
+  retrieves actual values only when absent from the local cache. The
+  explicit-ID selector remains available. Lists are paged at 48 rows.
+- Object panels show the schema contract (when authorized and available)
+  and existing typed value editors in a dedicated default property
+  section. The schema table is read-only projection of the existing
+  versioned descriptor, not a writable alternate contract. Actual
+  property, relation, source and structure edits still use the same
+  native validated commands and grouped history. Names are shortened for
+  display; stable namespace-qualified IDs remain the controlling identity
+  and are visible in titles/secondary labels.
+- The workspace bar activates a panel; each panel can collapse/expand,
+  move earlier/later and switch between standard and full-width layout.
+  Close/reopen retains the same local DOM/draft when cached. The local
+  tab-scoped layout stores only authorized panel IDs, order, collapse,
+  width and active panel, with backward-compatible restoration of the
+  earlier ID array. This isn't yet arbitrary free-floating coordinates,
+  pointer drag/resize or native window management. No open/close or layout
+  notification goes to the server.
+- Panel state distinguishes confirmed, local dirty count, conflict,
+  pending commit, and unavailable state. Ordinary Save is the existing
+  durable semantic delta, not Review; actual peer overlap still needs a
+  client-local decision. History remains passive. Build/Run is the
+  existing explicit host-approved command on a confirmed revision, not a
+  browser-exposed arbitrary execution API. Original project sources
+  remain read-only. No runtime/AI/network feature or old editor changes.
