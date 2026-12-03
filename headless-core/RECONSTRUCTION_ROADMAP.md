@@ -310,3 +310,9 @@ migration, arbitrary source consumers and broader declaration reuse
 remain refused. Next local roadmap: native field defaults/removal and
 typed migrations only under explicit complete dependency proof, more
 native graph branches/ports, function relationship and target variants.
+
+Uninterrupted Linux NativeAcceptance: 49 PASS / 882.7s, 90 owned
+descendants reaped, zero remaining. Ordinary source/compiler/project
+DLL syscall audit passed; 15/405 median cached reopen 0.3/0.3ms, scalar
+frame 226B. Win-x64 NativeAcceptance, LocalWebProbe, LegacyDemo builds
+passed, zero warnings/errors. Native Windows runtime remains unverified.

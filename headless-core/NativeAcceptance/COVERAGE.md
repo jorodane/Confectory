@@ -610,3 +610,35 @@ p95 442.1/731.6ms under this run's load. Scalar journal size 226B and
 response size 132B at both sizes; syscall audit 0 original source opens,
 compiler executions and project DLL opens after readiness. No timing
 improvement or unchanged latency is claimed from this unpaired sample.
+
+### Module composition / member lifecycle and unbound function evolution
+
+The extended contract-authoring scenario confirms two native include
+edges, rejects duplicate and unrelated same-shape contracts, checks
+descendant effective provider updates, attaches a captured eligible local
+leaf owner and reconnects it to a compatible descendant while preserving
+its override. The old direct attachment is explicitly refused by native
+CompileModule; the new four-slot closure actually returns 15 for the
+retained override and 45 for its new slot. Never-used own Module membership
+remove/Undo preserves the exact old default, parked peer input and
+absence/presence in separately reconstructed native declarations; replay
+restores the archived slot. Existing used contracts refuse removal.
+The separately focused function-evolution scenario makes an unbound
+primitive C# function with no entry import, changes the actual signature
+from one to two inputs, retains authored body text, checks cross-window
+rebuttal and stale call signature refusal, then links an actual native
+Blueprint call. First-call and archived-call Undo lock ABI edits; the
+explicit reconstructed Build executes the two-argument body (12).
+
+One uninterrupted Linux NativeAcceptance completed **49 PASS / 882.7s**
+with 90 owned descendants reaped and zero remaining. Win-x64 builds of
+NativeAcceptance, LocalWebProbe and LegacyDemo succeeded with zero
+warnings/errors; no native Windows runtime execution of this slice.
+At 15/405 objects (reversed runs), cached reopen 0.3/0.3ms with zero
+panel traffic, first selected read 742B, first editable 12.65/14.85ms,
+six parallel 20.95/28.95ms, durable ACK 5.75/7.75ms (p95
+653.2/649.7ms), peer visible 175.05/184.2ms. Scalar journal frame 226B
+and response 132B unchanged. Initial catalog includes new eligible
+attachment affordances (11054/92956B). Linux ordinary syscall audit
+reports zero original source opens, compiler executions and project DLL
+opens after readiness. These are observations, not a timing improvement.
