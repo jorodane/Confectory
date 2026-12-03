@@ -491,3 +491,12 @@ B01/B08: native host picker/Recent management, broader project settings
 and native runtime windows/frame/graphics/audio/live streaming logs,
 artifact retention policy, real Windows execution and general
 production identity. The host selects and trusts project code.
+
+Validation: full uninterrupted Linux NativeAcceptance 61 PASS /
+1519.7s, 145 descendants reaped, zero remaining. Home exact-snapshot
+review, tamper/refusal, independent input, actual Logs/Build/Run and
+ordinary source/compiler/DLL audit passed; scalar journal frame 226B
+and cached reopen traffic zero. Win-x64 NativeAcceptance,
+LocalWebProbe and LegacyDemo cross-builds passed with zero warnings/
+errors; native Windows runtime unverified. See NativeAcceptance/
+COVERAGE.md for exact regression samples.

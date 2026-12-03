@@ -945,3 +945,20 @@ authored source diagnostic, explicit Build-only, owned job Stop and
 actual Run output in Logs. Both original trees remain byte-identical
 and are moved offline for store restart. Linux adds warm ordinary
 Save syscall audit and known live journal tamper/block evidence.
+
+Focused home scenario passed in 64.6s with actual host process
+stdin approval and independent Chromium documents. The final
+uninterrupted run on the committed code (including the exact
+unicode-path audit and actual Logs screenshot) completed
+**61 PASS / 1519.7s**, 145 owned Linux descendants reaped, zero
+remaining. Linux home ordinary Save trace and suite-wide ordinary
+original-source/compiler/project DLL audit passed; live same-length
+journal corruption and private snapshot corruption remained blocked
+without overwriting evidence. 15/405-object median durable ACK
+6/5.7ms (p95 721.4/716.4ms), warm reopen 3.6/3.3ms, six parallel
+first editable 44.9/59.7ms, peer visible 173.8/175.35ms. The scalar
+frame remains 226B, response 132B, selected read 803B, zero cached
+reopen network bytes. Measurements are separate regression samples,
+not a paired performance claim. Win-x64 NativeAcceptance,
+LocalWebProbe and LegacyDemo cross-builds passed, zero warnings/errors.
+Native Windows runtime is unverified.
