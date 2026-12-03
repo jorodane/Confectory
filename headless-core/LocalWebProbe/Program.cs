@@ -16,7 +16,8 @@ if(args.FirstOrDefault()=="--initialize-local-project")
 if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-overlay-approved-test")
 {
     bool inspect = args[0] == "--inspect-overlay-reconstruction";
-    bool integrated=args.LastOrDefault()=="--integrated";
+    bool dataOnly=args.LastOrDefault()=="--integrated-data-only";
+    bool integrated=dataOnly||args.LastOrDefault()=="--integrated";
     if(integrated)args=args[..^1];
     string? objectSchema = args.LastOrDefault() is string opt && opt.StartsWith("--object-create=", StringComparison.Ordinal) ? opt["--object-create=".Length..] : null;
     if (objectSchema is not null) args = args[..^1];
@@ -39,10 +40,10 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     {
         if(args.Length!=required||objectSchema is not null||authoredMode||childMode||schemaMode||dynamicMode)
             throw new ArgumentException("Integrated mode derives capabilities; do not specify individual scopes");
-        objectSchema=ObjectCreationSpec.MultiScope;authoredMode=true;
+        objectSchema=dataOnly?ObjectCreationSpec.DataScope:ObjectCreationSpec.MultiScope;authoredMode=!dataOnly;
     }
     if (args.Length != required && args.Length != required + 2)
-        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated]");
+        throw new ArgumentException("Usage: --inspect-overlay-reconstruction ROOT PROJECT STORE [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated | --integrated-data-only] or --project-overlay-approved-test ROOT PROJECT STORE DIGEST PORT [IMPLEMENTATION CELL] [--authored] [--compound-children] [--schema-fields] [--dynamic-fields] [--object-create=SCHEMA | --schema-object-create=ANCHOR | --integrated | --integrated-data-only]");
     string? implementation = args.Length == required + 2 ? args[required] : null;
     string? cell = args.Length == required + 2 ? args[required + 1] : null;
     int approvedPort = 0;

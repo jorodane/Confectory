@@ -24,7 +24,7 @@ internal sealed class ObjectCreationSpec
     const string PresencePrefix = "object:presence:";
     const string ObjectArchive = "$object-archive";
     public bool RemovalProof { get; }
-    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null,bool Fixed=false,IReadOnlyDictionary<string,string>? Defaults=null,bool Nominal=false);
+    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null,bool Fixed=false,IReadOnlyDictionary<string,string>? Defaults=null,bool Nominal=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RetirementOnly=false);
     sealed record EvolutionState(int Consumers,Dictionary<string,string> Fields,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,string>? Removed=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? Deleted=null);
@@ -33,7 +33,8 @@ internal sealed class ObjectCreationSpec
     public const string PairScope = "@pair:";
     public const string AutoScope="@integrated";
     public const string MultiScope="@integrated-multi";
-    public static bool Integrated(string? scope)=>scope is AutoScope or MultiScope;
+    public const string DataScope="@integrated-data";
+    public static bool Integrated(string? scope)=>scope is AutoScope or MultiScope or DataScope;
     public bool Pair { get; }
     readonly HashSet<string> reserved;
     readonly HashSet<string> occupiedPaths;
@@ -95,13 +96,40 @@ internal sealed class ObjectCreationSpec
     }
     readonly Dictionary<string,ImportedSchema> importedSchemas = new(StringComparer.Ordinal);
     readonly Dictionary<string,ImportedSchema> importedConsumers = new(StringComparer.Ordinal);
+    public ReferenceLifetimeIndex? Lifetime {get;private set;}
+    public void EnableReferenceLifetime(ReconstructionInputs inputs,TargetProjectObject[] projection,TypedDataCatalog? typedData)
+    {
+        if(!RemovalProof||inputs.Selection is not {Authored:false,ObjectSchema:DataScope})
+            throw new InvalidDataException("Closed data-only lifetime proof missing");
+        // Capture already proved the sole non-target project manifest.
+        // Embedded, exact target tool options are not project metadata.
+        var source=inputs.CatalogManifests().First();
+        var project=source.Manifest;
+        var declarations=project.Elements.Values.Select(locator=>inputs.CatalogDeclaration(source.Path,locator)).ToArray();
+        if(declarations.Any(row=>row.Values.Count!=0||row.Options.Count!=0))throw new InvalidDataException("Opaque metadata prevents retirement");
+        // Only primitive, direct, locally owned consumers already enrolled in
+        // the exact deletion/archive protocol qualify. All non-datum edges
+        // remain permanent blockers; datum edges are tracked by the index.
+        foreach(var member in importedConsumers.Keys)
+            if(member!=Anchor&&project.Entry!=member&&!project.Targets.Values.Any(target=>target.Id==member)&&
+                !declarations.Any(row=>References(row,member,includeData:false)))
+                importedDeletable.Add(member);
+        Lifetime=new ReferenceLifetimeIndex(declarations,projection,typedData);
+    }
+    public bool IsRetirement(RevisionTarget target,JsonElement value,out string id,out bool present)
+    {
+        id="";present=false;
+        if(MarkerName(target) is not { } key||!IsPresence(key)||value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))return false;
+        id=Id(key);present=value.GetBoolean();return true;
+    }
+    readonly HashSet<string> retirementOnlySchemas=new(StringComparer.Ordinal);
     readonly HashSet<string> importedDeletable = new(StringComparer.Ordinal);
     sealed record ImportedSchema(string Id,string Name,string[] Members,Dictionary<string,string> Fields);
     public sealed record ImportedAddition(string Schema,string Name,string Type,Dictionary<string,JsonElement> Values);
 
     // Exact declaration inventory at admission, not a scan during a Save.
     // This slice intentionally excludes mixed/inherited/shared external graphs.
-    void AdmitImportedSchemas(Manifest project,Element[] declarations)
+    void AdmitImportedSchemas(Manifest project,Element[] declarations,bool lifetimeProof)
     {
         bool Local(Element element)=>PackPaths.Namespace(element.Id)==project.Namespace;
         bool Mentions(FunctionSignature? signature,string schema)=>signature is not null &&
@@ -120,12 +148,15 @@ internal sealed class ObjectCreationSpec
                     datum.Origin!=row.Id||datum.Scalar is not { } value||!TargetProjectBaseline.AdmissibleEdit(field.Value.Type,value)))||
                 declarations.Any(row=>row.Parent==schema.Id||users.Any(user=>row.Parent==user.Id)||
                     row.Contains.Any(reference=>reference.Id==schema.Id)||
-                    row.Fields.Values.Any(field=>field.Type==schema.Id)||
-                    Mentions(row.Signature,schema.Id)||row.Imports.Values.Any(import=>Mentions(import.Signature,schema.Id))))
+                    row.Fields.Values.Any(field=>field.Type==schema.Id&&(!lifetimeProof||field.Kind!="reference"))||
+                    Mentions(row.Signature,schema.Id)||row.Imports.Values.Any(import=>Mentions(import.Signature,schema.Id))||
+                    lifetimeProof&&row.Requires.Values.Any(required=>Mentions(required.Signature,schema.Id))))
                 continue;
             var imported=new ImportedSchema(schema.Id,name,users.Select(row=>row.Id).Order(StringComparer.Ordinal).ToArray(),
                 schema.Fields.ToDictionary(row=>row.Key,row=>row.Value.Type,StringComparer.Ordinal));
             importedSchemas.Add(schema.Id,imported);
+            if(lifetimeProof&&declarations.Any(row=>row.Fields.Values.Any(field=>field.Type==schema.Id)))
+                retirementOnlySchemas.Add(schema.Id);
             consumersBySchema.Add(schema.Id,imported.Members.ToList());
             foreach(string member in imported.Members)
             {
@@ -140,7 +171,7 @@ internal sealed class ObjectCreationSpec
             }
         }
     }
-    internal static bool References(Element row,string id,bool includeParent=true,bool ignoreDirectSchemaUse=false)
+    internal static bool References(Element row,string id,bool includeParent=true,bool ignoreDirectSchemaUse=false,bool includeData=true)
     {
         bool Datum(SchemaDatum datum)=>datum.Reference==id||
             (datum.Items?.Any(Datum)??false)||(datum.Members?.Values.Any(Datum)??false);
@@ -153,7 +184,7 @@ internal sealed class ObjectCreationSpec
             row.Fields.Values.Any(field=>field.Type==id)||
             row.Imports.Values.Any(import=>import.Id==id||import.Scope==id||Signature(import.Signature))||
             Signature(row.Signature)||row.Requires.Values.Any(required=>Signature(required.Signature))||
-            row.Data.Values.Any(Datum);
+            includeData&&row.Data.Values.Any(Datum);
     }
     bool ImportedPresence(string key)=>IsPresence(key)&&importedDeletable.Contains(Id(key))&&
         importedConsumers[Id(key)].Id==SchemaFor(key);
@@ -181,6 +212,7 @@ internal sealed class ObjectCreationSpec
     }
     public void ObserveApplied(RevisionCommit commit)
     {
+        Lifetime?.ObserveApplied(commit,this);
         if(!Pair||MarkerName(commit.Changes[0].Target) is not { } key)return;
         string schema=SchemaFor(key);
         if(NominalAuthoring)
@@ -260,7 +292,7 @@ internal sealed class ObjectCreationSpec
     }
 
     public static ObjectCreationSpec Admit(Manifest project, string path, string schemaId,
-        Element[] declarations, IEnumerable<string> paths, bool removalProof=false, bool allowEntryAnchor=false)
+        Element[] declarations, IEnumerable<string> paths, bool removalProof=false, bool allowEntryAnchor=false,bool lifetimeProof=false)
     {
         // Captured paths use slash separators on both host OSes.
         string parent = path.Contains('/') ? path[..path.LastIndexOf('/')] : "";
@@ -278,7 +310,7 @@ internal sealed class ObjectCreationSpec
             if (!leaf && !(allowEntryAnchor && anchor==InitialEntryAnchor(project,declarations)))
                 throw new InvalidDataException("Pair creation requires a local leaf object or the admitted initial entry anchor");
             var result=new ObjectCreationSpec(project.Namespace,anchor,"",new(StringComparer.Ordinal),project.Elements.Keys,occupied,true,removalProof);
-            result.AdmitImportedSchemas(project,declarations);
+            result.AdmitImportedSchemas(project,declarations,lifetimeProof);
             return result;
         }
         var eligible = SchemaAddTarget.Eligible(project.Namespace, declarations).SingleOrDefault(row => row.Schema == schemaId)
@@ -371,7 +403,7 @@ internal sealed class ObjectCreationSpec
             var current=entry?.Value.Deserialize<EvolutionState>();
             return new(imported.Name,schema,imported.Members[0],current?.Consumers??imported.Members.Length,entry?.Version??0,
                 current?.Fields??imported.Fields,Deleted:current?.Deleted,AddOnly:true,
-                Deletable:imported.Members.Where(importedDeletable.Contains).Select(id=>id[(projectNamespace.Length+2)..]).ToArray());
+                Deletable:imported.Members.Where(importedDeletable.Contains).Select(id=>id[(projectNamespace.Length+2)..]).ToArray(),RetirementOnly:retirementOnlySchemas.Contains(schema));
         }
         var claim=get(new(schema,Claim));
         if(claim?.Value.GetString() is not { } origin||!CanKey(origin)||IsEvolution(origin)||SchemaFor(origin)!=schema ||
@@ -400,12 +432,13 @@ internal sealed class ObjectCreationSpec
         if(!IsEvolution(key))return null;
         var schema=SchemaViewFor(key,journal);
         if(schema is null)return "unknown_schema";
-        if((schema.Fixed||schema.Nominal)&&!IsReuse(key))return "reference_unverified";
+        if((schema.Fixed||schema.Nominal)&&!IsReuse(key)||schema.RetirementOnly&&!IsPresence(key))return "reference_unverified";
         if((IsReuse(key)||IsPresence(key))&&schema.Removed is {Count:>0})return "pending_field_undo";
         if(IsField(key)&&schema.Deleted is {Length:>0})return "pending_object_undo";
         if(IsPresence(key))
         {
             if(!RemovalProof)return "reference_unverified";
+            if(!(schema.Deleted?.Contains(Id(key),StringComparer.Ordinal)??false)&&Lifetime?.HasIncoming(Id(key))==true)return "reference_in_use";
             if(Consumers(key,schema) is null || (!ImportedPresence(key)&&!journal.Contains(new(Id(key),Claim))) ||
                 SchemaForObject(journal,Id(key))!=schema.Id)return "unverified_consumers";
         }
@@ -493,7 +526,7 @@ internal sealed class ObjectCreationSpec
         if(MarkerName(target) is not { } key||!ValidMarker(target,value)||(!IsPresence(key)&&get(target)!=null))return null;
         if(!IsEvolution(key))return Changes(target,value);
         var schema=View(key,get);
-        if(schema is null||(schema.Fixed||schema.Nominal)&&!IsReuse(key))return null;
+        if(schema is null||(schema.Fixed||schema.Nominal)&&!IsReuse(key)||schema.RetirementOnly&&!IsPresence(key))return null;
         var fields=schema.Fields.ToDictionary(row=>row.Key,row=>row.Value,StringComparer.Ordinal);
         var changes=new List<RevisionChange>{new(target,IsPresence(key)?get(target)?.Version??0:0,value)};
         int consumers=schema.Consumers;
@@ -506,7 +539,7 @@ internal sealed class ObjectCreationSpec
                 Id(origin)!=Id(key)||SchemaFor(origin)!=schema.Id||get(Marker(origin)) is null)))return null;
             string objectId=Id(key);
             bool present=!deleted.Contains(objectId);
-            if(present!=members.Contains(objectId,StringComparer.Ordinal)||value.GetBoolean()==present)return null;
+            if(present!=members.Contains(objectId,StringComparer.Ordinal)||value.GetBoolean()==present||present&&Lifetime?.HasIncoming(objectId)==true)return null;
             var archiveTarget=new RevisionTarget(objectId,ObjectArchive);
             var priorArchive=get(archiveTarget);
             if(present)

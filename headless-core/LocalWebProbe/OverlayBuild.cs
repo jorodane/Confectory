@@ -56,7 +56,7 @@ internal static class OverlayBuild
                     creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true || semantic?.ValidField(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true), createTarget: (target,value) => kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds);
@@ -258,7 +258,8 @@ internal static class OverlayBuild
             }
             byte[] ReadCaptured(string path) => files.TryGetValue(path, out var bytes)
                 ? bytes : throw new IOException("Unapproved reconstruction input");
-            if(importedDeleted.Length!=0)RemoveImportedObjects(manifest,files,importedDeleted);
+            bool dataLifetime=inputs.Selection?.ObjectSchema==ObjectCreationSpec.DataScope;
+            if(importedDeleted.Length!=0&&!dataLifetime)RemoveImportedObjects(manifest,files,importedDeleted);
             if(semanticDeleted.Length!=0)RemoveImportedObjects(manifest,files,semanticDeleted,semantic:true);
             foreach (var edit in values)
             {
@@ -320,6 +321,10 @@ internal static class OverlayBuild
                 else LegacyTypedDataEdit.Verify(read,candidate,edit.Key.ObjectId,field,native,objectPath,objectBytes);
                 File.WriteAllBytes(objectPath,objectBytes);files[objectPath]=objectBytes;
             }
+            // In the closed reference lifetime scope, validate retargeting
+            // against the captured old registry while the old target still
+            // exists. Only retire it after all confirmed data is reconstructed.
+            if(importedDeleted.Length!=0&&dataLifetime)RemoveImportedObjects(manifest,files,importedDeleted);
             functionSpec?.Materialize(root,manifest,createdFunctions,files);
             semanticSpec?.Materialize(manifest,files,semanticDeclarations);
             SemanticDeclarationCreation.ApplyMetadata(manifest,files,semanticEdits);

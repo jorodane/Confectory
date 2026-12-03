@@ -4,9 +4,9 @@ using Confectory.Core;
 using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
 
-// A new Kind is its native enum declaration. The initial member set and
-// numeric reservations are permanent in this slice; only display/order
-// metadata can change without invalidating already typed consumers.
+// A new Kind is its native enum declaration. Every member ID and numeric
+// reservation is permanent; fresh baselines permit additive contract growth.
+// Existing values are never reinterpreted or retired.
 internal sealed class KindAuthoring
 {
     public const string Form="kind:new",Type="kind-create",Members="$kind-members",MembersType="kind-members";
@@ -14,10 +14,11 @@ internal sealed class KindAuthoring
     readonly string ns;
     readonly HashSet<string> names,paths;
     readonly TypedDataCatalog typed;
+    readonly bool additive;
     readonly Dictionary<string,Element> definitions=new(StringComparer.Ordinal);
     public string Anchor{get;}
-    KindAuthoring(string ns,string anchor,IEnumerable<string> names,IEnumerable<string> paths,TypedDataCatalog typed)
-    {this.ns=ns;Anchor=anchor;this.names=names.ToHashSet(StringComparer.OrdinalIgnoreCase);this.paths=paths.ToHashSet(StringComparer.OrdinalIgnoreCase);this.typed=typed;}
+    KindAuthoring(string ns,string anchor,IEnumerable<string> names,IEnumerable<string> paths,TypedDataCatalog typed,bool additive)
+    {this.ns=ns;Anchor=anchor;this.names=names.ToHashSet(StringComparer.OrdinalIgnoreCase);this.paths=paths.ToHashSet(StringComparer.OrdinalIgnoreCase);this.typed=typed;this.additive=additive;}
     public static KindAuthoring? Admit(TargetProjectBaseline baseline,ObjectCreationSpec? creation,TypedDataCatalog? typed)
     {
         if(!baseline.KindAuthoring||creation is not {NominalAuthoring:true}||typed is null||baseline.Reconstruction?.Selection is not { } selection)return null;
@@ -26,7 +27,7 @@ internal sealed class KindAuthoring
         string directory=DeclarationInventory.DirectoryPart(selection.Project).Replace('\\','/');
         string prefix=directory.Length==0?"":directory+"/";
         return new(project.Namespace,creation.Anchor,project.Elements.Keys,inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
-            .Select(path=>path[prefix.Length..].Split('/')[0]),typed);
+            .Select(path=>path[prefix.Length..].Split('/')[0]),typed,baseline.KindAdditive);
     }
     public string Id(string name)=>ns+"::"+name;
     static string FileName(string name)=>"overlay-kind-"+name+".celem";
@@ -62,23 +63,35 @@ internal sealed class KindAuthoring
         return target.FieldId==Claim&&value.ValueKind==JsonValueKind.String&&value.GetString()=="kind:enum"||
             target.FieldId==Members&&New(target.ObjectId,value) is not null;
     }
-    static Element? Rename(Element current,JsonElement value)
+    // Native numeric reservations and CLR member symbols are independently
+    // checked, not inferred from display order or the changed shape hash.
+    internal static bool PreservesMembers(Element current,Element candidate,bool additive)
+    {
+        var before=InformationEnums.Generate(current);var after=InformationEnums.Generate(candidate);
+        var original=EnumDefinition.Members(current);var next=EnumDefinition.Members(candidate);
+        var oldIds=original.Select(row=>row!["id"]!.ToString()).ToHashSet(StringComparer.Ordinal);
+        var nextIds=next.Select(row=>row!["id"]!.ToString()).ToHashSet(StringComparer.Ordinal);
+        if(current.Id!=candidate.Id||before.ClrType!=after.ClrType||!oldIds.IsSubsetOf(nextIds)||
+            nextIds.Select(InformationEnums.Member).Distinct(StringComparer.Ordinal).Count()!=nextIds.Count)return false;
+        var oldMap=EnumNumbers.Read(current,original);var nextMap=EnumNumbers.Read(candidate,next);
+        if(oldMap.Any(row=>!nextMap.TryGetValue(row.Key,out int number)||number!=row.Value))return false;
+        if(oldIds.SetEquals(nextIds))return before.ShapeHash==after.ShapeHash&&before.Source==after.Source;
+        return additive&&nextIds.Count>oldIds.Count&&nextMap.Count==oldMap.Count+nextIds.Count-oldIds.Count&&
+            nextIds.Except(oldIds).All(id=>nextMap[id]>oldMap.Values.DefaultIfEmpty(0).Max());
+    }
+    Element? Edit(Element current,JsonElement value)
     {
         if(Text(value) is not { } text)return null;
         try
         {
             var members=EnumDefinition.Validate(text);
             if(members.Count is <1 or >64||members.Any(row=>row!.AsObject().Count!=2))return null;
-            var ids=EnumDefinition.Members(current).Select(row=>row!["id"]!.ToString()).ToHashSet(StringComparer.Ordinal);
-            if(!ids.SetEquals(members.Select(row=>row!["id"]!.ToString())))return null;
-            var before=InformationEnums.Generate(current);
             var candidate=JsonData.Clone(current);EnumDefinition.SetMembers(candidate,text);
-            var after=InformationEnums.Generate(candidate);
-            return before.ShapeHash==after.ShapeHash&&before.Source==after.Source?candidate:null;
+            return PreservesMembers(current,candidate,additive)?candidate:null;
         }
         catch(Exception error) when(error is BuildError or JsonException or ArgumentException or InvalidOperationException){return null;}
     }
-    public bool ValidEdit(RevisionTarget target,JsonElement value)=>IsMemberTarget(target)&&Rename(definitions[target.ObjectId],value) is not null;
+    public bool ValidEdit(RevisionTarget target,JsonElement value)=>IsMemberTarget(target)&&Edit(definitions[target.ObjectId],value) is not null;
     public bool ValidateCreation(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)=>
         Plan(commit.Changes[0].Target,commit.Changes[0].Value,state.ContainsKey) is { } expected&&expected.Length==commit.Changes.Length&&
         expected.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
@@ -91,8 +104,8 @@ internal sealed class KindAuthoring
         }
         if(IsMemberTarget(commit.Changes[0].Target))
         {
-            var element=Rename(definitions[commit.Changes[0].Target.ObjectId],commit.Changes[0].Value)??throw new InvalidDataException("Confirmed Kind identity changed");
-            definitions[element.Id]=element;typed.UpdateKind(element);
+            var element=Edit(definitions[commit.Changes[0].Target.ObjectId],commit.Changes[0].Value)??throw new InvalidDataException("Confirmed Kind identity changed");
+            definitions[element.Id]=element;typed.UpdateKind(element,additive);
         }
     }
     public string[] Ids()=>definitions.Keys.Order(StringComparer.Ordinal).ToArray();

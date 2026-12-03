@@ -164,7 +164,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true),
+                    }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
                     createTarget: (target,value) => kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
                 if(kinds is not null)foreach(string id in kinds.Ids())PublishKind(id);
                 if (creation is not null)
@@ -508,7 +508,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
                     referenceSchema,referenceKind=field.ReferenceKind,choices=references!.Choices(target)
                         .Concat(saved.Value.TryGetProperty("$ref",out var confirmed)?[confirmed.GetString()!]:[])
-                        .Where(session.Role.Read.Contains).Distinct(StringComparer.Ordinal).ToArray(),graph=(object?)null};
+                        .Where(id=>session.Role.Read.Contains(id)&&creation?.Lifetime?.Active(id)!=false).Distinct(StringComparer.Ordinal).ToArray(),graph=(object?)null};
             if(field.EnumId is { } enumId)
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
                     enumId,members=nominal!.Find(enumId)!.Members,graph=(object?)null};
@@ -674,7 +674,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(field.StartsWith("insert:",StringComparison.Ordinal))label="셀 삽입 · "+field[7..];
         else if(field.StartsWith("pair:create:",StringComparison.Ordinal))label="스키마 및 객체 생성 · "+field["pair:create:".Length..].Replace(":"," / ");
         else if(field.StartsWith("kind:create:",StringComparison.Ordinal))label="Kind 생성 · "+field.Split(':').Last();
-        else if(field==KindAuthoring.Members)label="Kind 멤버 표시 이름 / 순서";
+        else if(field==KindAuthoring.Members)label="Kind 멤버 정의";
         else if(field.StartsWith("semantic:create:",StringComparison.Ordinal))label="선언 생성 · "+field.Split(':').Last();
         else if(field==SemanticDeclarationCreation.Description)label="설명";
         else if(field==SemanticDeclarationCreation.Folder)label="분류 위치";
@@ -767,7 +767,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(schemaParents?.IsTarget(target)==true&&schemaParents.HasPopulated(target.ObjectId))
             return Results.Conflict(new {error="Clear confirmed inherited optional values before changing ancestry",code="schema_value_present"});
         if(creation?.BlockReason(target,journal) is { } blocked)
-            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
+            return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_in_use"?"Confirmed references must be removed or retargeted first":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
         if(!reservations.Available(target,journal.Contains))return Results.Conflict(new {error="Declaration name already claimed",code="stale_revision"});
         if(functions?.Available(target,journal)==false)return Results.Conflict(new {error="Function declaration or import already exists",code="stale_revision"});
         if(blueprints.Available(target,journal)==false)
@@ -930,6 +930,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return Results.Conflict(new {error="Native graph or dependent value prevents cell removal/restore",code="graph_dependency"});
             return Results.BadRequest(new {error="Invalid field value"});
         }
+        if(creation?.Lifetime?.Valid(planned,creation)==false)
+        {Cancel(p);return Results.Conflict(new {error="Confirmed reference or retired target prevents this change",code="reference_lifetime"});}
         if(journal.Contains(target) && JsonElement.DeepEquals((typedData?.IsGrouped(target)==true?typedData.Project(target,journal):journal.Get(target)).Value,stored))
         {
             Cancel(p);

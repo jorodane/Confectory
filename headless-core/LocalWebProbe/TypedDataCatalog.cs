@@ -108,10 +108,10 @@ internal sealed class TypedDataCatalog
         if(!authoringEnabled||element.Kind!="enum")throw new InvalidDataException("Unadmitted Kind");
         _=InformationEnums.Generate(element);AddSynthetic(element);kindIds.Add(element.Id);
     }
-    public void UpdateKind(Element element)
+    public void UpdateKind(Element element,bool additive)
     {
         if(!authoringEnabled||!kindIds.Contains(element.Id)||capturedIds.Contains(element.Id)||
-            InformationEnums.Generate(registry.Get(element.Id,"enum")).Source!=InformationEnums.Generate(element).Source)
+            !KindAuthoring.PreservesMembers(registry.Get(element.Id,"enum"),element,additive))
             throw new InvalidDataException("Kind contract changed");
         registry.Elements[element.Id]=element;registry.BeginReadProjection(_=>{});
     }
@@ -271,6 +271,8 @@ internal sealed class TypedDataCatalog
         }
         return tree is null?raw:entries[root].RawRoot?JsonSerializer.SerializeToElement(tree.ToJsonString()):Envelope(true,tree.ToJsonString());
     }
+    internal RevisionTarget RootTarget(RevisionTarget target)=>paths.TryGetValue(target,out var path)?path.Root:target;
+    internal JsonElement ProjectTransport(RevisionTarget target,Func<RevisionTarget,JsonElement> get)=>Project(target,get);
     public RevisionValue Project(RevisionTarget target,RevisionJournal journal)
     {
         var saved=journal.Get(target);

@@ -3253,10 +3253,11 @@ rule rather than acquiring new mutation authority implicitly.
 - A new locally owned Kind uses native enum declaration metadata, an atomic
   registration and namespace claim, and the existing enum generator.
   One to 64 explicit member IDs and display names are supported. Subsequent
-  edits may reorder or rename display names only, retaining exactly the
+  edits can reorder or rename display names, retaining exactly the
   same member IDs and generated CLR source/shape, including reserved
-  numeric values. The confirmed type becomes selectable in new native
-  nominal schema contracts. Existing captured Kind edit, adding/removing
+  numeric values. Newer fresh baselines also admit additive members as
+  described below. The confirmed type becomes selectable in new native
+  nominal schema contracts. Existing captured Kind edit, removing
   member identities, and newly authored nominal function signatures remain
   unsupported. A duplicate declaration ID across kinds is rejected by the
   common target-only namespace protocol.
@@ -3270,3 +3271,57 @@ reverse-reference index (including nested values and confirmed overrides)
 and native authored dependency proof are still required for reference-aware
 removal. No ordinary Save compiles, loads a project DLL, scans original
 source or writes the original tree.
+
+### Closed data-only integrated reference lifetime
+
+There is a separate explicit host admission option, `--integrated-data-only`,
+for approved local projects with a captured literal-return-only entry and
+implementation bodies, no authored-source editing or Blueprint, no external
+project pack, and no opaque declaration values/options. Use this instead of
+`--integrated` at both `--inspect-overlay-reconstruction` and
+`--project-overlay-approved-test` (the normal resume command is unchanged).
+Admission fails if the exact closed proof is not satisfied. It is not a
+switch that changes trust authority on a preexisting authored store.
+
+The existing grouped primitive-object retirement/Undo protocol now tracks
+incoming native data references in this scope. Only eligible captured local
+direct leaf consumers with complete primitive fields are retired. Their
+schema may appear in native reference contracts, but these schemas are
+marked fixed-contract/retirement-only, not eligible for structural evolution.
+All non-datum dependencies permanently block retirement. A reverse
+reference index is seeded from the captured native declarations; mutable
+direct reference fields and compound/array roots replace their previous
+edge set after a confirmed commit. Independent named member edits update
+only their root's projected reference set. Duplicate references inside an
+array remain live until the last occurrence disappears. Uneditable and
+inherited source data is retained conservatively in the index.
+
+A target with any confirmed incoming references cannot be deleted. Once
+all such references are retargeted or removed, retirement archives its
+latest scalar values in the same confirmed frame as the consumer-set
+change. Undo restores the original identity, schema and saved values.
+An attempted reference to a retired target is rejected at actual
+submission and replay even if an already-open picker or local typed draft
+still contains the old ID; freshly opened selectors exclude retired
+targets. No draft values are sent at preflight. Private explicit Build
+retargets the native datum before omitting the retired declaration and
+registration; original sources are never written. Restart reconstructs
+the same edge index from captured bytes and confirmed deltas, not from the
+original tree. This is not unrestricted reference-aware deletion in
+authored-source projects, arbitrary type declaration deletion, deletion of
+complex source objects, or dynamic picker availability for new object IDs.
+
+### Additive native Kind contract growth
+
+Fresh nominal-authoring baselines now record an explicit additive Kind
+capability. A newly authored Kind may append new member IDs with new
+positive int32 reservations, within its existing 64-member limit.
+Every prior member must remain present, retain the original numeric
+reservation and generated symbol, and keep the exact nominal CLR type.
+A display-only rename/reorder still preserves exact generated source;
+adding a member changes the generated contract shape, materialized only
+during explicit Build. Existing confirmed scalar/array Kind values stay
+valid, and a new ID can be selected in native schema data after the Kind
+commit. No ordinary Save compiles. Existing stored baselines retain their
+display-only proof; deletion of a member, editing captured Kind contracts,
+and general Information/Module ABI rebinding remain unsupported.

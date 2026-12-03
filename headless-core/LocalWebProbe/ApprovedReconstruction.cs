@@ -100,11 +100,12 @@ internal sealed partial record ReconstructionInputs
         projectFile = ApprovedPath("", projectFile, ".cproj");
         bool auto=ObjectCreationSpec.Integrated(objectSchema);
         bool multiple=objectSchema==ObjectCreationSpec.MultiScope;
+        bool dataOnly=objectSchema==ObjectCreationSpec.DataScope;
         if(auto)
         {
             // Replay derives the same selected anchor and Blueprint from
             // exact captured bytes, rather than trusting caller-supplied IDs.
-            authored=true;compoundChildren=false;implementation=null;cell=null;
+            authored=!dataOnly;compoundChildren=false;implementation=null;cell=null;
         }
         if (objectSchema is not null && schemaFields)
             throw new InvalidDataException("Object creation and sole-consumer schema edits require separate approval scopes");
@@ -272,7 +273,12 @@ internal sealed partial record ReconstructionInputs
             }
             creationScope=anchor is null?null:ObjectCreationSpec.PairScope+anchor;
         }
-        var creation = creationScope is null ? null : ObjectCreationSpec.Admit(project, projectFile, creationScope, elements, files.Keys, removalProof, entryAnchor);
+        // The new data-only integrated scope admits no executable edits,
+        // opaque metadata or unknown packs. The same exact scope is verified
+        // again on replay, not inferred from the current filesystem.
+        if(dataOnly&&(!removalProof||elements.Any(row=>row.Values.Count!=0||row.Options.Count!=0)||creationScope is null))
+            throw new InvalidDataException("Integrated data-only lifetime requires a local literal-only project without opaque metadata");
+        var creation = creationScope is null ? null : ObjectCreationSpec.Admit(project, projectFile, creationScope, elements, files.Keys, removalProof, entryAnchor,dataOnly);
         return (inventory, new(projectFile, toolDirectory, implementation, cell, graphPath, authored, compoundChildren, schemaFields, dynamicFields, objectSchema),
             files, authoredTargets.ToArray(), schemaTargets, creation, graphs.ToArray());
     }

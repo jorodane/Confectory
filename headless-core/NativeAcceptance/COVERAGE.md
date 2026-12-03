@@ -477,3 +477,35 @@ admission 838.031/1527.256ms; warm reopen 3.2/3.1ms; six parallel editable
 peer visible 137.3/131.65ms. Warm selected object response 595 bytes,
 Save response 132 bytes, scalar journal frame 226 bytes for both sizes.
 These are unpaired Linux measurements, not a performance claim.
+
+### Closed data-only reference lifetime / additive Kind
+
+- New `reference-lifetime` section selects the actual
+  `--integrated-data-only` host path. Nonliteral authored-body admission
+  refuses; an existing reference-target schema admits primitive leaf
+  retirement only, not structural field evolution. Reader cannot propose.
+  Confirmed direct reference, compound path member and duplicated array
+  references each independently block deletion until removed/retargeted.
+  Two actual browser contexts rebut/consent to grouped object removal;
+  retained direct and compound drafts cannot reintroduce a retired target.
+  The unrelated object value commits, original bytes remain identical,
+  explicit Build omits the object, restart retains the tombstone and
+  filters the reopened reference selector, grouped Undo restores original
+  values and permits a new incoming reference. Final actual native Build
+  verifies the restored declaration.
+- Expanded `nominal-authoring`: add a third stable Kind member after
+  two confirmed native schemas already use it. Existing IDs retain their
+  original numbers (1, 2) and CLR type; the new ID receives 3 and changes
+  the shape hash. Save and replay a typed object value using the new ID.
+  Actual native Build verifies the new metadata and typed values; member
+  replacement/removal stays refused.
+
+Focused Linux browser runs: reference-lifetime 34.6s, nominal-authoring
+37.2s. Full cumulative NativeAcceptance: **46 PASS / two PERF / 761.6s**;
+85 owned descendants reaped, zero remaining. Linux per-server readiness
+trace and syscall audit verify no ordinary original source opens,
+compiler execution or project DLL access. Median 15/405-object (existing
+integrated authored scope) warm reopen 3.2/3.25ms; six parallel editable
+26.65/16.55ms; durable ACK 6/5.45ms (p95 127.4/129.5ms); peer visible
+143/149.25ms; scalar journal frame 226 bytes both. Unpaired measurements;
+no performance improvement claim or native Windows runtime claim.

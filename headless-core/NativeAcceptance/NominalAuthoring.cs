@@ -13,6 +13,7 @@ sealed partial class Scenarios
             """);
         string members=J(new[]{new{id="ready",name="Ready"},new{id="done",name="Done"}});
         string renamed=J(new[]{new{id="done",name="Completed"},new{id="ready",name="Ready now"}});
+        string expanded=J(new[]{new{id="paused",name="Paused"},new{id="done",name="Completed"},new{id="ready",name="Ready now"}});
         Write(source,"part-schema.celem",$"schema {part} {{ field Code single general long; field Name single general string; value editorInformationDefaults = \"typed-json-v1\"; }}");
         // The original compound use makes its type contract immutable for
         // the captured admission proof. It is not a generic CLR name.
@@ -70,6 +71,17 @@ sealed partial class Scenarios
             await Initial(p,anchor,"Mood",J("done"));await Initial(p,anchor,"Part","{\"Code\":-9223372036854775808,\"Name\":\"second\"}");
             await p.Button(anchor,"object:new");await FormReady(p,anchor);await r.Open(second);await r.Confirm(second,"Mood",J("done"));
             await p.Open(owner);await q.Open(owner);
+            // Add a native member to a Kind with already-confirmed typed
+            // consumers. Old identities keep their values and generated
+            // type; only the added member changes the explicit build ABI.
+            await p.Input(kind,"$kind-members",expanded);await p.Button(kind,"$kind-members");await r.Confirm(kind,"$kind-members",expanded);
+            await r.Wait("JSON.parse("+Page.State(kind,"$definition")+".input.value).contract.members.length===3");
+            var grown=Parse((await r.Eval(Page.State(kind,"$definition")+".input.value")).S())["contract"]!;
+            That(grown["shapeHash"].S()!=shape&&grown["clrType"].S()==initialContract["clrType"].S()&&
+                grown["members"]!.AsArray().Single(row=>row!["id"].S()=="ready")!["value"].I()==1&&
+                grown["members"]!.AsArray().Single(row=>row!["id"].S()=="done")!["value"].I()==2&&
+                grown["members"]!.AsArray().Single(row=>row!["id"].S()=="paused")!["value"].I()==3,"Additive Kind changed existing member mapping");
+            await p.Open(target);await p.Save(target,"Mood",J("paused"),J("paused"));await r.Confirm(target,"Mood",J("paused"));
             await p.Input(owner,"Link",linkSecond);await RejectSubmit(p,owner,"Link","{\"$ref\":"+J(Id("Other"))+"}",store,"Invalid field value");
             await p.Button(owner,"Link");await r.Confirm(owner,"Link",linkSecond);
             // The just-created native compound root uses the same stable
@@ -110,8 +122,8 @@ sealed partial class Scenarios
         int revision=Frames(store).Count;Directory.Move(source,source+"-offline");
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
-            await using var p=await Login(server,"writerA");await p.Open(owner);await p.Open(target);await p.Open(second);await p.Open(kind);await p.Confirm(kind,"$kind-members",renamed);
-            await p.Confirm(owner,"Link",linkSecond);await p.Confirm(owner,"Nested","{\"Mood\":\"done\"}");await p.Confirm(target,"Mood",J("ready"));
+            await using var p=await Login(server,"writerA");await p.Open(owner);await p.Open(target);await p.Open(second);await p.Open(kind);await p.Confirm(kind,"$kind-members",expanded);
+            await p.Confirm(owner,"Link",linkSecond);await p.Confirm(owner,"Nested","{\"Mood\":\"done\"}");await p.Confirm(target,"Mood",J("paused"));
             await p.Button(owner,"Nested","값 그룹 Undo 저장");await p.Confirm(owner,"Nested",merged);
             await p.Save(second,"Mood",J("ready"),J("ready"));
         }
@@ -120,7 +132,7 @@ sealed partial class Scenarios
         {
             string output=receipt["output"].S();
             string kindDeclaration=File.ReadAllText(Path.Combine(output,"overlay-kind-Newkind.celem"));
-            That(kindDeclaration.Contains("Completed",StringComparison.Ordinal)&&kindDeclaration.Contains("editorEnumNumbers",StringComparison.Ordinal),"Native Kind metadata not reconstructed");
+            That(kindDeclaration.Contains("Completed",StringComparison.Ordinal)&&kindDeclaration.Contains("Paused",StringComparison.Ordinal)&&kindDeclaration.Contains("editorEnumNumbers",StringComparison.Ordinal),"Native Kind metadata not reconstructed");
             string targetDeclaration=File.ReadAllText(Path.Combine(output,"overlay-object-Targetkind.celem")),ownerDeclaration=File.ReadAllText(Path.Combine(output,"overlay-object-Ownerkind.celem"));
             That(targetDeclaration.Contains("field Mood single enum "+kind,StringComparison.Ordinal)&&targetDeclaration.Contains("field Part single compound "+part,StringComparison.Ordinal)&&
                 ownerDeclaration.Contains("field Link single reference "+targetSchema,StringComparison.Ordinal)&&ownerDeclaration.Contains("field Nested single compound "+targetSchema,StringComparison.Ordinal)&&
@@ -128,12 +140,12 @@ sealed partial class Scenarios
             var actual=Element(receipt,owner)["typedData"]!;
             That(actual["Link"]!["reference"].S()==second&&actual["Nested"]!["members"]!["Part"]!["members"]!["Code"]!["scalar"]!.GetValue<long>()==long.MaxValue&&
                 actual["Nested"]!["members"]!["Part"]!["members"]!["Name"]!["scalar"].S()=="changed"&&actual["Nested"]!["members"]!["Mood"]!["scalar"].S()=="done"&&
-                actual["Kinds"]!["items"]![1]!["scalar"].S()=="done"&&Element(receipt,second)["typedData"]!["Mood"]!["scalar"].S()=="ready"&&
+                actual["Kinds"]!["items"]![1]!["scalar"].S()=="done"&&Element(receipt,target)["typedData"]!["Mood"]!["scalar"].S()=="paused"&&Element(receipt,second)["typedData"]!["Mood"]!["scalar"].S()=="ready"&&
                 Element(receipt,other)["typedData"]!["Links"]!["items"]![0]!["reference"].S()==partObject,
                 "Actual native authored data differs");
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("native Kind creation and stable display edit, new compound/reference/Kind schema contracts, independent new compound member deltas and grouped Undo, prior confirmed dynamic schema and object reference identity, incompatible/stale lifetime refusal, replay and actual native Build");
+        pass("native Kind creation and stable display/additive member edit, new compound/reference/Kind schema contracts, independent new compound member deltas and grouped Undo, prior confirmed dynamic schema and object reference identity, incompatible/stale lifetime refusal, replay and actual native Build");
     }
 }

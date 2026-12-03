@@ -207,6 +207,7 @@ function objectDraft(field){
   const importedPresence=['delete-object','restore-object'].includes(mode)&&form.definition?.addOnly&&form.definition?.deletable?.includes(form.name.value);
   if(!importedPresence&&!['field','remove','restore'].includes(mode)&&!/^[A-Z][a-z0-9]{0,31}$/.test(form.name.value))return null;
   if(form.pair){
+    if(form.definition?.retirementOnly&&!importedPresence)return null;
     if(form.definition?.addOnly&&mode!=='field'&&!importedPresence)return null;
     if((form.definition?.fixed||form.definition?.nominal)&&mode!=='reuse')return null;
     if(mode==='delete-object'||mode==='restore-object')
@@ -290,7 +291,7 @@ function configureObjectForm(form,row){
       form.values.set(name,{control,type});
     }
   }
-  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.fixed?' · 고정 네이티브 계약 (기본값 복사 / JSON 값 명시)':'')+(definition.addOnly?' · imported, field addition'+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
+  form.schemaStatus.textContent=definition?definition.id+' · '+definition.consumers+' consumers · version '+definition.version+(definition.fixed?' · 고정 네이티브 계약 (기본값 복사 / JSON 값 명시)':'')+(definition.addOnly?(definition.retirementOnly?' · imported, fixed contract':' · imported, field addition')+(definition.deletable?.length?' / object delete/Undo: '+definition.deletable.join(', '):' only'):'')+(definition.removed?' · removed: '+Object.keys(definition.removed).join(', '):'')+(definition.deleted?' · deleted: '+definition.deleted.join(', '):''):'';
 }
 function initialObjectValue(type){return type.endsWith('[]')?'[]':['int','long','float','double'].includes(type)?'0':type==='bool'?'false':''}
 function callArgumentOptions(field,arg){
@@ -651,7 +652,7 @@ function addField(row,name,saved){
   if(name.startsWith('$use:'))label.textContent='사용 관계 · '+name.slice(5);
   if(name.startsWith('$contain:'))label.textContent='포함 관계 · '+name.slice(9);
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
-  if(name==='$kind-members')label.textContent='Kind 멤버 이름 / 순서 (ID 고정)';
+  if(name==='$kind-members')label.textContent='Kind 멤버 정의 (기존 ID 유지)';
   if(name==='$description')label.textContent='현재 선언 설명 (직접 정의)';
   if(name==='$schema-extends')label.textContent='스키마 상속 부모 (계약 호환 검증)';
   if(name.startsWith('$inherited-unset:'))label.textContent='상속된 미설정 필드 · '+name.slice('$inherited-unset:'.length)+' (읽기 전용)';
