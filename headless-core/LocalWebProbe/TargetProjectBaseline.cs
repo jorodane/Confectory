@@ -11,7 +11,8 @@ internal sealed record TargetProjectField(string Name, string Type, bool Writabl
 internal sealed record TargetProjectObject(string Id, TargetProjectField[] Fields);
 internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReferenceProjection=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FunctionReferenceProjection=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool FunctionReferenceProjection=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool TypedDataProjection=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -109,6 +110,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var nominal=reconstruction?.Selection is not null?reconstruction.NominalTypes():null;
         var references=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)?reconstruction!.ReferenceFields(includeFunction:true):null;
+        var typed=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)&&objects.Any(item=>
+            item.Parent is not null||item.Fields.Any(field=>field.Cardinality=="multiple"||field.Kind=="compound"||!field.HasValue))?reconstruction!.TypedData():null;
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
@@ -130,7 +133,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 .Select(field=>new TargetProjectField(field.Name,"enum",
                     ownedLeaf&&field.DatumOrigin==item.Id&&nominal!.Writable(new(item.Id,field.Name),field.Type,field.Scalar!.Value),
                     field.Scalar!.Value,field.Type));
-            return new TargetProjectObject(item.Id, [..scalar,..wide,..enums,..references?.Fields(item.Id)??[]]);
+            return new TargetProjectObject(item.Id, [..scalar,..wide,..enums,..references?.Fields(item.Id)??[],..typed?.Fields(item.Id)??[]]);
         }).ToArray();
         OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
         var graphs=reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope
@@ -167,7 +170,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, creation.Descriptor()] };
         }
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -206,6 +209,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
+    public TypedDataCatalog? TypedData()=>TypedDataProjection?Reconstruction?.TypedData():null;
     public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields(FunctionReferenceProjection):null;
     public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references)=>
         field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value)==true:
@@ -233,6 +237,14 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         }
         else if(baseline.Objects.Any(item=>item.Fields.Any(f=>f.Type==ReferenceFieldCatalog.Type||f.ReferenceSchema is not null||f.ReferenceKind is not null)))
             throw new InvalidDataException("Reference projection requires an admitted reference catalog");
+        if(baseline.TypedDataProjection)
+        {
+            var typed=baseline.TypedData();
+            if(typed is null||!typed.HasFields)throw new InvalidDataException("Approved typed data projection required");
+            typed.VerifyProjection(baseline.Objects);
+        }
+        else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type==TypedDataCatalog.Type||field.Name.StartsWith(TypedDataCatalog.Prefix,StringComparison.Ordinal))))
+            throw new InvalidDataException("Typed data projection requires admitted contract");
         var graphs=baseline.Graphs();
         var graphIds=graphs.Select(row=>row.Compound.ObjectId).ToHashSet(StringComparer.Ordinal);
         if(graphIds.Count!=graphs.Length)throw new InvalidDataException("Duplicate Blueprint scope");

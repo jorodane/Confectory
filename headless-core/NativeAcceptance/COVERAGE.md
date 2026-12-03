@@ -306,3 +306,31 @@ No ordinary compiler process, project DLL opens or original source opens
 after readiness. These are unpaired Linux timing samples, not a Windows
 measurement or causal performance improvement claim. Native Windows
 runtime verification of these new sections is outstanding.
+
+### Native structured data, explicit value overrides and unbound schema inheritance
+
+- `structured-data`: existing arrays, named compound members and nested object
+  references through exact JSON text (including signed64 extrema); rejects
+  overflow, duplicate/unknown members, null and incompatible references.
+  Same-field peer conflicts and stale refusal retain drafts; independent
+  fields merge. Explicit inherited same-value materialization, release,
+  initially unset field, group Undo and effective read-only projection;
+  restart and actual native Build/Run verify the declared and effective
+  values without touching the original source.
+- `schema-inheritance`: existing unbound local primitive schema extends,
+  exact kind/cardinality/type compatibility, leaf/used/descendant/cycle
+  refusal; live effective fields, origin and reverse relationship update,
+  independent scalar commit and peer conflict; native Build verifies the
+  changed schema, restart/Undo restores the native header. Bound schema
+  reparenting and automatic dependency/data/CLR contract rebind are not
+  implemented.
+
+Focused Linux passes: 30.7s (structured-data), 39.9s (schema-inheritance).
+Final cumulative Linux .NET command: **41 PASS / two PERF / 618.6s**.
+Linux syscall audit passed: zero compiler process, project DLL opens or
+original source opens after readiness in ordinary edit. No test processes
+remain. 15/405-object median warm reopen 2.75/3.3ms, six parallel editable
+22.55/17.6ms, durable ack 5.65/5.95ms, peer visibility 153/139.1ms; admission
+882.065/1882.725ms. Selected warm open response 544 bytes, Save response
+132 bytes, scalar journal frame 226 bytes at both sizes. These are unpaired
+Linux timings, not a speedup claim or a Windows runtime result.

@@ -421,7 +421,8 @@ internal sealed class SemanticDeclarationCreation
         foreach(var edit in edits)
         {
             if(PackPaths.Namespace(edit.Id)!=registered.Namespace||!registered.Elements.TryGetValue(edit.Id.Split("::")[1],out var locator)||
-                !(Kind(locator.Kind)||locator.Kind=="object"&&IsRelation(new(edit.Id,edit.Field))))
+                !(Kind(locator.Kind)||locator.Kind=="object"&&IsRelation(new(edit.Id,edit.Field))||
+                    locator.Kind=="schema"&&edit.Field==Parent))
                 throw new InvalidDataException("Metadata owner not registered");
             string path=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,locator.Path));
             byte[] original=files[path];string text=LegacyRead.Decode(original);

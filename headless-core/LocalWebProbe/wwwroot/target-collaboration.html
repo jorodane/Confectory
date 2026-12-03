@@ -126,10 +126,15 @@ function render(field){
   const active=available(field);
   field.input.disabled=!field.canWrite||locked||!connected||!active;
   if(field.bindingForm)field.bindingForm.choice.disabled=field.input.disabled;
+  if(field.typedForm){
+    field.typedForm.mode.disabled=field.input.disabled;
+    field.input.disabled=field.input.disabled||field.typedForm.mode.value!=='local';
+  }
   if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.closing||field.row.closeUncertain;field.referenceOpen.textContent='확정 참조 열기 · '+field.saved.value['$ref']}
   if(field.compoundForm){field.compoundForm.mode.disabled=field.input.disabled;field.compoundForm.second.disabled=field.input.disabled;
     for(const control of [...field.compoundForm.callPanel.querySelectorAll("input,select"),...field.compoundForm.kindPanel.querySelectorAll("select")])control.disabled=field.input.disabled;}
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
+  if(field.dataUndo)field.dataUndo.disabled=!field.canWrite||field.dirty||locked||!connected||!active||!field.saved.previousValue;
   if(field.parentUndo)field.parentUndo.disabled=!field.canWrite||field.dirty||locked||!connected||!active||typeof field.saved.previousParent!=='string';
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
@@ -139,6 +144,7 @@ function render(field){
   field.approve.disabled=field.deny.disabled=!connected||field.row.closing||field.row.closeUncertain;
   field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
+  if(field.typedForm)field.confirmed.textContent=(field.saved.value.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(field.saved.value.text??'(미설정)');
   if(field.name==='$graph'&&field.saved.graph){
     field.input.value=JSON.stringify(field.saved.graph,null,2);
     field.confirmed.textContent='그래프 리비전 '+field.saved.graphRevision;
@@ -390,7 +396,12 @@ function bindingDraft(field){
   if(form.type==='int'&&(!/^-?\d+$/.test(text)||!Number.isInteger(Number(text))||Number(text)<-2147483648||Number(text)>2147483647))return null;
   return {constant:form.type==='int'?Number(text):form.type==='bool'?text==='true':text};
 }
+function typedDraft(field){
+  const local=field.typedForm.mode.value==='local';
+  return {local,text:local?field.input.value:field.typedForm.fallback};
+}
 function matchesInput(field,value){
+  if(field.typedForm){const draft=typedDraft(field);return draft.local===value.local&&draft.text===value.text}
   if(field.bindingForm)return JSON.stringify(bindingDraft(field))===JSON.stringify(value);
   if(field.compoundForm){
     const form=field.compoundForm;
@@ -430,7 +441,11 @@ function clean(field){
   field.base=field.saved.version;
   field.baseValue=field.saved.value;
   field.baseBasis=currentBasis(field);
-  if(field.bindingForm){
+  if(field.typedForm){
+    field.typedForm.mode.value=field.saved.value.local?'local':'inherit';
+    field.input.value=field.saved.value.text??'';
+    field.typedForm.localDraft=null;
+  }else if(field.bindingForm){
     const value=field.saved.value;
     updateBindingOptions(field,field.bindingForm.options,bindingKey(value));
     field.input.value='constant' in value?String(value.constant):initialObjectValue(field.bindingForm.type);
@@ -480,6 +495,7 @@ function addField(row,name,saved){
   if(name.startsWith('$contain:'))label.textContent='포함 관계 · '+name.slice(9);
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
   if(name==='$description')label.textContent='현재 선언 설명 (직접 정의)';
+  if(name==='$schema-extends')label.textContent='스키마 상속 부모 (미사용 정의 전용)';
   if(name==='$extends')label.textContent='상속 부모 (빈 값 = 독립 선언)';
   if(name==='$editor-folder')label.textContent='분류 위치 (빈 값 = 최상위)';
   if(name==='$graph')label.textContent='Blueprint 그래프 (확정 구조)';
@@ -489,9 +505,18 @@ function addField(row,name,saved){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code','target-body'].includes(saved.type)?'textarea':
+  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data'].includes(saved.type)?'textarea':
     ['bool','compound','cell-presence','enum','reference'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
-  let bindingForm=null;
+  let bindingForm=null,typedForm=null;
+  if(saved.type==='typed-data'){
+    label.textContent=saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
+    const mode=document.createElement('select');mode.dataset.part='typed-mode';
+    mode.append(new Option('직접 값 / 명시적 오버라이드','local'));
+    if(saved.canInherit||!saved.value.local)mode.append(new Option('상속 / 미설정 유지','inherit'));
+    label.append(mode);
+    input.rows=5;input.maxLength=16384;input.style.width='100%';input.style.fontFamily='monospace';
+    typedForm={mode,fallback:saved.fallback??null,localDraft:null};
+  }
   if(saved.type==='call-binding'){
     label.textContent=saved.caption+' · '+saved.bindingType;
     const choice=document.createElement('select');choice.dataset.part='binding-choice';
@@ -510,7 +535,7 @@ function addField(row,name,saved){
     label.textContent=name+' · '+(saved.referenceKind==='function'?'기능 구현 참조 ':'참조 ')+saved.referenceSchema;
     for(const id of saved.choices)input.append(new Option(id,id));
   }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','insert-code','target-body'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(['source','insert-code','target-body','typed-data'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices){
@@ -629,7 +654,7 @@ function addField(row,name,saved){
   }
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
-  const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,compoundForm,bindingForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,compoundForm,bindingForm,typedForm,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
   field.save=button('저장',()=>propose(field));
   field.reset=button('초안 취소',()=>{if(field.removed){field.row.fields.delete(field.name);field.section.remove();return}clean(field);field.state.textContent='';renderAffected(field)});
   field.rebase=button('기준 갱신',()=>{
@@ -647,10 +672,24 @@ function addField(row,name,saved){
     field.state.textContent=field.dirty?'미저장 초안':'';
     renderAffected(field);
   };
+  if(typedForm)typedForm.mode.oninput=()=>{
+    if(typedForm.mode.value==='inherit'){typedForm.localDraft=input.value;input.value=typedForm.fallback??''}
+    else if(typedForm.localDraft!==null)input.value=typedForm.localDraft;
+    input.oninput();
+  };
   if(bindingForm)bindingForm.choice.oninput=()=>{input.hidden=bindingForm.choice.value!=='constant';input.oninput()};
   if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;compoundForm.callee.oninput=input.oninput;compoundForm.kindDefinition.oninput=input.oninput;compoundForm.kindMember.oninput=input.oninput;}
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
-  if(name==='$extends'){
+  if(typedForm){
+    field.dataUndo=button('값 그룹 Undo 저장',()=>{
+      if(field.dataUndo.disabled)return;
+      const prior=field.saved.previousValue;
+      typedForm.mode.value=prior.local?'local':'inherit';input.value=prior.text??'';
+      input.oninput();propose(field);
+    });
+    section.append(field.dataUndo);
+  }
+  if(name==='$extends'||name==='$schema-extends'){
     field.parentUndo=button('상속 Undo 저장',()=>{
       if(field.parentUndo.disabled)return;
       field.input.value=field.saved.previousParent;field.input.oninput();propose(field);
@@ -847,7 +886,7 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='semantic-create'?semanticDraft(field):field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  const value=field.typedForm?typedDraft(field):field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='semantic-create'?semanticDraft(field):field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
   if((field.bindingForm||['call','kind-value'].includes(field.compoundForm?.mode.value)||isSchema(field.type)||['object-create','function-create','semantic-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
@@ -958,6 +997,15 @@ function declarationDraftClaims(field){
   return [];
 }
 function handle(event){
+  if(event.kind==='typed-effective'){
+    const field=windows.get(event.id)?.fields.get(event.field);
+    if(field){
+      if(field.type==='reference'&&event.value?.['$ref']&&![...field.input.options].some(option=>option.value===event.value['$ref']))
+        field.input.append(new Option(event.value['$ref'],event.value['$ref']));
+      setSaved(field,{version:event.version,value:event.value});
+    }
+    return;
+  }
   if(event.kind==='semantic-presence'){
     const row=windows.get(event.id);if(row){row.semanticRetired=!event.present;row.card.dataset.retired=String(row.semanticRetired);renderRow(row)}
     return;
@@ -965,6 +1013,10 @@ function handle(event){
   if(event.kind==='navigation-updated'){
     const row=windows.get(event.id);if(row){
       renderNavigation(row,event.navigation);
+      if(typeof event.schemaParentWritable==='boolean'){
+        const parent=row.fields.get('$schema-extends');
+        if(parent){parent.canWrite=event.schemaParentWritable;renderAffected(parent)}
+      }
       if(event.entry){
         row.card.dataset.kind=event.entry.kind;
         const badge=row.card.querySelector('h3 small.declaration-kind');
@@ -1176,7 +1228,7 @@ function handle(event){
   }else if(event.kind==='committed'){
     if(field.pending?.id===event.proposal){field.pending=null;field.dirty=false}
     if(field.incoming?.id===event.proposal)field.incoming=null;
-    setSaved(field,{version:event.version,value:event.value,graph:event.graph,graphRevision:event.graphRevision,previousParent:event.previousParent});
+    setSaved(field,{version:event.version,value:event.value,graph:event.graph,graphRevision:event.graphRevision,previousParent:event.previousParent,previousValue:event.previousValue});
     field.state.textContent=field.dirty?'확정값 변경 · 초안 보존':'확정 저장';
   }
 }

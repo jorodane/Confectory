@@ -2912,8 +2912,8 @@ float/double values (native numeric semantics); explicit Build decodes the
 token to a real native number and the existing scalar writer verifies the
 exact persisted literal. Lexically distinct valid number tokens are
 explicit text changes, not silently rounded in the UI. Unsupported/
-inherited/external values remain read-only. New schema/object creation
-with these types, collections and compound values are still separate.
+inherited/external values remain read-only. New schema/object creation with these types is still separate; existing structured
+fields are described below.
 
 Existing explicit single `function`-typed data fields use the native
 `{"$ref":"Namespace::Implementation"}` transport. The admission index
@@ -2937,3 +2937,84 @@ Focused native sections: `semantic-inheritance`, `wide-data` and
 after upgrading (deterministically derived parent targets enter the
 confirmed-state digest); previously approved stores do not acquire new
 wide scalar/function reference field projections without new admission.
+
+
+### Native structured data and explicit inherited/unset field override
+
+For an admitted integrated project, the dynamic **structure value /
+override** target is one existing native top-level field. Complex or
+multiple values use the native JSON transport (`[...]`, named compound
+members, primitive values and `{"$ref":"Namespace::Object"}`). Local
+leaf objects can also explicitly override inherited values or supply
+an existing schema field that was initially unset. The transport is
+**exact JSON text** within a versioned `{local,text}` envelope, not a
+JavaScript-parsed object or floating-point number; signed64 values in
+nested arrays retain their literal precision. Text is bounded to 16,384 characters
+and uses native schema parsing/field validation (nesting up to 64).
+The browser never interprets the reference as a runtime object.
+
+Use **직접 값 / 명시적 오버라이드** to enter a new complete field value.
+**상속 / 미설정 유지** explicitly releases a local override where the
+original admitted fallback exists, or restores the originally unset
+field. A same-inherited-value local override is a real distinct
+declaration change. A fallback is derived from the approved immutable
+parent chain, never a client-provided alternative. Initially direct
+fields with no inherited fallback are not given an implicit removal
+policy. The prior scalar/reference display remains read-only for an
+inherited object and reflects the confirmed effective override, not
+the stale baseline. Nonleaf and foreign owners are still read-only.
+Nested reference values are visible only to full roles; candidate
+values pass the native schema/target/owner origin checks. Function
+implementation data retains the direct context-free contract guard.
+
+One structured field is one atomic conflict and durable revision;
+two different fields can merge independently, while changes within
+the same array or compound overlap as a group. **값 그룹 Undo 저장**
+submits the previous exact confirmed envelope for the selected field,
+with the current revision and normal target-only preflight. No local
+draft is sent before approval. This is a functional text editor for
+the existing native field grammar; a visual nested cell editor and
+independent index/subpath rebase are not claimed. Parent/ancestor
+values and applied schema/nominal contracts remain immutable for this
+slice. The new typed projection is explicitly tagged in a fresh baseline;
+old stores preserve the earlier scalar/reference projection rather
+than silently changing confirmed fields.
+
+Explicit Build uses a private native field-range substitution/insertion/
+removal verified by the existing Parser and RegistryValidation. The
+native datum and effective value must match the confirmed envelope;
+other direct fields, original owner/source and parent bytes are
+retained. Replacement can canonicalize trivia **inside the explicitly
+edited field** only. Ordinary Save writes just the confirmed journal
+delta, and validates only the selected captured schema/value dependency,
+not a project-wide source re-read or compiler. The public direct saved
+source API is not widened. The native acceptance exercises actual
+arrays, nested compound/reference data, signed64, same-value override,
+unset/release, whole-field Undo, invalid shapes, two browser conflicts,
+restart and explicit Build/Run.
+
+### Contract-aware schema inheritance: unbound definitions
+
+**스키마 상속 부모** uses the same native single-parent `extends`
+syntax for an eligible existing local schema. The source is initially
+unbound to data, nominal CLR signatures, semantic consumers and manifest
+roots; it must have no current derived children at commit. The selected
+parent ancestry must also be an admitted unbound local primitive schema
+chain. Overlapping fields retain the exact native cardinality, kind
+and type (no coercion or automatic value carryover); other inherited
+fields compose. The selected schema's definition preview publishes
+effective field origins and a new revision, and the parent/reverse
+links and editability of affected ancestors update after durability.
+**상속 Undo 저장** restores one previous confirmed parent.
+
+This conservative proof prevents the structured-data projections and
+already bound CLR contracts from becoming stale. Explicit Build
+reconstructs the native header, validates effective fields and
+origins through the existing Registry, and leaves parents and
+siblings unchanged. General used-schema and object reparenting,
+default propagation, ABI/provider rebinding, and creation with an
+inherited schema are not yet supported. Regenerate any exported
+authored Build approval after upgrading, because deterministic newly
+admitted schema parent targets contribute to the confirmed-state digest.
+
+Focused native sections: `structured-data` and `schema-inheritance`.

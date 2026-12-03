@@ -88,13 +88,13 @@ internal sealed class ObjectCreationSpec
             }
         }
     }
-    internal static bool References(Element row,string id)
+    internal static bool References(Element row,string id,bool includeParent=true)
     {
         bool Datum(SchemaDatum datum)=>datum.Reference==id||
             (datum.Items?.Any(Datum)??false)||(datum.Members?.Values.Any(Datum)??false);
         bool Signature(FunctionSignature? signature)=>signature is not null&&
             InformationStructs.SignatureTypes(signature).Any(type=>InformationStructs.MatchesType(id,type));
-        return row.Parent==id||row.Function==id||
+        return includeParent&&row.Parent==id||row.Function==id||
             row.Modules.Concat(row.Includes).Concat(row.Uses).Concat(row.Contains)
                 .Concat(row.Defaults.Values).Concat(row.Provides.Values).Any(reference=>reference.Id==id)||
             row.Requires.ContainsKey(id)||row.Defaults.ContainsKey(id)||row.Provides.ContainsKey(id)||

@@ -9,6 +9,7 @@ internal sealed class SemanticProjectCatalog
 {
     public sealed record Entry(string Id,string Kind,string[] Operations,bool CanWrite,string? Owner,string Ownership,bool Inherited);
     public sealed record Definition(long Version,JsonElement Value);
+    public SchemaParentCatalog? SchemaParents{get;private set;}
     public sealed record Relation(string RelationKind,string Id,string Kind);
     readonly Dictionary<string,List<Relation>> relations=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> kinds=new(StringComparer.Ordinal);
@@ -25,10 +26,11 @@ internal sealed class SemanticProjectCatalog
         {
             bool integrated=ObjectCreationSpec.Integrated(selection.ObjectSchema);
             var declarations=new Dictionary<string,Element>(StringComparer.Ordinal);
+            Manifest? project=null;
             foreach(var (manifest,path) in inputs.CatalogManifests())
             {
                 bool local=manifest.Kind=="project";
-                if(local)catalog.projectNamespace=manifest.Namespace;
+                if(local){catalog.projectNamespace=manifest.Namespace;project=manifest;}
                 if(!local&&!integrated)continue;
                 string ownership=local?"local":"registered-pack";
                 if(integrated&&!local)
@@ -71,6 +73,12 @@ internal sealed class SemanticProjectCatalog
                 }
             }
             if(integrated||semanticScope)catalog.IndexRelations(declarations);
+            if(project is not null)
+            {
+                catalog.SchemaParents=SchemaParentCatalog.Admit(project,declarations.Values,integrated);
+                if(catalog.SchemaParents is { } parentCatalog)
+                    foreach(var item in parentCatalog.InitialFields())catalog.SetSchemaInheritance(item.Id,parentCatalog.Parent(item.Id),parentCatalog.Fields(item.Id),1);
+            }
         }
         if(compound is not null)catalog.kinds[compound.ObjectId]="blueprint";
         return catalog;
@@ -178,6 +186,15 @@ internal sealed class SemanticProjectCatalog
     public object[] SchemaDescriptors(IEnumerable<string> authorized)=>authorized
         .Where(id=>kinds.GetValueOrDefault(id)=="schema"&&definitions.ContainsKey(id)).Order(StringComparer.Ordinal)
         .Select(id=>(object)new {id,version=definitions[id].Version,definition=JsonSerializer.Deserialize<JsonElement>(definitions[id].Value.GetString()!)}).ToArray();
+    public void SetSchemaInheritance(string id,string parent,IReadOnlyDictionary<string,SchemaField> fields,long version)
+    {
+        SetParent(id,parent);
+        definitions[id]=new(version,Text(new{
+            id,kind="schema",parent=parent.Length==0?null:parent,nominal=NominalTypeCatalog.Information(id),
+            fields=fields.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{
+                name=row.Key,row.Value.Type,row.Value.Kind,row.Value.Cardinality,origin=row.Value.Origin,direct=row.Value.Origin==id}).ToArray()
+        }));
+    }
     public bool SetSchema(ObjectCreationSpec.SchemaView schema)
     {
         if(!approved)return false;
@@ -196,10 +213,11 @@ internal sealed class SemanticProjectCatalog
         var operations=new List<string>{"inspect"};
         if(writer)
         {
-            if(fields.Any(field=>field.Writable&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type))operations.Add("save-value");
+            if(fields.Any(field=>field.Writable&&field.Name!=SchemaParentCatalog.Field&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type or TypedDataCatalog.Type))operations.Add("save-value");
             if(fields.Any(field=>field.Writable&&field.Type==AuthoredSourceTarget.Type))operations.Add("save-source");
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
             if(fields.Any(field=>field.Type is SchemaAddTarget.Type or SchemaAddTarget.CreateType))operations.Add("add-schema-field");
+            if(fields.Any(field=>field.Name==SchemaParentCatalog.Field)&&SchemaParents?.CanEdit(id)==true)operations.Add("schema-parent");
             if(createFunction)operations.Add("create-function");
             if(createSemantic)operations.Add("create-semantic-declaration");
             if(specialize)operations.Add("specialize-target");

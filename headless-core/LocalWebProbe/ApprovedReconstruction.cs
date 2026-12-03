@@ -321,6 +321,8 @@ internal sealed partial record ReconstructionInputs
     internal ReferenceFieldCatalog ReferenceFields(bool includeFunction=false)=>includeFunction?
         functionReferenceFields??=ReferenceFieldCatalog.Admit(this,true):referenceFields??=ReferenceFieldCatalog.Admit(this);
 
+    TypedDataCatalog? typedData;
+    internal TypedDataCatalog? TypedData()=>typedData??=TypedDataCatalog.Admit(this);
     NominalTypeCatalog? nominalTypes;
     internal NominalTypeCatalog NominalTypes()=>nominalTypes??=NominalTypeCatalog.Admit(this);
 
