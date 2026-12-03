@@ -57,11 +57,11 @@ the previous narrow scope's evidence and regression are known.
 |---|---|---|
 | A01 project/pack identities, admission and registries — CORE01, DECL01, ID01, LINK01 | Verified slice: initialized project, exact captured existing format, disjoint explicit root, multiple registered packs, portable/Windows/Linux target mappings and dependencies. | General admitted format, pack manager/install/version operations and standalone/package selection remain partial. Test every original declaration kind/target and typed error; keep source read-only. |
 | A02 saved state and confirmed journal — owner Save, LOCAL01–03 | Verified slice: per-target revisions, atomic grouped changes, byte checksums, restart, exact build input proof; 15/405 synthetic ordinary warm reads/saves, native Windows reported at 8829830b. | General multi-target transaction/Undo and snapshots/compaction/export with explicit ownership and fault recovery; no whole-tree write on routine Save; no automatic migration or original merge. |
-| A03 semantic catalog / namespace search / category and concept — V480, V536 Browser folders | Verified slice: existing category/concept admission, selected direct use/contain/extends/module/implementation edges and explicit same-group classification, stable-ID filtering/navigation. Atomic creation of new local category/concept declarations with native registrations, cross-kind namespace reservation, and subsequent description Save/replay/Build. Existing scalar/schema/function/Blueprint catalog. | **Next:** explicit existing declaration metadata/description and editorFolder moves with same-owner/group and cycle validation; explicit inheritance changes separately, not folder moves. Rename/display name, safe delete/restore, pack and dynamic relation index. |
+| A03 semantic catalog / namespace search / category and concept — V480, V536 Browser folders | Verified slice: existing category/concept admission, selected direct use/contain/extends/module/implementation edges and explicit same-group classification, stable-ID filtering/navigation. Atomic creation of new local category/concept declarations with native registrations, cross-kind namespace reservation, and subsequent description Save/replay/Build. Existing and new local category/concept description and direct editorFolder edits: same-owner/group, cycle guard, root and live reverse edges. Explicit local category/concept use/contain add/remove/restore, native structural cycle index (use cycles allowed), restart/Build. Existing scalar/schema/function/Blueprint catalog. | **Next:** explicit inheritance and broader use/contain target types, not folder moves; metadata changes for other declaration kinds, rename/display name, general category group/membership edits and pack catalog. Keep unknown/dependency-bearing removals refused. |
 | A04 inherited data and typed values — INHERIT01, SCHEMA_CONTRACT, V666 types | Partial: local leaf int/string/bool and mapped enum confirmed edits; inherited/external inspection. Separate legacy core direct writable primitive/reference. | Reference overrides only with exact origin and schema, defaults, long/float/double + finite/range, multiple arrays, nested compound values and compound references. Use original typed transport and schema validator; never invent live CLR objects from serialized IDs. |
 | A05 stable reference edit — FORMAT, V666_TYPED_REFERENCES | Verified slice: admitted existing explicit single object references, valid schema/derived target and direct dependency, restricted observer hides values/options, two browser conflict/stale, prior revision replay and real Build. | Function-typed provider reference, lists/compound reference editing, new-object options, inheritance/default override, exact removal guards and reference index across all dynamic declarations. |
 | A06 schema definitions and effective lifecycle — V536 information/defaults, V666 native schema contracts | Partial: named primitive field add, new schemas/objects, shared consumer evolution, closed proof delete/Undo, new initialized schema reuse. | Complete field cardinality/kind/type/default edits, inheritance and cross-context schema consumers; exact native ABI change invalidation, object-only own Save, conflicts and atomic affected values. |
-| A07 element lifetime/structural transactions — V536 retirement, DEC2 | Partial: local primitive object creation, eligible imported delete/grouped Undo with closed proof, schema field tombstones. | Category/concept/function/module/Kind/schema lifecycle; identity preserving relocation/display label, dependent references and owner registration, explicit destructive protection. Unknown usages remain rejected; define safe replacement with exact affected set. |
+| A07 element lifetime/structural transactions — V536 retirement, DEC2 | Partial: local primitive object creation, eligible imported delete/grouped Undo with closed proof, schema field tombstones. Isolated existing/new Category/Concept deletion/Undo with the existing literal-only closed proof, retired ID reserved, latest metadata retained and private reconstruction omitted/restored. | Linked categories/concepts, non-isolated group retirement, authored-code dependency proof, function/module/Kind/schema lifecycle; identity preserving relocation/display label, dependent references and owner registration, explicit destructive protection. Unknown usages remain rejected; define safe replacement with exact affected set. |
 | A08 functions, contracts, provider/module — CONTRACT01/02, MODULE01/02, V666 retained callers | Partial: primitive typed local function/common implementation, target variants, existing typed nominal enum/struct/interface, real module/provider in standalone core. | Incremental shared contract/provider editing, function contract change with existing caller/rebind, module include/require/default/explicit and inherited provider selection, reference/return/out/ref semantics; actual final/partial Compile tests. |
 | A09 compile/build/cache — TARGET01 TOOL01 GRAPH01 CACHE01 | Partial: explicit per-function compile incl supported Blueprint closure, target/fallback, last-good on failure, final legacy Builder on private confirmed tree. | General per-function selected-target dependency closure with incremental contract reuse; full final Pack artifact strategy/reuse; native dependency/target handling, source approval, runtime package boundaries. Do not claim final rebuild cost is ordinary Save cost. |
 | A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs and actual Build. | Existing complete graph profile: branch/switch/loop where supported, move/drag between eligible scopes and branch transfer, composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
@@ -116,12 +116,14 @@ unverified platforms and remaining cases as well as success. Keep
 `work/current` as the verified branch, no main or deployment. Do not transfer
 old editor state into the new core by replacing the architecture.
 
-Near-term order: A03 category/concept creation → classification/metadata
-command → A04/A05 reference and broader typed data → A06–A08 declaration and
-contract editing → A10/A11 graph coverage. A02/A15 are concurrent correctness
+Near-term order: A03 inheritance and broader metadata/edge types → A04/A05
+reference and broader typed data → A06–A08 declaration and contract editing
+→ A10/A11 graph coverage. The isolated A07 deletion/Undo slice is verified;
+linked and authored-project retirement must obtain stronger dependency proof. A02/A15 are concurrent correctness
 gates on every slice, not deferred cleanup. Do not stop at this inventory:
-the current implementation includes A03/A05 navigation/reference code and
-tests, and subsequent commits must advance a concrete acceptance target.
+the current implementation includes the A03/A05 navigation/reference, A03
+metadata/relationship and closed A07 isolated lifecycle code and tests.
+Subsequent commits must advance a concrete acceptance target.
 
 ### Current verified Linux checkpoint
 
@@ -132,3 +134,12 @@ children. Native Windows for this slice is still outstanding. Existing
 15/405 scalar save frame remains 226 bytes; selected open response is
 544 bytes for both (changed from 458 due to the direct relation link).
 Warm reopen median 3.05/3.05 ms; durable ack 4.9/5.15 ms.
+
+Latest semantic feature checkpoint: existing/new metadata and independent
+classification, native local use/contain edge lifecycle and closed isolated
+retirement/Undo are exercised by the three corresponding native acceptance
+sections. Final cumulative Linux run 36 PASS / two PERF / 660.8s; zero
+ordinary compiler/source/DLL access and zero remaining test descendants.
+Confirmed scalar Save journal size remains 226 bytes at 15/405 objects.
+Admission timing was noisier/slower than the prior checkpoint; no speedup
+claim. Native Windows execution remains a separate gate.

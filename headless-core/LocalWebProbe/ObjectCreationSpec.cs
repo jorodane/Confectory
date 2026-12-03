@@ -88,7 +88,7 @@ internal sealed class ObjectCreationSpec
             }
         }
     }
-    static bool References(Element row,string id)
+    internal static bool References(Element row,string id)
     {
         bool Datum(SchemaDatum datum)=>datum.Reference==id||
             (datum.Items?.Any(Datum)??false)||(datum.Members?.Values.Any(Datum)??false);

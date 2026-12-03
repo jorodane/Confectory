@@ -106,6 +106,7 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
+  if(field.row.semanticRetired&&field.name!=='$semantic-presence')return false;
   if(field.type==='insert-code')
     return !field.removed&&field.saved.value===null&&field.slotGuards.every(name=>field.row.fields.get(name)?.saved.value===true);
   if(field.bindingForm)
@@ -132,7 +133,7 @@ function render(field){
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite;
-  field.availability.textContent=active?'':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
+  field.availability.textContent=active?'':field.row.semanticRetired?'삭제된 선언 · 확정 내용 및 초안 보존':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.approve.disabled=field.deny.disabled=!connected||field.row.closing||field.row.closeUncertain;
   field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
@@ -142,6 +143,7 @@ function render(field){
     field.confirmed.textContent='그래프 리비전 '+field.saved.graphRevision;
   }
   if(field.graph)field.graph.textContent=JSON.stringify(field.saved.graph,null,2);
+  if(field.name==='$semantic-presence')field.save.textContent=field.input.value==='true'?'선언 그룹 Undo 저장':'선언 삭제 저장';
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
@@ -471,6 +473,11 @@ function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
   const group=isSchema(saved.type)||['object-create','function-create','semantic-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
+  if(name.startsWith('$use:'))label.textContent='사용 관계 · '+name.slice(5);
+  if(name.startsWith('$contain:'))label.textContent='포함 관계 · '+name.slice(9);
+  if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
+  if(name==='$description')label.textContent='현재 선언 설명';
+  if(name==='$editor-folder')label.textContent='분류 위치 (빈 값 = 최상위)';
   if(name==='$graph')label.textContent='Blueprint 그래프 (확정 구조)';
   if(name==='$serial-group')label.textContent='직렬 부수 효과 셀 그룹';
   if(saved.type==='target-body')label.textContent='전용 구현 추가 · '+name.slice('body:'.length)+' (공통 계약 유지)';
@@ -501,6 +508,11 @@ function addField(row,name,saved){
   }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','insert-code','target-body'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
+  if(saved.folderChoices){
+    const list=document.createElement('datalist');list.id='folder-'+row.id.replace(/[^A-Za-z0-9]/g,'_');
+    for(const id of saved.folderChoices)if(id)list.append(new Option(id,id));
+    input.setAttribute('list',list.id);label.append(list);
+  }
   let schema=null,objectForm=null,functionForm=null,semanticForm=null;
   if(saved.type==='semantic-create'){
     label.textContent='새 카테고리 / 개념';
@@ -684,6 +696,19 @@ function drainEvents(){
   }
   deferred.push(...waiting);
 }
+function renderNavigation(row,edges){
+    row.card.querySelector('.semantic-navigation')?.remove();
+    if(edges?.length){
+      const navigation=document.createElement('nav');navigation.className='semantic-navigation';navigation.setAttribute('aria-label','선언 관계');
+      const caption=document.createElement('small');caption.textContent='선언 관계 (분류 · 상속 · 참조 · 포함 별도)';navigation.append(caption);
+      const names={'editor-folder':'분류 위치','classified-member':'분류된 선언','extends':'상속 부모','derived':'상속 자식','use':'참조 / 사용','used-by':'사용하는 선언','contain':'포함','contained-by':'포함한 선언','module':'모듈','module-user':'모듈 이용','include':'모듈 포함','included-by':'모듈 포함한 선언','implements':'구현하는 함수','implementation':'구현'};
+      for(const edge of edges){
+        const link=button((names[edge.relationKind]||edge.relationKind)+' · '+edge.id,()=>openObject(edge.id));
+        link.dataset.relation=edge.relationKind;link.dataset.navId=edge.id;navigation.append(link);
+      }
+      row.card.append(navigation);
+    }
+}
 async function openObject(id){
   if(!connected||windows.has(id)||openingIds.has(id))return;
   const order=nextPanelOrder++;
@@ -699,7 +724,7 @@ async function openObject(id){
     const title=document.createElement('h3');title.textContent=id;
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.textContent=' · '+response.entry.kind+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent=response.schema;title.append(schemaLabel)}
-    const row={id,card,order,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
+    const row={id,card,order,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const close=button('닫기',async()=>{
       if(row.closing||!connected)return;
       if(busy(row)&&!(row.closeUncertain&&![...row.fields.values()].some(f=>f.dirty||f.pending))){status('초안을 먼저 취소하거나 제안 완료를 기다리세요.');return}
@@ -715,15 +740,23 @@ async function openObject(id){
       }
     });
     card.append(title,close);
-    if(response.navigation?.length){
-      const navigation=document.createElement('nav');navigation.className='semantic-navigation';navigation.setAttribute('aria-label','선언 관계');
-      const caption=document.createElement('small');caption.textContent='선언 관계 (분류 · 상속 · 참조 · 포함 별도)';navigation.append(caption);
-      const names={'editor-folder':'분류 위치','classified-member':'분류된 선언','extends':'상속 부모','derived':'상속 자식','use':'참조 / 사용','used-by':'사용하는 선언','contain':'포함','contained-by':'포함한 선언','module':'모듈','module-user':'모듈 이용','include':'모듈 포함','included-by':'모듈 포함한 선언','implements':'구현하는 함수','implementation':'구현'};
-      for(const edge of response.navigation){
-        const link=button((names[edge.relationKind]||edge.relationKind)+' · '+edge.id,()=>openObject(edge.id));
-        link.dataset.relation=edge.relationKind;link.dataset.navId=edge.id;navigation.append(link);
-      }
-      card.append(navigation);
+    renderNavigation(row,response.navigation);
+    if(response.relationChoices&&canWrite){
+      const picker=document.createElement('section');picker.className='relation-picker';
+      const kind=document.createElement('select');kind.dataset.part='relation-kind';kind.append(new Option('사용','use'),new Option('포함','contain'));
+      const destination=document.createElement('input');destination.dataset.part='relation-target';destination.placeholder='Namespace::Declaration';
+      const list=document.createElement('datalist');list.id='relation-'+row.id.replace(/[^A-Za-z0-9]/g,'_');destination.setAttribute('list',list.id);
+      for(const id of response.relationChoices)list.append(new Option(id,id));
+      picker.append(kind,destination,list,button('관계 편집',()=>{
+        const field='$'+kind.value+':'+destination.value;
+        if(!destination.value||row.closing||row.semanticRetired)return;
+        if(!row.fields.has(field)){
+          addField(row,field,{version:0,value:false,type:'bool',canWrite:true,graph:null});
+          clean(row.fields.get(field));renderAffected(row.fields.get(field));
+        }
+        row.fields.get(field).input.focus();
+      }));
+      card.append(picker);
     }
     for(const [name,saved] of Object.entries(response.fields))addField(row,name,saved);
     for(const field of row.fields.values())clean(field);
@@ -775,6 +808,9 @@ $('open').onclick=()=>openObject($('objects').value);
 $('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};
 function target(field,version){return {id:field.row.id,field:field.name,version}}
 async function propose(field){
+  if(field.name==='$semantic-presence'&&[...field.row.fields.values()].some(other=>other!==field&&other.dirty)){
+    field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
+  }
   if(!connected||field.row.closing||field.row.closeUncertain||field.pending||field.incoming||!field.dirty||!available(field))return;
   if((field.type==='compound'||field.type==='cell-presence'&&field.input.value==='false')&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
@@ -905,6 +941,14 @@ function declarationDraftClaims(field){
   return [];
 }
 function handle(event){
+  if(event.kind==='semantic-presence'){
+    const row=windows.get(event.id);if(row){row.semanticRetired=!event.present;row.card.dataset.retired=String(row.semanticRetired);renderRow(row)}
+    return;
+  }
+  if(event.kind==='navigation-updated'){
+    const row=windows.get(event.id);if(row)renderNavigation(row,event.navigation);
+    return;
+  }
   if(event.kind==='schema-updated'){
     if((schemaEditBootstrap.get(event.schema.name)?.version??-1)<=event.schema.version)
       schemaEditBootstrap.set(event.schema.name,event.schema);
@@ -1045,6 +1089,12 @@ function handle(event){
     return;
   }
   let field=row.fields.get(event.field);
+  if(!field&&(event.field?.startsWith('$use:')||event.field?.startsWith('$contain:'))){
+    if(event.kind==='proposal'&&event.vote)
+      call('/api/vote',{proposal:event.proposal,id:event.id,field:event.field,version:event.version,approve:true}).catch(e=>status(e.message));
+    else if(event.kind==='committed')publishDynamic(row,event.field,{version:event.version,value:event.value,type:'bool'});
+    return;
+  }
   if(!field&&semanticForm&&(semanticForm.pending?.targetField===event.field||semanticForm.incoming?.targetField===event.field))field=semanticForm;
   if(!field&&functionForm&&(functionForm.pending?.targetField===event.field||functionForm.incoming?.targetField===event.field))field=functionForm;
   if(form&&event.kind==='committed'&&event.type){
@@ -1077,7 +1127,8 @@ function handle(event){
     if(!event.vote){field.state.textContent=event.participant+' · 대상 제안';return}
     // Only this browser knows if its own unsaved field overlaps.
     const affected=event.affected||[{field:event.field}];
-    const dirty=affected.some(item=>field.row.fields.get(item.field)?.dirty);
+    const dirty=affected.some(item=>field.row.fields.get(item.field)?.dirty)||
+      field.name==='$semantic-presence'&&[...row.fields.values()].some(other=>other!==field&&other.dirty);
     field.incoming={id:event.proposal,version:event.version,needsDecision:dirty,sent:false};
     field.state.textContent=event.participant+' · '+(dirty?'겹치는 초안':'자동 통과');
     renderAffected(field);

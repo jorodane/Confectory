@@ -218,3 +218,47 @@ warm open response 544 bytes, Save response 132 bytes, durable journal frame
 durable acknowledgement 5.3/5.65 ms. Linux syscall audit passed (zero
 ordinary project source opens after readiness, compiler process or project
 DLL opens). These timings are Linux results, not a new Windows native test.
+
+### Existing semantic metadata, classification, relationship and isolated lifecycle
+
+- `semantic-creation` additionally creates and reconstructs a direct relation
+  between two newly created declarations with no preexisting semantic nodes,
+  and refuses deletion in the authored integrated scope.
+- `semantic-metadata`: existing and newly created local description/folder
+  Save; same-group/namespace and cycle refusal; root/cross-category movement;
+  live forward/reverse navigation while contain/use/extends remain unchanged;
+  client-local same-field conflict, stale/permission refusal; source-offline
+  restart and exact native literal reconstruction.
+- `semantic-relationships`: actual local native use/contain controls,
+  independent edge identity and peer draft conflict, ordinary use cycles
+  allowed, containment and inheritance-mediated cycles refused, stale and
+  role refusal; removal and restore across restart, exact retained comment
+  and independent relation in the actual Build output.
+- `semantic-lifecycle`: the closed literal-only proof admits isolated imported
+  and created Category/Concept declarations for whole-group retirement.
+  A referenced node is refused. Peer rebuttal does not write; consent
+  preserves the parked local draft. A single confirmed presence change
+  retires the stable ID, disables edits and omits the declaration from
+  private Build; single Undo restores identity and latest description
+  after an offline restart. Unrelated field edits and original source
+  remain unchanged. Integrated authored retirement remains unavailable.
+
+Focused Linux sections passed (metadata 21.2s, relationships 25.7s,
+lifecycle 21.6s). Final cumulative Linux entry point: **36 PASS / two PERF /
+660.8s**, 64 adopted processes reaped, zero remaining. An earlier full
+candidate with the same three feature sections passed 36 / 515.0s.
+The final implementation eliminates the extra structural inventory walk
+when the approved initial project contains no local semantic declaration:
+the only eligible future edges then connect newly created declarations
+whose structural state is indexed at confirmation. The expanded creation
+scenario verifies this path.
+
+Performance is not claimed improved: the final full run observed later
+admission than the prior checkpoint (15/405 objects 1368/1806ms versus
+819/1335ms), and a focused repeat observed 990/2041ms. These are noisy
+unpaired runs, not an attributed regression or speedup. Final median warm
+reopen 5.85/4.8ms and durable ack 10.95/8ms; 544-byte selected open response,
+132-byte Save response and 226-byte journal frame remained identical for
+15/405 objects. Linux syscall tests confirm no compiler process, project
+DLL opens or original source opens after readiness. Native Windows runtime
+execution of these new slices is not established by a win-x64 build.

@@ -2739,7 +2739,7 @@ typed use/contain, modules and implementation relations, plus explicit valid
 same-namespace/same-group Browser classification from `editorFolder`.
 No navigation edge is inferred as a physical folder or rewritten source.
 Links open independently authorized declarations by ID; category/concept
-definitions remain read-only in this slice.
+definitions are admitted as direct semantic declarations (the later metadata and relation slices below add writable local targets).
 
 Existing explicit single object-reference fields in local leaf objects can
 be changed using an actual typed target selector. The admitted reference
@@ -2758,7 +2758,7 @@ them requires explicit new admission, never silent migration.
 This currently applies to the integrated admitted, immutable reference
 topology. Newly created objects are not added to reference choice sets;
 function/compound/multiple references, missing local override, general
-category rename/move, and mutation of reference-target topology
+category rename, and mutation of reference-target topology
 are separate work. See the [reconstruction roadmap](../RECONSTRUCTION_ROADMAP.md).
 
 
@@ -2782,8 +2782,76 @@ build tree, verifies it against the parsed Registry and leaves the original
 source unchanged. Registration alone does not add an `always` request.
 The accepted local name and source path must not collide with an existing
 declaration or another creation. No compiler or original-source scan is
-introduced into Save. Existing declaration description mutation, moves /
-classification, relationship and inheritance edits, deletion and group
-changes are not yet enabled. New creation is not a general raw declaration
+introduced into Save. Existing declaration metadata, classification and a bounded relationship/lifecycle path are described in the next sections. General inheritance edits and group changes are not yet enabled. New creation is not a general raw declaration
 editor. The automatic acceptance includes `--section=semantic-creation`;
 run the same complete .NET acceptance command for regression coverage.
+
+
+### Direct semantic metadata, classification and relationships
+
+For admitted local Category/Concept declarations (existing and created),
+the same detail panel exposes **현재 선언 설명** and **분류 위치**. A
+description must be a direct local description (or a non-inherited empty
+one), bounded as before. A folder value is a stable same-namespace,
+same-Browser-group category ID; empty means explicit root. The indexed
+current folder chain must be valid and acyclic at submission/replay.
+Invalid existing/unknown classifications are not silently repaired.
+A folder move never changes the declaration's use, contain or inheritance
+edges. Only confirmed forward/reverse classification links update open
+panels.
+
+The **관계 편집** control selects a local Category/Concept destination
+and the native `use` or `contain` relation; it opens an independent
+Boolean edge field. A false value removes the direct edge, true adds or
+restores it. Native direct ordinary use cycles are allowed. Containment
+addition traverses only the indexed reachable structural graph, including
+native parent/module/include/compound-schema paths; a structural cycle or
+unknown path is rejected before commit. Same-edge drafts remain local
+until proposal approval. Other eligible edge edits merge independently;
+the server validates the current graph again at the durable commit.
+Reader/registered-pack ownership remains read-only. Existing ambiguous
+duplicate edges, nonsemantic destinations and inheritance mutation are
+not enabled. The navigation projection updates the source and reverse
+links only after confirmation.
+
+The approved source provides the initial field/edge versions. The
+original declaration registration and creation receipt are unchanged;
+old journal frames replay from this deterministic initial projection.
+Regenerate any previously exported **authored Build approval** for
+the exact current state, since the new initial metadata targets are part
+of its digest. Explicit Build applies exact native statement/literal
+edits in its private tree, preserving unrelated source/trivia and using
+the existing Registry and Builder verification. No source write,
+compiler, or full project rescan in ordinary Save.
+
+### Isolated semantic deletion and single group Undo (closed proof only)
+
+In the existing closed `--schema-object-create=...` approved scope
+with admitted semantic declarations, the ordinary metadata/relationship
+path above also applies. The same closed proof used by previous object
+retirement must hold: literal-only authored body, no external project
+pack or opaque/evolving authored code, known metadata only. A local
+declaration must be isolated: not a manifest root, no known baseline
+incoming/outgoing declaration relationship or unresolved metadata,
+no current folder parent/children or active semantic edge. This
+deliberately conservative proof continues to exclude a declaration with
+an originally recorded semantic dependency after that edge is removed.
+
+A writable **선언 전체** presence control explicitly deletes the
+whole eligible declaration as one journal transaction. Its stable ID
+remains reserved; the catalog shows a distinct retired declaration,
+the editor retains confirmed metadata and parked local drafts, and
+ordinary field edit/relationship creation is blocked while retired.
+Reopen/restart exposes the archived presence control. One explicit group
+Undo restores the same declaration and latest confirmed metadata.
+The private explicit build omits the retired registration/source and
+reconstructs it after restore; no original file is deleted.
+Neighboring declarations and independent saves are unchanged.
+Integrated authored projects do not have the closed proof, so deletion
+there remains unavailable. A linked category/subtree, general reference
+rebind/dependency retirement, and arbitrary authored code analysis are
+not implemented by this narrow isolated-declaration operation.
+
+The cumulative C# entry point includes focused sections
+`semantic-metadata`, `semantic-relationships`, and
+`semantic-lifecycle`, all using actual independent Chromium sessions.

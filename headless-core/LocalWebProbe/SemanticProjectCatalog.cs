@@ -18,7 +18,7 @@ internal sealed class SemanticProjectCatalog
     static readonly JsonSerializerOptions Indented=new(JsonSerializerDefaults.Web){WriteIndented=true};
     readonly bool approved;
     SemanticProjectCatalog(bool approved)=>this.approved=approved;
-    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound)
+    public static SemanticProjectCatalog Admit(ReconstructionInputs? inputs,OverlayCompound? compound,bool semanticScope=false)
     {
         var catalog=new SemanticProjectCatalog(inputs?.Selection is not null);
         if(inputs?.Selection is { } selection)
@@ -49,7 +49,7 @@ internal sealed class SemanticProjectCatalog
                     catalog.provenance.Add(id,(manifest.Namespace,ownership,declaration.Parent is not null));
                     object? view=locator.Kind switch
                     {
-                        "category" or "concept" when integrated=>new {id,kind,description=declaration.Description,
+                        "category" or "concept" when integrated||semanticScope=>new {id,kind,description=declaration.Description,
                             parent=declaration.Parent,browserGroup=BrowserGroup(declaration),
                             explicitFolder=StringMetadata(declaration,"editorFolder"),
                             uses=declaration.Uses.Select(edge=>new{edge.Id,edge.Kind}).ToArray(),
@@ -70,7 +70,7 @@ internal sealed class SemanticProjectCatalog
                     if(view is not null)catalog.definitions.Add(id,new(1,Text(view)));
                 }
             }
-            if(integrated)catalog.IndexRelations(declarations);
+            if(integrated||semanticScope)catalog.IndexRelations(declarations);
         }
         if(compound is not null)catalog.kinds[compound.ObjectId]="blueprint";
         return catalog;
@@ -111,6 +111,40 @@ internal sealed class SemanticProjectCatalog
                 PackPaths.Namespace(id)==PackPaths.Namespace(folder)&&BrowserGroup(e) is { } group&&BrowserGroup(category)==group)
                 Edge(id,folder,"editor-folder","classified-member");
         }
+    }
+    // Direct classification projection only; leave inheritance and semantic
+    // relation lists unchanged. Reverse adjacency is maintained locally.
+    public void MoveClassification(string id,string folder)
+    {
+        if(relations.TryGetValue(id,out var outgoing))
+        {
+            foreach(var prior in outgoing.Where(edge=>edge.RelationKind=="editor-folder").ToArray())
+                if(relations.TryGetValue(prior.Id,out var reverse))
+                    reverse.RemoveAll(edge=>edge.RelationKind=="classified-member"&&edge.Id==id);
+            outgoing.RemoveAll(edge=>edge.RelationKind=="editor-folder");
+        }
+        if(folder.Length==0)return;
+        if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
+        if(!relations.TryGetValue(folder,out var back))relations.Add(folder,back=[]);
+        forward.Add(new("editor-folder",folder,kinds[folder]));
+        back.Add(new("classified-member",id,kinds[id]));
+    }
+    public void SetRelationship(string id,string relation,string destination,bool present)
+    {
+        string reverseKind=relation=="contain"?"contained-by":"used-by";
+        if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
+        if(!relations.TryGetValue(destination,out var back))relations.Add(destination,back=[]);
+        forward.RemoveAll(edge=>edge.RelationKind==relation&&edge.Id==destination);
+        back.RemoveAll(edge=>edge.RelationKind==reverseKind&&edge.Id==id);
+        if(present){forward.Add(new(relation,destination,kinds[destination]));back.Add(new(reverseKind,id,kinds[id]));}
+    }
+    public JsonElement SemanticDefinition(string id,bool editableDescription,bool editableFolder)
+    {
+        var value=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(definitions[id].Value.GetString()!)!;
+        if(editableDescription)value.Remove("description");
+        if(editableFolder)value.Remove("explicitFolder");
+        value.Remove("uses");value.Remove("contains"); // live navigation is authoritative
+        return Text(value);
     }
     public Relation[] Navigation(string id,Func<string,bool> visible)=>
         relations.TryGetValue(id,out var edges)?edges.Where(edge=>visible(edge.Id)).Distinct()
