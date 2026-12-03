@@ -39,7 +39,7 @@ internal static class OverlayBuild
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
                 (target, data) => creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
-                    TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes()) &&
+                    TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true),
                 () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state), createTarget: (target,value) => dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true, onApplied: commit=>{creation?.ObserveApplied(commit);blueprints.ObserveApplied(commit);});
             if (journal.Revision != revision)
@@ -198,7 +198,7 @@ internal static class OverlayBuild
             var deleted = creation?.ImportedDeleted(journal) ?? [];
             var deletedIds=deleted.ToHashSet(StringComparer.Ordinal);
             var edits = descriptors.Where(pair => !deletedIds.Contains(pair.Key.ObjectId) && pair.Value.Writable && pair.Value.Type is not (OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
-                .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone(), pair.Value.EnumId))
+                .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone(), pair.Value.EnumId,pair.Value.ReferenceSchema))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
             var schemas = captured.Selection is { DynamicFields: true } ? new DynamicSchemaTargets(baseline, descriptors).Additions(journal).ToArray() : captured.SchemaAddTargets().Select(target => (Target: target, Value: journal.Get(target.Target).Value.Clone()))
@@ -235,10 +235,13 @@ internal static class OverlayBuild
             foreach (var edit in values)
             {
                 var read = new LegacyRead(manifest, rawReader: ReadCaptured);
-                var (objectPath, objectBytes) = LegacyScalarEdit.Prepare(read, edit.Key.ObjectId, edit.Key.FieldId, edit.After,edit.EnumId);
+                var (objectPath, objectBytes) = edit.ReferenceSchema is null?
+                    LegacyScalarEdit.Prepare(read, edit.Key.ObjectId, edit.Key.FieldId, edit.After,edit.EnumId):
+                    LegacyDirectDataEdit.Prepare(read,edit.Key.ObjectId,edit.Key.FieldId,edit.After);
                 var changes = new Dictionary<string, byte[]>(StringComparer.Ordinal) { [objectPath] = objectBytes };
                 var candidate = new LegacyRead(manifest, changes, ReadCaptured);
-                LegacyScalarEdit.VerifyEdits(candidate, changes,edit.EnumId);
+                if(edit.ReferenceSchema is null)LegacyScalarEdit.VerifyEdits(candidate, changes,edit.EnumId);
+                else LegacyDirectDataEdit.Verify(read,candidate,edit.Key.ObjectId,edit.Key.FieldId,edit.After,objectPath,objectBytes);
                 File.WriteAllBytes(objectPath, objectBytes);
                 files[objectPath] = objectBytes;
             }
@@ -336,8 +339,12 @@ internal static class OverlayBuild
             VerifyFiles();
             var snapshot = new LegacyRead(manifest, rawReader: ReadCaptured);
             foreach (var edit in values)
-                if (!JsonElement.DeepEquals(snapshot.Registry!.Get(edit.Key.ObjectId, "object").Data[edit.Key.FieldId].Scalar!.Value, edit.After))
-                    throw new InvalidDataException("Reconstructed scalar does not match confirmed revision");
+            {
+                var datum=snapshot.Registry!.Get(edit.Key.ObjectId,"object").Data[edit.Key.FieldId];
+                if(edit.ReferenceSchema is null?!JsonElement.DeepEquals(datum.Scalar!.Value,edit.After):
+                    datum.Kind!="reference"||datum.Reference!=edit.After.GetProperty("$ref").GetString())
+                    throw new InvalidDataException("Reconstructed data does not match confirmed revision");
+            }
             foreach(string id in importedDeleted)
                 if(snapshot.Snapshot.Elements.Any(row=>row.Declaration.Id==id))
                     throw new InvalidDataException("Removed imported object was reconstructed");

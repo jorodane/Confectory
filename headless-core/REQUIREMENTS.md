@@ -43,3 +43,9 @@ demonstrates a single loaded registry, permission-filtered schema bootstrap,
 per-object reads, scoped Save and confirmed delta delivery to independent
 browser contexts. It is synthetic loopback-only, not production networking,
 existing editor integration, or Windows validation.
+
+The complete reconstruction/parity goal and ordered implementation ledger are
+tracked in [RECONSTRUCTION_ROADMAP.md](RECONSTRUCTION_ROADMAP.md). The earlier
+Windows-unverified rows above refer to the scoped direct-write prototype, not
+the later approved overlay's owner-reported native Windows acceptance at
+8829830b. New feature slices still require their own platform evidence.

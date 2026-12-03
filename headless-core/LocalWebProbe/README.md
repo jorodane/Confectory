@@ -2729,3 +2729,34 @@ binding live ObjectModel handles or constructing a Module provider.
 Those lifetimes, nominal signature creation in the browser, arbitrary
 nominal constants and nonserial/complex port bindings remain deferred.
 Native Windows execution remains separate from the win-x64 build.
+
+### Admitted semantic navigation and reference values
+
+Integrated approved admission now accepts native category and concept
+declarations. The catalog can filter visible declarations by kind and stable
+ID. A selected declaration exposes separately labelled direct inheritance,
+typed use/contain, modules and implementation relations, plus explicit valid
+same-namespace/same-group Browser classification from `editorFolder`.
+No navigation edge is inferred as a physical folder or rewritten source.
+Links open independently authorized declarations by ID; category/concept
+definitions remain read-only in this slice.
+
+Existing explicit single object-reference fields in local leaf objects can
+be changed using an actual typed target selector. The admitted reference
+choices reuse the native Registry/SchemaContracts semantics, including
+inherited/derived schema and direct dependency validation; the server
+validates the submitted `$ref` against that index. No draft values are sent
+in proposals. Confirmed reference data is a stable declaration ID, not a live
+CLR handle. Restricted observers do not receive the reference field or
+candidate list; full-role readers may inspect but not edit. Inherited and
+external owners remain read-only. Explicit Build reconstructs the exact
+reference token with the existing direct-data verifier, and the final native
+linked catalog contains the selected reference. Existing older journal
+baselines without this projection stay compatible; enabling references on
+them requires explicit new admission, never silent migration.
+
+This currently applies to the integrated admitted, immutable reference
+topology. Newly created objects are not added to reference choice sets;
+function/compound/multiple references, missing local override, general
+category creation/rename/move, and mutation of reference-target topology
+are separate work. See the [reconstruction roadmap](../RECONSTRUCTION_ROADMAP.md).

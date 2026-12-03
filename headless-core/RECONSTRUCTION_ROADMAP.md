@@ -1,0 +1,134 @@
+# Reconstructed Confectory: implementation and parity ledger
+
+Goal: reconstruct the **entire existing functional engine/editor surface**, then
+finish the outstanding product requirements. The reconstructed core is the
+authoritative data/command layer; the previous editor and prototypes are
+references and test oracles, **not** a replacement implementation. Neither a
+successful legacy test nor a visible mockup is proof that the reconstructed
+path implements a feature.
+
+Order: **A local core → B functional editor → C local collaboration →
+D internet/integration**. Work can be split into independently verified
+vertical slices. Ordinary owner Save must commit only confirmed semantic
+deltas; no whole-project scan, recompilation, DLL loading, or self-Review.
+Drafts stay client-local. Explicit Build reconstructs a particular confirmed
+revision into isolated output; no original source write. The older mockup's
+Save/Confirm simulation does not override this subsequently clarified design.
+
+## Inputs and evidence
+
+- Native grammar, semantic identity, dependencies and build: [FORMAT](../docs/FORMAT.md),
+  [TECHNICAL_DESIGN](../docs/TECHNICAL_DESIGN.md),
+  [REQUIREMENT_TEST_MAP](../docs/REQUIREMENT_TEST_MAP.md).
+- Reconstructed subfeatures: [REQUIREMENTS](REQUIREMENTS.md),
+  [LEGACY_FORMAT](LEGACY_FORMAT.md), [LocalWebProbe](LocalWebProbe/README.md),
+  [NativeAcceptance coverage](NativeAcceptance/COVERAGE.md).
+- Legacy functional/UI inventory: [EDITOR_SPEC_IMPLEMENTATION_MAP](../docs/EDITOR_SPEC_IMPLEMENTATION_MAP.md),
+  [V480_REMAINING_WORK](../docs/V480_REMAINING_WORK.md),
+  [V536_REMAINING_BACKEND_MAP](../docs/V536_REMAINING_BACKEND_MAP.md),
+  [V536_REMAINING_ACCEPTANCE](../docs/V536_REMAINING_ACCEPTANCE.md),
+  [V666_ACCEPTANCE](../docs/V666_ACCEPTANCE.md),
+  [V821_UI_BASELINE](../docs/V821_UI_BASELINE.md) and
+  [V821_CELL_REMOVAL_CONTRACT](../docs/V821_CELL_REMOVAL_CONTRACT.md).
+  Existing legacy backend packs are under `packs/` and their actual examples
+  under `examples/`; those consumers must be ported/connected, not called
+  parity merely because they still exist.
+- UI reference: read the preserved `reference/site-ui/Confectory-Editor-Prototype-v666.zip`
+  README (project shell, role/worker/office, browser/detail windows, schema,
+  tables, augment, Review, Yogi, Run), and use the later v821 behavior as
+  documented in V821_UI_BASELINE. The actual v821 archive is not present in
+  this checkout's reference directory; exact pixels/assets remain an
+  independent verification gate. UI mock state is not a backend requirement.
+- 8829830b: owner-reported actual Windows test, 29 PASS / 402.9s, including
+  administrator-group default owner detection and refusal. Linux native
+  acceptance and actual Windows results must remain separate; new slices
+  require separate native Windows verification, not cross-build alone.
+
+Legend: **Verified slice** = stated scope exercised in reconstructed path,
+not blanket parity. **Partial** = some real behavior, remaining explicit.
+**Open** = no corresponding reconstructed product behavior verified.
+**Decision/authorization** = requires semantic or external-use approval,
+not silent assumption. Each row has an acceptance target; widen only after
+the previous narrow scope's evidence and regression are known.
+
+## A. Local core (first priority)
+
+| ID/legacy authority | Reconstructed evidence now | Required next acceptance |
+|---|---|---|
+| A01 project/pack identities, admission and registries — CORE01, DECL01, ID01, LINK01 | Verified slice: initialized project, exact captured existing format, disjoint explicit root, multiple registered packs, portable/Windows/Linux target mappings and dependencies. | General admitted format, pack manager/install/version operations and standalone/package selection remain partial. Test every original declaration kind/target and typed error; keep source read-only. |
+| A02 saved state and confirmed journal — owner Save, LOCAL01–03 | Verified slice: per-target revisions, atomic grouped changes, byte checksums, restart, exact build input proof; 15/405 synthetic ordinary warm reads/saves, native Windows reported at 8829830b. | General multi-target transaction/Undo and snapshots/compaction/export with explicit ownership and fault recovery; no whole-tree write on routine Save; no automatic migration or original merge. |
+| A03 semantic catalog / namespace search / category and concept — V480, V536 Browser folders | Verified slice: existing category/concept admission, selected direct use/contain/extends/module/implementation edges and explicit same-group classification, stable-ID filtering/navigation. Existing scalar/schema/function/Blueprint catalog. | **Next:** atomic creation of category/concept with native registrations and name reservation; then explicit metadata/description and editorFolder moves with same-owner/group and cycle validation; explicit inheritance changes separately, not folder moves. Rename/display name, safe delete/restore, pack and dynamic relation index. |
+| A04 inherited data and typed values — INHERIT01, SCHEMA_CONTRACT, V666 types | Partial: local leaf int/string/bool and mapped enum confirmed edits; inherited/external inspection. Separate legacy core direct writable primitive/reference. | Reference overrides only with exact origin and schema, defaults, long/float/double + finite/range, multiple arrays, nested compound values and compound references. Use original typed transport and schema validator; never invent live CLR objects from serialized IDs. |
+| A05 stable reference edit — FORMAT, V666_TYPED_REFERENCES | Verified slice: admitted existing explicit single object references, valid schema/derived target and direct dependency, restricted observer hides values/options, two browser conflict/stale, prior revision replay and real Build. | Function-typed provider reference, lists/compound reference editing, new-object options, inheritance/default override, exact removal guards and reference index across all dynamic declarations. |
+| A06 schema definitions and effective lifecycle — V536 information/defaults, V666 native schema contracts | Partial: named primitive field add, new schemas/objects, shared consumer evolution, closed proof delete/Undo, new initialized schema reuse. | Complete field cardinality/kind/type/default edits, inheritance and cross-context schema consumers; exact native ABI change invalidation, object-only own Save, conflicts and atomic affected values. |
+| A07 element lifetime/structural transactions — V536 retirement, DEC2 | Partial: local primitive object creation, eligible imported delete/grouped Undo with closed proof, schema field tombstones. | Category/concept/function/module/Kind/schema lifecycle; identity preserving relocation/display label, dependent references and owner registration, explicit destructive protection. Unknown usages remain rejected; define safe replacement with exact affected set. |
+| A08 functions, contracts, provider/module — CONTRACT01/02, MODULE01/02, V666 retained callers | Partial: primitive typed local function/common implementation, target variants, existing typed nominal enum/struct/interface, real module/provider in standalone core. | Incremental shared contract/provider editing, function contract change with existing caller/rebind, module include/require/default/explicit and inherited provider selection, reference/return/out/ref semantics; actual final/partial Compile tests. |
+| A09 compile/build/cache — TARGET01 TOOL01 GRAPH01 CACHE01 | Partial: explicit per-function compile incl supported Blueprint closure, target/fallback, last-good on failure, final legacy Builder on private confirmed tree. | General per-function selected-target dependency closure with incremental contract reuse; full final Pack artifact strategy/reuse; native dependency/target handling, source approval, runtime package boundaries. Do not claim final rebuild cost is ordinary Save cost. |
+| A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs and actual Build. | Existing complete graph profile: branch/switch/loop where supported, move/drag between eligible scopes and branch transfer, composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
+| A11 Blueprint property and native ABI — V666 fields, nested property review | Partial standalone core executes synchronous ObjectModel property get/set and authored node; overlay graph source edits explicit. | Node-time property receivers/field identities, typed storage/multi/compound/list, native contract and special pins, retained C# boxes/copy/forwarding/all target contexts, async execution/branch parity. Reuse original Builder and exact type contracts. |
+| A12 definition source/text, local history — V2 text recovery, V536 mixed Save | Partial: actual C# body and node text edits, invalid text accepted, explicit build failure retains prior artifact; checksum/replay and passive history. | Complete raw declaration editing with exact semantic delta, mixed owner/header/body/field atomic commit, rename/rebind, durable Undo/redo, unsaved/session recovery. Own local Save never invokes Review. |
+| A13 runtime instances and mods — ObjectModel, runtime-base, MOD_EXTENSION_BOUNDARY | Partial: standalone precompiled behavior and separate data instances, real typed CLR contracts, explicit Build/Run; metadata records no mod loader. | Existing runtime owner/instance APIs, stage/View lifecycle, object reference binding, mod enable/opt-in boundary; extend only settled mod policies. Threading/async/ABI and lifetime require original semantics. |
+| A14 runtime/build target packs and actual device execution — project-execution, frame-control, render-input, BaseUI, window, physics, audio | Open reconstructed integration; legacy pack/example evidence exists, not automatically ported. | Generic engine authoring and real target run with inputs/outputs, frame control, owner cleanup, 2D physics, rig/motion, audio/render surface, platform-specific targets and native display. Build artifacts separate from edit. |
+| A15 persistence/platform integrity | Partial: Linux trusted fixture validation and reported Windows overlay native run; explicit new file ownership, path/link rejection, journal partial tail recovery. | Same contract Windows/Linux across fresh+restart+faults, permission/file identity, child cleanup; optional Android/browser target actual execution separately. No power-loss claim without evidence. |
+
+## B. Functional editor / product composition (after local commands)
+
+| ID/legacy or prototype surface | Reconstructed status | Completion gate |
+|---|---|---|
+| B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Open beyond CLI initialization, opt-in host import and basic local browser. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
+| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial selected catalog/filter and links in probe. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
+| B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent browser panels, per-panel drafts/cross-window updates and role/store layout. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
+| B04 object/Info/Kind/Module properties and reference pickers | Partial native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
+| B05 function document / vertical cells / native preview | Partial probe tree/serial fields, actual native graph commands. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
+| B06 instant table / calculations / context actions | Open reconstructed; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
+| B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
+| B08 project information, chat/log UI, Run, navigation | Partial explicit CLI Build/Run, passive history; no product shell. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
+| B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
+| B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
+
+## C. Local collaboration and work management
+
+| ID | Reconstructed status | Completion gate |
+|---|---|---|
+| C01 permission and project session | Verified local synthetic read/write/limited, isolated contexts, no client role claim, owner-only server admission. | General real local session/identity/permission assignment, revocation and reconnect, strict least privilege across schemas/objects/content, per-project isolation. |
+| C02 target-only negotiation and confirmed delta | Verified local two browser overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
+| C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
+| C04 Worker/Helper and review | Open reconstructed product roles (legacy worker-tasks/change-set, v318/v424). | Explicit assigned scope, authoritatively reviewed Worker contributions separate from owner Save, report/accept/reject/Undo, lifecycle and failure; no automatic Worker approval or fabricated work. |
+| C05 local chat, participants, YogiBox, grievance, augment | Open reconstructed. | Actual local inbox/participant profiles, chat/log separation, real messages/status and acknowledgement, Yogi/augment/task delivery; preserve user-visible draft distinction. |
+
+## D. Internet/integration (after local trust and collaboration)
+
+| ID | Reconstructed status | Completion gate |
+|---|---|---|
+| D01 remote authenticated collaboration | Open, no production transport. | Approved identity/authentication, encrypted transport, service/project/role security, durable replay/reconnect, conflict and permission tests outside loopback. No automatic internet exposure. |
+| D02 Agent/AI integration, Helper/Worker | Open new integration; legacy agent-codex/responses and AI docs are references. | Explicit service consent and account connection, correct scopes/drafts, tool intent, rate/cost/usage and error handling; optional offline remains. No model/service call without authorization. |
+| D03 external sharing, marketplace and pack publication/install | Open; legacy pack-manager/plugin metadata and MOD_EXTENSION docs. | Signed/approved source identity, permissions, explicit install/export/publish, reversible version/ownership gates. Unsettled mod loader policy remains decision, not invented. |
+| D04 actual distribution/native device/hosted service | Authorization/environment gate. | Windows native full suite, Linux desktop, Android signing/install and browser deployment as applicable, packaging/upgrade/rollback. No development push to main or deployment without explicit authorization. |
+
+## Work protocol
+
+For each row: read the named legacy oracle and original design constraints;
+define the exact supported subset, implement through the reconstructed
+command/confirmed state, test with a real-format disposable project through
+the user entry point and independent clients, verify explicit actual Build
+where affected and compiler/DLL-zero ordinary Save. Record failure,
+unverified platforms and remaining cases as well as success. Keep
+`work/current` as the verified branch, no main or deployment. Do not transfer
+old editor state into the new core by replacing the architecture.
+
+Near-term order: A03 category/concept creation → classification/metadata
+command → A04/A05 reference and broader typed data → A06–A08 declaration and
+contract editing → A10/A11 graph coverage. A02/A15 are concurrent correctness
+gates on every slice, not deferred cleanup. Do not stop at this inventory:
+the current implementation includes A03/A05 navigation/reference code and
+tests, and subsequent commits must advance a concrete acceptance target.
+
+### Current verified Linux checkpoint
+
+A03/A05 vertical slice exercised by NativeAcceptance `semantic-navigation`
+and the unchanged full command: 32 PASS, two PERF, 443.7s; no ordinary
+compiler/project DLL or original-source opens after readiness, no remaining
+children. Native Windows for this slice is still outstanding. Existing
+15/405 scalar save frame remains 226 bytes; selected open response is
+544 bytes for both (changed from 458 due to the direct relation link).
+Warm reopen median 3.05/3.05 ms; durable ack 4.9/5.15 ms.

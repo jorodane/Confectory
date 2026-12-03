@@ -5,9 +5,11 @@ using Confectory.Headless.Core;
 using Confectory.Headless.Legacy;
 
 internal sealed record TargetProjectField(string Name, string Type, bool Writable, JsonElement Value,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? EnumId=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? EnumId=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ReferenceSchema=null);
 internal sealed record TargetProjectObject(string Id, TargetProjectField[] Fields);
-internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null)
+internal sealed record TargetProjectBaseline(string Name, string SourceAuthority, TargetProjectObject[] Objects, OverlayCompound? Compound = null, ReconstructionInputs? Reconstruction = null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReferenceProjection=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -103,6 +105,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     {
         var parents = objects.Select(item => item.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var nominal=reconstruction?.Selection is not null?reconstruction.NominalTypes():null;
+        var references=ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema)?reconstruction!.ReferenceFields():null;
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
@@ -119,7 +122,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 .Select(field=>new TargetProjectField(field.Name,"enum",
                     ownedLeaf&&field.DatumOrigin==item.Id&&nominal!.Writable(new(item.Id,field.Name),field.Type,field.Scalar!.Value),
                     field.Scalar!.Value,field.Type));
-            return new TargetProjectObject(item.Id, [..scalar,..enums]);
+            return new TargetProjectObject(item.Id, [..scalar,..enums,..references?.Fields(item.Id)??[]]);
         }).ToArray();
         OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
         var graphs=reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope
@@ -156,7 +159,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, creation.Descriptor()] };
         }
         verify();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction));
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
     }
@@ -195,7 +198,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     public static bool AdmissibleEdit(string type, JsonElement value) =>
         Valid(type, value) && (type != "string" || value.GetString()!.Length <= 1024);
 
-    public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal)=>
+    public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields():null;
+    public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references)=>
+        field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value)==true:
         field.EnumId is { } id?field.Type=="enum"&&nominal?.Valid(id,value)==true:AdmissibleEdit(field.Type,value);
 
     public static (TargetProjectBaseline Baseline, string SchemaIdentity, Action Verify) Open(
@@ -210,6 +215,14 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
         else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))
             throw new InvalidDataException("Enum projection requires approved captured contracts");
+        if(baseline.ReferenceProjection)
+        {
+            var references=baseline.ReferenceFields();
+            if(references is null||!references.HasFields)throw new InvalidDataException("Approved reference projection required");
+            references.VerifyProjection(baseline.Objects);
+        }
+        else if(baseline.Objects.Any(item=>item.Fields.Any(f=>f.Type==ReferenceFieldCatalog.Type||f.ReferenceSchema is not null)))
+            throw new InvalidDataException("Reference projection requires an admitted reference catalog");
         var graphs=baseline.Graphs();
         var graphIds=graphs.Select(row=>row.Compound.ObjectId).ToHashSet(StringComparer.Ordinal);
         if(graphIds.Count!=graphs.Length)throw new InvalidDataException("Duplicate Blueprint scope");

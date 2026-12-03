@@ -1,0 +1,119 @@
+using System.Text.Json.Nodes;
+using static Check;
+
+sealed partial class Scenarios
+{
+    static object Ref(string id)=>new Dictionary<string,string>{{"$ref",id}};
+    static string Nav(string id,string relation,string target)=>"document.querySelector("+J(".window[data-id=\""+id+"\"] [data-relation=\""+relation+"\"][data-nav-id=\""+target+"\"]")+")";
+    public async Task SemanticNavigation()
+    {
+        string source=Path.Combine(tools.Root,"semantic-navigation"),store=source+"-store";await tools.Emit(source);
+        string root=Id("RootCategory"),nested=Id("NestedCategory"),parent=Id("ParentConcept"),member=Id("MemberConcept"),
+            one=Id("Anchorone"),two=Id("Anchortwo"),baseId=Id("Base"),child=Id("Child"),derived=Id("DerivedTarget"),foreign="Integrated.Lib::External",mirror=Id("ForeignMirror"),wrong=Id("Other"),inherited=Id("RefChild");
+        Append(source,"project.cproj","""
+            element RootCategory category "root-category.celem";
+            element NestedCategory category "nested-category.celem";
+            element ParentConcept concept "parent-concept.celem";
+            element MemberConcept concept "member-concept.celem";
+            element DerivedSchema schema "derived-schema.celem";
+            element DerivedTarget object "derived-target.celem";
+            element ForeignMirror object "foreign-mirror.celem";
+            element RefParent object "ref-parent.celem";
+            element RefChild object "ref-child.celem";
+            always Integrated.App::RootCategory; always Integrated.App::DerivedTarget; always Integrated.App::ForeignMirror;
+            always Integrated.App::RefParent; always Integrated.App::RefChild;
+            """);
+        Write(source,"root-category.celem",$"category {root} {{ description \"Root category\"; value editorBrowserGroup = \"concept\"; contain concept {member}; }}");
+        Write(source,"nested-category.celem",$"category {nested} {{ value editorBrowserGroup = \"concept\"; value editorFolder = {J(root)}; }}");
+        Write(source,"parent-concept.celem",$"concept {parent} {{ description \"Parent concept\"; }}");
+        Write(source,"member-concept.celem",$"concept {member} extends {parent} {{ value editorFolder = {J(nested)}; use object {one}; }}");
+        Write(source,"derived-schema.celem",$"schema {Id("DerivedSchema")} extends {Id("BaseSchema")} {{ field Label single general string; }}");
+        Write(source,"derived-target.celem",$"object {derived} {{ use schema {Id("DerivedSchema")}; data Count = 9; data Label = \"derived\"; }}");
+        Write(source,"foreign-mirror.celem",$"object {mirror} {{ use schema Integrated.Lib::ExternalSchema; data Count = 21; }}");
+        Append(source,"pair-schema.celem",$"field Link single reference {Id("BaseSchema")}; field ForeignLink single reference Integrated.Lib::ExternalSchema;");
+        Append(source,"anchorone.celem",$"data Link = {baseId}; data ForeignLink = {foreign};");
+        Append(source,"anchortwo.celem",$"data Link = {child}; data ForeignLink = {mirror};");
+        Write(source,"ref-parent.celem",$"object {Id("RefParent")} {{ use schema {Id("PairSchema")}; data Count = 5; data Link = {baseId}; data ForeignLink = {foreign}; }}");
+        Write(source,"ref-child.celem",$"object {inherited} extends {Id("RefParent")} {{ data Count = 6; }}");
+        Write(source,"start.csbody","""
+            using var catalog=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(System.IO.Path.Combine(System.AppContext.BaseDirectory,"public-linkage.json")));
+            foreach(var e in catalog.RootElement.GetProperty("elements").EnumerateArray())
+                if(e.GetProperty("id").GetString()=="Integrated.App::Anchorone")
+                    Console.WriteLine("link="+e.GetProperty("typedData").GetProperty("Link").GetProperty("reference").GetString());
+            Console.WriteLine("external="+calls.Externalfn.Invoke()); return 0;
+            """);
+        var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
+        await using(var server=await tools.Server(source,store,digest,trace:true))
+        {
+            await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
+            // No folders inferred from containment; both relations are exposed
+            // distinctly, and link buttons open the native declaration IDs.
+            await p.Fill("document.querySelector('#catalog-kind')","category");
+            await p.Fill("document.querySelector('#catalog-search')","root");
+            That((await p.Eval("[...document.querySelector('#objects').options].filter(o=>!o.hidden).map(o=>o.value)"))!.AsArray().Select(x=>x.S()).SequenceEqual([root]),"Category filter");
+            await p.Click("document.querySelector('#open')");await p.Wait("windows.has("+J(root)+")");
+            await p.Click(Nav(root,"contain",member));await p.Wait("windows.has("+J(member)+")");
+            await p.Click(Nav(root,"classified-member",nested));await p.Wait("windows.has("+J(nested)+")");
+            await p.Click(Nav(member,"extends",parent));await p.Wait("windows.has("+J(parent)+")");
+            await p.Click(Nav(member,"use",one));await p.Wait("windows.has("+J(one)+")");
+            That((await p.Eval(Nav(member,"editor-folder",nested)+"!==null&&"+Nav(member,"contained-by",root)+"!==null&&"+Nav(member,"editor-folder",root)+"===null"))!.GetValue<bool>(),"Classification was conflated with containment");
+            That((await p.Eval(Page.State(member,"$definition")+".input.disabled"))!.GetValue<bool>(),"Concept unexpectedly editable");
+            await p.Fill("document.querySelector('#catalog-kind')","");await p.Fill("document.querySelector('#catalog-search')","");
+            foreach(var page in new[]{q,r})await page.Open(one);
+            await p.Open(two);await q.Open(two);await r.Open(two);await p.Open(inherited);
+            await limited.Open(two);
+            That((await limited.Eval("!"+Page.State(two,"Link")+"&&!"+Page.State(two,"ForeignLink")))!.GetValue<bool>(),"Restricted observer saw reference data or choices");
+            That(await Api(limited,"/api/open",new{id=root})==403,"Restricted observer opened category");
+            That((await p.Eval(Page.State(inherited,"Link")+".input.disabled"))!.GetValue<bool>(),"Inherited reference writable");
+            That((await r.Eval(Page.State(one,"Link")+".input.disabled"))!.GetValue<bool>(),"Reader reference writable");
+            var choices=(await p.Eval("[..."+Page.State(one,"Link")+".input.options].map(o=>o.value)"))!.AsArray().Select(x=>x.S()).ToHashSet();
+            That(choices.SetEquals([baseId,child,derived]),"Native derived-schema reference choices");
+            var foreignChoices=(await p.Eval("[..."+Page.State(one,"ForeignLink")+".input.options].map(o=>o.value)"))!.AsArray().Select(x=>x.S()).ToHashSet();
+            That(foreignChoices.SetEquals([foreign,mirror]),"Registered dependency reference choices");
+            await Monitor(p);await Monitor(q);
+            var before=Snapshot(store);
+            await p.Input(one,"Link",derived);await p.Input(one,"Link",baseId);
+            That((await p.Eval("recorded.length===0&&!"+Page.State(one,"Link")+".dirty"))!.GetValue<bool>(),"Reference net revert emitted data");Same(store,before);
+            await p.Input(one,"Link",derived);await q.Input(one,"Link",child);
+            await Rebut(p,q,one,"Link",one,"Link",store);await Consent(p,q,one,"Link",one,"Link");
+            await r.Confirm(one,"Link",Ref(derived));await p.Confirm(one,"Link",Ref(derived));
+            await p.Click(Page.Field(one,"Link")+".querySelector('[data-part=\"reference-open\"]')");await p.Wait("windows.has("+J(derived)+")");
+            That((await q.Eval(Page.State(one,"Link")+".input.value")).S()==child,"Reference draft lost after consent");
+            await q.Button(one,"Link");await q.Wait(Page.State(one,"Link")+".state.textContent.includes('stale_revision')");await q.Button(one,"Link","초안 취소");
+            await p.Input(one,"Link",child);
+            await RejectSubmit(p,one,"Link",Ref(wrong),store,"Invalid field value");
+            await RejectSubmit(p,one,"Link",Ref(Id("Missing")),store,"Invalid field value");
+            await RejectSubmit(p,one,"Link",new{value=derived},store,"Invalid field value");
+            await p.Button(one,"Link","초안 취소");
+            await p.Input(one,"ForeignLink",mirror);await q.Input(one,"Count","31");
+            await p.Button(one,"ForeignLink");await q.Button(one,"Count");
+            await r.Confirm(one,"ForeignLink",Ref(mirror));await r.Confirm(one,"Count",31);
+            await q.Save(two,"ForeignLink",foreign,Ref(foreign));await r.Confirm(two,"ForeignLink",Ref(foreign));
+            await ProposeRefusal(r,one,"Link",2,403);
+            await ProposeRefusal(p,inherited,"Link",1,403);
+            await TargetOnly(p);await TargetOnly(q);Same(source,original);
+        }
+        int revision=Frames(store).Count;That(revision==4,"Only valid reference/independent scalar changes should commit");
+        Directory.Move(source,source+"-offline");
+        await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+        {
+            await using var p=await Login(server,"reader");await p.Open(one);await p.Open(two);await p.Open(root);
+            await p.Confirm(one,"Link",Ref(derived));await p.Confirm(one,"ForeignLink",Ref(mirror));await p.Confirm(one,"Count",31);await p.Confirm(two,"ForeignLink",Ref(foreign));
+            That((await p.Eval(Nav(root,"contain",member)+"!==null&&"+Nav(root,"classified-member",nested)+"!==null"))!.GetValue<bool>(),"Navigation not replayed from approved declarations");
+        }
+        var receipt=await Build(store,revision,digest,"portable");
+        try
+        {
+            string output=receipt["output"].S();
+            string saved=File.ReadAllText(Path.Combine(output,"anchorone.celem"));
+            That(saved.Contains("data Link = "+derived+";",StringComparison.Ordinal)&&saved.Contains("data ForeignLink = "+mirror+";",StringComparison.Ordinal)&&saved.Contains("data Count = 31;",StringComparison.Ordinal),"Explicit native build did not reconstruct references");
+            Same(source+"-offline",original);
+            That(Element(receipt,one)["typedData"]!["Link"]!["reference"].S()==derived&&
+                Element(receipt,one)["typedData"]!["ForeignLink"]!["reference"].S()==mirror,"Linked catalog lost native references");
+            That(receipt["stdout"].S().Contains("external=30",StringComparison.Ordinal)&&
+                receipt["stdout"].S().Contains("link="+derived,StringComparison.Ordinal),"Actual approved build/run did not consume the reference");
+        }
+        finally{DeleteBuild(receipt,tools.BuildTemp);}
+        pass("semantic category/classification/containment and concept inheritance navigation, stable typed reference selection, conflict/stale/authority refusal, exact revision replay and actual Build/Run");
+    }
+}

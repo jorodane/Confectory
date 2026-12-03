@@ -9,6 +9,8 @@ internal sealed class SemanticProjectCatalog
 {
     public sealed record Entry(string Id,string Kind,string[] Operations,bool CanWrite,string? Owner,string Ownership,bool Inherited);
     public sealed record Definition(long Version,JsonElement Value);
+    public sealed record Relation(string RelationKind,string Id,string Kind);
+    readonly Dictionary<string,List<Relation>> relations=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> kinds=new(StringComparer.Ordinal);
     readonly Dictionary<string,(string Owner,string Ownership,bool Inherited)> provenance=new(StringComparer.Ordinal);
     string? projectNamespace;
@@ -22,6 +24,7 @@ internal sealed class SemanticProjectCatalog
         if(inputs?.Selection is { } selection)
         {
             bool integrated=ObjectCreationSpec.Integrated(selection.ObjectSchema);
+            var declarations=new Dictionary<string,Element>(StringComparer.Ordinal);
             foreach(var (manifest,path) in inputs.CatalogManifests())
             {
                 bool local=manifest.Kind=="project";
@@ -40,11 +43,17 @@ internal sealed class SemanticProjectCatalog
                 {
                     string id=manifest.Namespace+"::"+name;
                     var declaration=inputs.CatalogDeclaration(path,locator);
+                    declarations.Add(id,declaration);
                     string kind=locator.Kind=="implementation"&&declaration.Bodies.Values.Any(body=>body.SourceKind=="blueprint")?"blueprint":locator.Kind;
                     catalog.kinds.Add(id,kind);
                     catalog.provenance.Add(id,(manifest.Namespace,ownership,declaration.Parent is not null));
                     object? view=locator.Kind switch
                     {
+                        "category" or "concept" when integrated=>new {id,kind,description=declaration.Description,
+                            parent=declaration.Parent,browserGroup=BrowserGroup(declaration),
+                            explicitFolder=StringMetadata(declaration,"editorFolder"),
+                            uses=declaration.Uses.Select(edge=>new{edge.Id,edge.Kind}).ToArray(),
+                            contains=declaration.Contains.Select(edge=>new{edge.Id,edge.Kind}).ToArray()},
                         "schema"=>new {id,kind,parent=declaration.Parent,nominal=NominalTypeCatalog.Information(id),fields=declaration.Fields.OrderBy(row=>row.Key,StringComparer.Ordinal)
                             .Select(row=>new{name=row.Key,row.Value.Type,row.Value.Kind,row.Value.Cardinality}).ToArray()},
                         "enum"=>new {id,kind,representation="enum",contract=inputs.NominalTypes().Find(id)},
@@ -61,10 +70,51 @@ internal sealed class SemanticProjectCatalog
                     if(view is not null)catalog.definitions.Add(id,new(1,Text(view)));
                 }
             }
+            if(integrated)catalog.IndexRelations(declarations);
         }
         if(compound is not null)catalog.kinds[compound.ObjectId]="blueprint";
         return catalog;
     }
+    static string? StringMetadata(Element e,string name)=>e.Values.TryGetValue(name,out var value)&&
+        value.Value.ValueKind==JsonValueKind.String?value.Value.GetString():null;
+    static string? BrowserGroup(Element e)=>e.Kind switch
+    {
+        "function" or "implementation"=>"feature",
+        "schema" or "enum"=>"info",
+        "module"=>"module",
+        "category" when e.Values.ContainsKey("editorBrowserGroup")=>
+            StringMetadata(e,"editorBrowserGroup") is string group && group is ("concept" or "info" or "feature" or "module")?group:null,
+        _=>"concept"
+    };
+    void IndexRelations(Dictionary<string,Element> declarations)
+    {
+        void Edge(string from,string to,string relation,string reverse)
+        {
+            if(!kinds.TryGetValue(from,out var fromKind)||!kinds.TryGetValue(to,out var toKind))return;
+            if(!relations.TryGetValue(from,out var forward))relations.Add(from,forward=[]);
+            if(!relations.TryGetValue(to,out var back))relations.Add(to,back=[]);
+            forward.Add(new(relation,to,toKind));back.Add(new(reverse,from,fromKind));
+        }
+        foreach(var (id,e) in declarations)
+        {
+            if(e.Parent is { } parent)Edge(id,parent,"extends","derived");
+            foreach(var use in e.Uses)Edge(id,use.Id,"use","used-by");
+            foreach(var contain in e.Contains)Edge(id,contain.Id,"contain","contained-by");
+            foreach(var module in e.Modules)Edge(id,module.Id,"module","module-user");
+            foreach(var include in e.Includes)Edge(id,include.Id,"include","included-by");
+            if(e.Function is { } function)Edge(id,function,"implements","implementation");
+            // editorFolder is explicit Browser classification metadata, not
+            // structural containment, inheritance, or an execution edge.
+            // Link only a valid local same-group category; no inferred tree.
+            if(StringMetadata(e,"editorFolder") is {Length:>0} folder&&
+                declarations.TryGetValue(folder,out var category)&&category.Kind=="category"&&
+                PackPaths.Namespace(id)==PackPaths.Namespace(folder)&&BrowserGroup(e) is { } group&&BrowserGroup(category)==group)
+                Edge(id,folder,"editor-folder","classified-member");
+        }
+    }
+    public Relation[] Navigation(string id,Func<string,bool> visible)=>
+        relations.TryGetValue(id,out var edges)?edges.Where(edge=>visible(edge.Id)).Distinct()
+            .OrderBy(edge=>edge.RelationKind,StringComparer.Ordinal).ThenBy(edge=>edge.Id,StringComparer.Ordinal).ToArray():[];
     static JsonElement Text(object value)=>JsonSerializer.SerializeToElement(JsonSerializer.Serialize(value,Indented));
     public IEnumerable<string> DefinitionIds=>definitions.Keys;
     public Definition? ReadDefinition(string id)=>definitions.GetValueOrDefault(id);
@@ -95,7 +145,7 @@ internal sealed class SemanticProjectCatalog
         var operations=new List<string>{"inspect"};
         if(writer)
         {
-            if(fields.Any(field=>field.Writable&&field.Type is "int" or "string" or "bool" or "enum"))operations.Add("save-value");
+            if(fields.Any(field=>field.Writable&&field.Type is "int" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type))operations.Add("save-value");
             if(fields.Any(field=>field.Writable&&field.Type==AuthoredSourceTarget.Type))operations.Add("save-source");
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
             if(fields.Any(field=>field.Type is SchemaAddTarget.Type or SchemaAddTarget.CreateType))operations.Add("add-schema-field");

@@ -31,6 +31,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly DeclarationReservations reservations;
     readonly SemanticProjectCatalog catalog;
     readonly NominalTypeCatalog? nominal;
+    readonly ReferenceFieldCatalog? references;
     readonly string projectName;
     readonly string? workspaceKey;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
@@ -123,6 +124,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             reservations=new(creation,functions);
             catalog=SemanticProjectCatalog.Admit(baseline.Reconstruction,baseline.Compound);
             nominal=baseline.Reconstruction?.Selection is not null?baseline.Reconstruction.NominalTypes():null;
+            references=baseline.ReferenceFields();
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
             var ids = objectFields.Keys.ToArray();
             AddRole("writerA",ids,true);
@@ -298,7 +300,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
         ReleaseSession(session);
         return Results.Ok();
     }
-    bool CanReadField(Role role,RevisionTarget target)=>descriptors.GetValueOrDefault(target)?.EnumId is not { } enumId||role.Read.Contains(enumId);
+    bool CanReadField(Role role,RevisionTarget target)
+    {
+        var field=descriptors.GetValueOrDefault(target);
+        // This prototype has three full roles and one restricted observer.
+        // Never expose reference values/choice IDs to that restricted role.
+        if(field?.ReferenceSchema is { } schema)return FullRole(role)&&role.Read.Contains(schema);
+        return field?.EnumId is not { } enumId||role.Read.Contains(enumId);
+    }
     IEnumerable<Session> Viewers(RevisionTarget target) => sessions.Values.Where(s=>s.Open.Contains(target.ObjectId)&&s.Role.Read.Contains(target.ObjectId)&&CanReadField(s.Role,target)&&
         ((creation?.MarkerName(target) is null && functions?.MarkerName(target) is null) || s.Role.Name is "writerA" or "writerB" or "reader"));
     TargetBasis[] Affected(RevisionTarget target)
@@ -374,11 +383,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
             PurgeNotices(session,input.Id);
             session.Open.Add(input.Id);
         }
+        var navigation=catalog.Navigation(input.Id,session.Role.Read.Contains);
         if(catalog.ReadDefinition(input.Id) is { } definition&&!objectFields.ContainsKey(input.Id))
         {
             if(integrated && input.SchemaVersion==definition.Version && catalog.IsSchema(input.Id))
-                return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),schemaVersion=definition.Version});
-            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields=new Dictionary<string,object>{
+                return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,schemaVersion=definition.Version});
+            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields=new Dictionary<string,object>{
                 ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}}});
         }
         var fields=objectFields[input.Id].Where(field=>CanReadField(session.Role,new(input.Id,field.Name))&&
@@ -387,6 +397,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var target = new RevisionTarget(input.Id, field.Name);
             var saved=journal.Get(target);
             var related = Related(target);
+            if(field.ReferenceSchema is { } referenceSchema)
+                return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
+                    referenceSchema,choices=references!.Choices(target).Where(session.Role.Read.Contains).ToArray(),graph=(object?)null};
             if(field.EnumId is { } enumId)
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
                     enumId,members=nominal!.Find(enumId)!.Members,graph=(object?)null};
@@ -429,16 +442,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
             fields.Add(target.FieldId, new { saved.Version, addition.Value, addition.Type, canWrite = session.Role.Write, graph = (object?)null });
         }
         if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
-            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schemas=creation.Schemas(journal).ToArray()});
+            return Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
         var insertion=blueprints.FindScope(input.Id)?.Insertion;
         if(insertion is not null)
             foreach(var binding in insertion.Bindings())
                 fields.Add(binding.Target.FieldId,BindingField(insertion,binding,session.Role.Write));
-        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,
+        return schema is null ? Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,
             callCatalog=insertion?.CallChoices(id=>CallVisible(input.Id,id))??[],
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
-            callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),fields,schema});
+            callInputs=insertion?.CallerInputs()??[]}) : Results.Json(new {id=input.Id,entry=Describe(session.Role,input.Id),navigation,fields,schema});
     }
     IResult Close(Session session,OpenRequest input)
     {
@@ -616,7 +629,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     bool Valid(RevisionTarget target,JsonElement value) =>
         descriptors.TryGetValue(target,out var field)
-            ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field,value,nominal) &&
+            ? field.Writable&&TargetProjectBaseline.AdmissibleEdit(field,value,nominal,target,references) &&
                 (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(value))
             : dynamicSchemas.Valid(target,value) || creation?.ValidField(target,value) == true || blueprints.Valid(target,value)==true || functions?.ValidBody(target,value)==true || targetBodies?.Valid(target,value)==true;
 
@@ -676,6 +689,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(blueprints.Find(target) is not null&&BlueprintInsertion.IsKindValue(stored)&&
             (!stored.TryGetProperty("definition",out var kind)||kind.ValueKind!=JsonValueKind.String||
                 !author.Role.Read.Contains(kind.GetString()!)||!blueprints.Insertion(target)!.KindChoices(id=>CallVisible(target.ObjectId,id)).Any(choice=>choice.Id==kind.GetString())))
+        {Cancel(p);return Results.StatusCode(403);}
+        if(descriptors.GetValueOrDefault(target)?.ReferenceSchema is not null&&
+            references?.Valid(target,stored)==true&&!author.Role.Read.Contains(stored.GetProperty("$ref").GetString()!))
         {Cancel(p);return Results.StatusCode(403);}
         var insertedSlot=blueprints.Find(target);
         var lifecycleCell=blueprints.FindCell(target);

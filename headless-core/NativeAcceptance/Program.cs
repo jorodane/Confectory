@@ -29,7 +29,7 @@ try
         var sections=new (string Name,Func<Task> Run)[]{
             ("new-project",tests.NewProject),("integrated",tests.Integrated),("nominal",tests.Nominal),
             ("approved-base",tests.ApprovedBase),("legacy-authored",tests.LegacyAuthored),("schema-scopes",tests.SchemaScopes),("object-scopes",tests.ObjectScopes),("closed-lifecycle",tests.ClosedLifecycle),("imported-lifecycle",tests.ImportedLifecycle),("pair-reuse",tests.PairReuse),("target-dependencies",tests.TargetDependencies),("function-variants",tests.FunctionVariants),("nested-compound",tests.NestedCompound),("serial-lifecycle",tests.SerialLifecycle),("created-blueprints",tests.CreatedBlueprints),("typed-calls",tests.TypedCalls),
-            ("history-workspace",tests.HistoryWorkspace),("performance",()=>tests.Performance(Record))};
+            ("semantic-navigation",tests.SemanticNavigation),("history-workspace",tests.HistoryWorkspace),("performance",()=>tests.Performance(Record))};
         if(args.Length>0)Check.That(section is not null&&sections.Any(x=>x.Name==section),"Unknown focused section");
         foreach(var item in sections.Where(x=>section is null||x.Name==section)){phase=item.Name;await item.Run();}
     }

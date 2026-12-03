@@ -169,3 +169,31 @@ opens and zero remaining owned descendants. Both NativeAcceptance and
 LocalWebProbe win-x64 builds succeeded with zero warnings/errors.
 The new Windows-only ownership assertions still require a native Windows
 run; a successful cross-build is not a runtime proof.
+
+### Semantic declaration navigation and native reference data
+
+The `semantic-navigation` section extends the integrated real-format path
+with existing category/concept declarations and their typed relationship
+navigation (explicit editor classification vs contain/use vs inheritance).
+It queries a selected category/concept/object from the live editor, filters by
+kind and stable ID, and uses actual navigation buttons. Local existing explicit
+single object-reference fields are edited with the existing native
+`{"$ref":"Namespace::Object"}` transport. Admission constructs a validated
+candidate index from captured declarations using the existing registry and
+schema reference validation, including derived schema and registered direct
+dependency compatibility. Save checks that index rather than reparsing.
+The test validates the real restricted observer, read-only/inherited fields,
+net revert and no traffic, target-only same-field conflict/consent and stale
+draft, invalid target/shape refusal, independent reference/scalar commits,
+original bytes, restart/replay and actual explicit Build/Run with linked
+reference value. The full `--approved` historical oracle is unchanged;
+this is additional coverage, not a renaming of its old groups.
+
+Actual Linux full suite: 32 PASS / two PERF summaries / 443.7s,
+zero remaining owned descendants and zero ordinary compiler/process DLL
+opens. 15/405 local object warm-open response is 544 bytes for both,
+up from 458 bytes due to the selected declaration relationship link;
+confirmed save response and journal frame remain 132/226 bytes.
+Warm reopen median 3.05/3.05 ms and durable ack 4.9/5.15 ms.
+Both win-x64 builds succeeded with zero warnings/errors, not native
+Windows runtime evidence of this new slice.

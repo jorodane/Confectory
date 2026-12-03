@@ -21,7 +21,9 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <button id="connect">접속</button><button id="disconnect" hidden>접속 종료</button>
 <p id="status" role="status"></p>
 <main id="workspace" hidden>
-<label>객체 <select id="objects"></select></label>
+<label>종류 <select id="catalog-kind"><option value="">전체</option></select></label>
+<label>이름 / ID <input id="catalog-search" type="search" autocomplete="off"></label>
+<label>선언 <select id="objects"></select></label>
 <button id="open">창 열기</button><button id="open-six">전체 창 열기</button>
 <button id="history-toggle" hidden>확정 이력</button>
 <aside id="history" hidden aria-label="확정 이력">
@@ -123,6 +125,7 @@ function render(field){
   const active=available(field);
   field.input.disabled=!field.canWrite||locked||!connected||!active;
   if(field.bindingForm)field.bindingForm.choice.disabled=field.input.disabled;
+  if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.closing||field.row.closeUncertain;field.referenceOpen.textContent='확정 참조 열기 · '+field.saved.value['$ref']}
   if(field.compoundForm){field.compoundForm.mode.disabled=field.input.disabled;field.compoundForm.second.disabled=field.input.disabled;
     for(const control of [...field.compoundForm.callPanel.querySelectorAll("input,select"),...field.compoundForm.kindPanel.querySelectorAll("select")])control.disabled=field.input.disabled;}
   field.save.disabled=!field.canWrite||!field.dirty||locked||!connected||!active;
@@ -403,6 +406,7 @@ function matchesInput(field,value){
     return draft!==null&&draft.name===value.name&&draft.type===value.type&&draft.value===value.value;
   }
   if(['source','insert-code','target-body'].includes(field.type))return field.input.value===String(value??'').replace(/\r\n?/g,'\n');
+  if(field.type==='reference')return field.input.value===value?.['$ref'];
   if(field.type!=='int')return field.input.value===String(value);
   return /^-?\d+$/.test(field.input.value)&&Number(field.input.value)===value;
 }
@@ -439,7 +443,8 @@ function clean(field){
     field.schema.name.value=value?.name||'';
     field.schema.type.value=value?.type||'int';
     field.schema.value.value=String(value===null?0:value.value);
-  }else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
+  }else if(field.type==='reference')field.input.value=field.saved.value['$ref'];
+  else field.input.value=String(['insert-code','target-body'].includes(field.type)?(field.saved.value??''):field.saved.value);
 }
 function setSaved(field,saved){
   if(saved.version<field.saved.version||(field.type==='compound'||field.name==='$graph')&&
@@ -462,7 +467,7 @@ function addField(row,name,saved){
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
   const input=document.createElement(group?'fieldset':['source','insert-code','target-body'].includes(saved.type)?'textarea':
-    ['bool','compound','cell-presence','enum'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
+    ['bool','compound','cell-presence','enum','reference'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null;
   if(saved.type==='call-binding'){
     label.textContent=saved.caption+' · '+saved.bindingType;
@@ -478,6 +483,9 @@ function addField(row,name,saved){
   else if(saved.type==='enum'){
     label.textContent=name+' · '+saved.enumId;
     for(const member of saved.members)input.append(new Option(member.name,member.id));
+  }else if(saved.type==='reference'){
+    label.textContent=name+' · 참조 '+saved.referenceSchema;
+    for(const id of saved.choices)input.append(new Option(id,id));
   }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','insert-code','target-body'].includes(saved.type)){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
@@ -598,6 +606,7 @@ function addField(row,name,saved){
   if(bindingForm)bindingForm.choice.oninput=()=>{input.hidden=bindingForm.choice.value!=='constant';input.oninput()};
   if(compoundForm){compoundForm.mode.oninput=input.oninput;compoundForm.second.oninput=input.oninput;compoundForm.callee.oninput=input.oninput;compoundForm.kindDefinition.oninput=input.oninput;compoundForm.kindMember.oninput=input.oninput;}
   section.append(label,confirmed,field.save,field.reset,field.rebase,field.approve,field.deny,field.availability,state);
+  if(saved.type==='reference'){field.referenceOpen=button('확정 참조 열기',()=>openObject(field.saved.value['$ref']));field.referenceOpen.dataset.part='reference-open';section.append(field.referenceOpen)}
   if(saved.type==='compound'&&name!=='$serial-group'&&!name.startsWith('cell:presence:')){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
     field.graph.style.cssText='max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
@@ -684,6 +693,16 @@ async function openObject(id){
       }
     });
     card.append(title,close);
+    if(response.navigation?.length){
+      const navigation=document.createElement('nav');navigation.className='semantic-navigation';navigation.setAttribute('aria-label','선언 관계');
+      const caption=document.createElement('small');caption.textContent='선언 관계 (분류 · 상속 · 참조 · 포함 별도)';navigation.append(caption);
+      const names={'editor-folder':'분류 위치','classified-member':'분류된 선언','extends':'상속 부모','derived':'상속 자식','use':'참조 / 사용','used-by':'사용하는 선언','contain':'포함','contained-by':'포함한 선언','module':'모듈','module-user':'모듈 이용','include':'모듈 포함','included-by':'모듈 포함한 선언','implements':'구현하는 함수','implementation':'구현'};
+      for(const edge of response.navigation){
+        const link=button((names[edge.relationKind]||edge.relationKind)+' · '+edge.id,()=>openObject(edge.id));
+        link.dataset.relation=edge.relationKind;link.dataset.navId=edge.id;navigation.append(link);
+      }
+      card.append(navigation);
+    }
     for(const [name,saved] of Object.entries(response.fields))addField(row,name,saved);
     for(const field of row.fields.values())clean(field);
     renderRow(row);
@@ -706,7 +725,7 @@ $('connect').onclick=async()=>{
     nextPanelOrder=0;resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
-    $('objects').replaceChildren();
+    $('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 브라우저 전용 오버레이 · 일반 프로젝트 읽기와 빌드는 원본을 사용합니다.';
@@ -753,7 +772,7 @@ async function propose(field){
     }
   }
   const text=field.input.value;
-  const value=field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
+  const value=field.bindingForm?bindingDraft(field):field.compoundForm?.mode.value==='kind-value'?kindDraft(field):field.compoundForm?.mode.value==='call'?callDraft(field):field.compoundForm?.mode.value==='compound'?{kind:'compound',children:[text,field.compoundForm.second.value]}:field.type==='function-create'?functionDraft(field):field.type==='object-create'?objectDraft(field):isSchema(field.type)?schemaDraft(field):field.type==='reference'?{'$ref':text}:field.type==='int'?Number(text):['bool','compound','cell-presence'].includes(field.type)?text==='true':text;
   if((field.bindingForm||['call','kind-value'].includes(field.compoundForm?.mode.value)||isSchema(field.type)||['object-create','function-create'].includes(field.type))&&value===null){
     field.state.textContent='필드 이름과 타입에 맞는 초기 값을 입력하세요.';return;
   }
@@ -816,11 +835,21 @@ function publishDynamic(row,name,saved){
   }else{if(field.removed){field.removed=false;field.restored=true}setSaved(field,saved)}
   renderAffected(field);
 }
+function applyCatalogFilter(){
+  const kind=$('catalog-kind').value,query=$('catalog-search').value.trim().toLowerCase();
+  const options=[...$('objects').options];
+  for(const option of options)option.hidden=Boolean(kind&&option.dataset.kind!==kind||query&&!option.value.toLowerCase().includes(query));
+  if(!$('objects').selectedOptions[0]||$('objects').selectedOptions[0].hidden)$('objects').value=options.find(option=>!option.hidden)?.value||'';
+}
+$('catalog-kind').onchange=applyCatalogFilter;$('catalog-search').oninput=applyCatalogFilter;
 function addCatalogObject(id,entry){
   if(id){
     let option=[...$('objects').options].find(option=>option.value===id);
     if(!option){option=new Option(id,id);$('objects').append(option)}
-    if(entry?.kind){option.dataset.kind=entry.kind;option.title=entry.kind+' · '+(entry.operations||[]).join(', ')}
+    if(entry?.kind){option.dataset.kind=entry.kind;option.title=entry.kind+' · '+(entry.operations||[]).join(', ');
+      if(![...$('catalog-kind').options].some(o=>o.value===entry.kind))$('catalog-kind').append(new Option(entry.kind,entry.kind));
+    }
+    if($('catalog-kind').value||$('catalog-search').value)applyCatalogFilter();
   }
   const row=windows.get(id);if(row){row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
