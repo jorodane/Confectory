@@ -49,11 +49,12 @@ public sealed partial class LegacyWorkspace
                 foreach (string origin in new[] { fn.Id, impl.Id })
                 {
                     var closure = InformationStructs.ResolveAll(registry, type, origin);
-                    if (closure.Count != 1 || closure[0].Kind is not ("schema" or "enum") ||
-                        closure[0].Fields.Any(f => !Primitive(f.Type)) ||
-                        closure[0].PublicContracts?.Count > 0)
-                        throw new InvalidOperationException("Only flat primitive information structs and kind enums are supported");
-                    definitions[type] = closure[0];
+                    if (closure.Any(definition => definition.Kind is not ("schema" or "enum") ||
+                        definition.PublicContracts?.Count > 0 ||
+                        definition.Fields.Any(f => !Primitive(f.Type) &&
+                            !closure.Any(child => child.ClrType == f.Type && child.Kind is "schema" or "enum"))))
+                        throw new InvalidOperationException("Only closed primitive/compound information values and kind enums are supported; not live references, arrays or functions");
+                    foreach(var definition in closure)definitions[definition.ClrType]=definition;
                 }
             }
             foreach (var definition in definitions.Values)

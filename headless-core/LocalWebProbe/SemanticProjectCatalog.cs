@@ -286,6 +286,11 @@ internal sealed class SemanticProjectCatalog
         }));
         return added;
     }
+    public string? DirectSchema(string id,Func<string,bool> permitted)
+    {
+        var schemas=relations.GetValueOrDefault(id)?.Where(edge=>edge.RelationKind=="use"&&edge.Kind=="schema").Select(edge=>edge.Id).Distinct().ToArray()??[];
+        return schemas is [var schema]&&permitted(schema)?schema:null;
+    }
     public string? VisibleRelation(string id,string relation,Func<string,bool> permitted)=>
         relations.TryGetValue(id,out var edges)?edges.FirstOrDefault(edge=>edge.RelationKind==relation&&permitted(edge.Id))?.Id:null;
     public Entry Describe(string id,IReadOnlyList<TargetProjectField> fields,bool writer,

@@ -72,6 +72,13 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
 
     public (string BodyHash, string[] Nodes) Lower(JsonObject graph)
     {
+        var result=Assemble(graph);
+        return (result["bodyHash"]!.GetValue<string>(),BlueprintTree.Nodes(graph).Where(item=>item.Node["kind"]?.ToString()=="code").Select(item=>item.Key).ToArray());
+    }
+
+    // Pure native lowering: no compiler, execution, DLL, or authored writes.
+    internal JsonObject Assemble(JsonObject graph)
+    {
         var implementation = new Parser(ImplementationWithCalls(graph), "<observed-implementation>").ParseElement();
         var records = new JsonObject();
         var nodes = BlueprintTree.Nodes(graph).Where(item => item.Node["kind"]?.ToString() == "code").ToArray();
@@ -85,7 +92,7 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         });
         if (result["state"]?.ToString() != "source-assembled")
             throw new InvalidDataException("Selected Blueprint could not be lowered");
-        return (result["bodyHash"]!.GetValue<string>(), nodes.Select(item => item.Key).ToArray());
+        return result;
     }
 
     // Root topology editing is intentionally narrower than native

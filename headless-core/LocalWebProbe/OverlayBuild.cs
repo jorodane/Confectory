@@ -547,12 +547,13 @@ internal static class OverlayBuild
             {
                 if(snapshotApproval is null||!execute)throw new InvalidDataException("Approved context execution snapshot required");
                 var action=NativeContextAction.Confirm(snapshot.Registry!,context,target);
+                var arguments=action.ResolveArguments(snapshot.Registry!,context);
                 using var contextWorkspace=new LegacyWorkspace(manifest,Path.Combine(store,"context-work-"+Guid.NewGuid().ToString("N")));
                 var compiled=contextWorkspace.CompileTyped(action.Function,action.Provider,target);
                 if(!compiled.Success||compiled.Artifact is null)throw new InvalidOperationException(compiled.Diagnostics);
                 var original=Console.Out;using var capturedOutput=new StringWriter();
                 TypedLegacyResult result;
-                try{Console.SetOut(capturedOutput);result=contextWorkspace.RunTyped(compiled.Artifact.Id,context.Args);}
+                try{Console.SetOut(capturedOutput);result=contextWorkspace.RunTyped(compiled.Artifact.Id,arguments);}
                 finally{Console.SetOut(original);}
                 VerifyFiles();
                 Console.WriteLine(JsonSerializer.Serialize(new {identity,revision,approval=inputs.Approval,sourceApproval,target,

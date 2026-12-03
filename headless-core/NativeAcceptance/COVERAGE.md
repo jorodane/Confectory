@@ -969,3 +969,10 @@ Native Windows runtime is unverified.
   native C# typed compiler in a private confirmed snapshot, checks exact
   64-bit input, unchanged local draft and original files, and no invocation
   commit. Fixture is disposable and intentionally not a general executor.
+
+- Extended `finder-context`: local multi-selection across Finder searches,
+  typed nominal selected-object binding and manual compound fields with
+  exact wide numbers, same-type ambiguity and wrong nominal type refusal,
+  live-reference invocation refusal, confirmed-only generated C# preview
+  with retained local draft and explicit final Build/Run. No conversion of
+  declaration IDs into actual live runtime references is claimed.

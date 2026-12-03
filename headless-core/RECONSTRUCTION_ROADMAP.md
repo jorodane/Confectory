@@ -76,11 +76,11 @@ the previous narrow scope's evidence and regression are known.
 | ID/legacy or prototype surface | Reconstructed status | Completion gate |
 |---|---|---|
 | B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Partial actual local home of host-configured approved projects/new native templates, recent IDs and independent editor navigation, exact source-offline restart. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
-| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links and capability-driven creation navigation. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
+| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links, capability-driven creation navigation and local multi-selection. | Original separate category/inheritance/namespace views, data-table and search, selection/multiselect/context, preview and map without repeated project loads. |
 | B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent floating local browser documents with actual drag/resize/snap, activation/stacking/order/collapse/wide, topmost popup, scroll/geometry restoration and exact input DOM retention, zero server open/close transitions. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
-| B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
-| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
+| B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
+| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval and nominal information value binding/manual compound inputs; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
@@ -536,3 +536,31 @@ The paired sample's durable-ack p95 was 829.4/807.1 ms; do not interpret
 medians as latency guarantees. NativeAcceptance, LocalWebProbe and
 LegacyDemo win-x64 cross-builds all passed; Windows native runtime
 remains unverified for this slice.
+
+Typed selection and generated-source preview (B02/B05/B06):
+Finder selection is local only, bounded to 32 declarations, retained across
+search filters, and supports opening selected documents together. A registered
+editor function can bind a top-level nominal information value argument to an
+eligible selected object. One exact compatible selected schema is chosen
+automatically; multiple matches require an explicit choice. Manual nested
+compound values and Kind member IDs use the existing nominal CLR contract,
+including exact Int64 handling. The approved invocation carries selected
+identities, not dirty data; the isolated confirmed snapshot independently
+validates schema identity/origin and explicit values. Runtime live information
+references, arrays, module/function handles and unsupported provider forms
+remain explicitly unavailable in this context invocation path. The native
+ObjectModel contract requires an actual caller-owned live instance and does
+not define automatic construction from declaration IDs or snapshots (see
+`docs/BLUEPRINT_NODE_TIME_PROPERTIES.md`); no such conversion is invented.
+Editor registration is distinct from ordinary project Run and does not
+authorize code automatically.
+
+The Blueprint document has an on-demand generated C# snapshot using the
+existing native assembler over confirmed graph and authored records, with
+revision label and no compiler, DLL, or source reread. It does not export
+unsaved local input or create a second draft; Save remains the normal
+confirmed journal operation. Unsupported native lowering returns a refusal.
+Outstanding: unsaved source preview without sending private edits, general
+live reference/session input binding, original editor runtime/design
+context distinction beyond existing registration, and unimplemented native
+graph forms. Native Windows runtime still requires verification.

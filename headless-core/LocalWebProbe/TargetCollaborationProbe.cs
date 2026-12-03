@@ -1,3 +1,5 @@
+using Confectory.Headless.Legacy;
+using Confectory.Core;
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
@@ -249,7 +251,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         var entry=catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
             FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id)?.Structural==true,FullRole(role)&&semantic?.Anchor==id);
-        string? schema=creation?.SchemaForObject(journal,id);
+        string? schema=creation?.SchemaForObject(journal,id)??catalog.DirectSchema(id,role.Read.Contains);
         var document=catalog.Document(id,role.Read.Contains);
         if(document is not null&&journal.Contains(new(document.Function,"$contract"))&&
             FunctionCreation.ParseSignature(document.Function,journal.Get(new(document.Function,"$contract")).Value.GetString()!) is { } current)
@@ -540,6 +542,50 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 dataContract=new TypedDataCatalog.VisualContract("general",unset.Type,"single",null),canInherit=true,fallback=(string?)null,
                 previousValue=schemaParents.PreviousValue(target),graph=(object?)null});
         }).ToArray();
+    }
+    IResult Preview(HttpContext context,ReadRequest input)
+    {
+        ObservedBlueprint observed;System.Text.Json.Nodes.JsonObject graph;long revision;
+        try
+        {
+            lock(gate)
+            {
+                Expire();
+                var role=Authenticate(context);
+                if(role is null||!sessions.TryGetValue(context.Request.Headers[SessionHeader].ToString(),out var session)||session.Role!=role)
+                    return Results.Unauthorized();
+                session.LastSeen=Now();
+                if(!FullRole(role)||!role.Read.Contains(input.Id))return Results.StatusCode(403);
+                if(journal.IsUncertain||blueprints.FindScope(input.Id) is not {Observed:{ } source} scope)
+                    return Results.Conflict(new{error="Current native Blueprint preview unavailable"});
+                revision=journal.Revision;graph=scope.View(journal);
+                var sources=new Dictionary<string,byte[]>(source.Sources,StringComparer.Ordinal);
+                foreach(var item in sources.ToArray())
+                {
+                    var target=new RevisionTarget(scope.Id,"node:"+item.Key);
+                    if(journal.Contains(target)&&journal.Get(target).Value.ValueKind==JsonValueKind.String)
+                        sources[item.Key]=DirectNodeSave.ReplaceSource(item.Value,journal.Get(target).Value.GetString()!);
+                }
+                foreach(var slot in scope.Insertion?.Active(journal)??[])
+                    foreach(var record in slot.Records)sources[record.Key]=record.Record(slot.KindConstant?.Body??journal.Get(record.Target).Value.GetString()!);
+                foreach(var rebind in scope.Routes?.Rebindings(journal)??[])
+                {
+                    var record=ObservedBlueprint.ParseObject(sources[rebind.Node]);
+                    if(record["definitionHash"]?.ToString()!=rebind.OriginalHash||record["source"]?.ToString()!=rebind.Source)
+                        return Results.Conflict(new{error="Current node definition differs"});
+                    record["definitionHash"]=rebind.Hash;sources[rebind.Node]=System.Text.Encoding.UTF8.GetBytes(record.ToJsonString());
+                }
+                observed=source with{Sources=sources,CallContracts=source.CallContracts?.ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal)};
+                // Do not reveal imported contracts outside the recipient's scope.
+                if(observed.Contracts(graph).Any(pair=>!session.Role.Read.Contains(pair.Key)))return Results.StatusCode(403);
+            }
+            var lowered=observed.Assemble(graph);
+            var body=lowered["body"]!.GetValue<string>();var members=lowered["members"]?.GetValue<string>()??"";
+            if(body.Length+members.Length>1024*1024)return Results.Conflict(new{error="Generated source preview too large"});
+            return Results.Json(new{revision,body,members,bodyHash=lowered["bodyHash"]!.GetValue<string>()});
+        }
+        catch(Exception error) when(error is InvalidOperationException or InvalidDataException or ArgumentException or BuildError or KeyNotFoundException)
+        {return Results.Conflict(new{error="Native lowering cannot preview this confirmed graph: "+error.Message});}
     }
     IResult Read(Session session,ReadRequest input)
     {
@@ -1596,11 +1642,21 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if(homeApproval is null||journal.IsUncertain||revision!=journal.Revision||!CatalogContains(request.Selected))
                 throw new InvalidOperationException("Current selected confirmed project object required");
             var role=roles[Tokens["writerA"]];
-            if(!role.Read.Contains(request.Selected)||Describe(role,request.Selected).Kind!="object")
+            if(request.Selection.Length>32||request.Selection.Any(id=>id is null||!role.Read.Contains(id)||!CatalogContains(id)||Describe(role,id).Kind!="object"))
                 throw new InvalidOperationException("Context selection is unavailable");
             var action=catalog.ContextActions(role.Read.Contains).SingleOrDefault(item=>item.Owner==request.Owner&&item.Function==request.Function&&item.Provider==request.Provider)
                 ??throw new InvalidDataException("Registered context action required");
-            return action.Normalize(request);
+            var normalized=action.Normalize(request);
+            for(int i=0;i<action.Inputs.Length;i++)
+                if(ContextValueContract.ObjectBinding(normalized.Args[i]) is { } bound)
+                {
+                    string? schema=Describe(role,bound).Schema;var seen=new HashSet<string>(StringComparer.Ordinal);
+                    while(schema is not null&&schema!=action.Contracts![i].Information&&seen.Add(schema))
+                        schema=catalog.VisibleRelation(schema,"extends",role.Read.Contains);
+                    if(schema!=action.Contracts![i].Information)
+                        throw new InvalidDataException("Selected object is not compatible with the nominal value contract");
+                }
+            return normalized;
         }
     }
     internal HomeSnapshot CaptureHomeSnapshot(long revision,string target)
@@ -1635,6 +1691,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapGet("/",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html")));
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
+        group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after))));
@@ -1660,6 +1717,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html"));
         app.MapPost("/api/connect",(HttpContext c)=>state.Connect(c));
         app.MapPost("/api/disconnect",(HttpContext c)=>state.WithSession(c,state.Disconnect));
+        app.MapPost("/api/preview",(HttpContext c,ReadRequest request)=>state.Preview(c,request));
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));
