@@ -24,7 +24,7 @@ internal sealed class ObjectCreationSpec
     const string PresencePrefix = "object:presence:";
     const string ObjectArchive = "$object-archive";
     public bool RemovalProof { get; }
-    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null,bool Fixed=false,IReadOnlyDictionary<string,string>? Defaults=null,bool Nominal=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RetirementOnly=false);
+    public sealed record SchemaView(string Name,string Id,string Owner,int Consumers,long Version,IReadOnlyDictionary<string,string> Fields,IReadOnlyDictionary<string,string>? Removed=null,string[]? Deleted=null,bool AddOnly=false,string[]? Deletable=null,bool Fixed=false,IReadOnlyDictionary<string,string>? Defaults=null,bool Nominal=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool RetirementOnly=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ActiveAdd=false);
     sealed record EvolutionState(int Consumers,Dictionary<string,string> Fields,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,string>? Removed=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? Deleted=null);
@@ -217,6 +217,12 @@ internal sealed class ObjectCreationSpec
                     id=>journal.Get(new(id,field.Key)).Value.Clone(),StringComparer.Ordinal));
         }
     }
+    public (string Id,Dictionary<string,string> Fields)? StandaloneGrowth(RevisionCommit commit)
+    {
+        if(MarkerName(commit.Changes[0].Target) is not { } key||!IsAddField(key)||!standalone.Contains(SchemaFor(key)))return null;
+        var evolution=commit.Changes[^1];
+        return (SchemaFor(key),evolution.Value.Deserialize<EvolutionState>()!.Fields);
+    }
     public void ObserveApplied(RevisionCommit commit)
     {
         Lifetime?.ObserveApplied(commit,this);
@@ -258,7 +264,7 @@ internal sealed class ObjectCreationSpec
     }
     string[]? Consumers(string key,SchemaView schema) =>
         consumersBySchema.TryGetValue(schema.Id,out var members)&&members.Count==schema.Consumers&&!(schema.Deleted?.Any(id=>members.Contains(id,StringComparer.Ordinal))??false)
-            &&((schema.Deleted?.Contains(schema.Owner,StringComparer.Ordinal)??false)||members.Contains(schema.Owner,StringComparer.Ordinal))
+            &&(standalone.Contains(schema.Id)||(schema.Deleted?.Contains(schema.Owner,StringComparer.Ordinal)??false)||members.Contains(schema.Owner,StringComparer.Ordinal))
             ? members.Order(StringComparer.Ordinal).ToArray():null;
     public RevisionTarget[] AffectedFields(RevisionTarget target,RevisionJournal journal)
     {
@@ -401,7 +407,7 @@ internal sealed class ObjectCreationSpec
         {
             var entry=get(EvolutionTarget(key));
             var current=entry?.Value.Deserialize<EvolutionState>();
-            return current is null?null:new(LocalSchema(key),schema,Anchor,current.Consumers,entry!.Version,current.Fields,Nominal:true);
+            return current is null?null:new(LocalSchema(key),schema,Anchor,current.Consumers,entry!.Version,current.Fields,Nominal:true,ActiveAdd:current.Consumers>0&&typed?.CanEvolveStandalone(schema)==true);
         }
         if(fixedSchemas.TryGetValue(schema,out var fixedSchema))
         {
@@ -448,7 +454,7 @@ internal sealed class ObjectCreationSpec
         if(!IsEvolution(key))return null;
         var schema=SchemaViewFor(key,journal);
         if(schema is null)return "unknown_schema";
-        if((schema.Fixed||schema.Nominal)&&!IsReuse(key)||schema.RetirementOnly&&!IsPresence(key))return "reference_unverified";
+        if((schema.Fixed||schema.Nominal&&!(schema.ActiveAdd&&IsAddField(key)))&&!IsReuse(key)||schema.RetirementOnly&&!IsPresence(key))return "reference_unverified";
         if((IsReuse(key)||IsPresence(key))&&schema.Removed is {Count:>0})return "pending_field_undo";
         if(IsField(key)&&schema.Deleted is {Length:>0})return "pending_object_undo";
         if(IsPresence(key))
@@ -542,7 +548,7 @@ internal sealed class ObjectCreationSpec
         if(MarkerName(target) is not { } key||!ValidMarker(target,value)||(!IsPresence(key)&&get(target)!=null))return null;
         if(!IsEvolution(key))return Changes(target,value);
         var schema=View(key,get);
-        if(schema is null||(schema.Fixed||schema.Nominal)&&!IsReuse(key)||schema.RetirementOnly&&!IsPresence(key))return null;
+        if(schema is null||(schema.Fixed||schema.Nominal&&!(schema.ActiveAdd&&IsAddField(key)))&&!IsReuse(key)||schema.RetirementOnly&&!IsPresence(key))return null;
         var fields=schema.Fields.ToDictionary(row=>row.Key,row=>row.Value,StringComparer.Ordinal);
         var changes=new List<RevisionChange>{new(target,IsPresence(key)?get(target)?.Version??0:0,value)};
         int consumers=schema.Consumers;
@@ -646,6 +652,8 @@ internal sealed class ObjectCreationSpec
                 try{DirectSchemaSave.ValidateField(schema.Id,field.Name,field.Type);}
                 catch(Exception error) when(error is BuildError or InvalidOperationException or ArgumentException){return null;}
                 fields.Add(field.Name,field.Type);
+                if(standalone.Contains(schema.Id)&&(!schema.ActiveAdd||members.Length==0||
+                    typed?.ValidateStandaloneGrowth(schema.Id,fields,members[0],field.Name,field.Value)!=true))return null;
                 foreach(string member in members)
                 {
                     if(get(new(member,field.Name)) is not null)return null;

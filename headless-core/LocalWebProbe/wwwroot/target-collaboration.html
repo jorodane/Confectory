@@ -236,7 +236,7 @@ function objectDraft(field){
   if(form.pair){
     if(form.definition?.retirementOnly&&!importedPresence)return null;
     if(form.definition?.addOnly&&mode!=='field'&&!importedPresence)return null;
-    if((form.definition?.fixed||form.definition?.nominal)&&mode!=='reuse')return null;
+    if((form.definition?.fixed||form.definition?.nominal&&!form.definition?.activeAdd)&&mode!=='reuse'||form.definition?.nominal&&mode!=='reuse'&&mode!=='field')return null;
     if(mode==='delete-object'||mode==='restore-object')
       return form.definition&&form.name.value!==form.schemaName.value?mode==='restore-object':null;
     if(mode==='remove'||mode==='restore'){
@@ -683,6 +683,9 @@ function addField(row,name,saved){
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
   if(name==='$information-fields')label.textContent='Information 필드 (미사용 계약의 추가만)';
   if(name.startsWith('$module-default:'))label.textContent='Module 기본 구현 · '+name.slice('$module-default:'.length);
+  if(name==='$module-extends')label.textContent='Module 상속 (미사용 자식 · 잠긴 부모)';
+  if(name==='$module-requirements')label.textContent='Module 요구 함수 추가 (기존 계약 보존)';
+  if(name.startsWith('$module-override:'))label.textContent='객체 구현 재정의 · '+name.slice('$module-override:'.length);
   if(name==='$module-attachment')label.textContent='Module 연결 (명시적 1회)';
   if(name==='$kind-members')label.textContent='Kind 멤버 정의 (기존 ID 유지)';
   if(name==='$description')label.textContent='현재 선언 설명 (직접 정의)';
@@ -698,8 +701,8 @@ function addField(row,name,saved){
     const position=name.slice('insert:'.length),separator=position.indexOf(':');
     label.textContent='코드 셀 삽입 · '+position.slice(0,separator)+' → '+position.slice(separator+1)+' (void)';
   }
-  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data','kind-members','information-fields'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
-    ['bool','compound','cell-presence','enum','reference','module-provider','module-attachment'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
+  const input=document.createElement(group?'fieldset':['source','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))?'textarea':
+    ['bool','compound','cell-presence','enum','reference','module-provider','module-attachment','module-override','module-parent'].includes(saved.type)||saved.type==='call-binding'&&saved.bindingType==='bool'?'select':'input');
   let bindingForm=null,typedForm=null;
   if(saved.type==='typed-data'){
     label.textContent=(saved.isDefault?'기본값 · ':saved.isPath?'독립 멤버 · ':saved.isGroup?'전체 구조 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
@@ -732,11 +735,11 @@ function addField(row,name,saved){
   }else if(saved.type==='reference'){
     label.textContent=name+' · '+(saved.referenceKind==='function'?'기능 구현 참조 ':'참조 ')+saved.referenceSchema;
     for(const id of saved.choices)input.append(new Option(id,id));
-  }else if(saved.type==='module-provider'||saved.type==='module-attachment'){
-    if(saved.type==='module-attachment')input.append(new Option('미연결',''));
+  }else if(saved.type==='module-provider'||saved.type==='module-attachment'||saved.type==='module-override'||saved.type==='module-parent'){
+    if(saved.type==='module-attachment'||saved.type==='module-override'||saved.type==='module-parent')input.append(new Option(saved.type==='module-override'?'기본 구현':'미연결',''));
     for(const id of saved.choices||[])input.append(new Option(id,id));
   }else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
-  else if(['source','insert-code','target-body','typed-data','kind-members','information-fields'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(['source','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices){
@@ -1394,6 +1397,7 @@ function handle(event){
       incomingProposals.delete(event.proposal);updateClosedDrafts()}
   }
 
+  if(event.kind==='contract-fields-projected'){const field=snapshotRow(event.id,event)?.fields.get(event.field);if(field)setSaved(field,{version:event.version,value:event.value,canWrite:false,graph:null});return;}
   if(event.kind==='contract-lock'){
     const field=snapshotRow(event.id,event)?.fields.get(event.field);
     if(field){field.canWrite=false;field.state.textContent='사용 중인 계약 · 초안 보존';renderAffected(field)}
@@ -1403,7 +1407,7 @@ function handle(event){
     functionTypeChoices=event.functionTypes;moduleIds=event.moduleIds;
     for(const row of documents.values())for(const field of row.fields.values()){
       if(field.functionForm)refreshFunctionTypes(field);
-      if(field.type==='module-attachment')for(const id of moduleIds)if(![...field.input.options].some(o=>o.value===id))field.input.append(new Option(id,id));
+      if(field.type==='module-attachment'||field.type==='module-parent')for(const id of moduleIds.filter(id=>id!==row.id))if(![...field.input.options].some(o=>o.value===id))field.input.append(new Option(id,id));
     }
     return;
   }
@@ -1515,6 +1519,7 @@ function handle(event){
   if(event.kind==='object-removed'){removeCatalogObject(event.id);return}
   const row=snapshotRow(event.id,event);
   if(!row)return;
+  if(event.kind==='contract-fields-added'){for(const item of event.fields)if(!row.fields.has(item.field))publishDynamic(row,item.field,item);renderRow(row);return;}
   if(event.kind==='cell-inserted'){
     const added=[];
     for(const item of event.fields)if(!row.fields.has(item.field)){

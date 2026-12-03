@@ -84,5 +84,21 @@ attachment on a new standalone-schema object is validated by the original
 Planner; reconstruction and actual existing CompileModule/RunModule
 dispatch verify the chosen implementations. Original sources and ordinary
 Save compiler/DLL guarantees are unchanged. Existing contract migration,
-required-slot changes, module include/override/inheritance/detach, new
-nominal Blueprint signatures and broader provider scopes remain deferred.
+general required-slot mutation, module include/detach, new nominal
+Blueprint signatures and broader provider scopes remain deferred; see
+the scoped evolution checkpoint below.
+
+
+**Scoped contract evolution (partial):** the original shared field-add
+transaction supports a standalone Information with complete directly
+created local object consumers, explicit primitive initial values and
+no nominal type-use dependency. Confirmed compound/reference or typed
+signature users disable this route. Newly authored Module contracts may
+append exact captured requirements before typed signature use with native
+Planner revalidation of current owners; unused children may extend a
+shape-locked local parent with disjoint required slots. Independent
+per-owner provider targets override or fall back to native defaults,
+including inherited slots. Actual native reconstruction and module
+dispatch are tested. General removal/ABI migration, arbitrary authored
+references, module inclusion/reparenting, inherited/existing owner mutation
+and nominal Blueprint signatures remain unsupported.

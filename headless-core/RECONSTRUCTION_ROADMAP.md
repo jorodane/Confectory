@@ -267,3 +267,20 @@ Native Windows runtime remains unverified for this slice.
 
 Win-x64 NativeAcceptance, LocalWebProbe and LegacyDemo builds passed
 with zero warnings/errors.
+
+
+Scoped native contract evolution checkpoint: standalone Information
+direct local object consumers now participate in atomic shared primitive
+field additions when the exact structured dependency index permits it.
+Nominal references/compounds and typed signature users lock that route.
+New Module requirement additions validate all known attached owners using
+native Planner for each approved target. A fresh unattached child can
+extend a shape-locked parent with disjoint required slots; explicit owner
+provider override/reset follows existing native precedence. Descendant
+metadata updates are indexed and permission-scoped. No unconfirmed values,
+window presence, raw source writes or ordinary compiler access.
+Next local roadmap priorities: Information defaults/field removal or
+migration only under stronger dependency proof, module include and
+existing/inherited owner lifecycle, provider creation, and broader typed
+Blueprint contracts/graph editing. Keep general authored-code references
+outside any unproven migration/retirement path.

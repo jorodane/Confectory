@@ -3356,9 +3356,11 @@ filesystem path or arbitrary declaration source.
   Adding a field to an unused new Information retains all previous field
   contracts. The field definition and schema evolution version advance in
   the same frame; older object creation drafts cannot silently use the
-  changed schema. Any confirmed structured type dependency, object
-  registration or authored function signature using the Information locks
-  further field additions. Affected clients receive the contract lock
+  changed schema. The original bare definition editor locks after first object registration.
+  A separate confirmed shared-schema field-add operation remains available
+  for direct, fully indexed local object consumers only (see below).
+  A confirmed nominal compound/reference dependency or authored typed
+  function signature locks both routes. Affected clients receive the lock
   without surrendering local drafts. This does not infer arbitrary
   C# source references or claim a general ABI migration.
 - **Module:** a native registered module declaration, with one to sixteen
@@ -3402,10 +3404,54 @@ also executes the existing headless module Compile/Run API against the
 disposable reconstructed project, exercising actual generated interface
 dispatch for both selected typed providers.
 
-Remaining: module requirement-set changes, module include/inheritance,
-provider creation targeted at a module-only requirement, existing
-Information/Module contract migration, detach/rebind of inherited or
-existing owners, broader function nominal/array/ref/out and Blueprint
-signature authoring, and reference-aware retirement. Unsupported cases
+Remaining: destructive module requirement removal, module inclusion
+(versus the supported native extends subset), arbitrary requirement/provider
+creation, existing Information/Module declaration migration, detach/rebind
+of inherited or existing owners, broader function nominal/array/ref/out
+and Blueprint signature authoring, and reference-aware retirement. Unsupported cases
 remain refused; arbitrary authored C# is not analyzed as a dependency
 oracle.
+
+
+### Scoped active Information and Module evolution
+
+- An independent Information already used by one or more journal-created
+  objects can now add a single primitive field through the existing shared
+  schema field-add form. All direct local consumers are matched to the
+  confirmed consumer-count/index; the new field and each consumer's
+  explicit initial value are committed in one frame. Native candidate
+  validation preserves the exact previous field contracts, and explicit
+  reconstruction uses the newly generated contract for every owner.
+  Unrelated object values are not rewritten. This route deliberately
+  excludes field removal, default changes, reference/array/compound field
+  additions and Information inherited/embedded/referenced or used in
+  typed authored signatures. The dependency index distinguishes object
+  consumers from nominal contract users; a new nominal user closes the
+  field-add capability without discarding any local draft.
+- A newly authored Module may append new exact captured required functions
+  through `$module-requirements` (the same JSON function/provider rows as
+  creation). Existing slot defaults are preserved; the original Planner
+  validates every attached owner and admitted target before confirmation.
+  The interface shape may grow only until a confirmed typed signature uses it.
+  Effective requirements remain bounded at 16. Removal and signature changes
+  are refused.
+- One native `extends` edge may be set on an unattached, unused new Module
+  to a previously confirmed typed-signature-locked local Module with a
+  disjoint requirement set. This intentionally limited parent selection
+  prevents mutable ancestor shapes and cycles. Inherited requirements and
+  default providers follow original Registry.Effective/Planner semantics.
+  A parent default edit updates only its indexed descendant projections.
+  There is no reparent, detach, include DAG, or child override of a parent's
+  default declaration yet.
+- A new standalone-schema object's attached Module provides one independent
+  `$module-override:<FunctionId>` choice per effective required function,
+  including inherited requirements. Choose an exact admitted implementation
+  or the empty default selection. Native Planner precedence is validated
+  across admitted targets and reconstruction materializes the actual
+  `provide Function with Implementation;` statement. Explicit Run/Compile
+  uses that owner binding; Save never generates or loads an executable.
+
+Every addition persists only confirmed target deltas. The UI uses the same
+local dirty object/target indexes, authorized session notifications and
+stateless window lifecycle. There is no arbitrary authored-C# dependency
+analysis; explicit Build remains the compiler validation boundary.

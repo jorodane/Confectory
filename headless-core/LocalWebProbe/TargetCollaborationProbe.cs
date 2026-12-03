@@ -167,8 +167,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
-                if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);_=contracts.DrainLocks();}
+                    createTarget: (target,value) => contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true);
+                if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
+                    foreach(string id in contracts.Ids())if(contracts.ParentOf(id) is { } parent)catalog.SetParent(id,parent);
+                    _=contracts.DrainLocks();}
                 if(kinds is not null)foreach(string id in kinds.Ids())PublishKind(id);
                 if (creation is not null)
                 {
@@ -276,6 +278,18 @@ internal sealed class TargetCollaborationProbe : IDisposable
         catalog.SetContract(id,contracts.IsInfo(id)?"schema":"module",contracts.Definition(id),contracts.IsInfo(id)?journal.Get(new(id,"$schema-state")).Version+1:journal.Revision+1);
         foreach(var role in roles.Values.Where(FullRole))role.Read.Add(id);
     }
+    void AddContractFields(string id,IEnumerable<TargetProjectField> fields)
+    {
+        var added=fields.Where(field=>!descriptors.ContainsKey(new(id,field.Name))).ToArray();
+        if(added.Length==0)return;
+        objectFields[id]=[..objectFields[id],..added];
+        foreach(var field in added)descriptors.Add(new(id,field.Name),field);
+        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(id)))
+            Emit(recipient,new(id,"$definition"),new {kind="contract-fields-added",id,fields=added.Select(field=>{
+                var target=new RevisionTarget(id,field.Name);var saved=contracts!.VirtualValue(target,journal);
+                return new {field=field.Name,saved.Version,saved.Value,field.Type,canWrite=recipient.Role.Write&&contracts.CanEdit(target),choices=contracts.ProviderChoices(target)};
+            }).ToArray()});
+    }
     void PublishKind(string id)
     {
         var field=kinds!.Descriptor(id,journal);
@@ -310,7 +324,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         catalog.Register(id,"object");
         var fields = creation.ObjectFields(journal,name).Concat(creation.PathFields(journal,name)).ToArray();
         if(contracts?.IsAttachment(new(id,ContractAuthoring.Attachment))==true)
-            fields=[..fields,new(ContractAuthoring.Attachment,ContractAuthoring.AttachmentType,true,JsonSerializer.SerializeToElement(""))];
+            fields=[..fields,new(ContractAuthoring.Attachment,ContractAuthoring.AttachmentType,true,JsonSerializer.SerializeToElement("")),..contracts.OwnerDescriptors(id,journal)];
         objectFields.Add(id,fields);
         foreach(var field in fields) descriptors.Add(new(id,field.Name),field);
         // Only the existing full-project roles acquire the new declaration.
@@ -494,9 +508,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return (object)new {savedAttachment.Version,savedAttachment.Value,field.Type,canWrite=session.Role.Write&&contracts.CanAttach(target),
                     choices=contracts.Modules().Where(session.Role.Read.Contains).ToArray(),graph=(object?)null};
             }
-            var saved=journal.Get(target);
+            var saved=contracts?.IsVirtual(target)==true?contracts.VirtualValue(target,journal):target.FieldId==ContractAuthoring.Fields&&contracts?.IsInfo(target.ObjectId)==true?contracts.InfoProjection(target.ObjectId,journal):journal.Get(target);
             if(contracts?.IsEdit(target)==true)
-                return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&(target.FieldId!=ContractAuthoring.Fields||contracts.CanEditInfo(target.ObjectId)),
+                return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&contracts.CanEdit(target),
                     choices=contracts.ProviderChoices(target),graph=(object?)null};
             if(schemaParents?.IsTarget(target)==true)
                 return (object)new {saved.Version,saved.Value,type="string",canWrite=session.Role.Write&&schemaParents.CanEdit(input.Id),
@@ -734,7 +748,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     bool MayWrite(Session s,RevisionTarget t)=>s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (contracts?.IsAttachment(t)!=true||contracts.CanAttach(t))&&
-        (t.FieldId!=ContractAuthoring.Fields||contracts?.CanEditInfo(t.ObjectId)==true)&&
+        (contracts?.CanEdit(t)!=false)&&
         (semantic?.Retired(t.ObjectId)!=true||t.FieldId==SemanticDeclarationCreation.Presence)&&
         (t.FieldId!=SchemaParentCatalog.Field||schemaParents?.CanEdit(t.ObjectId)==true)&&
         (typedData?.Available(t,journal.Get)!=false)&&
@@ -940,9 +954,24 @@ internal sealed class TargetCollaborationProbe : IDisposable
             string? previousSchemaParent=target.FieldId==SchemaParentCatalog.Field?schemaParents!.Parent(target.ObjectId):null;
             string? previousParent=target.FieldId==SemanticDeclarationCreation.Parent?semantic!.ParentOf(target.ObjectId):null;
             var commit=journal.Commit(id,author.Role.Name,planned);
-            foreach(string used in contracts?.DrainLocks()??[])
+            var contractLocks=contracts?.DrainLocks()??[];
+            foreach(string used in contractLocks)
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(used)))
-                    Emit(recipient,new(used,ContractAuthoring.Fields),new {kind="contract-lock",id=used,field=ContractAuthoring.Fields});
+                    foreach(string field in contracts!.IsInfo(used)?new[]{ContractAuthoring.Fields}:new[]{ContractAuthoring.Requirements,ContractAuthoring.Parent})
+                        Emit(recipient,new(used,field),new {kind="contract-lock",id=used,field});
+            if(contracts is not null)
+                foreach(string used in contractLocks.Where(contracts.IsInfo))
+                    if(creation!.SchemaViewFor("use:"+used.Split("::")[1]+":_",journal) is { } schema)
+                        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)))
+                            Emit(recipient,new(used,"$definition"),new SchemaEditNotice("schema-updated",used,schema));
+            if(contracts is not null)
+                foreach(string used in commit.Changes.Select(change=>change.Target.ObjectId).Where(contracts.IsInfo).Distinct(StringComparer.Ordinal))
+                    if(contracts.HasActiveGrowth(used))
+                    {
+                        var projected=contracts.InfoProjection(used,journal);
+                        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(used)))
+                            Emit(recipient,new(used,ContractAuthoring.Fields),new {kind="contract-fields-projected",id=used,field=ContractAuthoring.Fields,projected.Version,projected.Value,canWrite=false});
+                    }
             if(previousParent is not null)
             {
                 string nextParent=semantic!.ParentOf(target.ObjectId);
@@ -1016,7 +1045,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     Emit(recipient,new(target.ObjectId,target.FieldId),new CatalogEntryNotice("catalog-entry",target.ObjectId,Describe(recipient.Role,target.ObjectId)));
                     Emit(recipient,new(target.ObjectId,target.FieldId),new {kind="semantic-presence",id=target.ObjectId,present=stored.GetBoolean()});
                 }
-            if(contracts?.IsEdit(target)==true)
+            if(contracts?.IsEdit(target)==true&&!contracts.IsOverride(target))
             {
                 if(contracts.IsInfo(target.ObjectId))
                 {
@@ -1024,14 +1053,42 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)))
                         Emit(recipient,new(target.ObjectId,"$definition"),new SchemaEditNotice("schema-updated",schema.Id,schema));
                 }
-                else catalog.SetContract(target.ObjectId,"module",contracts.Definition(target.ObjectId),commit.Revision+1);
+                else
+                {
+                    catalog.SetContract(target.ObjectId,"module",contracts.Definition(target.ObjectId),commit.Revision+1);
+                    if(contracts.IsParent(target))
+                    {
+                        string parent=contracts.ParentOf(target.ObjectId)!;catalog.SetParent(target.ObjectId,parent);
+                        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)))
+                        {
+                            Emit(recipient,target,new{kind="contract-lock",id=target.ObjectId,field=ContractAuthoring.Parent});
+                            foreach(string relatedId in new[]{target.ObjectId,parent})
+                                Emit(recipient,new(relatedId,"$definition"),new{kind="navigation-updated",id=relatedId,navigation=catalog.Navigation(relatedId,recipient.Role.Read.Contains)});
+                        }
+                    }
+                    foreach(string child in contracts.Descendants(target.ObjectId))
+                    {
+                        catalog.SetContract(child,"module",contracts.Definition(child),commit.Revision+1);
+                        var childDefinition=catalog.ReadDefinition(child)!;
+                        foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(child)))
+                            Emit(recipient,new(child,"$definition"),new CatalogDefinitionNotice("catalog-definition",child,"$definition",childDefinition.Version,childDefinition.Value));
+                    }
+                    if(contracts.IsRequirements(target))
+                    {
+                        AddContractFields(target.ObjectId,contracts.Descriptors(target.ObjectId,journal));
+                        foreach(string owner in contracts.AttachedOwners(target.ObjectId))
+                            AddContractFields(owner,contracts.OwnerDescriptors(owner,journal));
+                    }
+                }
                 var definition=catalog.ReadDefinition(target.ObjectId)!;
                 foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(target.ObjectId)))
                     Emit(recipient,new(target.ObjectId,"$definition"),new CatalogDefinitionNotice("catalog-definition",target.ObjectId,"$definition",definition.Version,definition.Value));
             }
             if(contracts?.IsAttachment(target)==true)
             {
-                string module=stored.GetString()!;catalog.SetModuleAttachment(target.ObjectId,module);
+                string module=stored.GetString()!;catalog.SetModuleAttachment(target.ObjectId,module);AddContractFields(target.ObjectId,contracts.OwnerDescriptors(target.ObjectId,journal));
+                foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(module)))
+                    Emit(recipient,new(module,ContractAuthoring.Parent),new{kind="contract-lock",id=module,field=ContractAuthoring.Parent});
                 foreach(string affectedId in new[]{target.ObjectId,module})
                     foreach(var recipient in sessions.Values.Where(session=>session.Role.Read.Contains(affectedId)))
                         Emit(recipient,new(affectedId,target.FieldId),new {kind="navigation-updated",id=affectedId,navigation=catalog.Navigation(affectedId,recipient.Role.Read.Contains)});

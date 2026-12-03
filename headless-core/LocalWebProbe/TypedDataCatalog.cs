@@ -18,15 +18,18 @@ internal sealed class TypedDataCatalog
     readonly HashSet<string> immutableSchemas=new(StringComparer.Ordinal),nominalSchemas=new(StringComparer.Ordinal),kindIds=new(StringComparer.Ordinal);
     readonly HashSet<string> standaloneSchemas=new(StringComparer.Ordinal),structuredUses=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> createdObjects=new(StringComparer.Ordinal);
-    readonly HashSet<string> useTransitions=new(StringComparer.Ordinal);
+    readonly HashSet<string> useTransitions=new(StringComparer.Ordinal),nominalConsumers=new(StringComparer.Ordinal);
     void MarkUsed(string id){if(structuredUses.Add(id))useTransitions.Add(id);}
     public string[] DrainUses(){var result=useTransitions.ToArray();useTransitions.Clear();return result;}
     bool authoringEnabled;
     public bool Used(string id)=>structuredUses.Contains(id);
+    public void MarkNominalConsumer(string id){MarkUsed(id);if(nominalConsumers.Add(id))useTransitions.Add(id);}
+    public bool CanEvolveStandalone(string id)=>standaloneSchemas.Contains(id)&&!nominalConsumers.Contains(id);
+    public Element StandaloneDefinition(string id)=>JsonData.Clone(registry.Get(id,"schema"));
     public bool IsStandaloneObject(string id)=>createdObjects.TryGetValue(id,out var schema)&&standaloneSchemas.Contains(schema);
     void TrackTypes(IReadOnlyDictionary<string,string> fields)
     {
-        foreach(string type in fields.Values)if(CreatedValue.TryNominal(type,out var nominal))MarkUsed(nominal.Id);
+        foreach(string type in fields.Values)if(CreatedValue.TryNominal(type,out var nominal))MarkNominalConsumer(nominal.Id);
     }
 
     public bool AuthoringEnabled=>authoringEnabled;
@@ -144,10 +147,23 @@ internal sealed class TypedDataCatalog
     public void UpdateCreatedSchema(string id,IReadOnlyDictionary<string,string> fields)
     {
         if(!authoringEnabled||capturedIds.Contains(id))return;
-        if(nominalSchemas.Contains(id))throw new InvalidDataException("Immutable nominal contract changed");
+        if(nominalSchemas.Contains(id)&&!CanEvolveStandalone(id))throw new InvalidDataException("Immutable nominal contract changed");
         var schema=registry.Get(id,"schema");
         schema.Fields=NewSchema(id,fields).Fields;
         registry.BeginReadProjection(_=>{});
+    }
+    public bool ValidateStandaloneGrowth(string id,IReadOnlyDictionary<string,string> fields,string owner,string added,JsonElement value)
+    {
+        if(!CanEvolveStandalone(id))return false;
+        var candidate=NewSchema(id,fields);
+        var prior=registry.Get(id,"schema");
+        if(candidate.Fields.Count!=prior.Fields.Count+1||prior.Fields.Any(row=>!candidate.Fields.TryGetValue(row.Key,out var field)||
+            row.Value.Type!=field.Type||row.Value.Kind!=field.Kind||row.Value.Cardinality!=field.Cardinality)||
+            !candidate.Fields.TryGetValue(added,out var fresh)||fresh.Kind!="general"||fresh.Cardinality!="single")return false;
+        return CheckCandidate(candidate,true,()=>{
+            _=SchemaContracts.Validate(registry,id,new Dictionary<string,SchemaDatum>{{added,SchemaContracts.FromTransport(CreatedValue.ForBuild(fields[added],value),owner)}});
+            return InformationStructs.Describe(registry,id);
+        }) is not null;
     }
     public Element? StandaloneCandidate(string id,IReadOnlyDictionary<string,string> fields,bool edit)
     {
@@ -236,12 +252,51 @@ internal sealed class TypedDataCatalog
         }
         catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or KeyNotFoundException){return false;}
     }
-    public InformationStructs.Definition? ValidateModule(Element module,bool edit)=>CheckCandidate(module,edit,()=>InformationStructs.Describe(registry,module.Id));
+    public InformationStructs.Definition? ValidateModule(Element module,bool edit,IEnumerable<string>? owners=null)=>CheckCandidate(module,edit,()=>
+    {
+        foreach(string owner in owners??[])ValidateOwnerBindings(owner);
+        return InformationStructs.Describe(registry,module.Id);
+    });
+    void ValidateOwnerBindings(string owner)
+    {
+        foreach(string target in targets)
+        {
+            var planner=new Planner(registry,target);
+            foreach(string function in planner.ModulesFor(owner).Required.Keys)planner.Bind(owner,function);
+        }
+    }
+    public bool ValidOverride(string owner,string function,string provider)
+    {
+        if(!IsStandaloneObject(owner))return false;
+        var element=registry.Get(owner,"object");
+        if(!element.Provides.TryGetValue(function,out var prior))prior=null;
+        try
+        {
+            if(provider.Length==0)element.Provides.Remove(function);
+            else element.Provides[function]=new(provider,new(),owner,"implementation");
+            registry.BeginReadProjection(_=>{});ValidateOwnerBindings(owner);
+            return true;
+        }
+        catch(Exception error) when(error is BuildError or ArgumentException or InvalidOperationException or KeyNotFoundException){return false;}
+        finally
+        {
+            if(prior is null)element.Provides.Remove(function);else element.Provides[function]=prior;
+            registry.BeginReadProjection(_=>{});
+        }
+    }
+    public void RegisterOverride(string owner,string function,string provider)
+    {
+        var element=registry.Get(owner,"object");
+        if(provider.Length==0)element.Provides.Remove(function);
+        else element.Provides[function]=new(provider,new(),owner,"implementation");
+        registry.BeginReadProjection(_=>{});
+    }
     public void RegisterModule(Element element,bool edit)
     {
         if(edit){registry.Elements[element.Id]=element;registry.BeginReadProjection(_=>{});}
         else AddSynthetic(element);
     }
+    public Element EffectiveModule(string id)=>registry.Effective(registry.Get(id,"module").Id);
     public InformationStructs.Definition Generated(string id,bool reference=false)=>reference?InformationStructs.DescribeReference(registry,id):InformationStructs.Describe(registry,id);
     public bool ValidAttachment(string owner,string module)
     {
