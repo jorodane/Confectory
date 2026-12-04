@@ -147,7 +147,10 @@ sealed partial class Scenarios
             That(Frames(projectStore).Count==0,"Agent profile or Helper talk changed project data");
             await p.Fill("document.querySelector('#helper-action')","close");await p.Click("document.querySelector('#helper-send')");await p.Wait(state+".state==='closed'",120);
             await p.Click("document.querySelector('#agent-toggle')");await Choose(p,"local");
-            await p.Click("document.querySelector('#agent-disconnect')");await p.Wait("agentSaved().state==='disconnected'&&!agentSending");
+            await p.Click("document.querySelector('#agent-disconnect')");
+            try{await p.Wait("agentSaved().state==='disconnected'&&!agentSending");}
+            catch(TimeoutException error){throw new InvalidOperationException("Disconnect after observed native closure: "+
+                (await p.Eval("({agent:agentSaved()?.state,error:document.querySelector('#agent-error').textContent,supervision:"+state+".state})"))!.ToJsonString(),error);}
             That(await Post(p,"/home/supervision/open",new{id="shared"})=="409","Disconnected binding silently reopened");
             Same(source,original);
         }

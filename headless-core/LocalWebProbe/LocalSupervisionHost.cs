@@ -50,7 +50,18 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
         lifetime=Task.Run(Observe);
     }
     internal bool Terminal{get{lock(gate)return state is "closed" or "failed"&&lifetime.IsCompleted;}}
-    internal object Info(){lock(gate)return new{state,message,sequence,pending,runtime,provider="deterministic-local-mock"};}
+    internal object Info()
+    {
+        lock(gate)
+        {
+            // Observe sets the outcome before its finally block removes the
+            // private process workspace. Do not publish a terminal/available
+            // connection state while the same host still holds the lease.
+            bool settling=(state is "closed" or "failed")&&!lifetime.IsCompleted;
+            return new{state=settling?"finishing":state,message=settling?"Native supervision cleanup pending":message,
+                sequence,pending,runtime,provider="deterministic-local-mock"};
+        }
+    }
     static bool Identity(string? text)=>text is {Length:<=64}&&text.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_');
     internal WorkerScalarProposal? Proposal(string task)
     {
