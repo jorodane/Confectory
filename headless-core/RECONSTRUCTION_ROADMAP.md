@@ -564,3 +564,18 @@ Outstanding: unsaved source preview without sending private edits, general
 live reference/session input binding, original editor runtime/design
 context distinction beyond existing registration, and unimplemented native
 graph forms. Native Windows runtime still requires verification.
+
+Validation of implementation `03729464`: full uninterrupted Linux
+NativeAcceptance **62 PASS**, 1570.8 seconds, 148 descendants reaped,
+zero remaining. Expanded focused Finder scenario 59.5 seconds, actual
+primitive/compound invocation, selection ambiguity and wrong nominal
+type refusal, preview request contains only ID, no compiler or original
+source access in preview, explicit final Build/Run after Save. LegacyDemo
+`typed-smoke` also passed. NativeAcceptance, LocalWebProbe and LegacyDemo
+win-x64 cross-builds passed, zero warnings/errors. Native Windows runtime
+unverified for this slice. 15/405-object medians: first usable
+25.2/25.55ms, six parallel 49.8/53ms, warm reopen 4.9/3.8ms,
+durable ack 6.5/5.25ms (p95 796.7/788.3ms), peer visible
+162.1/170.65ms, unchanged 226-byte journal frame. No compiler, project
+DLL or original source reads after ordinary-edit readiness in the syscall
+audit. These are Linux samples, not Windows claims or latency guarantees.
