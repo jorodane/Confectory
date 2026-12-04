@@ -54,6 +54,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<string, Session> sessions = new(StringComparer.Ordinal);
     readonly Dictionary<string, Proposal> proposals = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, string> pending = [];
+    readonly Dictionary<string,WorkerScalarReview> workerReviews=new(StringComparer.Ordinal);
     public Dictionary<string,string> Tokens { get; } = new();
 
     sealed record Role(string Name, HashSet<string> Read, bool Write,bool Full=true,bool Participant=false,bool Scoped=false);
@@ -84,7 +85,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public HashSet<string> ChatSeen { get; } = new(StringComparer.Ordinal);
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected)
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null)
     {
         public string Id { get; } = id;
         public RevisionTarget Target { get; } = target;
@@ -92,6 +93,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public Session Author { get; } = author;
         public TargetBasis[] Basis { get; } = basis;
         public TargetBasis[] Affected { get; } = affected;
+        public WorkerScalarReview? WorkerReview{get;}=workerReview;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
@@ -101,7 +103,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ProposeRequest([property: JsonRequired] string Id, [property: JsonRequired] string Field,
-        [property: JsonRequired] long Version, TargetBasis[]? Basis = null);
+        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record VoteRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] bool Approve);
@@ -291,6 +293,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             FunctionCreation.ParseSignature(document.Function,journal.Get(new(document.Function,"$contract")).Value.GetString()!) is { } current)
             document=document with {Signature=current.Format(),Inputs=current.Args.ToArray(),ReturnType=current.Return};
         string[] extra=FullRole(role)&&role.Write?(new[]{contracts?.Anchor==id?"create-contract":null,kinds?.Anchor==id?"create-kind":null,catalog.ViewSettings.Anchor==id?"create-view":null}).OfType<string>().ToArray():[];
+        if(FullRole(role)&&journal.LatestWorker(id) is { } last)entry=entry with{ResponsibleHelper=last.Origin.Helper,WorkerRevision=last.Revision};
         entry=entry with {Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Length>0,Document=document,DisplayName=catalog.ViewSettings.Title(id),ViewTarget=catalog.ViewSettings.Eligible(id)};
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
@@ -988,7 +991,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         // without current read authority (including archived targets).
         var visible=rows.Where(row=>row.Changes.All(change=>(projectConfig?.IsTarget(change.Target)==true||projectConfig?.IsImport(change.Target)==true)||session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
         var entries=visible.Select(row=>new {
-            row.Revision,row.Author,timestamp=(string?)null,
+            row.Revision,row.Author,workerOrigin=row.WorkerOrigin is { } origin?new{origin.Task,origin.Worker,origin.Helper}:null,timestamp=(string?)null,
             changes=row.Changes.Take(32).Select(change=>HistoryChange(change)).ToArray(),
             totalChanges=row.Changes.Length
         }).ToArray();
@@ -1177,6 +1180,84 @@ internal sealed class TargetCollaborationProbe : IDisposable
             (t.FieldId==SemanticDeclarationCreation.Folder&&semantic?.CanEditFolder(t.ObjectId)==true)||
             semantic?.CanEditRelation(t)==true||(t.FieldId==SemanticDeclarationCreation.Parent&&semantic?.CanEditParent(t.ObjectId)==true)||(t.FieldId==SemanticDeclarationCreation.Presence&&semantic?.CanRetirePotential(t.ObjectId)==true)||blueprints.Find(t) is not null || blueprints.FindCell(t) is not null || blueprints.FindBinding(t) is not null || blueprints.IsLocalCreation(t)||blueprints.IsLocalPresence(t)||blueprints.IsRoute(t)||blueprints.IsEnumEdit(t)||blueprints.IsSerialGroup(t) || functions?.MarkerName(t) is not null || semantic?.Marker(t) is not null || targetBodies?.Available(t,journal)==true || creation?.MarkerName(t) is not null || dynamicSchemas.IsDynamic(t) && (journal.Contains(t) || dynamicSchemas.MayCreate(t)));
     long Version(RevisionTarget target) => creation?.BasisVersion(target,journal) ?? (journal.Contains(target) ? journal.Get(target).Version : 0);
+    bool WorkerTargetAllowed(RevisionTarget target)
+    {
+        var role=roles[Tokens["writerA"]];
+        return enrolled&&homeApproval is not null&&!journal.IsUncertain&&role.Read.Contains(target.ObjectId)&&
+            ScopedField(target)&&descriptors.TryGetValue(target,out var field)&&field.Writable&&journal.Contains(target)&&
+            catalog.Describe(target.ObjectId,objectFields.GetValueOrDefault(target.ObjectId,[]),false,false,false,false).Kind=="object"&&
+            MayWrite(new Session("",role),target)&&Basis(target).Length==0&&Affected(target).Length==0;
+    }
+    internal WorkerScalarTarget CaptureWorkerTarget(string id,string field)
+    {
+        lock(gate)
+        {
+            var target=new RevisionTarget(id,field);
+            if(!WorkerTargetAllowed(target))throw new InvalidOperationException("Existing local scalar required");
+            var saved=journal.Get(target);
+            var basis=new WorkerScalarTarget(id,field,descriptors[target].Type,saved.Version,journal.Revision,saved.Value.Clone());
+            if(!Valid(target,WorkerScalar.Candidate(basis)))throw new InvalidOperationException("Unsupported scalar result");
+            return basis;
+        }
+    }
+    bool CurrentWorker(WorkerScalarProposal proposal)
+    {
+        var basis=proposal.Delta.Target;var target=new RevisionTarget(basis.Id,basis.Field);
+        return WorkerTargetAllowed(target)&&descriptors[target].Type==basis.Type&&Version(target)==basis.Version&&
+            JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&Valid(target,proposal.Delta.After)&&
+            JsonElement.DeepEquals(WorkerScalar.Candidate(basis),proposal.Delta.After)&&journal.FindWorker(proposal.Worker) is null;
+    }
+    RevisionCommit? WorkerReceipt(WorkerScalarProposal proposal)
+    {
+        var basis=proposal.Delta.Target;
+        var prior=journal.FindWorker(proposal.Worker);
+        return prior?.WorkerOrigin is { } origin&&origin.Task==proposal.Task&&origin.Helper==proposal.Helper&&prior.Changes is [var change]&&
+            change.Target==new RevisionTarget(basis.Id,basis.Field)&&change.BaseVersion==basis.Version&&JsonElement.DeepEquals(change.Value,proposal.Delta.After)?prior:null;
+    }
+    internal long VerifiedWorkerRevision(WorkerScalarProposal proposal)
+    {
+        lock(gate)
+        {
+            if(journal.IsUncertain||WorkerReceipt(proposal) is not { } receipt)throw new InvalidOperationException("Confirmed Worker delta receipt required");
+            return receipt.Revision;
+        }
+    }
+    internal void WithdrawWorkerReviews(string? task,string? refuseConfirmedWorker=null)
+    {
+        lock(gate)
+        {
+            if(refuseConfirmedWorker is not null&&journal.FindWorker(refuseConfirmedWorker) is not null)
+                throw new InvalidOperationException("Worker delta already confirmed; review its receipt");
+            foreach(var review in workerReviews.Values.Where(review=>task is null||review.Proposal.Task==task).ToArray())
+            {
+                workerReviews.Remove(review.Id);
+                foreach(var proposal in proposals.Values.Where(proposal=>proposal.WorkerReview?.Id==review.Id).ToArray())Cancel(proposal);
+            }
+        }
+    }
+    internal object ReviewWorker(WorkerScalarProposal proposal,bool approve)
+    {
+        lock(gate)
+        {
+            var basis=proposal.Delta.Target;
+            var receipt=WorkerReceipt(proposal);
+            bool current=receipt is null&&CurrentWorker(proposal);
+            string? review=null;
+            if(approve)
+            {
+                if(!current||proposal.Status!="awaiting-verification")throw new InvalidOperationException("Worker proposal is stale or already confirmed");
+                foreach(var expired in workerReviews.Where(pair=>pair.Value.Expires<=Now()).Select(pair=>pair.Key).ToArray())workerReviews.Remove(expired);
+                if(workerReviews.Count>=64)throw new InvalidOperationException("Worker review capacity");
+                review=Guid.NewGuid().ToString("N");
+                workerReviews.Add(review,new(review,proposal,Deadline(300)));
+            }
+            string subject=basis.Id.Split("::").Last();
+            if(CatalogContains(basis.Id))subject=Describe(roles[Tokens["writerA"]],basis.Id).DisplayName??subject;
+            return new{proposal.Task,proposal.Worker,proposal.Helper,target=basis.Id,subject,field=basis.Field,type=basis.Type,
+                version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=proposal.Delta.After,current,
+                confirmedRevision=receipt?.Revision,review};
+        }
+    }
     IResult Propose(Session author,ProposeRequest input)
     {
         var target=new RevisionTarget(input.Id,input.Field);
@@ -1208,8 +1289,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
             affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
             proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
+        WorkerScalarReview? review=null;
+        if(input.WorkerReview is not null)
+        {
+            if(author.Role.Name!="owner"||author.Role.Participant||!workerReviews.TryGetValue(input.WorkerReview,out review)||
+                review.Expires<=Now()||review.Proposal.Delta.Target.Id!=input.Id||review.Proposal.Delta.Target.Field!=input.Field||
+                review.Proposal.Delta.Target.Version!=input.Version||!CurrentWorker(review.Proposal))
+                return Results.Conflict(new{error="Worker review unavailable"});
+        }
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
-            Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected);
+            Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected,review);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
         foreach(var recipient in Viewers(p).Where(s=>s!=author))
             EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
@@ -1320,6 +1409,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
             !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
+        if(p.WorkerReview is { } approved&&
+            (approved.Expires<=Now()||!workerReviews.ContainsKey(approved.Id)||!CurrentWorker(approved.Proposal)||!JsonElement.DeepEquals(stored,approved.Proposal.Delta.After)))
+        {Cancel(p);return Results.Conflict(new{error="Reviewed Worker proposal differs; input retained"});}
         if(blueprints.Find(target) is not null&&!blueprints.CallSignatureAllowed(stored))
         {Cancel(p);return Results.Conflict(new {error="Call contract changed; preserve draft and select current contract",code="stale_call_contract"});}
         if(blueprints.Find(target) is not null&&BlueprintInsertion.IsCallValue(stored)&&
@@ -1387,7 +1479,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             string? previousParent=target.FieldId==SemanticDeclarationCreation.Parent?semantic!.ParentOf(target.ObjectId):null;
             string? previousAttachment=contracts?.IsAttachment(target)==true?contracts.AttachedModule(target.ObjectId):null;
             bool priorProof=blueprints.ClosedMigration;
-            var commit=journal.Commit(id,author.Role.Name,planned);
+            if(p.WorkerReview is not null&&(planned is not [var workerChange]||workerChange.Target!=target))
+                {Cancel(p);return Results.Conflict(new{error="Worker proposal scope changed"});}
+            var commit=journal.Commit(id,author.Role.Name,planned,p.WorkerReview?.Origin);
+            if(p.WorkerReview is { } completed)
+            {
+                workerReviews.Remove(completed.Id);
+                foreach(var recipient in sessions.Values.Where(s=>FullRole(s.Role)&&s.Role.Read.Contains(target.ObjectId)))
+                    Emit(recipient,new(target.ObjectId,""),new CatalogEntryNotice("catalog-entry",target.ObjectId,Describe(recipient.Role,target.ObjectId)));
+            }
             foreach(string locked in functions?.DrainLocks()??[])
             {
                 foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(locked)))

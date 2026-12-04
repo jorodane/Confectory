@@ -94,8 +94,8 @@ the previous narrow scope's evidence and regression are known.
 | C01 permission and project session | Partial actual creator-enrolled project home, immutable owner and durable participant permission/revocation journal, same-identity reconnect, fresh session fencing and host-opt-in TLS local participant listener. Independent one-time invited full editor/viewer and one-object scalar viewer. Legacy fixed roles and previous ephemeral enrollments remain separate. | Broader credential rotation/recovery, least privilege granular writer/object/schema scope, multi-project administration and physical two-device native LAN verification; never infer creator from arbitrary startup. |
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
-| C04 Worker/Helper and review | Partial actual creator-only native Agent/Helper/WorkerTasks sidecar using the committed source packs and deterministic local mock: recruitment, own/team Worker tasks, explicit review of diagnostic result, temporary recovery/handoff and separate ChiefJournal; no project edits or live providers. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
-| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin. Owner participant roster/audit and native local Helper profiles, status dots, conversation and chief-only Augment authorization; actual Augment generation and broader social roles remain open. Latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
+| C04 Worker/Helper and review | Partial actual creator-only native Agent/Helper/WorkerTasks sidecar using the committed source packs and deterministic local mock: recruitment, own/team Worker tasks, explicit review of diagnostic result and one existing typed scalar delta through normal collaboration, confirmed provenance, temporary recovery/handoff and separate ChiefJournal; no live providers. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
+| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -1176,3 +1176,25 @@ original source opens, compiler execve and project DLL opens.
 Independent regression sample, not a paired optimization claim.
 Evidence: `/tmp/confectory-native-approved-12c0ce5a30434f0a9f82c9e853f43d7f/status.json`
 and `integrated-performance.json`.
+
+
+### Confirmed Worker scalar review and native Augment narrative tasks (C04/C05)
+
+Fixed native local Worker task with one existing writable int/bool/string
+object field: explicit task/start/release, current revision and typed
+result, friendly owner before/after review, existing local-draft
+protection, normal target-only preflight and closed-peer conflict,
+confirmed journal receipt with Worker/Task/Helper provenance, exact
+native completion verification. Withdrawal invalidates the outstanding
+approval and cancels pending negotiation without touching confirmed
+data. No ordinary Save review or compiler. Native Augment original
+pack uses an explicit selected read-only projection of confirmed scalar
+metadata, planner-proven provider bindings and deterministic local
+narrative cards. Chief-only open/reroll/skip/select generates an
+actual native ready Task, no automatic staging or commit. Field-version
+stale selection fails, duplicate card selection does not duplicate
+Task, history reopens. This slice does not authorize generated code,
+multi-target Worker changes, automatic function projection callbacks,
+live providers or Internet. General implementation/review of narrative
+tasks remains open. The earlier diagnostic-only limitation above is
+superseded for this narrow scalar/narrative scope.

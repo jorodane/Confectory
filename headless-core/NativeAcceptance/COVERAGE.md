@@ -1114,3 +1114,14 @@ Native Windows runtime is unverified.
   while sidecar active, closed/reopened task state and zero duplicate
   execution. No real model, project Worker edit/adoption or graphical
   Augment generation; native Windows runtime unverified.
+
+- `worker-scalar-proposal`: two actual browser contexts with native
+  deterministic Worker typed scalar result, friendly before/after,
+  owner draft retention, closed-peer target-only rebuttal and approval,
+  owner withdrawal of pending approval, exact journal provenance
+  and native verified receipt, stale proposal refusal, ordinary direct
+  human Save, chief-only native Augment open/reroll/three read-only
+  narrative cards/duplicate selection/skip/stale selection refusal,
+  real ready Task and restart. Original source bytes unchanged.
+  No live providers, multi-target/source-changing Worker proposals,
+  or automatic projection dispatch; Windows native is separate.

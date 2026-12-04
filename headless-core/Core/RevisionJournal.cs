@@ -8,9 +8,11 @@ namespace Confectory.Headless.Core;
 public sealed record RevisionTarget(string ObjectId, string FieldId);
 public sealed record RevisionValue(long Version, JsonElement Value);
 public sealed record RevisionChange(RevisionTarget Target, long BaseVersion, JsonElement Value);
-public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes);
+public sealed record RevisionWorkerOrigin(string Task,string Worker,string Helper,string Review);
+public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerOrigin? WorkerOrigin=null);
 public sealed record RevisionHistoryChange(RevisionTarget Target, RevisionValue? Before, RevisionValue After);
-public sealed record RevisionHistoryEntry(long Revision, string Author, RevisionHistoryChange[] Changes);
+public sealed record RevisionHistoryEntry(long Revision, string Author, RevisionHistoryChange[] Changes,RevisionWorkerOrigin? WorkerOrigin=null);
 public sealed class RevisionFrameLimitException() : InvalidOperationException("Commit exceeds journal frame limit");
 
 /// <summary>Single-writer confirmed-delta journal. The host owns path admission and the writer lease.</summary>
@@ -29,6 +31,7 @@ public sealed class RevisionJournal
     readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
+    readonly Dictionary<string,RevisionCommit> workerCommits=new(StringComparer.Ordinal),latestWorker=new(StringComparer.Ordinal);
     const int RecentHistoryCapacity = 256;
     readonly Queue<RevisionHistoryEntry>? history;
     long end, revision;
@@ -160,6 +163,9 @@ public sealed class RevisionJournal
     public RevisionCommit? Find(Guid id) => commits.TryGetValue(id, out var commit)
         ? commit with { Changes = (RevisionChange[])commit.Changes.Clone() } : null;
 
+    public RevisionCommit? FindWorker(string worker)=>workerCommits.TryGetValue(worker,out var commit)?Find(commit.Id):null;
+    public (long Revision,RevisionWorkerOrigin Origin)? LatestWorker(string objectId)=>latestWorker.TryGetValue(objectId,out var commit)?(commit.Revision,commit.WorkerOrigin!):null;
+
     // Bounded confirmed history derived from the same validated baseline
     // and frames as current state. No new disk format or source observation.
     public long? OldestHistoryRevision => history is { Count: > 0 } ? history.Peek().Revision : null;
@@ -167,10 +173,14 @@ public sealed class RevisionJournal
         history?.Reverse().Where(entry => before is null || entry.Revision < before.Value).Take(Math.Clamp(limit, 1, 20))
             .Select(entry => entry with { Changes = (RevisionHistoryChange[])entry.Changes.Clone() }).ToArray() ?? [];
 
+    static bool Identity(string? id)=>id is {Length:>0 and <=64}&&id.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_');
     bool Valid(RevisionCommit commit)
     {
         if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
             revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
+        if(commit.WorkerOrigin is { } origin&&
+            (commit.Author!="owner"||commit.Changes.Length!=1||!Identity(origin.Task)||!Identity(origin.Helper)||
+                !Guid.TryParseExact(origin.Worker,"N",out _)||!Guid.TryParseExact(origin.Review,"N",out _)||workerCommits.ContainsKey(origin.Worker)))return false;
         var targets = new HashSet<RevisionTarget>();
         foreach (var change in commit.Changes)
         {
@@ -192,13 +202,14 @@ public sealed class RevisionJournal
         // value is not guessed. JsonElements reference already owned values.
         var observed = history is null ? null : new RevisionHistoryEntry(commit.Revision, commit.Author,
             commit.Changes.Select(change => new RevisionHistoryChange(change.Target, state.GetValueOrDefault(change.Target),
-                new RevisionValue(checked(change.BaseVersion + 1), change.Value))).ToArray());
+                new RevisionValue(checked(change.BaseVersion + 1), change.Value))).ToArray(),commit.WorkerOrigin);
         foreach (var change in commit.Changes)
         {
             if (!state.ContainsKey(change.Target)) Index(change.Target);
             state[change.Target] = new(checked(change.BaseVersion + 1), change.Value);
         }
         commits.Add(commit.Id, commit);
+        if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);latestWorker[commit.Changes[0].Target.ObjectId]=commit;}
         revision = commit.Revision;
         try { onApplied?.Invoke(commit); }
         catch { uncertain = true; throw; }
@@ -210,12 +221,12 @@ public sealed class RevisionJournal
     }
 
     // The caller serializes access. Authorization and proposal negotiation take place before this boundary.
-    public RevisionCommit Commit(Guid id, string author, IReadOnlyList<RevisionChange> changes)
+    public RevisionCommit Commit(Guid id, string author, IReadOnlyList<RevisionChange> changes,RevisionWorkerOrigin? workerOrigin=null)
     {
         if (uncertain) throw new IOException("Journal requires restart");
         if (commits.TryGetValue(id, out var existing))
         {
-            if (existing.Author != author || existing.Changes.Length != changes.Count ||
+            if (existing.Author != author || existing.WorkerOrigin!=workerOrigin || existing.Changes.Length != changes.Count ||
                 !existing.Changes.Zip(changes).All(pair => pair.First.Target == pair.Second.Target &&
                     pair.First.BaseVersion == pair.Second.BaseVersion &&
                     JsonElement.DeepEquals(pair.First.Value, pair.Second.Value)))
@@ -223,7 +234,7 @@ public sealed class RevisionJournal
             return Find(id)!;
         }
         var commit = new RevisionCommit(id, author, checked(revision + 1), changes.Select(change =>
-            change with { Value = change.Value.Clone() }).ToArray());
+            change with { Value = change.Value.Clone() }).ToArray(),workerOrigin);
         if (!Valid(commit)) throw new InvalidOperationException("Stale or invalid change");
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(commit);
         if (payload.Length > MaxFrame) throw new RevisionFrameLimitException();

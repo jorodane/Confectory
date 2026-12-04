@@ -16,6 +16,24 @@
     <EmbeddedResource Include="../../packs/file-stream/*.cpack;../../packs/file-stream/*.celem;../../packs/file-stream/*.csbody">
       <LogicalName>Supervision.file-stream.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/augment/*.cpack;../../packs/augment/*.celem;../../packs/augment/*.csbody">
+      <LogicalName>Supervision.augment.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/edit-workspace/*.cpack;../../packs/edit-workspace/*.celem;../../packs/edit-workspace/*.csbody">
+      <LogicalName>Supervision.edit-workspace.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/schema-editing/*.cpack;../../packs/schema-editing/*.celem;../../packs/schema-editing/*.csbody">
+      <LogicalName>Supervision.schema-editing.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/change-set/*.cpack;../../packs/change-set/*.celem;../../packs/change-set/*.csbody">
+      <LogicalName>Supervision.change-set.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/save/*.cpack;../../packs/save/*.celem;../../packs/save/*.csbody">
+      <LogicalName>Supervision.save.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/yogi-box/*.cpack;../../packs/yogi-box/*.celem;../../packs/yogi-box/*.csbody">
+      <LogicalName>Supervision.yogi-box.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../examples/supervision/*.cpack;../../examples/supervision/*.celem;../../examples/supervision/*.csbody">
       <LogicalName>Supervision.fixture.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

@@ -4374,8 +4374,7 @@ and advances actual controller epoch. Stale actor/epoch is refused.
 Explicit current-controller handoff returns authority to original
 supervisor. Chief loss recovery is not implemented. ChiefJournal
 shows actual separate directions/recovery history; the Augment
-control checks native chief-only authorization, **not generation of
-cards or automatic project proposals**. This test surface bounds
+control checks native chief-only authorization. This test surface bounds
 tasks to 32 and native storage to the existing supported private
 file layout. Close uses original WorkerTasks/Agent/Helper cleanup;
 reopening preserves durable task lineage and does not redispatch
@@ -4386,16 +4385,54 @@ arbitrary-process sandbox.
 Source-free semantic algorithm projection callback remains a
 separate explicit gate: no callback per keystroke, non-function
 edit, diagnostic task, or ordinary Save is enabled by this slice.
-Real Worker source/delta proposals, grouped review and adoption,
-edited-object responsible icon, native Augment generation, broader
-Helper memory/conversation UI and approved provider connections
-remain unfinished. No external calls, LAN public exposure or
+Multi-target and source-changing Worker proposals, automatic source-free
+function projection dispatch, richer responsible-Helper artwork, broader
+Helper memory/conversation UI and approved provider connections remain unfinished. No external calls, LAN public exposure or
 production credential changes are part of this mode.
 
-Native local acceptance section:
+#### Explicit Worker scalar review and native Augment
+
+Choose `assign-proposal` with the exact existing locally writable object
+ID and one basic int/bool/string field. The host captures the actual confirmed
+field value/version and native WorkerTasks receives a deterministic structured
+task. After explicit Start/Release, the result is a typed semantic delta
+(int +1, bool inversion, bounded string suffix). No raw file edits, source
+scan or project compilation. Select the Task and open its review to see
+the object name, field, previous/proposed values and revision. Owner
+approval stages the exact result in the ordinary editor; an existing own
+draft is retained rather than overwritten. Normal target-only preflight
+and peer-local pass/rebut still apply, including closed panels. No value
+is passed in preflight. Peer rejection retains the draft; owner
+rejection/Cancel/Close withdraws outstanding authorizations without
+reverting a confirmed revision. A stale or expired approval never
+silently becomes an ordinary Save. Only a successful confirmed
+delta carries immutable Worker/Task/Helper provenance, and
+`verify-proposal` requires that exact journal receipt. The responsible
+Helper appears on the actual edited object's catalog entry; later
+human saves do not acquire Worker provenance. Ordinary human Save
+still needs no self-review.
+
+The chief can explicitly `augment-open` a selected scalar and
+`augment-reroll` with direction text. This uses the original native
+Augment pack's Open/Reroll/Select/Command, with a fixed read-only
+projection of confirmed field metadata and a deterministic local
+provider. The actual planner must bind every selected workspace and
+mutation tool to the read-only adapter; all source mutators refuse.
+Three narrative cards display rarity (idea deviation, not quality),
+risk, effort, and tags. Select creates an actual native ready Task,
+not a source change or completed implementation; repeat selection does
+not duplicate it. Skip clears current batch, reroll captures current
+scope, stale selected fields refuse selection. The private
+`supervision/augment` history reopens alongside task history.
+The cards deliberately contain no generated changes; their ordinary
+implementation and source review are future work. No external model
+or user-authored execution runs in this path.
+
+Native local acceptance sections:
 
 ```
 dotnet run --project headless-core/NativeAcceptance -c Release -- --section=local-supervision
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-scalar-proposal
 ```
 
 The complete NativeAcceptance command includes this test.

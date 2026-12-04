@@ -1,0 +1,146 @@
+using System.Security.Cryptography;
+using System.Text;
+using static Check;
+
+sealed partial class Scenarios
+{
+    public async Task WorkerScalarProposal()
+    {
+        string source=Path.Combine(tools.Root,"worker-scalar-source"),store=source+"-store",config=source+"-home.json";
+        await tools.Emit(source);var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
+        string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        string hash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(secret))).ToLowerInvariant();
+        File.WriteAllText(config,J(new{projects=new[]{new{id="shared",label="Worker proposal",root=source,store,
+            projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=hash,localSupervision=true}}}));
+        string State="editors.get('shared').helperState",Runtime=State+".runtime",obj=Id("Anchorone"),field=Page.State(obj,"Count");
+        string Inside(string exp)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(exp)+")";
+        string Task(string id)=>Runtime+".tasks.find(t=>t.task==="+J(id)+")";
+        async Task<Page> Owner(HomeHost host)
+        {
+            await host.ParticipantReply("owner shared "+secret,true);
+            var p=await browser.NewPage(host.Url);await p.Fill("document.querySelector('#home-token')",host.Token);
+            await p.Click("document.querySelector('#home-connect')");await p.Wait("!document.querySelector('#catalog').hidden");
+            await p.Click("document.querySelector('#project-list [data-open-project=shared]')");await p.Wait("editors.get('shared')?.ready===true");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
+            await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",120);
+            That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(),"Native Worker process not ready");return p;
+        }
+        async Task Command(Page p,string action,string task="",string target="",string property="",int epoch=1,string actor="chief",string other="",bool accepted=true)
+        {
+            await p.Wait(State+".state==='ready'&&"+State+".pending===null");
+            int sequence=(await p.Eval(State+".sequence")).I()+1;
+            foreach(var (name,value) in new[]{("action",action),("actor",actor),("other",other),("team","chief"),("task",task),("target",target),("field",property),("epoch",epoch.ToString(System.Globalization.CultureInfo.InvariantCulture)),("text","Propose one confirmed scalar change")})
+                await p.Fill("document.querySelector('#helper-"+name+"')",value);
+            await p.Click("document.querySelector('#helper-send')");
+            if(action=="close"){await p.Wait(State+".state==='closed'");return;}
+            await p.Wait(State+".sequence==="+sequence+"&&"+State+".pending===null",45);
+            That((await p.Eval(Runtime+".accepted"))!.GetValue<bool>()==accepted,"Native command result differs: "+action+" "+(await p.Eval(Runtime+".reason")).S());
+        }
+        async Task Complete(Page p,string task)
+        {
+            await Command(p,"assign-proposal",task,obj,"Count");
+            await Command(p,"start",task);await Command(p,"release",task);
+            for(int i=0;i<20;i++)
+            {
+                if((await p.Eval(Task(task)+".status==='awaiting-verification'"))!.GetValue<bool>())return;
+                await Command(p,"refresh",task);
+            }
+            throw new TimeoutException("Worker did not produce actual scalar result");
+        }
+        async Task Review(Page p,string task,string condition="true")
+        {
+            await p.Fill("document.querySelector('#helper-task')",task);
+            await p.Click("document.querySelector('#worker-review-open')");
+            await p.Wait("editors.get('shared').workerReview?.task==="+J(task)+"&&!document.querySelector('#worker-review').hidden&&("+condition+")");
+        }
+        int after;
+        await using(var host=await StartHome(config))
+        {
+            await using var p=await Owner(host);
+            var invitation=await host.ParticipantReply("invite shared Peer editor",true);
+            await using var peer=await browser.NewPage(host.Url+"project/shared/");
+            await peer.Fill("document.querySelector('#token')",invitation["invitation"].S());await peer.Click("document.querySelector('#join')");
+            await peer.Wait("connected");await peer.Open(obj);
+            await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
+            int before=(await p.Eval(Inside(field+".saved.value"))).I();after=before+1;
+            await Complete(p,"scalar");await Review(p,"scalar");
+            That((await p.Eval("document.querySelector('#worker-review-title').textContent.includes('Anchorone / Count')&&"+
+                "document.querySelector('#worker-before').textContent.endsWith("+J(before.ToString())+")&&document.querySelector('#worker-after').textContent.endsWith("+J(after.ToString())+")"))!.GetValue<bool>(),"Worker review lacks actual friendly field and before/after");
+            That(Frames(store).Count==0,"Worker result wrote project before review");
+            var premature=await p.Eval("(async()=>String((await fetch('/home/supervision/command',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'shared',action:'verify-proposal',expectedSequence:"+State+".sequence,actor:'chief',task:'scalar',epoch:1})})).status))()");
+            That(premature.S()=="409","Worker verified without confirmed delta");
+            await p.Fill(Inside(field+".input"),"88");await p.Click("document.querySelector('#worker-approve')");
+            await p.Wait("document.querySelector('#worker-review-status').textContent.includes('미저장 초안 보존')");
+            That((await p.Eval(Inside(field+".input.value==='88'&&"+field+".dirty")) )!.GetValue<bool>(),"Review discarded existing owner draft");
+            await p.Click(Inside(field+".reset"));
+            await peer.Input(obj,"Count","77");await peer.Close(obj);
+            await peer.Eval("(()=>{window.workerNotices=[];const original=window.fetch;window.fetch=async(path,options)=>{const response=await original(path,options);if(path.startsWith(apiBase+'/api/events')&&response.ok)response.clone().json().then(r=>workerNotices.push(...r.events));return response}})()");
+            await p.Click("document.querySelector('#worker-approve')");
+            await peer.Wait("documents.get("+J(obj)+").fields.get('Count').incoming?.needsDecision===true");
+            That((await peer.Eval("workerNotices.filter(n=>n.kind==='proposal').every(n=>!('value' in n)&&!('before' in n)&&!('after' in n)&&!('workerReview' in n))"))!.GetValue<bool>(),"Worker preflight disclosed proposed content");
+            await peer.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='반박')");
+            await p.Wait(Inside("!"+field+".pending&&"+field+".dirty"));
+            That(Frames(store).Count==0,"Peer rebuttal committed Worker proposal");
+            await p.Click(Inside(field+".save"));
+            await peer.Wait("documents.get("+J(obj)+").fields.get('Count').incoming?.needsDecision===true");
+            await Review(p,"scalar");
+            int rejection=(await p.Eval(State+".sequence")).I()+1;
+            await p.Click("document.querySelector('#worker-reject')");
+            await p.Wait(State+".sequence==="+rejection+"&&"+State+".pending===null&&"+Runtime+".accepted");
+            await p.Wait(Inside("!"+field+".pending&&"+field+".dirty"));
+            That(Frames(store).Count==0,"Owner review rejection did not withdraw pending proposal");
+            await p.Click(Inside(field+".reset"));await Review(p,"scalar");
+            await p.Click("document.querySelector('#worker-approve')");
+            await peer.Wait("documents.get("+J(obj)+").fields.get('Count').incoming?.needsDecision===true");
+            await peer.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='승인')");
+            await p.Wait(Inside(field+".saved.value==="+after+"&&!"+field+".pending"));
+            var commit=Frames(store).Single().Commit;
+            That(commit["WorkerOrigin"]?["Task"].S()=="scalar"&&commit["WorkerOrigin"]?["Helper"].S()=="chief"&&commit["Author"].S()=="owner","Confirmed provenance differs");
+            await peer.Open(obj);
+            That((await peer.Eval(field+".input.value==='77'&&"+field+".dirty"))!.GetValue<bool>(),"Peer approval lost local draft");
+            await peer.Button(obj,"Count","초안 취소");await peer.Confirm(obj,"Count",after);
+            await Review(p,"scalar","editors.get('shared').workerReview.confirmedRevision===1");
+            That((await p.Eval("editors.get('shared').workerReview.confirmedRevision===1&&!editors.get('shared').workerReview.current"))!.GetValue<bool>(),"Review receipt differs");
+            await Command(p,"verify-proposal","scalar");
+            That((await p.Eval(Task("scalar")+".status==='completed'"))!.GetValue<bool>(),"Actual receipt did not verify native Worker");
+            await Complete(p,"stale");await Review(p,"stale");
+            // Normal human Save remains direct, no Worker review.
+            await p.Fill(Inside(field+".input"),"42");await p.Click(Inside(field+".save"));await p.Wait(Inside(field+".saved.value===42"));
+            That(Frames(store).Count==2&&Frames(store).Last().Commit["WorkerOrigin"] is null,"Ordinary human Save gained Worker review provenance");
+            await Review(p,"stale","!editors.get('shared').workerReview.current");That((await p.Eval("!editors.get('shared').workerReview.current&&document.querySelector('#worker-approve').disabled"))!.GetValue<bool>(),"Stale Worker review still actionable");
+            await Command(p,"augment-open",target:obj,property:"Count",actor:"foreman",accepted:false);
+            await Command(p,"augment-open",target:obj,property:"Count");
+            await Command(p,"augment-reroll");
+            string view=Runtime+".augmentation";
+            await p.Wait(view+".cards.length===3&&document.querySelectorAll('#augment-cards article').length===3");
+            That((await p.Eval(view+".cards.every(c=>c.scope[0].metadata.Count===42&&c.changes.length===0&&c.eligibility==='current')"))!.GetValue<bool>(),"Augment scope does not match confirmed selected field");
+            int tasks=(await p.Eval(Runtime+".tasks.length")).I();
+            string card=(await p.Eval(view+".cards[0].id")).S();
+            await p.Click("document.querySelector('#augment-cards article button')");
+            await p.Wait(Runtime+".tasks.length==="+(tasks+1)+"&&"+view+".selections===1");
+            That((await p.Eval(Runtime+".tasks.some(t=>t.task.startsWith('augment-')&&t.status==='ready')"))!.GetValue<bool>(),"Card did not create actual native ready Task");
+            await Command(p,"augment-select",other:card);
+            That((await p.Eval(Runtime+".tasks.length==="+(tasks+1)))!.GetValue<bool>(),"Duplicate card created another task");
+            await p.Click("document.querySelector('#augment-skip')");
+            await p.Wait(view+".current===null&&"+view+".cards.length===0");
+            await Command(p,"augment-reroll");
+            string oldCard=(await p.Eval(view+".cards[0].id")).S();
+            await p.Fill(Inside(field+".input"),"43");await p.Click(Inside(field+".save"));await p.Wait(Inside(field+".saved.value===43"));
+            await Command(p,"augment-select",other:oldCard,accepted:false);
+            That((await p.Eval(Runtime+".tasks.length==="+(tasks+1)+"&&"+view+".cards[0].eligibility==='stale-proposal'"))!.GetValue<bool>(),"Stale Augment selection became Task");
+            That(Frames(store).Count==3&&Frames(store).Last().Commit["WorkerOrigin"] is null,"Augment selection changed confirmed project");
+            await Command(p,"close");Same(source,original);
+        }
+        await using(var host=await StartHome(config))
+        {
+            await using var p=await Owner(host);
+            That((await p.Eval(Task("scalar")+".status==='completed'&&"+Task("stale")+".status==='awaiting-verification'"))!.GetValue<bool>(),"Worker review lineage lost on restart");
+            await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
+            That((await p.Eval(Inside("catalogEntries.get("+J(obj)+").responsibleHelper==='chief'&&"+field+".saved.value===43")) )!.GetValue<bool>(),"Worker origin or later human value lost on replay");
+            await Command(p,"augment-open",target:obj,property:"Count");
+            That((await p.Eval(Runtime+".augmentation.selections===1&&"+Runtime+".tasks.filter(t=>t.task.startsWith('augment-')).length===1"))!.GetValue<bool>(),"Augment selection lineage lost on restart");
+            await Command(p,"close");Same(source,original);
+        }
+        pass("actual deterministic native Worker typed scalar proposal, friendly before/after, owner local draft protection, closed-peer target-only rebut/approval, exact confirmed provenance and receipt verification, stale review refusal, normal human Save, chief-only native Augment generation/re-roll/selection/skip/stale refusal, and restart");
+    }
+}

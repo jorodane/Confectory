@@ -240,7 +240,38 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     }
     IResult SupervisionCommand(LocalSupervisionHost.Command request)
     {
-        lock(supervisionGate)return request.Id is not null&&supervisors.TryGetValue(request.Id,out var host)?host.Send(request):Results.NotFound();
+        lock(supervisionGate)
+        {
+            if(request.Id is null||!supervisors.TryGetValue(request.Id,out var host)||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
+            WorkerScalarTarget? basis=request.Action is "assign-proposal" or "augment-open"?state.CaptureWorkerTarget(request.Target,request.Field):null;
+            if(request.Action is "augment-reroll" or "augment-select")
+            {
+                var prior=host.AugmentBasis()??throw new InvalidOperationException("Open Augment projection first");
+                basis=state.CaptureWorkerTarget(prior.Id,prior.Field);
+            }
+            if(request.Action=="augment-open"&&basis?.Field is "description" or "signature")throw new InvalidOperationException("Ordinary scalar projection required");
+            long? verified=request.Action=="verify-proposal"?state.VerifiedWorkerRevision(host.Proposal(request.Task)??throw new InvalidOperationException("Worker proposal required")):null;
+            // Owner withdrawal and journal submission serialize on the project gate. A
+            // later native refusal cannot revive an old authorization; review again.
+            string? rejectWorker=request.Action=="reject"?host.Proposal(request.Task)?.Worker:null;
+            Action? withdraw=request.Action switch{
+                "reject"=>()=>state.WithdrawWorkerReviews(request.Task,rejectWorker),
+                "cancel"=>()=>state.WithdrawWorkerReviews(request.Task),
+                "close"=>()=>state.WithdrawWorkerReviews(null),_=>null};
+            return host.Send(request,basis,verified,withdraw);
+        }
+    }
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record WorkerReviewRequest([property:JsonRequired]string Id,[property:JsonRequired]string Task,[property:JsonRequired]bool Approve);
+    IResult WorkerReview(WorkerReviewRequest request)
+    {
+        lock(supervisionGate)
+        {
+            if(request.Id is null||request.Task is null||!supervisors.TryGetValue(request.Id,out var host)||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)
+                return Results.NotFound();
+            if(host.Proposal(request.Task) is not { } proposal)return Results.Conflict(new{error="Actual Worker result required"});
+            return Results.Json(state.ReviewWorker(proposal,request.Approve));
+        }
     }
     IResult RequestRun(RunRequest request)
     {
@@ -643,6 +674,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
         app.MapPost("/home/supervision/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.StartSupervision(request)));
         app.MapGet("/home/supervision/status",(HttpContext c,string id)=>home.Access(c,()=>home.SupervisionStatus(id)));
+        app.MapPost("/home/supervision/review",(HttpContext c,WorkerReviewRequest request)=>home.Access(c,()=>home.WorkerReview(request)));
         app.MapPost("/home/supervision/command",(HttpContext c,LocalSupervisionHost.Command request)=>home.Access(c,()=>home.SupervisionCommand(request)));
         app.MapGet("/home/participants",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?Results.Json(state.Participants()):Results.NotFound()));
         app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings(slot.Project.ConfigurationPack) is { } settings?Results.Json(settings):Results.NotFound()));

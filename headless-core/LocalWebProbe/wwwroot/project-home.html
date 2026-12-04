@@ -48,7 +48,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <button id="helper-start">로컬 감독 시작 / 재열기</button> <span id="helper-status"></span>
 <div id="helper-roster"></div><div id="helper-tasks"></div><details><summary>메인 Helper 지시 기록</summary><div id="helper-orders"></div></details>
 <div class="helper-row">
-<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">결과 검토 · 승인</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="augment">Augment 권한 확인</option><option value="close">감독 세션 닫기</option></select></label>
+<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="assign-proposal">기존 스칼라 변경 작업</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">진단 결과 검토 · 승인</option><option value="verify-proposal">확정 변경으로 작업 검증</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="augment">Augment 권한 확인</option><option value="augment-open">Augment 범위 열기</option><option value="augment-reroll">Augment 다시 제안</option><option value="augment-select">Augment 선택 · Task</option><option value="augment-skip">Augment 건너뛰기</option><option value="close">감독 세션 닫기</option></select></label>
 <label>Helper <input id="helper-actor" value="chief" list="helper-ids"></label><datalist id="helper-ids"></datalist>
 <label>팀 <input id="helper-team" list="helper-ids"></label>
 <label>작업 ID <input id="helper-task" list="helper-task-ids"></label><datalist id="helper-task-ids"></datalist>
@@ -56,8 +56,13 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <label>인계 Helper <input id="helper-other" list="helper-ids"></label>
 <label>목표 / 대화 / 상태 / 성격 <input id="helper-text" maxlength="1024"></label>
 <label>전문분야 <input id="helper-extra" maxlength="128"></label>
+<label>대상 객체 ID <input id="helper-target" maxlength="512"></label><label>기본 필드 <input id="helper-field" maxlength="128"></label>
 <button id="helper-send" disabled>실행</button></div>
 <p id="helper-conversation"></p>
+<div class="helper-row"><button id="worker-review-open">선택 작업 결과 검토</button></div>
+<div id="augment-panel" hidden><strong>Augment · 메인 Helper</strong><div id="augment-cards"></div><button id="augment-skip">현재 제안 건너뛰기</button></div>
+<div id="worker-review" hidden><strong id="worker-review-title"></strong><p id="worker-before"></p><p id="worker-after"></p><p id="worker-review-status"></p>
+<button id="worker-approve">변경 승인 · 협업 제안</button><button id="worker-reject">변경 반려</button></div>
 </aside>
 <aside id="logs" hidden aria-label="프로젝트 실행 로그"><strong>Logs · 확정 리비전만 실행</strong><p>호스트 콘솔에서 별도 승인해야 실행합니다. 미저장 초안은 포함하지 않습니다.</p><div id="job-list"></div></aside>
 <div id="editor-frames"></div>
@@ -218,7 +223,7 @@ async function loadSettings(editor){
   finally{editor.settingsLoading=false}
 }
 let helperTimer=null,helperFormEditor=null;
-const helperFields=['action','actor','team','task','epoch','other','text','extra'];
+const helperFields=['action','actor','team','task','epoch','other','text','extra','target','field'];
 for(const name of helperFields){
   const field=$('helper-'+name);
   const remember=()=>{const editor=editors.get(selected);if(editor?.helperOpen)editor.helperDrafts[name]=field.value};
@@ -234,6 +239,7 @@ function renderLocalPanels(editor){
     $('participant-audit').replaceChildren(...(info.audit||[]).map(m=>{const node=row(m);node.prepend('r'+m.revision+' · ');return node}));
   }
   if(!editor.helperOpen)return;
+  renderWorkerReview(editor);
   if(helperFormEditor!==editor.id){
     helperFormEditor=editor.id;const defaults={action:'recruit',actor:'chief',epoch:'0'};
     for(const name of helperFields)$('helper-'+name).value=editor.helperDrafts[name]??defaults[name]??'';
@@ -243,6 +249,7 @@ function renderLocalPanels(editor){
   $('helper-start').disabled=!!value&&!['closed','failed'].includes(value.state);
   $('helper-send').disabled=!(value?.state==='ready'&&value.pending===null&&!editor.helperSending);
   if(rt){
+    renderAugment(editor);
     $('helper-roster').replaceChildren(...rt.helpers.map(h=>{
       const node=document.createElement('div');node.dataset.helperId=h.helper;
       const active=rt.tasks.filter(t=>t.ownerHelper===h.helper);
@@ -287,10 +294,66 @@ $('helper-start').onclick=async()=>{
 $('helper-send').onclick=async()=>{
   const editor=editors.get(selected);if(!editor?.helperState||editor.helperSending)return;editor.helperSending=true;renderLocalPanels(editor);
   const payload={id:editor.id,expectedSequence:editor.helperState.sequence,action:$('helper-action').value,actor:$('helper-actor').value,team:$('helper-team').value,
-    task:$('helper-task').value,epoch:Number($('helper-epoch').value),other:$('helper-other').value,text:$('helper-text').value,extra:$('helper-extra').value};
+    task:$('helper-task').value,epoch:Number($('helper-epoch').value),other:$('helper-other').value,text:$('helper-text').value,extra:$('helper-extra').value,target:$('helper-target').value,field:$('helper-field').value};
   try{const result=await request('/home/supervision/command',payload);editor.helperState.pending=result.sequence}
   catch(error){status(error.message)}
   finally{editor.helperSending=false;if(selected===editor.id)renderLocalPanels(editor);pollHelper(editor)}
+};
+function renderAugment(editor){
+  const rt=editor.helperState?.runtime,view=rt?.augmentation;
+  $('augment-panel').hidden=!view;
+  if(!view)return;
+  $('augment-cards').replaceChildren(...(view.cards||[]).map(card=>{
+    const node=document.createElement('article');node.dataset.augmentCard=card.id;
+    const title=document.createElement('strong');title.textContent=card.title;
+    const summary=document.createElement('p');summary.textContent=card.summary;
+    const details=document.createElement('small');details.textContent=card.rarity+' · '+card.effort+' · '+card.risk+' · '+card.tags.join(', ')+' · '+card.eligibility;
+    const choose=button('Task 배정',()=>sendAugment(editor,'augment-select',card.id));choose.disabled=card.eligibility!=='current'||editor.helperState.pending!==null;
+    node.append(title,summary,details,choose);return node;
+  }));
+  $('augment-skip').disabled=!view.current||editor.helperState.pending!==null;
+}
+async function sendAugment(editor,action,other){
+  if(editor.helperState?.pending!==null)return;
+  try{
+    const reply=await request('/home/supervision/command',{id:editor.id,action,actor:'chief',other,expectedSequence:editor.helperState.sequence});
+    editor.helperState.pending=reply.sequence;pollHelper(editor);
+  }catch(error){status(error.message)}
+}
+$('augment-skip').onclick=()=>{const editor=editors.get(selected);if(editor?.helperState?.runtime?.augmentation?.current)sendAugment(editor,'augment-skip',editor.helperState.runtime.augmentation.current)};
+function renderWorkerReview(editor){
+  const review=editor.workerReview;$('worker-review').hidden=!review;
+  if(!review)return;
+  $('worker-review-title').textContent='Helper '+review.helper+' · '+review.subject+' / '+review.field+' ('+review.type+')';
+  $('worker-before').textContent='이전 확정값: '+JSON.stringify(review.before);
+  $('worker-after').textContent='제안값: '+JSON.stringify(review.after);
+  $('worker-review-status').textContent=editor.workerReviewMessage||(review.confirmedRevision!=null?'확정 r'+review.confirmedRevision:review.current?'기준 r'+review.basisRevision:'대상 변경됨 · 재배정 필요');
+  $('worker-approve').disabled=!review.current;$('worker-reject').disabled=review.confirmedRevision!=null;
+}
+$('worker-review-open').onclick=async()=>{
+  const editor=editors.get(selected);if(!editor)return;
+  try{editor.workerReview=await request('/home/supervision/review',{id:editor.id,task:$('helper-task').value,approve:false});editor.workerReviewMessage=''}
+  catch(error){editor.workerReview=null;status(error.message)}
+  if(selected===editor.id)renderWorkerReview(editor);
+};
+$('worker-approve').onclick=async()=>{
+  const editor=editors.get(selected);if(!editor?.workerReview)return;
+  try{
+    const review=await request('/home/supervision/review',{id:editor.id,task:editor.workerReview.task,approve:true});
+    editor.workerReview=review;editor.workerReviewMessage='협업 대상 확인 중';
+    editor.frame.contentWindow.postMessage({kind:'worker-review',id:editor.id,review},location.origin);
+  }catch(error){editor.workerReviewMessage=error.message}
+  if(selected===editor.id)renderWorkerReview(editor);
+};
+$('worker-reject').onclick=async()=>{
+  const editor=editors.get(selected);if(!editor?.workerReview)return;
+  const task=editor.helperState?.runtime?.tasks.find(t=>t.task===editor.workerReview.task),lease=editor.helperState?.runtime?.leases[task?.ownerHelper];
+  if(!lease||editor.helperState.pending!==null)return;
+  try{
+    const receipt=await request('/home/supervision/command',{id:editor.id,action:'reject',expectedSequence:editor.helperState.sequence,actor:lease.controller,team:task.ownerHelper,task:task.task,epoch:lease.epoch});
+    editor.helperState.pending=receipt.sequence;editor.workerReviewMessage='반려 요청 · 네이티브 응답 대기';pollHelper(editor);
+  }catch(error){editor.workerReviewMessage=error.message}
+  if(selected===editor.id)renderWorkerReview(editor);
 };
 function renderStage(editor,job){
   const panel=$('stage-controls'),active=job?.kind==='stage';panel.hidden=!active;
@@ -368,6 +431,7 @@ $('project-close').onclick=()=>{const editor=editors.get(selected);if(editor)edi
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='worker-review-result'){editor.workerReviewMessage=event.data.message;if(selected===editor.id)renderWorkerReview(editor)}
   if(event.data.kind==='home-context-request'&&selected===editor.id)requestRun(true,event.data.context);
   if(event.data.kind==='home-editor-close'){
     if(event.data.closed===true){editor.frame.remove();editors.delete(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}

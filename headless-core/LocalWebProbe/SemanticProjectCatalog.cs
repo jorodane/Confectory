@@ -15,7 +15,9 @@ internal sealed class SemanticProjectCatalog
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Schema=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FunctionDocument? Document=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? DisplayName=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ViewTarget=false);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ViewTarget=false,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResponsibleHelper=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? WorkerRevision=null);
     public sealed record FunctionVariant(string Target,string SourceKind);
     public sealed record FunctionDocument(string Function,string Signature,Parameter[] Inputs,string ReturnType,
         string? Provider,string? Implementation,FunctionVariant[] Variants);

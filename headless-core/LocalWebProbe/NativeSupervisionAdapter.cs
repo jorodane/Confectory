@@ -1,5 +1,6 @@
 // Fixed owner-thread adapter using the existing native Helper, Agent and
-// WorkerTasks API. It produces a diagnostic proposal only, not source edits.
+// WorkerTasks/Augment APIs. Typed scalar proposals and read-only narrative
+// cards never write project source or directly mutate the confirmed journal.
 internal static class NativeSupervisionAdapter
 {
     internal const string Source="""
@@ -11,7 +12,20 @@ internal static class NativeSupervisionAdapter
         const string owner="local-owner",chief="chief";
         string helpers=calls.HelperOpen.Invoke(System.IO.Path.Combine(storage,"helpers")),session="",agent="";
         string conversation="",conversationHelper="";
-        bool augment=false;
+        bool augment=false;string augmentView="";
+        System.Text.Json.Nodes.JsonNode? augmentBasis=null;
+        string projectionRoot=System.IO.Path.Combine(Environment.GetEnvironmentVariable("CONFECTORY_SUPERVISION_WORK")!,"augmentation-projection");
+        void SetProjection(System.Text.Json.Nodes.JsonNode basis){
+          augmentBasis=basis.DeepClone();
+          // Canonical source-free selected metadata only. The project
+          // global revision is not part of the scoped field hash.
+          string text=Encode(new{id=basis["id"],field=basis["field"],type=basis["type"],version=basis["version"],before=basis["before"]});
+          System.IO.Directory.CreateDirectory(projectionRoot);
+          System.IO.File.WriteAllText(System.IO.Path.Combine(projectionRoot,"projection.json"),text);
+          AppDomain.CurrentDomain.SetData("Example.Supervision.Project",project);
+          AppDomain.CurrentDomain.SetData("Example.Supervision.ProjectionRoot",projectionRoot);
+          AppDomain.CurrentDomain.SetData("Example.Supervision.ProjectionText",text);
+        }
         string Template(string id,string personality,string speciality)=>new System.Text.Json.Nodes.JsonObject{["helper"]=id,["owner"]=owner,["personality"]=personality,["speciality"]=speciality,
           ["membership"]=new System.Text.Json.Nodes.JsonObject{["kind"]="project",["projectId"]=project}}.ToJsonString();
         void Reply(int sequence,bool accepted,string reason){
@@ -30,7 +44,12 @@ internal static class NativeSupervisionAdapter
           }
           var orders=Json(calls.WorkerTasksChiefJournal.Invoke(session)).AsArray();
           var tail=new System.Collections.Generic.List<System.Text.Json.Nodes.JsonNode>();for(int i=Math.Max(0,orders.Count-30);i<orders.Count;i++)tail.Add(orders[i]!);
-          Console.WriteLine("SUPERVISION_STATE "+Encode(new{sequence,accepted,reason,helpers=profiles,tasks,leases,orders=tail,conversation,conversationHelper,augmentAllowed=augment,counts=Json(calls.Counts.Invoke())}));
+          object? augmentation=null;
+          if(augmentView!=""){
+            var snapshot=Json(calls.AugmentSnapshot.Invoke(augmentView));
+            augmentation=new{current=snapshot["current"],cards=snapshot["cards"],selections=snapshot["selections"]!.AsObject().Count};
+          }
+          Console.WriteLine("SUPERVISION_STATE "+Encode(new{sequence,accepted,reason,helpers=profiles,tasks,leases,orders=tail,conversation,conversationHelper,augmentAllowed=augment,augmentBasis,augmentation,counts=Json(calls.Counts.Invoke())}));
           Console.Out.Flush();
         }
         try{
@@ -46,25 +65,36 @@ internal static class NativeSupervisionAdapter
             bool ok=true;string reason="accepted";
             try{
               if(action=="close"){
+                if(augmentView!=""){calls.AugmentClose.Invoke(augmentView);augmentView="";}
                 calls.WorkerTasksClose.Invoke(session);session="";calls.AgentClose.Invoke(agent);agent="";calls.HelperClose.Invoke(helpers);helpers="";
                 Console.WriteLine("SUPERVISION_CLOSED "+sequence);Console.Out.Flush();return 0;
               }
               if(action=="recruit"){
                 if(actor!=chief)throw new UnauthorizedAccessException();
                 calls.HelperRecruit.Invoke(helpers,owner,Template(team,text,extra));
-              }else if(action=="assign"){
+              }else if(action=="assign"||action=="assign-proposal"){
                 if(Json(calls.WorkerTasksList.Invoke(session)).AsArray().Count>=32)throw new InvalidOperationException("Task limit");
-                string spec=Encode(new{goal=text,stage="diagnostic",completion="exact diagnostic marker",rationale="Explicit local mock task"});
+                string spec=action=="assign-proposal"?Encode(new{goal=text,stage="typed scalar proposal",completion="exact confirmed worker scalar delta",
+                  rationale="Explicit local mock Worker; no source edit",workerTarget=command["basis"]}):Encode(new{goal=text,stage="diagnostic",completion="exact diagnostic marker",rationale="Explicit local mock task"});
                 calls.WorkerTasksAssign.Invoke(session,actor,epoch,directive,team,task,spec);
               }else if(action=="start"){
-                calls.WorkerTasksStart.Invoke(session,actor,epoch,directive,task,agent,Encode(new{gate=task,chunks=new[]{"validated-","result"}}));
+                var record=Json(calls.WorkerTasksInspect.Invoke(session,task));
+                string[] chunks=new[]{"validated-","result"};
+                if(record["specification"]?["workerTarget"] is { } basis){
+                  var before=basis["before"]!;object after=basis["type"]!.ToString() switch{
+                    "int" => checked(before.GetValue<int>()+1),"bool"=>!before.GetValue<bool>(),"string"=>before.GetValue<string>()+" [worker]",
+                    _=>throw new InvalidOperationException()};
+                  chunks=new[]{Encode(new{target=basis,after})};
+                }
+                calls.WorkerTasksStart.Invoke(session,actor,epoch,directive,task,agent,Encode(new{gate=task,chunks}));
               }else if(action=="release"){
                 var current=Json(calls.WorkerTasksInspect.Invoke(session,task));var lease=Json(calls.WorkerTasksLease.Invoke(session,current["ownerHelper"]!.GetValue<string>()));
                 if(lease["controller"]!.ToString()!=actor||lease["epoch"]!.GetValue<long>()!=epoch||!lease["connected"]!.GetValue<bool>()||current["status"]!.ToString()!="running")
                   throw new UnauthorizedAccessException();
                 calls.Release.Invoke(task);
-              }else if(action=="verify"){
-                calls.WorkerTasksFinish.Invoke(session,actor,epoch,directive,task,"marker-exact-check-passed");
+              }else if(action=="verify"||action=="verify-proposal"){
+                string evidence=action=="verify-proposal"?"confirmed:"+command["verifiedRevision"]!.GetValue<long>().ToString(System.Globalization.CultureInfo.InvariantCulture):"marker-exact-check-passed";
+                calls.WorkerTasksFinish.Invoke(session,actor,epoch,directive,task,evidence);
               }else if(action=="reject"){
                 if(Json(calls.WorkerTasksInspect.Invoke(session,task))["status"]!.ToString()!="awaiting-verification")throw new InvalidOperationException();
                 calls.WorkerTasksCheckpoint.Invoke(session,actor,epoch,directive,task,Encode(new{verification="Rejected by owner; no source or data changed",blocker="Awaiting explicit verification"}));
@@ -82,6 +112,27 @@ internal static class NativeSupervisionAdapter
               }else if(action=="augment"){
                 augment=calls.WorkerTasksAuthorize.Invoke(session,actor,"augment");
                 if(!augment)throw new UnauthorizedAccessException();
+              }else if(action=="augment-open"||action=="augment-reroll"||action=="augment-select"||action=="augment-skip"){
+                if(!calls.WorkerTasksAuthorize.Invoke(session,actor,"augment"))throw new UnauthorizedAccessException();
+                if(action=="augment-open"){
+                  if(augmentView!=""){calls.AugmentClose.Invoke(augmentView);augmentView="";}
+                  var basis=command["basis"]!;SetProjection(basis);
+                  augmentView=calls.AugmentOpen.Invoke(System.IO.Path.Combine(storage,"augment"),project,session,"revision-projection",actor,
+                    new[]{basis["id"]!.GetValue<string>()},new[]{basis["field"]!.GetValue<string>()});
+                }else{
+                  if(augmentView==""||augmentBasis is null)throw new InvalidOperationException();
+                  if(action=="augment-reroll"||action=="augment-select"){
+                    var basis=command["basis"]!;
+                    if(basis["id"]!.ToString()!=augmentBasis["id"]!.ToString()||basis["field"]!.ToString()!=augmentBasis["field"]!.ToString())
+                      throw new InvalidOperationException("Projection scope differs");
+                    SetProjection(basis);
+                    if(action=="augment-reroll")calls.AugmentReroll.Invoke(augmentView,actor,directive,text);
+                    else{
+                      if(Json(calls.WorkerTasksList.Invoke(session)).AsArray().Count>=32)throw new InvalidOperationException("Task limit");
+                      calls.AugmentSelect.Invoke(augmentView,actor,directive,other);
+                    }
+                  }else calls.AugmentCommand.Invoke(augmentView,actor,"skip-current",Encode(new{commandID=directive,expectedBatch=other,reason=text}));
+                }
               }else if(action=="talk"){
                 string run=calls.HelperTalk.Invoke(helpers,actor,owner,agent,directive,text);
                 try{
@@ -100,6 +151,6 @@ internal static class NativeSupervisionAdapter
             Reply(sequence,ok,reason);
           }
           return 1;
-        }finally{if(session!="")calls.WorkerTasksClose.Invoke(session);if(agent!="")calls.AgentClose.Invoke(agent);if(helpers!="")calls.HelperClose.Invoke(helpers);}
+        }finally{if(augmentView!="")calls.AugmentClose.Invoke(augmentView);if(session!="")calls.WorkerTasksClose.Invoke(session);if(agent!="")calls.AgentClose.Invoke(agent);if(helpers!="")calls.HelperClose.Invoke(helpers);}
         """;
 }

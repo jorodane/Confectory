@@ -8,7 +8,7 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Command([property:JsonRequired]string Id,[property:JsonRequired]string Action,
         [property:JsonRequired]int ExpectedSequence,string Actor="",string Team="",string Task="",long Epoch=0,
-        string Other="",string Text="",string Extra="");
+        string Other="",string Text="",string Extra="",string Target="",string Field="");
     readonly object gate=new();
     readonly Process child;
     readonly string work;
@@ -31,18 +31,36 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
     internal bool Terminal{get{lock(gate)return state is "closed" or "failed"&&lifetime.IsCompleted;}}
     internal object Info(){lock(gate)return new{state,message,sequence,pending,runtime,provider="deterministic-local-mock"};}
     static bool Identity(string? text)=>text is {Length:<=64}&&text.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_');
-    internal IResult Send(Command request)
+    internal WorkerScalarProposal? Proposal(string task)
+    {
+        lock(gate)
+        {
+            if(state!="ready"||pending is not null||runtime is not { } current)return null;
+            foreach(var item in current.GetProperty("tasks").EnumerateArray())
+                if(item.GetProperty("task").GetString()==task)return WorkerScalar.Read(item);
+            return null;
+        }
+    }
+    internal WorkerScalarTarget? AugmentBasis()
+    {
+        lock(gate)return runtime is { } current&&current.TryGetProperty("augmentBasis",out var basis)&&basis.ValueKind==JsonValueKind.Object?
+            basis.Deserialize<WorkerScalarTarget>(Web):null;
+    }
+    internal IResult Send(Command request,WorkerScalarTarget? basis=null,long? verifiedRevision=null,Action? withdraw=null)
     {
         if(request.ExpectedSequence<0||request.Epoch<0||!Identity(request.Actor)||!Identity(request.Team)||!Identity(request.Task)||!Identity(request.Other)||
-            request.Text is not {Length:<=1024}||request.Extra is not {Length:<=128}||request.Action is not ("recruit" or "assign" or "start" or "release" or "verify" or "reject" or "cancel" or "detach" or "recover" or "handoff" or "augment" or "talk" or "refresh" or "close"))
+            request.Text is not {Length:<=1024}||request.Extra is not {Length:<=128}||request.Target is not {Length:<=512}||request.Field is not {Length:<=128}||
+            (request.Action is "assign-proposal" or "augment-open" or "augment-reroll" or "augment-select")!=(basis is not null)||(request.Action=="verify-proposal")!=(verifiedRevision is not null)||
+            request.Action is not ("recruit" or "assign" or "assign-proposal" or "verify-proposal" or "start" or "release" or "verify" or "reject" or "cancel" or "detach" or "recover" or "handoff" or "augment" or "augment-open" or "augment-reroll" or "augment-select" or "augment-skip" or "talk" or "refresh" or "close"))
             return Results.BadRequest(new{error="Bounded native supervision command required"});
         lock(gate)
         {
             if(state!="ready"||pending is not null||sequence!=request.ExpectedSequence||sequence>=4096)return Results.Conflict(new{error="Current supervision sequence required"});
+            withdraw?.Invoke();
             int next=sequence+1;pending=next;closing=request.Action=="close";
             try
             {
-                child.StandardInput.WriteLine(JsonSerializer.Serialize(new{sequence=next,request.Action,request.Actor,request.Team,request.Task,request.Epoch,request.Other,request.Text,request.Extra},Web));
+                child.StandardInput.WriteLine(JsonSerializer.Serialize(new{sequence=next,request.Action,request.Actor,request.Team,request.Task,request.Epoch,request.Other,request.Text,request.Extra,basis,verifiedRevision},Web));
                 child.StandardInput.Flush();return Results.Json(new{sequence=next});
             }
             catch(Exception error) when(error is IOException or InvalidOperationException or ObjectDisposedException)
