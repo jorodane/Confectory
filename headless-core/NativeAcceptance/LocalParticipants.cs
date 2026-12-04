@@ -14,7 +14,7 @@ sealed partial class Scenarios
         string obj=Id("Other"),hidden=Id("Anchorone"),project="shared";
         void Config(string? ownerHash)=>File.WriteAllText(config,J(new{projects=new[]{new{id=project,label="Local shared project",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=ownerHash}}}));
         Config(hash);
-        string? participantToken=null;
+        string? participantToken=null,viewerToken=null,viewerIdentity=null;
         string Inside(string expression)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(expression)+")";
         async Task<Page> HostPage(HomeHost host)
         {
@@ -58,6 +58,7 @@ sealed partial class Scenarios
             await using var scoped=await Join(host,scopedInvitation["invitation"].S());
             await using var viewer=await Join(host,viewerInvitation["invitation"].S());
             participantToken=(await editor.Eval("token")).S();
+            viewerToken=(await viewer.Eval("token")).S();viewerIdentity=viewerInvitation["participant"].S();
             string editorId=editorInvitation["participant"].S();
             That((await editor.Eval("sessionIdentity.endsWith("+J(":"+editorId)+")&&canWrite"))!.GetValue<bool>(), "Editor identity/role differs");
             That((await scoped.Eval("!canWrite&&catalogEntries.size===1&&catalogEntries.has("+J(obj)+")&&schemaBootstrap.size===0&&!catalogEntries.has("+J(hidden)+")"))!.GetValue<bool>(), "Scoped catalog differs");
@@ -109,7 +110,7 @@ sealed partial class Scenarios
             await owner.Wait(Page.State(obj,"Name")+".incoming?.needsDecision===true");
             await host.ParticipantReply("participant shared "+editorId+" revoke",true);
             await owner.Wait("!"+Page.State(obj,"Name")+".incoming");
-            Same(store,before);await owner.Button(obj,"Name","초안 취소");
+            That(Snapshot(store)["confirmed.journal"]==before["confirmed.journal"]&&Snapshot(store)["baseline.json"]==before["baseline.json"],"Revocation changed confirmed project");await owner.Button(obj,"Name","초안 취소");
             await editor.Wait("!connected&&document.querySelector('#workspace').hidden");
             That(await ReadStatus(editor,obj)==403,"Revoked participant retained read access");
             That((await editor.Eval("documents.get("+J(obj)+")?.fields.get('Name').input.value==='revoked pending'"))!.GetValue<bool>(),"Revocation lost parked local input");
@@ -141,13 +142,15 @@ sealed partial class Scenarios
         {
             await using var home=await HostPage(host);That(await OpenStatus(home)=="403","Restart bypassed creator proof");
             await host.ParticipantReply("owner shared "+secret,true);
-            var invitation=await host.ParticipantReply("invite shared Again viewer",true);
-            await using var viewer=await Join(host,invitation["invitation"].S());
+            var members=await host.ParticipantReply("participants shared",true);
+            That(members["members"]!.AsArray().Any(m=>m?["id"].S()==viewerIdentity&&!m!["revoked"]!.GetValue<bool>()),"Persistent participant absent");
+            await using var viewer=await browser.NewPage(host.Url+"project/shared/");await viewer.Login(viewerToken!);
+            That((await viewer.Eval("sessionIdentity.endsWith("+J(":"+viewerIdentity)+")&&!canWrite"))!.GetValue<bool>(),"Persistent identity or viewer grant differs");
             That(await Api(viewer,"/project/shared/api/read",new{id=obj})==200,"Re-admitted viewer denied");
             await viewer.Open(obj);await viewer.Confirm(obj,"Name","peer confirmed");await viewer.Confirm(obj,"Flag",false);
             await using var expired=await browser.NewPage(host.Url+"project/shared/");
             await expired.Fill("document.querySelector('#token')",participantToken!);await expired.Click("document.querySelector('#connect')");
-            await expired.Wait("document.querySelector('#status').textContent.includes('401')&&!connected");
+            await expired.Wait("document.querySelector('#status').textContent.includes('participant_revoked')&&!connected");
             await home.Click("document.querySelector('#project-list [data-open-project=shared]')");
             await home.Wait("editors.get('shared')?.ready===true");
             await home.Click("document.querySelector('#run')");
@@ -157,7 +160,18 @@ sealed partial class Scenarios
             await host.Command("approve "+job+" "+review["approval"].S());
             await home.Wait("editors.get(selected).jobs.some(job=>job.id==="+J(job)+"&&job.state==='completed')",120);
         }
-        Same(source,original);
-        pass("creator-bound enrolled local project, one-time independent browser invitations, actual scoped catalog/delta, editor hidden-draft rebut/consent, role downgrade/reconnect/upgrade and revoke, exact restart state with fresh admission, no ordinary compile/source read");
+        // Uncertain authority history is not truncated on startup.
+        // Preserve the partial evidence and refuse access, including owner Open.
+        using(var file=new FileStream(Path.Combine(store,"collaboration.journal"),FileMode.Append,FileAccess.Write,FileShare.None))
+        {file.WriteByte(0x5a);file.Flush(true);}
+        var uncertain=Snapshot(store);
+        await using(var host=await StartHome(config))
+        {
+            await using var home=await HostPage(host);
+            await host.ParticipantReply("owner shared "+secret,false);
+            That(await OpenStatus(home)=="403","Uncertain authority history allowed owner Open");
+        }
+        Same(store,uncertain);Same(source,original);
+        pass("creator-bound enrolled local project, one-time independent browser invitations, actual scoped catalog/delta, editor hidden-draft rebut/consent, role downgrade/reconnect/upgrade and revoke, exact restart state with durable membership and revocation, no ordinary compile/source read");
     }
 }

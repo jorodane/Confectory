@@ -24,7 +24,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAuthoring=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAdditive=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ContractAuthoring=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CreatorHash=null)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CreatorHash=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool DurableCollaboration=false)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -80,7 +81,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)??throw new InvalidDataException("Baseline required");
         if(baseline.CreatorHash is not null||baseline.Reconstruction?.Selection is not {Authored:true} selection||
             !ObjectCreationSpec.Integrated(selection.ObjectSchema))throw new InvalidDataException("New approved integrated baseline required");
-        var enrolled=JsonSerializer.SerializeToUtf8Bytes(baseline with{CreatorHash=hash});
+        var enrolled=JsonSerializer.SerializeToUtf8Bytes(baseline with{CreatorHash=hash,DurableCollaboration=true});
         if(enrolled.Length>MaxBytes)throw new IOException("Enrolled baseline exceeds byte limit");
         return enrolled;
     }
@@ -294,6 +295,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             throw new InvalidDataException("Missing overlay baseline");
         if(baseline.CreatorHash is { } creator&&(creator.Length!=64||creator.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))))
             throw new InvalidDataException("Invalid immutable creator enrollment");
+        if(baseline.DurableCollaboration&&baseline.CreatorHash is null)throw new InvalidDataException("Collaboration requires creator enrollment");
         baseline.Reconstruction?.VerifySources();
         if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
         else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))

@@ -61,6 +61,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<string,Invitation> invitations=new(StringComparer.Ordinal);
     readonly HashSet<string> revoked=new(StringComparer.Ordinal);
     readonly bool enrolled;
+    readonly LocalCollaborationLedger? collaboration;
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ChatRequest([property:JsonRequired]string Id,[property:JsonRequired]string Text,LocalCollaborationLedger.Attachment? Attachment=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record JoinRequest([property:JsonRequired]string Invitation);
 
@@ -77,6 +80,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public string Id { get; } = id;
         public Role Role { get; } = role;
         public Queue<Notice> Events { get; } = new();
+        public Queue<string> ChatPending { get; } = new();
+        public HashSet<string> ChatSeen { get; } = new(StringComparer.Ordinal);
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
     sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected)
@@ -257,9 +262,18 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 foreach(var slot in blueprints.Active(journal))PublishInsertedSource(slot);
                 if(targetBodies is not null)
                     foreach(var addition in targetBodies.Created(journal))PublishTargetBody(addition.Slot);
+                if(baseline.DurableCollaboration)
+                {
+                    collaboration=new LocalCollaborationLedger(directory,create,scope);
+                    foreach(var member in collaboration.MembersList)
+                    {
+                        if(member.Revoked){revoked.Add(member.CredentialHash);continue;}
+                        InstallMember(member.CredentialHash,member.Id,member.Mode,member.Object);
+                    }
+                }
                 if (create) directory.CompleteInitialization();
             }
-            catch { journalFile.Dispose(); throw; }
+            catch { collaboration?.Dispose();journalFile.Dispose(); throw; }
         }
         catch { directory.Dispose(); throw; }
     }
@@ -446,7 +460,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             Expire();
             foreach(var expired in invitations.Where(pair=>pair.Value.Expires<=Now()).Select(pair=>pair.Key).ToArray())invitations.Remove(expired);
-            if(!enrolled||invitations.Count+roles.Count+revoked.Count>=128||
+            if(!enrolled||collaboration?.Available==false||invitations.Count+roles.Count+revoked.Count>=128||
                 label.Length is <1 or >48||label.Any(c=>!char.IsLetterOrDigit(c)&&c is not ('-' or '_'))||
                 mode is not ("editor" or "viewer" or "scoped-viewer")||
                 (mode=="scoped-viewer" ? id is null||!objectFields.ContainsKey(id)||catalog.Describe(id,objectFields[id],false,false,false,false).Kind!="object"||
@@ -465,17 +479,40 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return Results.Unauthorized();
             var full=invite.Mode!="scoped-viewer";
             if(!full&&!objectFields.ContainsKey(invite.Object!))return Results.Unauthorized();
-            var read=full?roles[Tokens["writerA"]].Read.ToHashSet(StringComparer.Ordinal):new HashSet<string>([invite.Object!],StringComparer.Ordinal);
             var credential=NewId();
-            roles.Add(credential,new(invite.Participant,read,invite.Mode=="editor",full,true,!full));
+            string key=collaboration is null?credential:LocalCollaborationLedger.Hash(credential);
+            try
+            {
+                collaboration?.SetMember(new(invite.Participant,key,invite.Mode,invite.Object));
+                InstallMember(key,invite.Participant,invite.Mode,invite.Object);
+            }
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {return Results.Conflict(new{error="Participant enrollment not confirmed"});}
             return Results.Json(new{participant=invite.Participant,token=credential,role=invite.Mode});
+        }
+    }
+    void InstallMember(string key,string participant,string mode,string? id)
+    {
+        bool full=mode!="scoped-viewer";
+        var read=full?roles[Tokens["writerA"]].Read.ToHashSet(StringComparer.Ordinal):new HashSet<string>([id!],StringComparer.Ordinal);
+        roles.Add(key,new(participant,read,mode=="editor",full,true,!full));
+    }
+    internal bool LanAvailable=>collaboration is {Available:true};
+    internal object Participants()
+    {
+        lock(gate)
+        {
+            Expire();
+            if(collaboration is not {Available:true})throw new InvalidOperationException("Durable participant records required");
+            return new{members=collaboration.MembersList.Select(member=>new{member.Id,member.Mode,member.Object,member.Revoked,
+                connected=sessions.Values.Any(session=>session.Role.Name==member.Id)}).ToArray()};
         }
     }
     internal object ChangeParticipant(string participant,string action)
     {
         lock(gate)
         {
-            if(!enrolled)throw new InvalidOperationException("Creator-enrolled project required");
+            if(!enrolled||collaboration?.Available==false)throw new InvalidOperationException("Creator-enrolled project required");
             var pair=roles.SingleOrDefault(item=>item.Value.Participant&&item.Value.Name==participant);
             if(pair.Value is null)
             {
@@ -486,6 +523,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var old=pair.Value;
             if(action is not ("revoke" or "editor" or "viewer")||old.Scoped&&action!="revoke")
                 throw new InvalidOperationException("Scoped permissions require a new invitation");
+            // Durable authorization precedes publication and is serialized
+            // with project negotiation. A no-op role does not append a record.
+            if(collaboration is not null)
+            {
+                var member=collaboration.FindMember(participant)??throw new InvalidOperationException("Member record absent");
+                var next=action=="revoke"?member with{Revoked=true}:member with{Mode=action};
+                if(next!=member)collaboration.SetMember(next);
+            }
             // Invalidate all current sessions and votes before updating authority.
             foreach(var session in sessions.Values.Where(session=>session.Role==old).ToArray())ReleaseSession(session);
             if(action=="revoke"){roles.Remove(pair.Key);revoked.Add(pair.Key);}
@@ -496,13 +541,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool IsRevoked(HttpContext c)
     {
         string auth=c.Request.Headers.Authorization.ToString();
-        return auth.StartsWith("Bearer ",StringComparison.Ordinal)&&revoked.Contains(auth[7..]);
+        return auth.StartsWith("Bearer ",StringComparison.Ordinal)&&(revoked.Contains(auth[7..])||collaboration is not null&&auth.Length==55&&revoked.Contains(LocalCollaborationLedger.Hash(auth[7..])));
     }
     IResult UnauthorizedRole(HttpContext c)=>IsRevoked(c)?Results.Json(new{error="Participant revoked",code="participant_revoked"},statusCode:403):Results.Unauthorized();
     Role? Authenticate(HttpContext c)
     {
         string auth=c.Request.Headers.Authorization.ToString();
-        return auth.StartsWith("Bearer ",StringComparison.Ordinal)&&roles.TryGetValue(auth[7..],out var role)?role:null;
+        if(collaboration?.Available==false||!auth.StartsWith("Bearer ",StringComparison.Ordinal))return null;
+        if(roles.TryGetValue(auth[7..],out var role)&&(!role.Participant||collaboration is null))return LocalLanTransport.IsPeer(c)?null:role;
+        return collaboration is not null&&auth.Length==55&&roles.TryGetValue(LocalCollaborationLedger.Hash(auth[7..]),out role)&&role.Participant?role:null;
     }
     IResult Connect(HttpContext c)
     {
@@ -511,13 +558,19 @@ internal sealed class TargetCollaborationProbe : IDisposable
             Expire();
             var role=Authenticate(c);
             if(role is null)return UnauthorizedRole(c);
+            // Reconnect within the existing 40-second grace fences the
+            // old session generation under this same credential. A fresh
+            // snapshot replaces replay; no prior chat or pending consent.
+            bool recovered=false;
+            if(collaboration is not null&&sessions.TryGetValue(c.Request.Headers[SessionHeader].ToString(),out var prior)&&prior.Role==role)
+            {ReleaseSession(prior);recovered=true;}
             if(sessions.Count>=64)return Results.StatusCode(429);
             var session=new Session(NewId(),role);
             // Joining writers can carry local drafts. Invalidate the
             // old peer-consent set before admitting a new participant.
             if(role.Write)foreach(var proposal in proposals.Values.Where(p=>MayReceive(role,p.Target,p.Affected)).ToArray())Cancel(proposal);
             sessions.Add(session.Id,session);
-            return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
+            return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write, recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
                 catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, historyAvailable=integrated&&FullRole(role),
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
@@ -994,6 +1047,42 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return text.Length<=512?text:text[..512]+"… (미리보기)";
     }
 
+    bool ChatAllowed(Session session)=>collaboration is {Available:true}&&FullRole(session.Role);
+    IResult ChatSend(Session session,ChatRequest request)
+    {
+        if(!ChatAllowed(session))return Results.StatusCode(403);
+        if(request.Id is null||request.Text is null)return Results.BadRequest();
+        try
+        {
+            // Idempotent retry only within the observing session. An
+            // earlier session's ID is not a guest archive lookup.
+            if(collaboration!.FindMessage(request.Id) is not null&&!session.ChatSeen.Contains(request.Id))
+                return Results.Conflict(new{error="Chat request unavailable"});
+            var message=collaboration.Append(session.Role.Name,request.Id,request.Text,request.Attachment,out bool fresh);
+            session.ChatSeen.Add(message.Id);
+            if(fresh)
+                foreach(var recipient in sessions.Values.Where(other=>other!=session&&ChatAllowed(other)))
+                {
+                    recipient.ChatPending.Enqueue(message.Id);
+                    while(recipient.ChatPending.Count>128)recipient.ChatPending.Dequeue();
+                }
+            return Results.Json(LocalCollaborationLedger.Projection(message));
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {return Results.Conflict(new{error="Chat record not confirmed; input retained"});}
+    }
+    IResult ChatHistory(Session session,int? before)
+    {
+        if(!ChatAllowed(session)||session.Role.Participant)return Results.StatusCode(403);
+        try{return Results.Json(collaboration!.History(before));}
+        catch(ArgumentException){return Results.BadRequest();}
+    }
+    IResult ChatFile(Session session,string id)
+    {
+        if(!ChatAllowed(session)||session.Role.Participant&&!session.ChatSeen.Contains(id))return Results.StatusCode(403);
+        return collaboration!.FindMessage(id)?.File is { } attachment?
+            Results.File(attachment.Bytes,"application/octet-stream",fileDownloadName:attachment.Name):Results.NotFound();
+    }
     IResult Events(Session session,long after)
     {
         if(after<0||after>session.Cursor||after<session.ReplayFloor)
@@ -1010,6 +1099,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 if(fields.Length!=0){events.Add(new FieldsCreatedNotice(batch.Kind,fields));eventCursors.Add(notice.Cursor);}
             }
             else if(session.Role.Read.Contains(notice.Id)){events.Add(notice.Payload);eventCursors.Add(notice.Cursor);}
+        }
+        if(ChatAllowed(session))
+        {
+            var chat=new List<object>();
+            while(session.ChatPending.TryDequeue(out var id))
+                if(collaboration!.FindMessage(id) is { } message){session.ChatSeen.Add(id);chat.Add(LocalCollaborationLedger.Projection(message));}
+            return Results.Json(new {cursor=session.Cursor,events,eventCursors,chat});
         }
         return Results.Json(new {cursor=session.Cursor,events,eventCursors});
     }
@@ -1966,6 +2062,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var group=app.MapGroup("/project/{id}");
         IResult Route(string id,Func<TargetCollaborationProbe,IResult> action)=>project(id) is { } state?action(state):Results.NotFound();
         group.MapGet("/",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html")));
+        group.MapPost("/api/chat/send",(string id,HttpContext c,ChatRequest request)=>Route(id,state=>state.WithSession(c,s=>state.ChatSend(s,request))));
+        group.MapGet("/api/chat/history",(string id,HttpContext c,int? before)=>Route(id,state=>state.WithSession(c,s=>state.ChatHistory(s,before))));
+        group.MapGet("/api/chat/file",(string id,HttpContext c,string message)=>Route(id,state=>state.WithSession(c,s=>state.ChatFile(s,message))));
         group.MapPost("/api/join",(string id,JoinRequest request)=>Route(id,state=>state.Join(request)));
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
@@ -2007,6 +2106,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     public void Dispose()
     {
+        collaboration?.Dispose();
         journalFile.Dispose();
         directory.Dispose();
     }

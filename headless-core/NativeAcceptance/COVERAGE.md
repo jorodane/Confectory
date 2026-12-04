@@ -1084,3 +1084,18 @@ Native Windows runtime is unverified.
   parked local draft, re-admission after host restart and exact owner
   explicit native Run. Linux ordinary-edit syscall trace, original
   source bytes unchanged, native Windows execution remains separate.
+
+
+- Extended `local-participants`: immutable creator-bound durable
+  permission records and digest-only credentials, stable viewer
+  identity after actual server restart, persisted revocation,
+  private owner list, partial authority-tail refusal with unchanged
+  evidence, actual explicit owner Build/Run, ordinary edit audit.
+- `local-chat-transport`: actual independent Chromium clients at
+  the isolated second TLS listener with exact synthetic certificate
+  trust, host administrative/owner credential refusal, live only
+  guest chat and attachment bytes, old archive/attachment denial,
+  reconnect within lease with parked project draft and fenced prior
+  session, durable identity and host-only archive after restart,
+  project confirmed journal unchanged by chat and original bytes
+  unchanged. Physical LAN/native Windows runtime are separate gates.

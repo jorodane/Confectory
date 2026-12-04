@@ -18,9 +18,10 @@ internal abstract class TargetJournalDirectory : IDisposable
         if (OperatingSystem.IsWindows()) return new WindowsTargetJournalDirectory(root, create);
         throw new PlatformNotSupportedException();
     }
-    public abstract FileStream OpenJournal(bool create);
+    public abstract FileStream OpenJournal(bool create,string name="confirmed.journal");
     public abstract (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial);
-    public abstract void VerifyJournal(FileStream stream);
+    public abstract void VerifyJournal(FileStream stream,string name="confirmed.journal");
+    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal"?name:throw new ArgumentException("Unknown private journal");
     public abstract void VerifyBaselineContents(byte[] expected);
     public abstract void VerifyDirectory();
     public abstract void CompleteInitialization();
@@ -63,17 +64,17 @@ internal sealed class LinuxTargetJournalDirectory : TargetJournalDirectory
         LinuxSourceFiles.VerifyLease(leasePath, lease);
     }
 
-    public override FileStream OpenJournal(bool create)
+    public override FileStream OpenJournal(bool create,string name="confirmed.journal")
     {
         VerifyDirectory();
-        string path = Path.Combine(root, "confirmed.journal");
+        string path = Path.Combine(root, JournalName(name));
         if (!create && new FileInfo(path).LinkTarget is not null) throw new IOException("Linked journal");
         var options = new FileStreamOptions { Mode = create ? FileMode.CreateNew : FileMode.Open,
             Access = FileAccess.ReadWrite, Share = FileShare.Read, BufferSize = 0 };
         if (create) options.UnixCreateMode = PrivateFile;
         if (!create) LinuxSourceFiles.RequireOrdinaryPath(path);
         var stream = new FileStream(path, options);
-        try { VerifyJournal(stream); return stream; }
+        try { VerifyJournal(stream,name); return stream; }
         catch { stream.Dispose(); throw; }
     }
 
@@ -99,10 +100,10 @@ internal sealed class LinuxTargetJournalDirectory : TargetJournalDirectory
         if(!bytes.AsSpan().SequenceEqual(expected))throw new IOException("Physical baseline differs from admitted bytes");
     }
 
-    public override void VerifyJournal(FileStream stream)
+    public override void VerifyJournal(FileStream stream,string name="confirmed.journal")
     {
         VerifyDirectory();
-        string path = Path.Combine(root, "confirmed.journal");
+        string path = Path.Combine(root, JournalName(name));
         LinuxSourceFiles.VerifyLease(path, stream);
         if (File.GetUnixFileMode(path) != PrivateFile) throw new IOException("Private journal file required");
     }
@@ -122,7 +123,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
     readonly List<SafeFileHandle> directories = [];
     readonly WindowsFixtureFiles.Identity identity;
     readonly byte[] security;
-    byte[]? journalSecurity;
+    readonly Dictionary<FileStream,byte[]> journalSecurity=new();
     FileStream? baselineHandle;
 
     public WindowsTargetJournalDirectory(string root, bool create) : base(root)
@@ -156,10 +157,10 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
             throw new IOException("Private Windows fixture changed");
     }
 
-    public override FileStream OpenJournal(bool create)
+    public override FileStream OpenJournal(bool create,string name="confirmed.journal")
     {
         VerifyDirectory();
-        string path = Path.Combine(root, "confirmed.journal");
+        string path = Path.Combine(root, JournalName(name));
         if (create)
         {
             using var initial = WindowsOwnedFile.CreateNew(path);
@@ -168,8 +169,8 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
         var stream = new FileStream(WindowsFixtureFiles.Open(path, false, requireWrite: true), FileAccess.ReadWrite, 1);
         try
         {
-            journalSecurity = VerifyPrivateFile(stream);
-            VerifyJournal(stream);
+            journalSecurity.Add(stream,VerifyPrivateFile(stream));
+            VerifyJournal(stream,name);
             return stream;
         }
         catch { stream.Dispose(); throw; }
@@ -224,13 +225,13 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
             throw new IOException("Physical baseline differs from admitted bytes");
     }
 
-    public override void VerifyJournal(FileStream stream)
+    public override void VerifyJournal(FileStream stream,string name="confirmed.journal")
     {
         VerifyDirectory();
-        using var current = WindowsFixtureFiles.Open(Path.Combine(root, "confirmed.journal"), false, shareWrite: true, attributesOnly: true);
+        using var current = WindowsFixtureFiles.Open(Path.Combine(root, JournalName(name)), false, shareWrite: true, attributesOnly: true);
         WindowsFixtureFiles.VerifyOpenFile(stream.SafeFileHandle);
         if (WindowsFixtureFiles.DirectoryIdentity(current) != WindowsFixtureFiles.DirectoryIdentity(stream.SafeFileHandle) ||
-            !stream.GetAccessControl().GetSecurityDescriptorBinaryForm().AsSpan().SequenceEqual(journalSecurity))
+            !stream.GetAccessControl().GetSecurityDescriptorBinaryForm().AsSpan().SequenceEqual(journalSecurity[stream]))
             throw new IOException("Windows journal identity or ACL changed");
     }
 

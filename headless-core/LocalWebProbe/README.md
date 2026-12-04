@@ -4193,7 +4193,7 @@ The participant enters the invitation into the password field
 and clicks **초대 수락** (accept invitation). The invitation expires
 after five minutes and cannot be consumed twice. It is exchanged
 for a separate participant credential, kept in the tab's password
-input for a same-host-process reconnect; no role is selected by the
+input for reconnect; no role is selected by the
 browser. Separate browser contexts represent independent participants.
 
 - Editor: current authorized project catalog, data and ordinary
@@ -4218,10 +4218,108 @@ state, and invitation/role operations never commit editor data.
 Ordinary Save remains exact confirmed deltas with no compiler/DLL
 or source reopening.
 
-Membership and invitations are process-local capabilities (bounded
-128 per project per host process, 64 sessions); they are invalid
-after host restart. Exact committed data and creator binding
-survive restart, but participants require fresh invitations.
-Permanent membership persistence, multi-device auth, granular
-writer ACLs, LAN transport and remote/Internet exposure are not
-implemented here. The listener remains strictly loopback.
+New creator-enrolled stores now have an immutable
+`DurableCollaboration` baseline flag and a separate private
+`collaboration.journal` bound to the exact project baseline.
+Participant ID, credential **digest** (never the bearer itself),
+role/scope and irrevocable revocation survive host restart.
+Invitations remain short-lived process-local one-time capabilities.
+The owner can inspect actual grants using `participants shared`.
+Retain the participant credential privately to reconnect after
+restart; the browser does not persist it automatically.
+Old enrolled stores without the flag keep their previous ephemeral
+behavior; no migration, file rewrite or implicit authority claim.
+Incomplete/corrupt/missing authority journal in the durable mode
+blocks reopening; it is never silently truncated to an older grant.
+
+Current limits: 128 member records including revoked records,
+64 sessions, 2048 total authority/chat revisions and 256 chat
+messages. These are bounded experimental lifecycle limits, not
+finished retention policies. No automatic role regrant. A lost
+invitation redemption response may leave a durable grant with an
+unreceived credential; owner lists/revokes it before re-inviting.
+Within the 40-second session lease, reconnect with the matching
+credential fences the old session and releases pending consent.
+It obtains a fresh authorized snapshot and retains local dirty
+draft inputs, with no replay or implicit resubmission of drafts.
+No panel registration is introduced. After the lease expires or
+the server restarts, the same grant enables a fresh session.
+
+### Project shared chat and attachment lifecycle
+
+Durable creator-enrolled projects have a separate shared chat.
+Full editors and viewers may converse; the one-object restricted
+viewer has no shared-chat capability (chat can contain unrelated
+project information). Messages and optional single opaque attachment
+are written to the owner-private collaboration journal before
+receipt. They never change project declared data, participate in
+draft preflight, trigger compilation, or travel in Build snapshots.
+Text is capped at 2048 characters, attachment at 48 KiB, and the
+attachment has a plain display filename (not a filesystem locator).
+No inline rendering, execution, package install or source import.
+The transfer is a download-only octet stream.
+
+Guests see only current-session live deliveries and their own sent
+messages; no historical page, no attachment lookup from a previous
+session, no automatic private duplicate archive. Reconnect creates a
+new session and clears the rendered chat. Unsaved local text stays
+during a temporary interruption; it is never sent automatically.
+Only the creator has the bounded paged durable archive and attachment
+access across restarts. Already delivered content cannot be recalled,
+and a download explicitly chosen by a user is not an automatic
+archive. Chat delivery to a disconnected client is best effort;
+there is deliberately no guest replay backlog. Attachment permission
+is tied to the session in which the server delivered the message.
+No retention/deletion/export policy is assumed yet.
+
+### Explicit private-LAN TLS participant listener
+
+The existing host console and home/admin browser routes remain
+loopback only. For a **trusted local network**, explicitly opt in
+to a second TLS listener in the host catalog:
+
+```json
+{
+  "lan": {
+    "address": "192.168.1.20",
+    "port": 8766,
+    "certificateFile": "C:/Private/ConfectoryLocal.pfx",
+    "passwordEnvironment": "CONFECTORY_LOCAL_TLS_PASSWORD"
+  },
+  "projects": [
+    {
+      "id": "shared", "label": "Local shared project",
+      "root": "C:/Work/Source", "store": "C:/Work/Managed",
+      "templateName": "Shared", "collaborationOwnerHash": "<creator digest>",
+      "lanEnabled": true
+    }
+  ]
+}
+```
+
+Substitute a real assigned private IPv4 address and an operator-owned,
+private local PFX containing a current server certificate with that
+exact IP in its SAN. The optional password is provided in a private
+host process environment; it is not in the catalog or URL and is
+removed from the host environment after loading. Clients must already
+trust the certificate using the normal OS/browser trust mechanism.
+Do not bypass certificate warnings. The listener binds only the
+selected local address, uses TLS 1.2/1.3, accepts same-subnet private
+IPv4 clients and exact Host, and serves only individually enabled,
+creator-unlocked durable projects at
+`https://<selected-address>:8766/project/shared/`. The host token,
+owner editor credential, Run/Build and other administration cannot
+authenticate through that listener. No public bind, proxy trust,
+automatic firewall modification, port-forwarding, multicast discovery
+or external service. The network operator must keep it on the trusted
+local network; application checks do not replace network firewall
+policy. `127.0.0.1` is also supported as a separate TLS local-only
+endpoint for isolated verification, not evidence of a real LAN.
+
+NativeAcceptance tests two independent Chromium clients over the
+actual isolated TLS endpoint with exact synthetic certificate SPKI
+trust scoped to its separate test browser. No production trust settings
+are changed. Physical two-device LAN traffic and native Windows
+runtime must be verified separately. Internet exposure, remote identity,
+certificate provisioning and multi-device account management remain
+out of scope.

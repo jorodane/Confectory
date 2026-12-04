@@ -1,0 +1,112 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Confectory.Headless.Core;
+
+// Separate owner-private journal: participant authority and shared chat
+// are not project declarations, edits, or Build inputs.
+internal sealed class LocalCollaborationLedger : IDisposable
+{
+    internal sealed record Member(string Id,string CredentialHash,string Mode,string? Object,bool Revoked=false);
+    internal sealed record Attachment(string Name,byte[] Bytes);
+    internal sealed record Message(string Id,string Author,long UtcTicks,string Text,Attachment? File);
+    const string Members="member",Chat="chat";
+    const int MaxMembers=128,MaxMessages=256;
+    readonly FileStream stream;
+    readonly RevisionJournal journal;
+    readonly Dictionary<string,Member> members=new(StringComparer.Ordinal);
+    readonly Dictionary<string,Message> messages=new(StringComparer.Ordinal);
+    readonly List<string> order=[];
+    static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
+    internal static string Hash(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
+    static bool Hex(string? text,int length)=>text?.Length==length&&text.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
+    static bool Participant(string? id)=>id is {Length:>0 and <=61}&&id.All(c=>char.IsLetterOrDigit(c)||c is '-' or '_');
+    static bool MemberShape(Member? member)=>member is not null&&Participant(member.Id)&&Hex(member.CredentialHash,64)&&
+        member.Mode is "editor" or "viewer" or "scoped-viewer"&&
+        (member.Mode=="scoped-viewer"?member.Object is {Length:>0 and <=512}:member.Object is null);
+    static bool AttachmentShape(Attachment? file)=>file is null||file.Name is {Length:>0 and <=128}&&file.Name is not ("." or "..")&&
+        file.Name.All(c=>!char.IsControl(c)&&c is not ('/' or '\\' or ':' or '"' or '\r' or '\n'))&&
+        file.Bytes is {Length:>0 and <=49152};
+    static bool MessageShape(Message? message)=>message is not null&&Guid.TryParseExact(message.Id,"N",out _)&&
+        (message.Author=="owner"||Participant(message.Author))&&message.UtcTicks is >0 and <=3155378975999999999L&&
+        message.Text is {Length:<=2048}&&(!string.IsNullOrWhiteSpace(message.Text)||message.File is not null)&&AttachmentShape(message.File);
+    static T? Exact<T>(JsonElement value) where T:class
+    {
+        try{var parsed=value.Deserialize<T>(Web);return parsed is not null&&JsonElement.DeepEquals(value,JsonSerializer.SerializeToElement(parsed,Web))?parsed:null;}
+        catch(JsonException){return null;}
+    }
+    internal LocalCollaborationLedger(TargetJournalDirectory directory,bool create,string scope)
+    {
+        stream=directory.OpenJournal(create,"collaboration.journal");
+        try
+        {
+            journal=new RevisionJournal(stream,create,"local-collaboration-v1/"+scope,
+                new Dictionary<RevisionTarget,RevisionValue>(),Shape,()=>directory.VerifyJournal(stream,"collaboration.journal"),
+                recoverIncompleteTail:false,validateCommit:Validate,createTarget:Shape,onApplied:Apply);
+        }
+        catch{stream.Dispose();throw;}
+    }
+    static bool Shape(RevisionTarget target,JsonElement value)=>target.ObjectId switch
+    {
+        Members=>Exact<Member>(value) is { } member&&MemberShape(member)&&member.Id==target.FieldId,
+        Chat=>Exact<Message>(value) is { } message&&MessageShape(message)&&message.Id==target.FieldId,
+        _=>false
+    };
+    bool Validate(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+    {
+        if(commit.Revision>2048||commit.Changes is not [var change])return false;
+        if(change.Target.ObjectId==Members)
+        {
+            var member=Exact<Member>(change.Value)!;
+            if(commit.Author!="owner")return false;
+            if(!members.TryGetValue(member.Id,out var previous))
+                return members.Count<MaxMembers&&!member.Revoked&&members.Values.All(item=>item.CredentialHash!=member.CredentialHash);
+            return !previous.Revoked&&previous.CredentialHash==member.CredentialHash&&previous.Object==member.Object&&
+                (member.Revoked?member.Mode==previous.Mode:previous.Mode!="scoped-viewer"&&member.Mode!="scoped-viewer");
+        }
+        if(change.Target.ObjectId!=Chat||change.BaseVersion!=0||messages.Count>=MaxMessages)return false;
+        var message=Exact<Message>(change.Value)!;
+        return message.Author==commit.Author&&
+            (message.Author=="owner"||members.TryGetValue(message.Author,out var m)&&!m.Revoked&&m.Mode!="scoped-viewer");
+    }
+    void Apply(RevisionCommit commit)
+    {
+        var change=commit.Changes[0];
+        if(change.Target.ObjectId==Members){var member=Exact<Member>(change.Value)!;members[member.Id]=member;}
+        else{var message=Exact<Message>(change.Value)!;messages.Add(message.Id,message);order.Add(message.Id);}
+    }
+    internal IEnumerable<Member> MembersList=>members.Values;
+    internal bool Available=>!journal.IsUncertain;
+    internal void SetMember(Member member)
+    {
+        var target=new RevisionTarget(Members,member.Id);
+        journal.Commit(Guid.NewGuid(),"owner",[new(target,journal.Contains(target)?journal.Get(target).Version:0,JsonSerializer.SerializeToElement(member,Web))]);
+    }
+    internal Member? FindMember(string id)=>members.GetValueOrDefault(id);
+    internal Message Append(string author,string id,string text,Attachment? attachment,out bool fresh)
+    {
+        if(!Guid.TryParseExact(id,"N",out Guid guid)||guid==Guid.Empty)throw new InvalidOperationException("Exact chat request ID required");
+        if(messages.TryGetValue(id,out var old))
+        {
+            if(old.Author!=author||old.Text!=text||old.File?.Name!=attachment?.Name||
+                !(old.File?.Bytes??[]).AsSpan().SequenceEqual(attachment?.Bytes??[]))throw new InvalidOperationException("Chat request already used");
+            fresh=false;return old;
+        }
+        var message=new Message(id,author,DateTime.UtcNow.Ticks,text,attachment);
+        if(!MessageShape(message)||messages.Count>=MaxMessages)throw new InvalidOperationException("Bounded chat message required or archive full");
+        journal.Commit(guid,author,[new(new(Chat,id),0,JsonSerializer.SerializeToElement(message,Web))]);
+        fresh=true;return message;
+    }
+    internal Message? FindMessage(string id)=>messages.GetValueOrDefault(id);
+    internal object History(int? before)
+    {
+        int end=before??order.Count;
+        if(end<0||end>order.Count)throw new ArgumentException("Bounded archive page required");
+        int start=Math.Max(0,end-50);
+        var rows=order.Skip(start).Take(end-start).Select(id=>Projection(messages[id])).ToArray();
+        return new{messages=rows,next=start>0?(int?)start:null};
+    }
+    internal static object Projection(Message message)=>new{id=message.Id,author=message.Author,utc=new DateTime(message.UtcTicks,DateTimeKind.Utc),text=message.Text,
+        attachment=message.File is null?null:new{name=message.File.Name,bytes=message.File.Bytes.Length}};
+    public void Dispose()=>stream.Dispose();
+}

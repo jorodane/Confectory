@@ -91,11 +91,11 @@ the previous narrow scope's evidence and regression are known.
 
 | ID | Reconstructed status | Completion gate |
 |---|---|---|
-| C01 permission and project session | Partial actual creator-enrolled project home with immutable baseline-bound owner proof, independent one-time invited browser identities, full editor/viewer and one-object scalar viewer, role change/reconnect/revocation and restart re-admission. Legacy probe fixed roles remain separate. | Durable membership/credential lifecycle, least privilege granular writer/object/schema scope, multi-project administration and approved local-network transport; never infer creator from arbitrary startup. |
+| C01 permission and project session | Partial actual creator-enrolled project home, immutable owner and durable participant permission/revocation journal, same-identity reconnect, fresh session fencing and host-opt-in TLS local participant listener. Independent one-time invited full editor/viewer and one-object scalar viewer. Legacy fixed roles and previous ephemeral enrollments remain separate. | Broader credential rotation/recovery, least privilege granular writer/object/schema scope, multi-project administration and physical two-device native LAN verification; never infer creator from arbitrary startup. |
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
 | C04 Worker/Helper and review | Open reconstructed product roles; existing native Helper/WorkerTasks contracts and October 4 correction are the oracle. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
-| C05 local chat, participants, grievance, Augment | Open reconstructed; latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
+| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin. Helper social roles remain open; latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -1062,3 +1062,38 @@ journal frame, 132-byte response, 0 warm-open response bytes.
 Independent regression sample; not a paired speedup claim.
 Evidence: `/tmp/confectory-native-approved-30e08aafa7eb423d946a39626c762529/status.json`
 and `integrated-performance.json` in the same directory.
+
+### Durable local collaboration continuity and private TLS transport (C01/C02/C05)
+
+New creator-enrolled stores bind a separate required collaboration
+journal to their immutable approved project baseline. Owner-issued
+membership, digest-only credentials, scope, role and terminal
+revocation persist independently of project edit revisions. Partial
+authority history fails closed rather than truncating to an older
+grant; original source and confirmed project data stay unchanged.
+Fresh invitations are process-local. A reconnect within the existing
+session lease fences the old generation, cancels unsettled consent
+and obtains current authorized state without resubmitting a local
+draft; after expiry or restart the durable credential admits a fresh
+session. Prior ephemeral enrollment is not auto-migrated.
+
+The optional second participant listener is exact host-configured
+local private IPv4 TLS, concrete subnet and IP certificate, and only
+explicit enabled creator-unlocked durable project routes. Owner
+administrative routes and owner editor credentials remain loopback
+only. Actual two independent Chromium contexts exercise the second
+TLS listener at loopback with exact synthetic fixture certificate
+trust, not physical two-device traffic. No public listener,
+forwarding, trust installation or remote authentication. Actual
+native LAN and native Windows execution remain acceptance gates.
+
+Project shared chat and single opaque attachment use the same
+owner-private collaboration journal, independently of project
+declarations and Build/Run. Full participants get current-session
+live messages, not historical pages or earlier-session attachments.
+Only creator has the durable paged archive. Scoped observer does not
+receive chat; no personal archive is automatic. Save remains the
+same local broad/narrow collision/target-only workflow. Bounded
+membership/chat retention limits, credential rotation and explicit
+archive lifecycle, wider granular ACLs, and physical LAN validation
+remain open. Helper/Worker/Augment roles are still separate gates.

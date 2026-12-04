@@ -14,10 +14,10 @@ using Confectory.Core;
 internal sealed class LocalProjectHome : IAsyncDisposable
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record Catalog([property:JsonRequired] Project[] Projects);
+    internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
         string? Entry=null,LocalDependency[]? Dependencies=null);
@@ -114,6 +114,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,kind=stage?"stage":context is null?"build":"context",function=context?.Function,state=State,message=Message,output=includeOutput?Output:null,runtime=RuntimeState,runtimePending=RuntimePending is not null};}
     }
     readonly Dictionary<string,Slot> slots;
+    readonly LocalLanTransport.Settings? lanSettings;
     readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
     readonly object jobGate=new();
     long nextSequence;
@@ -125,6 +126,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         if(new FileInfo(config).Length>65536)throw new InvalidDataException("Home catalog exceeds byte limit");
         var catalog=JsonSerializer.Deserialize<Catalog>(File.ReadAllBytes(config),Web)??throw new InvalidDataException("Home catalog required");
         if(catalog.Projects is not {Length:>0 and <=8})throw new InvalidDataException("Select one to eight host projects");
+        lanSettings=catalog.Lan;
         slots=new(StringComparer.Ordinal);
         var locations=new List<string>();
         foreach(var entry in catalog.Projects)
@@ -154,6 +156,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
                 approval=entry.Approval!;
             }
+            if(entry.LanEnabled&&(catalog.Lan is null||entry.CollaborationOwnerHash is null))throw new InvalidDataException("LAN requires explicitly selected creator-enrolled project");
             if(entry.CollaborationOwnerHash is not null&&!Hex(entry.CollaborationOwnerHash))throw new InvalidDataException("Creator enrollment requires exact SHA256");
             if(entry.ConfigurationPack is { } configPack&&!Regex.IsMatch(configPack,@"\A[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*\z",RegexOptions.CultureInvariant))throw new InvalidDataException("Qualified local configuration pack required");
             var localPacks=new List<LocalPack>();
@@ -522,11 +525,11 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 string[] args=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
                 if(args is ["approve",var id,var digest])Approve(id,digest);
                 else if(args is ["stop",var job]&&jobs.TryGetValue(job,out var active))Stop(active);
-                else if(args.Length>=1&&args[0] is "owner" or "invite" or "participant")
+                else if(args.Length>=1&&args[0] is "owner" or "invite" or "participant" or "participants")
                 {
                     try
                     {
-                        if(args.Length<3||!slots.TryGetValue(args[1],out var selected))
+                        if(args.Length<2||!slots.TryGetValue(args[1],out var selected))
                             throw new InvalidOperationException("Selected creator project required");
                         object result;
                         if(args is ["owner",_,var secret])
@@ -537,7 +540,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                         {
                             if(!selected.Unlocked||selected.State is not { } projectState)
                                 throw new InvalidOperationException("Creator proof required");
-                            if(args[0]=="invite"&&args.Length is 4 or 5)
+                            if(args is ["participants",_])result=projectState.Participants();
+                            else if(args[0]=="invite"&&args.Length is 4 or 5)
                                 result=projectState.Invite(args[2],args[3],args.Length==5?args[4]:null);
                             else if(args[0]=="participant"&&args.Length==4)
                                 result=projectState.ChangeParticipant(args[2],args[3]);
@@ -581,13 +585,26 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     public static async Task Run(string config,int port)
     {
         await using var home=new LocalProjectHome(config);
+        using var lan=home.lanSettings is { } settings?new LocalLanTransport(settings,port):null;
         var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
-        builder.Logging.ClearProviders();builder.WebHost.ConfigureKestrel(options=>options.Listen(IPAddress.Loopback,port));
+        builder.Logging.ClearProviders();builder.WebHost.ConfigureKestrel(options=>{options.Listen(IPAddress.Loopback,port);lan?.Configure(options);});
         var app=builder.Build();
         app.Use(async(context,next)=>
         {
-            if(!IPAddress.IsLoopback(context.Connection.RemoteIpAddress!)||context.Request.Host.Host is not ("localhost" or "127.0.0.1"))
-            {context.Response.StatusCode=403;return;}
+            if(context.Connection.LocalPort==port)
+            {
+                if(!IPAddress.IsLoopback(context.Connection.RemoteIpAddress!)||context.Request.Host.Host is not ("localhost" or "127.0.0.1"))
+                {context.Response.StatusCode=403;return;}
+            }
+            else
+            {
+                // The TLS listener is a participant endpoint, never a host
+                // home/approval/control endpoint. No wildcard interfaces.
+                var route=Regex.Match(context.Request.Path.Value??"",@"\A/project/([a-z][a-z0-9-]{0,31})/(?:api/.*)?\z",RegexOptions.CultureInvariant);
+                if(lan is null||!lan.Accept(context)||!route.Success||!home.slots.TryGetValue(route.Groups[1].Value,out var slot)||
+                    !slot.Project.LanEnabled||slot.State?.LanAvailable!=true)
+                {context.Response.StatusCode=403;return;}
+            }
             context.Response.Headers.CacheControl="no-store";await next();
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));

@@ -106,6 +106,13 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <label>접속 토큰 <input id="token" type="password" autocomplete="off"></label>
 <button id="connect">접속</button><button id="join" hidden>초대 수락</button><button id="disconnect" hidden>접속 종료</button>
 <p id="status" role="status"></p>
+<details id="shared-chat" hidden><summary>프로젝트 대화</summary>
+  <div id="chat-messages" aria-live="polite" style="max-height:12rem;overflow:auto"></div>
+  <textarea id="chat-input" maxlength="2048" aria-label="메시지"></textarea>
+  <input id="chat-file" type="file" aria-label="첨부 (최대 48 KiB)">
+  <button id="chat-send">보내기</button><button id="chat-history" hidden>호스트 기록</button>
+  <span id="chat-status" role="status"></span>
+</details>
 <main id="workspace" hidden>
 <div id="workspace-shell">
 <aside id="finder" aria-label="프로젝트 탐색">
@@ -141,6 +148,7 @@ const $=id=>document.getElementById(id);
 const homeProjectId=location.pathname.match(/^\/project\/([a-z][a-z0-9-]{0,31})\/$/)?.[1]||null;
 const apiBase=homeProjectId?'/project/'+homeProjectId:'';
 let token='',session='',cursor=0,canWrite=false,connected=false;
+let chatAvailable=false,chatRequest=null,durableSession=false,chatHistoryBefore=null;const chatObserved=new Set();
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
 let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,layoutScrollTimer=null;
 const catalogEntries=new Map(),finderSelection=new Set();
@@ -165,6 +173,51 @@ async function call(path,body){
   }
   return result;
 }
+function clearChat(preserveDraft=false){
+  chatAvailable=false;chatHistoryBefore=null;$('chat-history').disabled=false;$('chat-history').textContent='호스트 기록';chatObserved.clear();$('chat-messages').replaceChildren();if(!preserveDraft){chatRequest=null;$('chat-input').value='';$('chat-file').value=''}$('chat-status').textContent='';$('shared-chat').hidden=true;
+}
+function addChat(message){
+  if(chatObserved.has(message.id))return;chatObserved.add(message.id);
+  const row=document.createElement('div');row.dataset.chatId=message.id;row.dataset.chatUtc=message.utc;
+  const label=document.createElement('strong');label.textContent=message.author+' · ';row.append(label,document.createTextNode(message.text));
+  if(message.attachment){
+    const download=document.createElement('button');download.textContent=message.attachment.name+' ('+message.attachment.bytes+' B)';
+    download.onclick=async()=>{
+      const active=session;
+      try{
+        const reply=await fetch(apiBase+'/api/chat/file?message='+encodeURIComponent(message.id),{headers:{Authorization:'Bearer '+token,'X-Target-Session':session},cache:'no-store'});
+        if(!reply.ok||active!==session||!connected)throw Error('첨부 접근 불가');
+        const bytes=await reply.blob();if(active!==session||!connected)return;
+        const url=URL.createObjectURL(bytes),link=document.createElement('a');link.href=url;link.download=message.attachment.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }catch(error){$('chat-status').textContent=error.message}
+    };row.append(download);
+  }
+  const next=[...$('chat-messages').children].find(item=>item.dataset.chatUtc>message.utc);$('chat-messages').insertBefore(row,next||null);$('chat-messages').scrollTop=$('chat-messages').scrollHeight;
+}
+$('chat-send').onclick=async()=>{
+  if(!connected||!chatAvailable)return;
+  const active=session,field=$('chat-input'),file=$('chat-file').files[0];$('chat-send').disabled=true;
+  try{
+    let attachment=null;
+    if(file){
+      if(file.size<1||file.size>49152)throw Error('첨부 크기 1–49152 바이트');
+      const bytes=new Uint8Array(await file.arrayBuffer());let raw='';for(const byte of bytes)raw+=String.fromCharCode(byte);
+      attachment={name:file.name,bytes:btoa(raw)};
+    }
+    const draft={text:field.value,attachment},key=JSON.stringify(draft);
+    if(!chatRequest||chatRequest.key!==key)chatRequest={key,id:crypto.randomUUID().replaceAll('-','')};
+    if(active!==session||!connected)return;
+    const sent=await call('/api/chat/send',{id:chatRequest.id,...draft});
+    if(active!==session||!connected)return;
+    addChat(sent);chatRequest=null;if(field.value===draft.text)field.value='';if($('chat-file').files[0]===file)$('chat-file').value='';$('chat-status').textContent='확정 전달';
+  }catch(error){$('chat-status').textContent=error.message+' · 입력 보존'}
+  finally{$('chat-send').disabled=false}
+};
+$('chat-history').onclick=async()=>{
+  const active=session;
+  try{const page=await call('/api/chat/history'+(chatHistoryBefore===null?'':'?before='+chatHistoryBefore));if(active===session&&connected){page.messages.forEach(addChat);if(page.next===null){$('chat-history').disabled=true;$('chat-history').textContent='기록 끝'}else{chatHistoryBefore=page.next;$('chat-history').textContent='이전 기록'}}}
+  catch(error){$('chat-status').textContent=error.message}
+};
 function status(text){$('status').textContent=text}
 if(homeProjectId&&window.parent===window)$('join').hidden=false;
 $('join').onclick=async()=>{
@@ -1641,7 +1694,7 @@ async function refreshDocument(row){
   }finally{row.reloading=false;renderRow(row)}
 }
 function loseConnection(message){
-  connected=false;$('connect').disabled=false;
+  connected=false;clearChat(true);$('connect').disabled=false;
   incomingProposals.clear();deferred.length=0;openingIds.clear();openingDocuments.clear();
   for(const row of documents.values()){
     row.reloading=false;
@@ -1729,7 +1782,7 @@ $('connect').onclick=async()=>{
   if(connected)return;
   const entered=$('token').value;$('connect').disabled=true;
   try{
-    if(session){try{await call('/api/disconnect',{})}catch{}session=''}
+    if(session&&(!durableSession||entered!==token)){try{await call('/api/disconnect',{})}catch{}session=''}
     token=entered;
     const response=await call('/api/connect',{});
     const identity=response.workspaceKey+':'+response.participant;
@@ -1739,7 +1792,8 @@ $('connect').onclick=async()=>{
       try{await call('/api/disconnect',{})}catch{}session='';
       throw Error('이전 프로젝트/권한의 초안이 남아 있습니다. 같은 세션 범위로 재접속하세요.');
     }
-    sessionIdentity=identity;canWrite=response.canWrite;connected=true;contextActions=response.contextActions||[];projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
+    sessionIdentity=identity;canWrite=response.canWrite;connected=true;
+    durableSession=response.durableSession===true;clearChat(resuming||response.recovered===true);chatAvailable=response.chatAvailable===true;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;contextActions=response.contextActions||[];projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){nextPanelOrder=0;nextZ=0;activePanel=null;setWorkspaceMode('floating',false);}
     resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];functionTypeChoices=response.functionTypes||[];moduleChoices=response.moduleChoices||[];moduleIds=response.moduleIds||[];
@@ -1749,7 +1803,7 @@ $('connect').onclick=async()=>{
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
-    $('workspace').hidden=false;$('disconnect').hidden=false;status('접속 완료 · '+response.participant);
+    $('workspace').hidden=false;$('disconnect').hidden=false;status((response.recovered?'접속 복구 · ':'접속 완료 · ')+response.participant);
     if(resuming){
       const retained=[...documents.values()].filter(row=>windows.has(row.id)||busy(row)||[...viewInstances.values()].some(instance=>instance.source===row));
       for(const [id,row] of documents)if(!retained.includes(row))documents.delete(id);
@@ -1759,7 +1813,7 @@ $('connect').onclick=async()=>{
 };
 $('disconnect').onclick=async()=>{
   if(openingIds.size||unsettled()){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
-  rememberLayout();connected=false;contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  rememberLayout();connected=false;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
@@ -2633,6 +2687,7 @@ async function poll(){
       const result=await call('/api/events?after='+cursor);
       if(!connected||session!==activeSession)return;
       cursor=result.cursor;
+      (result.chat||[]).forEach(addChat);
       result.events.forEach((event,index)=>{Object.defineProperty(event,'_cursor',{value:result.eventCursors[index]});deferred.push(event)});
       drainEvents();
     }catch(error){

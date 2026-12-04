@@ -198,12 +198,13 @@ sealed class Browser: IAsyncDisposable
         else candidates.AddRange(["/usr/bin/chromium","/usr/bin/chromium-browser","/usr/bin/google-chrome"]);
         return candidates.FirstOrDefault(File.Exists)??throw new IOException("No installed Chromium/Edge/Chrome found. Set CONFECTORY_BROWSER to an existing executable.");
     }
-    public static async Task<Browser> Launch(HostTools tools)
+    public static async Task<Browser> Launch(HostTools tools,string? fixtureCertificatePin=null)
     {
         string profile=Path.Combine(tools.Root,"browser-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(profile);
         var args=new List<string>{"--headless=new","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,
             "--no-first-run","--no-default-browser-check","--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","--disable-component-update","--disable-sync","--disable-extensions","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows","about:blank"};
         if(OperatingSystem.IsLinux())args.Add("--no-sandbox");
+        if(fixtureCertificatePin is not null)args.Add("--ignore-certificate-errors-spki-list="+fixtureCertificatePin);
         var b=new Browser(tools.Start(Executable(),args));
         try
         {
@@ -287,6 +288,13 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
     {
         await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.hidden&&el.offsetParent!==null&&!el.closest('[inert]')})()");
         await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
+    }
+    public async Task ChooseFile(string selector,string path)
+    {
+        var document=await browser.Send("DOM.getDocument",session:session);
+        int root=document["root"]!["nodeId"].I();
+        var node=await browser.Send("DOM.querySelector",new{nodeId=root,selector},session);
+        await browser.Send("DOM.setFileInputFiles",new{nodeId=node["nodeId"].I(),files=new[]{path}},session);
     }
     public async Task Viewport(int width,int height)=>_ = await browser.Send("Emulation.setDeviceMetricsOverride",new{width,height,deviceScaleFactor=1,mobile=false},session);
     async Task<(double X,double Y)> PointerPosition(string selector)
