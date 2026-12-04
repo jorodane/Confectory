@@ -293,6 +293,16 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             return Results.Json(registry.UseScope(request,()=>state.CaptureWorkerTarget(request.Object,request.Field)));
         }
     }
+    async Task<IResult> RunAgentTurn(HttpContext context,AgentConnectionRegistry.ScopeUse request)
+    {
+        if(!Authorized(context))return Results.Unauthorized();
+        if(agentConnections is null)return Results.NotFound();
+        if(request.Project is null||!slots.TryGetValue(request.Project,out var slot)||!slot.Unlocked||slot.State is not { } state||!slot.Project.LocalSupervision)
+            return Results.StatusCode(403);
+        try{return Results.Json(await agentConnections.RunTurn(request,()=>state.CaptureWorkerTarget(request.Object,request.Field),context.RequestAborted));}
+        catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+        catch(Exception error) when(error is IOException or ArgumentException or UnauthorizedAccessException){return Results.Conflict(new{error="Owned fixture turn unavailable"});}
+    }
     IResult Open(OpenRequest request)
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
@@ -776,6 +786,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/agents/scope/grant",(HttpContext c,AgentConnectionRegistry.ScopeRequest request)=>home.AgentAccess(c,registry=>home.GrantAgentScope(registry,request)));
         app.MapPost("/home/agents/scope/use",(HttpContext c,AgentConnectionRegistry.ScopeUse request)=>home.AgentAccess(c,registry=>home.UseAgentScope(registry,request)));
         app.MapPost("/home/agents/scope/revoke",(HttpContext c,AgentConnectionRegistry.ScopeRevoke request)=>home.AgentAccess(c,registry=>Results.Json(registry.RevokeScope(request))));
+        app.MapPost("/home/agents/turn/run",(HttpContext c,AgentConnectionRegistry.ScopeUse request)=>home.RunAgentTurn(c,request));
+        app.MapPost("/home/agents/turn/cancel",(HttpContext c,AgentConnectionRegistry.TurnCancel request)=>home.AgentAccess(c,registry=>Results.Json(registry.CancelTurn(request))));
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));

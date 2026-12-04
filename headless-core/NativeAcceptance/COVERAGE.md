@@ -1181,3 +1181,13 @@ Native Windows runtime is unverified.
   Fixed native Worker candidate preview is not a Worker receipt and
   never commits; no live provider, device credential, or external
   request.
+
+- `agent-turns`: actual owned subprocess policy handshake and scoped
+  tool read, typed draft preview, read-only and cross-target refusal,
+  provider-requested different target/unsupported tool/invalid value
+  refusal, current confirmed value despite local unsaved draft,
+  single in-flight operation, same-target confirmed change makes
+  result stale but disjoint Save survives, explicit cancel and scope
+  revoke, bounded timeout and guest denial. No candidate is a Worker
+  task/receipt or persistent commit; human Save remains direct, both
+  original files and unrelated confirmed data remain intact.

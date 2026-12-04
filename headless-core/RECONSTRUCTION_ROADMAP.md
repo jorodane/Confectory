@@ -1388,3 +1388,24 @@ original-source opens after readiness). 15/405 object warm reopen
 226-byte journal frames; independent samples, not a paired speedup.
 Evidence: `/tmp/confectory-native-approved-63d41598fd6e4c20a4d8e9fb2c10ea2b/status.json`
 and `integrated-performance.json` therein.
+
+### Owned fixture scoped subprocess turn (D02)
+
+Building on fixture authentication and exact project permission,
+an actual fresh owned stdio fixture performs a version/policy
+handshake, requests only the authorized current confirmed scalar,
+and optionally requests a typed unconfirmed candidate checked by
+the existing Worker scalar recipe. Exact semantic target, basis,
+message sequence, arguments, tool budget and result are checked;
+unknown tool/target/invalid draft refusals, cancellation, expiration,
+revocation and final version/value/type freshness are explicit.
+No project snapshot, local draft, account secrets, live tools,
+arbitrary network, commit capability or actual Codex inference.
+The fixture is not the historical native live-provider adapter,
+nor a Worker Task/receipt and cannot enter the confirmed journal.
+Remaining provider parity still includes actual installed protocol
+and account evidence, consent-bound tools/model/usage and real
+Agent/Helper integration, which need separate real-provider
+authorization and verification; do not infer those from fixture
+success. The stable published Windows milestone is held at
+`ba017b7a` until user results or explicit release.

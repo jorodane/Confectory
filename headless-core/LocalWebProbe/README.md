@@ -4748,3 +4748,72 @@ store later. Existing project import uses the separate explicit
 inspection/approval procedure above. Neither path overwrites an
 original project. Windows execution of the newest implementation
 must be verified separately from cross-build.
+
+#### Owned fixture scoped protocol turn
+
+After the owned fixture authentication and exact scope approval above,
+the Agent panel has two explicitly local execution buttons. The
+version-only real CLI, Responses, Work, and Desktop/IDE routes cannot
+use them. The host launches **only** the current hash-approved
+Confectory assembly in its fixed fixture mode with an empty private
+home, no arbitrary command, external endpoint or credentials. In each
+fresh process the adapter verifies the recorded protocol version
+and empty MCP/plugin policy before any scalar is transmitted.
+
+The owned fixture requests exactly the selected object/field's
+current confirmed scalar through a bounded read message. With the
+separately approved draft permission, it can request one typed
+candidate based on that exact scalar revision. The host validates
+the candidate using the existing deterministic Worker recipe and
+returns an explicitly unconfirmed preview only. Unknown tools,
+different targets, extra arguments, changed basis, unauthorized
+drafts, malformed/out-of-contract values and unexpected output are
+refused. No filesystem, command, arbitrary code, network, project
+snapshot, or commit tool is implemented. This is a fixture-specific
+stdio protocol exercise, **not** real Codex dynamic-tool parity
+or a native Worker Task/receipt. It cannot enter the Worker approval
+or confirmed project journal.
+
+One turn per project may be active. The editor remains independent
+while it runs. Explicit cancel, scope/profile withdrawal and expiry
+interrupt the owned child; the request waits for bounded cleanup.
+Result publication rechecks the exact current scope and the scalar
+version/value/type, so unrelated confirmed edits can survive while
+a changed target makes the turn stale. Revocation cannot recall
+data already supplied while authorized. The eight-second process
+bound and isolated empty home are not general OS sandbox or
+noncooperating program guarantees. No child output is logged or
+returned as an arbitrary message.
+
+For a manual **disposable** trial, start with the new project Home
+catalog example and apply the creator enrollment instructions above
+(`collaborationOwnerHash`, operator `owner shared <creator-secret>`,
+`localSupervision:true`). Use project slot ID `shared`. Before its
+first boot, add a single host-approved fixture installation to
+`agentConnections.installations`: `id:"ready"`, a human label,
+`executable` equal to the absolute built LocalWebProbe.dll path,
+its lowercase SHA-256 from `Get-FileHash -Algorithm SHA256`, and
+`fixtureMode:"ready"`. Do not point this at an actual Codex installation
+or a user project. Open the project and create a local scalar schema
+and object using the editor (for example an integer Count field).
+Then in **AI Agent** create a Codex/local-cli profile selecting
+the owned fixture, Save, approve offline check, begin/complete
+synthetic authentication with separate checkboxes, bind the current
+project, enter the exact object/field IDs and approve read and
+optional candidate permission. Click local fixture read or draft,
+and observe the returned confirmed value and optional unconfirmed
+candidate. Ordinary property Save remains separate. In the
+deterministic acceptance fixture the target is
+`Integrated.App::Anchorone / Count`.
+
+For reproducible browser acceptance without manual setup:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --section=agent-turns
+```
+
+This executes both happy and negative owned fixture modes through
+the actual Home browser entry. The original consolidated command
+also includes this new scenario. No actual provider account or
+live request is part of the test; native Windows runtime must be
+tested independently.

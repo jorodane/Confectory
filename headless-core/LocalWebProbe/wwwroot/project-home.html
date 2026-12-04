@@ -47,7 +47,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <p id="agent-auth-state"></p>
 <div class="helper-row"><label>객체 ID <input id="agent-scope-object"></label><label>필드 ID <input id="agent-scope-field"></label><label><input id="agent-scope-draft" type="checkbox"> 초안 제안 허용</label>
 <label><input id="agent-scope-approve" type="checkbox"> 선택 대상 읽기와 표시된 권한 승인</label><button id="agent-scope-grant">범위 승인</button><button id="agent-scope-read">확정값 읽기</button><button id="agent-scope-preview">초안 미리보기</button><button id="agent-scope-revoke">범위 철회</button></div>
-<p id="agent-scope-state"></p><pre id="agent-scope-result"></pre></details><p id="agent-error" role="status"></p>
+<p id="agent-scope-state"></p><div class="helper-row"><button id="agent-turn-read">로컬 fixture 읽기 실행</button><button id="agent-turn-draft">로컬 fixture 초안 요청</button><button id="agent-turn-cancel">실행 중단</button><span id="agent-turn-state"></span></div><pre id="agent-scope-result"></pre></details><p id="agent-error" role="status"></p>
 </aside>
 <section id="catalog" hidden>
 <h2>프로젝트 홈</h2><p>호스트가 승인한 목록에서 기존 프로젝트를 열거나 새 네이티브 프로젝트를 생성합니다.</p>
@@ -153,6 +153,7 @@ function renderTabs(){
 }
 let agentSnapshot=null,agentDraft=null,agentVersion=0,agentDirty=false,agentSelected='',agentTimer=null,agentSending=false,agentReadSerial=0;
 const agentDrafts=new Map();
+const agentTurnPending=new Map();
 const mockProvider='Confectory.Local::DeterministicFixture';
 function blankAgent(provider=mockProvider,method='local'){return {id:'',label:'',provider,method,model:'',credentialReference:'',installation:'',workspaceTriggerId:'',workspaceCredentialReference:'',maxRounds:4}}
 function agentSaved(){return agentSnapshot?.profiles.find(item=>item.profile.id===agentSelected)}
@@ -230,6 +231,12 @@ function renderAgentStatus(){
   $('agent-scope-read').disabled=agentSending||!matching;
   $('agent-scope-preview').disabled=agentSending||!matching||!scope?.draft;
   $('agent-scope-revoke').disabled=agentSending||!scope;
+  const turn=agentSnapshot.turns?.find(item=>item.project===selected);
+  const pending=agentTurnPending.has(selected)||!!turn;
+  $('agent-turn-read').disabled=!matching||pending||agentSending;
+  $('agent-turn-draft').disabled=!matching||!scope?.draft||pending||agentSending;
+  $('agent-turn-cancel').disabled=agentSending||!turn||turn.state==='stopping';
+  $('agent-turn-state').textContent=turn?.state||(pending?'starting':'');
   if(!scope||!matching)$('agent-scope-result').textContent='';
 
 }
@@ -241,7 +248,7 @@ async function readAgents(initial=false){
     else{syncAgentChoices();renderAgentStatus();}
   }catch(error){$('agent-error').textContent=error.message}
   clearTimeout(agentTimer);
-  if(!$('agent-panel').hidden){const checking=agentSnapshot?.profiles.some(item=>['checking','stopping'].includes(item.state));agentTimer=setTimeout(()=>readAgents(),checking?250:2000)}
+  if(!$('agent-panel').hidden){const checking=agentSnapshot?.profiles.some(item=>['checking','stopping'].includes(item.state))||agentTurnPending.size>0||agentSnapshot?.turns?.length>0;agentTimer=setTimeout(()=>readAgents(),checking?250:2000)}
 }
 async function agentAction(action,body){
   if(agentSending)return;agentSending=true;renderAgentStatus();$('agent-error').textContent='';
@@ -281,6 +288,22 @@ $('agent-scope-grant').onclick=()=>{const approve=$('agent-scope-approve').check
 function useAgentScope(draft){return agentAction('scope/use',{project:selected,scope:agentScope()?.scope,object:$('agent-scope-object').value,field:$('agent-scope-field').value,draft})}
 $('agent-scope-read').onclick=()=>useAgentScope(false);$('agent-scope-preview').onclick=()=>useAgentScope(true);
 $('agent-scope-revoke').onclick=()=>agentAction('scope/revoke',{project:selected,scope:agentScope()?.scope});
+async function runAgentTurn(draft){
+  const body={project:selected,scope:agentScope()?.scope,object:$('agent-scope-object').value,field:$('agent-scope-field').value,draft};
+  if(!body.scope||agentTurnPending.has(body.project))return;
+  agentTurnPending.set(body.project,body);$('agent-error').textContent='';$('agent-scope-result').textContent='';renderAgentStatus();
+  void readAgents();
+  try{
+    const result=await request('/home/agents/turn/run',body);
+    await readAgents();
+    if(selected===body.project&&agentScope()?.scope===body.scope&&$('agent-scope-object').value===body.object&&$('agent-scope-field').value===body.field)
+      $('agent-scope-result').textContent=JSON.stringify(result,null,2);
+  }catch(error){if(selected===body.project)$('agent-error').textContent=error.message}
+  finally{agentTurnPending.delete(body.project);await readAgents();renderAgentStatus()}
+}
+$('agent-turn-read').onclick=()=>runAgentTurn(false);$('agent-turn-draft').onclick=()=>runAgentTurn(true);
+$('agent-turn-cancel').onclick=()=>{const turn=agentSnapshot?.turns?.find(item=>item.project===selected);if(turn)return agentAction('turn/cancel',{project:turn.project,scope:turn.scope})};
+
 
 function showHome(){
   clearAgentConsent();selected=null;renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();

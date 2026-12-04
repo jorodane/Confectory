@@ -35,6 +35,18 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     internal sealed record ScopeUse([property:JsonRequired]string Project,[property:JsonRequired]string Scope,[property:JsonRequired]string Object,[property:JsonRequired]string Field,[property:JsonRequired]bool Draft);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ScopeRevoke([property:JsonRequired]string Project,[property:JsonRequired]string Scope);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record TurnCancel([property:JsonRequired]string Project,[property:JsonRequired]string Scope);
+    sealed class TurnJob(Scope scope)
+    {
+        internal readonly Scope Scope=scope;
+        internal readonly CancellationTokenSource Cancel=new();
+        internal readonly TaskCompletionSource Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Read;
+    }
+    readonly Dictionary<string,TurnJob> turns=new(StringComparer.Ordinal);
+    void StopTurn(string project){if(turns.TryGetValue(project,out var job))job.Cancel.Cancel();}
+    void StopProfileTurns(string id){foreach(var pair in turns.Where(pair=>pair.Value.Scope.Profile==id))pair.Value.Cancel.Cancel();}
     sealed record Auth(string Challenge,long Version,Receipt Receipt,long Deadline,bool Complete=false,bool Busy=false);
     sealed record Scope(string Key,string Profile,long Version,Auth Auth,string Object,string Field,bool Read,bool Draft,long Deadline);
     readonly Dictionary<string,Auth> authentications=new(StringComparer.Ordinal);
@@ -167,10 +179,10 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             var saved=Current(request.Id,request.Version);
             if(authUncertain.Contains(request.Id))throw new InvalidOperationException("Fixture process exit not proven");
             if(CurrentAuth(saved) is { } prior)return new{state=prior.Complete?"authenticated-fixture":prior.Busy?"completing":"pending-fixture",challenge=prior.Challenge};
-            if(authJobs.ContainsKey(request.Id))throw new InvalidOperationException("Previous owned fixture authentication is still stopping");
+            if(authJobs.ContainsKey(request.Id)||turns.Values.Any(t=>t.Scope.Profile==request.Id))throw new InvalidOperationException("Previous owned fixture process is still stopping");
             var receipt=CurrentReceipt(saved);
             if(!request.Approve||receipt is null||receipt.Deadline<=Stopwatch.GetTimestamp()||receipt.Result.State!="fixture-protocol-verified"||
-                !installations.TryGetValue(saved.Profile.Installation,out var installation)||installation.FixtureMode!="ready")
+                !installations.TryGetValue(saved.Profile.Installation,out var installation)||!AgentOfflineProbe.AuthFixture(installation))
                 throw new InvalidOperationException("Explicit current owned fixture approval required; real login remains unavailable");
             var next=new Auth(NewKey(),saved.Version,receipt,Deadline());
             authentications[request.Id]=next;
@@ -194,7 +206,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         bool accepted=false;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,authShutdown.Token);
         try{accepted=await AgentOfflineProbe.AuthenticateFixture(installation,linked.Token);}
-        catch(IOException){lock(gate)authUncertain.Add(request.Id);}
+        catch(AgentOfflineProbe.CleanupUncertainException){lock(gate)authUncertain.Add(request.Id);}
         finally{lock(gate){authJobs.Remove(request.Id);completion.TrySetResult();}}
         lock(gate)
         {
@@ -207,7 +219,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     }
     internal object RevokeAuth(StateRequest request)
     {
-        lock(gate){Current(request.Id,request.Version);authentications.Remove(request.Id);return new{state="revoked"};}
+        lock(gate){Current(request.Id,request.Version);StopProfileTurns(request.Id);authentications.Remove(request.Id);return new{state="revoked"};}
     }
     internal object GrantScope(ScopeRequest request,Action validateTarget)
     {
@@ -223,7 +235,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             validateTarget();
             var next=new Scope(NewKey(),request.Id,request.Version,auth,request.Object,request.Field,request.Read,request.Draft,
                 Math.Min(auth.Deadline,Stopwatch.GetTimestamp()+scopeSeconds*Stopwatch.Frequency));
-            scopes[request.Project]=next;
+            StopTurn(request.Project);scopes[request.Project]=next;
             return new{scope=next.Key,state="granted-fixture"};
         }
     }
@@ -231,8 +243,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     {
         lock(gate)
         {
-            if(CurrentScope(request.Project) is not { } scope||scope.Key!=request.Scope||scope.Object!=request.Object||scope.Field!=request.Field||
-                !scope.Read||(request.Draft&&!scope.Draft))throw new InvalidOperationException("Current exact project fixture scope required");
+            AuthorizeScope(request);
             var basis=read();
             // Read only the current confirmed value. Candidate is not a
             // Worker receipt, not persisted and has no commit capability.
@@ -244,7 +255,62 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         lock(gate)
         {
             if(!scopes.TryGetValue(request.Project,out var scope)||scope.Key!=request.Scope)throw new InvalidOperationException("Exact project scope required");
-            scopes.Remove(request.Project);return new{state="revoked"};
+            StopTurn(request.Project);scopes.Remove(request.Project);return new{state="revoked"};
+        }
+    }
+    Scope AuthorizeScope(ScopeUse request)
+    {
+        if(disposed||journal.IsUncertain||CurrentScope(request.Project) is not { } scope||scope.Key!=request.Scope||
+            scope.Object!=request.Object||scope.Field!=request.Field||!scope.Read||(request.Draft&&!scope.Draft)||authUncertain.Contains(scope.Profile))
+            throw new InvalidOperationException("Current exact project fixture scope required");
+        return scope;
+    }
+    internal async Task<object> RunTurn(ScopeUse request,Func<WorkerScalarTarget> read,CancellationToken token)
+    {
+        TurnJob job;AgentOfflineProbe.Installation installation;
+        lock(gate)
+        {
+            var scope=AuthorizeScope(request);
+            if(turns.ContainsKey(request.Project))throw new InvalidOperationException("Previous owned fixture turn still active");
+            var saved=Current(scope.Profile,scope.Version);
+            if(!installations.TryGetValue(saved.Profile.Installation,out installation!)||!AgentOfflineProbe.AuthFixture(installation))
+                throw new InvalidOperationException("Owned fixture installation required");
+            job=new TurnJob(scope);turns.Add(request.Project,job);
+            long remaining=Math.Min(scope.Deadline,scope.Auth.Receipt.Deadline)-Stopwatch.GetTimestamp();
+            job.Cancel.CancelAfter(TimeSpan.FromSeconds(Math.Max(0,remaining/(double)Stopwatch.Frequency)));
+        }
+        try
+        {
+            using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,job.Cancel.Token,authShutdown.Token);
+            var result=await AgentOfflineProbe.Turn(installation,request.Object,request.Field,request.Draft,()=>
+            {
+                lock(gate)
+                {
+                    linked.Token.ThrowIfCancellationRequested();
+                    if(!ReferenceEquals(AuthorizeScope(request),job.Scope))throw new InvalidOperationException("Fixture scope changed");
+                    var basis=read();job.Read=true;return basis;
+                }
+            },linked.Token);
+            lock(gate)
+            {
+                if(linked.IsCancellationRequested||!ReferenceEquals(AuthorizeScope(request),job.Scope))
+                    throw new InvalidOperationException("Fixture scope withdrawn");
+                var current=read();
+                if(current.Version!=result.Basis.Version||current.Type!=result.Basis.Type||!JsonElement.DeepEquals(current.Before,result.Basis.Before))
+                    throw new InvalidOperationException("Confirmed scalar changed during fixture turn");
+                // No Worker task/receipt and no journal operation.
+                return new{basis=result.Basis,candidate=result.Candidate,calls=result.Calls,confirmed=false,state="completed-fixture"};
+            }
+        }
+        catch(AgentOfflineProbe.CleanupUncertainException){lock(gate){authUncertain.Add(job.Scope.Profile);authentications.Remove(job.Scope.Profile);StopProfileTurns(job.Scope.Profile);}throw new InvalidOperationException("Owned fixture process cleanup not proven");}
+        finally{lock(gate){turns.Remove(request.Project);job.Cancel.Dispose();job.Completion.TrySetResult();}}
+    }
+    internal object CancelTurn(TurnCancel request)
+    {
+        lock(gate)
+        {
+            if(!turns.TryGetValue(request.Project,out var job)||job.Scope.Key!=request.Scope)throw new InvalidOperationException("Exact owned fixture turn required");
+            job.Cancel.Cancel();return new{state="stopping"};
         }
     }
     internal object Snapshot()
@@ -257,6 +323,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
                 challenge=CurrentAuth(saved) is {Complete:false} challenge?challenge.Challenge:null}).ToArray(),
             scopes=scopes.Keys.Select(project=>(project,scope:CurrentScope(project))).Where(pair=>pair.scope is not null)
                 .Select(pair=>new{project=pair.project,scope=pair.scope!.Key,profile=pair.scope.Profile,@object=pair.scope.Object,field=pair.scope.Field,read=pair.scope.Read,draft=pair.scope.Draft}).ToArray(),
+            turns=turns.Select(pair=>new{project=pair.Key,scope=pair.Value.Scope.Key,state=pair.Value.Cancel.IsCancellationRequested?"stopping":pair.Value.Read?"received-confirmed":"starting"}).ToArray(),
             liveAllowed=false,accountStatus="not-checked",methodBoundary="No login, credential lookup, external requests, model/tool/MCP dispatch or project transmission"};
     }
     internal object Save(SaveRequest request)
@@ -272,7 +339,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             if(previous is not null&&previous.Profile==p)return Info(previous);
             var value=JsonSerializer.SerializeToElement(p,Web);
             journal.Commit(Guid.NewGuid(),"owner",[new(new("agent:"+p.Id,"profile"),request.Version,value)]);
-            StopCheck(p.Id);receipts.Remove(p.Id);authentications.Remove(p.Id);return Info(profiles[p.Id]);
+            StopCheck(p.Id);StopProfileTurns(p.Id);receipts.Remove(p.Id);authentications.Remove(p.Id);return Info(profiles[p.Id]);
         }
     }
     internal object Check(CheckRequest request)
@@ -281,14 +348,14 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         {
             var saved=Current(request.Id,request.Version);var p=saved.Profile;
             if(!request.ApproveOffline)throw new InvalidOperationException("Explicit offline check approval required");
-            if(authUncertain.Contains(p.Id)||authJobs.ContainsKey(p.Id))throw new InvalidOperationException("Previous owned authentication cleanup must be proven before checking");
+            if(authUncertain.Contains(p.Id)||authJobs.ContainsKey(p.Id)||turns.Values.Any(t=>t.Scope.Profile==p.Id))throw new InvalidOperationException("Previous owned fixture cleanup must be proven before checking");
             if(checks.TryGetValue(p.Id,out var old))
             {
                 if(old.CleanupUncertain)throw new InvalidOperationException("Previous owned check exit not proven");
                 if(!old.Task.IsCompleted)throw new InvalidOperationException("Previous owned check is still stopping");
                 old.Cancel.Dispose();checks.Remove(p.Id);
             }
-            authentications.Remove(p.Id);
+            StopProfileTurns(p.Id);authentications.Remove(p.Id);
             if(p.Provider==AgentConnectionDeclarations.Mock){SetReceipt(p.Id,saved.Version,new("local-ready","Fixed local deterministic provider available"));return Info(saved);}
             if(p.Provider!=AgentConnectionDeclarations.Codex||p.Method!="local-cli")
             {SetReceipt(p.Id,saved.Version,new("configured-only","Selected transport requires a separate unresolved live/credential policy gate"));return Info(saved);}
@@ -315,7 +382,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         {
             var saved=Current(request.Id,request.Version);
             if(checks.TryGetValue(request.Id,out var job)&&job.CleanupUncertain)throw new InvalidOperationException("Owned process exit not proven");
-            StopCheck(request.Id);authentications.Remove(request.Id);
+            StopCheck(request.Id);StopProfileTurns(request.Id);authentications.Remove(request.Id);
             SetReceipt(request.Id,saved.Version,new(disconnect?"disconnected":"cancelled",disconnect?"Session evidence withdrawn; profile retained":"Owned offline check cancelled; profile retained"));
             return Info(saved);
         }
@@ -326,7 +393,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         {
             var saved=Current(request.Id,request.Version);
             var next=new Binding(request.Id,saved.Version);
-            if(bindings.GetValueOrDefault(request.Project)!=next)scopes.Remove(request.Project);
+            if(bindings.GetValueOrDefault(request.Project)!=next){StopTurn(request.Project);scopes.Remove(request.Project);}
             bindings[request.Project]=next;
             return new{project=request.Project,id=request.Id,version=saved.Version,localRunAllowed=PermitMock(request.Project),liveAllowed=false};
         }
@@ -340,7 +407,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         CheckJob[] jobs;Task[] authTasks;
-        lock(gate){disposed=true;jobs=checks.Values.ToArray();authTasks=authJobs.Values.Select(job=>job.Task).ToArray();authShutdown.Cancel();foreach(var job in jobs)job.Cancel.Cancel();}
+        lock(gate){disposed=true;jobs=checks.Values.ToArray();authTasks=authJobs.Values.Select(job=>job.Task).Concat(turns.Values.Select(job=>job.Completion.Task)).ToArray();authShutdown.Cancel();foreach(var job in jobs)job.Cancel.Cancel();}
         try{await Task.WhenAll(jobs.Select(job=>job.Task).Concat(authTasks));}
         finally{authShutdown.Dispose();foreach(var job in jobs)job.Cancel.Dispose();file.Dispose();directory.Dispose();}
     }
