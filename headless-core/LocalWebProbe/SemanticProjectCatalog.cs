@@ -261,13 +261,25 @@ internal sealed class SemanticProjectCatalog
     }
     public void PublishImportedPack(LocalPackSnapshot pack,long version)
     {
-        string id="pack:"+pack.Namespace;
-        SetContract(id,"pack",new{id,kind="pack",pack.Namespace,pack.Version,pack.Digest,elements=new[]{pack.Entry,pack.Provider}},version);
-        SetContract(pack.Entry,"function",new{id=pack.Entry,kind="function",signature=pack.Signature,provider=pack.Provider,pack.Version},version);
-        SetContract(pack.Provider,"implementation",new{id=pack.Provider,kind="implementation",function=pack.Entry,signature=pack.Signature,pack.Version,variant="common"},version);
-        foreach(string item in new[]{id,pack.Entry,pack.Provider})provenance[item]=(pack.Namespace,"registered-pack",false);
-        var doc=new FunctionDocument(pack.Entry,pack.Signature,[],pack.Signature.EndsWith("int",StringComparison.Ordinal)?"int":"void",pack.Provider,null,[new("common","csharp")]);
-        functionDocuments[pack.Entry]=doc;functionDocuments[pack.Provider]=doc with{Implementation=pack.Provider};
+        foreach(var part in pack.Parts())
+        {
+            string id="pack:"+part.Namespace;
+            var manifest=new Parser(LegacyRead.Decode(part.Files[part.ManifestFile]),part.ManifestFile).ParseManifest();
+            var declarations=manifest.Elements.Values.Select(locator=>new Parser(LegacyRead.Decode(part.Files[locator.Path]),locator.Path).ParseElement()).ToArray();
+            SetContract(id,"pack",new{id,kind="pack",part.Namespace,part.Version,part.Digest,elements=declarations.Select(e=>e.Id).ToArray(),
+                dependencies=manifest.Dependencies.Select(row=>new{ns=row.Key,row.Value.Version}).ToArray()},version);
+            foreach(var feature in declarations.Where(e=>e.Kind=="function"))
+            {
+                var body=declarations.Single(e=>e.Id==feature.Provides[feature.Id].Id);
+                SetContract(feature.Id,"function",new{id=feature.Id,kind="function",signature=feature.Signature!.Format(false),provider=body.Id,part.Version},version);
+                SetContract(body.Id,"implementation",new{id=body.Id,kind="implementation",function=feature.Id,signature=body.Signature!.Format(false),part.Version,
+                    variants=body.Bodies.Keys.ToArray()},version);
+                var doc=new FunctionDocument(feature.Id,feature.Signature.Format(),feature.Signature.Args.ToArray(),feature.Signature.Return,body.Id,null,
+                    body.Bodies.Select(row=>new FunctionVariant(row.Key,row.Value.SourceKind)).ToArray());
+                functionDocuments[feature.Id]=doc;functionDocuments[body.Id]=doc with{Implementation=body.Id};
+            }
+            foreach(string item in declarations.Select(e=>e.Id).Prepend(id))provenance[item]=(part.Namespace,"registered-pack",false);
+        }
     }
     public void SetModuleInclusions(string id,IEnumerable<string> modules)
     {

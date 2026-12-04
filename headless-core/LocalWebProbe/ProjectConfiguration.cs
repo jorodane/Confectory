@@ -89,11 +89,11 @@ internal sealed class ProjectConfiguration
     }
     public bool ValidImport(LocalPackSnapshot snapshot,Choice? selection)
     {
-        if(baselineNamespaces.Contains(snapshot.Namespace)||occupiedPaths.Contains(snapshot.DirectoryName)||
+        if(snapshot.Namespaces.Any(baselineNamespaces.Contains)||occupiedPaths.Contains(snapshot.DirectoryName)||
             selection?.Pack is { } selected&&selected!=snapshot.Namespace)return false;
         if(Imported is { } prior&&(snapshot.Namespace!=prior.Namespace||snapshot.Entry!=prior.Entry||
-            snapshot.Provider!=prior.Provider||snapshot.Signature!=prior.Signature||snapshot.Digest==prior.Digest))return false;
-        return !acceptedVersions.TryGetValue(snapshot.Version,out var digest)||digest==snapshot.Digest;
+            snapshot.Provider!=prior.Provider||snapshot.Signature!=prior.Signature||snapshot.Graph?.Contract!=prior.Graph?.Contract||snapshot.Digest==prior.Digest))return false;
+        return snapshot.Versions().All(version=>!acceptedVersions.TryGetValue(version.Namespace+"@"+version.Version,out var digest)||digest==version.Digest);
     }
     public bool Valid(RevisionTarget target,JsonElement value)=>IsTarget(target)?Decode(value) is not null:
         IsImport(target)&&LocalPackSnapshot.Decode(value) is { } snapshot&&ValidImport(snapshot,null);
@@ -101,9 +101,9 @@ internal sealed class ProjectConfiguration
     public long SettingsVersion(RevisionJournal journal)=>checked(Version(journal)+ImportVersion(journal));
     void Adopt(LocalPackSnapshot snapshot)
     {
-        Imported=snapshot;acceptedVersions[snapshot.Version]=snapshot.Digest;
+        Imported=snapshot;foreach(var version in snapshot.Versions())acceptedVersions[version.Namespace+"@"+version.Version]=version.Digest;
         candidates[snapshot.Namespace]=new(snapshot.Namespace,snapshot.Version,snapshot.Entry,
-            new(snapshot.RelativeManifest,new SourceLocation()),["pack:"+snapshot.Namespace,snapshot.Entry,snapshot.Provider]);
+            new(snapshot.RelativeManifest,new SourceLocation()),snapshot.Ids());
     }
     public void ObserveApplied(RevisionCommit commit)
     {
@@ -147,11 +147,11 @@ internal sealed class ProjectConfiguration
             var candidate=candidates[ns];
             if(Imported is { } imported&&imported.Namespace==ns)
             {
-                if(project.Registry.ContainsKey(ns)||project.Dependencies.ContainsKey(ns))
+                if(imported.Namespaces.Any(name=>project.Registry.ContainsKey(name)||project.Dependencies.ContainsKey(name)))
                     throw new InvalidDataException("New local pack namespace collision");
                 if(choice.Mode!="disabled")
                 {
-                    imported.Materialize(path,files);project.Registry.Add(ns,candidate.Locator);
+                    imported.Materialize(path,files);foreach(var registration in imported.Registrations())project.Registry.Add(registration.Namespace,new(registration.Relative,new SourceLocation()));
                     if(choice.Mode is "installed" or "entry")project.Dependencies.Add(ns,new(candidate.Version,candidate.Locator.Loc));
                 }
             }

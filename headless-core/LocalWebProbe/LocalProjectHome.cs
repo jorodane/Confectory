@@ -19,7 +19,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
         [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile);
+    internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
+        string? Entry=null,LocalDependency[]? Dependencies=null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record LocalDependency([property:JsonRequired]string Root,[property:JsonRequired]string PackFile);
     sealed record PackPending(string Candidate,long Revision,string Approval);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record OpenRequest([property:JsonRequired]string Id);
@@ -145,7 +148,22 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     string packRoot=Path.TrimEndingDirectorySeparator(Path.GetFullPath(pack.Root)),packFile=Path.GetFullPath(pack.PackFile);
                     if(!Within(packRoot,packFile)||locations.Any(other=>Within(packRoot,other)||Within(other,packRoot)))
                         throw new InvalidDataException("Local pack root must be disjoint from project/store and other candidates");
-                    locations.Add(packRoot);localPacks.Add(pack with{Root=packRoot,PackFile=packFile});
+                    locations.Add(packRoot);
+                    var dependencies=new List<LocalDependency>();
+                    if(pack.Dependencies is { } graph)
+                    {
+                        if(graph.Length>7||pack.Entry is null)throw new InvalidDataException("Explicit graph entry and bounded dependency roots required");
+                        foreach(var dep in graph)
+                        {
+                            if(dep.Root is null||dep.PackFile is null||!Path.IsPathFullyQualified(dep.Root)||!Path.IsPathFullyQualified(dep.PackFile))
+                                throw new InvalidDataException("Exact local dependency root and manifest required");
+                            string depRoot=Path.TrimEndingDirectorySeparator(Path.GetFullPath(dep.Root)),depFile=Path.GetFullPath(dep.PackFile);
+                            if(!Within(depRoot,depFile)||locations.Any(other=>Within(depRoot,other)||Within(other,depRoot)))
+                                throw new InvalidDataException("Dependency roots must be disjoint");
+                            locations.Add(depRoot);dependencies.Add(dep with{Root=depRoot,PackFile=depFile});
+                        }
+                    }
+                    localPacks.Add(pack with{Root=packRoot,PackFile=packFile,Dependencies=dependencies.ToArray()});
                 }
             }
             slots.Add(entry.Id,new(entry with {Root=root,Store=store,ProjectFile=projectFile,LocalPacks=localPacks.ToArray()},approval));
@@ -447,14 +465,14 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         var pending=slot.PendingPack;slot.PendingPack=null;
         if(requestedApproval is not null&&(pending is null||pending.Candidate!=candidate||pending.Revision!=expected||pending.Approval!=requestedApproval))
             throw new InvalidOperationException("Exact pending local pack inspection approval required");
-        var observed=LocalPackSnapshot.Capture(local.Root,local.PackFile,slot.Project.Store);
+        var observed=LocalPackSnapshot.Capture(local.Root,local.PackFile,slot.Project.Store,local.Entry,local.Dependencies?.Select(dep=>(dep.Root,dep.PackFile)).ToArray());
         state.RequireHomePack(expected,selected,observed.Snapshot);
         string approval=JsonData.Digest(new{format="local-pack-approval-v1",id,candidate,expected,observed.Snapshot.Digest,observed.Authority});
         if(requestedApproval is null)
         {
             slot.PendingPack=new(candidate,expected,approval);
             Console.WriteLine("HOME_PACK_INSPECT "+JsonSerializer.Serialize(new{project=id,candidate,revision=expected,approval,
-                pack=observed.Snapshot.Summary(),files=observed.Snapshot.Files.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{path=row.Key,hash=JsonData.HashBytes(row.Value)}).ToArray()},Web));
+                pack=observed.Snapshot.Summary(),files=observed.Snapshot.Parts().SelectMany(part=>part.Files.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{pack=part.Namespace,path=row.Key,hash=JsonData.HashBytes(row.Value)})).ToArray()},Web));
             Console.WriteLine("HOME_PACK_APPROVE_COMMAND approve-pack "+id+" "+candidate+" "+revision+" "+approval);
         }
         else

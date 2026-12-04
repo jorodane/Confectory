@@ -267,9 +267,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
-        if(entry.Owner is { } owner&&projectConfig?.Find(owner) is not null&&
-            (projectConfig.Current(journal) is {Mode:"disabled"} config&&config.Pack==owner||
-            projectConfig.Imported?.Namespace==owner&&projectConfig.Current(journal)?.Pack!=owner))
+        if(entry.Owner is { } owner&&projectConfig is not null&&
+            (projectConfig.Find(owner) is not null&&projectConfig.Current(journal) is {Mode:"disabled"} config&&config.Pack==owner||
+            projectConfig.Imported is { } imported&&imported.Namespaces.Contains(owner,StringComparer.Ordinal)&&
+                (projectConfig.Current(journal)?.Pack!=imported.Namespace||projectConfig.Current(journal)?.Mode=="disabled")))
             return entry with{Ownership="approved-candidate",CanWrite=false,Operations=["inspect"]};
         if(!catalog.ViewSettings.Present(id))return entry with {Kind="retired-view",Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
         if(semantic?.Retired(id)==true)return entry with {Kind="retired-"+entry.Kind,Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
@@ -1716,8 +1717,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var approvedPack=selectedPack is not null&&projectConfig?.Find(selectedPack) is not null?selectedPack:null;
             var choice=projectConfig?.Current(journal);
             var packs=homeSettings.Packs.Select(pack=>choice is null||pack.Namespace!=choice.Pack?pack:pack with{Registered=choice.Mode!="disabled",Direct=choice.Mode is "installed" or "entry"}).ToList();
-            if(projectConfig?.Imported is { } imported)packs.Add(new(imported.Namespace,imported.Version,"Locally approved exact source",
-                choice?.Pack==imported.Namespace&&choice.Mode is "installed" or "entry",[],choice?.Pack==imported.Namespace&&choice.Mode!="disabled",imported.Digest));
+            if(projectConfig?.Imported is { } imported)
+                foreach(var part in imported.Parts())
+                {
+                    var manifest=new Confectory.Core.Parser(Confectory.Headless.Legacy.LegacyRead.Decode(part.Files[part.ManifestFile]),part.ManifestFile).ParseManifest();
+                    packs.Add(new(part.Namespace,part.Version,"Locally approved exact source",part.Namespace==imported.Namespace&&
+                        choice?.Pack==imported.Namespace&&choice.Mode is "installed" or "entry",
+                        manifest.Dependencies.Select(row=>new HomeProjectSettings.Dependency(row.Key,row.Value.Version)).ToArray(),
+                        choice?.Pack==imported.Namespace&&choice.Mode!="disabled",part.Digest));
+                }
             return homeSettings with{Entry=projectConfig?.Entry(choice)??homeSettings.Entry,ConfigurationVersion=projectConfig?.SettingsVersion(journal)??0,
                 Mode=choice?.Mode,ConfigurationPack=approvedPack,
                 Targets=homeSettings.Targets.Select(target=>target with{Enabled=choice is null||choice.Targets.Contains(target.Name,StringComparer.Ordinal)}).ToArray(),

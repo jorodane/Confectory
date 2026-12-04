@@ -1,17 +1,19 @@
 using System.Runtime.Versioning;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Confectory.Core;
 using Confectory.Headless.Legacy;
 
 // An explicitly host-captured, small isolated native pack. A committed
 // receipt carries the complete exact bytes, not a mutable external locator.
 internal sealed record LocalPackSnapshot(string Namespace,string Version,string Entry,string Provider,string Signature,
-    string ManifestFile,Dictionary<string,byte[]> Files,string Digest)
+    string ManifestFile,Dictionary<string,byte[]> Files,string Digest,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] LocalPackGraph.Closure? Graph=null)
 {
     const int MaxBytes=64*1024;
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     public sealed record Inspection(LocalPackSnapshot Snapshot,string Authority);
-    static string Leaf(string path,string extension)
+    internal static string Leaf(string path,string extension)
     {
         if(path.Length>96||!DeclarationInventory.WindowsComponent(path)||path.Contains('/')||path.Contains('\\')||
             !path.EndsWith(extension,StringComparison.Ordinal))throw new InvalidDataException("Pack input requires explicit local leaf locator");
@@ -52,11 +54,19 @@ internal sealed record LocalPackSnapshot(string Namespace,string Version,string 
                 e.Defaults.Count!=0||e.Imports.Count!=0||e.Data.Count!=0||e.Fields.Count!=0))
             throw new InvalidDataException("Unsupported isolated pack contract");
         if(!AuthoredSourceTarget.Valid(LegacyRead.Decode(Capture(source.Path,".csbody"))))throw new InvalidDataException("Unsupported source text");
-        string digest=JsonData.Digest(new{format="local-native-pack-v1",manifestFile,
-            files=files.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{path=row.Key,hash=JsonData.HashBytes(row.Value)}).ToArray()});
+        string digest=PartDigest(manifestFile,files);
         return new(manifest.Namespace,manifest.Version,feature.Id,body.Id,feature.Signature.Format(false),manifestFile,files,digest);
     }
-    public static Inspection Capture(string root,string selected,string destination)
+    internal static string PartDigest(string manifestFile,Dictionary<string,byte[]> files)=>JsonData.Digest(new{format="local-native-pack-v1",manifestFile,
+        files=files.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{path=row.Key,hash=JsonData.HashBytes(row.Value)}).ToArray()});
+    public static Inspection Capture(string root,string selected,string destination,string? entry=null,(string Root,string File)[]? dependencies=null)
+    {
+        if(entry is not null||dependencies is {Length:>0})
+            return LocalPackGraph.Capture(root,selected,destination,entry??throw new InvalidDataException("Explicit graph entry required"),dependencies??[]);
+        var (snapshot,authority)=Observe(root,selected,destination,Parse);
+        return new(snapshot,authority);
+    }
+    internal static (T Value,string Authority) Observe<T>(string root,string selected,string destination,Func<string,Func<string,byte[]>,T> parse)
     {
         root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         selected=Path.GetFullPath(selected);destination=Path.GetFullPath(destination);
@@ -68,16 +78,16 @@ internal sealed record LocalPackSnapshot(string Namespace,string Version,string 
         }
         if(Contains(root,destination)||Contains(destination,root)||Contains(root,Path.GetFullPath(Path.GetTempPath())))
             throw new IOException("Pack root, managed store and build workspace must be disjoint");
-        if(OperatingSystem.IsLinux())return CaptureLinux(root,leaf);
-        if(OperatingSystem.IsWindows())return CaptureWindows(root,leaf,destination);
+        if(OperatingSystem.IsLinux())return CaptureLinux(root,leaf,parse);
+        if(OperatingSystem.IsWindows())return CaptureWindows(root,leaf,destination,parse);
         throw new PlatformNotSupportedException();
     }
     [SupportedOSPlatform("linux")]
-    static Inspection CaptureLinux(string root,string leaf)
+    static (T Value,string Authority) CaptureLinux<T>(string root,string leaf,Func<string,Func<string,byte[]>,T> parse)
     {
         LinuxSourceFiles.RequireDirectories(root);
         var observed=new Dictionary<string,LinuxSourceFiles.Fact>(StringComparer.Ordinal);
-        var snapshot=Parse(leaf,path=>
+        var snapshot=parse(leaf,path=>
         {
             var fact=LinuxSourceFiles.CaptureImportSource(Path.Combine(root,path));
             if(observed.Values.Any(prior=>LinuxSourceFiles.SameIdentity(prior.Stat,fact.Stat)))throw new IOException("Aliased pack input");
@@ -89,22 +99,23 @@ internal sealed record LocalPackSnapshot(string Namespace,string Version,string 
         string authority=JsonData.Digest(new{root,leaf,files=observed.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{
             path=row.Key,row.Value.Stat.Inode,row.Value.Stat.DeviceMajor,row.Value.Stat.DeviceMinor,row.Value.Stat.Mode,row.Value.Stat.Uid,row.Value.Stat.Gid,
             row.Value.Stat.ChangeSeconds,row.Value.Stat.ChangeNanos,hash=JsonData.HashBytes(row.Value.Bytes)}).ToArray()});
-        return new(snapshot,authority);
+        return (snapshot,authority);
     }
     [SupportedOSPlatform("windows")]
-    static Inspection CaptureWindows(string root,string leaf,string destination)
+    static (T Value,string Authority) CaptureWindows<T>(string root,string leaf,string destination,Func<string,Func<string,byte[]>,T> parse)
     {
         using var source=new WindowsProjectSource(root,destination);
-        var snapshot=Parse(leaf,source.Observe);source.VerifyCurrent();
-        return new(snapshot,source.Authority(leaf));
+        var snapshot=parse(leaf,source.Observe);source.VerifyCurrent();
+        return (snapshot,source.Authority(leaf));
     }
     public JsonElement Encode()=>JsonSerializer.SerializeToElement(this,Web);
     public static LocalPackSnapshot? Decode(JsonElement value)
     {
-        if(value.ValueKind!=JsonValueKind.Object||value.GetRawText().Length>100000)return null;
+        if(value.ValueKind!=JsonValueKind.Object||value.GetRawText().Length>400000)return null;
         try
         {
             var fields=value.EnumerateObject().ToArray();
+            if(value.TryGetProperty("graph",out _))return LocalPackGraph.Decode(value);
             if(fields.Length!=8||!fields.Select(row=>row.Name).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(["namespace","version","entry","provider","signature","manifestFile","files","digest"])||
                 value.GetProperty("files").ValueKind!=JsonValueKind.Object||value.GetProperty("files").EnumerateObject().Count()!=4)return null;
@@ -118,7 +129,17 @@ internal sealed record LocalPackSnapshot(string Namespace,string Version,string 
     }
     internal string DirectoryName=>"overlay-pack-"+Digest[..24];
     internal string RelativeManifest=>DirectoryName+"/"+ManifestFile;
-    public object Summary()=>new{Namespace,Version,Entry,Provider,Signature,Digest,files=Files.Count,bytes=Files.Values.Sum(item=>item.Length)};
+    internal string[] Namespaces=>[Namespace,..Graph?.Parts.Select(part=>part.Namespace)??[]];
+    internal IEnumerable<(string Namespace,string Version,string Digest)> Versions()=>new[]{(Namespace,Version,PartDigest(ManifestFile,Files))}
+        .Concat(Graph?.Parts.Select(part=>(part.Namespace,part.Version,part.Digest))??[]);
+    internal IEnumerable<(string Namespace,string Relative)> Registrations()=>new[]{(Namespace,RelativeManifest)}
+        .Concat(Graph?.Parts.Select((part,index)=>(part.Namespace,DirectoryName+"/dependency-"+index+"/"+part.ManifestFile))??[]);
+    internal IEnumerable<LocalPackGraph.Part> Parts()=>new[]{new LocalPackGraph.Part(Namespace,Version,ManifestFile,Files,PartDigest(ManifestFile,Files))}
+        .Concat(Graph?.Parts??[]);
+    internal string[] Ids()=>Parts().SelectMany(part=>new[]{"pack:"+part.Namespace}.Concat(
+        new Parser(LegacyRead.Decode(part.Files[part.ManifestFile]),part.ManifestFile).ParseManifest().Elements.Keys.Select(name=>part.Namespace+"::"+name))).ToArray();
+    public object Summary()=>new{Namespace,Version,Entry,Provider,Signature,Digest,files=Parts().Sum(part=>part.Files.Count),
+        bytes=Parts().Sum(part=>part.Files.Values.Sum(item=>item.Length)),dependencies=Graph?.Parts.Select(part=>new{part.Namespace,part.Version,part.Digest}).ToArray()};
     public void Materialize(string manifest,Dictionary<string,byte[]> files)
     {
         string directory=Path.Combine(Path.GetDirectoryName(manifest)!,DirectoryName);
@@ -130,5 +151,16 @@ internal sealed record LocalPackSnapshot(string Namespace,string Version,string 
             using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write))stream.Write(bytes);
             files.Add(path,bytes);
         }
+        if(Graph is not null)
+            for(int index=0;index<Graph.Parts.Length;index++)
+            {
+                string sub=Path.Combine(directory,"dependency-"+index);Directory.CreateDirectory(sub);
+                foreach(var (name,bytes) in Graph.Parts[index].Files)
+                {
+                    string path=Path.Combine(sub,name);
+                    using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write))stream.Write(bytes);
+                    files.Add(path,bytes);
+                }
+            }
     }
 }
