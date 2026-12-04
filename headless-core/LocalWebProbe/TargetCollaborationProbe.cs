@@ -1331,6 +1331,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             pending.Keys.Any(other=>reservations.Overlaps(target,other)||functions?.Overlaps(target,other)==true||semantic?.Overlaps(target,other)==true) ||
             affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
             proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)||
+                (review?.Proposal.Group is not null||other.WorkerReview?.Proposal.Group is not null)&&
                 affected.Any(item=>other.Affected.Any(o=>item.Id==o.Id&&item.Field==o.Field))))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
