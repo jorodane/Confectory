@@ -699,3 +699,35 @@ The existing approved declarative renderer vocabulary remains the limit:
 arbitrary authored renderer invocation and runtime workspace-handle
 lifetime require a separate trusted execution contract. No compilation
 or renderer invocation occurs in ordinary editing or Save.
+
+Historical function documentation / public algorithm projection gate
+(B functional editor, C04 Worker/Helper, D02 integration; not yet
+restored). Preserve the user's Oct 5 requirement, separate from
+generated C# preview. Before restoring it, consult legacy checkpoint
+`9d1c85bb` (docs/CHECKPOINT_9.md and CHECKPOINT_9_WORK_LOG.md;
+implementation references `ab434f5` and `97e1d61`). The public
+source-free semantic algorithm tree identifies qualified functions,
+implementation/body-unit variants, typed signatures, branches/loops
+and public calls, with bounded subtree/page/depth/node reads and
+revision-qualified replacement deltas. Shared function/schema
+descriptions and XML tag editor help must retain declaration/schema
+origin and the exact accepted revision. Do not disclose private
+source, equate generated C# preview with this tree, or present
+unverified alias effects/behavior as known. Draft projection is local
+to its participant/work context; stale or mismatched contract
+publication is refused, not automatically approved.
+
+Acceptance gate for the function/Worker/Helper phase: actual confirmed
+human function changes coalesce at Save boundaries into deduplicated
+optional Worker maintenance dispatch; not each keystroke or
+non-function edit. AI authors supply their projection as part of
+their existing task, with no duplicate Worker. Test qualified variant
+identity, source-free permission-scoped reads, bounded delta and
+recovery on missing/stale revisions, shared descriptions and
+inherited XML help, conditional acknowledgment/deduplication and
+failure recovery. Verify local draft privacy and ordinary Save
+isolation (no source compilation or project-wide reads), correct
+function-only batch dispatch, no invocation from metadata edits,
+and explicit human review of mismatched contracts. Existing service
+and account trust boundaries remain; this roadmap entry is not
+permission to start a live Agent.
