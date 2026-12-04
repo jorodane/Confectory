@@ -1409,3 +1409,18 @@ Agent/Helper integration, which need separate real-provider
 authorization and verification; do not infer those from fixture
 success. The stable published Windows milestone is held at
 `ba017b7a` until user results or explicit release.
+
+Validation of local checkpoint `477c14a8`: focused owned-turn
+Chromium acceptance passed (71.6 s before the test delay was
+lengthened; final code included in full run). Uninterrupted Linux
+NativeAcceptance **78 PASS**, 2434.3 s, 184 descendants reaped,
+0 remaining. NativeAcceptance, LocalWebProbe, LegacyDemo and
+AgentVersionFixture win-x64 assembly builds passed, zero warnings
+or errors. Native Windows runtime not executed. Ordinary-edit
+syscall audit passed; no compiler, project DLL or original-source
+opens after readiness. 15/405-object warm reopen 3.75/3.85 ms,
+six parallel editable 46.35/57.7 ms, durable Save ack 8.9/6.7 ms
+(p95 904.5/950.5 ms), peer visible 179.6/171.45 ms, same 226-byte
+journal frames. Independent regression samples, not a speedup.
+Evidence: `/tmp/confectory-native-approved-367c0518a3d54c0eab0d124c0ad4a02b/status.json`
+and `integrated-performance.json` therein.
