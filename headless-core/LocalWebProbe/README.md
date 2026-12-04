@@ -4659,3 +4659,92 @@ timeout, stale revisions, offline refusal, profile persistence,
 project-bound local Helper execution, active fencing and guest denial.
 Actual installed Codex/device authorization and native Windows
 execution of this new slice require separate verification.
+
+#### Owned fixture authentication and exact project scope
+
+After a successful **owned protocol fixture** check (not an installed
+CLI's version-only check), the global Agent panel offers a synthetic
+device-authorization exercise. Explicit begin and completion approvals
+are distinct. The current approved fixture runs a bounded local
+process that exercises the fixed login/start, synthetic consent and
+account/read sequence without refresh. It generates no real device
+URL/code, account credential or live service session. Successful
+authentication is held in memory and tied to the exact still-current
+profile/check receipt. A profile change, a new check, disconnect,
+revocation, expiry or host restart invalidates it.
+
+Selecting this profile for an opened, creator-enrolled project does
+not authorize data access. The owner can separately approve **one
+existing eligible local scalar** by its stable object and field IDs,
+with read permission and optional draft-preview permission. The
+server checks the same native Worker scalar eligibility and current
+confirmed journal value. Repeating the identical valid scope does
+not require another approval. Expanding/replacing the scope requires
+new consent and invalidates the prior scope ID. Scope is isolated
+per project, current profile and authenticated session, and expires.
+The default maximum scope lifetime is ten minutes; a shorter
+host-selected `fixtureScopeSeconds` (5–600) is for owned test fixtures.
+
+Read returns only the current confirmed scalar and its revision.
+Preview uses the existing deterministic Worker candidate calculation;
+it is **not** a Worker receipt, a committed change or an approval to
+execute arbitrary Agent tools. Both are read-only operations on the
+project store, and never send user drafts or project content to an
+external service. Existing native Worker proposal/review, local
+collaboration and ordinary human Save remain separate. Only the
+previous local deterministic Helper provider can start a supervision
+session; the authenticated CLI fixture cannot. Real device/user
+authentication, stable provider-account verification, tool/usage
+grants and actual provider request integration remain open.
+
+#### Next Windows verification and manual local editor
+
+From the repo root, use the single consolidated native entry:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers
+```
+
+Alternatively use `./headless-core/NativeAcceptance/Run-Windows.ps1`
+with the existing PowerShell policy. The .NET harness builds the
+probe, runs every scenario in a new temporary directory, prints each
+PASS, performance distributions, and the evidence directory.
+On failure it retains the evidence and exits nonzero. The focused
+fixture-auth scenario is `--section=agent-authorization` after the
+`--` argument delimiter. No additional test-tool installation is
+needed if the existing .NET 10 and Chromium/Edge environment that
+previously passed acceptance is still present.
+
+Manual **new disposable project** editor launch, independent of the
+automated harness (choose an unused loopback port if 8765 is busy):
+
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release
+$probe = "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+$trial = Join-Path ([IO.Path]::GetTempPath()) ("confectory-editor-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $trial | Out-Null
+$catalog = @{
+    projects = @(@{
+        id = "fresh"; label = "Local editor trial"
+        root = (Join-Path $trial "source")
+        store = (Join-Path $trial "overlay")
+        templateName = "Fresh"
+    })
+    agentConnections = @{ store = (Join-Path $trial "agents"); installations = @() }
+}
+[IO.File]::WriteAllText((Join-Path $trial "catalog.json"), ($catalog | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+dotnet $probe --local-project-home (Join-Path $trial "catalog.json") 8765
+```
+
+Open `http://127.0.0.1:8765/`, enter the private console HOME_READY
+token (do not share it), choose the new project, edit through the
+catalog, Save and reopen the panel. Build/Run still requires explicit
+current-revision approval at the host console. This new-project
+example intentionally has no creator enrollment, Helper sidecar or
+approved executable. Agent configuration can be opened from Home,
+but actual provider authentication/execution is not activated.
+Keep the printed trial folder/catalog to reopen the same managed
+store later. Existing project import uses the separate explicit
+inspection/approval procedure above. Neither path overwrites an
+original project. Windows execution of the newest implementation
+must be verified separately from cross-build.

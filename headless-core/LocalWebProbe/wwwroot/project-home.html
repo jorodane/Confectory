@@ -39,7 +39,15 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <div id="agent-method-details"></div><div id="agent-fields"></div>
 <div class="helper-row"><button id="agent-save">설정 저장</button><button id="agent-reset">설정 초안 취소</button><label><input id="agent-approve-offline" type="checkbox"> 승인된 설치의 계정 없는 오프라인 확인</label><button id="agent-check">연결 확인</button>
 <button id="agent-cancel">확인 취소</button><button id="agent-disconnect">연결 해제</button><button id="agent-bind">현재 프로젝트에 선택</button></div>
-<p id="agent-status"></p><p id="agent-binding"></p><p id="agent-error" role="status"></p>
+<p id="agent-status"></p><p id="agent-binding"></p>
+<details id="agent-auth-panel"><summary>인증 및 프로젝트 권한 · 소유 테스트 fixture만</summary>
+<p>실제 계정 로그인이나 외부 요청이 아닙니다. 인증 완료와 프로젝트 범위 승인은 각각 독립적입니다.</p>
+<div class="helper-row"><label><input type="checkbox" id="agent-auth-approve"> 소유 fixture 인증 시작 승인</label><button id="agent-auth-begin">인증 시작</button>
+<label><input type="checkbox" id="agent-device-approve"> fixture 기기 인증 승인</label><button id="agent-auth-complete">인증 완료</button><button id="agent-auth-revoke">인증 철회</button></div>
+<p id="agent-auth-state"></p>
+<div class="helper-row"><label>객체 ID <input id="agent-scope-object"></label><label>필드 ID <input id="agent-scope-field"></label><label><input id="agent-scope-draft" type="checkbox"> 초안 제안 허용</label>
+<label><input id="agent-scope-approve" type="checkbox"> 선택 대상 읽기와 표시된 권한 승인</label><button id="agent-scope-grant">범위 승인</button><button id="agent-scope-read">확정값 읽기</button><button id="agent-scope-preview">초안 미리보기</button><button id="agent-scope-revoke">범위 철회</button></div>
+<p id="agent-scope-state"></p><pre id="agent-scope-result"></pre></details><p id="agent-error" role="status"></p>
 </aside>
 <section id="catalog" hidden>
 <h2>프로젝트 홈</h2><p>호스트가 승인한 목록에서 기존 프로젝트를 열거나 새 네이티브 프로젝트를 생성합니다.</p>
@@ -149,7 +157,9 @@ const mockProvider='Confectory.Local::DeterministicFixture';
 function blankAgent(provider=mockProvider,method='local'){return {id:'',label:'',provider,method,model:'',credentialReference:'',installation:'',workspaceTriggerId:'',workspaceCredentialReference:'',maxRounds:4}}
 function agentSaved(){return agentSnapshot?.profiles.find(item=>item.profile.id===agentSelected)}
 function stashAgentDraft(){if(agentDraft&&agentDirty)agentDrafts.set(agentSelected||'$new',{draft:structuredClone(agentDraft),version:agentVersion})}
+function clearAgentConsent(){for(const key of ['agent-auth-approve','agent-device-approve','agent-scope-approve'])$(key).checked=false;$('agent-scope-result').textContent=''}
 function agentSetDraft(item,restore=false){
+  clearAgentConsent();
   const id=item?.profile.id||'',parked=restore?agentDrafts.get(id||'$new'):null;
   agentSelected=id;agentVersion=parked?.version??item?.version??0;agentDraft=parked?structuredClone(parked.draft):item?structuredClone(item.profile):blankAgent();agentDirty=!!parked;$('agent-approve-offline').checked=false;
   renderAgentForm();renderAgentStatus();
@@ -195,6 +205,8 @@ function renderAgentForm(){
     label.append(input);row.append(label);const help=document.createElement('small');help.textContent=definition.help||'공개 설정 값 또는 참조 이름만';row.append(help);fields.append(row);
   }
 }
+function agentAuthentication(){return agentSnapshot?.authentication?.find(item=>item.id===agentSelected)}
+function agentScope(){return agentSnapshot?.scopes?.find(item=>item.project===selected&&item.profile===agentSelected)}
 function renderAgentStatus(){
   if(!agentSnapshot||!agentDraft)return;
   const saved=agentSaved(),checking=['checking','stopping','cleanup-uncertain'].includes(saved?.state);
@@ -206,6 +218,20 @@ function renderAgentStatus(){
   $('agent-cancel').disabled=agentSending||saved?.state!=='checking';
   $('agent-disconnect').disabled=agentSending||!saved;
   $('agent-bind').disabled=agentSending||!selected||!saved||agentDirty;
+  const auth=agentAuthentication(),scope=agentScope();
+  $('agent-auth-state').textContent=auth?.state||'not-authenticated';
+  $('agent-auth-begin').disabled=agentSending||agentDirty||saved?.state!=='fixture-protocol-verified'||(!auth||auth.state!=='not-authenticated')||!$('agent-auth-approve').checked;
+  $('agent-auth-complete').disabled=agentSending||auth?.state!=='pending-fixture'||!$('agent-device-approve').checked;
+  $('agent-auth-revoke').disabled=agentSending||!auth||auth.state==='not-authenticated';
+  $('agent-scope-state').textContent=scope?scope.object+' / '+scope.field+' · 읽기'+(scope.draft?' + 초안':''):'프로젝트 권한 없음';
+  const matching=scope&&scope.object===$('agent-scope-object').value&&scope.field===$('agent-scope-field').value;
+  const same=matching&&scope.draft===$('agent-scope-draft').checked;
+  $('agent-scope-grant').disabled=agentSending||agentDirty||!selected||auth?.state!=='authenticated-fixture'||binding?.id!==agentSelected||!$('agent-scope-object').value||!$('agent-scope-field').value||(!same&&!$('agent-scope-approve').checked);
+  $('agent-scope-read').disabled=agentSending||!matching;
+  $('agent-scope-preview').disabled=agentSending||!matching||!scope?.draft;
+  $('agent-scope-revoke').disabled=agentSending||!scope;
+  if(!scope||!matching)$('agent-scope-result').textContent='';
+
 }
 async function readAgents(initial=false){
   const serial=++agentReadSerial;
@@ -215,13 +241,14 @@ async function readAgents(initial=false){
     else{syncAgentChoices();renderAgentStatus();}
   }catch(error){$('agent-error').textContent=error.message}
   clearTimeout(agentTimer);
-  if(!$('agent-panel').hidden&&agentSnapshot?.profiles.some(item=>['checking','stopping'].includes(item.state)))agentTimer=setTimeout(()=>readAgents(),250);
+  if(!$('agent-panel').hidden){const checking=agentSnapshot?.profiles.some(item=>['checking','stopping'].includes(item.state));agentTimer=setTimeout(()=>readAgents(),checking?250:2000)}
 }
 async function agentAction(action,body){
   if(agentSending)return;agentSending=true;renderAgentStatus();$('agent-error').textContent='';
   try{
     const result=await request('/home/agents/'+action,body);
     await readAgents();
+    if(action==='scope/use'&&selected===body.project&&agentScope()?.scope===body.scope&&$('agent-scope-object').value===body.object&&$('agent-scope-field').value===body.field)$('agent-scope-result').textContent=JSON.stringify(result,null,2);
     if(action==='save'){agentDrafts.delete(agentSelected||'$new');agentDrafts.delete(result.profile.id);agentSetDraft(result);}
   }catch(error){$('agent-error').textContent=error.message}
   finally{agentSending=false;renderAgentStatus()}
@@ -245,12 +272,22 @@ $('agent-check').onclick=()=>{const approval=$('agent-approve-offline').checked;
 $('agent-cancel').onclick=()=>agentAction('cancel',{id:agentSelected,version:agentVersion});
 $('agent-disconnect').onclick=()=>agentAction('disconnect',{id:agentSelected,version:agentVersion});
 $('agent-bind').onclick=()=>agentAction('bind',{project:selected,id:agentSelected,version:agentVersion});
+for(const key of ['agent-auth-approve','agent-device-approve','agent-scope-approve'])$(key).oninput=renderAgentStatus;
+for(const key of ['agent-scope-object','agent-scope-field','agent-scope-draft'])$(key).oninput=()=>{$('agent-scope-approve').checked=false;$('agent-scope-result').textContent='';renderAgentStatus()};
+$('agent-auth-begin').onclick=()=>{const approve=$('agent-auth-approve').checked;$('agent-auth-approve').checked=false;return agentAction('auth/begin',{id:agentSelected,version:agentVersion,approve})};
+$('agent-auth-complete').onclick=()=>{const approve=$('agent-device-approve').checked;$('agent-device-approve').checked=false;return agentAction('auth/complete',{id:agentSelected,version:agentVersion,challenge:agentAuthentication()?.challenge,approve})};
+$('agent-auth-revoke').onclick=()=>agentAction('auth/revoke',{id:agentSelected,version:agentVersion});
+$('agent-scope-grant').onclick=()=>{const approve=$('agent-scope-approve').checked;$('agent-scope-approve').checked=false;return agentAction('scope/grant',{project:selected,id:agentSelected,version:agentVersion,object:$('agent-scope-object').value,field:$('agent-scope-field').value,read:true,draft:$('agent-scope-draft').checked,approve})};
+function useAgentScope(draft){return agentAction('scope/use',{project:selected,scope:agentScope()?.scope,object:$('agent-scope-object').value,field:$('agent-scope-field').value,draft})}
+$('agent-scope-read').onclick=()=>useAgentScope(false);$('agent-scope-preview').onclick=()=>useAgentScope(true);
+$('agent-scope-revoke').onclick=()=>agentAction('scope/revoke',{project:selected,scope:agentScope()?.scope});
+
 function showHome(){
-  selected=null;renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
+  clearAgentConsent();selected=null;renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
 }
 function showProject(id){
   const editor=editors.get(id);if(!editor)return;
-  selected=id;renderAgentStatus();editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
+  clearAgentConsent();selected=id;renderAgentStatus();editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
   for(const row of editors.values())row.frame.hidden=row.id!==id;
   $('project-title').textContent=editor.label;$('logs').hidden=!editor.logs;renderSettings(editor);
   renderTabs();remember(id);renderProject(editor);refreshStatus(id,statusEpoch);

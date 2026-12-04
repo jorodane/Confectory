@@ -1344,3 +1344,32 @@ six parallel editable 41.35/52.75 ms, durable Save acknowledgment
 226-byte journal frames; regression samples, not a paired speedup.
 Evidence: `/tmp/confectory-native-approved-8b815707616c4ebea498548b9db78423/status.json`
 and `integrated-performance.json` in that directory.
+
+### Owned fixture authentication and scoped project session (D02)
+
+Separate explicit fixture-device begin and completion consent now
+exercises the already approved owned local process's bounded
+login/start, fixture consent and account/read sequence. The global
+authenticated session is bound to the exact configuration version and
+current checked receipt, expires, and never survives restart.
+Legacy installed-CLI version-only evidence is not authentication.
+No real device code, credential, controller, login or live provider
+request is produced. The host's creator-enrolled project must be
+independently bound and explicitly approve an exact eligible
+local scalar read scope; optional candidate preview is separately
+consented. Identical current scope is reusable without prompting,
+expanded scope replaces the prior one, and scope identifiers cannot
+cross project/object/field or privilege. Revoke/expiry/profile
+revision/recheck/disconnect/restart invalidate authorization.
+The fixture scope reads only native confirmed values; preview uses
+the established deterministic Worker scalar recipe without generating
+a commit-capable receipt, executing external tools, modifying drafts
+or calling a real provider. It does not replace the existing native
+Helper and Worker review pipeline. Real provider authentication,
+actual account verification/scoped tool and usage grants, approved
+live calls and integration remain deferred.
+
+Consolidated native Windows acceptance entry is the original .NET
+runner (optional checked-in PowerShell wrapper), with a documented
+manual disposable new-project editor launch and explicit original
+source import/Build/Run boundaries.

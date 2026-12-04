@@ -90,6 +90,7 @@ sealed partial class Scenarios
             await Choose(p,"cli");
             await New(p,"native",codex,"local-cli","native");await CheckProfile(p,"native","installation-compatible");
             That((await p.Eval("agentSaved().fixtureProtocol===false&&!agentSaved().liveAllowed&&agentSaved().accountStatus==='not-checked'"))!.GetValue<bool>(),"Version-only executable check expanded authority");
+            That(await Post(p,"/home/agents/auth/begin",new{id="native",version=1,approve=true})=="409","Version-only executable authorized authentication");
             File.AppendAllText(nativeExecutable,"changed-fixture");await CheckProfile(p,"native","refused");File.WriteAllBytes(nativeExecutable,nativeBytes);
             await New(p,"mcp",codex,"local-cli","mcp");await CheckProfile(p,"mcp","fixture-policy-refused");
             await New(p,"old",codex,"local-cli","old");await CheckProfile(p,"old","unsupported-version");

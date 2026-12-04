@@ -168,6 +168,47 @@ internal static class AgentOfflineProbe
             if(!cleanupUncertain&&Directory.Exists(work))try{Directory.Delete(work,true);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
+    // Only the already-owned deterministic fixture may exercise the
+    // synthetic device authorization exchange. No device URL/code, token,
+    // account home or real provider process participates.
+    internal static async Task<bool> AuthenticateFixture(Installation item,CancellationToken token)
+    {
+        if(item.FixtureMode!="ready")return false;
+        string work=Path.Combine(Path.GetTempPath(),"confectory-agent-auth-"+Guid.NewGuid().ToString("N"));
+        TargetJournalDirectory? directory=null;bool uncertain=false;
+        try
+        {
+            using var pinned=Open(item);directory=TargetJournalDirectory.Open(work,true);
+            string home=Path.Combine(work,"empty-home");Directory.CreateDirectory(home);
+            bool accepted=await Run(item,work,home,"auth",async(process,ct)=>
+            {
+                async Task<JsonNode> Exchange(object request,int id)
+                {
+                    await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request).AsMemory(),ct);
+                    await process.StandardInput.FlushAsync(ct);
+                    var reply=JsonNode.Parse(await ReadBounded(process.StandardOutput,ct,line:true))!;
+                    if(reply["id"]?.GetValue<int>()!=id||reply["error"] is not null||reply["result"] is not { } result)
+                        throw new InvalidDataException("Unexpected fixture auth reply");
+                    return result;
+                }
+                var start=await Exchange(new{id=1,method="account/login/start",@params=new{type="fixture-device"}},1);
+                if(start["state"]?.ToString()!="pending-fixture")return false;
+                var login=await Exchange(new{id=2,method="fixture/device-consent",@params=new{approve=true}},2);
+                if(login["state"]?.ToString()!="approved-fixture")return false;
+                var account=await Exchange(new{id=3,method="account/read",@params=new{refreshToken=false}},3);
+                return account["account"]?.ToString()=="owned-fixture-account"&&account["live"]?.GetValue<bool>()==false;
+            },token);
+            using(var current=Open(item)){}
+            return accepted;
+        }
+        catch(CleanupUncertainException){uncertain=true;throw;}
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException or System.ComponentModel.Win32Exception or OperationCanceledException or TimeoutException or BuildError){return false;}
+        finally
+        {
+            directory?.Dispose();
+            if(!uncertain&&Directory.Exists(work))try{Directory.Delete(work,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+    }
     // Real process fixture with strict request sequence. Never accepts a
     // turn, account read, tool, project input, network destination or credential.
     internal static async Task Fixture(string mode,string action)
@@ -178,13 +219,28 @@ internal static class AgentOfflineProbe
             if(mode=="hang")await Task.Delay(TimeSpan.FromSeconds(30));
             Console.WriteLine("codex-cli "+(mode=="unsupported-version"?"0.0.1":AgentConnectionDeclarations.SupportedCodexVersion));return;
         }
-        if(action!="protocol")throw new ArgumentException("Only fixed offline protocol fixture");
+
         async Task<JsonNode> Next(string method)
         {
             var doc=JsonNode.Parse(await Console.In.ReadLineAsync()??"")!;
             if(doc["method"]?.ToString()!=method)throw new InvalidDataException("Unexpected offline method");
             return doc;
         }
+        if(action=="auth"&&mode=="ready")
+        {
+            var begin=await Next("account/login/start");
+            if(begin["params"]?["type"]?.ToString()!="fixture-device")throw new InvalidDataException("Only synthetic device exchange");
+            Console.WriteLine(JsonSerializer.Serialize(new{id=begin["id"],result=new{state="pending-fixture"}}));
+            var consent=await Next("fixture/device-consent");
+            if(consent["params"]?["approve"]?.GetValue<bool>()!=true)throw new InvalidDataException("Fixture consent required");
+            Console.WriteLine(JsonSerializer.Serialize(new{id=consent["id"],result=new{state="approved-fixture"}}));
+            var account=await Next("account/read");
+            if(account["params"]?["refreshToken"]?.GetValue<bool>()!=false)throw new InvalidDataException("No refresh");
+            Console.WriteLine(JsonSerializer.Serialize(new{id=account["id"],result=new{account="owned-fixture-account",live=false}}));
+            if(await Console.In.ReadLineAsync() is not null)throw new InvalidDataException("Unexpected extra offline request");
+            return;
+        }
+        if(action!="protocol")throw new ArgumentException("Only fixed offline protocol fixture");
         var initialize=await Next("initialize");
         Console.WriteLine(JsonSerializer.Serialize(new{id=initialize["id"],result=new{userAgent=mode=="bad-protocol"?"unexpected":"codex-cli/"+AgentConnectionDeclarations.SupportedCodexVersion}}));
         await Next("initialized");

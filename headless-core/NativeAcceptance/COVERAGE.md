@@ -1168,3 +1168,16 @@ Native Windows runtime is unverified.
   profile fencing, guest denial and original project bytes unchanged.
   No actual installed external provider, account, model or network
   request is tested or authorized.
+
+- `agent-authorization`: owned fixture synthetic device authentication;
+  missing approval, unverified installation and forged challenge refused;
+  current authentication reuses prior consent; project binding separate
+  from authorization; exact read and optional draft preview scope,
+  repeated same-scope consent reuse, cross-object and cross-project
+  refusal, independent project scope and guest denial, confirmed-only
+  values and preserved owner draft, ordinary direct Save and current
+  subsequent read, scope expiry/revocation, global revocation and
+  disconnect, restart clearing all authority, original bytes unchanged.
+  Fixed native Worker candidate preview is not a Worker receipt and
+  never commits; no live provider, device credential, or external
+  request.

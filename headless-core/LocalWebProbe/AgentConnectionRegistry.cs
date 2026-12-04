@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -11,7 +12,7 @@ using Confectory.Headless.Core;
 internal sealed class AgentConnectionRegistry : IAsyncDisposable
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record Settings([property:JsonRequired]string Store,AgentOfflineProbe.Installation[]? Installations=null);
+    internal sealed record Settings([property:JsonRequired]string Store,AgentOfflineProbe.Installation[]? Installations=null,int FixtureScopeSeconds=600);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Profile([property:JsonRequired]string Id,[property:JsonRequired]string Label,[property:JsonRequired]string Provider,[property:JsonRequired]string Method,
         string Model="",string CredentialReference="",string Installation="",string WorkspaceTriggerId="",string WorkspaceCredentialReference="",int MaxRounds=4);
@@ -23,6 +24,26 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     internal sealed record StateRequest([property:JsonRequired]string Id,[property:JsonRequired]long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record BindRequest([property:JsonRequired]string Project,[property:JsonRequired]string Id,[property:JsonRequired]long Version);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record AuthRequest([property:JsonRequired]string Id,[property:JsonRequired]long Version,[property:JsonRequired]bool Approve);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record AuthCompleteRequest([property:JsonRequired]string Id,[property:JsonRequired]long Version,[property:JsonRequired]string Challenge,[property:JsonRequired]bool Approve);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ScopeRequest([property:JsonRequired]string Project,[property:JsonRequired]string Id,[property:JsonRequired]long Version,
+        [property:JsonRequired]string Object,[property:JsonRequired]string Field,[property:JsonRequired]bool Read,[property:JsonRequired]bool Draft,[property:JsonRequired]bool Approve);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ScopeUse([property:JsonRequired]string Project,[property:JsonRequired]string Scope,[property:JsonRequired]string Object,[property:JsonRequired]string Field,[property:JsonRequired]bool Draft);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ScopeRevoke([property:JsonRequired]string Project,[property:JsonRequired]string Scope);
+    sealed record Auth(string Challenge,long Version,Receipt Receipt,long Deadline,bool Complete=false,bool Busy=false);
+    sealed record Scope(string Key,string Profile,long Version,Auth Auth,string Object,string Field,bool Read,bool Draft,long Deadline);
+    readonly Dictionary<string,Auth> authentications=new(StringComparer.Ordinal);
+    readonly Dictionary<string,Scope> scopes=new(StringComparer.Ordinal);
+    readonly Dictionary<string,TaskCompletionSource> authJobs=new(StringComparer.Ordinal);
+    readonly CancellationTokenSource authShutdown=new();
+    readonly HashSet<string> authUncertain=new(StringComparer.Ordinal);
+    readonly int scopeSeconds;
+    static string NewKey()=>Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
     sealed record Saved(Profile Profile,long Version);
     sealed record Receipt(long Version,AgentOfflineProbe.Result Result,long Deadline);
     sealed record Binding(string Id,long Version);
@@ -59,6 +80,9 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             if(!installations.TryAdd(installation.Id,installation with{Executable=Path.GetFullPath(installation.Executable)}))
                 throw new InvalidDataException("Duplicate installation identity");
         }
+        if(settings.FixtureScopeSeconds is <5 or >600||settings.FixtureScopeSeconds!=600&&!installations.Values.Any(i=>i.FixtureMode is not null))
+            throw new InvalidDataException("Bounded owned fixture scope lifetime required");
+        scopeSeconds=settings.FixtureScopeSeconds;
         providers=AgentConnectionDeclarations.Load();
         bool create=!Directory.Exists(settings.Store)&&!File.Exists(settings.Store)&&new DirectoryInfo(settings.Store).LinkTarget is null;
         directory=TargetJournalDirectory.Open(settings.Store,create);
@@ -131,12 +155,108 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             detail=expired?"Session evidence expired; check again":result.Detail,installedVersion=result.Version,fixtureProtocol=result.FixtureProtocol,
             accountStatus="not-checked",modelStatus="not-checked",liveAllowed=false,localRunAllowed=!expired&&Ready(saved)};
     }
+    Auth? CurrentAuth(Saved saved)=>authentications.TryGetValue(saved.Profile.Id,out var auth)&&auth.Version==saved.Version&&
+        ReferenceEquals(auth.Receipt,CurrentReceipt(saved))&&auth.Deadline>Stopwatch.GetTimestamp()&&auth.Receipt.Deadline>Stopwatch.GetTimestamp()?auth:null;
+    Scope? CurrentScope(string project)=>scopes.TryGetValue(project,out var scope)&&scope.Deadline>Stopwatch.GetTimestamp()&&
+        bindings.TryGetValue(project,out var binding)&&binding.Id==scope.Profile&&binding.Version==scope.Version&&
+        profiles.TryGetValue(scope.Profile,out var saved)&&ReferenceEquals(CurrentAuth(saved),scope.Auth)&&scope.Auth.Complete?scope:null;
+    internal object BeginAuth(AuthRequest request)
+    {
+        lock(gate)
+        {
+            var saved=Current(request.Id,request.Version);
+            if(authUncertain.Contains(request.Id))throw new InvalidOperationException("Fixture process exit not proven");
+            if(CurrentAuth(saved) is { } prior)return new{state=prior.Complete?"authenticated-fixture":prior.Busy?"completing":"pending-fixture",challenge=prior.Challenge};
+            if(authJobs.ContainsKey(request.Id))throw new InvalidOperationException("Previous owned fixture authentication is still stopping");
+            var receipt=CurrentReceipt(saved);
+            if(!request.Approve||receipt is null||receipt.Deadline<=Stopwatch.GetTimestamp()||receipt.Result.State!="fixture-protocol-verified"||
+                !installations.TryGetValue(saved.Profile.Installation,out var installation)||installation.FixtureMode!="ready")
+                throw new InvalidOperationException("Explicit current owned fixture approval required; real login remains unavailable");
+            var next=new Auth(NewKey(),saved.Version,receipt,Deadline());
+            authentications[request.Id]=next;
+            return new{state="pending-fixture",challenge=next.Challenge};
+        }
+    }
+    internal async Task<object> CompleteAuth(AuthCompleteRequest request,CancellationToken token)
+    {
+        Auth pending;AgentOfflineProbe.Installation installation;TaskCompletionSource completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock(gate)
+        {
+            var saved=Current(request.Id,request.Version);
+            if(CurrentAuth(saved) is not { } auth||auth.Challenge!=request.Challenge||auth.Busy||authUncertain.Contains(request.Id))
+                throw new InvalidOperationException("Current fixture challenge required");
+            if(auth.Complete)return new{state="authenticated-fixture"};
+            if(!request.Approve)throw new InvalidOperationException("Explicit fixture device consent required");
+            if(!authJobs.TryAdd(request.Id,completion))throw new InvalidOperationException("Owned authentication already in progress");
+            pending=auth with{Busy=true};authentications[request.Id]=pending;
+            installation=installations[saved.Profile.Installation];
+        }
+        bool accepted=false;
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,authShutdown.Token);
+        try{accepted=await AgentOfflineProbe.AuthenticateFixture(installation,linked.Token);}
+        catch(IOException){lock(gate)authUncertain.Add(request.Id);}
+        finally{lock(gate){authJobs.Remove(request.Id);completion.TrySetResult();}}
+        lock(gate)
+        {
+            if(disposed||!profiles.TryGetValue(request.Id,out var current)||!ReferenceEquals(CurrentAuth(current),pending))
+                throw new InvalidOperationException("Fixture authorization was withdrawn or expired");
+            if(!accepted||token.IsCancellationRequested){authentications.Remove(request.Id);throw new InvalidOperationException("Owned fixture authentication refused");}
+            authentications[request.Id]=pending with{Complete=true,Busy=false};
+            return new{state="authenticated-fixture"};
+        }
+    }
+    internal object RevokeAuth(StateRequest request)
+    {
+        lock(gate){Current(request.Id,request.Version);authentications.Remove(request.Id);return new{state="revoked"};}
+    }
+    internal object GrantScope(ScopeRequest request,Action validateTarget)
+    {
+        lock(gate)
+        {
+            var saved=Current(request.Id,request.Version);
+            if(!bindings.TryGetValue(request.Project,out var binding)||binding.Id!=request.Id||binding.Version!=request.Version||
+                CurrentAuth(saved) is not {Complete:true} auth||!(request.Read||request.Draft)||request.Draft&&!request.Read)
+                throw new InvalidOperationException("Current authenticated fixture binding and read scope required");
+            if(CurrentScope(request.Project) is { } prior&&prior.Object==request.Object&&prior.Field==request.Field&&prior.Read==request.Read&&prior.Draft==request.Draft)
+                return new{scope=prior.Key,state="granted-fixture"};
+            if(!request.Approve)throw new InvalidOperationException("Explicit new project scope approval required");
+            validateTarget();
+            var next=new Scope(NewKey(),request.Id,request.Version,auth,request.Object,request.Field,request.Read,request.Draft,
+                Math.Min(auth.Deadline,Stopwatch.GetTimestamp()+scopeSeconds*Stopwatch.Frequency));
+            scopes[request.Project]=next;
+            return new{scope=next.Key,state="granted-fixture"};
+        }
+    }
+    internal object UseScope(ScopeUse request,Func<WorkerScalarTarget> read)
+    {
+        lock(gate)
+        {
+            if(CurrentScope(request.Project) is not { } scope||scope.Key!=request.Scope||scope.Object!=request.Object||scope.Field!=request.Field||
+                !scope.Read||(request.Draft&&!scope.Draft))throw new InvalidOperationException("Current exact project fixture scope required");
+            var basis=read();
+            // Read only the current confirmed value. Candidate is not a
+            // Worker receipt, not persisted and has no commit capability.
+            return new{basis,candidate=request.Draft?WorkerScalar.Candidate(basis):(JsonElement?)null,confirmed=false};
+        }
+    }
+    internal object RevokeScope(ScopeRevoke request)
+    {
+        lock(gate)
+        {
+            if(!scopes.TryGetValue(request.Project,out var scope)||scope.Key!=request.Scope)throw new InvalidOperationException("Exact project scope required");
+            scopes.Remove(request.Project);return new{state="revoked"};
+        }
+    }
     internal object Snapshot()
     {
         lock(gate)return new{providers,installations=installations.Values.OrderBy(item=>item.Id,StringComparer.Ordinal).Select(item=>new{item.Id,item.Label,kind=item.FixtureMode is null?"installed-cli":"owned-protocol-fixture"}).ToArray(),
             profiles=profiles.Values.OrderBy(item=>item.Profile.Id,StringComparer.Ordinal).Select(Info).ToArray(),
             bindings=bindings.Select(pair=>new{project=pair.Key,id=pair.Value.Id,version=pair.Value.Version,
                 current=profiles.TryGetValue(pair.Value.Id,out var saved)&&saved.Version==pair.Value.Version,localRunAllowed=PermitMock(pair.Key)}).ToArray(),
+            authentication=profiles.Values.Select(saved=>new{id=saved.Profile.Id,state=authUncertain.Contains(saved.Profile.Id)?"cleanup-uncertain":CurrentAuth(saved) is { } a?(a.Complete?"authenticated-fixture":a.Busy?"completing":"pending-fixture"):"not-authenticated",
+                challenge=CurrentAuth(saved) is {Complete:false} challenge?challenge.Challenge:null}).ToArray(),
+            scopes=scopes.Keys.Select(project=>(project,scope:CurrentScope(project))).Where(pair=>pair.scope is not null)
+                .Select(pair=>new{project=pair.project,scope=pair.scope!.Key,profile=pair.scope.Profile,@object=pair.scope.Object,field=pair.scope.Field,read=pair.scope.Read,draft=pair.scope.Draft}).ToArray(),
             liveAllowed=false,accountStatus="not-checked",methodBoundary="No login, credential lookup, external requests, model/tool/MCP dispatch or project transmission"};
     }
     internal object Save(SaveRequest request)
@@ -152,7 +272,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             if(previous is not null&&previous.Profile==p)return Info(previous);
             var value=JsonSerializer.SerializeToElement(p,Web);
             journal.Commit(Guid.NewGuid(),"owner",[new(new("agent:"+p.Id,"profile"),request.Version,value)]);
-            StopCheck(p.Id);receipts.Remove(p.Id);return Info(profiles[p.Id]);
+            StopCheck(p.Id);receipts.Remove(p.Id);authentications.Remove(p.Id);return Info(profiles[p.Id]);
         }
     }
     internal object Check(CheckRequest request)
@@ -161,12 +281,14 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         {
             var saved=Current(request.Id,request.Version);var p=saved.Profile;
             if(!request.ApproveOffline)throw new InvalidOperationException("Explicit offline check approval required");
+            if(authUncertain.Contains(p.Id)||authJobs.ContainsKey(p.Id))throw new InvalidOperationException("Previous owned authentication cleanup must be proven before checking");
             if(checks.TryGetValue(p.Id,out var old))
             {
                 if(old.CleanupUncertain)throw new InvalidOperationException("Previous owned check exit not proven");
                 if(!old.Task.IsCompleted)throw new InvalidOperationException("Previous owned check is still stopping");
                 old.Cancel.Dispose();checks.Remove(p.Id);
             }
+            authentications.Remove(p.Id);
             if(p.Provider==AgentConnectionDeclarations.Mock){SetReceipt(p.Id,saved.Version,new("local-ready","Fixed local deterministic provider available"));return Info(saved);}
             if(p.Provider!=AgentConnectionDeclarations.Codex||p.Method!="local-cli")
             {SetReceipt(p.Id,saved.Version,new("configured-only","Selected transport requires a separate unresolved live/credential policy gate"));return Info(saved);}
@@ -193,7 +315,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         {
             var saved=Current(request.Id,request.Version);
             if(checks.TryGetValue(request.Id,out var job)&&job.CleanupUncertain)throw new InvalidOperationException("Owned process exit not proven");
-            StopCheck(request.Id);
+            StopCheck(request.Id);authentications.Remove(request.Id);
             SetReceipt(request.Id,saved.Version,new(disconnect?"disconnected":"cancelled",disconnect?"Session evidence withdrawn; profile retained":"Owned offline check cancelled; profile retained"));
             return Info(saved);
         }
@@ -203,7 +325,9 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         lock(gate)
         {
             var saved=Current(request.Id,request.Version);
-            bindings[request.Project]=new(request.Id,saved.Version);
+            var next=new Binding(request.Id,saved.Version);
+            if(bindings.GetValueOrDefault(request.Project)!=next)scopes.Remove(request.Project);
+            bindings[request.Project]=next;
             return new{project=request.Project,id=request.Id,version=saved.Version,localRunAllowed=PermitMock(request.Project),liveAllowed=false};
         }
     }
@@ -215,9 +339,9 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     internal string? BoundProfile(string project){lock(gate)return bindings.GetValueOrDefault(project)?.Id;}
     public async ValueTask DisposeAsync()
     {
-        CheckJob[] jobs;
-        lock(gate){disposed=true;jobs=checks.Values.ToArray();foreach(var job in jobs)job.Cancel.Cancel();}
-        try{await Task.WhenAll(jobs.Select(job=>job.Task));}
-        finally{foreach(var job in jobs)job.Cancel.Dispose();file.Dispose();directory.Dispose();}
+        CheckJob[] jobs;Task[] authTasks;
+        lock(gate){disposed=true;jobs=checks.Values.ToArray();authTasks=authJobs.Values.Select(job=>job.Task).ToArray();authShutdown.Cancel();foreach(var job in jobs)job.Cancel.Cancel();}
+        try{await Task.WhenAll(jobs.Select(job=>job.Task).Concat(authTasks));}
+        finally{authShutdown.Dispose();foreach(var job in jobs)job.Cancel.Dispose();file.Dispose();directory.Dispose();}
     }
 }

@@ -267,6 +267,32 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             return Results.Json(registry.Bind(request));
         }
     }
+    async Task<IResult> CompleteAgentAuth(HttpContext context,AgentConnectionRegistry.AuthCompleteRequest request)
+    {
+        if(!Authorized(context))return Results.Unauthorized();
+        if(agentConnections is null)return Results.NotFound();
+        try{return Results.Json(await agentConnections.CompleteAuth(request,context.RequestAborted));}
+        catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+        catch(Exception error) when(error is IOException or ArgumentException or UnauthorizedAccessException){return Results.Conflict(new{error="Owned fixture authentication unavailable"});}
+    }
+    IResult GrantAgentScope(AgentConnectionRegistry registry,AgentConnectionRegistry.ScopeRequest request)
+    {
+        lock(supervisionGate)
+        {
+            if(request.Project is null||!slots.TryGetValue(request.Project,out var slot)||!slot.Unlocked||slot.State is not { } state||!slot.Project.LocalSupervision)
+                return Results.StatusCode(403);
+            return Results.Json(registry.GrantScope(request,()=>state.CaptureWorkerTarget(request.Object,request.Field)));
+        }
+    }
+    IResult UseAgentScope(AgentConnectionRegistry registry,AgentConnectionRegistry.ScopeUse request)
+    {
+        lock(supervisionGate)
+        {
+            if(request.Project is null||!slots.TryGetValue(request.Project,out var slot)||!slot.Unlocked||slot.State is not { } state||!slot.Project.LocalSupervision)
+                return Results.StatusCode(403);
+            return Results.Json(registry.UseScope(request,()=>state.CaptureWorkerTarget(request.Object,request.Field)));
+        }
+    }
     IResult Open(OpenRequest request)
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
@@ -744,6 +770,12 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/agents/cancel",(HttpContext c,AgentConnectionRegistry.StateRequest request)=>home.AgentAccess(c,registry=>home.StopAgent(registry,request,false)));
         app.MapPost("/home/agents/disconnect",(HttpContext c,AgentConnectionRegistry.StateRequest request)=>home.AgentAccess(c,registry=>home.StopAgent(registry,request,true)));
         app.MapPost("/home/agents/bind",(HttpContext c,AgentConnectionRegistry.BindRequest request)=>home.AgentAccess(c,registry=>home.BindAgent(registry,request)));
+        app.MapPost("/home/agents/auth/begin",(HttpContext c,AgentConnectionRegistry.AuthRequest request)=>home.AgentAccess(c,registry=>Results.Json(registry.BeginAuth(request))));
+        app.MapPost("/home/agents/auth/complete",(HttpContext c,AgentConnectionRegistry.AuthCompleteRequest request)=>home.CompleteAgentAuth(c,request));
+        app.MapPost("/home/agents/auth/revoke",(HttpContext c,AgentConnectionRegistry.StateRequest request)=>home.AgentAccess(c,registry=>Results.Json(registry.RevokeAuth(request))));
+        app.MapPost("/home/agents/scope/grant",(HttpContext c,AgentConnectionRegistry.ScopeRequest request)=>home.AgentAccess(c,registry=>home.GrantAgentScope(registry,request)));
+        app.MapPost("/home/agents/scope/use",(HttpContext c,AgentConnectionRegistry.ScopeUse request)=>home.AgentAccess(c,registry=>home.UseAgentScope(registry,request)));
+        app.MapPost("/home/agents/scope/revoke",(HttpContext c,AgentConnectionRegistry.ScopeRevoke request)=>home.AgentAccess(c,registry=>Results.Json(registry.RevokeScope(request))));
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
