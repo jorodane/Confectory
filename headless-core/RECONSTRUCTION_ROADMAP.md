@@ -1097,3 +1097,25 @@ same local broad/narrow collision/target-only workflow. Bounded
 membership/chat retention limits, credential rotation and explicit
 archive lifecycle, wider granular ACLs, and physical LAN validation
 remain open. Helper/Worker/Augment roles are still separate gates.
+
+Validation of `3bca5806`: focused persistent participant lifecycle
+PASS (final authority/partial-tail gate 61.8 s); isolated second TLS
+listener with actual Chromium chat/reconnect/attachment PASS
+(18.2 s before final archive pagination; final suite includes it).
+Full uninterrupted Linux NativeAcceptance **71 PASS**, 1875.0 s,
+171 descendants reaped, zero remaining. NativeAcceptance,
+LocalWebProbe and LegacyDemo win-x64 cross-builds passed, zero
+warnings/errors. Native Windows and actual two-device private LAN
+are unverified; only loopback second TLS port was bound in the
+cloud test. No production certificate trust settings changed.
+Linux ordinary-edit syscall audit: zero original source opens,
+compiler execve and project DLL opens. 15/405 object medians:
+first editable 25.2/38.2 ms, six parallel 71.8/63.1 ms,
+warm reopen 4.95/3.3 ms, durable ack 8.7/5.75 ms
+(p95 805.8/1020.7 ms), peer visible 168.2/181.6 ms,
+226-byte journal frame, 132-byte Save response and zero cached
+reopen response bytes. Connect response adds 83 bytes of session
+capability flags. Independent regression sample, not a paired
+improvement claim.
+Evidence: `/tmp/confectory-native-approved-00e291dccd474de184d60cd7b1d2ce1a/status.json`
+and `integrated-performance.json` in the same directory.
