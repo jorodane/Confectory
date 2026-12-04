@@ -1157,3 +1157,22 @@ Helper context and durable conversation provider lifecycle.
 No automatic callback/AI dispatch enabled now, no fictitious code
 projection or generated idea cards. Native Windows runtime and
 physical LAN remain separate acceptance gates.
+
+Validation of `933b4770`: focused real owner browser/native
+supervision PASS (69.5 s), direct fixed native sidecar startup and
+graceful Close exit 0; first focused test supplied a missing query
+parameter and received binder refusal instead of the expected
+guest 401, corrected the normal request. Full uninterrupted Linux
+NativeAcceptance **72 PASS**, 2094.3 s, 174 descendants reaped,
+zero remaining. NativeAcceptance, LocalWebProbe and LegacyDemo
+win-x64 cross-builds passed, zero warnings/errors; native Windows
+runtime remains unverified. No live model invocation, external
+messages or source changes. Linux ordinary edit trace has zero
+original source opens, compiler execve and project DLL opens.
+15/405 object medians: first editable 27.7/24.7 ms, six parallel
+47.7/59.05 ms, warm reopen 4.15/3.6 ms, durable ack 6.85/7.05 ms
+(p95 820.6/926 ms), peer visible 179.35/173 ms, journal frame
+226 bytes, Save response 132 bytes and zero warm-open response bytes.
+Independent regression sample, not a paired optimization claim.
+Evidence: `/tmp/confectory-native-approved-12c0ce5a30434f0a9f82c9e853f43d7f/status.json`
+and `integrated-performance.json`.
