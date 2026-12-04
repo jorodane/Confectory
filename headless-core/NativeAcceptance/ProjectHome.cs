@@ -52,6 +52,24 @@ sealed partial class Scenarios
             }
             throw new TimeoutException("Pack inspection/approval unavailable");
         }
+        public async Task<JsonNode> ParticipantReply(string command,bool accept)
+        {
+            string[] Replies()=>lines.Where(line=>line.StartsWith("HOME_PARTICIPANT ",StringComparison.Ordinal)||line.StartsWith("HOME_PARTICIPANT_REFUSED ",StringComparison.Ordinal)).ToArray();
+            int before=Replies().Length;await Command(command);
+            for(int i=0;i<1000;i++)
+            {
+                var replies=Replies();
+                if(replies.Length>before)
+                {
+                    string prefix=accept?"HOME_PARTICIPANT ":"HOME_PARTICIPANT_REFUSED ";
+                    That(replies[before].StartsWith(prefix,StringComparison.Ordinal),"Unexpected participant command outcome");
+                    return Parse(replies[before][prefix.Length..]);
+                }
+                if(process.HasExited)throw new IOException("Home exited before participant receipt");
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("Participant receipt unavailable");
+        }
         public async Task<string> Artifact(string id)
         {
             for(int i=0;i<500;i++)

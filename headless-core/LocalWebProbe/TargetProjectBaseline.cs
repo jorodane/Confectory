@@ -23,7 +23,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool WritableOptionalInheritance=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAuthoring=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KindAdditive=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ContractAuthoring=false)
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ContractAuthoring=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CreatorHash=null)
 {
     const int MaxBytes = 4 * 1024 * 1024;
 
@@ -70,6 +71,18 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         });
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
         return bytes;
+    }
+
+    internal static byte[] EnrollCreator(byte[] bytes,string hash)
+    {
+        if(hash.Length!=64||hash.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            throw new InvalidDataException("Exact creator enrollment required");
+        var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)??throw new InvalidDataException("Baseline required");
+        if(baseline.CreatorHash is not null||baseline.Reconstruction?.Selection is not {Authored:true} selection||
+            !ObjectCreationSpec.Integrated(selection.ObjectSchema))throw new InvalidDataException("New approved integrated baseline required");
+        var enrolled=JsonSerializer.SerializeToUtf8Bytes(baseline with{CreatorHash=hash});
+        if(enrolled.Length>MaxBytes)throw new IOException("Enrolled baseline exceeds byte limit");
+        return enrolled;
     }
 
     static string ProjectRelative(string root, string project) => Path.GetRelativePath(root, Path.GetFullPath(project)).Replace(Path.DirectorySeparatorChar, '/');
@@ -279,6 +292,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             throw new IOException("Overlay baseline verification failed");
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes) ??
             throw new InvalidDataException("Missing overlay baseline");
+        if(baseline.CreatorHash is { } creator&&(creator.Length!=64||creator.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))))
+            throw new InvalidDataException("Invalid immutable creator enrollment");
         baseline.Reconstruction?.VerifySources();
         if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
         else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))

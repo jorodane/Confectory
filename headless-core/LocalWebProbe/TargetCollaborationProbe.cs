@@ -56,7 +56,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<RevisionTarget, string> pending = [];
     public Dictionary<string,string> Tokens { get; } = new();
 
-    sealed record Role(string Name, HashSet<string> Read, bool Write);
+    sealed record Role(string Name, HashSet<string> Read, bool Write,bool Full=true,bool Participant=false,bool Scoped=false);
+    sealed record Invitation(string Participant,string Label,string Mode,string? Object,long Expires);
+    readonly Dictionary<string,Invitation> invitations=new(StringComparer.Ordinal);
+    readonly HashSet<string> revoked=new(StringComparer.Ordinal);
+    readonly bool enrolled;
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record JoinRequest([property:JsonRequired]string Invitation);
+
     sealed record CatalogDefinitionNotice(string Kind,string Id,string Field,long Version,JsonElement Value);
     sealed record NominalTypesNotice(string Kind,TypedDataCatalog.TypeChoice[] Choices);
     sealed record SchemaEditNotice(string Kind,string Id,ObjectCreationSpec.SchemaView Schema);
@@ -97,11 +104,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
         {
+            enrolled=ownerEnrollment is not null;
             projectOverlay = overlay;
             TargetProjectBaseline baseline;
             string scope;
@@ -109,6 +117,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if (overlay)
             {
                 (baseline,scope,verifyBaseline) = TargetProjectBaseline.Open(directory,imported,out var baselineBytes);
+                if(baseline.CreatorHash!=ownerEnrollment)
+                    throw new InvalidDataException("Immutable creator enrollment differs; no retroactive claim");
                 if(expectedHomeApproval is not null)
                 {
                     if(baseline.Reconstruction?.Selection is not {Authored:true} selection||
@@ -169,10 +179,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     descriptors.Add(new(item.Id,item.Field.Name),item.Field);
                 }
             var initial = descriptors.ToDictionary(pair=>pair.Key,pair=>new RevisionValue(1,pair.Value.Value));
-            AddRole("writerA",ids,true);
-            AddRole("writerB",ids,true);
-            AddRole("reader",ids,false);
-            AddRole("limited",overlay ? ids.Skip(1).Take(1).ToArray() : [Id(1)],false);
+            AddRole("writerA",ids,true,enrolled?"owner":null);
+            if(!enrolled)
+            {
+                AddRole("writerB",ids,true);
+                AddRole("reader",ids,false);
+                AddRole("limited",overlay ? ids.Skip(1).Take(1).ToArray() : [Id(1)],false);
+            }
             foreach(var role in roles.Values.Where(FullRole))
                 role.Read.UnionWith(catalog.DefinitionIds);
 
@@ -251,10 +264,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
         catch { directory.Dispose(); throw; }
     }
 
-    static bool FullRole(Role role)=>role.Name is "writerA" or "writerB" or "reader";
+    static bool FullRole(Role role)=>role.Full;
     bool CatalogContains(string id)=>objectFields.ContainsKey(id)||catalog.ReadDefinition(id) is not null;
     SemanticProjectCatalog.Entry Describe(Role role,string id)
     {
+        if(role.Scoped)return new(id,"object",["inspect"],false,null,"read-only",false,DisplayName:id.Split("::")[^1]);
         var entry=catalog.Describe(id,objectFields.GetValueOrDefault(id,[]),role.Write,
             FullRole(role)&&functions?.Anchor==id,targetBodies?.Slots(id,journal).Any()==true,blueprints.FindScope(id)?.Structural==true,FullRole(role)&&semantic?.Anchor==id);
         string? schema=creation?.SchemaForObject(journal,id)??catalog.DirectSchema(id,role.Read.Contains);
@@ -342,7 +356,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             catalog.Register(item.Id,item.Id==functions.ContractTarget(name).ObjectId?"function":functions.IsBlueprint(name,journal)?"blueprint":"implementation");
             objectFields.Add(item.Id,item.Fields);
             foreach(var field in item.Fields)descriptors.Add(new(item.Id,field.Name),field);
-            foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader"))role.Read.Add(item.Id);
+            foreach(var role in roles.Values.Where(FullRole))role.Read.Add(item.Id);
         }
         var contractId=functions!.ContractTarget(name).ObjectId;var implementationId=functions.BodyTarget(name).ObjectId;
         if(FunctionCreation.ParseSignature(contractId,journal.Get(functions.ContractTarget(name)).Value.GetString()!) is { } signature)
@@ -413,15 +427,78 @@ internal sealed class TargetCollaborationProbe : IDisposable
         foreach(var field in fields) descriptors.Add(new(id,field.Name),field);
         // Only the existing full-project roles acquire the new declaration.
         if(!creation.ImportedObject(id))
-            foreach(var role in roles.Values.Where(role=>role.Name is "writerA" or "writerB" or "reader")) role.Read.Add(id);
+            foreach(var role in roles.Values.Where(FullRole)) role.Read.Add(id);
     }
 
-    void AddRole(string name,string[] ids,bool write)
+    void AddRole(string name,string[] ids,bool write,string? display=null)
     {
         string token=NewId();
-        roles.Add(token,new(name,ids.ToHashSet(StringComparer.Ordinal),write));
+        roles.Add(token,new(display??name,ids.ToHashSet(StringComparer.Ordinal),write,name!="limited"));
         Tokens.Add(name,token);
     }
+    bool ScopedField(RevisionTarget target)=>descriptors.TryGetValue(target,out var field)&&
+        field.Type is "int" or "string" or "bool"&&field.EnumId is null&&field.ReferenceSchema is null&&field.ReferenceKind is null&&
+        !target.FieldId.StartsWith('$')&&typedData?.Find(target) is null&&
+        !SemanticDeclarationCreation.IsMetadata(target)&&catalog.ViewSettings.Target(target)==false;
+    internal object Invite(string label,string mode,string? id)
+    {
+        lock(gate)
+        {
+            Expire();
+            foreach(var expired in invitations.Where(pair=>pair.Value.Expires<=Now()).Select(pair=>pair.Key).ToArray())invitations.Remove(expired);
+            if(!enrolled||invitations.Count+roles.Count+revoked.Count>=128||
+                label.Length is <1 or >48||label.Any(c=>!char.IsLetterOrDigit(c)&&c is not ('-' or '_'))||
+                mode is not ("editor" or "viewer" or "scoped-viewer")||
+                (mode=="scoped-viewer" ? id is null||!objectFields.ContainsKey(id)||catalog.Describe(id,objectFields[id],false,false,false,false).Kind!="object"||
+                    !objectFields[id].Any(field=>ScopedField(new(id,field.Name))) : id is not null))
+                throw new InvalidOperationException("Eligible bounded project participant and role required");
+            string participant=label+"-"+NewId()[..12],code=NewId();
+            invitations.Add(code,new(participant,label,mode,id,Deadline(300)));
+            return new{participant,label,mode,invitation=code,expiresSeconds=300};
+        }
+    }
+    IResult Join(JoinRequest request)
+    {
+        lock(gate)
+        {
+            if(!enrolled||request.Invitation is null||!invitations.Remove(request.Invitation,out var invite)||invite.Expires<=Now())
+                return Results.Unauthorized();
+            var full=invite.Mode!="scoped-viewer";
+            if(!full&&!objectFields.ContainsKey(invite.Object!))return Results.Unauthorized();
+            var read=full?roles[Tokens["writerA"]].Read.ToHashSet(StringComparer.Ordinal):new HashSet<string>([invite.Object!],StringComparer.Ordinal);
+            var credential=NewId();
+            roles.Add(credential,new(invite.Participant,read,invite.Mode=="editor",full,true,!full));
+            return Results.Json(new{participant=invite.Participant,token=credential,role=invite.Mode});
+        }
+    }
+    internal object ChangeParticipant(string participant,string action)
+    {
+        lock(gate)
+        {
+            if(!enrolled)throw new InvalidOperationException("Creator-enrolled project required");
+            var pair=roles.SingleOrDefault(item=>item.Value.Participant&&item.Value.Name==participant);
+            if(pair.Value is null)
+            {
+                var pending=invitations.SingleOrDefault(item=>item.Value.Participant==participant);
+                if(action=="revoke"&&pending.Value is not null){invitations.Remove(pending.Key);return new{participant,role="revoked"};}
+                throw new InvalidOperationException("Current admitted participant required");
+            }
+            var old=pair.Value;
+            if(action is not ("revoke" or "editor" or "viewer")||old.Scoped&&action!="revoke")
+                throw new InvalidOperationException("Scoped permissions require a new invitation");
+            // Invalidate all current sessions and votes before updating authority.
+            foreach(var session in sessions.Values.Where(session=>session.Role==old).ToArray())ReleaseSession(session);
+            if(action=="revoke"){roles.Remove(pair.Key);revoked.Add(pair.Key);}
+            else roles[pair.Key]=old with{Write=action=="editor"};
+            return new{participant,role=action=="revoke"?"revoked":action};
+        }
+    }
+    bool IsRevoked(HttpContext c)
+    {
+        string auth=c.Request.Headers.Authorization.ToString();
+        return auth.StartsWith("Bearer ",StringComparison.Ordinal)&&revoked.Contains(auth[7..]);
+    }
+    IResult UnauthorizedRole(HttpContext c)=>IsRevoked(c)?Results.Json(new{error="Participant revoked",code="participant_revoked"},statusCode:403):Results.Unauthorized();
     Role? Authenticate(HttpContext c)
     {
         string auth=c.Request.Headers.Authorization.ToString();
@@ -433,7 +510,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             Expire();
             var role=Authenticate(c);
-            if(role is null)return Results.Unauthorized();
+            if(role is null)return UnauthorizedRole(c);
             if(sessions.Count>=64)return Results.StatusCode(429);
             var session=new Session(NewId(),role);
             // Joining writers can carry local drafts. Invalidate the
@@ -443,11 +520,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
                 catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, historyAvailable=integrated&&FullRole(role),
-                schemas=integrated?catalog.SchemaDescriptors(role.Read):[],
+                schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
-                contextActions=homeApproval is not null&&FullRole(role)&&role.Write?catalog.ContextActions(role.Read.Contains):[],
-                projectViews=integrated?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
+                contextActions=homeApproval is not null&&FullRole(role)&&role.Write&&!role.Participant?catalog.ContextActions(role.Read.Contains):[],
+                projectViews=integrated&&!role.Scoped?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
                 functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }
     }
@@ -458,7 +535,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             Expire();
             var role=Authenticate(c);
             if(role is null||!sessions.TryGetValue(c.Request.Headers[SessionHeader].ToString(),out var session)||session.Role!=role)
-                return Results.Unauthorized();
+                return UnauthorizedRole(c);
             session.LastSeen=Now();
             return operation(session);
         }
@@ -485,6 +562,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     bool CanReadField(Role role,RevisionTarget target)
     {
+        if(role.Scoped)return ScopedField(target);
         if(contracts?.IsSpecial(target)==true||catalog.ViewSettings.Target(target)||target.FieldId.StartsWith("view:create:",StringComparison.Ordinal))return FullRole(role);
         if(typedData?.Find(target) is not null||SchemaParentCatalog.IsValue(target))return FullRole(role);
         if(SemanticDeclarationCreation.IsRelation(target))
@@ -520,8 +598,33 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool MayReceive(Role role,RevisionTarget target,TargetBasis[] affected)=>CanReceive(role,target)&&(affected.Length==0||FullRole(role));
     IEnumerable<Session> Viewers(RevisionTarget target,TargetBasis[] affected)=>sessions.Values.Where(s=>MayReceive(s.Role,target,affected));
     IEnumerable<Session> Viewers(Proposal p)=>Viewers(p.Target,p.Affected);
-    void EmitProposal(Session session,Proposal p,object payload)=>Emit(session,p.Target,payload);
+    void EmitProposal(Session session,Proposal p,object payload)
+    {
+        if(session.Role.Scoped)
+        {
+            if(p.Basis.Length!=0||p.Affected.Length!=0||!ScopedField(p.Target))return;
+            var item=JsonSerializer.SerializeToElement(payload);
+            if(item.GetProperty("kind").GetString()=="committed")
+            {
+                var saved=journal.Get(p.Target);
+                Enqueue(session,p.Target,new{kind="committed",proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,
+                    version=saved.Version,value=saved.Value,canWrite=false,participant=p.Author.Role.Name,revision=journal.Revision});
+            }
+            else Enqueue(session,p.Target,Metadata(p,item.GetProperty("kind").GetString()!));
+            return;
+        }
+        Emit(session,p.Target,payload);
+    }
     void Emit(Session session,RevisionTarget target,object payload)
+    {
+        if(session.Role.Scoped)
+        {
+            if(session.Role.Read.Contains(target.ObjectId))Enqueue(session,target,new{kind="scope-refresh",id=target.ObjectId});
+            return;
+        }
+        Enqueue(session,target,payload);
+    }
+    void Enqueue(Session session,RevisionTarget target,object payload)
     {
         session.Events.Enqueue(new(++session.Cursor,target.ObjectId,payload));
         while(session.Events.Count>128)session.ReplayFloor=session.Events.Dequeue().Cursor;
@@ -618,6 +721,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult Read(Session session,ReadRequest input)
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
+        if(session.Role.Scoped)
+        {
+            if(!objectFields.TryGetValue(input.Id,out var scoped))return Results.NotFound();
+            var authorized=scoped.Where(field=>ScopedField(new(input.Id,field.Name))&&journal.Contains(new(input.Id,field.Name)))
+                .ToDictionary(field=>field.Name,field=>{var saved=journal.Get(new(input.Id,field.Name));return new{saved.Version,saved.Value,field.Type,canWrite=false};});
+            return Results.Json(new{id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation=Array.Empty<object>(),fields=authorized});
+        }
         if(journal.IsUncertain)return Results.Conflict(new {error="Stored state uncertain"});
         if(!CatalogContains(input.Id))return Results.Conflict(new {error="Object removed",code="object_removed"});
         var navigation=catalog.Navigation(input.Id,session.Role.Read.Contains);
@@ -629,7 +739,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}}});
         }
         var fields=objectFields[input.Id].Where(field=>CanReadField(session.Role,new(input.Id,field.Name))&&
-            (functions?.ImportName(new(input.Id,field.Name)) is null||session.Role.Name is "writerA" or "writerB" or "reader")).ToDictionary(field=>field.Name, field=>
+            (functions?.ImportName(new(input.Id,field.Name)) is null||FullRole(session.Role))).ToDictionary(field=>field.Name, field=>
         {
             var target = new RevisionTarget(input.Id, field.Name);
             if(contracts?.IsAttachment(target)==true)
@@ -748,7 +858,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(semantic?.Anchor==input.Id&&FullRole(session.Role))
             fields.Add(SemanticDeclarationCreation.Form,new {version=0,value=(object?)null,type=SemanticDeclarationCreation.Type,canWrite=session.Role.Write,graph=(object?)null,
                 parentChoices=semantic.VariationChoices(session.Role.Read.Contains)});
-        if(functions is not null&&input.Id==functions.Anchor&&session.Role.Name is "writerA" or "writerB" or "reader")
+        if(functions is not null&&input.Id==functions.Anchor&&FullRole(session.Role))
             fields.Add(FunctionCreation.Form,new {version=0,value=(object?)null,type=FunctionCreation.Type,canWrite=session.Role.Write,graph=(object?)null,allowBlueprint=functions.SupportsBlueprint});
         foreach(var slot in blueprints.Slots(input.Id,journal))
             {
@@ -780,7 +890,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(semantic?.IsKnown(input.Id)==true)
             return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,optionalSchema=optionalSchemaId,
                 relationChoices=semantic.RelationChoices(input.Id,session.Role.Read.Contains)});
-        if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && session.Role.Name is "writerA" or "writerB" or "reader")
+        if(!integrated && creation is {Pair:true} && input.Id==creation.Anchor && FullRole(session.Role))
             return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schemas=creation.Schemas(journal).ToArray()});
         string? schema=creation?.SchemaForObject(journal,input.Id);
         var insertion=blueprints.FindScope(input.Id)?.Insertion;
@@ -1697,8 +1807,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
 
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest);
-    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval)
-        =>new(store,0,create,true,imported,approval);
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null)
+        =>new(store,0,create,true,imported,approval,ownerEnrollment);
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;
     internal object HomeInfo()
     {
@@ -1856,6 +1966,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var group=app.MapGroup("/project/{id}");
         IResult Route(string id,Func<TargetCollaborationProbe,IResult> action)=>project(id) is { } state?action(state):Results.NotFound();
         group.MapGet("/",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html")));
+        group.MapPost("/api/join",(string id,JoinRequest request)=>Route(id,state=>state.Join(request)));
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));

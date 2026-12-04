@@ -4138,3 +4138,90 @@ control proof, not a general graphical runtime/physics debugger,
 custom schedule registration/hook editor or native graphical renderer,
 arbitrary live function invocation, live code replacement, or mod
 loader. Native Windows behavior must be tested separately.
+
+### Creator-enrolled local collaboration (loopback)
+
+This optional mode replaces the fixed demonstration participants for
+one newly initialized managed project store. Set
+`"collaborationOwnerHash":"<lowercase SHA256>"` in its host catalog
+entry **before the store exists**. The selected source remains local,
+read-only and owner-checked by the existing exact-input admission.
+For a new project, use the existing `templateName` path. For an
+existing-format source, enrollment owns the new managed overlay,
+not a claim of authorship of someone else's original project.
+
+The creator chooses a private, random 32-byte secret encoded as
+64 lowercase hexadecimal characters. The digest is SHA256 of the
+ASCII hex string, not the decoded bytes. For example, in PowerShell 7
+with the project's .NET environment:
+
+```powershell
+$creator = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+$creatorHash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($creator))).ToLowerInvariant()
+```
+
+Keep the secret separately and privately, put only the digest in
+the catalog. Do not put either a participant credential or the
+creator secret in URLs, application source, logs or chat. The
+creator digest is part of the immutable private baseline bytes
+and thus the journal scope. A restart with absent or changed
+enrollment cannot claim the store through ordinary home Open.
+No retroactive enrollment of an older unbound overlay is supported.
+The local OS/source/store owner and private host process/console
+are trusted; this is not protection against an arbitrary program
+already controlling that OS account or the host process.
+
+Start the same loopback `--local-project-home` entry. The home
+startup token alone does not unlock an enrolled project. In the
+private host console enter:
+
+```text
+owner shared <creator-secret>
+invite shared Alice editor
+invite shared Bob viewer
+invite shared Observer scoped-viewer Integrated.App::Other
+participant shared <participant-id> viewer
+participant shared <participant-id> editor
+participant shared <participant-id> revoke
+```
+
+Here `shared` is the host catalog slot ID. The host console
+returns the one-time invitation and distinct participant ID. Give
+the invitation privately to that participant, with the local
+project page address `http://127.0.0.1:<port>/project/shared/`.
+The participant enters the invitation into the password field
+and clicks **초대 수락** (accept invitation). The invitation expires
+after five minutes and cannot be consumed twice. It is exchanged
+for a separate participant credential, kept in the tab's password
+input for a same-host-process reconnect; no role is selected by the
+browser. Separate browser contexts represent independent participants.
+
+- Editor: current authorized project catalog, data and ordinary
+  editing using the existing target-only negotiation.
+- Viewer: same project read scope, no edit/vote or host execution.
+- Scoped viewer: one explicit object, plain admitted scalar fields
+  only, no related schema/definition/source/history/other-object
+  values, no write or vote. Rich graph, reference and compound
+  projection is intentionally not admitted for this role.
+- The creator remains the only host operator. Participants cannot
+  access the home control token, approval, pack, runtime or Build/Run
+  operations. The owner still explicitly approves each execution.
+
+Role change invalidates the affected sessions and forces reconnect
+under the same participant credential. A viewer cannot submit a
+parked editor draft. Revoke also cancels outstanding proposals
+involving that editor, invalidates its credential and removes it
+from the voter set. Already delivered information cannot be
+recalled; the app hides/retires the revoked workspace and preserves
+dirty input only locally. Open/close never registers server panel
+state, and invitation/role operations never commit editor data.
+Ordinary Save remains exact confirmed deltas with no compiler/DLL
+or source reopening.
+
+Membership and invitations are process-local capabilities (bounded
+128 per project per host process, 64 sessions); they are invalid
+after host restart. Exact committed data and creator binding
+survive restart, but participants require fresh invitations.
+Permanent membership persistence, multi-device auth, granular
+writer ACLs, LAN transport and remote/Internet exposure are not
+implemented here. The listener remains strictly loopback.

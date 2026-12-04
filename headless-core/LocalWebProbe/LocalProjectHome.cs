@@ -17,7 +17,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
         string? Entry=null,LocalDependency[]? Dependencies=null);
@@ -50,10 +50,30 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public Project Project=>project;
         public TargetCollaborationProbe? State=>state;
         public PackPending? PendingPack{get;set;}
+        bool unlocked=project.CollaborationOwnerHash is null;
+        public bool Unlocked{get{lock(gate)return unlocked;}}
+        public void Unlock(string secret)
+        {
+            lock(gate)
+            {
+                if(project.CollaborationOwnerHash is not { } expected||!Hex(secret)||
+                    !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.ASCII.GetBytes(secret)),Convert.FromHexString(expected)))
+                    throw new InvalidOperationException("Creator proof refused");
+                // The private persistent enrollment is checked by OpenHome.
+                // Do not expose a slot until both the proof and store agree.
+                OpenCore();unlocked=true;
+            }
+        }
         public TargetCollaborationProbe Open()
         {
             lock(gate)
             {
+                if(!unlocked)throw new InvalidOperationException("Creator proof required");
+                return OpenCore();
+            }
+        }
+        TargetCollaborationProbe OpenCore()
+        {
                 if(state is not null)return state;
                 bool create=!Exists(project.Store);
                 byte[]? baseline=null;
@@ -62,10 +82,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name);
                     string file=project.ProjectFile??Path.Combine(project.Root,ReconstructionInputs.ProjectFile);
                     baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:approval,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+                    if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator);
                 }
-                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval);
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash);
                 return state;
-            }
         }
         public void Dispose(){lock(gate){state?.Dispose();state=null;}}
     }
@@ -134,6 +154,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
                 approval=entry.Approval!;
             }
+            if(entry.CollaborationOwnerHash is not null&&!Hex(entry.CollaborationOwnerHash))throw new InvalidDataException("Creator enrollment requires exact SHA256");
             if(entry.ConfigurationPack is { } configPack&&!Regex.IsMatch(configPack,@"\A[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*\z",RegexOptions.CultureInvariant))throw new InvalidDataException("Qualified local configuration pack required");
             var localPacks=new List<LocalPack>();
             if(entry.LocalPacks is { } selected)
@@ -186,6 +207,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     IResult Open(OpenRequest request)
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
+        if(!slot.Unlocked)return Results.StatusCode(403);
         var state=slot.Open();
         return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage});
     }
@@ -500,6 +522,32 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 string[] args=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
                 if(args is ["approve",var id,var digest])Approve(id,digest);
                 else if(args is ["stop",var job]&&jobs.TryGetValue(job,out var active))Stop(active);
+                else if(args.Length>=1&&args[0] is "owner" or "invite" or "participant")
+                {
+                    try
+                    {
+                        if(args.Length<3||!slots.TryGetValue(args[1],out var selected))
+                            throw new InvalidOperationException("Selected creator project required");
+                        object result;
+                        if(args is ["owner",_,var secret])
+                        {
+                            selected.Unlock(secret);result=new{project=selected.Project.Id,owner=true};
+                        }
+                        else
+                        {
+                            if(!selected.Unlocked||selected.State is not { } projectState)
+                                throw new InvalidOperationException("Creator proof required");
+                            if(args[0]=="invite"&&args.Length is 4 or 5)
+                                result=projectState.Invite(args[2],args[3],args.Length==5?args[4]:null);
+                            else if(args[0]=="participant"&&args.Length==4)
+                                result=projectState.ChangeParticipant(args[2],args[3]);
+                            else throw new InvalidOperationException("Bounded participant command required");
+                        }
+                        Console.WriteLine("HOME_PARTICIPANT "+JsonSerializer.Serialize(result,Web));
+                    }
+                    catch(Exception error) when(error is InvalidOperationException or IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or BuildError or PlatformNotSupportedException)
+                    {Console.WriteLine("HOME_PARTICIPANT_REFUSED "+JsonSerializer.Serialize(new{reason="Creator or participant command refused"},Web));}
+                }
                 else if(args.Length is 4 or 5&&args[0] is "inspect-pack" or "approve-pack")
                 {
                     try
@@ -544,7 +592,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
         app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
-            template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null})})));
+            template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked})})));
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));

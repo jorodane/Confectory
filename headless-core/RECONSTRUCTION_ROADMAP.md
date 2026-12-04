@@ -91,7 +91,7 @@ the previous narrow scope's evidence and regression are known.
 
 | ID | Reconstructed status | Completion gate |
 |---|---|---|
-| C01 permission and project session | Verified local synthetic read/write/limited, isolated contexts, no client role claim, owner-only server admission. | General real local session/identity/permission assignment, revocation and production reconnect, strict least privilege across schemas/objects/content, per-project isolation. |
+| C01 permission and project session | Partial actual creator-enrolled project home with immutable baseline-bound owner proof, independent one-time invited browser identities, full editor/viewer and one-object scalar viewer, role change/reconnect/revocation and restart re-admission. Legacy probe fixed roles remain separate. | Durable membership/credential lifecycle, least privilege granular writer/object/schema scope, multi-project administration and approved local-network transport; never infer creator from arbitrary startup. |
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
 | C04 Worker/Helper and review | Open reconstructed product roles; existing native Helper/WorkerTasks contracts and October 4 correction are the oracle. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
@@ -1014,3 +1014,31 @@ target-only conflict/confirmed-delta transport is the foundation;
 do not add panel presence, public Internet, or AI/Worker authority
 before this boundary. Broader pack declaration admission and native
 graphical Stage rendering remain expressly incomplete.
+
+### Creator-enrolled local collaboration (C01/C02)
+
+Opt-in at new managed overlay initialization, the host proves a
+creator secret against its immutable baseline-bound digest. The
+existing private OS-owned store and unchanged source admission
+remain the authority boundary; a legacy unbound overlay cannot
+be claimed by adding the hash, nor an enrolled one by omitting or
+changing it. This is trusted local owner/caller proof, not
+third-party authorship proof or Internet authentication. Owner
+console alone issues bounded one-time invitations, distinct
+participant credentials and explicit editor/viewer transitions
+or revoke. Participant identities are stable during a process;
+role transition cancels pending negotiation and forces same-ID
+reconnect without submitting retained drafts. Scoped viewer sees
+only a selected object's plain scalar data, no rich cross-object
+schema/source/reference/history projection. Existing local
+broad/narrow draft comparison and no server panel state remain.
+Membership is intentionally ephemeral across restart; the creator
+and confirmed project data persist. Fresh admission is required.
+No LAN or Internet listener change.
+
+Remaining C01/C02: durable owner-authorized membership and
+credential retirement/reconnect, bounded scoped writer permissions
+with structural dependencies, multi-project participant management
+and real local-network transport with an approved security model.
+C03 recovery and history remain their own boundary. Do not add
+external provider or Internet collaboration prematurely.

@@ -1073,3 +1073,14 @@ Native Windows runtime is unverified.
   polls only changes, retained through Stop/return, released without
   altering Stage model. No new graphical surface or arbitrary
   callback registration is asserted.
+
+- `local-participants`: creator-enrolled exact baseline, host startup
+  token alone cannot open and wrong/omitted/changed creator enrollment
+  cannot claim an existing store. Actual independent browser invite
+  redemption, one-time token refusal, full editor/viewer and restricted
+  scalar observer catalog/delta, hidden dirty-field rebut/consent,
+  role downgrade and same-identity reconnect/upgrade, revoke of
+  pending proposal without journal change, old credential refusal,
+  parked local draft, re-admission after host restart and exact owner
+  explicit native Run. Linux ordinary-edit syscall trace, original
+  source bytes unchanged, native Windows execution remains separate.

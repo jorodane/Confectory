@@ -104,7 +104,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <header><h1>Confectory · 로컬 작업공간</h1></header>
 <p id="scope">폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
 <label>접속 토큰 <input id="token" type="password" autocomplete="off"></label>
-<button id="connect">접속</button><button id="disconnect" hidden>접속 종료</button>
+<button id="connect">접속</button><button id="join" hidden>초대 수락</button><button id="disconnect" hidden>접속 종료</button>
 <p id="status" role="status"></p>
 <main id="workspace" hidden>
 <div id="workspace-shell">
@@ -161,11 +161,21 @@ async function call(path,body){
   const result=await response.json().catch(()=>({}));
   if(!response.ok){
     const code=result.code ? ' ['+result.code+(result.nativeCode!=null?' '+result.nativeCode:'')+']' : '';
-    throw Error((result.error||'거부 '+response.status)+code);
+    const error=Error((result.error||'거부 '+response.status)+code);error.code=result.code;throw error;
   }
   return result;
 }
 function status(text){$('status').textContent=text}
+if(homeProjectId&&window.parent===window)$('join').hidden=false;
+$('join').onclick=async()=>{
+  if(connected||documents.size)return;
+  $('join').disabled=true;
+  try{
+    const response=await call('/api/join',{invitation:$('token').value});
+    $('token').value=response.token;await $('connect').onclick();
+  }catch(error){status(error.message)}
+  finally{$('join').disabled=false}
+};
 function resetHistory(){
   historyRequest++;historyCursor=null;historyBusy=false;
   $('history').hidden=true;$('history-toggle').hidden=true;
@@ -1611,7 +1621,7 @@ async function refreshDocument(row){
       // may replace an older basis. An absent/changed contract is parked.
       const compatible=fresh&&field.type===fresh.type&&fresh.canWrite&&
         (!field.typedForm||field.saved.dataKind===fresh.dataKind&&field.saved.dataType===fresh.dataType&&field.saved.dataCardinality===fresh.dataCardinality);
-      if(!compatible){field.reconnectBlocked=true;field.reconnectFresh=fresh;field.state.textContent='이전 세션 초안 보존 · 대상 변경/권한 확인 필요';continue}
+      if(!compatible){field.canWrite=false;field.reconnectBlocked=true;field.reconnectFresh=fresh;field.state.textContent='이전 세션 초안 보존 · 대상 변경/권한 확인 필요';continue}
       field.reconnectBlocked=false;field.canWrite=fresh.canWrite;field.saved=fresh;
       if(field.compoundForm?.mode.value==='call'&&field.compoundForm.boundSignature&&
         row.callCatalog.find(item=>item.id===field.compoundForm.callee.value)?.signature!==field.compoundForm.boundSignature)
@@ -2292,6 +2302,10 @@ function handleProposal(event){
   control.state.textContent=event.participant+' · 겹치는 초안';renderAffected(control);updateClosedDrafts();
 }
 function handle(event){
+  if(event.kind==='scope-refresh'){
+    const row=documents.get(event.id);if(row)void refreshDocument(row);
+    return;
+  }
   if(event.kind==='proposal'){handleProposal(event);return}
   if(event.kind==='cancelled'||event.kind==='committed'||event.kind.endsWith('-committed')){
     const control=incomingProposals.get(event.proposal);
@@ -2624,6 +2638,14 @@ async function poll(){
     }catch(error){
       if(!connected||session!==activeSession)return;
       loseConnection(error.message);
+      if(error.code==='participant_revoked'){
+        $('workspace').hidden=true;catalogEntries.clear();schemaBootstrap.clear();schemaEditBootstrap.clear();contextActions=[];projectViews=[];
+        nominalAuthoringChoices=[];functionTypeChoices=[];moduleChoices=[];moduleIds=[];resetHistory();finderSelection.clear();
+        for(const [id,row] of documents)if(!busy(row))documents.delete(id);
+        windows.clear();viewInstances.clear();$('grid').replaceChildren();
+        // Already delivered information cannot be recalled; dirty drafts remain locally parked.
+        $('objects').replaceChildren();
+      }
       break;
     }
     await new Promise(resolve=>setTimeout(resolve,200));
