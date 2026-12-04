@@ -731,3 +731,18 @@ function-only batch dispatch, no invocation from metadata edits,
 and explicit human review of mismatched contracts. Existing service
 and account trust boundaries remain; this roadmap entry is not
 permission to start a live Agent.
+
+Validation of View lifecycle implementation `24f61889` (roadmap-only
+historical projection gate `b42ca7a8`): focused lifecycle Chromium
+acceptance passed (36.6 s); uninterrupted full Linux NativeAcceptance
+**64 PASS**, 1629.2 s, 149 descendants reaped, zero remaining.
+NativeAcceptance, LocalWebProbe and LegacyDemo win-x64 cross-builds
+passed with zero warnings/errors; native Windows runtime not executed.
+15/405 local-object medians: first editable 20.25/26.75ms, six parallel
+40.85/66.85ms, warm reopen 3.25/3.45ms, durable ack 5.65/7.8ms
+(p95 759.9/705.7ms), peer visible 182.6/173.35ms. The same 226-byte
+journal frame, 132-byte Save response, zero-byte cached reopen;
+ordinary-edit syscall audit passed. These are independent regression
+samples, not a paired improvement claim. Evidence:
+`/tmp/confectory-native-approved-84d636f0caef4ee5971b89453e7eec2e/status.json`
+and `integrated-performance.json` in that directory.
