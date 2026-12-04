@@ -1284,3 +1284,17 @@ outlines, generalized coupled schema/reference/contract proposals,
 editable/inherited descriptions, shared/common memory policy and real
 authorized provider integration remain open. No direct Worker chat
 or promotion, no external messages.
+
+Validation of `34c920d3`: focused scoped Helper/Worker context
+and conversation 126.6 s; authored Worker/Blueprint/compound
+actual browser and Build/Run 109.9 s. Full uninterrupted Linux
+NativeAcceptance **75 PASS**, 2266.9 s, 179 owned descendants
+reaped, zero remaining. Ordinary Save syscall audit records zero
+compiler/project DLL/original source opens; the Worker approval and
+graph projection trace also verifies no new compiler process or
+original source access. 15/405-object median warm reopen 3.5/3.3 ms,
+six editable panels 44.4/54.75 ms, durable ack 6.8/7.3 ms,
+peer visibility 175.95/181.3 ms, 226-byte ordinary frames;
+durable ack p95 833.1/847.6 ms. Linux-only measurement.
+NativeAcceptance, LocalWebProbe, LegacyDemo win-x64 cross-builds
+passed 0 warnings/errors; Windows native runtime remains unverified.
