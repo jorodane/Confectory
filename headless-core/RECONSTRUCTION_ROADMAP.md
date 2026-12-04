@@ -662,3 +662,15 @@ handles, not declarative IDs). The current narrow renderer vocabulary
 is deliberately the existing card/table data layout; native runtime
 instances and authored renderer execution need a separate, explicitly
 authorized session rather than an automatic code path.
+
+Validation of implementation `19966e89`: expanded focused project-views
+passed (48.3 s); one intermediate test wait was corrected to tolerate the
+brief intentionally absent mirror during disabling/re-enabling a View.
+Full uninterrupted Linux NativeAcceptance **63 PASS**, 1565.3 seconds,
+147 descendants reaped and zero remaining. All three win-x64 cross-builds
+passed, zero warnings/errors; native Windows execution unverified.
+15/405-object medians: first usable 23.2/27.15ms, six parallel
+40.15/49.2ms, warm reopen 3.3/3.05ms, durable ack 6.4/5.35ms
+(p95 842/917.5ms), peer visible 178.35/178.85ms, 226-byte journal
+frames; ordinary-edit compiler/project DLL/original-source syscall audit
+passed. The median is not a latency guarantee.
