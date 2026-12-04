@@ -1329,3 +1329,18 @@ content and usage, real provider conversation/task integration and
 native platform verification. Do not restore shared private sockets,
 assume receipt means a Helper reply, or start live execution from
 settings save.
+
+Validation of `4da82658`: focused Agent browser acceptance passed
+in 73.6 seconds (6 owned descendants reaped, 0 remaining); complete
+Linux NativeAcceptance **76 PASS**, 2328.8 seconds, 184 descendants
+reaped, 0 remaining. NativeAcceptance, LocalWebProbe, LegacyDemo and
+the owned AgentVersionFixture win-x64 assembly cross-builds passed,
+zero warnings/errors. Native Windows runtime and a real installed
+external provider were not executed. Ordinary-edit syscall audit
+reported no compiler process, project DLL access or original source
+opens after readiness. 15/405-object warm reopen 4.6/3.15 ms,
+six parallel editable 41.35/52.75 ms, durable Save acknowledgment
+7.35/5.6 ms (p95 849.9/807.4 ms), peer visible 170.25/175.6 ms,
+226-byte journal frames; regression samples, not a paired speedup.
+Evidence: `/tmp/confectory-native-approved-8b815707616c4ebea498548b9db78423/status.json`
+and `integrated-performance.json` in that directory.
