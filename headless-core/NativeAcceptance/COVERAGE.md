@@ -1267,3 +1267,14 @@ Finder creation and ordinary scalar Save, explicit host-approved
 native packaged Run, restart, corrupt resource refusal and invalid
 private resource occupant refusal. No real project, external model,
 OS-native download dialog or public listener is used.
+
+`resource-layout` exercises actual two-owner Home windows, stable
+logical folder creation/destination selection, immutable original
+copy bytes, rename/move and grouped subtree removal/Undo, cycle and
+ABA refusal, stale local preview retention, old-import replay without
+resurrection, unrelated folder preservation and source-offline restart.
+It also exercises exact native source package export/restore on a
+confirmed scalar edit with the active asset hierarchy, stale/digest/tampered-byte/
+no-overwrite refusals, independent new managed history and an explicitly
+host-approved restored native Run. Neither action is a runtime asset
+binding or a private history backup.

@@ -875,6 +875,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/supervision/command",(HttpContext c,LocalSupervisionHost.Command request)=>home.Access(c,()=>home.SupervisionCommand(request)));
         app.MapGet("/home/resources",(HttpContext c,string id)=>home.Access(c,()=>home.ResourceAccess(id,state=>state.LoadResources())));
         app.MapPost("/home/resources/import",(HttpContext c,ManagedResourceLedger.ImportRequest request)=>home.Access(c,()=>home.ResourceAccess(request.Id,state=>state.ImportResource(request))));
+        app.MapPost("/home/resources/layout",(HttpContext c,ManagedResourceLedger.LayoutRequest request)=>home.Access(c,()=>home.ResourceAccess(request.Id,state=>state.ChangeResourceLayout(request))));
         app.MapPost("/home/resources/read",(HttpContext c,ManagedResourceLedger.ReadRequest request)=>home.Access(c,()=>home.ResourceAccess(request.Id,state=>state.ReadResource(request))));
         app.MapPost("/home/participants/change",(HttpContext c,ParticipantChangeRequest request)=>home.Access(c,()=>home.ChangeParticipant(request)));
         app.MapGet("/home/participants",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?Results.Json(state.Participants()):Results.NotFound()));

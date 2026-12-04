@@ -5057,8 +5057,41 @@ transaction (512 KiB), 4 MiB total, up to 64 identities. Failed
 requests retain the selected file and exact command; select again
 only after cancelling a stale draft. This data is in the separate
 managed `resources.journal`, never the admitted source or execution
-artifact. No resource migration, guest access, rich previews,
-folders, deletion or runtime asset consumption yet.
+artifact. The owner can create logical folders, select the destination
+of a new copy, rename/move by stable ID and explicitly remove a whole
+folder subtree. One Undo restores the group if no later affected
+mutation invalidates its authority; even moving away and back counts
+as a later mutation. Removal does not physically erase bytes. All
+tombstones count toward the original copy budget; folder limit 64,
+layout history 256, physical journal limit 16 MiB. No automatic
+overwrites, garbage collection, legacy resource migration, guest
+access, rich previews or runtime asset consumption.
+
+For a stopped, non-creator-enrolled managed project, the offline
+operator can produce a **native source and active asset snapshot**:
+
+```powershell
+dotnet $probe --export-local-editor-package $store $revision $resourceRevision $approval $sourceApproval $newPackageDirectory
+dotnet $probe --restore-local-editor-package $newPackageDirectory $receiptDigest $newRestoreDirectory
+```
+
+Use the exact current confirmed declaration revision, current resource
+revision, input approval, and authored source approval (or literal
+`-` when none is required). Both destinations must be new, disjoint
+directories, explicitly selected away from any original project.
+Export returns the exact digest of `package.json`; retain this
+separately. Restore checks that digest and each listed file, then emits
+a new native project, managed store and local Home catalog. Use that
+catalog with the existing Home launch command; the restored project
+starts a **new** revision history. Asset IDs, active folder hierarchy
+and bytes are preserved. There is no compilation or execution in
+either action. Run is still separately host-approved. No draft,
+historical journal, deleted asset, user/participant record, credential,
+or global Helper state is exported. A failed restore can leave an
+incomplete private destination with no published catalog; inspect it
+rather than automatically replacing it. This is a bounded source
+snapshot, not a runtime distribution package or general backup,
+migration or power-loss recovery feature.
 
 The small [Counter Studio example](../examples/CounterStudio/README.md)
 requires no AI and generates a real native project and local Home

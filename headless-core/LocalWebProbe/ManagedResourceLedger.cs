@@ -10,15 +10,28 @@ using Confectory.Headless.Core;
 internal sealed class ManagedResourceLedger : IDisposable
 {
     internal const string Name="resources.journal";
-    internal const int FileLimit=512*1024,TotalLimit=4*1024*1024,CountLimit=64,PreviewLimit=64*1024;
+    internal const int FileLimit=512*1024,TotalLimit=4*1024*1024,CountLimit=64,PreviewLimit=64*1024,FolderLimit=64,LayoutLimit=256;
+    const int PhysicalLimit=16*1024*1024;
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Item([property:JsonRequired]string Id,[property:JsonRequired]string Name,[property:JsonRequired]string Type,
         [property:JsonRequired]int Size,[property:JsonRequired]string Hash,[property:JsonRequired]long ModifiedAt,[property:JsonRequired]string Data);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record ImportRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,[property:JsonRequired]string Command,[property:JsonRequired]Item Item);
+    internal sealed record ImportRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,[property:JsonRequired]string Command,[property:JsonRequired]Item Item,string? Parent=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ReadRequest([property:JsonRequired]string Id,[property:JsonRequired]string Resource,[property:JsonRequired]string Hash);
-    sealed record Stored(Item Item,long Basis,string Command,long CreatedAt);
+    sealed record Stored(Item Item,long Basis,string Command,long CreatedAt,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Parent=null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record LayoutRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,
+        [property:JsonRequired]string Command,[property:JsonRequired]string Operation,[property:JsonRequired]string Resource,
+        string? Parent=null,string? Name=null,string? UndoOf=null);
+    sealed record Node(string Id,string Kind,string Name,string? Parent,bool Present);
+    sealed record Mutation(Node? Before,Node After);
+    sealed record Layout(string Command,long Basis,string Operation,string Resource,string? Parent,string? Name,string? UndoOf,Mutation[] Changes);
+    readonly Dictionary<string,Node> nodes=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> nodeTouched=new(StringComparer.Ordinal);
+    readonly Dictionary<string,Layout> layouts=new(StringComparer.Ordinal);
+    readonly HashSet<string> undone=new(StringComparer.Ordinal);
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     readonly TargetJournalDirectory directory;
     readonly FileStream stream;
@@ -28,13 +41,15 @@ internal sealed class ManagedResourceLedger : IDisposable
     byte[] digest=[];
     long confirmedLength;
     bool blocked;
-    static bool Id(string? id)=>id is {Length:32}&&id.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&Guid.TryParseExact(id,"N",out var value)&&value!=Guid.Empty;
+    internal static bool Id(string? id)=>id is {Length:32}&&id.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&Guid.TryParseExact(id,"N",out var value)&&value!=Guid.Empty;
     static bool Hash(string? hash)=>hash is {Length:64}&&hash.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     static string Encode(byte[] bytes)=>Convert.ToBase64String(bytes).Replace('+','-').Replace('/','_');
+    internal static bool SafeName(string? name)=>name is {Length:>=1 and <=180}&&name==name.Trim()&&name is not ("." or "..")&&
+        !name.Any(c=>c is '/' or '\\'||char.IsControl(c));
+    bool ParentAvailable(string? parent)=>parent is null||nodes.TryGetValue(parent,out var node)&&node is {Kind:"folder",Present:true};
     static byte[]? Bytes(Item? item)
     {
-        if(item is null||!Id(item.Id)||item.Name is not {Length:>=1 and <=180}||item.Name!=item.Name.Trim()||
-            item.Name is "." or ".."||item.Name.Any(c=>c is '/' or '\\'||char.IsControl(c))||
+        if(item is null||!Id(item.Id)||!SafeName(item.Name)||
             item.Type is not {Length:<=128}||item.Type.Any(char.IsControl)||item.Size is <0 or >FileLimit||
             item.ModifiedAt is <0 or >9007199254740991||!Hash(item.Hash)||item.Data is null||item.Data.Length>((FileLimit+2)/3)*4)return null;
         try
@@ -51,19 +66,107 @@ internal sealed class ManagedResourceLedger : IDisposable
         {
             var item=value.Deserialize<Stored>(Web);
             return item is not null&&JsonElement.DeepEquals(value,JsonSerializer.SerializeToElement(item,Web))&&
-                Bytes(item.Item) is not null&&Id(item.Command)&&item.Basis>=0&&item.CreatedAt is >0 and <=3155378975999999999L?item:null;
+                Bytes(item.Item) is not null&&Id(item.Command)&&(item.Parent is null||Id(item.Parent))&&item.Basis>=0&&item.CreatedAt is >0 and <=3155378975999999999L?item:null;
         }
         catch(JsonException){return null;}
     }
-    static bool Shape(RevisionTarget target,JsonElement value)=>target.ObjectId=="resource"&&Parse(value) is { } row&&row.Item.Id==target.FieldId;
-    bool Validate(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)=>
-        commit.Author=="owner"&&commit.WorkerOrigin is null&&commit.Changes is [var change]&&
-        change.BaseVersion==0&&!state.ContainsKey(change.Target)&&Shape(change.Target,change.Value)&&
-        Parse(change.Value) is { } item&&item.Command==commit.Id.ToString("N")&&item.Basis==commit.Revision-1&&
-        items.Count<CountLimit&&total+item.Item.Size<=TotalLimit;
+    static Layout? ParseLayout(JsonElement value)
+    {
+        try
+        {
+            var row=value.Deserialize<Layout>(Web);
+            return row is not null&&JsonElement.DeepEquals(value,JsonSerializer.SerializeToElement(row,Web))&&
+                Id(row.Command)&&row.Basis>=0&&Id(row.Resource)&&row.Changes is {Length:>0 and <=CountLimit+FolderLimit}?row:null;
+        }
+        catch(JsonException){return null;}
+    }
+    static bool Shape(RevisionTarget target,JsonElement value)=>target.ObjectId switch
+    {
+        "resource"=>Parse(value) is { } row&&row.Item.Id==target.FieldId,
+        "layout"=>ParseLayout(value) is { } layout&&layout.Command==target.FieldId,
+        _=>false
+    };
+    IEnumerable<Node> Descendants(string id)
+    {
+        var pending=new Queue<string>();pending.Enqueue(id);var seen=new HashSet<string>(StringComparer.Ordinal);
+        while(pending.TryDequeue(out var parent))
+        {
+            if(!seen.Add(parent))throw new InvalidOperationException("Resource folder cycle");
+            foreach(var node in nodes.Values.Where(node=>node.Present&&node.Parent==parent).OrderBy(node=>node.Id,StringComparer.Ordinal))
+            {yield return node;pending.Enqueue(node.Id);}
+        }
+    }
+    bool ValidTopology(IEnumerable<Mutation> changes)
+    {
+        var projected=new Dictionary<string,Node>(nodes,StringComparer.Ordinal);
+        foreach(var change in changes)projected[change.After.Id]=change.After;
+        foreach(var node in projected.Values.Where(node=>node.Present))
+        {
+            var seen=new HashSet<string>(StringComparer.Ordinal){node.Id};string? parent=node.Parent;
+            while(parent is not null)
+            {
+                if(!seen.Add(parent)||!projected.TryGetValue(parent,out var ancestor)||ancestor is not {Kind:"folder",Present:true})return false;
+                parent=ancestor.Parent;
+            }
+        }
+        return true;
+    }
+    Layout? Plan(LayoutRequest request)
+    {
+        if(!Id(request.Command)||!Id(request.Resource)||request.Revision<0||layouts.Count>=LayoutLimit)return null;
+        var current=nodes.GetValueOrDefault(request.Resource);
+        Mutation[] changes;
+        switch(request.Operation)
+        {
+            case "folder" when current is null&&request.UndoOf is null&&SafeName(request.Name)&&ParentAvailable(request.Parent)&&
+                nodes.Values.Count(node=>node.Kind=="folder")<FolderLimit:
+                changes=[new(null,new(request.Resource,"folder",request.Name!,request.Parent,true))];break;
+            case "rename" when current is {Present:true}&&request.Parent is null&&request.UndoOf is null&&SafeName(request.Name)&&current.Name!=request.Name:
+                changes=[new(current,current with{Name=request.Name!})];break;
+            case "move" when current is {Present:true}&&request.Name is null&&request.UndoOf is null&&ParentAvailable(request.Parent)&&current.Parent!=request.Parent:
+                changes=[new(current,current with{Parent=request.Parent})];break;
+            case "remove" when current is {Present:true}&&request.Parent is null&&request.Name is null&&request.UndoOf is null:
+                changes=new[]{current}.Concat(current.Kind=="folder"?Descendants(current.Id):[]).Select(node=>new Mutation(node,node with{Present=false})).ToArray();break;
+            case "undo" when request.Parent is null&&request.Name is null&&request.UndoOf is { } undo&&layouts.TryGetValue(undo,out var prior)&&
+                prior.Operation!="undo"&&prior.Resource==request.Resource&&!undone.Contains(undo)&&prior.Changes.All(change=>nodes.GetValueOrDefault(change.After.Id)==change.After&&nodeTouched.GetValueOrDefault(change.After.Id)==prior.Command):
+                // Undo of folder creation is a retirement, never identity
+                // reuse. A newly added child makes this plan invalid.
+                changes=prior.Changes.Select(change=>new Mutation(change.After,change.Before??change.After with{Present=false})).ToArray();break;
+            default:return null;
+        }
+        if(!ValidTopology(changes))return null;
+        return new(request.Command,request.Revision,request.Operation,request.Resource,request.Parent,request.Name,request.UndoOf,changes);
+    }
+    bool Validate(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+    {
+        if(commit.Author!="owner"||commit.WorkerOrigin is not null||commit.Changes is not [var change]||
+            change.BaseVersion!=0||state.ContainsKey(change.Target)||!Shape(change.Target,change.Value))return false;
+        if(change.Target.ObjectId=="resource")
+        {
+            var item=Parse(change.Value)!;
+            return item.Command==commit.Id.ToString("N")&&item.Basis==commit.Revision-1&&
+                !nodes.ContainsKey(item.Item.Id)&&ParentAvailable(item.Parent)&&items.Count<CountLimit&&total+item.Item.Size<=TotalLimit;
+        }
+        var layout=ParseLayout(change.Value)!;
+        if(layout.Command!=commit.Id.ToString("N")||layout.Basis!=commit.Revision-1)return false;
+        var plan=Plan(new("",layout.Basis,layout.Command,layout.Operation,layout.Resource,layout.Parent,layout.Name,layout.UndoOf));
+        return plan is not null&&JsonElement.DeepEquals(change.Value,JsonSerializer.SerializeToElement(plan,Web));
+    }
     void Apply(RevisionCommit commit)
     {
-        var row=Parse(commit.Changes[0].Value)!;items.Add(row.Item.Id,row);total+=row.Item.Size;
+        var change=commit.Changes[0];
+        if(change.Target.ObjectId=="resource")
+        {
+            var row=Parse(change.Value)!;items.Add(row.Item.Id,row);total+=row.Item.Size;
+            nodes.Add(row.Item.Id,new(row.Item.Id,"file",row.Item.Name,row.Parent,true));nodeTouched[row.Item.Id]=row.Command;
+        }
+        else
+        {
+            var layout=ParseLayout(change.Value)!;
+            foreach(var mutation in layout.Changes){nodes[mutation.After.Id]=mutation.After;nodeTouched[mutation.After.Id]=layout.Command;}
+            layouts.Add(layout.Command,layout);
+            if(layout.UndoOf is { } prior)undone.Add(prior);
+        }
     }
     internal ManagedResourceLedger(TargetJournalDirectory directory,bool create,string scope)
     {
@@ -81,7 +184,7 @@ internal sealed class ManagedResourceLedger : IDisposable
     {
         directory.VerifyJournal(stream,Name);
         long position=stream.Position,length=stream.Length;
-        if(length>8*1024*1024||prefixLength>length)throw new IOException("Resource journal exceeds bound or lost its accepted prefix");
+        if(length>PhysicalLimit||prefixLength>length)throw new IOException("Resource journal exceeds bound or lost its accepted prefix");
         try
         {
             stream.Position=0;var bytes=new byte[(int)length];stream.ReadExactly(bytes);
@@ -99,11 +202,29 @@ internal sealed class ManagedResourceLedger : IDisposable
         try{if(!PhysicalDigest().AsSpan().SequenceEqual(digest))throw new IOException("Resource journal changed");}
         catch{blocked=true;throw;}
     }
-    static object Metadata(Stored row)=>new {row.Item.Id,row.Item.Name,row.Item.Type,row.Item.Size,row.Item.Hash,row.Item.ModifiedAt,createdAt=new DateTime(row.CreatedAt,DateTimeKind.Utc)};
-    static object Limits()=>new{fileBytes=FileLimit,totalBytes=TotalLimit,count=CountLimit,previewBytes=PreviewLimit};
-    internal static object Empty()=>new{revision=0,totalBytes=0,items=Array.Empty<object>(),limits=Limits()};
-    internal object Load(){Verify();return new{revision=journal.Revision,totalBytes=total,items=items.Values.Select(Metadata).ToArray(),limits=Limits()};}
-    internal static bool ValidRequest(ImportRequest request)=>request.Revision>=0&&Id(request.Command)&&Bytes(request.Item) is not null;
+    object Metadata(Stored row)
+    {
+        var node=nodes[row.Item.Id];return new {row.Item.Id,name=node.Name,parent=node.Parent,present=node.Present,row.Item.Type,row.Item.Size,row.Item.Hash,row.Item.ModifiedAt,createdAt=new DateTime(row.CreatedAt,DateTimeKind.Utc)};
+    }
+    static object Limits()=>new{fileBytes=FileLimit,totalBytes=TotalLimit,count=CountLimit,previewBytes=PreviewLimit,folders=FolderLimit,layoutChanges=LayoutLimit};
+    internal static object Empty()=>new{revision=0,totalBytes=0,items=Array.Empty<object>(),folders=Array.Empty<object>(),undo=Array.Empty<object>(),limits=Limits()};
+    internal object Load()
+    {
+        Verify();
+        return new{revision=journal.Revision,totalBytes=total,items=items.Values.Where(row=>nodes[row.Item.Id].Present).Select(Metadata).ToArray(),
+            folders=nodes.Values.Where(node=>node is {Kind:"folder",Present:true}).Select(node=>new{node.Id,node.Name,node.Parent}).ToArray(),
+            undo=layouts.Values.Reverse().Where(row=>row.Operation!="undo"&&!undone.Contains(row.Command)&&
+                Plan(new("",journal.Revision,Guid.NewGuid().ToString("N"),"undo",row.Resource,UndoOf:row.Command)) is not null)
+                .Take(24).Select(row=>new{row.Command,row.Resource,row.Operation,name=row.Changes[0].After.Name,affected=row.Changes.Length}).ToArray(),limits=Limits()};
+    }
+    internal static bool ValidRequest(ImportRequest request)=>request.Revision>=0&&Id(request.Command)&&Bytes(request.Item) is not null&&(request.Parent is null||Id(request.Parent));
+    void Commit(Guid command,RevisionTarget target,JsonElement value)
+    {
+        // Conservatively reserve framing/commit metadata before writing.
+        if(confirmedLength+JsonSerializer.SerializeToUtf8Bytes(value).Length+2048>PhysicalLimit)throw new InvalidOperationException("Resource journal budget reached");
+        journal.Commit(command,"owner",[new(target,0,value)]);
+        try{digest=PhysicalDigest(confirmedLength,digest);confirmedLength=stream.Length;}catch{blocked=true;throw;}
+    }
     internal object Import(ImportRequest request)
     {
         Verify();
@@ -111,21 +232,37 @@ internal sealed class ManagedResourceLedger : IDisposable
         Guid command=Guid.ParseExact(request.Command,"N");
         if(journal.Find(command) is { } prior)
         {
-            var previous=Parse(prior.Changes[0].Value)!;
-            if(previous.Basis!=request.Revision||previous.Item!=request.Item)throw new InvalidOperationException("Resource command already used");
+            var previous=prior.Changes[0].Target.ObjectId=="resource"?Parse(prior.Changes[0].Value):null;
+            if(previous is null||previous.Basis!=request.Revision||previous.Item!=request.Item||previous.Parent!=request.Parent)throw new InvalidOperationException("Resource command already used");
             return new{revision=journal.Revision,item=Metadata(previous),replayed=true};
         }
-        if(request.Revision!=journal.Revision||items.ContainsKey(request.Item.Id)||items.Count>=CountLimit||total+request.Item.Size>TotalLimit)
-            throw new InvalidOperationException("Stale resource revision, duplicate ID or storage budget");
-        var row=new Stored(request.Item,request.Revision,request.Command,DateTime.UtcNow.Ticks);
-        journal.Commit(command,"owner",[new(new("resource",request.Item.Id),0,JsonSerializer.SerializeToElement(row,Web))]);
-        try{digest=PhysicalDigest(confirmedLength,digest);confirmedLength=stream.Length;}catch{blocked=true;throw;}
+        if(request.Revision!=journal.Revision||nodes.ContainsKey(request.Item.Id)||!ParentAvailable(request.Parent)||items.Count>=CountLimit||total+request.Item.Size>TotalLimit)
+            throw new InvalidOperationException("Stale resource revision, duplicate ID, invalid folder or storage budget");
+        var row=new Stored(request.Item,request.Revision,request.Command,DateTime.UtcNow.Ticks,request.Parent);
+        Commit(command,new("resource",request.Item.Id),JsonSerializer.SerializeToElement(row,Web));
         return new{revision=journal.Revision,item=Metadata(row),replayed=false};
+    }
+    internal static bool ValidInitialLayout(LayoutRequest request)=>request.Revision==0&&request.Operation=="folder"&&request.Parent is null&&request.UndoOf is null&&SafeName(request.Name)&&Id(request.Resource)&&Id(request.Command);
+    internal object ChangeLayout(LayoutRequest request)
+    {
+        Verify();
+        if(!Id(request.Command))throw new InvalidOperationException("Exact resource command required");
+        var command=Guid.ParseExact(request.Command,"N");
+        if(journal.Find(command) is { } prior)
+        {
+            var stored=prior.Changes[0].Target.ObjectId=="layout"?ParseLayout(prior.Changes[0].Value):null;
+            if(stored is null||stored.Basis!=request.Revision||stored.Operation!=request.Operation||stored.Resource!=request.Resource||
+                stored.Parent!=request.Parent||stored.Name!=request.Name||stored.UndoOf!=request.UndoOf)throw new InvalidOperationException("Resource command already used");
+            return new{revision=journal.Revision,replayed=true,affected=stored.Changes.Length};
+        }
+        if(request.Revision!=journal.Revision||Plan(request) is not { } plan)throw new InvalidOperationException("Stale or invalid resource layout, dependency or budget");
+        Commit(command,new("layout",request.Command),JsonSerializer.SerializeToElement(plan,Web));
+        return new{revision=journal.Revision,replayed=false,affected=plan.Changes.Length};
     }
     internal object Read(ReadRequest request)
     {
         Verify();
-        if(!Id(request.Resource)||!Hash(request.Hash)||!items.TryGetValue(request.Resource,out var row)||row.Item.Hash!=request.Hash)
+        if(!Id(request.Resource)||!Hash(request.Hash)||!items.TryGetValue(request.Resource,out var row)||!nodes[request.Resource].Present||row.Item.Hash!=request.Hash)
             throw new InvalidOperationException("Exact current resource identity required");
         string? preview=null;var bytes=Bytes(row.Item)!;
         if(bytes.Length<=PreviewLimit)
@@ -134,6 +271,17 @@ internal sealed class ManagedResourceLedger : IDisposable
             catch(DecoderFallbackException){}
         }
         return new{item=Metadata(row),data=row.Item.Data,encoding="base64url",preview};
+    }
+    internal sealed record FolderCopy(string Id,string Name,string? Parent);
+    internal sealed record FileCopy(Item Item,string Name,string? Parent);
+    internal sealed record ExportCopy(long Revision,FolderCopy[] Folders,FileCopy[] Files);
+    internal ExportCopy Export(long revision)
+    {
+        Verify();if(revision!=journal.Revision)throw new InvalidOperationException("Exact current resource revision required");
+        return new(revision,nodes.Values.Where(node=>node is {Kind:"folder",Present:true}).OrderBy(node=>node.Id,StringComparer.Ordinal)
+            .Select(node=>new FolderCopy(node.Id,node.Name,node.Parent)).ToArray(),
+            items.Values.Where(row=>nodes[row.Item.Id].Present).OrderBy(row=>row.Item.Id,StringComparer.Ordinal)
+                .Select(row=>new FileCopy(row.Item,nodes[row.Item.Id].Name,nodes[row.Item.Id].Parent)).ToArray());
     }
     public void Dispose()=>stream.Dispose();
 }

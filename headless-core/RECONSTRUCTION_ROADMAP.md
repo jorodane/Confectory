@@ -81,7 +81,7 @@ the previous narrow scope's evidence and regression are known.
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval and nominal information value binding/manual compound inputs; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
-| B07 material/resource files and folders — V6 | Partial verified local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Folder classification/name/move/delete/Undo and richer renderers, native legacy resource migration/export and runtime material consumption; separate guest permissions and actual native OS drop/download. No original path writes. |
+| B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, native legacy resource migration and runtime material consumption; separate guest permissions and actual native OS drop/download. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
@@ -1736,10 +1736,32 @@ after verifying ID/size/hash. No HTML/image/archive/Office/PDF/3D
 execution is introduced. Draft File and exact request stay client-side
 until explicit submit, failure retains them, and stale revision
 does not auto-rebase. Project switching and auxiliary panel
-closure leave other inputs intact. No folder/move/rename/delete/
-Undo/edit, legacy resource import, shared guest permission, runtime
-asset consumption/export or physical OS-native drag/download
-dialog verification is claimed in this initial scope.
+closure leave other inputs intact. Logical folders have stable independent IDs and parent edges; import
+captures the selected destination. Explicit rename/move and subtree
+removal are small metadata events, not repeated copy bytes. Removed
+copies remain immutable tombstones counted against the storage budget.
+Undo checks exact latest mutations (including ABA changes); independent
+changes survive, and cycle, missing parent, stale revision and orphan
+cases fail closed. Folder limit 64, layout history 256 commands and
+physical resource journal limit 16 MiB. No garbage collection is
+implied. The native ProjectResources contract has no established typed
+runtime asset binding; no new one is invented.
+
+The explicit local editor package path reconstructs native declaration
+files at an exact approved confirmed revision, with a separately exact
+resource revision. It includes active copied assets and folder edges,
+not private drafts, history, deleted copies, credentials, participant
+identities, or a runtime executable. A manifest binds every included
+byte to the operator-selected receipt digest. Restore accepts only a
+fresh disjoint directory and original project bytes are never written.
+It creates native source and a new managed store/catalog (new revision
+history); the catalog is published last. Creator-enrolled export is
+not admitted by this offline path; no authority or collaboration
+migration is implied. Partial destination after failure cannot be
+opened through a published catalog and is not silently cleaned up.
+No legacy `resources.v1.json` migration, guest asset permission,
+power-failure guarantee, runtime asset use or OS-native drag/download
+dialog verification is claimed.
 
 `--prepare-local-editor-example NEW_DIRECTORY` generates a
 self-contained native Counter Studio source with the existing .NET

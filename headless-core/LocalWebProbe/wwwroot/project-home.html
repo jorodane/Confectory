@@ -87,7 +87,13 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <div id="resource-drop"><label>파일 선택 <input id="resource-file" type="file"></label> 또는 여기에 파일 하나를 놓기</div>
 <p id="resource-draft"></p><button id="resource-import" disabled>사본 보관</button><button id="resource-cancel" disabled>선택 취소</button>
 <div class="helper-row"><input id="resource-search" placeholder="이름 검색" aria-label="자료 검색"><button id="resource-refresh">목록 갱신</button><small id="resource-usage"></small></div>
-<div id="resource-list"></div><p id="resource-selected"></p><button id="resource-download" disabled>원본 바이트 내려받기</button>
+<div class="helper-row"><label>폴더 <select id="resource-folder"></select></label><button id="resource-up">상위</button></div>
+<div id="resource-list"></div><p id="resource-selected"></p>
+<div class="helper-row"><button id="resource-folder-open">선택 폴더 열기</button><label>이름 <input id="resource-layout-name" maxlength="180"></label><button id="resource-new-folder">새 폴더</button><button id="resource-rename">이름 변경</button></div>
+<div class="helper-row"><label>이동 위치 <select id="resource-move-parent"></select></label><button id="resource-move">이동</button><button id="resource-remove">삭제</button></div>
+<div class="helper-row"><label>되돌릴 변경 <select id="resource-undo-choice"></select></label><button id="resource-undo">되돌리기</button></div>
+<p id="resource-layout-preview"></p><button id="resource-layout-confirm" disabled>변경 확정</button><button id="resource-layout-cancel" disabled>변경 취소</button>
+<button id="resource-download" disabled>원본 바이트 내려받기</button>
 <pre id="resource-preview"></pre><p id="resource-status" role="status"></p>
 </aside>
 <aside id="participant-panel" hidden aria-label="참여자"><strong>프로젝트 참여자 · 호스트 관리</strong> <button id="participant-panel-close">닫기</button><div id="participant-list"></div>
@@ -644,39 +650,78 @@ async function resourceDigest(bytes){return [...new Uint8Array(await crypto.subt
 function resourceEncode(bytes){let text='';for(let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(text).replaceAll('+','-').replaceAll('/','_')}
 function resourceDecode(text){const raw=atob(text.replaceAll('-','+').replaceAll('_','/'));return Uint8Array.from(raw,c=>c.charCodeAt(0))}
 function resourceId(){return crypto.randomUUID().replaceAll('-','')}
+function resourceFolders(editor){return editor.resources?.folders||[]}
+function resourceNode(editor,id){return resourceFolders(editor).find(row=>row.id===id)||editor.resources?.items.find(row=>row.id===id)}
+function resourcePath(editor,id){
+  const names=[],seen=new Set();while(id&&!seen.has(id)){seen.add(id);const node=resourceFolders(editor).find(row=>row.id===id);if(!node)break;names.unshift(node.name);id=node.parent}
+  return names.length?'Project / '+names.join(' / '):'Project';
+}
+function resourceOptions(select,key,options,value){
+  if(select.dataset.key!==key){select.dataset.key=key;select.replaceChildren(...options.map(([id,label])=>new Option(label,id)))}
+  if(select.value!==(value||''))select.value=value||'';
+}
+function resourceSubtree(editor,id){
+  const all=[...(editor.resources?.folders||[]),...(editor.resources?.items||[])],seen=new Set([id]);
+  for(let changed=true;changed;){changed=false;for(const row of all)if(row.parent&&seen.has(row.parent)&&!seen.has(row.id)){seen.add(row.id);changed=true}}
+  return seen;
+}
 function renderResources(editor){
   $('resource-panel').hidden=!editor.resourceOpen;
   if(!editor.resourceOpen)return;
-  const data=editor.resources,draft=editor.resourceDraft;
+  const data=editor.resources,draft=editor.resourceDraft,layout=editor.resourceLayoutDraft,folders=resourceFolders(editor),busy=!!editor.resourceSending;
+  if(editor.resourceFolder&&!folders.some(row=>row.id===editor.resourceFolder))editor.resourceFolder=null;
+  const folder=editor.resourceFolder||null;
   if($('resource-file').dataset.owner!==editor.id){$('resource-file').dataset.owner=editor.id;$('resource-file').value=''}
   if($('resource-search').dataset.owner!==editor.id){$('resource-search').dataset.owner=editor.id;$('resource-search').value=editor.resourceSearch||''}
-  $('resource-draft').textContent=draft?draft.file.name+' · '+draft.file.size+' B · 기준 r'+draft.revision:'선택된 파일 없음';
-  $('resource-import').disabled=!draft||!!editor.resourceSending||!data;$('resource-cancel').disabled=!draft||!!editor.resourceSending;
-  $('resource-file').disabled=!data||!!editor.resourceSending;$('resource-refresh').disabled=!!editor.resourceSending;
-  $('resource-usage').textContent=data?'r'+data.revision+' · '+data.items.length+' / '+data.limits.count+' · '+data.totalBytes+' B':'목록 확인 필요';
-  const query=(editor.resourceSearch||'').trim().toLowerCase(),items=(data?.items||[]).filter(item=>item.name.toLowerCase().includes(query));
-  const key=JSON.stringify([editor.id,items,editor.resourceSelected]);
+  if($('resource-layout-name').dataset.owner!==editor.id){$('resource-layout-name').dataset.owner=editor.id;$('resource-layout-name').value=editor.resourceLayoutName||''}
+  $('resource-draft').textContent=draft?draft.file.name+' · '+draft.file.size+' B · '+resourcePath(editor,draft.parent)+' · 기준 r'+draft.revision:'선택된 파일 없음';
+  $('resource-import').disabled=!draft||busy||!data||!!layout;$('resource-cancel').disabled=!draft||busy;
+  $('resource-file').disabled=!data||busy||!!layout;$('resource-refresh').disabled=busy;
+  $('resource-usage').textContent=data?'r'+data.revision+' · '+data.items.length+' / '+data.limits.count+' · '+data.totalBytes+' B (복원 보관 포함)':'목록 확인 필요';
+  const folderOptions=[['','Project'],...folders.map(row=>[row.id,resourcePath(editor,row.id)])];
+  resourceOptions($('resource-folder'),JSON.stringify([editor.id,folderOptions]),folderOptions,folder);$('resource-up').disabled=!folder;
+  const moveOptions=folderOptions.filter(([id])=>!id||!editor.resourceSelected||!resourceSubtree(editor,editor.resourceSelected).has(id));
+  if(!moveOptions.some(([id])=>id===(editor.resourceMoveParent||'')))editor.resourceMoveParent=null;
+  resourceOptions($('resource-move-parent'),JSON.stringify([editor.id,moveOptions]),moveOptions,editor.resourceMoveParent);
+  const query=(editor.resourceSearch||'').trim().toLowerCase(),items=(data?.items||[]).filter(item=>item.parent===folder&&item.name.toLowerCase().includes(query));
+  const visibleFolders=folders.filter(item=>item.parent===folder&&item.name.toLowerCase().includes(query));
+  const key=JSON.stringify([editor.id,visibleFolders,items,editor.resourceSelected]);
   if($('resource-list').dataset.key!==key){
-    $('resource-list').dataset.key=key;$('resource-list').replaceChildren(...items.map(item=>{
-      const row=button(item.name+' · '+item.size+' B · '+(item.type||'파일'),()=>readResource(editor,item));row.dataset.resourceId=item.id;row.setAttribute('aria-pressed',String(editor.resourceSelected===item.id));return row;
+    $('resource-list').dataset.key=key;$('resource-list').replaceChildren(...visibleFolders.map(item=>{
+      const row=button('폴더 · '+item.name,()=>{editor.resourceSelected=item.id;editor.resourceRead=null;editor.resourceReadEpoch=(editor.resourceReadEpoch||0)+1;editor.resourceLayoutName=item.name;$('resource-layout-name').value=item.name;renderResources(editor)});
+      row.dataset.resourceFolderId=item.id;row.setAttribute('aria-pressed',String(editor.resourceSelected===item.id));return row;
+    }),...items.map(item=>{
+      const row=button(item.name+' · '+item.size+' B · '+(item.type||'파일'),()=>{editor.resourceLayoutName=item.name;$('resource-layout-name').value=item.name;void readResource(editor,item)});
+      row.dataset.resourceId=item.id;row.setAttribute('aria-pressed',String(editor.resourceSelected===item.id));return row;
     }));
   }
-  const read=editor.resourceRead;
-  $('resource-selected').textContent=read?read.item.name+' · '+read.item.hash:'자료를 선택하세요.';
+  const read=editor.resourceRead,node=resourceNode(editor,editor.resourceSelected),isFolder=folders.some(row=>row.id===editor.resourceSelected);
+  $('resource-selected').textContent=node?(isFolder?'폴더 · ':'자료 · ')+node.name+(read?' · '+read.item.hash:''):'자료를 선택하세요.';
   $('resource-preview').textContent=read?read.preview??'이 형식/크기는 메타데이터와 원본 바이트만 지원합니다.':'';
-  $('resource-download').disabled=!read||!!editor.resourceSending;
+  $('resource-download').disabled=!read||busy;
+  $('resource-folder-open').disabled=!isFolder||busy;
+  const editing=!!data&&!busy&&!layout&&!draft;
+  for(const id of ['resource-new-folder','resource-layout-name'])$(id).disabled=!editing;
+  for(const id of ['resource-rename','resource-move','resource-remove','resource-move-parent'])$(id).disabled=!editing||!node;
+  const undoOptions=(data?.undo||[]).map(row=>[row.command,row.operation+' · '+row.name+' · '+row.affected+'개']);
+  if(!undoOptions.some(([id])=>id===editor.resourceUndoChoice))editor.resourceUndoChoice=undoOptions[0]?.[0]||'';
+  resourceOptions($('resource-undo-choice'),JSON.stringify([editor.id,undoOptions]),undoOptions,editor.resourceUndoChoice);
+  $('resource-undo-choice').disabled=!editing||!undoOptions.length;$('resource-undo').disabled=!editing||!editor.resourceUndoChoice;
+  $('resource-layout-preview').textContent=layout?layout.label+' · 기준 r'+layout.revision+' · 원본 바이트는 보존됩니다.':'';
+  $('resource-layout-confirm').disabled=!layout||busy;$('resource-layout-cancel').disabled=!layout||busy;
   $('resource-status').textContent=editor.resourceStatus||'';
 }
 async function refreshResources(editor){
   const epoch=editor.resourceEpoch=(editor.resourceEpoch||0)+1;
-  try{const data=await request('/home/resources?id='+encodeURIComponent(editor.id));if(epoch===editor.resourceEpoch&&editors.get(editor.id)===editor){editor.resources=data;if(editor.resourceSelected&&!data.items.some(x=>x.id===editor.resourceSelected)){editor.resourceSelected=null;editor.resourceRead=null}}}
+  try{const data=await request('/home/resources?id='+encodeURIComponent(editor.id));if(epoch===editor.resourceEpoch&&editors.get(editor.id)===editor){editor.resources=data;if(editor.resourceSelected&&!resourceNode(editor,editor.resourceSelected)){editor.resourceSelected=null;editor.resourceRead=null;editor.resourceReadEpoch=(editor.resourceReadEpoch||0)+1}
+      const node=resourceNode(editor,editor.resourceSelected);if(editor.resourceRead&&(!node||node.name!==editor.resourceRead.item.name||node.parent!==editor.resourceRead.item.parent)){editor.resourceRead=null;editor.resourceReadEpoch=(editor.resourceReadEpoch||0)+1}}}
   catch(error){if(epoch===editor.resourceEpoch){editor.resourceStatus=error.message;editor.resources=null;editor.resourceRead=null;editor.resourceReadEpoch=(editor.resourceReadEpoch||0)+1}}
   if(selected===editor.id)renderResources(editor);
 }
 function selectResourceFile(editor,file){
-  if(!editor?.resources||editor.resourceSending||!file)return;
+  if(!editor?.resources||editor.resourceSending||editor.resourceLayoutDraft||!file)return;
   if(file.size>editor.resources.limits.fileBytes){editor.resourceStatus='파일 크기 한도 초과 · 기존 선택 보존';renderResources(editor);return}
-  editor.resourceDraft={file,id:resourceId(),command:resourceId(),revision:editor.resources.revision};editor.resourceStatus='선택됨 · 아직 보관하지 않음';renderResources(editor);
+  editor.resourceDraft={file,id:resourceId(),command:resourceId(),revision:editor.resources.revision,parent:editor.resourceFolder||null};editor.resourceStatus='선택됨 · 아직 보관하지 않음';renderResources(editor);
 }
 $('resource-toggle').onclick=async()=>{
   const editor=editors.get(selected);if(!editor)return;editor.resourceOpen=!editor.resourceOpen;
@@ -690,12 +735,48 @@ $('resource-drop').ondragover=event=>event.preventDefault();
 $('resource-drop').ondrop=event=>{event.preventDefault();const editor=editors.get(selected);if(event.dataTransfer.files.length===1)selectResourceFile(editor,event.dataTransfer.files[0]);else if(editor){editor.resourceStatus='파일 하나만 선택하세요.';renderResources(editor)}};
 $('resource-search').oninput=()=>{const editor=editors.get(selected);if(editor){editor.resourceSearch=$('resource-search').value;renderResources(editor)}};
 $('resource-cancel').onclick=()=>{const editor=editors.get(selected);if(editor&&!editor.resourceSending){editor.resourceDraft=null;editor.resourceStatus='선택 취소 · 보관본은 그대로';renderResources(editor)}};
+function resourceNavigate(editor,folder){
+  editor.resourceFolder=folder||null;editor.resourceSelected=null;editor.resourceRead=null;editor.resourceReadEpoch=(editor.resourceReadEpoch||0)+1;renderResources(editor);
+}
+$('resource-folder').onchange=()=>{const editor=editors.get(selected);if(editor)resourceNavigate(editor,$('resource-folder').value)};
+$('resource-up').onclick=()=>{const editor=editors.get(selected);if(editor)resourceNavigate(editor,resourceNode(editor,editor.resourceFolder)?.parent)};
+$('resource-folder-open').onclick=()=>{const editor=editors.get(selected);if(editor)resourceNavigate(editor,editor.resourceSelected)};
+$('resource-layout-name').oninput=()=>{const editor=editors.get(selected);if(editor)editor.resourceLayoutName=$('resource-layout-name').value};
+$('resource-move-parent').onchange=()=>{const editor=editors.get(selected);if(editor)editor.resourceMoveParent=$('resource-move-parent').value||null};
+$('resource-undo-choice').onchange=()=>{const editor=editors.get(selected);if(editor)editor.resourceUndoChoice=$('resource-undo-choice').value};
+function stageResourceLayout(editor,operation){
+  if(!editor?.resources||editor.resourceSending||editor.resourceDraft||editor.resourceLayoutDraft)return;
+  const node=resourceNode(editor,editor.resourceSelected),name=editor.resourceLayoutName||'',parent=editor.resourceMoveParent||null;
+  const request={id:editor.id,revision:editor.resources.revision,command:resourceId(),operation,resource:editor.resourceSelected,parent:null,name:null,undoOf:null};
+  let label;
+  if(operation==='folder'){request.resource=resourceId();request.parent=editor.resourceFolder||null;request.name=name;label='새 폴더 '+name+' · '+resourcePath(editor,request.parent)}
+  else if(operation==='undo'){const prior=editor.resources.undo.find(row=>row.command===editor.resourceUndoChoice);if(!prior)return;request.resource=prior.resource;request.undoOf=prior.command;label='되돌리기 '+prior.operation+' · '+prior.name+' · '+prior.affected+'개'}
+  else if(!node)return;
+  else if(operation==='rename'){request.name=name;label=node.name+' → '+name}
+  else if(operation==='move'){request.parent=parent;label=node.name+' → '+resourcePath(editor,parent)}
+  else if(operation==='remove')label='삭제 '+node.name+' · '+resourceSubtree(editor,node.id).size+'개 (하위 포함)';
+  else return;
+  editor.resourceLayoutDraft={...request,label};editor.resourceStatus='변경 내용을 확인하세요.';renderResources(editor);
+}
+for(const [id,operation] of [['resource-new-folder','folder'],['resource-rename','rename'],['resource-move','move'],['resource-remove','remove'],['resource-undo','undo']])
+  $(id).onclick=()=>stageResourceLayout(editors.get(selected),operation);
+$('resource-layout-cancel').onclick=()=>{const editor=editors.get(selected);if(editor&&!editor.resourceSending){editor.resourceLayoutDraft=null;editor.resourceStatus='변경 취소';renderResources(editor)}};
+$('resource-layout-confirm').onclick=async()=>{
+  const editor=editors.get(selected),draft=editor?.resourceLayoutDraft;if(!draft||editor.resourceSending)return;
+  editor.resourceSending=true;editor.resourceEpoch=(editor.resourceEpoch||0)+1;renderProject(editor);
+  try{
+    const {label,...requestBody}=draft,result=await request('/home/resources/layout',requestBody);
+    if(editor.resourceLayoutDraft===draft){editor.resourceLayoutDraft=null;editor.resourceStatus='변경 확정 · '+result.affected+'개 · r'+result.revision}
+    await refreshResources(editor);
+  }catch(error){editor.resourceStatus=error.message+' · 요청 유지'}
+  finally{editor.resourceSending=false;if(selected===editor.id)renderProject(editor)}
+};
 $('resource-import').onclick=async()=>{
   const editor=editors.get(selected),draft=editor?.resourceDraft;if(!draft||editor.resourceSending)return;
   editor.resourceSending=true;editor.resourceStatus='사본 보관 중';editor.resourceEpoch=(editor.resourceEpoch||0)+1;renderProject(editor);
   try{
     if(!draft.item){const bytes=new Uint8Array(await draft.file.arrayBuffer());draft.item={id:draft.id,name:draft.file.name,type:draft.file.type,size:bytes.length,hash:await resourceDigest(bytes),modifiedAt:draft.file.lastModified,data:resourceEncode(bytes)}}
-    const receipt=await request('/home/resources/import',{id:editor.id,revision:draft.revision,command:draft.command,item:draft.item});
+    const receipt=await request('/home/resources/import',{id:editor.id,revision:draft.revision,command:draft.command,item:draft.item,parent:draft.parent});
     if(editor.resourceDraft===draft){editor.resourceDraft=null;editor.resourceStatus='확정 보관 · r'+receipt.revision}
     await refreshResources(editor);
   }catch(error){editor.resourceStatus=error.message+' · 선택과 요청 유지'}
@@ -1001,8 +1082,8 @@ $('build').onclick=()=>requestRun(false);$('run').onclick=()=>requestRun(true);$
 $('logs-toggle').onclick=()=>{const editor=editors.get(selected);if(editor){editor.logs=!editor.logs;$('logs').hidden=!editor.logs;renderProject(editor)}};
 $('stop').onclick=async()=>{const editor=editors.get(selected),active=editor?.jobs.find(j=>!['completed','failed','cancelled'].includes(j.state));if(!active)return;
   try{await request('/home/stop',{job:active.id});status('실행 중지 요청')}catch(error){status(error.message)}};
-$('project-close').onclick=()=>{const editor=editors.get(selected);if(editor?.resourceDraft){status('자료 선택을 보관하거나 취소한 후 닫으세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
-$('project-checkpoint-close').onclick=()=>{const editor=editors.get(selected);if(editor?.resourceDraft){status('자료 선택은 초안 저널 대상이 아닙니다. 보관하거나 취소하세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id,keepDrafts:true},location.origin)};
+$('project-close').onclick=()=>{const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft){status('자료 선택을 보관하거나 취소한 후 닫으세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
+$('project-checkpoint-close').onclick=()=>{const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft){status('자료 선택은 초안 저널 대상이 아닙니다. 보관하거나 취소하세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id,keepDrafts:true},location.origin)};
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-chat-unread'){editor.chatUnread=Math.max(0,Number(event.data.count)||0);updateTabJobs()}
@@ -1017,7 +1098,7 @@ window.addEventListener('message',event=>{
 });
 window.addEventListener('beforeunload',event=>{
   // Child documents hold local drafts. Never auto-save on navigation.
-  if([...editors.values()].some(editor=>{if(editor.resourceDraft||editor.resourceSending)return true;try{return editor.frame.contentWindow.closeNeedsWarning()}catch{return true}})){event.preventDefault();event.returnValue=''}
+  if([...editors.values()].some(editor=>{if(editor.resourceDraft||editor.resourceLayoutDraft||editor.resourceSending)return true;try{return editor.frame.contentWindow.closeNeedsWarning()}catch{return true}})){event.preventDefault();event.returnValue=''}
 });
 </script>
 </html>

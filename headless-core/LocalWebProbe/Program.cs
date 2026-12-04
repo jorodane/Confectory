@@ -44,6 +44,19 @@ if(args is ["--execute-home-context-snapshot",var contextStore,var contextRevisi
     OverlayBuild.Reconstruct(contextStore,contextRev,contextApproval,true,contextTarget,contextSource=="-"?null:contextSource,contextSnapshot,context);
     return;
 }
+if(args.FirstOrDefault()=="--export-local-editor-package")
+{
+    if(args is not [_,var exportStore,var revisionText,var resourceText,var approval,var sourceApproval,var destination]||
+        !long.TryParse(revisionText,out long revision)||revision<0||!long.TryParse(resourceText,out long resourceRevision)||resourceRevision<0)
+        throw new ArgumentException("Usage: --export-local-editor-package STORE REVISION RESOURCE_REVISION APPROVAL SOURCE_APPROVAL_OR_DASH NEW_DIRECTORY");
+    OverlayBuild.Reconstruct(exportStore,revision,approval,execute:false,target:"portable",sourceApproval:sourceApproval=="-"?null:sourceApproval,packageDirectory:destination,resourceRevision:resourceRevision);
+    return;
+}
+if(args.FirstOrDefault()=="--restore-local-editor-package")
+{
+    if(args is not [_,var package,var digest,var destination])throw new ArgumentException("Usage: --restore-local-editor-package PACKAGE EXACT_DIGEST NEW_DIRECTORY");
+    LocalEditorPackage.Restore(package,digest,destination);return;
+}
 if(args.FirstOrDefault()=="--prepare-local-editor-example")
 {
     if(args is not [_,var exampleDirectory])throw new ArgumentException("Usage: --prepare-local-editor-example NEW_DIRECTORY");

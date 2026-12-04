@@ -2173,6 +2173,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return (resources??Resources(true)!).Import(request);
         }
     }
+    internal object ChangeResourceLayout(ManagedResourceLedger.LayoutRequest request)
+    {
+        lock(gate)
+        {
+            var resources=Resources(false);
+            if(resources is null&&!ManagedResourceLedger.ValidInitialLayout(request))throw new InvalidOperationException("No managed resource layout");
+            return (resources??Resources(true)!).ChangeLayout(request);
+        }
+    }
     internal object ReadResource(ManagedResourceLedger.ReadRequest request)
     {lock(gate)return (Resources(false)??throw new InvalidOperationException("No managed resource copy")).Read(request);}
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest);
