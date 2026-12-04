@@ -809,3 +809,50 @@ zero cached reopen network bytes. Separate regression samples, not
 a paired improvement claim. Evidence:
 `/tmp/confectory-native-approved-00b5d96332c341788925eecbc6333cb8/status.json`
 and `integrated-performance.json` in the same directory.
+
+
+Host-selected native pack configuration (A01/B01/B08):
+new host console command names exact project slot and expected
+confirmed revision. One previously captured, explicitly selected
+isolated entry pack can be registered-only, disabled, installed
+with an exact native direct dependency or explicitly selected as
+the entry. The selected approved target subset is recorded in the
+same atomic journal target. No arbitrary path, download, source
+migration or client role grant. Ordinary edits/drafts remain
+independent; full-role readers see approved candidate status and
+settings from the confirmed configuration. Browser cannot propose
+or submit the host target. Replay reads the existing baseline
+and journal, no original source. Explicit Build writes the native
+manifest in a private tree, independently parses/verifies it and
+requires the configured target. The host approval inspection names
+the actual candidate/version, effective entry, mode and target
+set; execution remains separate exact approval of that snapshot.
+
+Current boundary: candidate registry locator and every source byte
+must be within the already approved captured root; dependency must
+be unused before activation and structurally isolated (one direct
+zero-argument int/void function and matching common C# provider).
+This is not general new-pack import into an existing store, package
+version/update/installation management or arbitrary external
+contracts. No new writable cross-pack capability is inferred from
+the configuration. Source catalog remembers an inactive approved
+candidate as read-only rather than pretending it is installed.
+
+Native runtime Stage integration (A13/B08): allow admitted native
+stage composition declarations as read-only semantic catalog
+metadata, without inventing declaration-to-live-handle mapping.
+The actual existing Stage, RuntimeBase, RealTimeUpdate,
+ProjectExecution and FileStream pack contracts run through the
+original Builder under explicit host approval. The trusted
+fixture uses the original StageLab scoped provider selections,
+two isolated scalar instances, explicit Enter/Stop/Close and
+stale epoch handling, preserved return and value initialized from
+confirmed native object field. No special host emulation of Stage
+or auto execution on editing. Capture inactive external Android/
+browser C# variants and allow shared alternate locator only on
+one external implementation; actual target choices remain the
+original admitted .NET portable/Windows/Linux mapping. No editable
+shared path or new Android/browser execution support. Runtime
+interaction/graphics/hosted instance control, general Stage
+declaration authoring, external launches and mod loading remain
+separate future gates.

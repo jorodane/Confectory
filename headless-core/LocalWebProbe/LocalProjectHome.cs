@@ -17,7 +17,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record OpenRequest([property:JsonRequired]string Id);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -118,6 +118,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
                 approval=entry.Approval!;
             }
+            if(entry.ConfigurationPack is { } pack&&!Regex.IsMatch(pack,@"\A[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*\z",RegexOptions.CultureInvariant))throw new InvalidDataException("Qualified local configuration pack required");
             slots.Add(entry.Id,new(entry with {Root=root,Store=store,ProjectFile=projectFile},approval));
         }
         catalogKey=JsonData.Digest(slots.Values.OrderBy(slot=>slot.Project.Id,StringComparer.Ordinal).Select(slot=>new{slot.Project.Id,slot.Project.Store}).ToArray());
@@ -309,6 +310,20 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 string[] args=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
                 if(args is ["approve",var id,var digest])Approve(id,digest);
                 else if(args is ["stop",var job]&&jobs.TryGetValue(job,out var active))Stop(active);
+                else if(args is ["configure",var slotId,var revision,var mode,var targets])
+                {
+                    try
+                    {
+                        if(!slots.TryGetValue(slotId,out var slot)||slot.State is not { } state||
+                            !long.TryParse(revision,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long expected))
+                            throw new InvalidOperationException("Opened project and expected revision required");
+                        var selected=targets.Split(',').Order(StringComparer.Ordinal).ToArray();
+                        var result=state.ConfigureHome(expected,slot.Project.ConfigurationPack,mode,selected);
+                        Console.WriteLine("HOME_CONFIGURATION "+JsonSerializer.Serialize(result,Web));
+                    }
+                    catch(Exception error) when(error is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+                    {Console.WriteLine("HOME_CONFIGURATION_REFUSED "+JsonSerializer.Serialize(new{reason=error.Message},Web));}
+                }
                 else Console.WriteLine("HOME_COMMAND_REFUSED");
             }
         }
@@ -332,7 +347,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
-        app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings is { } settings?Results.Json(settings):Results.NotFound()));
+        app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings(slot.Project.ConfigurationPack) is { } settings?Results.Json(settings):Results.NotFound()));
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
         app.MapPost("/home/stop",(HttpContext c,StopRequest request)=>home.Access(c,()=>{if(request.Job is null||!home.jobs.TryGetValue(request.Job,out var job))return Results.NotFound();Stop(job);return Results.Ok();}));

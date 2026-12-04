@@ -61,6 +61,7 @@ sealed class OwnedProcesses
 sealed class HostTools(string repo,string root,string evidence,string dotnet)
 {
     public string Root=>root;
+    public string Repo=>repo;
     public string Evidence=>evidence;
     public string Dll=>Path.Combine(repo,"headless-core","LocalWebProbe","bin","Release","net10.0","LocalWebProbe.dll");
     public string Dotnet=>dotnet;

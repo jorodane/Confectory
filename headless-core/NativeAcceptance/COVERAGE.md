@@ -1019,3 +1019,22 @@ Native Windows runtime is unverified.
   background Build while another project's runtime remains executing,
   exact per-project tab statuses and isolated Stop. Existing execution
   approval/failure/tamper and local draft coverage remains.
+
+
+- `pack-configuration`: actual host-only console command and browser
+  approved project settings, dormant local candidate disable, exact
+  registered dependency install, explicit candidate entry selection,
+  target subset and stale/invalid/refused browser authority, retained
+  local object draft, independently confirmed ordinary Save, actual
+  native manifest and base/candidate runtime output with separate
+  approval, source-offline restart and restoration. No configuration
+  compile or source read, original tree unchanged.
+- `stage-lifecycle`: actual unchanged Stage/RuntimeBase/RealTimeUpdate/
+  ProjectExecution/FileStream pack sources and original StageLab
+  consumer-scope provider declarations, native Stage metadata read in
+  actual browser, confirmed object data feeds explicit approved
+  Build/Run. Two independent models, stale epoch rejection, Stop,
+  preserved return, Close and other model isolation. No automatic
+  runtime selection, execution, or file access during ordinary data
+  Save. External Android/browser variants captured without admitting
+  those targets. Native Windows execution is not implied by cross-build.

@@ -161,7 +161,7 @@ internal sealed partial record ReconstructionInputs
         foreach (var (manifestPath, manifest) in manifests)
         foreach (var (name, locator) in manifest.Elements)
         {
-            if (locator.Kind is not ("schema" or "object" or "function" or "implementation" or "enum" or "module" or "category" or "concept") && !(locator.Kind=="view"&&ObjectCreationSpec.Integrated(objectSchema)))
+            if (locator.Kind is not ("schema" or "object" or "function" or "implementation" or "enum" or "module" or "category" or "concept") && !(locator.Kind is "view" or "stage"&&ObjectCreationSpec.Integrated(objectSchema)))
                 throw new InvalidDataException("Unsupported approved project declaration kind");
             string path = ApprovedPath(Parent(manifestPath), locator.Path, ".celem");
             string text = LegacyRead.Decode(Read(path));
@@ -178,6 +178,12 @@ internal sealed partial record ReconstructionInputs
         ObservedBlueprint? blueprint = null;
         var graphs=new List<EditableBlueprint>();
         string? graphPath = null;
+        // Native dependency packs may include inert browser/Android
+        // alternate bodies. Capture their exact bytes too, but never grant
+        // editing or target execution. Only the same external implementation
+        // may reuse an identical unsupported alternate locator (as in the
+        // original ProjectExecution pack), never a local or common body.
+        var inactiveBodyOwners=new Dictionary<string,string>(StringComparer.Ordinal);
         foreach (var (id, row) in (auto?declarations.OrderBy(pair=>pair.Key,StringComparer.Ordinal):declarations.AsEnumerable()))
         {
             var element = row.Element;
@@ -186,12 +192,20 @@ internal sealed partial record ReconstructionInputs
                 throw new InvalidDataException("Direct implementation bodies required");
             foreach (var (variant, body) in element.Bodies)
             {
-                if (variant is not ("common" or "portable" or "windows" or "linux") || body.Origin != id)
+                bool inactiveExternal=auto&&PackPaths.Namespace(id)!=project.Namespace&&variant is "android" or "browser"&&body.SourceKind=="csharp";
+                if ((!inactiveExternal&&variant is not ("common" or "portable" or "windows" or "linux")) || body.Origin != id)
                     throw new InvalidDataException("Unsupported implementation target variant");
                 if (body.SourceKind == "csharp")
                 {
                     string path = ApprovedPath(row.OwnerDirectory, body.Path, ".csbody");
-                    byte[] bytes = Read(path);
+                    byte[] bytes;
+                    if(inactiveExternal&&inactiveBodyOwners.TryGetValue(path,out var owner)&&owner==id)
+                        bytes=files[path];
+                    else
+                    {
+                        bytes=Read(path);
+                        if(inactiveExternal)inactiveBodyOwners.Add(path,id);
+                    }
                     if(!System.Text.RegularExpressions.Regex.IsMatch(LegacyRead.Decode(bytes).Trim(),
                         @"\Areturn(?: (?:-?[0-9]{1,9}|true|false))?;\z",
                         System.Text.RegularExpressions.RegexOptions.CultureInvariant))removalProof=false;

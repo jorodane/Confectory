@@ -1660,7 +1660,7 @@ async function loadObject(id,presentationOnly=false){
     const card=document.createElement('section');card.className='window';card.dataset.id=id;card.style.order=order;
     const title=document.createElement('h3');title.textContent=response.entry?.displayName||shortName(id);
     const identity=document.createElement('small');identity.className='identity';identity.textContent=id;title.append(identity);
-    if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+kindName(response.entry.kind)+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(response.entry.inherited?' · 상속':'');title.append(kind);addCatalogObject(id,response.entry)}
+    if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+kindName(response.entry.kind)+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':response.entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'')+(response.entry.inherited?' · 상속':'');title.append(kind);addCatalogObject(id,response.entry)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent='스키마 · '+shortName(response.schema);schemaLabel.title=response.schema;title.append(schemaLabel)}
     const row={id,card,order,titleElement:title,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,entry:response.entry,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],callInputs:response.callInputs||[],localChoices:response.localChoices||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
     const header=document.createElement('header');header.className='panel-heading';row.header=header;
@@ -1875,7 +1875,7 @@ function publishDynamic(row,name,saved){
   }else{if(field.removed){field.removed=false;field.restored=true}setSaved(field,saved)}
   renderAffected(field);
 }
-const kindLabels={object:'객체',concept:'개념',category:'분류',schema:'정보 / 스키마',enum:'Kind',function:'함수',implementation:'C# 구현',blueprint:'Blueprint',module:'모듈',pack:'등록 팩',buildtarget:'빌드 타깃',view:'View'};
+const kindLabels={object:'객체',concept:'개념',category:'분류',schema:'정보 / 스키마',enum:'Kind',function:'함수',implementation:'C# 구현',blueprint:'Blueprint',module:'모듈',pack:'등록 팩',buildtarget:'빌드 타깃',view:'View',stage:'Stage'};
 function shortName(id){return String(id).includes('::')?String(id).split('::').at(-1):String(id).replace(/^pack:/,'')}
 function namespaceOf(id){return String(id).includes('::')?String(id).split('::')[0]:String(id).replace(/^pack:/,'')}
 function kindName(kind){return kind?.startsWith('retired-')?'삭제 · '+kindName(kind.slice(8)):kindLabels[kind]||kind||'선언'}
@@ -1944,7 +1944,7 @@ function renderBrowser(){
       const open=button('',()=>{if(windows.has(entry.id))focusPanel(windows.get(entry.id),true);else openObject(entry.id)});
       open.className='browse-open';open.dataset.browseId=entry.id;open.title=entry.id;
       const name=document.createElement('strong');name.textContent=entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
-      const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+namespaceOf(entry.id)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':'');open.append(sub);
+      const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+namespaceOf(entry.id)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');open.append(sub);
       if(density!=='compact'){
         const detail=document.createElement('small');detail.textContent=[entry.folder?'분류 '+shortName(entry.folder):'',entry.parent?'상속 '+shortName(entry.parent):'',entry.schema?'스키마 '+shortName(entry.schema):'',entry.canWrite?'편집 가능':'읽기 전용'].filter(Boolean).join(' · ');open.append(detail);
       }
@@ -2201,7 +2201,7 @@ function addCatalogObject(id,entry){
     if(changed){if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();if(projectViews.some(view=>view.id===id||view.target===id||view.template===id))renderProjectViewMenu();}
   }
   if(priorTarget!==!!catalogEntries.get(id)?.viewTarget)refreshViewTargetControls();
-  const row=documents.get(id);if(row){if(entry?.kind){row.entry=entry;if(row.titleElement?.firstChild?.nodeType===Node.TEXT_NODE)row.titleElement.firstChild.nodeValue=entry.displayName||shortName(id);renderFunctionDocument(row);if(row.tab)renderPanelStatus(row)}row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
+  const row=documents.get(id);if(row){if(entry?.kind){row.entry=entry;const badge=row.card.querySelector('.declaration-kind');if(badge)badge.textContent=' · '+kindName(entry.kind)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'')+(entry.inherited?' · 상속':'');if(row.titleElement?.firstChild?.nodeType===Node.TEXT_NODE)row.titleElement.firstChild.nodeValue=entry.displayName||shortName(id);renderFunctionDocument(row);if(row.tab)renderPanelStatus(row)}row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
 function removeCatalogObject(id){
   const wasViewTarget=catalogEntries.get(id)?.viewTarget;catalogEntries.delete(id);if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
@@ -2396,7 +2396,7 @@ function handle(event){
       if(event.entry){
         row.card.dataset.kind=event.entry.kind;
         const badge=row.card.querySelector('h3 small.declaration-kind');
-        if(badge)badge.textContent=' · '+kindName(event.entry.kind)+(event.entry.ownership==='registered-pack'?' · 읽기 전용 팩':'')+(event.entry.inherited?' · 상속':'');
+        if(badge)badge.textContent=' · '+kindName(event.entry.kind)+(event.entry.ownership==='registered-pack'?' · 읽기 전용 팩':event.entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'')+(event.entry.inherited?' · 상속':'');
       }
     }
     return;

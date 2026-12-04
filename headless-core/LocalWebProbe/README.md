@@ -3945,3 +3945,75 @@ dotnet run --project headless-core/NativeAcceptance -c Release -- --section=proj
 ```
 
 The same full NativeAcceptance command continues to include it.
+
+### Host-selected local pack configuration
+
+This is a deliberately bounded native configuration path, not an
+installer/downloader for arbitrary packs. In the original read-only
+project root, declare the prospective local candidate's exact
+`registry Namespace "relative/pack.cpack";` locator, **without**
+a direct dependency. Use the existing inspect/approval command for
+the complete source root (including candidate bytes). In the host
+catalog entry add `"configurationPack":"Namespace"`. No browser
+path, URL, upload or role assignment is accepted.
+
+The first supported candidate is an isolated registered local pack
+with an exact zero-argument int/void entry function, one matching
+common C# provider, no dependencies or other declarations, no
+incoming native references, no existing project entry/always/target
+reference and no opaque declaration metadata. It is selected by
+the host catalog, not discovered from the filesystem. Candidates
+outside this proof remain inspect-only. This does not implement
+installation of a previously uncaptured pack into an existing
+store, package acquisition, version replacement or live cross-pack
+contract mutation.
+
+After opening the project, enter in the same private host console:
+
+```text
+configure existing 0 disabled portable
+configure existing 1 installed portable,windows
+configure existing 2 entry portable,windows
+configure existing 3 registered portable
+```
+
+The numbers are exact expected confirmed revisions (use the
+current displayed revision; ordinary Saves also increment it).
+Selectors must be a nonempty subset of the originally approved
+native target mappings; Windows/Linux mappings cannot be invented.
+Modes:
+
+- `disabled`: remove the selected candidate's registration in
+  the next explicit native reconstruction; leave the root entry.
+- `registered`: restore the original registry-only candidate
+  without direct dependency or entry change.
+- `installed`: restore the native registration and add an exact
+  version dependency; leave the existing root entry.
+- `entry`: same native registered dependency plus explicitly
+  select the approved candidate entry.
+
+With no `configurationPack`, only `registered` with target
+selection is supported. This command is one confirmed journal
+target, separate from ordinary object/source editing. The original
+files and captured baseline never change. On accepted configuration,
+settings and authorized candidate catalog status update; retained
+ordinary drafts are not submitted. Source bytes are still the
+original host-approved local candidate, never remotely downloaded.
+
+Nothing compiles or executes from configuration. A subsequent
+explicit Build/Run still requires the exact `HOME_REVIEW` snapshot
+and separate console `approve` command. The review names the
+effective entry, candidate/version, mode and target set. Disabled
+targets cannot execute through an old request. Previously prepared
+snapshots remain bound to their own exact revision. All actions
+above use trusted source only, not a sandbox.
+
+The existing native Stage and RuntimeBase packs can now be captured
+in the approved integrated project and consumed by the actual .NET
+Builder. A native `stage` declaration is inspect-only composition
+metadata. Runtime handle creation/Enter/Write/Stop/Close occurs
+inside explicitly approved execution, not through editor Save and
+not by treating a declaration ID as a live handle. The exact
+external Android/browser alternate C# files can be captured but
+are not editable or supported execution targets; shared alternate
+locators are only permitted for the same external implementation.

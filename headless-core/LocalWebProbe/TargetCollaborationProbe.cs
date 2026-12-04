@@ -45,7 +45,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Action? homeVerify;
     readonly string? homeApproval;
     readonly string[] homeTargets=[];
-    internal HomeProjectSettings? HomeSettings{get;}
+    readonly HomeProjectSettings? homeSettings;
+    readonly ProjectConfiguration? projectConfig;
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
     readonly object gate = new();
@@ -114,8 +115,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         !ObjectCreationSpec.Integrated(selection.ObjectSchema)||baseline.Reconstruction.Approval!=expectedHomeApproval)
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
                     homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=expectedHomeApproval;
-                    HomeSettings=HomeProjectSettings.Capture(baseline.Reconstruction);
-                    homeTargets=HomeSettings.Targets.Select(target=>target.Name).ToArray();
+                    homeSettings=HomeProjectSettings.Capture(baseline.Reconstruction);
+                    homeTargets=homeSettings.Targets.Select(target=>target.Name).ToArray();
                 }
             }
             else
@@ -127,6 +128,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     ])).ToArray());
                 scope = $"target-synthetic-v1/{count}";
             }
+            projectConfig=ProjectConfiguration.Admit(baseline.Reconstruction);
             integrated=ObjectCreationSpec.Integrated(baseline.Reconstruction?.Selection?.ObjectSchema);
             projectName = baseline.Name;
             // An opaque namespace for local panel layout only. Distinct
@@ -182,8 +184,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                    }, validateCommit: (commit, state) => (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId==ProjectConfiguration.Field)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
+                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
                     {
@@ -264,6 +266,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
+        if(entry.Owner is { } owner&&projectConfig?.Find(owner) is not null&&projectConfig.Current(journal) is {Mode:"disabled"} config&&config.Pack==owner)
+            return entry with{Ownership="approved-candidate",CanWrite=false,Operations=["inspect"]};
         if(!catalog.ViewSettings.Present(id))return entry with {Kind="retired-view",Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
         if(semantic?.Retired(id)==true)return entry with {Kind="retired-"+entry.Kind,Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
         return entry;
@@ -805,7 +809,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var rows=journal.RecentHistory(before,limit??10);
         // Never return a partial transaction or the values of a target
         // without current read authority (including archived targets).
-        var visible=rows.Where(row=>row.Changes.All(change=>session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
+        var visible=rows.Where(row=>row.Changes.All(change=>projectConfig?.IsTarget(change.Target)==true||session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
         var entries=visible.Select(row=>new {
             row.Revision,row.Author,timestamp=(string?)null,
             changes=row.Changes.Take(32).Select(change=>HistoryChange(change)).ToArray(),
@@ -833,6 +837,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(field==KindAuthoring.Members)label="Kind 멤버 정의";
         else if(field.StartsWith("semantic:create:",StringComparison.Ordinal))label="선언 생성 · "+field.Split(':').Last();
         else if(field.StartsWith("view:create:",StringComparison.Ordinal))label="View 생성 · "+field["view:create:".Length..];
+        else if(field==ProjectConfiguration.Field){subject="프로젝트";label="호스트 팩 / 타깃 설정";}
         else if(field==NativeViewSettings.Field)label="View 설정";
         else if(field==NativeViewSettings.TargetField)label="View 연결 객체";
         else if(field==NativeViewSettings.Presence){label="View 삭제 / Undo";presence=true;}
@@ -1005,7 +1010,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
     bool Valid(RevisionTarget target,JsonElement value) =>
-        catalog.ViewSettings.Target(target)?catalog.ViewSettings.Valid(target,value):
+        projectConfig?.IsTarget(target)==true?projectConfig.Valid(target,value):catalog.ViewSettings.Target(target)?catalog.ViewSettings.Valid(target,value):
         blueprints.IsReorderValue(target)?blueprints.ValidReorderValue(target,value):functions?.IsEditValue(target)==true?functions.ValidEdit(target,value):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,value):
         kinds?.IsMemberTarget(target)==true?kinds.ValidEdit(target,value):
         target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,value)==true:
@@ -1687,9 +1692,56 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest);
     internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval)
         =>new(store,0,create,true,imported,approval);
+    string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;
     internal object HomeInfo()
     {
-        lock(gate)return new {name=projectName,revision=journal.Revision,targets=homeTargets,runnableTargets=homeTargets.Where(target=>target!="linux"||OperatingSystem.IsLinux()).ToArray(),uncertain=journal.IsUncertain};
+        lock(gate)
+        {
+            var targets=CurrentHomeTargets();
+            return new {name=projectName,revision=journal.Revision,targets,runnableTargets=targets.Where(target=>target!="linux"||OperatingSystem.IsLinux()).ToArray(),
+                configurationVersion=projectConfig?.Version(journal)??0,uncertain=journal.IsUncertain};
+        }
+    }
+    internal HomeProjectSettings? HomeSettings(string? selectedPack)
+    {
+        lock(gate)
+        {
+            if(homeSettings is null)return null;
+            var approvedPack=selectedPack is not null&&projectConfig?.Find(selectedPack) is not null?selectedPack:null;
+            if(projectConfig?.Current(journal) is not { } choice)return homeSettings with{ConfigurationPack=approvedPack};
+            return homeSettings with{Entry=projectConfig.Entry(choice),ConfigurationVersion=projectConfig.Version(journal),Mode=choice.Mode,ConfigurationPack=approvedPack,
+                Targets=homeSettings.Targets.Select(target=>target with{Enabled=choice.Targets.Contains(target.Name,StringComparer.Ordinal)}).ToArray(),
+                Packs=homeSettings.Packs.Select(pack=>pack.Namespace!=choice.Pack?pack:pack with{Registered=choice.Mode!="disabled",Direct=choice.Mode is "installed" or "entry"}).ToArray()};
+        }
+    }
+    // Only the operator console invokes this. The pseudo-project target is
+    // not an editable catalog object and browser proposal/submit cannot
+    // authorize it. The expected global revision binds the precise intent.
+    internal object ConfigureHome(long expected,string? pack,string mode,string[] targets)
+    {
+        lock(gate)
+        {
+            if(homeApproval is null||projectConfig is null||journal.IsUncertain||expected!=journal.Revision)
+                throw new InvalidOperationException("Exact current confirmed project revision required");
+            var value=projectConfig.Encode(new(pack,mode,targets));
+            if(!projectConfig.Valid(projectConfig.Target,value))
+                throw new InvalidOperationException("Only approved isolated local candidate and native target mappings are eligible");
+            if(projectConfig.Current(journal) is { } prior&&prior.Pack is not null&&prior.Pack!=pack)
+                throw new InvalidOperationException("Cannot replace the selected candidate identity");
+            if(journal.Contains(projectConfig.Target)&&JsonElement.DeepEquals(journal.Get(projectConfig.Target).Value,value))
+                throw new InvalidOperationException("No net configuration change");
+            try
+            {
+                var commit=journal.Commit(Guid.NewGuid(),ProjectConfiguration.Author,[new(projectConfig.Target,projectConfig.Version(journal),value)]);
+                if(pack is not null&&projectConfig.Find(pack) is { } candidate)
+                    foreach(string id in candidate.Ids)
+                    foreach(var session in sessions.Values.Where(s=>FullRole(s.Role)&&s.Role.Read.Contains(id)))
+                        Emit(session,new(id,""),new CatalogEntryNotice("catalog-entry",id,Describe(session.Role,id)));
+                return new{revision=commit.Revision,configurationVersion=projectConfig.Version(journal),mode,pack,targets};
+            }
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+            {foreach(var pending in proposals.Values.ToArray())Cancel(pending);throw;}
+        }
     }
     internal ContextInvocation ValidateHomeContext(ContextInvocation request,long revision)
     {
@@ -1720,7 +1772,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         lock(gate)
         {
             if(homeBaseline is null||homeVerify is null||homeApproval is null||journal.IsUncertain||
-                revision!=journal.Revision||!homeTargets.Contains(target,StringComparer.Ordinal))
+                revision!=journal.Revision||!CurrentHomeTargets().Contains(target,StringComparer.Ordinal))
                 throw new InvalidOperationException("Exact current approved confirmed revision and target required");
             if(target=="linux"&&!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Linux target requires Linux host");
             void VerifyLive()

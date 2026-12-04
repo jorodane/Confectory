@@ -15,6 +15,34 @@ sealed partial class Scenarios
         public int Port=>new Uri(url).Port;
         public string? Trace=>trace;
         public int Results=>lines.Count(line=>line.StartsWith("HOME_RESULT ",StringComparison.Ordinal));
+        public int ConfigurationReplies=>lines.Count(line=>line.StartsWith("HOME_CONFIGURATION",StringComparison.Ordinal));
+        public async Task<JsonNode> Configuration(string command,bool accept)
+        {
+            int before=ConfigurationReplies;await Command(command);
+            for(int i=0;i<500;i++)
+            {
+                var replies=lines.Where(line=>line.StartsWith("HOME_CONFIGURATION",StringComparison.Ordinal)).ToArray();
+                if(replies.Length>before)
+                {
+                    string prefix=accept?"HOME_CONFIGURATION ":"HOME_CONFIGURATION_REFUSED ";
+                    That(replies[before].StartsWith(prefix,StringComparison.Ordinal),"Unexpected configuration response: "+replies[before]);
+                    return Parse(replies[before][prefix.Length..]);
+                }
+                if(process.HasExited)throw new IOException("Home exited before configuration receipt");
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("Configuration receipt unavailable");
+        }
+        public async Task<string> Artifact(string id)
+        {
+            for(int i=0;i<500;i++)
+            {
+                foreach(string line in lines.Where(line=>line.StartsWith("HOME_RESULT ",StringComparison.Ordinal)))
+                {var item=Parse(line[12..]);if(item["job"].S()==id)return item["artifact"].S();}
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("Host artifact receipt unavailable");
+        }
         public async Task<JsonNode> Review(string id)
         {
             for(int i=0;i<1000;i++)

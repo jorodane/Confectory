@@ -107,6 +107,8 @@ internal sealed class SemanticProjectCatalog
                         "implementation" when integrated=>new {id,kind,parent=declaration.Parent,function=declaration.Function,signature=declaration.Signature?.Format(),
                             variants=declaration.Bodies.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{target=row.Key,row.Value.SourceKind}).ToArray()},
                         "buildtarget" when integrated=>new {id,kind},
+                        "stage" when integrated=>new {id,kind,description=declaration.Description,parent=declaration.Parent,
+                            uses=declaration.Uses.Select(edge=>new{edge.Id,edge.Kind}).ToArray(),contains=declaration.Contains.Select(edge=>new{edge.Id,edge.Kind}).ToArray()},
                         "view" when integrated=>new {id,kind,description=declaration.Description,
                             originalTitle=StringMetadata(declaration,"editorName"),originalRenderer=StringMetadata(declaration,"editorWindow"),
                             originalOpening=StringMetadata(declaration,"editorMain")},

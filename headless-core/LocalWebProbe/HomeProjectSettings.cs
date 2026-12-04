@@ -3,12 +3,12 @@ using Confectory.Core;
 // Operator-approved manifest projection. Captured once from the same
 // immutable baseline as Build; never inspect source paths from a UI read.
 internal sealed record HomeProjectSettings(string Namespace,string Version,string Description,
-    bool Standalone,string? Entry,HomeProjectSettings.Target[] Targets,HomeProjectSettings.Pack[] Packs)
+    bool Standalone,string? Entry,HomeProjectSettings.Target[] Targets,HomeProjectSettings.Pack[] Packs,long ConfigurationVersion=0,string? Mode=null,string? ConfigurationPack=null)
 {
-    internal sealed record Target(string Name,string Id,bool AvailableOnHost);
+    internal sealed record Target(string Name,string Id,bool AvailableOnHost,bool Enabled=true);
     internal sealed record Dependency(string Namespace,string Version);
     internal sealed record Pack(string Namespace,string Version,string Description,bool Direct,
-        Dependency[] Dependencies);
+        Dependency[] Dependencies,bool Registered=true);
 
     internal static HomeProjectSettings Capture(ReconstructionInputs inputs)
     {
