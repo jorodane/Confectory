@@ -220,7 +220,7 @@ function relatedFields(field){
 }
 function available(field){
   if(field.reconnectBlocked||field.row.reconnectBlocked)return false;
-  if(field.row.semanticRetired&&field.name!=='$semantic-presence')return false;
+  if(field.row.semanticRetired&&!['$semantic-presence','$view-presence'].includes(field.name))return false;
   if(field.type==='local-presence')return !field.removed;
   if(field.type==='insert-code')
     return !field.removed&&field.saved.value===null&&field.slotGuards.every(name=>field.row.fields.get(name)?.saved.value===true);
@@ -272,7 +272,7 @@ function render(field){
     field.confirmed.textContent='그래프 리비전 '+field.saved.graphRevision;
   }
   if(field.graph&&field.renderedGraph!==field.saved.graph){field.graph.textContent=JSON.stringify(field.saved.graph,null,2);field.renderedGraph=field.saved.graph;}
-  if(field.name==='$semantic-presence')field.save.textContent=field.input.value==='true'?'선언 그룹 Undo 저장':'선언 삭제 저장';
+  if(field.name==='$view-presence'||field.name==='$semantic-presence')field.save.textContent=field.input.value==='true'?'선언 그룹 Undo 저장':'선언 삭제 저장';
   if(field.type==='local-presence')field.save.textContent=field.input.value==='true'?'로컬 Undo 저장':'로컬 삭제 저장';
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
@@ -729,9 +729,10 @@ function typedDraft(field){
 }
 function viewSettingsDraft(field){
   const form=field.viewForm,decode=value=>value==='@inherit'?null:value==='@none'?'':value;
-  return {name:form.name.value||null,menu:decode(form.menu.value),main:decode(form.main.value)};
+  const settings={name:form.name.value||null,menu:decode(form.menu.value),main:decode(form.main.value)};return field.type==='view-create'?{target:form.target.value,template:form.template.value||null,...settings}:settings;
 }
 function matchesInput(field,value){
+  if(field.type==='view-create')return !field.viewForm.identifier.value&&!field.viewForm.name.value;
   if(field.viewForm){const draft=viewSettingsDraft(field);return draft.name===value?.name&&draft.menu===value?.menu&&draft.main===value?.main}
   if(field.typedForm){const draft=typedDraft(field);return draft.local===value.local&&sameTypedText(draft.text,value.text)}
   if(field.bindingForm)return JSON.stringify(bindingDraft(field))===JSON.stringify(value);
@@ -780,7 +781,8 @@ function clean(field){
   field.baseBasis=currentBasis(field);
   if(field.viewForm){
     const value=field.saved.value,encode=value=>value===null?'@inherit':value===''?'@none':value;
-    field.viewForm.name.value=value.name??'';field.viewForm.menu.value=encode(value.menu);field.viewForm.main.value=encode(value.main);
+    if(field.type==='view-create'){field.viewForm.identifier.value='';field.viewForm.name.value='';field.viewForm.template.value='';field.viewForm.menu.value='element-view-card';field.viewForm.main.value='@inherit';}
+    else{field.viewForm.name.value=value.name??'';field.viewForm.menu.value=encode(value.menu);field.viewForm.main.value=encode(value.main)}
   }else if(field.typedForm){
     field.typedForm.mode.value=field.saved.value.local?'local':'inherit';
     field.input.value=field.saved.value.text??'';
@@ -837,10 +839,12 @@ function setSaved(field,saved){
 }
 function addField(row,name,saved){
   const section=document.createElement('section');section.className='field';section.dataset.field=name;
-  const group=isSchema(saved.type)||['object-create','function-create','semantic-create','kind-create','contract-create','view-settings'].includes(saved.type);
+  const group=isSchema(saved.type)||['object-create','function-create','semantic-create','kind-create','contract-create','view-settings','view-create'].includes(saved.type);
   const label=document.createElement(group?'div':'label');label.textContent=name;
   if(name.startsWith('$use:'))label.textContent='사용 관계 · '+name.slice(5);
   if(name.startsWith('$contain:'))label.textContent='포함 관계 · '+name.slice(9);
+  if(name==='$view-presence')label.textContent='View 전체 · 안전한 선언 삭제 / Undo';
+  if(name==='$view-target')label.textContent='View 연결 객체';
   if(name==='$semantic-presence')label.textContent='선언 전체 (고립된 선언만 삭제)';
   if(name==='$information-fields')label.textContent='Information 필드 (미사용 계약의 추가만)';
   if(name.startsWith('$module-default:'))label.textContent='Module 기본 구현 · '+name.slice('$module-default:'.length);
@@ -918,9 +922,9 @@ function addField(row,name,saved){
   else if(['source','local-create','insert-code','target-body','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder','execution-enum-edit'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
-  if(saved.folderChoices){
+  if(saved.folderChoices||saved.viewTargets&&name==='$view-target'){
     const list=document.createElement('datalist');list.id='folder-'+name.replace(/[^A-Za-z0-9]/g,'_')+'-'+row.id.replace(/[^A-Za-z0-9]/g,'_');
-    for(const id of saved.folderChoices)if(id)list.append(new Option(id,id));
+    for(const id of saved.folderChoices||viewTargetChoices())if(id)list.append(new Option(id,id));
     input.setAttribute('list',list.id);label.append(list);
   }
   let schema=null,objectForm=null,functionForm=null,semanticForm=null,kindCreateForm=null,contractForm=null;
@@ -1028,7 +1032,7 @@ function addField(row,name,saved){
     }
     schema={name:nameInput,type,value};
   }else input.value=String(['insert-code','target-body'].includes(saved.type)?(saved.value??''):saved.value);
-  if(saved.type==='view-settings'){
+  if(saved.type==='view-settings'||saved.type==='view-create'){
     label.textContent='View 선언 설정 · 확정 후 프로젝트 메뉴에 적용';
     const name=document.createElement('input');name.dataset.part='view-name';name.placeholder='비우면 상속';name.maxLength=160;
     const menu=document.createElement('select'),main=document.createElement('select');menu.dataset.part='view-menu';main.dataset.part='view-main';
@@ -1039,6 +1043,17 @@ function addField(row,name,saved){
       const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item);
     }
     viewForm={name,menu,main};
+    if(saved.type==='view-create'){
+      label.textContent='새 네이티브 View';
+      const identifier=document.createElement('input'),target=document.createElement('select'),template=document.createElement('select');
+      identifier.dataset.part='view-id';identifier.placeholder='View ID (대문자로 시작)';
+      target.dataset.part='view-target';template.dataset.part='view-template';template.append(new Option('독립 View',''));
+      for(const id of viewTargetChoices())target.append(new Option(shortName(id),id));
+      for(const id of saved.templateChoices||[])template.append(new Option(shortName(id),id));
+      const controls=document.createElement('div');
+      for(const [caption,control] of [['선언 ID',identifier],['연결 객체',target],['팩 템플릿',template]]){const row=document.createElement('label');row.textContent=caption;row.append(control);controls.append(row)}
+      input.prepend(controls);Object.assign(viewForm,{identifier,target,template});
+    }
   }
   label.append(input);
   let compoundForm=null;
@@ -1801,7 +1816,7 @@ async function propose(field){
     field.state.textContent='정수 값을 입력하세요.';return;
   }
   // The actual value stays in the local pending object until a grant arrives.
-  const local={value,version:field.type==='object-create'&&evolutionTarget(objectTarget(field))?field.objectForm.schemaVersion:['schema-create','object-create','function-create','semantic-create','kind-create','contract-create'].includes(field.type)?0:field.base,targetField:localDefinition?'$local-create:'+localDefinition.id:field.type==='contract-create'?contractTarget(field):field.type==='kind-create'?kindCreateTarget(field):field.type==='semantic-create'?semanticTarget(field):field.type==='function-create'?functionTarget(field):field.type==='object-create'?objectTarget(field):field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
+  const local={value,version:field.type==='object-create'&&evolutionTarget(objectTarget(field))?field.objectForm.schemaVersion:['schema-create','object-create','function-create','semantic-create','kind-create','contract-create','view-create'].includes(field.type)?0:field.base,targetField:localDefinition?'$local-create:'+localDefinition.id:field.type==='view-create'?'view:create:'+field.viewForm.identifier.value:field.type==='contract-create'?contractTarget(field):field.type==='kind-create'?kindCreateTarget(field):field.type==='semantic-create'?semanticTarget(field):field.type==='function-create'?functionTarget(field):field.type==='object-create'?objectTarget(field):field.type==='schema-create'?value.name:field.name,id:null,sent:false,readyIds:new Set(),cancelledIds:new Set()};
   field.pending=local;field.state.textContent='대상 제안 중';renderAffected(field);
   try{
     const request={...target(field,local.version),field:local.targetField};
@@ -1827,7 +1842,7 @@ async function submit(field,local){
     if(saved.projectionCursor!==undefined)field.row.projectionWait=Math.max(field.row.projectionWait??0,saved.projectionCursor);
     field.pending=null;field.dirty=false;
     if(field.type==='schema-create'){publishDynamic(field.row,local.targetField,saved);clean(field);renderAffected(field)}
-    else if(field.type==='semantic-create'||field.type==='kind-create'||field.type==='contract-create'){addCatalogObject(saved.createdId);clean(field);renderAffected(field)}
+    else if(field.type==='semantic-create'||field.type==='kind-create'||field.type==='contract-create'||field.type==='view-create'){addCatalogObject(saved.createdId);clean(field);renderAffected(field)}
     else if(field.type==='local-create'){clean(field);renderAffected(field)}
     else if(field.type==='function-create'){addCatalogObject(saved.createdId);addCatalogObject(saved.implementationId);clean(field);renderAffected(field)}
     else if(field.type==='object-create'){addCatalogObject(saved.createdId);if(saved.schema)applySchemaView(field.row,saved.schema);clean(field);renderAffected(field)}
@@ -1960,6 +1975,7 @@ $('browse-root').onclick=()=>setBrowserRoot('');
 $('browse-prev').onclick=()=>{browserPage--;scheduleBrowser()};$('browse-next').onclick=()=>{browserPage++;scheduleBrowser()};
 // A presentation instance is just a local View ID. The actual object row,
 // controls, dirty index, conflict handling and saved versions remain shared.
+function viewTargetChoices(){return [...catalogEntries.values()].filter(entry=>entry.kind==='object'&&entry.viewTarget).map(entry=>entry.id).sort()}
 function availableProjectViews(){return projectViews.filter(view=>catalogEntries.get(view.id)?.kind==='view'&&catalogEntries.get(view.target)?.kind==='object'&&(!view.template||catalogEntries.get(view.template)?.kind==='view'))}
 function renderProjectViewMenu(){
   const list=$('project-view-menu'),views=availableProjectViews().filter(view=>view.renderer);
@@ -2037,7 +2053,7 @@ function renderViewInstance(row){
   const wanted=new Set();
   if(available)for(const field of source.fields.values()){
     if(!isPropertyField(source,field))continue;wanted.add(field.name);
-    const editable=['int','long','float','double','string','bool','enum','reference'].includes(field.type)&&!field.typedForm&&!field.bindingForm&&!field.compoundForm;
+    const editable=['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type)&&!field.bindingForm&&!field.compoundForm;
     let mirror=row.mirrors.get(field.name);
     if(!mirror||mirror.field!==field){
       mirror?.section.remove();
@@ -2046,15 +2062,21 @@ function renderViewInstance(row){
       const type=document.createElement('small');type.className='field-type';type.textContent=propertyType(field.saved);section.prepend(type);
       const confirmed=document.createElement('small');confirmed.className='confirmed';section.append(confirmed);
       const state=document.createElement('small');state.className='state';const actions=new Map();
-      let input=null;
+      let input=null,typedMirror=null;
       if(editable){
         input=field.input.cloneNode(true);input.removeAttribute('id');input.removeAttribute('name');label.append(input);
         input.oninput=()=>{if(field.input.disabled)return;field.input.value=input.value;field.input.dispatchEvent(new Event('input',{bubbles:true}))};
-        for(const key of ['save','reset','rebase','approve','deny','referenceOpen'])if(field[key]){
+        if(field.typedForm){
+          const mode=field.typedForm.mode.cloneNode(true),visual=document.createElement('div');visual.className='typed-tree';
+          label.insertBefore(mode,input);label.append(visual);
+          typedMirror={input,state,saved:field.saved,typedForm:{...field.typedForm,mode,visual,visualText:null}};
+          mode.oninput=()=>{if(field.typedForm.mode.disabled)return;field.typedForm.mode.value=mode.value;field.typedForm.mode.oninput()};
+        }
+        for(const key of ['save','reset','rebase','approve','deny','referenceOpen','dataUndo'])if(field[key]){
           const control=button(field[key].textContent,()=>{if(!field[key].disabled&&!field[key].hidden)field[key].click()});control.dataset.mirrorAction=key;actions.set(key,control);section.append(control);
         }
       }else section.append(button('Universal에서 편집',()=>openObject(source.id)));
-      section.append(state);row.properties.append(section);mirror={field,section,input,confirmed,state,actions};row.mirrors.set(field.name,mirror);
+      section.append(state);row.properties.append(section);mirror={field,section,input,confirmed,state,actions,typedMirror};row.mirrors.set(field.name,mirror);
     }
     const {section,input,confirmed,state,actions}=mirror;
     section.dataset.dirty=String(field.dirty);
@@ -2062,6 +2084,12 @@ function renderViewInstance(row){
       if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
       if(input.value!==field.input.value)input.value=field.input.value;
       input.disabled=field.input.disabled;
+      if(mirror.typedMirror){
+        const facade=mirror.typedMirror,form=facade.typedForm,actual=field.typedForm;
+        if(form.contract!==actual.contract){form.contract=actual.contract;form.visualText=null}
+        form.mode.value=actual.mode.value;form.mode.disabled=actual.mode.disabled;facade.saved=field.saved;
+        renderTypedTree(facade);
+      }
     }
     confirmed.textContent=field.confirmed.textContent;state.textContent=field.state.textContent;
     for(const [key,control] of actions){const original=field[key];control.disabled=original.disabled;control.hidden=original.hidden;control.textContent=original.textContent}
@@ -2087,7 +2115,7 @@ function renderFunctionDocument(row){
 }
 $('finder-create').onclick=()=>{
   const menu=$('finder-create-menu');menu.replaceChildren();menu.hidden=!menu.hidden;if(menu.hidden)return;
-  for(const [operation,field,label] of [['create-schema-object','object:new','객체 / 스키마'],['create-semantic-declaration','semantic:new','개념 / 분류'],['create-kind','kind:new','종류'],['create-contract','contract:new','정보 / 모듈'],['create-function','function:new','함수 / Blueprint']]){
+  for(const [operation,field,label] of [['create-schema-object','object:new','객체 / 스키마'],['create-semantic-declaration','semantic:new','개념 / 분류'],['create-kind','kind:new','종류'],['create-contract','contract:new','정보 / 모듈'],['create-function','function:new','함수 / Blueprint'],['create-view','view:new','View']]){
     const entry=[...catalogEntries.values()].find(e=>e.canWrite&&e.operations?.includes(operation));if(!entry)continue;
     const item=button(label,async()=>{menu.hidden=true;await openObject(entry.id);const row=documents.get(entry.id),target=row?.fields.get(field);if(!target)return;focusPanel(row,true);target.section.scrollIntoView({block:'nearest'});target.section.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus()});
     item.dataset.createField=field;menu.append(item);
@@ -2195,6 +2223,7 @@ function applySchemaView(row,schema){
 }
 function declarationDraftClaims(field){
   const ns=field.row.id.slice(0,field.row.id.lastIndexOf('::')+2);
+  if(field.type==='view-create')return field.viewForm.identifier.value?[ns+field.viewForm.identifier.value]:[];
   if(field.type==='contract-create')return field.contractForm.name.value?[ns+field.contractForm.name.value]:[];
   if(field.type==='kind-create')return field.kindCreateForm.name.value?[ns+field.kindCreateForm.name.value]:[];
   if(field.type==='semantic-create')return field.semanticForm.name.value?[ns+field.semanticForm.name.value]:[];
@@ -2230,7 +2259,7 @@ function handleProposal(event){
       field.type==='local-create'&&localTarget(field)===event.field||
       field.type==='function-create'&&functionCreationTarget(event.field)&&functionTargetName(functionTarget(field))===functionTargetName(event.field)||
       field.type==='semantic-create'&&semanticCreationTarget(event.field)&&semanticTarget(field)===event.field||
-      field.type==='kind-create'&&kindCreateTarget(field)===event.field||field.type==='contract-create'&&contractTarget(field)===event.field));
+      field.type==='view-create'&&'view:create:'+field.viewForm.identifier.value===event.field||field.type==='kind-create'&&kindCreateTarget(field)===event.field||field.type==='contract-create'&&contractTarget(field)===event.field));
   if(!conflict){autoVote(event);return}
   // Keep the established group/creation control where it exists, even
   // when a different member supplied the local conflict. A closed row is
@@ -2382,6 +2411,9 @@ function handle(event){
     const row=snapshotRow(event.id,event);if(row&&!row.fields.has(event.field))publishDynamic(row,event.field,event);
     return;
   }
+  if(event.kind==='view-lifecycle'){
+    const row=documents.get(event.id);if(row){row.semanticRetired=!event.present;for(const item of event.fields||[]){const field=row.fields.get(item.name);if(field)field.canWrite=item.canWrite}renderRow(row)}return;
+  }
   if(event.kind==='project-views-updated'){
     projectViews=event.views||[];renderProjectViewMenu();scheduleBrowser();
     for(const row of documents.values())if(row.viewSelection)applyProjectView(row,row.viewSelection);
@@ -2460,6 +2492,11 @@ function handle(event){
     if(localForm.incoming?.id===event.proposal)localForm.incoming=null;
     localForm.state.textContent=own?'확정 저장':localForm.dirty?'로컬 확정 · 초안 보존':'로컬 확정';renderAffected(localForm);return;
   }
+  const viewCreate=row.fields.get('view:new');
+  if(viewCreate&&event.field?.startsWith('view:create:')&&event.kind==='view-committed'){
+    addCatalogObject(event.createdId);if(viewCreate.pending?.id===event.proposal){viewCreate.pending=null;clean(viewCreate)}
+    viewCreate.state.textContent='View 확정';renderAffected(viewCreate);return;
+  }
   const contractForm=row.fields.get('contract:new');
   if(contractForm&&event.field.startsWith('contract:create:')&&event.kind==='contract-committed'){
     addCatalogObject(event.createdId);if(contractForm.pending?.id===event.proposal){contractForm.pending=null;clean(contractForm)}
@@ -2511,6 +2548,7 @@ function handle(event){
     else if(event.kind==='committed')publishDynamic(row,event.field,{version:event.version,value:event.value,type:'bool'});
     return;
   }
+  if(!field&&viewCreate&&(viewCreate.pending?.targetField===event.field||viewCreate.incoming?.targetField===event.field))field=viewCreate;
   if(!field&&localForm&&(localForm.pending?.targetField===event.field||localForm.incoming?.targetField===event.field))field=localForm;
   if(!field&&contractForm&&(contractForm.pending?.targetField===event.field||contractForm.incoming?.targetField===event.field))field=contractForm;
   if(!field&&kindForm&&(kindForm.pending?.targetField===event.field||kindForm.incoming?.targetField===event.field))field=kindForm;

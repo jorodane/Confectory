@@ -14,7 +14,8 @@ internal sealed class SemanticProjectCatalog
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Parent=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Schema=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FunctionDocument? Document=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? DisplayName=null);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? DisplayName=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ViewTarget=false);
     public sealed record FunctionVariant(string Target,string SourceKind);
     public sealed record FunctionDocument(string Function,string Signature,Parameter[] Inputs,string ReturnType,
         string? Provider,string? Implementation,FunctionVariant[] Variants);
@@ -118,7 +119,7 @@ internal sealed class SemanticProjectCatalog
             if(project is not null)
             {
                 catalog.contextActions=NativeContextAction.Discover(project,declarations);
-                catalog.ViewSettings=new(NativeProjectView.Bindings(project,declarations));
+                catalog.ViewSettings=new(NativeProjectView.Bindings(project,declarations),project,declarations,inputs);
                 var implementations=declarations.Values.Where(element=>element.Kind=="implementation"&&element.Function is not null).ToLookup(element=>element.Function!,StringComparer.Ordinal);
                 foreach(var function in declarations.Values.Where(element=>element.Kind=="function"&&element.Signature is not null))
                 {

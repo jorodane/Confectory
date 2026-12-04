@@ -3,13 +3,14 @@ using Confectory.Headless.Core;
 // Existing native declaration receipts remain unchanged. A virtual shared
 // claim identity composes their distinct exact journal layouts in the
 // combined scope; replay rejects name reuse in either direction.
-internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null,ContractAuthoring? contracts=null,BlueprintScopeIndex? blueprints=null)
+internal sealed class DeclarationReservations(ObjectCreationSpec? objects,FunctionCreation? functions,SemanticDeclarationCreation? semantic=null,KindAuthoring? kinds=null,ContractAuthoring? contracts=null,BlueprintScopeIndex? blueprints=null,NativeViewSettings? views=null)
 {
-    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null||kinds is not null||contracts is not null;
-    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor,kinds?.Anchor,contracts?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
+    public bool Combined=>objects is {Pair:true}&&functions is not null||semantic is not null||kinds is not null||contracts is not null||views?.Anchor is not null;
+    public string[] Anchors=>Combined?new[]{objects?.Anchor,functions?.Anchor,semantic?.Anchor,kinds?.Anchor,contracts?.Anchor,views?.Anchor}.OfType<string>().Distinct(StringComparer.Ordinal).ToArray():[];
     public RevisionTarget[] Claims(RevisionTarget target)
     {
         if(!Combined)return [];
+        if(views?.Marker(target) is not null)return views.Claims(target);
         if(contracts?.Marker(target) is not null)return contracts.Claims(target);
         if(kinds?.Marker(target) is not null)return kinds.Claims(target);
         if(semantic?.Marker(target) is not null)return semantic.Claims(target);
@@ -24,6 +25,7 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
     public bool Overlaps(RevisionTarget left,RevisionTarget right)=>Claims(left).Intersect(Claims(right)).Any();
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(views?.IsCreation(commit)==true||views is not null&&commit.Changes.Any(change=>views.Target(change.Target)))return views.ValidateCommit(commit,state,objects);
         if(contracts?.Handles(commit)==true)return contracts.ValidateCommit(commit,state);
         if(functions?.IsReorder(commit.Changes[0].Target)==true)return blueprints?.ValidReorderReceipt(commit,state)==true;
         if(functions?.IsContractEdit(commit.Changes[0].Target)==true)return functions.ValidateCommit(commit,state);

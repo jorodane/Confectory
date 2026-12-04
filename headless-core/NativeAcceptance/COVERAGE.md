@@ -991,3 +991,15 @@ Native Windows runtime is unverified.
   Save through a mirror, settings change updates/falls back live, restart
   preserves independent presentation identities. Dependency template
   bytes and original project remain unchanged, explicit Build/Run only.
+
+
+- `view-lifecycle`: actual two-browser creation and cross-kind shared
+  namespace rebuttal, native rebind with previous object draft intact,
+  independent compound member and atomic array controls over one local
+  canonical draft, imported View rebind, grouped retirement rebuttal
+  and Undo of a created View under closed-source proof. Explicit Build
+  omits/then restores the native registration and exact confirmed
+  settings/object relationship after restart, preserving original
+  inputs and unrelated wide data. Ordinary edit trace excludes source
+  reread/compiler launches. Imported retirement and arbitrary executable
+  renderer lifetime are outside this verified slice.

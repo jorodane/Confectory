@@ -84,7 +84,7 @@ the previous narrow scope's evidence and regression are known.
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
-| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft. | New native View creation/rebinding, arbitrary approved renderer contract execution/lifetime, broader compound/custom controls and platform UI. |
+| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft. | Native View creation and rebind, guarded creation-only retirement and grouped Undo, typed compound/array projection; imported View retirement, dynamic object targets, arbitrary approved renderer contract execution/lifetime and platform UI remain outstanding. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
 
 ## C. Local collaboration and work management
@@ -674,3 +674,28 @@ passed, zero warnings/errors; native Windows execution unverified.
 (p95 842/917.5ms), peer visible 178.35/178.85ms, 226-byte journal
 frames; ordinary-edit compiler/project DLL/original-source syscall audit
 passed. The median is not a latency guarantee.
+
+
+Native View lifecycle and typed editor projections (B10):
+a local View can be created with an explicit name, an admitted inert
+direct-dependency template and a captured active local object. Creation
+reserves the native declaration ID atomically with its definition.
+Rebinding preserves the old object's local draft; confirmed menu and
+opening assignments update all presentations without moving or silently
+saving that draft. The catalog exposes authorized eligible target
+identities, not repeated object values. New Views can be retired and
+restored as a single confirmed operation only with positive closed-source
+dependency proof; retirement does not discard their confirmed settings
+or target. Deleting an object bound by an active View is refused. Imported
+View deletion, binding newly created overlay objects and switching
+templates are not yet supported. Explicit Build reconstructs native
+registered View declarations, metadata and object edges; the retired
+declaration is omitted until Undo. Original inputs remain unchanged.
+
+Independent card/table projections now share canonical compound member
+and atomic array controls, including local/inherited mode, Save and
+reset. No separate draft or per-window server state is introduced.
+The existing approved declarative renderer vocabulary remains the limit:
+arbitrary authored renderer invocation and runtime workspace-handle
+lifetime require a separate trusted execution contract. No compilation
+or renderer invocation occurs in ordinary editing or Save.

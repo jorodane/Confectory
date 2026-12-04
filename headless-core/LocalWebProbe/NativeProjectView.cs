@@ -11,13 +11,13 @@ internal sealed record NativeProjectView(string Id,string Title,string Target,st
     }
     internal static string? Text(Element e,string key)=>e.Values.TryGetValue(key,out var value)&&value.Value.ValueKind==JsonValueKind.String?value.Value.GetString():null;
     internal static string? Layout(string? value)=>value is "element-view-card" or "element-view-table"?value:null;
+    internal static bool Inert(Element e)=>e.Kind=="view"&&e.Modules.Count==0&&e.Includes.Count==0&&e.Contains.Count==0&&
+        e.Provides.Count==0&&e.Imports.Count==0&&e.Requires.Count==0&&e.Defaults.Count==0&&e.Bodies.Count==0&&
+        e.Fields.Count==0&&e.Data.Count==0&&e.Tool is null&&e.Signature is null;
     public static Binding[] Bindings(Manifest project,IReadOnlyDictionary<string,Element> declarations)
     {
         bool Local(string id)=>PackPaths.Namespace(id)==project.Namespace;
         bool Visible(string id)=>Local(id)||project.Dependencies.ContainsKey(PackPaths.Namespace(id));
-        static bool Inert(Element e)=>e.Kind=="view"&&e.Modules.Count==0&&e.Includes.Count==0&&e.Contains.Count==0&&
-            e.Provides.Count==0&&e.Imports.Count==0&&e.Requires.Count==0&&e.Defaults.Count==0&&e.Bodies.Count==0&&
-            e.Fields.Count==0&&e.Data.Count==0&&e.Tool is null&&e.Signature is null;
         var bindings=new List<Binding>();
         foreach(var view in declarations.Values.Where(e=>Visible(e.Id)&&Inert(e)).OrderBy(e=>e.Id,StringComparer.Ordinal))
         {
