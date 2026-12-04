@@ -1453,3 +1453,18 @@ silently restored; client-private recovery/compatible shared Save
 facade remains open. Global memory/history uses native FileStream
 CAS independently; never submitted as project edits. See README
 for explicit manual no-AI/new project and global workflow.
+
+Validation of local checkpoint `6517d0e8`: focused global Helper
+Chromium test passed 145.1 s; final additional AI-free source/Agent
+access audit covered by uninterrupted full Linux NativeAcceptance
+**79 PASS**, 2749.9 s, 186 descendants reaped, zero remaining.
+All four NativeAcceptance, LocalWebProbe, LegacyDemo and
+AgentVersionFixture win-x64 assembly builds passed, zero warnings
+or errors. Native Windows runtime not executed. Ordinary-edit
+syscall trace passed; separate AI-free Save trace found no compiler,
+Agent/Helper or original-source opens. 15/405-object warm reopen
+4.8/3.25 ms, six parallel editable 37.6/58.4 ms, durable ack
+6.3/6.7 ms (p95 925.7/934.2 ms), peer visible 163.4/177.7 ms,
+both 226-byte journal frames. Independent regression samples only.
+Evidence: `/tmp/confectory-native-approved-a23b8e69fcf74eefa1b8ff9ce495bc42/status.json`
+and `integrated-performance.json` therein. Published branch unchanged.
