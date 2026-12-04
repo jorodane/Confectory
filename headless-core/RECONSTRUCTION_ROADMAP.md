@@ -1496,3 +1496,20 @@ legacy source-draft migration (not auto), generalized safe recovery
 of dynamic creation forms/worker review receipts, encrypted local
 storage/device transfer and workspace layout policy. No change to
 the published Windows milestone.
+
+Validation of local checkpoints `5d0fd04e` and `a42041e3`:
+focused actual persistent-profile and AI-free Home browser recovery
+passed (29.5 s before final readiness and fixed TLS asset refinements).
+Uninterrupted final Linux NativeAcceptance **80 PASS**, 2668.1 s,
+205 descendants reaped, 0 remaining. NativeAcceptance, LocalWebProbe,
+LegacyDemo and AgentVersionFixture win-x64 assembly builds passed,
+zero warnings/errors. Native Windows runtime not executed. Ordinary
+edit syscall audit passed. 15/405-object warm reopen 4.85/3.45 ms,
+six parallel editable 40.55/51.75 ms, durable ack 6.25/5.85 ms
+(p95 849.5/921.5 ms), peer visible 170.95/176.05 ms, same
+226-byte journal frames and 132-byte Save response; the native Save
+metadata adds 521 bytes to the connect response, nothing to ordinary
+Save. Independent samples, not a paired performance claim.
+Evidence: `/tmp/confectory-native-approved-3e821530d2f54606a7cff7ba60ed2cce/status.json`
+and `integrated-performance.json` therein. The published Windows
+acceptance milestone is unchanged.
