@@ -9,7 +9,7 @@ sealed partial class Scenarios
         string source=Path.Combine(tools.Root,"pack-import-project"),store=source+"-store",config=source+"-home.json";
         await LegacyFixture(source,closed:true);
         string v1=Path.Combine(tools.Root,"pack local 한글 v1"),v2=Path.Combine(tools.Root,"pack local v2"),
-            wrong=Path.Combine(tools.Root,"pack incompatible"),reuse=Path.Combine(tools.Root,"pack reused version");
+            wrong=Path.Combine(tools.Root,"pack incompatible"),reuse=Path.Combine(tools.Root,"pack reused version"),linked=Path.Combine(tools.Root,"pack linked source");
         const string ns="Local.Greeting",entry=ns+"::Start",provider=ns+"::StartBody";
         void Make(string path,string version,string marker,string result="int")
         {
@@ -20,10 +20,16 @@ sealed partial class Scenarios
             Write(path,"start.csbody","Console.WriteLine("+J(marker)+"); return"+(result=="int"?" 0":"")+";");
         }
         Make(v1,"1.0","local-pack-v1");Make(v2,"2.0","local-pack-v2");
-        Make(wrong,"3.0","wrong-contract","void");Make(reuse,"1.0","same-version-tamper");
+        Make(wrong,"3.0","wrong-contract","void");Make(reuse,"1.0","same-version-tamper");Make(linked,"1.0","linked");
+        if(OperatingSystem.IsLinux())
+        {
+            File.Delete(Path.Combine(linked,"start.csbody"));
+            File.CreateSymbolicLink(Path.Combine(linked,"start.csbody"),Path.Combine(v1,"start.csbody"));
+        }
+        var expectedV1=Snapshot(v1);var expectedV2=Snapshot(v2);
         var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         var local=new[]{new{id="first",root=v1,packFile=Path.Combine(v1,"pack.cpack")},new{id="second",root=v2,packFile=Path.Combine(v2,"pack.cpack")},
-            new{id="wrong",root=wrong,packFile=Path.Combine(wrong,"pack.cpack")},new{id="reuse",root=reuse,packFile=Path.Combine(reuse,"pack.cpack")}};
+            new{id="wrong",root=wrong,packFile=Path.Combine(wrong,"pack.cpack")},new{id="reuse",root=reuse,packFile=Path.Combine(reuse,"pack.cpack")},new{id="linked",root=linked,packFile=Path.Combine(linked,"pack.cpack")}};
         File.WriteAllText(config,J(new{projects=new[]{new{id="sample",label="Local pack",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval,configurationPack=ns,localPacks=local}}}));
         string Inside(string expression)=>"document.querySelector('iframe[data-project=sample]').contentWindow.eval("+J(expression)+")";
         async Task LoginOpen(Page p,HomeHost host)
@@ -68,6 +74,7 @@ sealed partial class Scenarios
             await page.Eval(Inside("openObject("+J(Settings)+")"));await page.Wait(Inside("windows.has("+J(Settings)+")"));
             await page.Fill(Inside(Page.State(Settings,"Count")+".input"),"93");
             long offset=host.Trace is null?0:new FileInfo(host.Trace).Length;
+            if(OperatingSystem.IsLinux())await host.PackReply("inspect-pack sample linked 0","REFUSED");
             var stale=await Inspect(host,"first",0);
             Write(v1,"start.csbody","Console.WriteLine(\"changed after inspection\"); return 0;");
             await Approve(host,"first",0,stale,false);
@@ -106,15 +113,19 @@ sealed partial class Scenarios
             await page.Wait("editors.get('sample').info.revision===4");
             var history=await page.Eval(Inside("(async()=>await (await fetch('/project/sample/api/history?limit=20',{headers:{Authorization:'Bearer '+token,'X-Target-Session':session}})).json())()"));
             string text=history!.ToJsonString();That(text.Contains("$project-pack-import",StringComparison.Ordinal)&&!text.Contains("start.csbody",StringComparison.Ordinal)&&!text.Contains("local-pack-v2",StringComparison.Ordinal),"Pack history leaked source or omitted receipt");
-            That(Frames(store).Count==4&&Frames(store).All(frame=>frame.Commit["Changes"]!.AsArray().Count==1),"Import/replace did not use single confirmed frames");
-            Same(source,original);
+            var rollback=await Inspect(host,"first",4);await Approve(host,"first",4,rollback);
+            await page.Wait(SettingsVersion("1.0",5));
+            var restore=await Inspect(host,"second",5);await Approve(host,"second",5,restore);
+            await page.Wait(SettingsVersion("2.0",6));
+            That(Frames(store).Count==6&&Frames(store).All(frame=>frame.Commit["Changes"]!.AsArray().Count==1),"Import/replace did not use single confirmed frames");
+            Same(source,original);Same(v1,expectedV1);Same(v2,expectedV2);
         }
         var firstBytes=Snapshot(v1);var secondBytes=Snapshot(v2);
         Directory.Move(source,source+"-offline");Directory.Move(v1,v1+"-offline");Directory.Move(v2,v2+"-offline");
         await using(var host=await StartHome(config,port))
         {
-            await LoginOpen(page,host);await page.Wait(SettingsVersion("2.0",4));
-            var job=await Prepare(page,host,4,"2.0");await Run(page,host,job,"2.0","local-pack-v2");
+            await LoginOpen(page,host);await page.Wait(SettingsVersion("2.0",6));
+            var job=await Prepare(page,host,6,"2.0");await Run(page,host,job,"2.0","local-pack-v2");
             Same(source+"-offline",original);Same(v1+"-offline",firstBytes);Same(v2+"-offline",secondBytes);
         }
         pass("explicit host local pack capture/approval and compatible atomic replacement, changed-source/stale/version/contract refusal, exact prior/new native artifact execution, read-only projection/redacted history and offline restart");

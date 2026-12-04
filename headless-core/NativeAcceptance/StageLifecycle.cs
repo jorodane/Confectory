@@ -3,9 +3,8 @@ using static Check;
 
 sealed partial class Scenarios
 {
-    public async Task StageLifecycle()
+    async Task<string> StageFixture(string source,bool interactive=false)
     {
-        string source=Path.Combine(tools.Root,"stage-native"),store=source+"-store",config=source+"-home.json";
         await LegacyFixture(source,closed:true);
         var packs=new[]{("stage","Confectory.Stage"),("runtime-base","Confectory.RuntimeBase"),("realtime-update","Confectory.RealTimeUpdate"),
             ("project-execution","Confectory.ProjectExecution"),("file-stream","Confectory.FileStream")};
@@ -13,7 +12,7 @@ sealed partial class Scenarios
         {
             var destination=Path.Combine(source,"runtime",folder);Directory.CreateDirectory(destination);
             foreach(string file in Directory.GetFiles(Path.Combine(tools.Repo,"packs",folder)))
-                File.Copy(file,Path.Combine(destination,Path.GetFileName(file)));
+                HostTools.WriteFixture(Path.Combine(destination,Path.GetFileName(file)),File.ReadAllBytes(file));
             Append(source,"project.cproj",$"registry {ns} \"runtime/{folder}/pack.cpack\"; dependency {ns} version \"0.1.0\";");
         }
         string definition=W("StageDefinition");
@@ -63,6 +62,18 @@ sealed partial class Scenarios
             } finally { if(a!="")_=calls.Close.Invoke(a);if(b!="")_=calls.Close.Invoke(b); }
             return 0;
             """);
+        if(interactive)
+        {
+            Write(source,"main-body.celem","implementation "+W("MainBody")+" for "+W("Main")+" () -> int {\n"+
+                StageInteractiveAdapter.ImportStatements()+"\nbody common \"main.csbody\";\n}");
+            Write(source,"main.csbody",StageInteractiveAdapter.Source);
+        }
+        return definition;
+    }
+    public async Task StageLifecycle()
+    {
+        string source=Path.Combine(tools.Root,"stage-native"),store=source+"-store",config=source+"-home.json";
+        string definition=await StageFixture(source);
         var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         File.WriteAllText(config,J(new{projects=new[]{new{id="stage",label="Native stage",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval}}}));
         string Inside(string expression)=>"document.querySelector('iframe[data-project=stage]').contentWindow.eval("+J(expression)+")";

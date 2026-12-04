@@ -1042,7 +1042,18 @@ Native Windows runtime is unverified.
 - `local-pack-import`: no prior project registry locator; explicit
   source-root catalog, same-revision inspect/approve, changed-source
   refusal, compatible exact-byte v1/v2 replacement, stale/version/
-  contract refusal, atomic receipt, native old awaiting-approval
+  contract and Linux linked-source refusal, exact rollback, atomic receipt, native old awaiting-approval
   snapshot v1 versus new v2 execution, read-only metadata and
   source-free history, independent draft Save, source-offline restart.
   No compile or original project/DLL access during capture/approval.
+
+- `stage-interactive`: actual host-enabled browser Stage Run and
+  separate exact snapshot approval, fixed native entry/provider
+  proof, original Stage/RuntimeBase typed lifecycle on the owner's
+  thread, two independent slots, exact signed64, stale sequence and epoch refusal,
+  Stop/reentry, Close/Finish, project-token and pre-approval control
+  refusal, concurrent ordinary Save without changing running
+  revision, fresh runtime session and owned Stop, changed adapter
+  refusal. No runtime-control journal writes. Existing source
+  packs copied with the acceptance owner helper on Windows; Linux
+  actual execution is separate from win-x64 cross-build.

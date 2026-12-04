@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/WindowsOwnedFile.cs" Link="WindowsOwnedFile.cs" />
+    <Compile Include="../Shared/StageInteractiveAdapter.cs" Link="StageInteractiveAdapter.cs" />
   </ItemGroup>
 </Project>

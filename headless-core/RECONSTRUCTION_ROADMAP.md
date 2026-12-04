@@ -891,3 +891,22 @@ drafts unaffected; automatic editor capabilities not broadened.
 Browser catalog and history project read-only accepted metadata,
 never the raw source pack receipt. General dependency graphs and
 new package acquisition remain restricted.
+
+Interactive native Stage slice (A13/B08): host opt-in slot selects
+the existing explicit approved Build/Run snapshot in a distinct
+interactive mode. The native planner must resolve the exact
+fixed adapter source and typed Stage API provider identities
+before build/launch; changed entry text is refused. The actual
+native runtime process owns two independently created Stage/
+RuntimeBase scalar instances and returns their real lifecycle
+status/epoch/value. Two browser controls issue bounded typed
+commands through the host authority (not project tokens), with
+one pending command, current sequence and sequence-correlated receipt, exact long
+transport and stale epoch rejection. Native Finish closes all
+instances; existing owned-process Stop cancels. Runtime values are
+ephemeral and never mutate confirmed editor data. A concurrent
+ordinary Save preserves the running snapshot revision. No arbitrary
+runtime code injection or dynamic game-specific rendering. General
+Stage transitions/scheduling/hook controls, runtime resources/
+graphics/input streams, object model instance selection, longer
+runtime ownership and native Windows verification remain open.

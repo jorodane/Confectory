@@ -4064,3 +4064,41 @@ only accepted pack identity/version/digest, not source bytes. Source
 roots are not read on restart or ordinary Save. The current limited
 entry pack path is not a general package manager or new editable
 cross-pack contract surface.
+
+### Explicit interactive Stage runtime
+
+A host catalog slot may opt in with `"interactiveStage":true`.
+This exposes **Stage Run**, separate from ordinary Run, in the
+local home. The exact native entry must be the fixed
+`headless-core/Shared/StageInteractiveAdapter.cs` Source body with
+its native Stage typed imports and actual native provider choices;
+see the `StageFixture` in NativeAcceptance for the complete
+existing-format project and original StageLab consumer provider
+declarations. Arbitrary or changed authored entry text is refused
+for this mode even after snapshot approval. The normal explicit
+Build/Run remains a separate capability.
+
+The operator approves the exact confirmed revision, target and
+interactive mode in the existing host console before any runtime
+control is available. The actual native Builder compiles the
+approved project in the private snapshot. The native entry owns
+the original Stage/RuntimeBase handles and runs typed commands on
+its creating thread. Browser controls only two named scalar slots:
+Create, Enter, Write (exact signed 64-bit text), Stop, Close, and
+Finish (close both then exit); they do not receive raw handles or
+submit code/path/command strings. The host-only loopback token is
+required; ordinary project tokens cannot control these jobs. One
+command is in flight, the prior runtime sequence must match, exact
+epoch is checked by the native adapter,
+and only actual returned state is displayed. Runtime state is
+ephemeral, not editor data or a confirmed journal change.
+
+An active runtime continues using the explicitly approved snapshot
+if another editor Save is confirmed. Finish performs native Close;
+the existing Stop cancels the owned process tree and does not claim
+graceful resource cleanup after a forced kill. Job life is bounded
+by the existing four-minute Build/Run timeout, with bounded control
+and output records. This is a local, host-enabled scalar Stage
+control proof, not a general graphical runtime/physics debugger,
+arbitrary live function invocation, live code replacement, or mod
+loader. Native Windows behavior must be tested separately.

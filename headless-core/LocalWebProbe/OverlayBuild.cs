@@ -211,7 +211,7 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false)
     {
         var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
@@ -579,15 +579,36 @@ internal static class OverlayBuild
             }
             // Actual old pack planner / compiler / linker. The isolated
             // temporary project is the sole source and build destination.
+            if(interactiveStage)
+            {
+                if(snapshotApproval is null||!execute||context is not null)throw new InvalidDataException("Explicit approved Stage snapshot required");
+                RequireStageInteractive(snapshot.Registry!,target,ReadCaptured);
+            }
             var report = new Builder(manifest, target).Build("");
             VerifyFiles();
             string? stdout = null;
             if (execute)
             {
                 var command = report["run"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray();
-                var run = Processes.Run(command);
-                if (run.ExitCode != 0) throw new InvalidOperationException("Reconstructed project execution failed");
-                stdout = run.Stdout;
+                if(interactiveStage)
+                {
+                    // Inherit only the already approved child process
+                    // standard streams. The fixed adapter validates the
+                    // bounded typed command protocol on its owner thread.
+                    var launch=new System.Diagnostics.ProcessStartInfo(command[0]){UseShellExecute=false,CreateNoWindow=true};
+                    launch.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";launch.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"]="1";
+                    foreach(string arg in command.Skip(1))launch.ArgumentList.Add(arg);
+                    using var runtime=System.Diagnostics.Process.Start(launch)??throw new IOException("Native Stage process unavailable");
+                    runtime.WaitForExit();
+                    if(runtime.ExitCode!=0)throw new InvalidOperationException("Native Stage execution failed");
+                    stdout="Native Stage session closed";
+                }
+                else
+                {
+                    var run = Processes.Run(command);
+                    if (run.ExitCode != 0) throw new InvalidOperationException("Reconstructed project execution failed");
+                    stdout = run.Stdout;
+                }
                 VerifyFiles();
             }
             var receipt = new { identity, revision, count, approval = inputs.Approval, sourceApproval, target, executed = execute, stdout, output = root,
@@ -595,6 +616,26 @@ internal static class OverlayBuild
             string json = JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);
             Console.WriteLine(json);
+        }
+    }
+
+    static void RequireStageInteractive(Registry registry,string target,Func<string,byte[]> read)
+    {
+        var entry=registry.Project.Entry??throw new InvalidDataException("Native entry required");
+        var planner=new Planner(registry,target).Plan();
+        var selected=planner.Bindings[new(entry,entry)].Implementation;
+        var implementation=registry.Get(selected,"implementation");
+        if(implementation.Bodies.Count!=1||!implementation.Bodies.TryGetValue("common",out var body)||body.SourceKind!="csharp"||
+            implementation.Imports.Count!=StageInteractiveAdapter.Imports.Length||
+            LegacyRead.Decode(read(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(implementation.Loc.File)!,body.Path))))!=StageInteractiveAdapter.Source)
+            throw new InvalidDataException("Interactive Stage requires exact trusted adapter source and native imports");
+        foreach(var expected in StageInteractiveAdapter.Imports)
+        {
+            string function="Confectory.Stage::"+expected.Function;
+            if(!implementation.Imports.TryGetValue(expected.Alias,out var import)||import.Id!=function||
+                (import.Scope is not null&&import.Scope!=entry)||import.Signature.Format(false)!=expected.Signature||
+                !planner.Bindings.TryGetValue(new(entry,function),out var binding)||binding.Implementation!=function+"Body")
+                throw new InvalidDataException("Interactive Stage native provider binding differs");
         }
     }
 
