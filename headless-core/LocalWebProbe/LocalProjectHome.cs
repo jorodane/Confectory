@@ -353,6 +353,12 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             return globalHelper.SendGlobal(request);
         }
     }
+    IResult ResourceAccess(string id,Func<TargetCollaborationProbe,object> operation)
+    {
+        if(id is null||!slots.TryGetValue(id,out var slot)||slot.State is not { } state)return Results.NotFound();
+        if(!slot.Unlocked)return Results.StatusCode(403);
+        return Results.Json(operation(state));
+    }
     IResult ChangeParticipant(ParticipantChangeRequest request)
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
@@ -826,6 +832,17 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     !slot.Project.LanEnabled||slot.State?.LanAvailable!=true)
                 {context.Response.StatusCode=403;return;}
             }
+            if(context.Request.Path.StartsWithSegments("/home/resources"))
+            {
+                // The host bearer is required before accepting even a
+                // resource request body. Bound the actual transport body
+                // before JSON binding (512 KiB raw copy + encoded metadata).
+                if(!home.Authorized(context)){context.Response.StatusCode=401;return;}
+                long limit=context.Request.Path=="/home/resources/import"?800*1024:4096;
+                if(context.Request.ContentLength>limit){context.Response.StatusCode=413;return;}
+                var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+                if(feature is {IsReadOnly:false})feature.MaxRequestBodySize=limit;
+            }
             context.Response.Headers.CacheControl="no-store";await next();
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
@@ -856,6 +873,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/projection/maintain",(HttpContext c,ProjectionMaintenanceRequest request)=>home.Access(c,()=>home.MaintainProjection(request)));
         app.MapPost("/home/supervision/review",(HttpContext c,WorkerReviewRequest request)=>home.Access(c,()=>home.WorkerReview(request)));
         app.MapPost("/home/supervision/command",(HttpContext c,LocalSupervisionHost.Command request)=>home.Access(c,()=>home.SupervisionCommand(request)));
+        app.MapGet("/home/resources",(HttpContext c,string id)=>home.Access(c,()=>home.ResourceAccess(id,state=>state.LoadResources())));
+        app.MapPost("/home/resources/import",(HttpContext c,ManagedResourceLedger.ImportRequest request)=>home.Access(c,()=>home.ResourceAccess(request.Id,state=>state.ImportResource(request))));
+        app.MapPost("/home/resources/read",(HttpContext c,ManagedResourceLedger.ReadRequest request)=>home.Access(c,()=>home.ResourceAccess(request.Id,state=>state.ReadResource(request))));
         app.MapPost("/home/participants/change",(HttpContext c,ParticipantChangeRequest request)=>home.Access(c,()=>home.ChangeParticipant(request)));
         app.MapGet("/home/participants",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?Results.Json(state.Participants()):Results.NotFound()));
         app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings(slot.Project.ConfigurationPack) is { } settings?Results.Json(settings):Results.NotFound()));

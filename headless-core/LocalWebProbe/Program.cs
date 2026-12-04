@@ -44,6 +44,12 @@ if(args is ["--execute-home-context-snapshot",var contextStore,var contextRevisi
     OverlayBuild.Reconstruct(contextStore,contextRev,contextApproval,true,contextTarget,contextSource=="-"?null:contextSource,contextSnapshot,context);
     return;
 }
+if(args.FirstOrDefault()=="--prepare-local-editor-example")
+{
+    if(args is not [_,var exampleDirectory])throw new ArgumentException("Usage: --prepare-local-editor-example NEW_DIRECTORY");
+    LocalProjectInitialization.PrepareEditorExample(exampleDirectory);
+    return;
+}
 if(args.FirstOrDefault()=="--initialize-local-project")
 {
     if(args is not [_,var directory,var name])

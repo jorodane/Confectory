@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 // never replaced. Ordinary Save still belongs to the confirmed overlay.
 internal static class LocalProjectInitialization
 {
-    public static void Create(string directory,string name)
+    public static void Create(string directory,string name,bool example=false,bool emit=true)
     {
         if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))
             throw new ArgumentException("Project name must be a bounded identifier");
@@ -21,7 +21,7 @@ internal static class LocalProjectInitialization
         if(!DeclarationInventory.WindowsComponent(Path.GetFileName(root)))
             throw new IOException("Project directory name must be portable");
         string ns="Project."+name;
-        var files=ReconstructionInputs.InitialProjectFiles(ns);
+        var files=example?ReconstructionInputs.EditorExampleFiles(ns):ReconstructionInputs.InitialProjectFiles(ns);
         // Validate the fixed native declarations through the same approved
         // admission before creating anything. Never compile to initialize.
         _=ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
@@ -30,8 +30,42 @@ internal static class LocalProjectInitialization
         if(OperatingSystem.IsLinux())CreateLinux(parent,root,stage,files);
         else if(OperatingSystem.IsWindows())CreateWindows(root,stage,files);
         else throw new PlatformNotSupportedException("Project initialization requires Linux or Windows");
-        Console.WriteLine(JsonSerializer.Serialize(new {project=Path.Combine(root,ReconstructionInputs.ProjectFile),
+        if(emit)Console.WriteLine(JsonSerializer.Serialize(new {project=Path.Combine(root,ReconstructionInputs.ProjectFile),
             projectNamespace=ns,targets=new[]{"portable","windows","linux"}}));
+    }
+
+    internal static void PrepareEditorExample(string directory)
+    {
+        string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        string parent=Path.GetDirectoryName(root)??throw new IOException("Select a new example directory under an existing parent");
+        if(Directory.Exists(root)||File.Exists(root)||new DirectoryInfo(root).LinkTarget is not null||!DeclarationInventory.WindowsComponent(Path.GetFileName(root)))
+            throw new IOException("Example directory must be new and portable");
+        if(OperatingSystem.IsLinux())
+        {LinuxSourceFiles.RequireDirectories(parent);LinuxSourceFiles.CreatePrivateDirectory(root);}
+        else if(OperatingSystem.IsWindows())
+        {
+            var pins=new List<SafeFileHandle>();
+            try
+            {
+                WindowsFixtureFiles.PinNtfsParent(root,pins,pinDirectory:true);
+                using var identity=WindowsIdentity.GetCurrent();
+                WindowsFixtureFiles.CreatePrivateDirectory(root,identity.User??throw new IOException("Windows account has no SID"));
+            }
+            finally{foreach(var pin in pins)pin.Dispose();}
+        }
+        else throw new PlatformNotSupportedException("Editor example requires Linux or Windows");
+        string source=Path.Combine(root,"project"),store=Path.Combine(root,"managed"),manifest=Path.Combine(source,ReconstructionInputs.ProjectFile);
+        Create(source,"CounterStudio",example:true,emit:false);
+        var baseline=TargetProjectBaseline.Import(source,manifest,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+        string approval=JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!.Approval??throw new InvalidDataException("Example approval missing");
+        string path=Path.Combine(root,"catalog.json");
+        var catalog=new LocalProjectHome.Catalog([new("counter","Counter Studio",source,store,manifest,approval)]);
+        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(catalog,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
+        using(var file=OperatingSystem.IsWindows()?WindowsOwnedFile.CreateNew(path):new FileStream(path,new FileStreamOptions{
+            Mode=FileMode.CreateNew,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))
+        {file.Write(bytes);file.Flush(true);}
+        if(OperatingSystem.IsLinux()){LinuxSourceFiles.FlushDirectory(root);LinuxSourceFiles.FlushDirectory(parent);}
+        Console.WriteLine(JsonSerializer.Serialize(new{catalog=path,project=manifest,store,approval,example="Counter Studio",initialCount=3,optionalAi=false}));
     }
 
     static void WriteFiles(string stage,Dictionary<string,byte[]> files)

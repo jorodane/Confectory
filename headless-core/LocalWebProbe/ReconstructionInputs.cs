@@ -55,6 +55,26 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return files;
     }
 
+    internal static Dictionary<string,byte[]> EditorExampleFiles(string ns)
+    {
+        var files=InitialProjectFiles(ns);
+        var manifest=Encoding.UTF8.GetString(files[ProjectFile]);
+        int end=manifest.LastIndexOf('}');
+        manifest=manifest.Insert(end,$"  element CounterSchema schema \"counter_schema.celem\";\n  element Counter object \"counter.celem\";\n  always {ns}::Counter;\n");
+        files[ProjectFile]=Encoding.UTF8.GetBytes(manifest);
+        files["counter_schema.celem"]=Encoding.UTF8.GetBytes($"schema {ns}::CounterSchema {{ field Count single general int; }}\n");
+        files["counter.celem"]=Encoding.UTF8.GetBytes($"object {ns}::Counter {{ use schema {ns}::CounterSchema; data Count = 3; }}\n");
+        files["main.csbody"]=Encoding.UTF8.GetBytes($$"""
+            using var catalog = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(
+                System.IO.Path.Combine(System.AppContext.BaseDirectory, "public-linkage.json")));
+            foreach (var item in catalog.RootElement.GetProperty("elements").EnumerateArray())
+                if (item.GetProperty("id").GetString() == "{{ns}}::Counter")
+                    Console.WriteLine("Counter: " + item.GetProperty("typedData").GetProperty("Count").GetProperty("scalar").GetInt32());
+            return 0;
+            """);
+        return files;
+    }
+
     static Dictionary<string, byte[]> ApprovedFiles(bool expanded=false)
     {
         var files = DeclaredBlueprintFixture.Files(expanded);

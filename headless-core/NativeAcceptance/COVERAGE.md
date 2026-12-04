@@ -1256,3 +1256,14 @@ bounded length at a quiescent receipt. Frame magic, checksum and
 revision sequence remain unchanged. The same active writer must
 reject a second write handle in the Windows semantic-relationships
 case. No production handle or write authority is changed.
+
+`editor-example` prepares two independent actual Counter Studio
+native project/managed-store roots through the same user-facing CLI.
+It tests no-overwrite initialization, AI-free Home, file selection and
+size refusal before any import, exact byte/hash and literal text/Blob
+download source, lost-response retry and delayed receipt replay,
+stale independent imports and owner/project isolation, actual
+Finder creation and ordinary scalar Save, explicit host-approved
+native packaged Run, restart, corrupt resource refusal and invalid
+private resource occupant refusal. No real project, external model,
+OS-native download dialog or public listener is used.

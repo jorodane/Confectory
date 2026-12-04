@@ -5044,3 +5044,23 @@ preference. It does not exclude the actual recruitment personality
 from native request context, change scoped memory or grant authority.
 The known team/controller relationship is displayed as native work
 authority, not as a simulated interpersonal relationship.
+
+### Managed project resource browser and example
+
+The **자료** Home panel opens the local owner's managed copy list.
+Choose one file or drop one file on the marked area, then explicitly
+click **사본 보관**. The list exposes names, sizes and MIME metadata,
+not bytes or paths. Selecting a row validates exact copy bytes and
+shows literal UTF-8 text when supported; the download control
+obtains and verifies the original bytes separately. One file per
+transaction (512 KiB), 4 MiB total, up to 64 identities. Failed
+requests retain the selected file and exact command; select again
+only after cancelling a stale draft. This data is in the separate
+managed `resources.journal`, never the admitted source or execution
+artifact. No resource migration, guest access, rich previews,
+folders, deletion or runtime asset consumption yet.
+
+The small [Counter Studio example](../examples/CounterStudio/README.md)
+requires no AI and generates a real native project and local Home
+catalog in a new disposable directory. It is independently validated
+through `--section=editor-example`.

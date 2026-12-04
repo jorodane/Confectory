@@ -1704,3 +1704,50 @@ The focused case verifies the live read-only observer and second-writer
 exclusion as well as the actual relation edits, restart and Build/Run.
 Only the full command checks the later scenarios not reached on the
 previous native Windows run.
+
+### B07 managed resource browser and AI-free example
+
+Initial native resource copy/list/preview slice uses the existing
+ProjectResources selected File item contract (stable ID, name, MIME
+metadata, size, SHA-256, modified time, canonical padded base64url).
+The legacy provider writes source-root `resources.v1.json`; the
+reconstructed editor must preserve admitted original bytes, so the
+managed store uses the same confirmed revision engine in an independent
+`resources.journal`. This is not legacy format migration or a second
+project declaration model. Only the local Home operator/creator
+may read or import the copies from their approved project. No browser
+path, guest upload, external URL, renderer execution, source mutation
+or project build is triggered. One exact item/command/expected
+resource revision at a time; 512 KiB file limit (fits existing 1 MiB
+journal frame), 4 MiB decoded total, 64 items. List/open reads
+do not create empty storage. The physical accepted copy journal and
+post-append prefix are checked; corrupt frames, incomplete tails or
+invalid directory/link occupants fail closed. As for the old optional
+resource store, an externally deleted whole optional journal across
+restart cannot be distinguished from never-created storage, so there
+is no claim of recovery from arbitrary same-account deletion or power
+loss. Cooperating private store and its existing exclusive writer
+boundary apply; no automated repair.
+
+The actual Home resource panel uses native File selection or one
+dropped File, explicit import, name search/type/size metadata,
+strict UTF-8 literal preview to 64 KiB, and explicit byte download
+after verifying ID/size/hash. No HTML/image/archive/Office/PDF/3D
+execution is introduced. Draft File and exact request stay client-side
+until explicit submit, failure retains them, and stale revision
+does not auto-rebase. Project switching and auxiliary panel
+closure leave other inputs intact. No folder/move/rename/delete/
+Undo/edit, legacy resource import, shared guest permission, runtime
+asset consumption/export or physical OS-native drag/download
+dialog verification is claimed in this initial scope.
+
+`--prepare-local-editor-example NEW_DIRECTORY` generates a
+self-contained native Counter Studio source with the existing .NET
+targets, a schema/object and trusted Main function reading its
+confirmed public catalog. It emits the exact local Home catalog
+and disjoint managed path, with no optional AI or external
+connection. No existing destination is accepted. The actual
+Finder and field editing, resource import, explicit console-approved
+Run and source-offline/restart behavior are documented in
+[Counter Studio](examples/CounterStudio/README.md). The managed
+asset journal is not an execution input.

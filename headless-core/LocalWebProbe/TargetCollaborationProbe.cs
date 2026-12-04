@@ -2149,6 +2149,32 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
     }
 
+    ManagedResourceLedger? managedResources;
+    ManagedResourceLedger? Resources(bool create)
+    {
+        if(homeApproval is null||workspaceKey is null||journal.IsUncertain)throw new InvalidOperationException("Approved Home project required");
+        directory.VerifyDirectory();
+        if(managedResources is null)
+        {
+            bool exists=directory.JournalExists(ManagedResourceLedger.Name);
+            if(!exists&&!create)return null;
+            managedResources=new ManagedResourceLedger(directory,!exists,workspaceKey);
+        }
+        return managedResources;
+    }
+    internal object LoadResources(){lock(gate)return Resources(false)?.Load()??ManagedResourceLedger.Empty();}
+    internal object ImportResource(ManagedResourceLedger.ImportRequest request)
+    {
+        lock(gate)
+        {
+            if(!ManagedResourceLedger.ValidRequest(request))throw new InvalidOperationException("Exact bounded resource copy required");
+            var resources=Resources(false);
+            if(resources is null&&request.Revision!=0)throw new InvalidOperationException("Stale resource revision");
+            return (resources??Resources(true)!).Import(request);
+        }
+    }
+    internal object ReadResource(ManagedResourceLedger.ReadRequest request)
+    {lock(gate)return (Resources(false)??throw new InvalidOperationException("No managed resource copy")).Read(request);}
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest);
     internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null)
         =>new(store,0,create,true,imported,approval,ownerEnrollment);
@@ -2457,6 +2483,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         projectionStop?.Cancel();projectionLoop?.GetAwaiter().GetResult();projectionStop?.Dispose();projectionWake.Dispose();
         collaboration?.Dispose();
+        managedResources?.Dispose();
         publicProjection?.Dispose();
         journalFile.Dispose();
         directory.Dispose();

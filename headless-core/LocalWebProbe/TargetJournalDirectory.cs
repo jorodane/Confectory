@@ -21,8 +21,27 @@ internal abstract class TargetJournalDirectory : IDisposable
     public abstract FileStream OpenJournal(bool create,string name="confirmed.journal");
     public abstract (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial);
     public abstract void VerifyJournal(FileStream stream,string name="confirmed.journal");
-    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal" or "projection.journal"?name:throw new ArgumentException("Unknown private journal");
-    public bool JournalExists(string name){VerifyDirectory();return File.Exists(Path.Combine(root,JournalName(name)));}
+    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal" or "projection.journal" or "resources.journal"?name:throw new ArgumentException("Unknown private journal");
+    public bool JournalExists(string name)
+    {
+        VerifyDirectory();
+        string path=Path.Combine(root,JournalName(name));
+        // File.Exists alone treats a broken link or an inaccessible
+        // occupant as absent. Optional stores must not present those as
+        // empty or authorize a fresh creation.
+        try
+        {
+            var attributes=File.GetAttributes(path);
+            if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+                throw new IOException("Invalid private journal occupant");
+            return true;
+        }
+        catch(FileNotFoundException)
+        {
+            if(new FileInfo(path).LinkTarget is not null)throw new IOException("Invalid private journal link");
+            VerifyDirectory();return false;
+        }
+    }
     public abstract void VerifyBaselineContents(byte[] expected);
     public abstract void VerifyDirectory();
     public abstract void CompleteInitialization();

@@ -1,0 +1,5 @@
+Counter Studio · local resource example
+
+This is an ordinary text resource. Selecting it copies its bytes
+into the managed project only after explicit confirmation.
+The native Counter program uses confirmed project data, not this text.
