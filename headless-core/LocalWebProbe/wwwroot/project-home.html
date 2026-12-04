@@ -64,7 +64,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 </section>
 <section id="project-view" hidden>
 <div id="project-head"><strong id="project-title"></strong><span id="revision"></span>
-<label>타깃 <select id="run-target"></select></label><button id="build">Build</button><button id="run">Run</button><button id="stage-run" hidden>Stage Run</button><button id="stop" disabled>Stop</button><button id="settings-toggle" aria-expanded="false">프로젝트 설정</button><button id="participants-toggle" hidden>참여자</button><button id="helper-toggle" hidden>Helper</button><button id="logs-toggle">Logs</button><button id="project-close">프로젝트 닫기</button></div>
+<label>타깃 <select id="run-target"></select></label><button id="build">Build</button><button id="run">Run</button><button id="stage-run" hidden>Stage Run</button><button id="stop" disabled>Stop</button><button id="settings-toggle" aria-expanded="false">프로젝트 설정</button><button id="participants-toggle" hidden>참여자</button><button id="helper-toggle" hidden>Helper</button><button id="logs-toggle">Logs</button><button id="project-close">프로젝트 닫기</button><button id="project-checkpoint-close">초안 보관 후 닫기</button></div>
 <aside id="project-settings" hidden aria-label="프로젝트 설정"><strong>프로젝트 · 승인된 팩 및 타깃</strong><p>호스트 콘솔에서 승인된 로컬 후보와 타깃만 변경할 수 있습니다. 설정 변경은 Build/Run을 시작하지 않습니다. 타깃 선택만 이 브라우저에 저장됩니다.</p><div id="settings-content"></div></aside>
 <aside id="stage-controls" hidden aria-label="실행 중 Stage"><strong>Stage · 승인된 런타임 인스턴스</strong>
 <p>실행 중 스칼라 값은 프로젝트 데이터나 편집 초안이 아닙니다.</p><span id="stage-status"></span><div id="stage-slots"></div><button id="stage-finish">모든 Stage 닫기 / 종료</button></aside>
@@ -411,7 +411,7 @@ function renderProject(editor){
   $('stage-run').hidden=!editor.stageEnabled;$('stage-run').disabled=$('run').disabled;
   renderStage(editor,active);renderLocalPanels(editor);
   $('stop').disabled=!active||active.state==='stopping';
-  $('project-close').disabled=!!active||editor.requesting||!editor.ready;
+  $('project-close').disabled=$('project-checkpoint-close').disabled=!!active||editor.requesting||!editor.ready;
   const list=$('job-list');if(!editor.logs)return;
   const key=JSON.stringify([editor.id,editor.jobs,editor.jobs.map(job=>jobLogs.get(job.id))]);if(key===renderedLogKey)return;renderedLogKey=key;
   list.replaceChildren(...editor.jobs.slice().reverse().map(job=>{
@@ -711,6 +711,7 @@ $('logs-toggle').onclick=()=>{const editor=editors.get(selected);if(editor){edit
 $('stop').onclick=async()=>{const editor=editors.get(selected),active=editor?.jobs.find(j=>!['completed','failed','cancelled'].includes(j.state));if(!active)return;
   try{await request('/home/stop',{job:active.id});status('실행 중지 요청')}catch(error){status(error.message)}};
 $('project-close').onclick=()=>{const editor=editors.get(selected);if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
+$('project-checkpoint-close').onclick=()=>{const editor=editors.get(selected);if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id,keepDrafts:true},location.origin)};
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
@@ -724,7 +725,7 @@ window.addEventListener('message',event=>{
 });
 window.addEventListener('beforeunload',event=>{
   // Child documents hold local drafts. Never auto-save on navigation.
-  if([...editors.values()].some(editor=>{try{return editor.frame.contentWindow.unsettled()}catch{return true}})){event.preventDefault();event.returnValue=''}
+  if([...editors.values()].some(editor=>{try{return editor.frame.contentWindow.closeNeedsWarning()}catch{return true}})){event.preventDefault();event.returnValue=''}
 });
 </script>
 </html>

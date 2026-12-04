@@ -593,7 +593,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write, recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
-                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, historyAvailable=integrated&&FullRole(role),
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
@@ -2403,6 +2403,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var group=app.MapGroup("/project/{id}");
         IResult Route(string id,Func<TargetCollaborationProbe,IResult> action)=>project(id) is { } state?action(state):Results.NotFound();
         group.MapGet("/",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html")));
+        group.MapGet("/private-draft-save.js",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","private-draft-save.js"),"text/javascript")));
         group.MapPost("/api/chat/send",(string id,HttpContext c,ChatRequest request)=>Route(id,state=>state.WithSession(c,s=>state.ChatSend(s,request))));
         group.MapGet("/api/chat/history",(string id,HttpContext c,int? before)=>Route(id,state=>state.WithSession(c,s=>state.ChatHistory(s,before))));
         group.MapGet("/api/chat/file",(string id,HttpContext c,string message)=>Route(id,state=>state.WithSession(c,s=>state.ChatFile(s,message))));
@@ -2434,6 +2435,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             await next();
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","target-collaboration.html"),"text/html"));
+        app.MapGet("/private-draft-save.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","private-draft-save.js"),"text/javascript"));
         app.MapPost("/api/connect",(HttpContext c)=>state.Connect(c));
         app.MapPost("/api/disconnect",(HttpContext c)=>state.WithSession(c,state.Disconnect));
         app.MapPost("/api/preview",(HttpContext c,ReadRequest request)=>state.Preview(c,request));

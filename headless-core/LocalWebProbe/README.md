@@ -4912,3 +4912,85 @@ project Helpers and a fresh AI-free project, then performs direct
 Save and approved actual Build/Run. It uses only synthetic owned
 data and the deterministic native provider. Native Windows and real
 external provider operation are not established by this test.
+
+#### Browser-owned Confectory.Save draft recovery
+
+The integrated browser now consumes the actual embedded
+`Confectory.Save::Location/Write/WriteChecked/Read/Restore/Acknowledge`
+native declarations: the server parses and verifies their signatures
+before advertising the browser adapter. This is **not** execution of
+the old source-file/EditWorkspace implementation against a host
+project. That ABI owns local file paths and old source-CAS units;
+the new client adapter maps the same identity, changed-unit,
+original-basis, checked-write, restore and matching-acknowledgment
+semantics onto the existing typed semantic targets. Confirmed
+project Save remains the existing shared revision journal.
+
+While editing an admitted integrated project, the browser saves
+only current net dirty fields locally (including a typed candidate
+when representable, raw input, original confirmed value/version,
+contract descriptor and dependent target versions). Reverting to the
+original or current confirmed value removes the unit; confirmed
+receipt removes only that acknowledged unit. Ordinary typing,
+checkpoint writes, panel open/close and restore do not upload the
+draft. No Agent or Helper configuration is required. The confirmed
+Save still sends only target metadata before peer consent and the
+actual changed value after the existing authorization, without
+self-review.
+
+The key is the existing opaque managed-store workspace identity
+plus authenticated participant ID and an independent random
+checkpoint ID, scoped to the browser origin/profile. A synchronous
+browser-local storage write and same-origin Web Locks cooperating
+writer lease protect each checkpoint. A checked write compares the
+exact previously observed local record; conflicts/quota/unsupported
+browser storage retain input and indicate failure. Different tabs
+can have separate records; an active tab's record is not cloned or
+overwritten, and multiple inactive records require an explicit
+choice, not automatic merging. This is ordinary browser-profile
+private storage, **not encryption**, a backup against browser
+profile removal, power-loss guarantees or protection against an
+arbitrary program/script controlling the same profile/account.
+The record limit is 256 changed units / 1 Mi UTF-16 code units;
+the browser's own quota may be lower.
+
+**개인 Save · 브라우저 전용** shows the current checkpoint status
+and local recovery choices. Browser full closure/reopen on the
+same origin/profile and authorized participant finds an unambiguous
+inactive record and restores eligible fields before proposal polling.
+Only the selected recorded documents are read. If several records
+exist, use **이 보관 복원**. Already matching confirmed values are
+acknowledged without submitting. A changed base retains the original
+value and version, blocks Save, and requires **기준 갱신** before
+explicit Save or discard. Restored dirty closed windows participate
+in existing local conflict detection. Other-project/participant
+records aren't selected, and current authorization is required;
+unavailable data stays parked locally without rendering hidden
+values. An incompatible contract, unresolved dynamic creation form
+or prior Worker-reviewed draft is preserved as a parked raw input
+for explicit/manual recovery, not turned into a new ordinary
+human Save or silently recreated. Unclaimed ambiguous records are
+not active collaboration drafts until selected.
+
+Use **초안 보관 후 닫기** in Home (or **초안 보관 후 종료**
+in the editor) when all current private changes are checkpointed
+and no outstanding proposal/other action is in flight. This never
+confirms a project value. The ordinary close action retains its
+previous refusal for dirty work. Browser close warnings remain
+when local persistence is uncertain or a submission is in flight.
+The existing layout is separate tab-local metadata; full browser
+closure need not restore every panel position. Recovered closed
+drafts have their own entry. Legacy source-file draft migration,
+encryption/OS account identity, general dynamic creation-form
+automatic restoration and cross-origin/device draft export remain
+separate work.
+
+Focused native acceptance (actual Chromium persistent profile fully
+closed/restarted, plus real Home AI-free new-project close/reopen):
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --section=private-draft-recovery
+```
+
+The consolidated native command includes this section. Windows native
+runtime must be checked separately from cross-build.

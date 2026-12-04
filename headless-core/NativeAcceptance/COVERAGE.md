@@ -1204,3 +1204,18 @@ Native Windows runtime is unverified.
   direct human Save with no Worker provenance and approved Build/Run;
   original and global store bytes unchanged. No actual account or
   provider use. Legacy Save-pack draft ABI not asserted.
+
+- `private-draft-recovery`: actual persistent Chromium profile full
+  browser close/reopen and same-port server restart, verified
+  native Save declaration adapter, typed net-only deltas (including
+  exact wide-number text) and original target versions, no typing
+  POST, other-participant and independent same-origin store isolation,
+  same-participant active lease denial and multiple inactive record
+  explicit choice, same-value confirmation acknowledgement, stale
+  rebase/closed-draft rebuttal, exact checked-write conflict preserving
+  input/evidence and retry, parked creation form retained without
+  automatic submission, explicit private close/reopen from real
+  AI-free Home and direct confirmed Save, unrelated journal/source
+  bytes preserved. Browser-local storage not encrypted; historical
+  native file-backed Save ABI only mapped at declaration/lifecycle
+  boundary, not executed server-side.

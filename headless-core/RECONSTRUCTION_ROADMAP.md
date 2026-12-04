@@ -1468,3 +1468,31 @@ Agent/Helper or original-source opens. 15/405-object warm reopen
 both 226-byte journal frames. Independent regression samples only.
 Evidence: `/tmp/confectory-native-approved-a23b8e69fcf74eefa1b8ff9ce495bc42/status.json`
 and `integrated-performance.json` therein. Published branch unchanged.
+
+### Browser-private Save boundary and cold draft recovery (A02/A12/C02)
+
+The original embedded Confectory.Save declarations are parsed with
+the native parser and their exact signatures verified; the integrated
+browser implements a local semantic adapter of Location, Read,
+Write/WriteChecked, Restore and Acknowledge. It is independent of
+AI and distinct from the new confirmed journal; legacy file-backed
+EditWorkspace body execution or automatic migration is explicitly
+not claimed. Record includes net typed candidate/raw input, exact
+prior target version/value and dependency basis, compatible contract,
+and local target identity. Origin/profile + managed-store +
+participant identity and individually leased record IDs separate
+users/projects/tabs. Cooperating Web Locks plus exact local-storage
+checked write, bounded storage, failure warning and explicit
+checkpoint close; no server draft upload. Single inactive record
+cold restore before polling, multiple records explicit choice.
+Only currently authorized selected documents are queried; matching
+confirmed values acknowledge, stale values require explicit rebase,
+parked creation/unknown or Worker-approved forms remain manual
+rather than implicitly becoming new submissions. Restored dirty
+closed panels participate in the existing local broad/narrow conflict
+model. Actual private browser and server restart and AI-free Home
+close/reopen are covered by NativeAcceptance. Remaining: native
+legacy source-draft migration (not auto), generalized safe recovery
+of dynamic creation forms/worker review receipts, encrypted local
+storage/device transfer and workspace layout policy. No change to
+the published Windows milestone.

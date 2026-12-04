@@ -198,9 +198,10 @@ sealed class Browser: IAsyncDisposable
         else candidates.AddRange(["/usr/bin/chromium","/usr/bin/chromium-browser","/usr/bin/google-chrome"]);
         return candidates.FirstOrDefault(File.Exists)??throw new IOException("No installed Chromium/Edge/Chrome found. Set CONFECTORY_BROWSER to an existing executable.");
     }
-    public static async Task<Browser> Launch(HostTools tools,string? fixtureCertificatePin=null)
+    public static async Task<Browser> Launch(HostTools tools,string? fixtureCertificatePin=null,string? persistentProfile=null)
     {
-        string profile=Path.Combine(tools.Root,"browser-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(profile);
+        string profile=persistentProfile??Path.Combine(tools.Root,"browser-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(profile);
+        if(persistentProfile is not null&&File.Exists(Path.Combine(profile,"DevToolsActivePort")))File.Delete(Path.Combine(profile,"DevToolsActivePort"));
         var args=new List<string>{"--headless=new","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,
             "--no-first-run","--no-default-browser-check","--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","--disable-component-update","--disable-sync","--disable-extensions","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows","about:blank"};
         if(OperatingSystem.IsLinux())args.Add("--no-sandbox");
@@ -242,6 +243,12 @@ sealed class Browser: IAsyncDisposable
         var session=(await Send("Target.attachToTarget",new{targetId=target,flatten=true}))["sessionId"].S();
         var page=new Page(this,session,context);await page.Navigate(url);return page;
     }
+    public async Task<Page> NewPersistentPage(string url)
+    {
+        var target=(await Send("Target.createTarget",new{url="about:blank"}))["targetId"].S();
+        var session=(await Send("Target.attachToTarget",new{targetId=target,flatten=true}))["sessionId"].S();
+        var page=new Page(this,session,null,target);await page.Navigate(url);return page;
+    }
     public async ValueTask DisposeAsync()
     {
         if(socket.State==WebSocketState.Open)try{await Send("Browser.close");}catch(Exception e) when(e is IOException or WebSocketException or OperationCanceledException){}
@@ -251,7 +258,7 @@ sealed class Browser: IAsyncDisposable
         await stdout;await stderr;process.Dispose();
     }
 }
-sealed class Page(Browser browser,string session,string context): IAsyncDisposable
+sealed class Page(Browser browser,string session,string? context,string? persistentTarget=null): IAsyncDisposable
 {
     public async Task<JsonNode?> Eval(string expression)
     {
@@ -358,6 +365,7 @@ sealed class Page(Browser browser,string session,string context): IAsyncDisposab
         // The harness explicitly releases its session; native pagehide
         // delivery is best effort and a vanished writer is otherwise leased.
         try{await Eval("(async()=>{if(session)await call('/api/disconnect',{}).catch(()=>{})})()");}catch{}
-        await browser.Send("Target.disposeBrowserContext",new{browserContextId=context});
+        if(context is not null)await browser.Send("Target.disposeBrowserContext",new{browserContextId=context});
+        else if(persistentTarget is not null)await browser.Send("Target.closeTarget",new{targetId=persistentTarget});
     }
 }
