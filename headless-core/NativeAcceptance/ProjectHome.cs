@@ -33,6 +33,25 @@ sealed partial class Scenarios
             }
             throw new TimeoutException("Configuration receipt unavailable");
         }
+        public async Task<JsonNode> PackReply(string command,string expected)
+        {
+            string[] Replies()=>lines.Where(line=>line.StartsWith("HOME_PACK_INSPECT ",StringComparison.Ordinal)||
+                line.StartsWith("HOME_PACK_COMMITTED ",StringComparison.Ordinal)||line.StartsWith("HOME_PACK_REFUSED ",StringComparison.Ordinal)).ToArray();
+            int before=Replies().Length;await Command(command);
+            for(int i=0;i<1000;i++)
+            {
+                var replies=Replies();
+                if(replies.Length>before)
+                {
+                    string prefix="HOME_PACK_"+expected+" ";
+                    That(replies[before].StartsWith(prefix,StringComparison.Ordinal),"Unexpected pack reply: "+replies[before]);
+                    return Parse(replies[before][prefix.Length..]);
+                }
+                if(process.HasExited)throw new IOException("Home exited before pack receipt");
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("Pack inspection/approval unavailable");
+        }
         public async Task<string> Artifact(string id)
         {
             for(int i=0;i<500;i++)

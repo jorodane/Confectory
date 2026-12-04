@@ -17,7 +17,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile);
+    sealed record PackPending(string Candidate,long Revision,string Approval);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record OpenRequest([property:JsonRequired]string Id);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -40,6 +43,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         volatile TargetCollaborationProbe? state;
         public Project Project=>project;
         public TargetCollaborationProbe? State=>state;
+        public PackPending? PendingPack{get;set;}
         public TargetCollaborationProbe Open()
         {
             lock(gate)
@@ -118,8 +122,24 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
                 approval=entry.Approval!;
             }
-            if(entry.ConfigurationPack is { } pack&&!Regex.IsMatch(pack,@"\A[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*\z",RegexOptions.CultureInvariant))throw new InvalidDataException("Qualified local configuration pack required");
-            slots.Add(entry.Id,new(entry with {Root=root,Store=store,ProjectFile=projectFile},approval));
+            if(entry.ConfigurationPack is { } configPack&&!Regex.IsMatch(configPack,@"\A[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*\z",RegexOptions.CultureInvariant))throw new InvalidDataException("Qualified local configuration pack required");
+            var localPacks=new List<LocalPack>();
+            if(entry.LocalPacks is { } selected)
+            {
+                if(selected.Length>8||entry.ConfigurationPack is null)throw new InvalidDataException("Bounded host-selected pack list and namespace required");
+                var ids=new HashSet<string>(StringComparer.Ordinal);
+                foreach(var pack in selected)
+                {
+                    if(pack.Id is null||!Regex.IsMatch(pack.Id,@"\A[a-z][a-z0-9-]{0,31}\z",RegexOptions.CultureInvariant)||!ids.Add(pack.Id)||
+                        pack.Root is null||pack.PackFile is null||!Path.IsPathFullyQualified(pack.Root)||!Path.IsPathFullyQualified(pack.PackFile))
+                        throw new InvalidDataException("Exact host local pack ID, root and manifest required");
+                    string packRoot=Path.TrimEndingDirectorySeparator(Path.GetFullPath(pack.Root)),packFile=Path.GetFullPath(pack.PackFile);
+                    if(!Within(packRoot,packFile)||locations.Any(other=>Within(packRoot,other)||Within(other,packRoot)))
+                        throw new InvalidDataException("Local pack root must be disjoint from project/store and other candidates");
+                    locations.Add(packRoot);localPacks.Add(pack with{Root=packRoot,PackFile=packFile});
+                }
+            }
+            slots.Add(entry.Id,new(entry with {Root=root,Store=store,ProjectFile=projectFile,LocalPacks=localPacks.ToArray()},approval));
         }
         catalogKey=JsonData.Digest(slots.Values.OrderBy(slot=>slot.Project.Id,StringComparer.Ordinal).Select(slot=>new{slot.Project.Id,slot.Project.Store}).ToArray());
     }
@@ -301,6 +321,32 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             throw new TimeoutException("Owned build/run time limit");
         }
     }
+    void InspectOrApprovePack(string id,string candidate,string revision,string? requestedApproval)
+    {
+        if(!slots.TryGetValue(id,out var slot)||slot.State is not { } state||slot.Project.ConfigurationPack is not { } selected||
+            !long.TryParse(revision,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long expected)||
+            slot.Project.LocalPacks?.SingleOrDefault(pack=>pack.Id==candidate) is not { } local)
+            throw new InvalidOperationException("Opened project and explicitly selected local pack candidate required");
+        var pending=slot.PendingPack;slot.PendingPack=null;
+        if(requestedApproval is not null&&(pending is null||pending.Candidate!=candidate||pending.Revision!=expected||pending.Approval!=requestedApproval))
+            throw new InvalidOperationException("Exact pending local pack inspection approval required");
+        var observed=LocalPackSnapshot.Capture(local.Root,local.PackFile,slot.Project.Store);
+        state.RequireHomePack(expected,selected,observed.Snapshot);
+        string approval=JsonData.Digest(new{format="local-pack-approval-v1",id,candidate,expected,observed.Snapshot.Digest,observed.Authority});
+        if(requestedApproval is null)
+        {
+            slot.PendingPack=new(candidate,expected,approval);
+            Console.WriteLine("HOME_PACK_INSPECT "+JsonSerializer.Serialize(new{project=id,candidate,revision=expected,approval,
+                pack=observed.Snapshot.Summary(),files=observed.Snapshot.Files.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{path=row.Key,hash=JsonData.HashBytes(row.Value)}).ToArray()},Web));
+            Console.WriteLine("HOME_PACK_APPROVE_COMMAND approve-pack "+id+" "+candidate+" "+revision+" "+approval);
+        }
+        else
+        {
+            if(approval!=requestedApproval)throw new InvalidOperationException("Observed local pack changed since inspection");
+            var result=state.ImportHomePack(expected,selected,observed.Snapshot);
+            Console.WriteLine("HOME_PACK_COMMITTED "+JsonSerializer.Serialize(result,Web));
+        }
+    }
     async Task OperatorLoop()
     {
         try
@@ -310,6 +356,17 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 string[] args=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
                 if(args is ["approve",var id,var digest])Approve(id,digest);
                 else if(args is ["stop",var job]&&jobs.TryGetValue(job,out var active))Stop(active);
+                else if(args.Length is 4 or 5&&args[0] is "inspect-pack" or "approve-pack")
+                {
+                    try
+                    {
+                        if(args[0]=="inspect-pack"&&args.Length==4)InspectOrApprovePack(args[1],args[2],args[3],null);
+                        else if(args[0]=="approve-pack"&&args.Length==5&&Hex(args[4]))InspectOrApprovePack(args[1],args[2],args[3],args[4]);
+                        else throw new InvalidOperationException("Exact pack inspection or approval command required");
+                    }
+                    catch(Exception error) when(error is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or BuildError or PlatformNotSupportedException)
+                    {Console.WriteLine("HOME_PACK_REFUSED "+JsonSerializer.Serialize(new{reason=error.Message},Web));}
+                }
                 else if(args is ["configure",var slotId,var revision,var mode,var targets])
                 {
                     try

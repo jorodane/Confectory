@@ -8,7 +8,7 @@ internal sealed record HomeProjectSettings(string Namespace,string Version,strin
     internal sealed record Target(string Name,string Id,bool AvailableOnHost,bool Enabled=true);
     internal sealed record Dependency(string Namespace,string Version);
     internal sealed record Pack(string Namespace,string Version,string Description,bool Direct,
-        Dependency[] Dependencies,bool Registered=true);
+        Dependency[] Dependencies,bool Registered=true,string? SourceDigest=null);
 
     internal static HomeProjectSettings Capture(ReconstructionInputs inputs)
     {

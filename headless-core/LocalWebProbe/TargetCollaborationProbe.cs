@@ -184,8 +184,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId==ProjectConfiguration.Field)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                    }, validateCommit: (commit, state) => (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
+                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                PublishImportedPack(false);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
                     {
@@ -266,7 +267,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
-        if(entry.Owner is { } owner&&projectConfig?.Find(owner) is not null&&projectConfig.Current(journal) is {Mode:"disabled"} config&&config.Pack==owner)
+        if(entry.Owner is { } owner&&projectConfig?.Find(owner) is not null&&
+            (projectConfig.Current(journal) is {Mode:"disabled"} config&&config.Pack==owner||
+            projectConfig.Imported?.Namespace==owner&&projectConfig.Current(journal)?.Pack!=owner))
             return entry with{Ownership="approved-candidate",CanWrite=false,Operations=["inspect"]};
         if(!catalog.ViewSettings.Present(id))return entry with {Kind="retired-view",Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
         if(semantic?.Retired(id)==true)return entry with {Kind="retired-"+entry.Kind,Operations=role.Write?["inspect","restore"]:["inspect"],CanWrite=role.Write};
@@ -809,7 +812,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var rows=journal.RecentHistory(before,limit??10);
         // Never return a partial transaction or the values of a target
         // without current read authority (including archived targets).
-        var visible=rows.Where(row=>row.Changes.All(change=>projectConfig?.IsTarget(change.Target)==true||session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
+        var visible=rows.Where(row=>row.Changes.All(change=>(projectConfig?.IsTarget(change.Target)==true||projectConfig?.IsImport(change.Target)==true)||session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
         var entries=visible.Select(row=>new {
             row.Revision,row.Author,timestamp=(string?)null,
             changes=row.Changes.Take(32).Select(change=>HistoryChange(change)).ToArray(),
@@ -838,6 +841,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(field.StartsWith("semantic:create:",StringComparison.Ordinal))label="선언 생성 · "+field.Split(':').Last();
         else if(field.StartsWith("view:create:",StringComparison.Ordinal))label="View 생성 · "+field["view:create:".Length..];
         else if(field==ProjectConfiguration.Field){subject="프로젝트";label="호스트 팩 / 타깃 설정";}
+        else if(field==ProjectConfiguration.ImportField){subject="프로젝트";label="호스트 로컬 팩 승인";}
         else if(field==NativeViewSettings.Field)label="View 설정";
         else if(field==NativeViewSettings.TargetField)label="View 연결 객체";
         else if(field==NativeViewSettings.Presence){label="View 삭제 / Undo";presence=true;}
@@ -870,6 +874,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     static string HistoryPreview(JsonElement value,bool presence,string field)
     {
+        if(field==ProjectConfiguration.ImportField)return JsonSerializer.Serialize(new{
+            name=value.GetProperty("namespace"),version=value.GetProperty("version"),digest=value.GetProperty("digest")});
         string text=presence&&value.ValueKind is JsonValueKind.True or JsonValueKind.False?
             (value.GetBoolean()?"포함":"제거"):value.ValueKind==JsonValueKind.String&&(field.StartsWith("body:",StringComparison.Ordinal)||field.StartsWith("node:",StringComparison.Ordinal))?value.GetString()!:value.GetRawText();
         // Preview is deliberately bounded; exact full text remains in the
@@ -1010,7 +1016,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
     bool Valid(RevisionTarget target,JsonElement value) =>
-        projectConfig?.IsTarget(target)==true?projectConfig.Valid(target,value):catalog.ViewSettings.Target(target)?catalog.ViewSettings.Valid(target,value):
+        projectConfig is not null&&(projectConfig.IsTarget(target)||projectConfig.IsImport(target))?projectConfig.Valid(target,value):catalog.ViewSettings.Target(target)?catalog.ViewSettings.Valid(target,value):
         blueprints.IsReorderValue(target)?blueprints.ValidReorderValue(target,value):functions?.IsEditValue(target)==true?functions.ValidEdit(target,value):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,value):
         kinds?.IsMemberTarget(target)==true?kinds.ValidEdit(target,value):
         target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,value)==true:
@@ -1699,7 +1705,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             var targets=CurrentHomeTargets();
             return new {name=projectName,revision=journal.Revision,targets,runnableTargets=targets.Where(target=>target!="linux"||OperatingSystem.IsLinux()).ToArray(),
-                configurationVersion=projectConfig?.Version(journal)??0,uncertain=journal.IsUncertain};
+                configurationVersion=projectConfig?.SettingsVersion(journal)??0,uncertain=journal.IsUncertain};
         }
     }
     internal HomeProjectSettings? HomeSettings(string? selectedPack)
@@ -1708,10 +1714,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             if(homeSettings is null)return null;
             var approvedPack=selectedPack is not null&&projectConfig?.Find(selectedPack) is not null?selectedPack:null;
-            if(projectConfig?.Current(journal) is not { } choice)return homeSettings with{ConfigurationPack=approvedPack};
-            return homeSettings with{Entry=projectConfig.Entry(choice),ConfigurationVersion=projectConfig.Version(journal),Mode=choice.Mode,ConfigurationPack=approvedPack,
-                Targets=homeSettings.Targets.Select(target=>target with{Enabled=choice.Targets.Contains(target.Name,StringComparer.Ordinal)}).ToArray(),
-                Packs=homeSettings.Packs.Select(pack=>pack.Namespace!=choice.Pack?pack:pack with{Registered=choice.Mode!="disabled",Direct=choice.Mode is "installed" or "entry"}).ToArray()};
+            var choice=projectConfig?.Current(journal);
+            var packs=homeSettings.Packs.Select(pack=>choice is null||pack.Namespace!=choice.Pack?pack:pack with{Registered=choice.Mode!="disabled",Direct=choice.Mode is "installed" or "entry"}).ToList();
+            if(projectConfig?.Imported is { } imported)packs.Add(new(imported.Namespace,imported.Version,"Locally approved exact source",
+                choice?.Pack==imported.Namespace&&choice.Mode is "installed" or "entry",[],choice?.Pack==imported.Namespace&&choice.Mode!="disabled",imported.Digest));
+            return homeSettings with{Entry=projectConfig?.Entry(choice)??homeSettings.Entry,ConfigurationVersion=projectConfig?.SettingsVersion(journal)??0,
+                Mode=choice?.Mode,ConfigurationPack=approvedPack,
+                Targets=homeSettings.Targets.Select(target=>target with{Enabled=choice is null||choice.Targets.Contains(target.Name,StringComparer.Ordinal)}).ToArray(),
+                Packs=packs.ToArray()};
         }
     }
     // Only the operator console invokes this. The pseudo-project target is
@@ -1737,7 +1747,48 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     foreach(string id in candidate.Ids)
                     foreach(var session in sessions.Values.Where(s=>FullRole(s.Role)&&s.Role.Read.Contains(id)))
                         Emit(session,new(id,""),new CatalogEntryNotice("catalog-entry",id,Describe(session.Role,id)));
-                return new{revision=commit.Revision,configurationVersion=projectConfig.Version(journal),mode,pack,targets};
+                return new{revision=commit.Revision,configurationVersion=projectConfig.SettingsVersion(journal),mode,pack,targets};
+            }
+            catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+            {foreach(var pending in proposals.Values.ToArray())Cancel(pending);throw;}
+        }
+    }
+    void PublishImportedPack(bool notify)
+    {
+        if(projectConfig?.Imported is not { } pack)return;
+        catalog.PublishImportedPack(pack,projectConfig.ImportVersion(journal));
+        foreach(string id in projectConfig.Find(pack.Namespace)!.Ids)
+        {
+            foreach(var role in roles.Values.Where(FullRole))role.Read.Add(id);
+            if(!notify)continue;
+            foreach(var session in sessions.Values.Where(s=>FullRole(s.Role)&&s.Role.Read.Contains(id)))
+            {
+                Advertise(session,id);
+                var definition=catalog.ReadDefinition(id)!;
+                Emit(session,new(id,"$definition"),new{kind="pack-definition",id,definition.Version,definition.Value});
+            }
+        }
+    }
+    internal void RequireHomePack(long expected,string selected,LocalPackSnapshot snapshot)
+    {
+        lock(gate)
+        {
+            if(homeApproval is null||projectConfig is null||journal.IsUncertain||expected!=journal.Revision||
+                snapshot.Namespace!=selected||!projectConfig.ValidImport(snapshot,projectConfig.Current(journal)))
+                throw new InvalidOperationException("Exact current project revision, isolated pack identity and compatible new version required");
+        }
+    }
+    internal object ImportHomePack(long expected,string selected,LocalPackSnapshot snapshot)
+    {
+        lock(gate)
+        {
+            RequireHomePack(expected,selected,snapshot);
+            try
+            {
+                var commit=journal.Commit(Guid.NewGuid(),ProjectConfiguration.ImportAuthor,
+                    [new(projectConfig!.ImportTarget,projectConfig.ImportVersion(journal),snapshot.Encode())]);
+                PublishImportedPack(true);
+                return new{revision=commit.Revision,configurationVersion=projectConfig.SettingsVersion(journal),pack=snapshot.Summary()};
             }
             catch(Exception error) when(error is IOException or UnauthorizedAccessException)
             {foreach(var pending in proposals.Values.ToArray())Cancel(pending);throw;}

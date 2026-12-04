@@ -872,3 +872,22 @@ runtime not executed. Ordinary-edit syscall audit passed.
 Independent regression samples, not paired performance claim.
 Evidence: `/tmp/confectory-native-approved-cc830c94ae7e4f46b17da934b3c587d6/status.json`
 and `integrated-performance.json` in the same directory.
+
+New local pack capture and replacement (A01/B01/B08): host catalog
+explicitly names disjoint local source roots and manifest identities
+for one new isolated entry namespace, without requiring a baseline
+registry locator. Host console inspection records candidate metadata
+and exact content/physical observation approval. Separate approval
+re-observes the same files, requires unchanged project revision and
+identity, then appends bounded complete exact native bytes (64 KiB)
+in one confirmed journal record. No source is compiled or copied
+back to original roots. Compatible replacement preserves namespace,
+entry/provider and public signature, rejects version reuse with
+different bytes and supports explicitly approved exact rollback.
+Already prepared snapshot uses its old accepted bytes even after
+replacement. Reconstruct registers the current version's exact
+private manifest and dependency only when configured. Local object
+drafts unaffected; automatic editor capabilities not broadened.
+Browser catalog and history project read-only accepted metadata,
+never the raw source pack receipt. General dependency graphs and
+new package acquisition remain restricted.

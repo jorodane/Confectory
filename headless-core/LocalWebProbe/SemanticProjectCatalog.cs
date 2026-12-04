@@ -259,6 +259,16 @@ internal sealed class SemanticProjectCatalog
     {
         bool added=!definitions.ContainsKey(id);Register(id,kind);definitions[id]=new(version,Text(definition));return added;
     }
+    public void PublishImportedPack(LocalPackSnapshot pack,long version)
+    {
+        string id="pack:"+pack.Namespace;
+        SetContract(id,"pack",new{id,kind="pack",pack.Namespace,pack.Version,pack.Digest,elements=new[]{pack.Entry,pack.Provider}},version);
+        SetContract(pack.Entry,"function",new{id=pack.Entry,kind="function",signature=pack.Signature,provider=pack.Provider,pack.Version},version);
+        SetContract(pack.Provider,"implementation",new{id=pack.Provider,kind="implementation",function=pack.Entry,signature=pack.Signature,pack.Version,variant="common"},version);
+        foreach(string item in new[]{id,pack.Entry,pack.Provider})provenance[item]=(pack.Namespace,"registered-pack",false);
+        var doc=new FunctionDocument(pack.Entry,pack.Signature,[],pack.Signature.EndsWith("int",StringComparison.Ordinal)?"int":"void",pack.Provider,null,[new("common","csharp")]);
+        functionDocuments[pack.Entry]=doc;functionDocuments[pack.Provider]=doc with{Implementation=pack.Provider};
+    }
     public void SetModuleInclusions(string id,IEnumerable<string> modules)
     {
         if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);

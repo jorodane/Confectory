@@ -2436,6 +2436,11 @@ function handle(event){
     refreshViewInstances();return;
   }
   if(event.kind==='catalog-entry'){addCatalogObject(event.id,event.entry);return}
+  if(event.kind==='pack-definition'){
+    const field=snapshotRow(event.id,event)?.fields.get('$definition');
+    if(field&&!field.canWrite&&event.version>field.saved.version)setSaved(field,{version:event.version,value:event.value,graph:null});
+    return;
+  }
   if(event.kind==='catalog-definition'){
     if(!schemaBootstrap.has(event.id)||schemaBootstrap.get(event.id).version<=event.version)
       schemaBootstrap.set(event.id,{id:event.id,version:event.version,definition:JSON.parse(event.value)});

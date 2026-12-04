@@ -1038,3 +1038,11 @@ Native Windows runtime is unverified.
   runtime selection, execution, or file access during ordinary data
   Save. External Android/browser variants captured without admitting
   those targets. Native Windows execution is not implied by cross-build.
+
+- `local-pack-import`: no prior project registry locator; explicit
+  source-root catalog, same-revision inspect/approve, changed-source
+  refusal, compatible exact-byte v1/v2 replacement, stale/version/
+  contract refusal, atomic receipt, native old awaiting-approval
+  snapshot v1 versus new v2 execution, read-only metadata and
+  source-free history, independent draft Save, source-offline restart.
+  No compile or original project/DLL access during capture/approval.

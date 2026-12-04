@@ -10,25 +10,36 @@ using Confectory.Headless.Legacy;
 // a general package manager or a mutable cross-pack editing capability.
 internal sealed class ProjectConfiguration
 {
-    internal const string Field="$project-configuration",Author="host-configuration";
+    internal const string Field="$project-configuration",Author="host-configuration",ImportField="$project-pack-import",ImportAuthor="host-pack-import";
     internal sealed record Choice(string? Pack,string Mode,string[] Targets);
     internal sealed record Candidate(string Namespace,string Version,string Entry,PackRegistration Locator,string[] Ids);
     readonly Manifest root;
     readonly Dictionary<string,Candidate> candidates=new(StringComparer.Ordinal);
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     readonly HashSet<string> allowed;
+    readonly HashSet<string> baselineNamespaces;
+    readonly HashSet<string> occupiedPaths;
+    readonly Dictionary<string,string> acceptedVersions=new(StringComparer.Ordinal);
+    public LocalPackSnapshot? Imported{get;private set;}
+    public RevisionTarget ImportTarget=>new(root.Namespace+"::<project>",ImportField);
+    public bool IsImport(RevisionTarget target)=>target==ImportTarget;
     public RevisionTarget Target=>new(root.Namespace+"::<project>",Field);
     public bool IsTarget(RevisionTarget target)=>target==Target;
     public string[] AvailableTargets=>allowed.Order(StringComparer.Ordinal).ToArray();
     public Candidate? Find(string id)=>candidates.GetValueOrDefault(id);
-    ProjectConfiguration(Manifest root,string[] targets){this.root=root;allowed=targets.ToHashSet(StringComparer.Ordinal);}
+    ProjectConfiguration(Manifest root,string[] targets,IEnumerable<string> files)
+    {
+        this.root=root;allowed=targets.ToHashSet(StringComparer.Ordinal);
+        baselineNamespaces=root.Registry.Keys.Append(root.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        occupiedPaths=files.SelectMany(path=>path.Split('/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
 
     public static ProjectConfiguration? Admit(ReconstructionInputs? inputs)
     {
         if(inputs?.Selection is not {Authored:true,ObjectSchema:ObjectCreationSpec.MultiScope})return null;
         var manifests=inputs.CatalogManifests().ToArray();
         var project=manifests[0].Manifest;
-        var result=new ProjectConfiguration(project,inputs.ApprovedTargets());
+        var result=new ProjectConfiguration(project,inputs.ApprovedTargets(),inputs.Files.Keys);
         // Most projects have no dormant registry entries. Avoid parsing
         // unrelated declarations when there is no possible candidate.
         var possible=manifests.Skip(1).Where(row=>row.Manifest.Namespace!="Confectory.Build.DotNet"&&
@@ -76,14 +87,50 @@ internal sealed class ProjectConfiguration
             return choice;
         }catch(JsonException){return null;}
     }
-    public bool Valid(RevisionTarget target,JsonElement value)=>IsTarget(target)&&Decode(value) is not null;
+    public bool ValidImport(LocalPackSnapshot snapshot,Choice? selection)
+    {
+        if(baselineNamespaces.Contains(snapshot.Namespace)||occupiedPaths.Contains(snapshot.DirectoryName)||
+            selection?.Pack is { } selected&&selected!=snapshot.Namespace)return false;
+        if(Imported is { } prior&&(snapshot.Namespace!=prior.Namespace||snapshot.Entry!=prior.Entry||
+            snapshot.Provider!=prior.Provider||snapshot.Signature!=prior.Signature||snapshot.Digest==prior.Digest))return false;
+        return !acceptedVersions.TryGetValue(snapshot.Version,out var digest)||digest==snapshot.Digest;
+    }
+    public bool Valid(RevisionTarget target,JsonElement value)=>IsTarget(target)?Decode(value) is not null:
+        IsImport(target)&&LocalPackSnapshot.Decode(value) is { } snapshot&&ValidImport(snapshot,null);
+    public long ImportVersion(RevisionJournal journal)=>journal.Contains(ImportTarget)?journal.Get(ImportTarget).Version:0;
+    public long SettingsVersion(RevisionJournal journal)=>checked(Version(journal)+ImportVersion(journal));
+    void Adopt(LocalPackSnapshot snapshot)
+    {
+        Imported=snapshot;acceptedVersions[snapshot.Version]=snapshot.Digest;
+        candidates[snapshot.Namespace]=new(snapshot.Namespace,snapshot.Version,snapshot.Entry,
+            new(snapshot.RelativeManifest,new SourceLocation()),["pack:"+snapshot.Namespace,snapshot.Entry,snapshot.Provider]);
+    }
+    public void ObserveApplied(RevisionCommit commit)
+    {
+        if(commit.Changes is [var change]&&IsImport(change.Target))
+            Adopt(LocalPackSnapshot.Decode(change.Value)??throw new InvalidDataException("Invalid accepted pack"));
+    }
+    // Used only after ReadExact has validated the complete history.
+    public void RestoreImported(RevisionJournal journal)
+    {
+        if(journal.Contains(ImportTarget)&&Imported is null)
+            Adopt(LocalPackSnapshot.Decode(journal.Get(ImportTarget).Value)??throw new InvalidDataException("Invalid accepted pack"));
+    }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(commit.Changes.Any(change=>change.Target.FieldId==ImportField))
+        {
+            if(commit.Author!=ImportAuthor||commit.Changes is not [var import]||!IsImport(import.Target)||
+                LocalPackSnapshot.Decode(import.Value) is not { } snapshot)return false;
+            return ValidImport(snapshot,state.TryGetValue(Target,out var choice)?Decode(choice.Value):null);
+        }
         if(!commit.Changes.Any(change=>change.Target.FieldId==Field))return true;
         if(commit.Author!=Author||commit.Changes is not [var change]||!Valid(change.Target,change.Value))return false;
         // One explicitly selected candidate per project. Never silently
         // restore/replace a prior candidate when operator config changes.
-        return !state.TryGetValue(Target,out var prior)||Decode(prior.Value)?.Pack is not { } pack||Decode(change.Value)?.Pack==pack;
+        var next=Decode(change.Value)!;
+        return (Imported is null||next.Pack==Imported.Namespace)&&
+            (!state.TryGetValue(Target,out var prior)||Decode(prior.Value)?.Pack is not { } pack||next.Pack==pack);
     }
     public Choice? Current(RevisionJournal journal)=>journal.Contains(Target)?Decode(journal.Get(Target).Value):null;
     public long Version(RevisionJournal journal)=>journal.Contains(Target)?journal.Get(Target).Version:0;
@@ -98,10 +145,23 @@ internal sealed class ProjectConfiguration
         if(choice.Pack is { } ns)
         {
             var candidate=candidates[ns];
-            if(!project.Registry.TryGetValue(ns,out var locator)||locator.Path!=candidate.Locator.Path||project.Dependencies.ContainsKey(ns))
-                throw new InvalidDataException("Captured pack registration differs");
-            if(choice.Mode=="disabled")project.Registry.Remove(ns);
-            else if(choice.Mode is "installed" or "entry")project.Dependencies.Add(ns,new(candidate.Version,locator.Loc));
+            if(Imported is { } imported&&imported.Namespace==ns)
+            {
+                if(project.Registry.ContainsKey(ns)||project.Dependencies.ContainsKey(ns))
+                    throw new InvalidDataException("New local pack namespace collision");
+                if(choice.Mode!="disabled")
+                {
+                    imported.Materialize(path,files);project.Registry.Add(ns,candidate.Locator);
+                    if(choice.Mode is "installed" or "entry")project.Dependencies.Add(ns,new(candidate.Version,candidate.Locator.Loc));
+                }
+            }
+            else
+            {
+                if(!project.Registry.TryGetValue(ns,out var locator)||locator.Path!=candidate.Locator.Path||project.Dependencies.ContainsKey(ns))
+                    throw new InvalidDataException("Captured pack registration differs");
+                if(choice.Mode=="disabled")project.Registry.Remove(ns);
+                else if(choice.Mode is "installed" or "entry")project.Dependencies.Add(ns,new(candidate.Version,locator.Loc));
+            }
         }
         project.Entry=Entry(choice);
         OverlayBuild.WriteNativeManifest(path,files,project);

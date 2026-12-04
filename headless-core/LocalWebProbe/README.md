@@ -4017,3 +4017,50 @@ not by treating a declaration ID as a live handle. The exact
 external Android/browser alternate C# files can be captured but
 are not editable or supported execution targets; shared alternate
 locators are only permitted for the same external implementation.
+
+For a **new isolated pack not registered at initial project admission**,
+the host catalog can specify `configurationPack` with the desired
+qualified namespace and an explicit `localPacks` list (maximum eight
+source roots), for example:
+
+```json
+"configurationPack": "Local.Greeting",
+"localPacks": [
+  {"id":"first","root":"C:\\Work\\Pack v1","packFile":"C:\\Work\\Pack v1\\pack.cpack"},
+  {"id":"second","root":"C:\\Work\\Pack v2","packFile":"C:\\Work\\Pack v2\\pack.cpack"}
+]
+```
+
+Each root must be disjoint from every project, store, and other
+candidate root; the manifest and its three explicit source locators
+are root-level files. The native pack must meet the same isolated
+entry contract, with no other dependencies/metadata or external
+source. The complete input is bounded to 64 KiB. Linux and NTFS
+observations reuse the existing local ownership, link and identity
+checks. No network acquisition or browser-provided path is involved.
+
+In the host console, after opening the approved project:
+
+```text
+inspect-pack existing first 0
+approve-pack existing first 0 <exact HOME_PACK_INSPECT approval>
+configure existing 1 entry portable
+inspect-pack existing second 2
+approve-pack existing second 2 <exact new approval>
+```
+
+Use the displayed current confirmed revision, not hard-coded example
+numbers. Inspection does not write or compile. Approval re-observes
+the selected files, requires the identical inspected identity/bytes and
+project revision, and appends a single durable exact-byte receipt.
+The newly captured candidate is initially nonregistered, until
+explicit configuration. Replacement requires the same namespace,
+entry/provider IDs and native public signature. Previously seen
+version strings cannot be reused for different bytes; a separately
+approved exact prior version can be restored. Old prepared execution
+snapshots remain independent. New executions still require separate
+explicit Build/Run approval. History and browser definitions expose
+only accepted pack identity/version/digest, not source bytes. Source
+roots are not read on restart or ordinary Save. The current limited
+entry pack path is not a general package manager or new editable
+cross-pack contract surface.
