@@ -1552,3 +1552,50 @@ this checkout for pixel comparison. Local unread and conversation
 composer drafts are tab/workspace state, not a durable unread service
 or cross-device chat-draft synchronization. Live-provider identity,
 remote notifications and actual native Windows runtime remain separate.
+
+Validation of local checkpoints `475a9319` and `75abc964`:
+the new actual two-browser `helper-workspace` section passed on the final
+implementation (72.7 s). The first consolidated Linux attempt completed
+60 PASS lines before an existing chat recovery Save confirmation timed
+out. Its journal did not record the attempted change. The identical
+`local-chat-transport` section subsequently passed three independent
+runs (24.6, 41.2, 18.2 s); that one timeout's precise cause is unproved,
+not reclassified as success. During focused continuation,
+`agent-connections` also exposed the native supervision closing
+boundary: Observe could publish closed before its cleanup task completed
+and while the Agent profile still held an active supervision lease.
+The local status now reports finishing until that task completes, without
+loosening the existing Agent disconnect/bind gate. The actual
+Agent connection test then passed (160.9 s), and final focused continuation
+completed all 18 remaining sections (19 PASS lines, 1602.7 s, 132
+descendants reaped, zero remaining) including local supervision, global
+Helper keyboard approval, Worker review, public projection, private
+Save, pack/Stage, Views, and performance. Thus all 81 expected distinct
+PASS lines were observed across the consolidated attempt and independent
+focused completions, **not one uninterrupted final consolidated pass**.
+NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+win-x64 assembly builds on the final code all passed with zero
+warnings/errors. Native Windows runtime was not executed.
+
+Final focused performance: 15/405-object warm reopen median 3.45/4.55 ms,
+six parallel editable 54.3/71.85 ms, durable ack 8.25/11.45 ms
+(p95 1764.9/1088.7 ms), peer visible 161.2/162.8 ms, same 226-byte
+journal frame and 132-byte Save response. Linux syscall audit passed:
+no compiler process/project DLL/source opens after readiness. Separate
+samples, not a paired timing improvement claim.
+
+Local evidence: failed consolidated
+`/tmp/confectory-native-approved-88b12727e73042e4a14d026277e2301f/status.json`;
+successful chat reruns
+`/tmp/confectory-native-approved-90a94a5aa11c4ed08bb8e990868e9955/status.json`,
+`/tmp/confectory-native-approved-8366faf27f32462bbadd615d2b03e9ce/status.json`,
+`/tmp/confectory-native-approved-581c620c6350459aa12b3c1f44d25252/status.json`;
+final Helper workspace
+`/tmp/confectory-native-approved-c25175f7d58d4f90a9f8299fbbe7caa2/status.json`;
+Agent closure
+`/tmp/confectory-native-approved-29ecfcf71b544ddda3f3db8843925a96/status.json`;
+performance
+`/tmp/confectory-native-approved-708ecd82467a4841a9677fe75fa0dcc4/integrated-performance.json`.
+Full focused run list: `/tmp/confectory-helper-final-focused.log`.
+Final cross-build log: `/tmp/confectory-helper-final-win-builds.log`.
+No push; the published Windows milestone remains intentionally pinned.
