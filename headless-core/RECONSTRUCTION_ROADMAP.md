@@ -612,3 +612,17 @@ View linkage are consumed only by a separately host-approved explicit
 Build/Run. No compiler or project DLL is needed to construct/edit/show
 the Views. Original source stays read-only; unapproved authored renderer
 code never runs during UI activity.
+
+Validation of implementation `1896350e` (View slice `25731a37` plus popup
+command-order correction): first full run stopped at the existing pointer
+collapse assertion after 57 PASS because the new menu item preceded the
+ordinary collapse command. Preserved the original ordering and limited
+the additional menu to eligible objects; focused floating-window
+regression passed (53.9 s). Final full uninterrupted Linux NativeAcceptance
+**63 PASS**, 1496.1 seconds, 149 descendants reaped, zero remaining.
+Focused project-views passed (38.0 s). NativeAcceptance, LocalWebProbe and
+LegacyDemo win-x64 cross-builds passed, zero warnings/errors; native Windows
+runtime remains unverified. 15/405-object medians: first usable
+26.95/26.4ms, six parallel 41.05/50.25ms, warm reopen 3.2/3ms,
+durable ack 4.95/5.35ms (p95 728/790.1ms), peer visible 179.85/170.35ms,
+unchanged 226-byte journal frame. Ordinary-edit syscall audit passed.
