@@ -1235,3 +1235,20 @@ structural multi-target Worker proposals remain open. The queue does
 not recruit duplicate maintenance for future Worker-origin function
 revisions. The automatic callback is the deterministic local parser,
 not automatic external Worker dispatch.
+
+Validation of `b43ae8ea`: full uninterrupted Linux NativeAcceptance
+**74 PASS**, 2202.9 s, 178 owned descendants reaped, zero remaining.
+An earlier full attempt caught an extra metadata property on ordinary
+structural notices; restored the original notice shape. Another caught
+an overly broad affected-target intersection blocking independent
+compound leaves; scoped the additional guard specifically to Worker
+groups, and the existing compound-path focused acceptance passed
+before the complete regression. Source-free and Worker group actual
+browser scenarios passed, as did the ordinary Save Linux trace (no
+compiler/project DLL/original source opens). 15/405-object median
+warm window reopen 3.90/3.75 ms, six editable panels 46.95/49.65 ms,
+durable ack 7.55/7.55 ms, peer visibility 170.60/171.05 ms,
+226-byte ordinary frames; durable ack p95 910.9/848.2 ms.
+These measurements are Linux only. All three win-x64 builds
+(NativeAcceptance, LocalWebProbe, LegacyDemo) passed 0 warnings/errors;
+native Windows execution for this revision remains unverified.
