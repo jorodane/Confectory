@@ -812,7 +812,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             {
                 // The TLS listener is a participant endpoint, never a host
                 // home/approval/control endpoint. No wildcard interfaces.
-                var route=Regex.Match(context.Request.Path.Value??"",@"\A/project/([a-z][a-z0-9-]{0,31})/(?:api/.*)?\z",RegexOptions.CultureInvariant);
+                var route=Regex.Match(context.Request.Path.Value??"",@"\A/project/([a-z][a-z0-9-]{0,31})/(?:api/.*|private-draft-save\.js)?\z",RegexOptions.CultureInvariant);
                 if(lan is null||!lan.Accept(context)||!route.Success||!home.slots.TryGetValue(route.Groups[1].Value,out var slot)||
                     !slot.Project.LanEnabled||slot.State?.LanAvailable!=true)
                 {context.Response.StatusCode=403;return;}
