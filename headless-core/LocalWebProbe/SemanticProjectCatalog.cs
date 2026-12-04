@@ -19,6 +19,8 @@ internal sealed class SemanticProjectCatalog
         string? Provider,string? Implementation,FunctionVariant[] Variants);
     readonly Dictionary<string,FunctionDocument> functionDocuments=new(StringComparer.Ordinal);
     NativeContextAction[] contextActions=[];
+    NativeProjectView[] projectViews=[];
+    public NativeProjectView[] ProjectViews(Func<string,bool> visible)=>projectViews.Where(view=>visible(view.Id)&&visible(view.Target)&&(view.Template is null||visible(view.Template))).ToArray();
     public NativeContextAction[] ContextActions(Func<string,bool> visible)=>contextActions.Where(action=>visible(action.Owner)&&visible(action.Function)&&visible(action.Provider)).ToArray();
     public FunctionDocument? Document(string id,Func<string,bool> visible)
     {
@@ -103,6 +105,9 @@ internal sealed class SemanticProjectCatalog
                         "implementation" when integrated=>new {id,kind,parent=declaration.Parent,function=declaration.Function,signature=declaration.Signature?.Format(),
                             variants=declaration.Bodies.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{target=row.Key,row.Value.SourceKind}).ToArray()},
                         "buildtarget" when integrated=>new {id,kind},
+                        "view" when integrated=>new {id,kind,description=declaration.Description,
+                            title=StringMetadata(declaration,"editorName"),renderer=StringMetadata(declaration,"editorWindow"),
+                            opening=StringMetadata(declaration,"editorMain")},
                         _=>null
                     };
                     if(view is not null)catalog.definitions.Add(id,new(1,Text(view)));
@@ -112,6 +117,7 @@ internal sealed class SemanticProjectCatalog
             if(project is not null)
             {
                 catalog.contextActions=NativeContextAction.Discover(project,declarations);
+                catalog.projectViews=NativeProjectView.Discover(project,declarations);
                 var implementations=declarations.Values.Where(element=>element.Kind=="implementation"&&element.Function is not null).ToLookup(element=>element.Function!,StringComparer.Ordinal);
                 foreach(var function in declarations.Values.Where(element=>element.Kind=="function"&&element.Signature is not null))
                 {

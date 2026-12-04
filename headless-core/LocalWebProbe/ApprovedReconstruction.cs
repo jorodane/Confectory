@@ -161,7 +161,7 @@ internal sealed partial record ReconstructionInputs
         foreach (var (manifestPath, manifest) in manifests)
         foreach (var (name, locator) in manifest.Elements)
         {
-            if (locator.Kind is not ("schema" or "object" or "function" or "implementation" or "enum" or "module" or "category" or "concept"))
+            if (locator.Kind is not ("schema" or "object" or "function" or "implementation" or "enum" or "module" or "category" or "concept") && !(locator.Kind=="view"&&ObjectCreationSpec.Integrated(objectSchema)))
                 throw new InvalidDataException("Unsupported approved project declaration kind");
             string path = ApprovedPath(Parent(manifestPath), locator.Path, ".celem");
             string text = LegacyRead.Decode(Read(path));

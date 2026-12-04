@@ -87,6 +87,19 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 #context-arguments{left:50%;top:20%;transform:translateX(-50%)}
 #context-menu button,#context-arguments label,#finder-create-menu button{display:block;margin:.3rem 0}
 .function-document{border:1px solid var(--edge);padding:.6rem;margin:.5rem 0;border-radius:.4rem;overflow-wrap:anywhere}
+#project-view-menu{display:grid;gap:.2rem;margin:.3rem 0}
+#project-view-menu button{text-align:left;overflow-wrap:anywhere}
+.project-view-toolbar{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;padding:.45rem;border-bottom:1px solid var(--edge)}
+.project-view-toolbar strong{color:var(--accent)}
+.property-grid[data-view-layout="element-view-card"]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.35rem;padding:.4rem}
+.property-grid[data-view-layout="element-view-card"]>h4,.property-grid[data-view-layout="element-view-card"]>.project-view-toolbar{grid-column:1/-1}
+.property-grid[data-view-layout="element-view-card"]>.field{border:1px solid var(--edge);border-radius:.4rem;background:#182a34;min-width:0;overflow-wrap:anywhere}
+.property-grid[data-view-layout="element-view-table"]>.field{display:grid;grid-template-columns:minmax(6rem,1fr) minmax(8rem,2fr);gap:.25rem;align-items:start}
+.property-grid[data-view-layout="element-view-table"]>.field>label{grid-column:2;grid-row:1/3}
+.property-grid[data-view-layout="element-view-table"]>.field>.field-type{grid-column:1;grid-row:1}
+.property-grid[data-view-layout="element-view-table"]>.field>.confirmed{grid-column:1;grid-row:2}
+.property-grid[data-view-layout="element-view-table"]>.field>button{justify-self:start}
+
 </style>
 <header><h1>Confectory · 로컬 작업공간</h1></header>
 <p id="scope">폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
@@ -97,6 +110,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <div id="workspace-shell">
 <aside id="finder" aria-label="프로젝트 탐색">
   <h2>프로젝트 탐색</h2>
+  <button id="project-views" hidden aria-expanded="false">≡ 프로젝트 창</button><div id="project-view-menu" hidden aria-label="프로젝트 창"></div>
   <div class="finder-controls">
     <label>영역 <select id="catalog-group"><option value="">전체</option><option value="concept">개념</option><option value="info">정보</option><option value="feature">기능</option><option value="module">모듈</option></select></label>
     <label>이름 / ID <input id="catalog-search" type="search" autocomplete="off"></label>
@@ -136,7 +150,7 @@ const windows=new Map(),documents=new Map(),deferred=[],openingIds=new Set();
 const dirtyObjects=new Map(),dirtyClaims=new Map(),incomingProposals=new Map();
 let sessionIdentity=null;
 const schemaBootstrap=new Map(),schemaEditBootstrap=new Map();
-let contextActions=[];
+let contextActions=[],projectViews=[];
 let nominalAuthoringChoices=[],functionTypeChoices=[],moduleChoices=[],moduleIds=[];
 const dirtySchemaUses=new Map();
 async function call(path,body){
@@ -262,7 +276,7 @@ function render(field){
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
-function renderRow(row){for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row)}
+function renderRow(row){for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null)}
 function renderAffected(field){
   trackDraft(field);renderPanelStatus(field.row);
   render(field);for(const other of relatedFields(field))render(other);
@@ -1383,6 +1397,12 @@ function closeWindowPopup(restore=false){
 function openWindowPopup(row){
   closeWindowPopup();focusPanel(row);popupOwner=row;
   const popup=$('window-popup');
+  if(row.entry?.kind==='object'){
+    const universal=button('Universal · 스키마 편집기',()=>{closeWindowPopup();applyProjectView(row,null);rememberLayout()});universal.setAttribute('role','menuitem');popup.append(universal);
+    for(const view of availableProjectViews().filter(item=>item.target===row.id&&item.renderer)){
+      const item=button(view.title,()=>{closeWindowPopup();applyProjectView(row,{id:view.id,opening:false});rememberLayout()});item.setAttribute('role','menuitem');popup.append(item);
+    }
+  }
   for(const [label,action] of [[row.collapsed?'펼치기':'접기',()=>setCollapsed(row,!row.collapsed)],[row.wide?'기본 폭':'넓게',()=>setWide(row,!row.wide)],['창 위치 초기화',()=>{row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout()}],['닫기',()=>hideRow(row)]]){
     const item=button(label,()=>{closeWindowPopup();action()});item.setAttribute('role','menuitem');popup.append(item);
   }
@@ -1449,16 +1469,16 @@ function unsettled(){return [...documents.values()].some(row=>busy(row)||row.rel
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
-    const panels=orderedPanels().map(row=>({id:row.id,collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',scroll:row.collapsed?(row.collapsedScroll||0):row.body.scrollTop}));
+    const panels=orderedPanels().map(row=>({id:row.id,collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',viewSelection:row.viewSelection||null,scroll:row.collapsed?(row.collapsedScroll||0):row.body.scrollTop}));
     sessionStorage.setItem(layoutKey,JSON.stringify({panels:panels.slice(0,MaxLayoutPanels),active:activePanel,mode:workspaceMode,surfaceScroll:{x:$('workspace-surface').scrollLeft,y:$('workspace-surface').scrollTop}}));
     if(panels.length>MaxLayoutPanels)status('창 복원 목록은 처음 '+MaxLayoutPanels+'개까지 보관됩니다.');
   }catch(e){status('이 브라우저에서 창 복원 목록을 보관할 수 없습니다.')}
 }
 async function restoreLayout(){
   if(!layoutKey)return;
-  let previous=[],active=null,surfaceScroll=null;
+  let previous=[],active=null,surfaceScroll=null,stored=false;
   try{
-    const value=JSON.parse(sessionStorage.getItem(layoutKey)||'[]');
+    const raw=sessionStorage.getItem(layoutKey);stored=raw!==null;const value=JSON.parse(raw||'[]');
     const entries=Array.isArray(value)?value.map(id=>({id})):value?.panels;
     if(Array.isArray(entries)){
       const seen=new Set();
@@ -1469,11 +1489,11 @@ async function restoreLayout(){
   }catch{}
   const authorized=new Set([...$('objects').options].map(option=>option.value));
   const selected=previous.filter(entry=>authorized.has(entry.id));
-  if(!previous.length)return;
+  if(!previous.length){if(!stored){const opening=projectViews.find(view=>view.opening);if(opening)await openProjectView(opening.id,true)}return}
   restoring=true;
   try{
     await Promise.all(selected.map(entry=>openObject(entry.id)));
-    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';renderBlueprint(row,true);setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
+    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';renderBlueprint(row,true);applyProjectView(row,entry.viewSelection);setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
     nextPanelOrder=Math.max(nextPanelOrder,selected.length);
     renderWindowBar();focusPanel(windows.get(active)||orderedPanels()[0]);$('workspace-surface').scrollLeft=bounded(surfaceScroll?.x,0,CanvasLimit,0);$('workspace-surface').scrollTop=bounded(surfaceScroll?.y,0,CanvasLimit,0);
   }finally{
@@ -1542,6 +1562,7 @@ async function refreshDocument(row){
     row.schemas=new Map((response.schemas||(response.fields['object:new']?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]));
     if(response.entry)addCatalogObject(row.id,response.entry);renderSchemaPreview(row);
     renderFunctionDocument(row);
+    if(row.entry?.kind==='view'){const descriptor=availableProjectViews().find(view=>view.id===row.id&&view.renderer);if(descriptor)row.body.prepend(button('프로젝트 View 열기',()=>openProjectView(descriptor.id)))}
     renderNavigation(row,response.navigation);
     for(const [name,field] of [...row.fields]){
       const fresh=response.fields[name];
@@ -1610,7 +1631,7 @@ async function openObject(id){
     row.resize=button('',()=>{});row.resize.className='window-resize';row.resize.title='창 크기 조절';row.resize.setAttribute('aria-label','창 크기 조절');bindWindowGesture(row.resize,row,'resize');
     card.append(header,row.body,row.resize);
     row.properties=document.createElement('div');row.properties.className='property-grid';row.properties.hidden=true;
-    const propertyTitle=document.createElement('h4');propertyTitle.textContent='데이터 · 스키마 속성';row.properties.append(propertyTitle);
+    const propertyTitle=document.createElement('h4');propertyTitle.textContent='데이터 · 스키마 속성';row.propertyTitle=propertyTitle;row.properties.append(propertyTitle);
     row.body.append(row.properties);
     row.nativeFields=document.createElement('div');row.nativeFields.className='blueprint-native';row.body.append(row.nativeFields);
     row.schemaPreview=document.createElement('div');row.schemaPreview.className='schema-preview';row.body.prepend(row.schemaPreview);
@@ -1661,27 +1682,27 @@ $('connect').onclick=async()=>{
       try{await call('/api/disconnect',{})}catch{}session='';
       throw Error('이전 프로젝트/권한의 초안이 남아 있습니다. 같은 세션 범위로 재접속하세요.');
     }
-    sessionIdentity=identity;canWrite=response.canWrite;connected=true;contextActions=response.contextActions||[];$('finder-create').hidden=!canWrite;
+    sessionIdentity=identity;canWrite=response.canWrite;connected=true;contextActions=response.contextActions||[];projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){nextPanelOrder=0;nextZ=0;activePanel=null;setWorkspaceMode('floating',false);}
     resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];functionTypeChoices=response.functionTypes||[];moduleChoices=response.moduleChoices||[];moduleIds=response.moduleIds||[];
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
-    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);
+    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
     $('workspace').hidden=false;$('disconnect').hidden=false;status('접속 완료 · '+response.participant);
     if(resuming){
       const retained=[...documents.values()].filter(row=>windows.has(row.id)||busy(row));
       for(const [id,row] of documents)if(!retained.includes(row))documents.delete(id);
-      await Promise.all(retained.map(row=>refreshDocument(row)));updateClosedDrafts();poll();
+      await Promise.all(retained.map(row=>refreshDocument(row)));for(const row of retained)if(row.viewSelection)applyProjectView(row,row.viewSelection);updateClosedDrafts();poll();
     }else {poll();await restoreLayout()}
   }catch(error){connected=false;status(error.message);$('connect').disabled=false}
 };
 $('disconnect').onclick=async()=>{
   if(openingIds.size||unsettled()){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
-  rememberLayout();connected=false;contextActions=[];$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  rememberLayout();connected=false;contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
@@ -1807,7 +1828,7 @@ function publishDynamic(row,name,saved){
   }else{if(field.removed){field.removed=false;field.restored=true}setSaved(field,saved)}
   renderAffected(field);
 }
-const kindLabels={object:'객체',concept:'개념',category:'분류',schema:'정보 / 스키마',enum:'Kind',function:'함수',implementation:'C# 구현',blueprint:'Blueprint',module:'모듈',pack:'등록 팩',buildtarget:'빌드 타깃'};
+const kindLabels={object:'객체',concept:'개념',category:'분류',schema:'정보 / 스키마',enum:'Kind',function:'함수',implementation:'C# 구현',blueprint:'Blueprint',module:'모듈',pack:'등록 팩',buildtarget:'빌드 타깃',view:'View'};
 function shortName(id){return String(id).includes('::')?String(id).split('::').at(-1):String(id).replace(/^pack:/,'')}
 function namespaceOf(id){return String(id).includes('::')?String(id).split('::')[0]:String(id).replace(/^pack:/,'')}
 function kindName(kind){return kind?.startsWith('retired-')?'삭제 · '+kindName(kind.slice(8)):kindLabels[kind]||kind||'선언'}
@@ -1905,6 +1926,46 @@ $('browse-mode').onchange=()=>setBrowserRoot('');$('browse-density').onchange=sc
 $('browse-up').onclick=()=>setBrowserRoot(catalogEntries.get(browserRoot)?.[$('browse-mode').value==='folder'?'folder':'parent']||'');
 $('browse-root').onclick=()=>setBrowserRoot('');
 $('browse-prev').onclick=()=>{browserPage--;scheduleBrowser()};$('browse-next').onclick=()=>{browserPage++;scheduleBrowser()};
+// A presentation instance is just a local View ID. The actual object row,
+// controls, dirty index, conflict handling and saved versions remain shared.
+function availableProjectViews(){return projectViews.filter(view=>catalogEntries.get(view.id)?.kind==='view'&&catalogEntries.get(view.target)?.kind==='object'&&(!view.template||catalogEntries.get(view.template)?.kind==='view'))}
+function renderProjectViewMenu(){
+  const list=$('project-view-menu'),views=availableProjectViews().filter(view=>view.renderer);
+  $('project-views').hidden=!views.length;list.replaceChildren();
+  if(!views.length){list.hidden=true;$('project-views').setAttribute('aria-expanded','false')}
+  for(const view of views){
+    const item=button(view.title+' · '+shortName(view.target),()=>{list.hidden=true;$('project-views').setAttribute('aria-expanded','false');openProjectView(view.id,false)});
+    item.dataset.projectView=view.id;item.title=view.id+(view.template?' · '+view.template:'');list.append(item);
+  }
+}
+$('project-views').onclick=()=>{renderProjectViewMenu();const list=$('project-view-menu');list.hidden=!list.hidden;$('project-views').setAttribute('aria-expanded',String(!list.hidden))};
+function applyProjectView(row,selection){
+  const view=selection&&availableProjectViews().find(item=>item.id===selection.id&&item.target===row.id);
+  const renderer=view&&(selection.opening===true?view.opening:view.renderer);
+  const valid=!!renderer&&row.entry?.kind==='object'&&[...row.fields.values()].some(field=>isPropertyField(row,field))&&!row.deleted&&!row.reconnectBlocked;
+  row.viewSelection=valid?{id:view.id,opening:selection.opening===true}:null;
+  if(!row.properties)return false;
+  row.viewToolbar?.remove();row.viewToolbar=null;delete row.properties.dataset.viewLayout;delete row.card.dataset.projectView;
+  row.propertyTitle.textContent='데이터 · 스키마 속성';
+  if(!valid)return false;
+  row.properties.dataset.viewLayout=renderer;row.card.dataset.projectView=view.id;
+  const toolbar=document.createElement('div');toolbar.className='project-view-toolbar';
+  const title=document.createElement('strong');title.textContent=view.title;
+  const identity=document.createElement('small');identity.textContent=renderer==='element-view-table'?'테이블 View':'카드 View';identity.title=view.id+(view.template?' · '+view.template:'');
+  const inspect=button('View 선언',()=>openObject(view.id));
+  const fallback=button('Universal',()=>{applyProjectView(row,null);rememberLayout()});fallback.dataset.universalView='true';
+  toolbar.append(title,identity,inspect,fallback);row.properties.prepend(toolbar);row.viewToolbar=toolbar;
+  row.propertyTitle.textContent='공유 객체 · 같은 초안과 확정 값';return true;
+}
+async function openProjectView(id,opening=false){
+  const view=availableProjectViews().find(item=>item.id===id);
+  if(!view||!(opening?view.opening:view.renderer)){status('지원되는 현재 View가 없습니다. Universal을 사용하세요.');return}
+  const activeSession=session;await openObject(view.target);
+  if(session!==activeSession||!connected)return;
+  const row=windows.get(view.target);
+  if(!row||!applyProjectView(row,{id,opening})){status('현재 객체에서 View를 사용할 수 없습니다. Universal을 유지합니다.');return}
+  focusPanel(row,true);rememberLayout();
+}
 function renderSelection(){
   $('selection-count').textContent='선택 '+finderSelection.size+'개';
   $('selection-open').disabled=$('selection-clear').disabled=!finderSelection.size;
@@ -1990,12 +2051,12 @@ function addCatalogObject(id,entry){
     if(entry?.kind&&JSON.stringify(catalogEntries.get(id))!==JSON.stringify(entry)){changed=true;catalogEntries.set(id,entry);option.dataset.kind=entry.kind;option.dataset.group=entry.browserGroup||'';option.title=entry.kind+' · '+(entry.operations||[]).join(', ');
       if(![...$('catalog-kind').options].some(o=>o.value===entry.kind))$('catalog-kind').append(new Option(kindName(entry.kind),entry.kind));
     }
-    if(changed){if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();}
+    if(changed){if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();if(projectViews.some(view=>view.id===id||view.target===id||view.template===id))renderProjectViewMenu();}
   }
   const row=documents.get(id);if(row){if(entry?.kind){row.entry=entry;renderFunctionDocument(row)}row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
 function removeCatalogObject(id){
-  catalogEntries.delete(id);finderSelection.delete(id);renderSelection();
+  catalogEntries.delete(id);finderSelection.delete(id);renderSelection();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);
   for(const option of [...$('objects').options])if(option.value===id)option.remove();
   scheduleBrowser();
   const row=documents.get(id);

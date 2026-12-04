@@ -420,6 +420,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
                 contextActions=homeApproval is not null&&FullRole(role)&&role.Write?catalog.ContextActions(role.Read.Contains):[],
+                projectViews=integrated?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
                 functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }
     }

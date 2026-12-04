@@ -976,3 +976,10 @@ Native Windows runtime is unverified.
   live-reference invocation refusal, confirmed-only generated C# preview
   with retained local draft and explicit final Build/Run. No conversion of
   declaration IDs into actual live runtime references is claimed.
+
+- `project-views`: approved native View declarations/admission, direct
+  dependency template inheritance, multiple bound card/table windows,
+  distinct project and role boundaries, Universal and opening fallback,
+  exact shared input DOM, peer rebut/confirmed Save and restart, explicit
+  existing pack-level Build/Run. Unknown renderer is not executed; native
+  View authoring and general renderer ABI remain deferred.

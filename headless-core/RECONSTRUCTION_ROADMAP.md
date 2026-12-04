@@ -84,6 +84,7 @@ the previous narrow scope's evidence and regression are known.
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
+| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout borrows exactly the existing authorized Universal property controls and local layout. | Native View authoring, arbitrary approved renderer contract execution/lifetime, independent same-object simultaneous presentations, composite/custom controls and broader platform UI. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
 
 ## C. Local collaboration and work management
@@ -579,3 +580,35 @@ durable ack 6.5/5.25ms (p95 796.7/788.3ms), peer visible
 162.1/170.65ms, unchanged 226-byte journal frame. No compiler, project
 DLL or original source reads after ordinary-edit readiness in the syscall
 audit. These are Linux samples, not Windows claims or latency guarantees.
+
+Native project/pack View presentation (B01/B03/B04/B10): the approved
+integrated import now accepts actual registered `view` declarations and
+keeps the full native Builder validation/source approval. Existing
+`editorName`, `editorWindow` and independent `editorMain` metadata select
+card/table presentation. A project-owned View may use one explicit local
+object and inherit one inert template from a declared direct dependency
+pack under the existing native `extends` metadata semantics. Direct pack
+View/object pairs are read-only according to the underlying pack role.
+Unsupported layout strings, executable or more complex View structures,
+missing targets, non-authorized identities and ambiguous opening assignments
+do not get a runnable presentation. Universal remains available.
+
+The selected View is a local presentation ID on the existing editor
+document, not a second object or new draft. Card/table changes arrange the
+same native property controls; all Save, conflict, permission, revision
+and history behavior remains exactly that of the underlying object.
+A View is not a write-authority grant. Opening/switching cached views is
+local and layout selection is restored with ordinary local window state.
+Distinct bound objects have independent windows. Same-object simultaneous
+multiple presentation instances, direct View definition authoring, and
+pack-defined arbitrary renderer/module execution (including the legacy
+ElementView live workspace ABI) remain outside this slice. This does not
+pretend the old single-field read-only card/table is an arbitrary UI
+function compiler, nor does it redefine game/runtime View lifetime.
+
+The synthetic real-format fixture uses a pack-defined table template and
+multiple project-owned bound Views; its reusable pack function and native
+View linkage are consumed only by a separately host-approved explicit
+Build/Run. No compiler or project DLL is needed to construct/edit/show
+the Views. Original source stays read-only; unapproved authored renderer
+code never runs during UI activity.
