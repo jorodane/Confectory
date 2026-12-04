@@ -33,6 +33,21 @@ if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,v
     OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode!="build",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot,interactiveStage:executeMode=="stage");
     return;
 }
+if(args is ["--execute-home-runtime-export",var exportSnapshot,var exportRevision,var exportApproval,var exportTarget,var exportSnapshotDigest,var exportSource,var exportResourceRevision,var exportResourceDigest,var exportDestination]&&
+    long.TryParse(exportRevision,out long exportRev)&&exportRev>=0&&long.TryParse(exportResourceRevision,out long exportResources)&&exportResources>=0)
+{
+    // Local owned child stdin only. Never accepts resource bytes via an
+    // HTTP request or browser-provided path.
+    var buffer=new char[6*1024*1024+1];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    if(length>=buffer.Length)throw new InvalidDataException("Resource snapshot exceeds limit");
+    var resources=JsonSerializer.Deserialize<ManagedResourceLedger.ExportCopy>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        ??throw new InvalidDataException("Resource snapshot required");
+    if(resources.Revision!=exportResources||Confectory.Core.JsonData.Digest(resources)!=exportResourceDigest)
+        throw new InvalidDataException("Exact approved resource snapshot required");
+    OverlayBuild.Reconstruct(exportSnapshot,exportRev,exportApproval,false,exportTarget,exportSource=="-"?null:exportSource,exportSnapshotDigest,
+        resourceRevision:exportResources,runtimeDirectory:exportDestination,approvedResources:resources);
+    return;
+}
 if(args is ["--execute-home-context-snapshot",var contextStore,var contextRevision,var contextApproval,var contextTarget,var contextSnapshot,var contextSource,var contextDigest]&&
     long.TryParse(contextRevision,out long contextRev)&&contextRev>=0)
 {
@@ -71,6 +86,17 @@ if(args.FirstOrDefault()=="--restore-local-editor-package")
 {
     if(args is not [_,var package,var digest,var destination])throw new ArgumentException("Usage: --restore-local-editor-package PACKAGE EXACT_DIGEST NEW_DIRECTORY");
     LocalEditorPackage.Restore(package,digest,destination);return;
+}
+if(args.FirstOrDefault()=="--prepare-local-editor-project")
+{
+    if(args is not [_,var source,var manifest,var workspace,var approval])
+        throw new ArgumentException("Usage: --prepare-local-editor-project SOURCE_ROOT MANIFEST NEW_WORKSPACE EXACT_APPROVAL");
+    LocalProjectInitialization.PrepareEditorProject(source,manifest,workspace,approval);return;
+}
+if(args.FirstOrDefault()=="--prepare-local-editor-new")
+{
+    if(args is not [_,var workspace,var name])throw new ArgumentException("Usage: --prepare-local-editor-new NEW_WORKSPACE NAME");
+    LocalProjectInitialization.PrepareEditorNew(workspace,name);return;
 }
 if(args.FirstOrDefault()=="--prepare-local-editor-example")
 {

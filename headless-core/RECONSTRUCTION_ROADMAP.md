@@ -1858,3 +1858,26 @@ Both 15 and 405-object ordinary save audits had zero original source
 opens, compiler execve, and project DLL opens; median durable ack
 11.30/10.55 ms, p95 933.5/986.3 ms; journal frame 226 B. This is
 Linux-only evidence, not Windows execution or package performance.
+
+#### Local editor launch/build/export integration priority
+
+The native runtime and resource slices are verified, but previously
+required manual catalog construction and a disconnected offline
+export. The next local product boundary is the host-only
+`--prepare-local-editor-new` / `--prepare-local-editor-project`
+preparation and the actual Home Export action integrated with the
+existing approved Build job. Fresh workspace/source/store/output
+locations stay separate. Resource revision is captured under the
+same project gate as the detached confirmed declaration snapshot;
+its exact digest and host-selected output path are part of the
+approval. Later saves or resource edits cannot alter the approved
+snapshot. No browser paths or bytes, automatic execution, ordinary
+Save compile, creator-enrolled migration or mod policy.
+
+Remaining high-priority local fidelity: host-native desktop/file
+association and selection workflow (Windows native verification
+required); actual v821 side-by-side visual and interaction validation
+including multi-window/menu/popup details; richer resource presentation
+and reference controls only where native contracts exist. Prefer these
+real user-facing gaps over speculative mod loader or authorization
+policy, which still require a separate user decision.

@@ -34,12 +34,12 @@ internal static class LocalProjectInitialization
             projectNamespace=ns,targets=new[]{"portable","windows","linux"}}));
     }
 
-    internal static void PrepareEditorExample(string directory)
+    static string CreateWorkspace(string directory)
     {
         string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         string parent=Path.GetDirectoryName(root)??throw new IOException("Select a new example directory under an existing parent");
         if(Directory.Exists(root)||File.Exists(root)||new DirectoryInfo(root).LinkTarget is not null||!DeclarationInventory.WindowsComponent(Path.GetFileName(root)))
-            throw new IOException("Example directory must be new and portable");
+            throw new IOException("Workspace directory must be new and portable");
         if(OperatingSystem.IsLinux())
         {LinuxSourceFiles.RequireDirectories(parent);LinuxSourceFiles.CreatePrivateDirectory(root);}
         else if(OperatingSystem.IsWindows())
@@ -53,7 +53,47 @@ internal static class LocalProjectInitialization
             }
             finally{foreach(var pin in pins)pin.Dispose();}
         }
-        else throw new PlatformNotSupportedException("Editor example requires Linux or Windows");
+        else throw new PlatformNotSupportedException("Editor workspace requires Linux or Windows");
+        return root;
+    }
+    internal static void PrepareEditorProject(string sourceRoot,string manifestPath,string directory,string approval)
+    {
+        string source=Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot)),manifest=Path.GetFullPath(manifestPath),
+            root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)),store=Path.Combine(root,"managed");
+        LocalEditorPackage.RequireFresh(root,source);
+        // Explicit exact preflight before creating a workspace. Home repeats
+        // admission before first use, so a changed source cannot be adopted.
+        var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(TargetProjectBaseline.Import(source,manifest,root,
+            approved:true,approval:approval,authored:true,objectSchema:ObjectCreationSpec.MultiScope))!;
+        if(baseline.Reconstruction?.Approval!=approval)throw new InvalidDataException("Exact admission approval required");
+        CreateWorkspace(root);
+        WriteLaunchCatalog(root,source,store,manifest,approval,baseline.Name);
+    }
+
+    internal static void PrepareEditorNew(string directory,string name)
+    {
+        if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))throw new ArgumentException("Project name must be a bounded identifier");
+        string root=CreateWorkspace(directory),source=Path.Combine(root,"project"),store=Path.Combine(root,"managed"),manifest=Path.Combine(source,ReconstructionInputs.ProjectFile);
+        Create(source,name,emit:false);
+        var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(TargetProjectBaseline.Import(source,manifest,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope))!;
+        WriteLaunchCatalog(root,source,store,manifest,baseline.Reconstruction!.Approval!,name);
+    }
+
+    static void WriteLaunchCatalog(string root,string source,string store,string manifest,string approval,string label)
+    {
+        string output=CreateWorkspace(Path.Combine(root,"exports")),catalogPath=Path.Combine(root,"catalog.json");
+        var catalog=new LocalProjectHome.Catalog([new("project",label,source,store,manifest,approval,RuntimeExportRoot:output)]);
+        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(catalog,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
+        using(var file=OperatingSystem.IsWindows()?WindowsOwnedFile.CreateNew(catalogPath):new FileStream(catalogPath,new FileStreamOptions{
+            Mode=FileMode.CreateNew,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))
+        {file.Write(bytes);file.Flush(true);}
+        if(OperatingSystem.IsLinux()){LinuxSourceFiles.FlushDirectory(root);LinuxSourceFiles.FlushDirectory(Path.GetDirectoryName(root)!);}
+        Console.WriteLine(JsonSerializer.Serialize(new{catalog=catalogPath,project=manifest,store,approval,exportRoot=output}));
+    }
+
+    internal static void PrepareEditorExample(string directory)
+    {
+        string root=CreateWorkspace(directory),parent=Path.GetDirectoryName(root)!;
         string source=Path.Combine(root,"project"),store=Path.Combine(root,"managed"),manifest=Path.Combine(source,ReconstructionInputs.ProjectFile);
         Create(source,"CounterStudio",example:true,emit:false);
         var baseline=TargetProjectBaseline.Import(source,manifest,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope);

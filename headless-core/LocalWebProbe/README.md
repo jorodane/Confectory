@@ -5161,3 +5161,54 @@ inheritance enforcement and authoring SDK are still separate settled
 requirements in `docs/MOD_EXTENSION_BOUNDARY.md`; this uses only
 the existing target and native linkage catalog, whose core runtime
 loader flag remains false. It does not implement or infer a mod policy.
+
+### Direct local editor launch preparation and browser Export
+
+Host-only onboarding no longer requires hand-writing a catalog JSON.
+For a new workspace (PowerShell, from repository root):
+
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release
+$probe = "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+$workspace = Join-Path $env:TEMP ("confectory-local-" + [guid]::NewGuid().ToString("N"))
+$prepared = dotnet $probe --prepare-local-editor-new $workspace "MyProject" | ConvertFrom-Json
+dotnet $probe --local-project-home $prepared.catalog 8765
+```
+
+For a host-selected existing **copied** native project:
+
+```powershell
+dotnet $probe --inspect-overlay-reconstruction $sourceRoot $manifest $newWorkspace --integrated
+# Inspect the returned approval; explicitly use its exact digest.
+$prepared = dotnet $probe --prepare-local-editor-project $sourceRoot $manifest $newWorkspace $approval | ConvertFrom-Json
+dotnet $probe --local-project-home $prepared.catalog 8765
+```
+
+The destination is a fresh disjoint workspace, not the managed child
+directory (its parent does not exist during inspection). Preparation
+checks exact approved input bytes and creates the host-only catalog
+and an independent exports directory. Home repeats admission before
+first opening. The source remains read-only; no source overwrite,
+implicit run or browser filesystem path authority is added. Open
+`http://127.0.0.1:8765/` using the console's private Home token.
+
+These prepared catalogs enable **Export** next to Build and Run. The
+browser sends only selected project ID, confirmed declaration/resource
+revisions and registered target, with no asset bytes or output path.
+The Home owner captures both exact revisions under the current
+project gate, then the existing detached Build snapshot and the
+resource-copy digest are bound to the host review. The host console
+shows the exact generated output path under its configured
+`runtimeExportRoot`; use only the printed exact approval command.
+Later confirmed asset edits and local unsaved drafts do not alter
+this previously captured job. The existing explicit Build and final
+native target produce the package, never Run. The completed job
+shows a concise Logs receipt; exact artifact path and digest remain
+host-console-only. No existing package is overwritten. An explicitly
+configured non-enrolled local owner slot is required; creator-enrolled
+collaboration exports remain a separate policy gate.
+
+The operating-system browser launch/dialog, desktop file association,
+legacy GUI wiring and native Windows visual comparison against v821
+are still separate tasks. This prepares and launches the reconstructed
+local browser editor, not the old Confectory desktop application.

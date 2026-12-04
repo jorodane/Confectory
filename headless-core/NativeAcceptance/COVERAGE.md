@@ -1289,3 +1289,11 @@ native WebUI, compile and execution are separate, and native target
 launcher/portable packaging is verified on the executing host.
 No legacy sidecar/v2 migration, self-contained native binary,
 automatic asset execution or mod loader is claimed.
+
+`home-runtime-export` exercises fresh host-only launch preparation
+for both existing real-format and new native projects (exact approval,
+no overwrite), then actual Home Chromium Export: current declaration
+and resource revisions, host-only generated output path, explicit
+approval, later independent asset import, retained unsaved input,
+native packaged execution, stale/path/editor credential refusal,
+and restart with unchanged source bytes.

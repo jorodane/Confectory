@@ -38,9 +38,12 @@ internal static class LocalRuntimePackage
         }
         if(!files.ContainsKey("Confectory.App.dll")||!files.ContainsKey("Confectory.App.runtimeconfig.json")||!files.ContainsKey("public-linkage.json")||
             launcher&&!files.ContainsKey("run"))throw new InvalidDataException("Native runtime output incomplete");
-        var rows=new JsonObject();
+        if(resources.Revision<0||resources.Files is not {Length:<=ManagedResourceLedger.CountLimit})throw new InvalidDataException("Bounded confirmed resource snapshot required");
+        var rows=new JsonObject();int resourceBytes=0;
         foreach(var asset in resources.Files)
         {
+            if(asset is null||!ManagedResourceLedger.ValidRequest(new("",0,Guid.NewGuid().ToString("N"),asset.Item,asset.Parent))||
+                (resourceBytes+=asset.Item.Size)>ManagedResourceLedger.TotalLimit)throw new InvalidDataException("Confirmed resource identity or byte budget differs");
             string id=asset.Item.Id,path="assets/"+id;
             var bytes=Convert.FromBase64String(asset.Item.Data.Replace('-','+').Replace('_','/'));
             if(bytes.Length!=asset.Item.Size||Hash(bytes)!=asset.Item.Hash)throw new InvalidDataException("Confirmed resource bytes differ");
@@ -55,6 +58,6 @@ internal static class LocalRuntimePackage
             files=files.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new{path=pair.Key,size=pair.Value.Length,sha256=Hash(pair.Value)}).ToArray()},Web);
         files.Add("runtime-package.json",receipt);
         LocalEditorPackage.Publish(destination,files,launcher);
-        Console.WriteLine(JsonSerializer.Serialize(new{package=Path.GetFullPath(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,target,compiled=true,executed=false},Web));
+        Console.WriteLine(JsonSerializer.Serialize(new{package=Path.GetFullPath(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,target,approval,sourceApproval,compiled=true,executed=false},Web));
     }
 }

@@ -211,7 +211,7 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null)
     {
         ManagedResourceLedger.ExportCopy? resourceCopy=null;
         string? exportDirectory=packageDirectory??runtimeDirectory;
@@ -277,6 +277,12 @@ internal static class OverlayBuild
                 targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice);
         },snapshotApproval,exportDirectory is null?null:(directory,baseline,scope)=>{
             if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires a separate explicit authority protocol");
+            if(approvedResources is not null)
+            {
+                if(snapshotApproval is null||runtimeDirectory is null||resourceRevision!=approvedResources.Revision||directory.JournalExists(ManagedResourceLedger.Name))
+                    throw new InvalidOperationException("Exact detached resource snapshot required");
+                resourceCopy=approvedResources;return;
+            }
             if(legacyResources is not null)
             {
                 if(directory.JournalExists(ManagedResourceLedger.Name))throw new InvalidOperationException("Legacy migration requires an unused resource ledger");

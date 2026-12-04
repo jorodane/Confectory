@@ -2184,7 +2184,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     internal object ReadResource(ManagedResourceLedger.ReadRequest request)
     {lock(gate)return (Resources(false)??throw new InvalidOperationException("No managed resource copy")).Read(request);}
-    internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest);
+    internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest,ManagedResourceLedger.ExportCopy? Resources=null);
     internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null)
         =>new(store,0,create,true,imported,approval,ownerEnrollment);
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;
@@ -2314,7 +2314,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return normalized;
         }
     }
-    internal HomeSnapshot CaptureHomeSnapshot(long revision,string target)
+    internal HomeSnapshot CaptureHomeSnapshot(long revision,string target,long? resourceRevision=null)
     {
         lock(gate)
         {
@@ -2328,6 +2328,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 catch(Exception error) when(error is IOException or UnauthorizedAccessException){journal.BlockForExternalChange();throw;}
             }
             VerifyLive();
+            ManagedResourceLedger.ExportCopy? resources=null;
+            if(resourceRevision is not null)
+            {
+                var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(homeBaseline)!;
+                if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires separate authority");
+                resources=Resources(false)?.Export(resourceRevision.Value)??(resourceRevision==0?new(0,[],[]):throw new InvalidOperationException("Exact resource revision required"));
+            }
             string path=Path.Combine(Path.GetTempPath(),"confectory-home-snapshot-"+Guid.NewGuid().ToString("N"));
             using var snapshot=TargetJournalDirectory.Open(path,true);
             var (bytes,verify)=snapshot.OpenBaseline(homeBaseline);
@@ -2336,7 +2343,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             journal.CopyConfirmedTo(copy);
             snapshot.VerifyJournal(copy);verify();snapshot.CompleteInitialization();
             VerifyLive();
-            return new(path,revision,homeApproval,OverlayBuild.SnapshotDigest(bytes,copy));
+            return new(path,revision,homeApproval,OverlayBuild.SnapshotDigest(bytes,copy),resources);
         }
     }
     IResult ReadPublicProjection(Session session,ConfirmedPublicProjection.Request request)
