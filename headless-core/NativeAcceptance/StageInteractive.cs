@@ -48,9 +48,22 @@ sealed partial class Scenarios
         await Action("A","create","9223372036854775806");await Action("B","create","5");
         await Action("A","enter");await Action("B","enter");
         string old=(await p.Eval(State("A")+".epoch")).S();
+        await Action("A","subscribe");await Action("A","poll");
+        That((await p.Eval(State("A")+".subscribed&&"+State("A")+".observedValue===null"))!.GetValue<bool>(),"Native observer should start at current revision");
         await Action("A","write","9223372036854775807");
         That((await p.Eval(State("A")+".value==='9223372036854775807'&&"+State("B")+".value==='5'"))!.GetValue<bool>(),"Exact Stage integer or independent model lost");
-        await Action("A","stop");
+        await Action("A","poll");
+        That((await p.Eval(State("A")+".subscribed&&"+State("A")+".observedValue==='9223372036854775807'&&"+State("B")+".observedValue===null"))!.GetValue<bool>(),"Native subscription projection differs");
+        await Action("A","advance","30");
+        That((await p.Eval(State("A")+".fixedSteps===3&&"+State("B")+".fixedSteps===null"))!.GetValue<bool>(),"Native cadence differs");
+        await Action("A","advance","1000");
+        That((await p.Eval(State("A")+".fixedSteps===8"))!.GetValue<bool>(),"Native fixed catch-up is not bounded");
+        await Action("A","transition-keep");
+        That((await p.Eval(State("A")+".status==='active'&&"+State("B")+".status==='active'"))!.GetValue<bool>(),"Keep transition did not preserve both");
+        await p.Eval("request('/home/stage',{job:"+J(id)+",action:'transition-stop',slot:'A',epoch:"+State("A")+".epoch,otherEpoch:'0',expectedSequence:"+sequence+"})");
+        sequence++;await p.Wait(Job()+".runtime.sequence==="+sequence+"&&!"+Job()+".runtime.accepted&&"+Job()+".runtime.reason==='stale target epoch'");
+        await Action("A","transition-stop");
+        That((await p.Eval(State("A")+".status==='stopped'&&"+State("A")+".subscribed&&"+State("B")+".status==='active'"))!.GetValue<bool>(),"Stop transition or retained observer differs");
         var staleSequence=await p.Eval("(async()=>{const r=await fetch('/home/stage',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(id)+",action:'enter',slot:'A',epoch:"+State("A")+".epoch,expectedSequence:0})});return r.status})()");
         That(staleSequence.I()==409,"Old Stage command sequence was accepted");
         // Native epoch rejection, not UI-only disabling.
@@ -58,6 +71,10 @@ sealed partial class Scenarios
         sequence++;await p.Wait(Job()+".runtime.sequence==="+sequence+"&&!"+Job()+".runtime.accepted&&"+Job()+".runtime.reason==='stale epoch'");
         await Action("B","write","6");await Action("A","enter");
         That((await p.Eval(State("A")+".value==='9223372036854775807'&&"+State("A")+".epoch!=="+J(old)+"&&"+State("B")+".value==='6'"))!.GetValue<bool>(),"Stage preserved return or isolation failed");
+        await Action("A","write","10");await Action("A","poll");
+        That((await p.Eval(State("A")+".observedValue==='10'"))!.GetValue<bool>(),"Observer did not see returned model update");
+        await Action("A","unsubscribe");
+        That((await p.Eval("!"+State("A")+".subscribed&&"+State("A")+".observedValue===null&&"+State("A")+".value==='10'"))!.GetValue<bool>(),"Unsubscribe affected Stage-owned state");
         await Action("A","close");That((await p.Eval(State("A")+".status==='closed'&&"+State("B")+".status==='active'"))!.GetValue<bool>(),"Stage close affected independent instance");
         var denied=await p.Eval("(async()=>{const foreign="+Inside("token")+";return (await fetch('/home/stage',{method:'POST',headers:{Authorization:'Bearer '+foreign,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(id)+",action:'finish',slot:'',expectedSequence:0})})).status})()");
         That(denied.I()==401,"Project writer token controlled host runtime");
@@ -90,6 +107,6 @@ sealed partial class Scenarios
         That((await p.Eval(Job()+".message.includes('exact trusted adapter')&&!"+Job()+".runtime"))!.GetValue<bool>(),"Modified adapter entered interactive runtime");
         That(Frames(store).Count==2&&host.Results==1,"Refused runtime executed or mutated editor journal");
         Same(source,original);
-        pass("actual browser native Stage interactive exact approval, typed two-slot owner lifecycle/stale epoch/isolation, exact wide value, ephemeral runtime independent from confirmed Save, authority, graceful Finish/owned Stop and changed-adapter refusal");
+        pass("actual browser native Stage interactive exact approval, typed two-slot owner lifecycle/stale epoch/isolation, exact wide value, native transitions/cadence/non-owning observer lifecycle, ephemeral runtime independent from confirmed Save, authority, graceful Finish/owned Stop and changed-adapter refusal");
     }
 }

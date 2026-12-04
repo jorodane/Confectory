@@ -31,7 +31,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         [property:JsonRequired]string Target,[property:JsonRequired]bool Execute,ContextInvocation? Context=null,bool InteractiveStage=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record StageRequest([property:JsonRequired]string Job,[property:JsonRequired]string Action,
-        [property:JsonRequired]string Slot,[property:JsonRequired]int ExpectedSequence,string? Epoch=null,string? Value=null);
+        [property:JsonRequired]string Slot,[property:JsonRequired]int ExpectedSequence,string? Epoch=null,string? Value=null,string? OtherEpoch=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record StopRequest([property:JsonRequired]string Job);
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
@@ -330,11 +330,14 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     IResult StageControl(StageRequest request)
     {
         if(request.Job is null||!jobs.TryGetValue(request.Job,out var job))return Results.NotFound();
-        bool create=request.Action=="create",write=request.Action=="write",finish=request.Action=="finish";
-        if(request.ExpectedSequence<0||request.Action is not ("create" or "enter" or "write" or "stop" or "close" or "finish")||
+        bool create=request.Action=="create",write=request.Action=="write",finish=request.Action=="finish",advance=request.Action=="advance",
+            transition=request.Action is "transition-keep" or "transition-stop";
+        if(request.ExpectedSequence<0||request.Action is not ("create" or "enter" or "write" or "stop" or "close" or "finish" or "advance" or "subscribe" or "poll" or "unsubscribe" or "transition-keep" or "transition-stop")||
+            (transition?!ExactLong(request.OtherEpoch,true):request.OtherEpoch is not null)||
             (finish?request.Slot!=""||request.Epoch is not null||request.Value is not null:request.Slot is not ("A" or "B")||
             (create?request.Epoch is not null:!ExactLong(request.Epoch,true))||
-            (create||write?!ExactLong(request.Value):request.Value is not null)))
+            (advance?(!ExactLong(request.Value,true)||long.Parse(request.Value!,System.Globalization.CultureInfo.InvariantCulture)>1000):
+                create||write?!ExactLong(request.Value):request.Value is not null)))
             return Results.BadRequest(new{error="Bounded native Stage command required"});
         lock(job.Gate)
         {
@@ -344,7 +347,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             job.RuntimePending=sequence;job.RuntimeFinishing=finish;
             try
             {
-                job.StageInput.WriteLine(JsonSerializer.Serialize(new{sequence,request.Action,request.Slot,request.Epoch,request.Value},Web));
+                job.StageInput.WriteLine(JsonSerializer.Serialize(new{sequence,request.Action,request.Slot,request.Epoch,request.Value,request.OtherEpoch},Web));
                 job.StageInput.Flush();
                 return Results.Json(new{sequence});
             }
@@ -387,10 +390,16 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 var slots=new List<string>();
                 foreach(var row in states.EnumerateArray())
                 {
-                    if(row.ValueKind!=JsonValueKind.Object||row.EnumerateObject().Count()!=4||
+                    if(row.ValueKind!=JsonValueKind.Object||row.EnumerateObject().Count()!=8||
                         row.GetProperty("slot").ValueKind!=JsonValueKind.String||row.GetProperty("status").GetString() is not ("created" or "active" or "stopped" or "closing" or "closed")||
                         !ExactLong(row.GetProperty("epoch").GetString(),true)||
-                        (row.GetProperty("value").ValueKind!=JsonValueKind.Null&&!ExactLong(row.GetProperty("value").GetString())))
+                        (row.GetProperty("value").ValueKind!=JsonValueKind.Null&&!ExactLong(row.GetProperty("value").GetString()))||
+                        row.GetProperty("subscribed").ValueKind is not (JsonValueKind.True or JsonValueKind.False)||
+                        (row.GetProperty("observedValue").ValueKind!=JsonValueKind.Null&&!ExactLong(row.GetProperty("observedValue").GetString()))||
+                        (row.GetProperty("observedRevision").ValueKind!=JsonValueKind.Null&&!ExactLong(row.GetProperty("observedRevision").GetString(),true))||
+                        (row.GetProperty("observedValue").ValueKind==JsonValueKind.Null)!=(row.GetProperty("observedRevision").ValueKind==JsonValueKind.Null)||
+                        (!row.GetProperty("subscribed").GetBoolean()&&row.GetProperty("observedValue").ValueKind!=JsonValueKind.Null)||
+                        (row.GetProperty("fixedSteps").ValueKind!=JsonValueKind.Null&&(!row.GetProperty("fixedSteps").TryGetInt32(out int count)||count is <0 or >8)))
                         throw new InvalidDataException("Invalid native Stage slot");
                     slots.Add(row.GetProperty("slot").GetString()!);
                 }

@@ -1057,3 +1057,19 @@ Native Windows runtime is unverified.
   refusal. No runtime-control journal writes. Existing source
   packs copied with the acceptance owner helper on Windows; Linux
   actual execution is separate from win-x64 cross-build.
+
+- `local-pack-graph`: host-selected three-pack native dependency
+  chain, explicit root entry and exact dependency versions; missing,
+  cyclic, mismatched and changed-version reuse refusal; compatible
+  graph replacement is atomic, exact old prepared and new native
+  Build/Run distinguish results, transitive metadata is read-only,
+  only root is a direct dependency; source-offline replay and source
+  bytes unchanged. This is native function-only dependency graph
+  coverage, not arbitrary pack installation.
+- Extended `stage-interactive`: actual browser controls for native
+  keep-prior/stop-prior transitions with stale target epoch refusal,
+  bounded fixed-step catch-up and independent clocks, native
+  non-owning scalar observer initialized at current revision,
+  polls only changes, retained through Stop/return, released without
+  altering Stage model. No new graphical surface or arbitrary
+  callback registration is asserted.

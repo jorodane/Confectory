@@ -210,7 +210,7 @@ function renderStage(editor,job){
       const label=document.createElement('strong');label.dataset.stageState='true';row.append(label);
       const value=document.createElement('input');value.dataset.stageValue='true';value.inputMode='numeric';value.value=editor.stageDrafts.get(job.id).get(slot)||'0';
       value.oninput=()=>editor.stageDrafts.get(job.id).set(slot,value.value);row.append(value);
-      for(const [caption,action] of [['생성','create'],['Enter','enter'],['값 쓰기','write'],['Stop','stop'],['Close','close']]){
+      for(const [caption,action] of [['생성','create'],['Enter','enter'],['값 쓰기','write'],['Stop','stop'],['Close','close'],['전환 (유지)','transition-keep'],['전환 (정지)','transition-stop'],['Advance (ms)','advance'],['관찰 시작','subscribe'],['관찰 갱신','poll'],['관찰 해제','unsubscribe']]){
         const b=button(caption,()=>sendStage(editor,job.id,action,slot));b.dataset.stageAction=action;row.append(b)
       }
       $('stage-slots').append(row);
@@ -220,12 +220,12 @@ function renderStage(editor,job){
   const enabled=job.state==='interactive'&&!!job.runtime&&!job.runtimePending&&!editor.stageSending;
   for(const row of $('stage-slots').children){
     const state=job.runtime?.states?.find(s=>s.slot===row.dataset.stageSlot),status=state?.status||'closed';
-    row.querySelector('[data-stage-state]').textContent=row.dataset.stageSlot+' · '+status+' · 값 '+(state?.value??'—')+' · epoch '+(state?.epoch??'—');
+    row.querySelector('[data-stage-state]').textContent=row.dataset.stageSlot+' · '+status+' · 값 '+(state?.value??'—')+' · epoch '+(state?.epoch??'—')+' · 고정 step '+(state?.fixedSteps??'—')+' · 관찰 '+(state?.subscribed?(state.observedValue??'대기')+' @ '+(state.observedRevision??'—'):'해제');
     row.dataset.state=status;
     for(const b of row.querySelectorAll('[data-stage-action]')){
       const action=b.dataset.stageAction;
       b.disabled=!enabled||(action==='create'?status!=='closed':action==='enter'?!['created','stopped'].includes(status):
-        action==='write'||action==='stop'?status!=='active':status==='closed')
+        action==='write'||action==='stop'||action==='advance'?status!=='active':action.startsWith('transition-')?status!=='active'||job.runtime.states.find(s=>s.slot!==state.slot).status==='closed':action==='subscribe'?status==='closed'||state.subscribed:action==='poll'||action==='unsubscribe'?!state?.subscribed:status==='closed')
     }
   }
   $('stage-finish').disabled=!enabled;
@@ -238,7 +238,8 @@ async function sendStage(editor,id,action,slot){
   if(action!=='finish'){
     const state=job.runtime.states.find(item=>item.slot===slot);
     if(action!=='create')payload.epoch=state.epoch;
-    if(action==='create'||action==='write')payload.value=$('stage-slots').querySelector('[data-stage-slot="'+slot+'"] [data-stage-value]').value;
+    if(action.startsWith('transition-'))payload.otherEpoch=job.runtime.states.find(item=>item.slot!==slot).epoch;
+    if(action==='create'||action==='write'||action==='advance')payload.value=$('stage-slots').querySelector('[data-stage-slot="'+slot+'"] [data-stage-value]').value;
   }
   editor.stageSending=true;renderProject(editor);
   try{await request('/home/stage',payload);job.runtimePending=true}

@@ -4065,6 +4065,38 @@ roots are not read on restart or ordinary Save. The current limited
 entry pack path is not a general package manager or new editable
 cross-pack contract surface.
 
+### Host-selected transitive local pack graph
+
+A candidate may instead name its root entry and explicitly enumerate
+the other pack roots (all disjoint, owner-checked local directories):
+
+```json
+{"id":"math-v2","root":"C:/Work/Root-v2","packFile":"C:/Work/Root-v2/pack.cpack",
+ "entry":"Local.Math::Main",
+ "dependencies":[{"root":"C:/Work/Helper-v2","packFile":"C:/Work/Helper-v2/pack.cpack"}]}
+```
+
+Use the same host-only inspect-pack / approve-pack / configure commands.
+The entire declared dependency DAG is validated against the native
+Registry and Planner for portable, windows and linux. All selected
+packs must be reachable by exact declared versions. Missing, extra,
+cyclic, mismatched or ambiguous inputs are refused. Up to eight
+function-only packs, 64 KiB per pack and 256 KiB total, with native
+primitive/array contracts, direct locally declared default providers,
+unscoped imports, and common C# bodies (optional named target variants).
+The native entry must have the original zero-argument int/void shape.
+The closure must retain the same pack edges, native declaration IDs,
+signatures, provider/import identities and target body keys to replace
+it. Each previously approved namespace/version must retain identical
+input bytes; the next approval captures the entire replacement in one
+confirmed revision. Only the root is a direct project dependency;
+native transitive dependencies are retained. Catalog metadata is
+read-only, including the dependencies. No new package downloads,
+arbitrary source discovery, schema/module/object package import or
+cross-pack contract editing. No runtime hot swap; an already prepared
+revision remains exact and independent. Ordinary editor Save never
+reobserves these roots or compiles.
+
 ### Explicit interactive Stage runtime
 
 A host catalog slot may opt in with `"interactiveStage":true`.
@@ -4084,8 +4116,11 @@ control is available. The actual native Builder compiles the
 approved project in the private snapshot. The native entry owns
 the original Stage/RuntimeBase handles and runs typed commands on
 its creating thread. Browser controls only two named scalar slots:
-Create, Enter, Write (exact signed 64-bit text), Stop, Close, and
-Finish (close both then exit); they do not receive raw handles or
+Create, Enter, Write (exact signed 64-bit text), Stop, Close,
+Transition (keep-prior / stop-prior with both current epochs),
+Advance (0–1000 ms explicit elapsed time with actual fixed-step count),
+Subscribe / Poll / Unsubscribe (non-owning scalar/revision observer),
+and Finish (close both then exit); they do not receive raw handles or
 submit code/path/command strings. The host-only loopback token is
 required; ordinary project tokens cannot control these jobs. One
 command is in flight, the prior runtime sequence must match, exact
@@ -4100,5 +4135,6 @@ graceful resource cleanup after a forced kill. Job life is bounded
 by the existing four-minute Build/Run timeout, with bounded control
 and output records. This is a local, host-enabled scalar Stage
 control proof, not a general graphical runtime/physics debugger,
+custom schedule registration/hook editor or native graphical renderer,
 arbitrary live function invocation, live code replacement, or mod
 loader. Native Windows behavior must be tested separately.
