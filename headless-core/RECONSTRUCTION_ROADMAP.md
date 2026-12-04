@@ -94,8 +94,8 @@ the previous narrow scope's evidence and regression are known.
 | C01 permission and project session | Verified local synthetic read/write/limited, isolated contexts, no client role claim, owner-only server admission. | General real local session/identity/permission assignment, revocation and production reconnect, strict least privilege across schemas/objects/content, per-project isolation. |
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
-| C04 Worker/Helper and review | Open reconstructed product roles (legacy worker-tasks/change-set, v318/v424). | Explicit assigned scope, authoritatively reviewed Worker contributions separate from owner Save, report/accept/reject/Undo, lifecycle and failure; no automatic Worker approval or fabricated work. |
-| C05 local chat, participants, YogiBox, grievance, augment | Open reconstructed. | Actual local inbox/participant profiles, chat/log separation, real messages/status and acknowledgement, Yogi/augment/task delivery; preserve user-visible draft distinction. |
+| C04 Worker/Helper and review | Open reconstructed product roles; existing native Helper/WorkerTasks contracts and October 4 correction are the oracle. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
+| C05 local chat, participants, grievance, Augment | Open reconstructed; latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -953,3 +953,38 @@ can be released independently, and never owns the model. No new
 runtime drawing, arbitrary callback registration, live resource
 injection or graphical render surface is claimed. These are local
 host-only bounded controls, not Internet collaboration.
+
+### Historical collaboration criteria (October 4 correction; C04/C05)
+
+This is a future acceptance gate, not a newly implemented feature.
+Do not restore the superseded egg/YogiBox interface, Worker-to-Helper
+promotion or direct user-facing Worker conversations. Every Helper
+is a supervisor; the Main Helper also has chief-executor authority,
+the exclusive Augment role and an overall orders journal, and may
+recruit its own Workers. Teams are flexible, not a fixed hierarchy
+of user-visible Worker chats. Present actual Worker status dots and
+hover detail beneath their responsible Helper, and the responsible
+Helper's icon on edited objects. Save the initial recruitment
+profile (immutable personality/speciality) separately from scoped
+memory; retain eligible shared task/project context without exposing
+private memory or credentials.
+
+Reuse the established native contracts rather than invent new
+authority: [Helper](../packs/helper/README.md),
+[WorkerTasks](../packs/worker-tasks/README.md),
+[Checkpoint 6](../docs/CHECKPOINT_6.md) and
+[chief-only Augment](../docs/CHECKPOINT_8.md).
+When a supervisor is confirmed failed/ended and the chief remains
+available, explicit chief-authorized temporary replacement from
+the saved recruitment profile inherits the active Task and live
+Worker identities, not copied execution. Advance the controller
+epoch/lease atomically, reject stale commands and callbacks, and
+allow an original returning supervisor to observe until an explicit
+current handoff. No overlapping command authority, guessed death
+from latency, implicit replay, duplicate Worker execution, or
+automatic permanent promotion. Chief disappearance and provider
+resume still need separate settled policies. Verify the authority,
+recruitment and handoff chain with native acceptance; distinguish
+real task lifecycle from simulated provider outputs and actual
+approved external-provider integration. Worker source contribution
+review remains separate from normal owner Save.
