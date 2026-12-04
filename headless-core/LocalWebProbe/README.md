@@ -4817,3 +4817,98 @@ the actual Home browser entry. The original consolidated command
 also includes this new scenario. No actual provider account or
 live request is part of the test; native Windows runtime must be
 tested independently.
+
+#### Optional AI-free projects and independent global Helper
+
+The default host project slot has `localSupervision:false` (or omits
+it). Project creation, editing, direct confirmed Save, Build/Run and
+reopening do not need Agent profiles, Helper, an AI pack, or
+supervision. Home labels that mode and hides the project Helper
+control. Setting up a global Helper does not automatically recruit a
+project Helper or grant a project session. An explicit creator-enrolled
+`localSupervision:true` slot and its own current Agent binding are
+still required for the existing project supervision path.
+
+The owner can separately opt in to a **global** Helper store, using
+the usual loopback Home with an independent Agent profile store:
+
+```json
+{
+  "projects": [],
+  "agentConnections": {
+    "store": "/absolute/private/agent-profiles",
+    "installations": []
+  },
+  "globalHelpers": "/absolute/private/global-helpers"
+}
+```
+
+Choose absolute disjoint local paths under existing parents; on
+Windows use normal escaped native paths. No Helper store or compiled
+sidecar opens until the owner explicitly starts the global session.
+In **AI Agent**, create/check a `Local deterministic fixture` profile.
+Open **전역 Helper**, select that checked Agent and start the session.
+Explicitly recruit a global Helper with immutable identity,
+personality and speciality. The global session builds only the
+committed fixed native Agent, Helper and FileStream packs with the
+owned deterministic provider; no project registry, WorkerTasks,
+Augment or source-edit tool is admitted. The provider receives no
+inherited credential environment and no actual account/network
+session. This session selects one current local mock profile;
+persistent per-Helper Agent reassignment is not yet implemented.
+
+Choose the Helper, optionally record scoped **common** memory, type
+a message, and click **대화 내용 확인**. The exact owner-private preview
+contains the message, public immutable Helper profile, only explicitly
+included common memory and completed history for that Helper, with
+an empty project identity. Common-memory inclusion is off by default.
+Cancel retains the input and does not run a provider. Approval checks
+the exact current preview identity, context and physical history
+version before running the native Agent. Only completed provider
+events become replies, and the separate native FileStream conditional
+write records the completed turn; no automatic replay on reopen.
+A failed/stale preview does not silently overwrite history. A failed
+history save is distinct from a received reply. Limits are explicit:
+32 global Helpers, 24 completed turns per Helper, bounded context and
+512-character input; native Agent's fixed per-session request limit
+also applies. Close/reopen renews the provider session without
+replaying requests.
+
+The global store has a separate private owner lease and actual native
+Helper common-memory storage. Completed histories use hashed
+case-sensitive Helper identities (not filenames chosen by the browser)
+and separate CAS files. Global and project Helper stores have no
+automatic cross-membership or memory import. Even identical visible
+Helper IDs in two projects and in Home are separate identities.
+Project context remains current-project-only. Automatic sharing of a
+global Helper's common memory into an enrolled project, persistent
+membership/reassignment, a combined cross-project roster and a real
+provider are not implemented here. Do not infer those permissions
+from the global session or use the private native Talk shortcut.
+
+**Save boundary.** The reconstructed editor has one common confirmed
+revision path for ordinary human and accepted Worker changes. It is
+independent of optional Agent/Helper configuration and has no
+AI-specific Save/Review/Confirm stage for normal human Save. The
+historical `Confectory.Save` pack owns private draft workspace
+Write/Read/Restore and CAS receipts (see `packs/save/README.md`), not
+this new confirmed revision protocol. Its legacy draft ABI has not
+been restored into the new browser. Wiring it to server-side drafts
+would contradict local-only unsaved input; do not automatically
+import or rewrite old drafts. The global Helper uses the same native
+FileStream CAS primitive for its own memory/history, not a project
+journal or a project Save. Durable client-only draft recovery and a
+general compatible Save-pack interface remain separate work.
+
+Focused scenario through the actual browser Home:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --section=global-helper
+```
+
+The scenario starts with zero projects, verifies global history and
+explicit context on restart, independently opens two creator-enrolled
+project Helpers and a fresh AI-free project, then performs direct
+Save and approved actual Build/Run. It uses only synthetic owned
+data and the deterministic native provider. Native Windows and real
+external provider operation are not established by this test.

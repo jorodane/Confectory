@@ -16,7 +16,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 #project-head{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.45rem 0}
 #project-head strong{font-size:1.15rem;color:var(--mint)}
 #editor-frames iframe{width:100%;height:calc(100vh - 155px);min-height:450px;border:1px solid var(--line);border-radius:.45rem;background:var(--panel)}
-#agent-panel,#helper-panel,#participant-panel{padding:.65rem;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;background:#14232b;max-height:48vh;overflow:auto}.helper-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}.helper-row input{max-width:12rem}
+#agent-panel,#global-helper-panel,#helper-panel,#participant-panel{padding:.65rem;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;background:#14232b;max-height:48vh;overflow:auto}.helper-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}.helper-row input{max-width:12rem}
 #stage-controls{padding:.6rem;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;background:#14232b}
 .stage-row{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin:.3rem 0}.stage-row input{max-width:12rem}
 #project-settings{background:#14232b;border:1px solid var(--line);border-radius:.4rem;padding:.65rem;margin:.4rem 0;max-height:36vh;overflow:auto}
@@ -26,7 +26,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 .log small{color:#b7c8cd}#status{color:#ffd898;margin:.35rem 1rem;min-height:1.3rem}
 @media(max-width:700px){#editor-frames iframe{height:70vh}header{padding:.6rem}main{padding:.5rem}}
 </style>
-<header><h1>Confectory</h1><button id="home-button" hidden>프로젝트 홈</button><button id="agent-toggle" hidden>AI Agent 연결</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
+<header><h1>Confectory</h1><button id="home-button" hidden>프로젝트 홈</button><button id="agent-toggle" hidden>AI Agent 연결</button><button id="global-helper-toggle" hidden>전역 Helper</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
 <div id="login"><label>호스트 접속 토큰 <input id="home-token" type="password" autocomplete="off"></label><button id="home-connect">접속</button></div>
 </header>
 <p id="status" role="status"></p>
@@ -49,6 +49,14 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <label><input id="agent-scope-approve" type="checkbox"> 선택 대상 읽기와 표시된 권한 승인</label><button id="agent-scope-grant">범위 승인</button><button id="agent-scope-read">확정값 읽기</button><button id="agent-scope-preview">초안 미리보기</button><button id="agent-scope-revoke">범위 철회</button></div>
 <p id="agent-scope-state"></p><div class="helper-row"><button id="agent-turn-read">로컬 fixture 읽기 실행</button><button id="agent-turn-draft">로컬 fixture 초안 요청</button><button id="agent-turn-cancel">실행 중단</button><span id="agent-turn-state"></span></div><pre id="agent-scope-result"></pre></details><p id="agent-error" role="status"></p>
 </aside>
+<aside id="global-helper-panel" hidden aria-label="전역 Helper 대화">
+<strong>전역 Helper · 프로젝트 독립 로컬 제공자</strong>
+<p>프로젝트 기억·도구·Worker와 별개입니다. 공통 기억은 대화별 명시 승인, 저장과 대화 실행은 서로 독립합니다.</p>
+<div class="helper-row"><label>확인된 로컬 Agent <select id="global-profile"></select></label><button id="global-start">전역 세션 시작 / 재열기</button><button id="global-close">세션 닫기</button><button id="global-refresh">상태 갱신</button><span id="global-status"></span></div>
+<div class="helper-row"><label>모집 ID <input id="global-recruit-id" maxlength="64"></label><label>성격 <input id="global-personality" maxlength="512"></label><label>전문분야 <input id="global-speciality" maxlength="128"></label><button id="global-recruit">전역 Helper 모집</button></div>
+<div class="helper-row"><label>Helper <select id="global-selected"></select></label><label>기억 ID <input id="global-memory-id" maxlength="64"></label><label>공통 기억 <input id="global-memory" maxlength="512"></label><button id="global-remember">공통 기억 저장</button><button id="global-context">기억 표시</button></div>
+<div class="helper-row"><label><input type="checkbox" id="global-common"> 이번 대화에 공통 기억 포함</label><label>대화 <textarea id="global-message" maxlength="512"></textarea></label><button id="global-prepare">대화 내용 확인</button><button id="global-approve">표시 내용 승인 · 로컬 실행</button><button id="global-cancel">취소</button></div>
+<pre id="global-preview"></pre><div id="global-history"></div><p id="global-reply"></p><p id="global-error" role="status"></p></aside>
 <section id="catalog" hidden>
 <h2>프로젝트 홈</h2><p>호스트가 승인한 목록에서 기존 프로젝트를 열거나 새 네이티브 프로젝트를 생성합니다.</p>
 <h3>최근 프로젝트</h3><div id="recent-projects" class="cards"></div>
@@ -112,6 +120,7 @@ function card(project){
   const card=document.createElement('article');card.className='card';card.dataset.projectId=project.id;
   const title=document.createElement('strong');title.textContent=project.label;
   const hint=document.createElement('small');hint.textContent=editors.has(project.id)?'열린 작업공간':project.available?'기존 관리 기록 확인':project.template?'새 네이티브 프로젝트':'승인된 기존 프로젝트';
+  const ai=document.createElement('small');ai.textContent=project.localSupervision?'로컬 Helper 감독 선택됨':'AI 감독 없음';card.append(ai);
   const open=button(project.template&&!project.available&&!editors.has(project.id)?'새 프로젝트 만들기':'프로젝트 열기',()=>openProject(project.id));
   open.dataset.openProject=project.id;open.disabled=opening.has(project.id);card.append(title,hint,open);return card;
 }
@@ -305,6 +314,62 @@ $('agent-turn-read').onclick=()=>runAgentTurn(false);$('agent-turn-draft').oncli
 $('agent-turn-cancel').onclick=()=>{const turn=agentSnapshot?.turns?.find(item=>item.project===selected);if(turn)return agentAction('turn/cancel',{project:turn.project,scope:turn.scope})};
 
 
+let globalState=null,globalPollTimer=null,globalSending=false,globalSelected='',globalSerial=0,globalPendingSequence=null;
+const globalDrafts=new Map();
+async function globalProfiles(){
+  const result=await request('/home/agents/catalog');
+  const selectedProfile=$('global-profile').value;
+  $('global-profile').replaceChildren(...result.profiles.filter(p=>p.localRunAllowed).map(p=>new Option(p.profile.label,p.profile.id+'|'+p.version)));
+  if([...$('global-profile').options].some(o=>o.value===selectedProfile))$('global-profile').value=selectedProfile;
+}
+function renderGlobal(){
+  const runtime=globalState?.runtime,ready=globalState?.state==='ready'&&!globalState.pending&&!globalSending&&globalPendingSequence===null;
+  $('global-status').textContent=globalState?.state||'closed';
+  const helpers=runtime?.helpers||[];
+  if(!helpers.some(h=>h.helper===globalSelected))globalSelected=helpers[0]?.helper||'';
+  if($('global-selected').value!==globalSelected){$('global-message').value=globalDrafts.get(globalSelected)||'';$('global-common').checked=false}
+  $('global-selected').replaceChildren(...helpers.map(h=>new Option(h.helper+' · '+h.speciality,h.helper)));$('global-selected').value=globalSelected;
+  const view=runtime?.selected===globalSelected?runtime.view:null,prepared=runtime?.prepared?.helper===globalSelected?runtime.prepared:null;
+  $('global-preview').textContent=prepared?JSON.stringify(prepared.request,null,2):view?JSON.stringify(view.context,null,2):'';
+  $('global-history').replaceChildren(...(view?.history||[]).map(t=>{const row=document.createElement('p');row.textContent=t.message+' → '+t.reply;return row}));
+  $('global-reply').textContent=runtime?.selected===globalSelected&&runtime.reply?runtime.reply+' · '+runtime.historyStatus:'';
+  $('global-start').disabled=globalSending||!$('global-profile').value||['ready','building','finishing'].includes(globalState?.state);
+  $('global-close').disabled=!ready;$('global-recruit').disabled=!ready;
+  for(const id of ['global-context','global-remember','global-prepare'])$(id).disabled=!ready||!globalSelected;
+  $('global-approve').disabled=!ready||!prepared||prepared.request.message!==$('global-message').value||prepared.common!==$('global-common').checked;
+  $('global-cancel').disabled=!ready||!prepared;
+}
+async function pollGlobal(){
+  clearTimeout(globalPollTimer);const serial=++globalSerial;
+  try{const result=await request('/home/global-helper/status');if(serial!==globalSerial)return;const prior=globalState;globalState=result;if(globalPendingSequence!==null&&(result.sequence>=globalPendingSequence||result.state==='failed'))globalPendingSequence=null;
+    if(prior?.runtime?.prepared&&globalState.runtime?.historyStatus==='saved'&&globalState.runtime.sequence!==prior.runtime.sequence&&
+       globalSelected===prior.runtime.prepared.helper&&$('global-message').value===prior.runtime.prepared.request.message){
+      $('global-message').value='';globalDrafts.delete(globalSelected);
+    }
+    renderGlobal();
+  }catch(error){$('global-error').textContent=error.message}
+  if(!$('global-helper-panel').hidden||globalState?.pending)globalPollTimer=setTimeout(pollGlobal,globalState?.pending||globalState?.state==='building'?250:1000);
+}
+async function globalCommand(action,fields={}){
+  if(globalSending||!globalState||globalPendingSequence!==null||globalState.pending)return;globalSending=true;$('global-error').textContent='';renderGlobal();
+  try{const accepted=await request('/home/global-helper/command',{action,expectedSequence:globalState.sequence,helper:globalSelected,...fields});globalPendingSequence=accepted.sequence;}
+  catch(error){$('global-error').textContent=error.message}
+  finally{globalSending=false;await pollGlobal()}
+}
+$('global-helper-toggle').onclick=async()=>{$('global-helper-panel').hidden=!$('global-helper-panel').hidden;if(!$('global-helper-panel').hidden){await globalProfiles();await pollGlobal()}};
+$('global-refresh').onclick=async()=>{await globalProfiles();await pollGlobal()};
+$('global-start').onclick=async()=>{globalSending=true;renderGlobal();$('global-error').textContent='';try{const [id,version]=$('global-profile').value.split('|');globalPendingSequence=null;globalState=await request('/home/global-helper/open',{id,version:Number(version)})}catch(error){$('global-error').textContent=error.message}finally{globalSending=false;await pollGlobal()}};
+$('global-close').onclick=()=>globalCommand('close');
+$('global-recruit').onclick=()=>globalCommand('recruit',{helper:$('global-recruit-id').value,text:$('global-personality').value,extra:$('global-speciality').value});
+$('global-selected').onchange=()=>{globalDrafts.set(globalSelected,$('global-message').value);globalSelected=$('global-selected').value;$('global-message').value=globalDrafts.get(globalSelected)||'';$('global-common').checked=false;renderGlobal();if(globalState?.state==='ready'&&!globalState.pending)void globalCommand('context')};
+$('global-memory').oninput=renderGlobal;
+$('global-message').oninput=()=>{globalDrafts.set(globalSelected,$('global-message').value);renderGlobal()};
+$('global-common').oninput=renderGlobal;
+$('global-remember').onclick=()=>globalCommand('remember-common',{other:$('global-memory-id').value,text:$('global-memory').value});
+$('global-context').onclick=()=>globalCommand('context',{common:$('global-common').checked});
+$('global-prepare').onclick=()=>globalCommand('prepare',{text:$('global-message').value,common:$('global-common').checked});
+$('global-approve').onclick=()=>globalCommand('approve',{other:globalState.runtime.prepared.id});
+$('global-cancel').onclick=()=>globalCommand('cancel',{other:globalState.runtime.prepared.id});
 function showHome(){
   clearAgentConsent();selected=null;renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
 }
@@ -635,7 +700,7 @@ async function requestRun(execute,context=null,interactiveStage=false){
 }
 $('home-connect').onclick=async()=>{
   $('home-connect').disabled=true;homeToken=$('home-token').value;
-  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료')}
+  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료')}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
 };
 $('home-button').onclick=showHome;

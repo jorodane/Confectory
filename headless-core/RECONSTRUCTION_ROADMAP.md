@@ -1424,3 +1424,32 @@ six parallel editable 46.35/57.7 ms, durable Save ack 8.9/6.7 ms
 journal frames. Independent regression samples, not a speedup.
 Evidence: `/tmp/confectory-native-approved-367c0518a3d54c0eab0d124c0ad4a02b/status.json`
 and `integrated-performance.json` therein.
+
+### AI-free project and native global Helper (C04/C05/D02)
+
+A project with no supervision opt-in remains the ordinary native
+creation/editor/Save/Build/Run path regardless of independent global
+Agent configuration. Actual Home labels the absence of supervision.
+A separate opt-in private global Helper store and explicitly checked
+local mock Agent session compile the original Helper, Agent and
+FileStream contracts without project or Worker admission. Immutable
+global recruitment, exact preview including only explicitly selected
+common memory plus completed same-Helper history, separate approval,
+cancel and actual completed local provider events, bounded per-Helper
+hashed history CAS/restart, stale physical history and separate
+project/global/case-distinct identity verified against synthetic
+fixtures. Same visible Helper IDs across two project stores and
+global context do not alias. Global scope does not bind a project.
+No arbitrary provider, account, external credential or live call.
+One Agent profile per current global session, not durable per-Helper
+Agent assignment. Shared global-to-project membership/common-memory
+permission, reassignment, richer history paging/recovery and actual
+live provider integration are remaining requirements.
+
+The shared editor Save boundary remains one confirmed semantic
+journal independent of AI. Historic Confectory.Save's source-draft
+Write/Read/Restore ABI is not the confirmed journal and is not
+silently restored; client-private recovery/compatible shared Save
+facade remains open. Global memory/history uses native FileStream
+CAS independently; never submitted as project edits. See README
+for explicit manual no-AI/new project and global workflow.

@@ -10,6 +10,8 @@ if(args is ["--agent-offline-fixture",var offlineMode,var offlineAction])
 {
     await AgentOfflineProbe.Fixture(offlineMode,offlineAction);return;
 }
+if(args is ["--local-global-helper-sidecar",var globalWork,var globalStore])
+{LocalSupervisionSidecar.RunGlobal(globalWork,globalStore);return;}
 if(args is ["--local-supervision-sidecar",var nativeWork,var nativeStore,var nativeProject])
 {
     LocalSupervisionSidecar.Run(nativeWork,nativeStore,nativeProject);

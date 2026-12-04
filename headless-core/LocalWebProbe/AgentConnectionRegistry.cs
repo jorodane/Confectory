@@ -403,6 +403,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         lock(gate)return !disposed&&!journal.IsUncertain&&bindings.TryGetValue(project,out var binding)&&profiles.TryGetValue(binding.Id,out var profile)&&
             binding.Version==profile.Version&&profile.Profile.Provider==AgentConnectionDeclarations.Mock&&Ready(profile);
     }
+    internal bool PermitGlobalMock(string id,long version){lock(gate){return !disposed&&!journal.IsUncertain&&profiles.TryGetValue(id,out var profile)&&profile.Version==version&&profile.Profile.Provider==AgentConnectionDeclarations.Mock&&Ready(profile);}}
     internal string? BoundProfile(string project){lock(gate)return bindings.GetValueOrDefault(project)?.Id;}
     public async ValueTask DisposeAsync()
     {

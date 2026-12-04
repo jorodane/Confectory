@@ -9,8 +9,12 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
     internal sealed record Command([property:JsonRequired]string Id,[property:JsonRequired]string Action,
         [property:JsonRequired]int ExpectedSequence,string Actor="",string Team="",string Task="",long Epoch=0,
         string Other="",string Text="",string Extra="",string Target="",string Field="",WorkerTargetRequest[]? Targets=null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record GlobalCommand([property:JsonRequired]string Action,[property:JsonRequired]int ExpectedSequence,
+        string Helper="",string Text="",string Extra="",string Other="",bool Common=false);
     internal sealed record WorkerTargetRequest(string Id,string Field);
     readonly object gate=new();
+    readonly bool global;
     readonly Process child;
     readonly string work;
     readonly Task lifetime;
@@ -20,11 +24,27 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
     int? pending;
     bool closing;
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
-    internal LocalSupervisionHost(string storage,string project)
+    internal LocalSupervisionHost(string storage,string? project)
     {
+        global=project is null;
         work=Path.Combine(Path.GetTempPath(),"confectory-local-supervision-"+Guid.NewGuid().ToString("N"));
-        var info=new ProcessStartInfo(Processes.DotNet()){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
-        foreach(string arg in new[]{typeof(LocalSupervisionHost).Assembly.Location,"--local-supervision-sidecar",work,storage,project})info.ArgumentList.Add(arg);
+        string dotnet=Processes.DotNet();
+        var info=new ProcessStartInfo(dotnet){UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};
+        string[] args=global?[typeof(LocalSupervisionHost).Assembly.Location,"--local-global-helper-sidecar",work,storage]:
+            [typeof(LocalSupervisionHost).Assembly.Location,"--local-supervision-sidecar",work,storage,project!];
+        foreach(string arg in args)info.ArgumentList.Add(arg);
+        if(global)
+        {
+            // Actual owned native build needs only the selected .NET tool
+            // and OS paths. Do not inherit potential provider credentials.
+            string temp=Path.GetTempPath();string? systemRoot=OperatingSystem.IsWindows()?Environment.GetEnvironmentVariable("SystemRoot"):null;
+            info.Environment.Clear();
+            info.Environment["CONFECTORY_DOTNET"]=dotnet;info.Environment["DOTNET_ROOT"]=Path.GetDirectoryName(dotnet)!;
+            info.Environment["PATH"]=Path.GetDirectoryName(dotnet)!;info.Environment["TEMP"]=temp;info.Environment["TMP"]=temp;info.Environment["TMPDIR"]=temp;
+            string empty=Path.Combine(work,"private-cli-home");info.Environment["HOME"]=empty;info.Environment["USERPROFILE"]=empty;info.Environment["DOTNET_CLI_HOME"]=empty;
+            if(systemRoot is not null)info.Environment["SystemRoot"]=systemRoot;
+            info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";info.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"]="1";
+        }
         info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";info.Environment["MSBUILDDISABLENODEREUSE"]="1";
         child=Process.Start(info)??throw new IOException("Unable to start fixed local supervision");
         lifetime=Task.Run(Observe);
@@ -68,6 +88,26 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
             {state="failed";message="Uncertain command delivery; restart required";TryKill();return Results.Conflict(new{error=message});}
         }
     }
+    internal IResult SendGlobal(GlobalCommand request)
+    {
+        if(!global||request.ExpectedSequence<0||!Identity(request.Helper)||!Identity(request.Other)||
+            request.Text is not {Length:<=512}||request.Extra is not {Length:<=128}||
+            request.Action is not ("recruit" or "remember-common" or "context" or "prepare" or "approve" or "cancel" or "refresh" or "close"))
+            return Results.BadRequest(new{error="Bounded global Helper command required"});
+        lock(gate)
+        {
+            if(state!="ready"||pending is not null||sequence!=request.ExpectedSequence||sequence>=4096)
+                return Results.Conflict(new{error="Current global Helper sequence required"});
+            int next=sequence+1;pending=next;closing=request.Action=="close";
+            try
+            {
+                child.StandardInput.WriteLine(JsonSerializer.Serialize(new{sequence=next,request.Action,request.Helper,request.Text,request.Extra,request.Other,request.Common},Web));
+                child.StandardInput.Flush();return Results.Json(new{sequence=next});
+            }
+            catch(Exception error) when(error is IOException or InvalidOperationException or ObjectDisposedException)
+            {state="failed";message="Uncertain global command delivery; reopen required";TryKill();return Results.Conflict(new{error=message});}
+        }
+    }
     async Task Observe()
     {
         var stderr=child.StandardError.ReadToEndAsync();
@@ -84,7 +124,7 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
                     bool accepted=root.GetProperty("accepted").GetBoolean();
                     if(root.GetProperty("reason").GetString() is not {Length:<=64}||
                         root.GetProperty("helpers").GetArrayLength()>256||root.GetProperty("tasks").GetArrayLength()>32||
-                        root.GetProperty("orders").GetArrayLength()>30)throw new InvalidDataException("Invalid native state");
+                        root.GetProperty("orders").GetArrayLength()>30||global&&(root.GetProperty("projectId").GetString()!=""||root.GetProperty("tasks").GetArrayLength()!=0))throw new InvalidDataException("Invalid native state");
                     lock(gate)
                     {
                         if(observed==0?runtime is not null||pending is not null||!accepted:pending!=observed)throw new InvalidDataException("Native supervision sequence differs");

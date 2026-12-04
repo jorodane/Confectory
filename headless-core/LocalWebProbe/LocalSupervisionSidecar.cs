@@ -122,6 +122,69 @@ internal static class LocalSupervisionSidecar
         if(runtime.ExitCode!=0)throw new InvalidOperationException("Native supervision session failed");
     }
 
+    // Native global composition is intentionally smaller: three actual
+    // source packs, no WorkerTasks/Augment/Save/editor project registry.
+    internal static void RunGlobal(string root,string store)
+    {
+        if(!Path.IsPathFullyQualified(root)||!Path.IsPathFullyQualified(store)||Directory.Exists(root)||File.Exists(root))
+            throw new InvalidDataException("Private global Helper workspace required");
+        using var ownership=TargetJournalDirectory.Open(root,true);
+        foreach(string folder in new[]{"agent","helper","file-stream"})
+        {
+            string prefix="Supervision."+folder+".";
+            foreach(string name in typeof(LocalSupervisionSidecar).Assembly.GetManifestResourceNames().Where(n=>n.StartsWith(prefix,StringComparison.Ordinal)))
+                Write(root,"packs/"+folder+"/"+name[prefix.Length..],ReadResource(name));
+        }
+        string manifest=Text("Supervision.fixture.project.cpack").Replace("../../packs/","packs/").Replace("../../targets/dotnet/","target/");
+        manifest=string.Join("\n",manifest.Split('\n').Where(line=>!line.Contains("Confectory.WorkerTasks",StringComparison.Ordinal)&&
+            !line.StartsWith("element Release",StringComparison.Ordinal)&&!line.StartsWith("element Counts",StringComparison.Ordinal)&&!line.StartsWith("element Verifier",StringComparison.Ordinal)));
+        string main=string.Join("\n",Text("Supervision.fixture.Main.celem").Split('\n').Where(line=>!line.Contains("Confectory.WorkerTasks",StringComparison.Ordinal)));
+        main=main.Insert(main.LastIndexOf('}'),"provide Confectory.Helper::ProjectContext with Confectory.Helper::ProjectContextBody;\nprovide Confectory.Helper::RememberScoped with Confectory.Helper::RememberScopedBody;\n");
+        string body=string.Join("\n",Text("Supervision.fixture.MainBody.celem").Split('\n').Where(line=>!line.Contains("Confectory.WorkerTasks",StringComparison.Ordinal)&&
+            !line.StartsWith("import Example.Supervision::",StringComparison.Ordinal)&&!line.StartsWith("import Confectory.Helper::Talk ",StringComparison.Ordinal)&&
+            !line.StartsWith("import Confectory.Helper::Inspect ",StringComparison.Ordinal)&&!line.StartsWith("import Confectory.Helper::Remember ",StringComparison.Ordinal)));
+        body=body.Replace("body common \"MainBody.csbody\";","import Confectory.Helper::ProjectContext as HelperProjectContext (string,string,string,string,bool) -> string;\n"+
+            "import Confectory.Helper::RememberScoped as HelperRememberScoped (string,string,string,string,string,string,string) -> void;\nbody common \"MainBody.csbody\";");
+        Write(root,"project.cpack",manifest);Write(root,"Main.celem",main);Write(root,"MainBody.celem",body);Write(root,"MainBody.csbody",NativeGlobalHelperAdapter.Source);
+        foreach(string name in new[]{"Provider.celem","Policy.celem","Policy.csbody"})Write(root,name,ReadResource("Supervision.fixture."+name));
+        var provider=Text("Supervision.fixture.Provider.csbody").Replace("var chunks=request[\"chunks\"]",
+            "if(request[\"kind\"]?.GetValue<string>()==\"helper-global\"){if((int)state[1]>0)return \"{\\\"kind\\\":\\\"completed\\\"}\";state[1]=1;return new System.Text.Json.Nodes.JsonObject{[\"kind\"]=\"delta\",[\"text\"]=\"Local global mock reply: \"+request[\"message\"]!.GetValue<string>()+\" [history: \"+request[\"history\"]!.AsArray().Count+\", common: \"+request[\"context\"]![\"memory\"]!.AsArray().Count+\"]\"}.ToJsonString();}var chunks=request[\"chunks\"]");
+        Write(root,"Provider.csbody",provider);
+        foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})Write(root,"target/"+name,ReadResource("ProbeTarget."+name));
+        foreach(string name in new[]{"Confectory.Build.DotNet.dll","Confectory.Build.DotNet.deps.json","Confectory.Build.DotNet.runtimeconfig.json","Microsoft.CodeAnalysis.dll","Microsoft.CodeAnalysis.CSharp.dll"})
+            Write(root,"target/bin/Release/net10.0/"+name,ReadResource("ProbeTarget."+name));
+        var builder=new Builder(Path.Combine(root,"project.cpack"),"portable");
+        var plan=new Planner(builder.Registry,"portable").Plan();
+        foreach(var pair in new[]{("Confectory.Agent::Provider","Example.Supervision::Provider"),("Confectory.Helper::ProjectContext","Confectory.Helper::ProjectContextBody"),
+            ("Confectory.Helper::RememberScoped","Confectory.Helper::RememberScopedBody"),("Confectory.FileStream::Commit","Confectory.FileStream::CommitBody")})
+            if(!plan.Bindings.TryGetValue(new("Example.Supervision::Main",pair.Item1),out var binding)||binding.Implementation!=pair.Item2||
+               plan.Bindings.Values.Any(candidate=>candidate.Function==pair.Item1&&candidate.Implementation!=pair.Item2))throw new InvalidDataException("Fixed global binding not proven");
+        var report=builder.Build("");var command=report["run"]!.AsArray().Select(n=>n!.GetValue<string>()).ToArray();
+        var launch=new ProcessStartInfo(command[0]){UseShellExecute=false,CreateNoWindow=true};
+        foreach(var arg in command.Skip(1))launch.ArgumentList.Add(arg);
+        launch.Environment["CONFECTORY_SUPERVISION_DIR"]=store;
+        using var runtime=Process.Start(launch)??throw new IOException("Native global Helper unavailable");
+        runtime.WaitForExit();if(runtime.ExitCode!=0)throw new InvalidOperationException("Native global Helper failed");
+    }
+
+    internal static void PrepareGlobalData(string root)
+    {
+        EnsurePrivate(Path.Combine(root,"helpers"));EnsurePrivate(Path.Combine(root,"history"));
+        foreach(string directory in new[]{"helpers","history"})
+        foreach(string path in Directory.EnumerateFileSystemEntries(Path.Combine(root,directory)))
+        {
+            string name=Path.GetFileName(path);
+            if(name==".confectory")
+            {
+                if(new DirectoryInfo(path).LinkTarget is not null||!Directory.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked global Helper metadata refused");
+                foreach(string child in Directory.EnumerateFileSystemEntries(path))
+                {if(Path.GetFileName(child)!="source-transaction.lock")throw new IOException("Uncertain global Helper transaction; preserve evidence");VerifyFile(child);}
+            }
+            else if(directory=="helpers"?name=="helpers.json":name.EndsWith(".json",StringComparison.Ordinal)&&name.Length==69&&
+                name[..^5].All(c=>c is >='0' and <='9' or >='a' and <='f'))VerifyFile(path);
+            else throw new IOException("Unexpected global Helper data; preserve evidence");
+        }
+    }
     internal static string PrepareStore(string projectStore)
     {
         string root=Path.Combine(projectStore,"supervision");

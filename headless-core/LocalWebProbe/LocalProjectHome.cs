@@ -14,7 +14,7 @@ using Confectory.Core;
 internal sealed class LocalProjectHome : IAsyncDisposable
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null,AgentConnectionRegistry.Settings? AgentConnections=null);
+    internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null,AgentConnectionRegistry.Settings? AgentConnections=null,string? GlobalHelpers=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
         [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false);
@@ -117,6 +117,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     readonly Dictionary<string,Slot> slots;
     readonly LocalLanTransport.Settings? lanSettings;
     readonly AgentConnectionRegistry? agentConnections;
+    readonly string? globalHelperRoot;
+    GlobalHelperStore? globalStore;
+    LocalSupervisionHost? globalHelper;
+    (string Id,long Version)? globalProfile;
     readonly Dictionary<string,LocalSupervisionHost> supervisors=new(StringComparer.Ordinal);
     readonly object supervisionGate=new();
     readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
@@ -209,6 +213,15 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     throw new InvalidDataException("Provider installation cannot be project content or agent store data");
             agentConnections=new AgentConnectionRegistry(agents with{Store=agentRoot});
         }
+        if(catalog.GlobalHelpers is { } global)
+        {
+            if(agentConnections is null||!Path.IsPathFullyQualified(global))throw new InvalidDataException("Global Helper requires explicitly configured independent Agent profiles");
+            globalHelperRoot=Path.TrimEndingDirectorySeparator(Path.GetFullPath(global));
+            if(locations.Any(other=>Within(globalHelperRoot,other)||Within(other,globalHelperRoot))||
+               Within(catalog.AgentConnections!.Store,globalHelperRoot)||Within(globalHelperRoot,catalog.AgentConnections.Store)||
+               (catalog.AgentConnections.Installations??[]).Any(i=>Within(globalHelperRoot,Path.GetFullPath(i.Executable))))
+                throw new InvalidDataException("Global Helper store must be disjoint from projects, profiles and installations");
+        }
         catalogKey=JsonData.Digest(slots.Values.OrderBy(slot=>slot.Project.Id,StringComparer.Ordinal).Select(slot=>new{slot.Project.Id,slot.Project.Store}).ToArray());
     }
 
@@ -233,7 +246,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
         {return Results.Conflict(new{error="Private agent profile store or approved installation unavailable"});}
     }
-    bool ProfileActive(string id)=>agentConnections is not null&&supervisors.Any(pair=>!pair.Value.Terminal&&agentConnections.BoundProfile(pair.Key)==id);
+    bool ProfileActive(string id)=>agentConnections is not null&&
+        (globalHelper is {Terminal:false}&&globalProfile?.Id==id||supervisors.Any(pair=>!pair.Value.Terminal&&agentConnections.BoundProfile(pair.Key)==id));
     IResult SaveAgent(AgentConnectionRegistry registry,AgentConnectionRegistry.SaveRequest request)
     {
         lock(supervisionGate)
@@ -302,6 +316,40 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         try{return Results.Json(await agentConnections.RunTurn(request,()=>state.CaptureWorkerTarget(request.Object,request.Field),context.RequestAborted));}
         catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
         catch(Exception error) when(error is IOException or ArgumentException or UnauthorizedAccessException){return Results.Conflict(new{error="Owned fixture turn unavailable"});}
+    }
+    IResult StartGlobalHelper(AgentConnectionRegistry registry,AgentConnectionRegistry.StateRequest request)
+    {
+        lock(supervisionGate)
+        {
+            if(globalHelperRoot is null)return Results.NotFound();
+            if(request.Id is null||!registry.PermitGlobalMock(request.Id,request.Version))return Results.Conflict(new{error="Explicit current checked local Agent profile required"});
+            if(globalHelper is {Terminal:false})
+                return globalProfile==(request.Id,request.Version)?Results.Json(globalHelper.Info()):Results.Conflict(new{error="Close the global session before changing Agent"});
+            globalHelper?.DisposeAsync().AsTask().GetAwaiter().GetResult();globalHelper=null;
+            globalStore??=new GlobalHelperStore(globalHelperRoot);globalStore.Verify();
+            LocalSupervisionSidecar.PrepareGlobalData(globalHelperRoot);
+            globalHelper=new LocalSupervisionHost(globalHelperRoot,null);globalProfile=(request.Id,request.Version);
+            return Results.Json(globalHelper.Info());
+        }
+    }
+    IResult GlobalHelperStatus()
+    {
+        lock(supervisionGate)
+        {
+            if(globalHelperRoot is null)return Results.NotFound();
+            return Results.Json(globalHelper?.Info()??new{state="closed"});
+        }
+    }
+    IResult GlobalHelperCommand(AgentConnectionRegistry registry,LocalSupervisionHost.GlobalCommand request)
+    {
+        lock(supervisionGate)
+        {
+            if(globalHelper is null||globalStore is null||globalProfile is not { } profile)return Results.NotFound();
+            globalStore.Verify();
+            if((request.Action is "prepare" or "approve")&&!registry.PermitGlobalMock(profile.Id,profile.Version))
+                return Results.Conflict(new{error="Global local Agent readiness expired; close and check the profile"});
+            return globalHelper.SendGlobal(request);
+        }
     }
     IResult Open(OpenRequest request)
     {
@@ -772,8 +820,11 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             context.Response.Headers.CacheControl="no-store";await next();
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
-        app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
-            template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked})})));
+        app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,globalHelpersAvailable=home.globalHelperRoot is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
+            template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
+        app.MapGet("/home/global-helper/status",(HttpContext c)=>home.AgentAccess(c,_=>home.GlobalHelperStatus()));
+        app.MapPost("/home/global-helper/open",(HttpContext c,AgentConnectionRegistry.StateRequest request)=>home.AgentAccess(c,registry=>home.StartGlobalHelper(registry,request)));
+        app.MapPost("/home/global-helper/command",(HttpContext c,LocalSupervisionHost.GlobalCommand request)=>home.AgentAccess(c,registry=>home.GlobalHelperCommand(registry,request)));
         app.MapGet("/home/agents/catalog",(HttpContext c)=>home.AgentAccess(c,registry=>Results.Json(registry.Snapshot())));
         app.MapPost("/home/agents/save",(HttpContext c,AgentConnectionRegistry.SaveRequest request)=>home.AgentAccess(c,registry=>home.SaveAgent(registry,request)));
         app.MapPost("/home/agents/check",(HttpContext c,AgentConnectionRegistry.CheckRequest request)=>home.AgentAccess(c,registry=>home.CheckAgent(registry,request)));
@@ -812,6 +863,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         shutdown.Cancel();foreach(var job in jobs.Values)Stop(job);
         await Task.WhenAll(jobs.Values.Select(job=>job.Task));
         await Task.WhenAll(supervisors.Values.Select(host=>host.DisposeAsync().AsTask()));
+        if(globalHelper is not null)await globalHelper.DisposeAsync();
+        globalStore?.Dispose();
         if(agentConnections is not null)await agentConnections.DisposeAsync();
         foreach(var slot in slots.Values)slot.Dispose();
         foreach(var job in jobs.Values)job.Cancel.Dispose();

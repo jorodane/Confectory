@@ -1191,3 +1191,16 @@ Native Windows runtime is unverified.
   revoke, bounded timeout and guest denial. No candidate is a Worker
   task/receipt or persistent commit; human Save remains direct, both
   original files and unrelated confirmed data remain intact.
+
+- `global-helper`: zero-project owner-private global native Helper
+  recruitment with checked independent local Agent and FileStream
+  store; immutable profile, explicit common memory and exact
+  prepared global context/history, cancel retained input, forged and
+  stale physical history refusal, actual native Agent completion and
+  durable history, case-distinct same-name isolation, active profile
+  fence, restart with two independently enrolled project Helper
+  identities and project/global memory exclusion. Actual AI-free
+  new-project default, absent AI runtime dependencies/supervision,
+  direct human Save with no Worker provenance and approved Build/Run;
+  original and global store bytes unchanged. No actual account or
+  provider use. Legacy Save-pack draft ABI not asserted.
