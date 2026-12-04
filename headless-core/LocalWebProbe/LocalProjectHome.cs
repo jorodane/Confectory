@@ -17,7 +17,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
         string? Entry=null,LocalDependency[]? Dependencies=null);
@@ -115,6 +115,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     }
     readonly Dictionary<string,Slot> slots;
     readonly LocalLanTransport.Settings? lanSettings;
+    readonly Dictionary<string,LocalSupervisionHost> supervisors=new(StringComparer.Ordinal);
+    readonly object supervisionGate=new();
     readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
     readonly object jobGate=new();
     long nextSequence;
@@ -156,6 +158,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
                 approval=entry.Approval!;
             }
+            if(entry.LocalSupervision&&entry.CollaborationOwnerHash is null)throw new InvalidDataException("Local supervision requires creator-enrolled project");
             if(entry.LanEnabled&&(catalog.Lan is null||entry.CollaborationOwnerHash is null))throw new InvalidDataException("LAN requires explicitly selected creator-enrolled project");
             if(entry.CollaborationOwnerHash is not null&&!Hex(entry.CollaborationOwnerHash))throw new InvalidDataException("Creator enrollment requires exact SHA256");
             if(entry.ConfigurationPack is { } configPack&&!Regex.IsMatch(configPack,@"\A[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*\z",RegexOptions.CultureInvariant))throw new InvalidDataException("Qualified local configuration pack required");
@@ -212,7 +215,32 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
         if(!slot.Unlocked)return Results.StatusCode(403);
         var state=slot.Open();
-        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage});
+        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage,participantsAvailable=state.LanAvailable,localSupervision=slot.Project.LocalSupervision});
+    }
+    IResult StartSupervision(OpenRequest request)
+    {
+        if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state||!slot.Project.LocalSupervision)
+            return Results.NotFound();
+        lock(supervisionGate)
+        {
+            if(supervisors.TryGetValue(request.Id,out var previous))
+            {
+                if(!previous.Terminal)return Results.Json(previous.Info());
+                previous.DisposeAsync().AsTask().GetAwaiter().GetResult();supervisors.Remove(request.Id);
+            }
+            if(supervisors.Values.Count(host=>!host.Terminal)>=4)return Results.Conflict(new{error="Local supervision capacity"});
+            var basis=state.PrepareSupervision(slot.Project.Store);
+            var host=new LocalSupervisionHost(basis.Store,basis.Project);
+            supervisors.Add(request.Id,host);return Results.Json(host.Info());
+        }
+    }
+    IResult SupervisionStatus(string id)
+    {
+        lock(supervisionGate)return supervisors.TryGetValue(id,out var host)?Results.Json(host.Info()):Results.NotFound();
+    }
+    IResult SupervisionCommand(LocalSupervisionHost.Command request)
+    {
+        lock(supervisionGate)return request.Id is not null&&supervisors.TryGetValue(request.Id,out var host)?host.Send(request):Results.NotFound();
     }
     IResult RequestRun(RunRequest request)
     {
@@ -613,6 +641,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
+        app.MapPost("/home/supervision/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.StartSupervision(request)));
+        app.MapGet("/home/supervision/status",(HttpContext c,string id)=>home.Access(c,()=>home.SupervisionStatus(id)));
+        app.MapPost("/home/supervision/command",(HttpContext c,LocalSupervisionHost.Command request)=>home.Access(c,()=>home.SupervisionCommand(request)));
+        app.MapGet("/home/participants",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?Results.Json(state.Participants()):Results.NotFound()));
         app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings(slot.Project.ConfigurationPack) is { } settings?Results.Json(settings):Results.NotFound()));
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
@@ -627,6 +659,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     {
         shutdown.Cancel();foreach(var job in jobs.Values)Stop(job);
         await Task.WhenAll(jobs.Values.Select(job=>job.Task));
+        await Task.WhenAll(supervisors.Values.Select(host=>host.DisposeAsync().AsTask()));
         foreach(var slot in slots.Values)slot.Dispose();
         foreach(var job in jobs.Values)job.Cancel.Dispose();
         shutdown.Dispose();

@@ -4323,3 +4323,79 @@ are changed. Physical two-device LAN traffic and native Windows
 runtime must be verified separately. Internet exposure, remote identity,
 certificate provisioning and multi-device account management remain
 out of scope.
+
+### Owner participant roster and native local supervision
+
+For a durable creator-enrolled project, the **참여자** button in the
+host home shows actual admitted participant IDs/roles/current
+connectivity, revoked records and recent durable role changes
+(revision, identity, role, revoked). It is a passive bounded
+50-record audit; no credential hashes, guest history or window
+presence. Existing owner console controls remain authoritative.
+
+A creator-enrolled project's host catalog may additionally set
+`"localSupervision":true`. It exposes **Helper** in the host home,
+then a separate explicit **로컬 감독 시작 / 재열기** button. This is
+a deterministic local diagnostic provider, not real AI, Codex,
+automatic project analysis, or a game runtime mode. The sidecar
+compiles only fixed embedded sources from the existing native
+Agent, Helper, WorkerTasks, FileStream packs and supervision
+example provider/verification contracts, plus the bounded owner
+adapter. It never executes or sends project-authored code, reads
+project source for tasks, contacts an external service, or compiles
+as a consequence of ordinary Save. The operator controls an
+explicit separate process. The normal project Build/Run path and
+its own approval remain independent. State lives in fixed private
+`supervision/helpers` and `supervision/tasks` under the managed
+project store; neither included in project reconstruction.
+
+Native Helper list shows Main Helper and recruited immutable
+personality/speciality profiles. Worker status dots are nested
+under the responsible Helper; hover displays goal and task status.
+Choose an explicit command, Helper/team/task and current supervisor
+epoch. Assign records actual native Worker and task identities;
+ordinary Helper may assign its own Worker, Main Helper may direct
+teams and recruit its own. Start dispatches the fixed mock; the
+diagnostic release control lets its result complete. Refresh pumps
+actual native callbacks. Verification is separate from completion:
+the mock emits the fixed marker, then native VerifyCompletion
+must accept the owner's explicit review. Reject preserves the
+awaiting-verification result with a checkpoint. No project data
+or source is automatically edited or saved by these diagnostic
+tasks. Helper Talk calls the native Helper conversation contract
+and returns a deterministic local reply; no Worker chat or
+promotion, no live provider. The displayed conversation is
+session-only; no claim of durable general Helper conversation.
+
+Only confirmed failed/ended ordinary supervisor can be temporarily
+replaced by the Main Helper; slow/unreachable alone is insufficient.
+Native Recover inherits immutable profile, retains active Worker/task/run
+and advances actual controller epoch. Stale actor/epoch is refused.
+Explicit current-controller handoff returns authority to original
+supervisor. Chief loss recovery is not implemented. ChiefJournal
+shows actual separate directions/recovery history; the Augment
+control checks native chief-only authorization, **not generation of
+cards or automatic project proposals**. This test surface bounds
+tasks to 32 and native storage to the existing supported private
+file layout. Close uses original WorkerTasks/Agent/Helper cleanup;
+reopening preserves durable task lineage and does not redispatch
+an old run. Unexpected storage entries/links fail closed. The
+private local host OS-account trust remains the boundary; not an
+arbitrary-process sandbox.
+
+Source-free semantic algorithm projection callback remains a
+separate explicit gate: no callback per keystroke, non-function
+edit, diagnostic task, or ordinary Save is enabled by this slice.
+Real Worker source/delta proposals, grouped review and adoption,
+edited-object responsible icon, native Augment generation, broader
+Helper memory/conversation UI and approved provider connections
+remain unfinished. No external calls, LAN public exposure or
+production credential changes are part of this mode.
+
+Native local acceptance section:
+
+```
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=local-supervision
+```
+
+The complete NativeAcceptance command includes this test.

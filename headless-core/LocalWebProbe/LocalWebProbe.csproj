@@ -4,6 +4,21 @@
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="TrustedSample/**/*;BlueprintSample/**/*" />
+    <EmbeddedResource Include="../../packs/agent/*.cpack;../../packs/agent/*.celem;../../packs/agent/*.csbody">
+      <LogicalName>Supervision.agent.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/helper/*.cpack;../../packs/helper/*.celem;../../packs/helper/*.csbody">
+      <LogicalName>Supervision.helper.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/worker-tasks/*.cpack;../../packs/worker-tasks/*.celem;../../packs/worker-tasks/*.csbody">
+      <LogicalName>Supervision.worker-tasks.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/file-stream/*.cpack;../../packs/file-stream/*.celem;../../packs/file-stream/*.csbody">
+      <LogicalName>Supervision.file-stream.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../examples/supervision/*.cpack;../../examples/supervision/*.celem;../../examples/supervision/*.csbody">
+      <LogicalName>Supervision.fixture.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../targets/dotnet/pack.cpack;../../targets/dotnet/portable.celem;../../targets/dotnet/linux.celem">
       <LogicalName>ProbeTarget.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

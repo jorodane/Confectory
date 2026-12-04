@@ -1099,3 +1099,18 @@ Native Windows runtime is unverified.
   session, durable identity and host-only archive after restart,
   project confirmed journal unchanged by chat and original bytes
   unchanged. Physical LAN/native Windows runtime are separate gates.
+
+
+- `local-supervision`: actual host browser owner-only participant
+  roster and durable role audit, no credential digests; separately
+  compiled fixed embedded native source packs, genuine native Helper
+  recruitment and immutable profile, chief own Worker and exclusive
+  Augment authorization, ordinary own Worker, deterministic live
+  Agent run, unreachable refusal and explicit failed-supervisor
+  replacement preserving live Worker/task/run identities and current
+  epoch, stale control refusal and original handoff, native
+  awaiting-verification/rejection/accepted diagnostic, Helper-only
+  conversation with no Worker dispatch, actual ordinary project Save
+  while sidecar active, closed/reopened task state and zero duplicate
+  execution. No real model, project Worker edit/adoption or graphical
+  Augment generation; native Windows runtime unverified.

@@ -497,6 +497,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var read=full?roles[Tokens["writerA"]].Read.ToHashSet(StringComparer.Ordinal):new HashSet<string>([id!],StringComparer.Ordinal);
         roles.Add(key,new(participant,read,mode=="editor",full,true,!full));
     }
+    internal (string Store,string Project) PrepareSupervision(string projectStore)
+    {
+        lock(gate)
+        {
+            if(!enrolled||homeApproval is null||workspaceKey is null||collaboration?.Available==false)
+                throw new InvalidOperationException("Creator-owned project required");
+            directory.VerifyDirectory();homeVerify?.Invoke();
+            return(LocalSupervisionSidecar.PrepareStore(projectStore),workspaceKey);
+        }
+    }
     internal bool LanAvailable=>collaboration is {Available:true};
     internal object Participants()
     {
@@ -505,7 +515,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             Expire();
             if(collaboration is not {Available:true})throw new InvalidOperationException("Durable participant records required");
             return new{members=collaboration.MembersList.Select(member=>new{member.Id,member.Mode,member.Object,member.Revoked,
-                connected=sessions.Values.Any(session=>session.Role.Name==member.Id)}).ToArray()};
+                connected=sessions.Values.Any(session=>session.Role.Name==member.Id)}).ToArray(),audit=collaboration.MemberAudit()};
         }
     }
     internal object ChangeParticipant(string participant,string action)

@@ -6,6 +6,11 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if(args is ["--local-supervision-sidecar",var nativeWork,var nativeStore,var nativeProject])
+{
+    LocalSupervisionSidecar.Run(nativeWork,nativeStore,nativeProject);
+    return;
+}
 if(args is ["--local-project-home",var homeConfig,var homePort]&&int.TryParse(homePort,out int localHomePort)&&localHomePort is >=1024 and <=65535)
 {
     await LocalProjectHome.Run(homeConfig,localHomePort);

@@ -94,8 +94,8 @@ the previous narrow scope's evidence and regression are known.
 | C01 permission and project session | Partial actual creator-enrolled project home, immutable owner and durable participant permission/revocation journal, same-identity reconnect, fresh session fencing and host-opt-in TLS local participant listener. Independent one-time invited full editor/viewer and one-object scalar viewer. Legacy fixed roles and previous ephemeral enrollments remain separate. | Broader credential rotation/recovery, least privilege granular writer/object/schema scope, multi-project administration and physical two-device native LAN verification; never infer creator from arbitrary startup. |
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
-| C04 Worker/Helper and review | Open reconstructed product roles; existing native Helper/WorkerTasks contracts and October 4 correction are the oracle. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
-| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin. Helper social roles remain open; latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
+| C04 Worker/Helper and review | Partial actual creator-only native Agent/Helper/WorkerTasks sidecar using the committed source packs and deterministic local mock: recruitment, own/team Worker tasks, explicit review of diagnostic result, temporary recovery/handoff and separate ChiefJournal; no project edits or live providers. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
+| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin. Owner participant roster/audit and native local Helper profiles, status dots, conversation and chief-only Augment authorization; actual Augment generation and broader social roles remain open. Latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -1119,3 +1119,41 @@ capability flags. Independent regression sample, not a paired
 improvement claim.
 Evidence: `/tmp/confectory-native-approved-00e291dccd474de184d60cd7b1d2ce1a/status.json`
 and `integrated-performance.json` in the same directory.
+
+### Native local supervision and owner participant audit (C04/C05)
+
+The host home projects current member role/revocation/connectivity
+and the durable last-50 authority transitions without credential
+digests, guest history or panel presence. Creator-only explicit
+local supervision uses separate native process/storage, not the
+project runtime entry. Fixed embedded original Helper, Agent,
+WorkerTasks and FileStream sources plus the supervision example's
+deterministic provider/policy/verifier are compiled only on
+explicit start. No live model, project source payload, external
+message or source mutation. Actual Helper profiles, current
+responsible team, Worker dots/hover and native task goal/status/
+progress/review are displayed with separate chief journal. Main
+Helper own Worker and chief-only Augment authorization tested.
+Ordinary Helper own Worker, explicit failed/ended temporary
+recovery from immutable recruitment template, same active
+Worker/task/run identity, stale actor/epoch refusal and explicit
+original return use the original native contracts. Slow/unreachable
+is not death. Helper Talk uses native Agent/Helper with deterministic
+reply, never direct Worker chat or promotion. Diagnostic result
+requires native VerifyCompletion; rejection retains it. No project
+change, no Worker source proposal/adoption yet. Ordinary Save
+remains separate while supervision is active; native reopening
+retains task lineage without duplicate provider dispatch.
+
+Next C04/C05 gates: actual Worker structured source/delta proposal
+and owner review/accept/reject/Undo through confirmed revision
+architecture (not the legacy global Apply loop); responsible icon
+on truly edited objects; source-free public function/schema
+projection callback only for confirmed human function changes,
+batched at Save boundary, AI author supplies projection in same
+existing task; real Augment native generation and selection into
+ordinary tasks without automatic source commit; scoped shared
+Helper context and durable conversation provider lifecycle.
+No automatic callback/AI dispatch enabled now, no fictitious code
+projection or generated idea cards. Native Windows runtime and
+physical LAN remain separate acceptance gates.

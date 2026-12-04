@@ -17,6 +17,7 @@ internal sealed class LocalCollaborationLedger : IDisposable
     readonly Dictionary<string,Member> members=new(StringComparer.Ordinal);
     readonly Dictionary<string,Message> messages=new(StringComparer.Ordinal);
     readonly List<string> order=[];
+    readonly List<(long Revision,string Id,string Mode,bool Revoked)> memberAudit=[];
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     internal static string Hash(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
     static bool Hex(string? text,int length)=>text?.Length==length&&text.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
@@ -72,10 +73,11 @@ internal sealed class LocalCollaborationLedger : IDisposable
     void Apply(RevisionCommit commit)
     {
         var change=commit.Changes[0];
-        if(change.Target.ObjectId==Members){var member=Exact<Member>(change.Value)!;members[member.Id]=member;}
+        if(change.Target.ObjectId==Members){var member=Exact<Member>(change.Value)!;members[member.Id]=member;memberAudit.Add((commit.Revision,member.Id,member.Mode,member.Revoked));}
         else{var message=Exact<Message>(change.Value)!;messages.Add(message.Id,message);order.Add(message.Id);}
     }
     internal IEnumerable<Member> MembersList=>members.Values;
+    internal object[] MemberAudit()=>memberAudit.TakeLast(50).Select(m=>(object)new{m.Revision,m.Id,m.Mode,m.Revoked}).ToArray();
     internal bool Available=>!journal.IsUncertain;
     internal void SetMember(Member member)
     {
