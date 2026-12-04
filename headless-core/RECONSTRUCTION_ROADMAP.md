@@ -1373,3 +1373,18 @@ Consolidated native Windows acceptance entry is the original .NET
 runner (optional checked-in PowerShell wrapper), with a documented
 manual disposable new-project editor launch and explicit original
 source import/Build/Run boundaries.
+
+Validation of `50b413bf`: focused Agent authorization Chromium
+acceptance passed, 55.8 seconds, 7 descendants reaped and 0 remaining.
+Uninterrupted Linux NativeAcceptance **77 PASS**, 2374.4 seconds,
+182 descendants reaped and 0 remaining. NativeAcceptance,
+LocalWebProbe, LegacyDemo and AgentVersionFixture win-x64 assembly
+cross-builds passed, zero warnings/errors. Actual native Windows
+execution and the PowerShell wrapper were not executed here.
+Ordinary-edit syscall audit passed (no compiler, project DLL, or
+original-source opens after readiness). 15/405 object warm reopen
+4.2/3.6 ms, six parallel editable 52.45/100.5 ms, durable Save ack
+6.7/7.9 ms (p95 944.6/802 ms), peer visible 171.5/160.3 ms, both
+226-byte journal frames; independent samples, not a paired speedup.
+Evidence: `/tmp/confectory-native-approved-63d41598fd6e4c20a4d8e9fb2c10ea2b/status.json`
+and `integrated-performance.json` therein.
