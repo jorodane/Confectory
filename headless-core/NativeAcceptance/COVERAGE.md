@@ -983,3 +983,11 @@ Native Windows runtime is unverified.
   exact shared input DOM, peer rebut/confirmed Save and restart, explicit
   existing pack-level Build/Run. Unknown renderer is not executed; native
   View authoring and general renderer ABI remain deferred.
+
+- Extended `project-views`: grouped native local View metadata editing
+  with target-only peer rebuttal, name/menu/startup validation and
+  reconstructed native statements; independent same-object View windows
+  share one canonical draft/read, hidden Universal owner can rebut and
+  Save through a mirror, settings change updates/falls back live, restart
+  preserves independent presentation identities. Dependency template
+  bytes and original project remain unchanged, explicit Build/Run only.

@@ -13,14 +13,15 @@ internal sealed class SemanticProjectCatalog
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Folder=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Parent=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Schema=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FunctionDocument? Document=null);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FunctionDocument? Document=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? DisplayName=null);
     public sealed record FunctionVariant(string Target,string SourceKind);
     public sealed record FunctionDocument(string Function,string Signature,Parameter[] Inputs,string ReturnType,
         string? Provider,string? Implementation,FunctionVariant[] Variants);
     readonly Dictionary<string,FunctionDocument> functionDocuments=new(StringComparer.Ordinal);
     NativeContextAction[] contextActions=[];
-    NativeProjectView[] projectViews=[];
-    public NativeProjectView[] ProjectViews(Func<string,bool> visible)=>projectViews.Where(view=>visible(view.Id)&&visible(view.Target)&&(view.Template is null||visible(view.Template))).ToArray();
+    public NativeViewSettings ViewSettings{get;private set;}=new([]);
+    public NativeProjectView[] ProjectViews(Func<string,bool> visible)=>ViewSettings.Views(visible);
     public NativeContextAction[] ContextActions(Func<string,bool> visible)=>contextActions.Where(action=>visible(action.Owner)&&visible(action.Function)&&visible(action.Provider)).ToArray();
     public FunctionDocument? Document(string id,Func<string,bool> visible)
     {
@@ -106,8 +107,8 @@ internal sealed class SemanticProjectCatalog
                             variants=declaration.Bodies.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>new{target=row.Key,row.Value.SourceKind}).ToArray()},
                         "buildtarget" when integrated=>new {id,kind},
                         "view" when integrated=>new {id,kind,description=declaration.Description,
-                            title=StringMetadata(declaration,"editorName"),renderer=StringMetadata(declaration,"editorWindow"),
-                            opening=StringMetadata(declaration,"editorMain")},
+                            originalTitle=StringMetadata(declaration,"editorName"),originalRenderer=StringMetadata(declaration,"editorWindow"),
+                            originalOpening=StringMetadata(declaration,"editorMain")},
                         _=>null
                     };
                     if(view is not null)catalog.definitions.Add(id,new(1,Text(view)));
@@ -117,7 +118,7 @@ internal sealed class SemanticProjectCatalog
             if(project is not null)
             {
                 catalog.contextActions=NativeContextAction.Discover(project,declarations);
-                catalog.projectViews=NativeProjectView.Discover(project,declarations);
+                catalog.ViewSettings=new(NativeProjectView.Bindings(project,declarations));
                 var implementations=declarations.Values.Where(element=>element.Kind=="implementation"&&element.Function is not null).ToLookup(element=>element.Function!,StringComparer.Ordinal);
                 foreach(var function in declarations.Values.Where(element=>element.Kind=="function"&&element.Signature is not null))
                 {
@@ -309,6 +310,7 @@ internal sealed class SemanticProjectCatalog
             if(fields.Any(field=>field.Writable&&field.Name!=SchemaParentCatalog.Field&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or ReferenceFieldCatalog.Type or TypedDataCatalog.Type))operations.Add("save-value");
             if(fields.Any(field=>field.Writable&&field.Type==AuthoredSourceTarget.Type))operations.Add("save-source");
             if(fields.Any(field=>field.Type==ObjectCreationSpec.Type))operations.Add("create-schema-object");
+            if(fields.Any(field=>field.Type==NativeViewSettings.Type))operations.Add("edit-view-settings");
             if(fields.Any(field=>field.Type==ContractAuthoring.FieldsType))operations.Add("edit-information-contract");
             if(fields.Any(field=>field.Type==ContractAuthoring.ProviderType))operations.Add("set-module-default");
             if(fields.Any(field=>field.Type==ContractAuthoring.AttachmentType))operations.Add("attach-module");

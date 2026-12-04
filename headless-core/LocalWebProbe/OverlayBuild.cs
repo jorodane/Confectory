@@ -35,6 +35,7 @@ internal static class OverlayBuild
             var blueprints=new BlueprintScopeIndex(baseline,descriptors.Keys,functions);
             var targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             var semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
+            var viewSettings=NativeViewSettings.Admit(baseline.Reconstruction);
             var typedData=baseline.TypedData();
             var kinds=KindAuthoring.Admit(baseline,creation,typedData);
             var contracts=ContractAuthoring.Admit(baseline,creation,typedData,semantic);
@@ -58,7 +59,7 @@ internal static class OverlayBuild
             VerifySnapshot();
             var journal = new RevisionJournal(file, false, scope,
                 descriptors.ToDictionary(pair => pair.Key, pair => new RevisionValue(1, pair.Value.Value)),
-                (target, data) => blueprints.IsReorderValue(target)?blueprints.ValidReorderValue(target,data):functions?.IsEditValue(target)==true?functions.ValidEdit(target,data):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,data):
+                (target, data) => viewSettings.Target(target)?viewSettings.Valid(target,data):blueprints.IsReorderValue(target)?blueprints.ValidReorderValue(target,data):functions?.IsEditValue(target)==true?functions.ValidEdit(target,data):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,data):
                     kinds?.IsMemberTarget(target)==true?kinds.ValidEdit(target,data):
                     target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,data)==true:
                     SchemaParentCatalog.IsValue(target)?schemaParents?.ValidValue(target,data)==true:
@@ -67,7 +68,7 @@ internal static class OverlayBuild
                     creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true || semantic?.ValidField(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => viewSettings.ValidateCommit(commit) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => viewSettings.Valid(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{viewSettings.ObserveApplied(commit);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             VerifySnapshot();return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation);
@@ -201,7 +202,7 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null)
     {
-        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
+        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -253,7 +254,7 @@ internal static class OverlayBuild
             var semantic=SemanticDeclarationCreation.Admit(captured,creation,functions);
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
-                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>());
+                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal));
         },snapshotApproval);
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -347,6 +348,7 @@ internal static class OverlayBuild
             functionSpec?.Materialize(root,manifest,createdFunctions,files);
             semanticSpec?.Materialize(manifest,files,semanticDeclarations);
             SemanticDeclarationCreation.ApplyMetadata(manifest,files,semanticEdits);
+            NativeViewSettings.Materialize(manifest,files,viewEdits);
             SemanticDeclarationCreation.ApplyMetadata(manifest,files,schemaParentEdits.Select(edit=>
                 new SemanticDeclarationCreation.MetadataEdit(edit.ObjectId,SemanticDeclarationCreation.Parent,edit.Parent)).ToArray());
             foreach(var value in optionalValues)

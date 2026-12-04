@@ -25,7 +25,7 @@ sealed partial class Scenarios
                 """);
             Write(root,"lib/tabletemplate.celem",$"view {template} {{ value editorName = \"Reusable table\"; value editorWindow = \"element-view-table\"; }}");
             Write(root,"lib/externalview.celem",$"view {packView} {{ use object {external}; value editorName = \"Pack data\"; value editorWindow = \"element-view-card\"; }}");
-            Write(root,"dashboard.celem",$"view {dashboard} extends {template} {{ use object {obj}; value editorName = {J(title)}; value editorMain = \"element-view-card\"; }}");
+            Write(root,"dashboard.celem",$"view {dashboard} extends {template} {{ use object {obj}; value editorName = {J(title)}; // retained native comment\n value editorMain = \"element-view-card\"; }}");
             Write(root,"cardview.celem",$"view {card} {{ use object {obj}; value editorName = \"Other presentation\"; value editorWindow = \"element-view-card\";{(ambiguous?" value editorMain = \"element-view-table\";":"")} }}");
             Write(root,"details.celem",$"view {details} extends {template} {{ use object {detailsObject}; value editorName = \"Independent details\"; }}");
             Write(root,"unsupportedview.celem",$"view {Id("Unsupportedview")} {{ use object {obj}; value editorName = \"Unsupported script\"; value editorWindow = \"external-script\"; }}");
@@ -82,8 +82,70 @@ sealed partial class Scenarios
             await p.Click("windows.get("+J(obj)+").viewToolbar.querySelector('button')");
             await p.Wait("windows.has("+J(dashboard)+")");
             That((await p.Eval(Page.State(dashboard,"$definition")+".input.disabled"))!.GetValue<bool>(),"Native View declaration bypassed readonly admission");
+            // Two independent presentation instances edit exactly the same
+            // canonical object using one local draft, even with Universal closed.
+            async Task<string> NewInstance(string view)
+            {
+                var before=(await p.Eval("[...viewInstances.keys()]"))!.AsArray().Select(x=>x.S()).ToHashSet();
+                await p.Click("document.querySelector('#project-views')");
+                await p.Click("document.querySelector('[data-view-instance="+J(view)+"]')");
+                await p.Wait("viewInstances.size==="+(before.Count+1));
+                return (await p.Eval("[...viewInstances.keys()].find(id=>!"+J(before.ToArray())+".includes(id))")).S();
+            }
+            int beforeInstances=(await p.Eval("recorded.length")).I();
+            string first=await NewInstance(dashboard),second=await NewInstance(card);
+            That((await p.Eval("recorded.length==="+beforeInstances))!.GetValue<bool>(),"Opening cached independent Views sent server state");
+            string Mirror(string instance,string field)=>"viewInstances.get("+J(instance)+").mirrors.get("+J(field)+")";
+            await p.Fill(Mirror(first,"Count")+".input","28");
+            That((await p.Eval(Mirror(second,"Count")+".input.value==='28'&&"+Page.State(obj,"Count")+".input===window.retainedViewInput"))!.GetValue<bool>(),"Independent presentations did not share exact draft");
+            await p.Click("[...windows.get("+J(obj)+").header.querySelectorAll('button')].find(button=>button.textContent==='닫기')");
+            await p.Wait("!windows.has("+J(obj)+")");
+            await q.Input(obj,"Count","31");await q.Button(obj,"Count");
+            await p.Wait("!"+Mirror(second,"Count")+".actions.get('deny').hidden");
+            var beforeRebut=Frames(store).Count;await p.Click(Mirror(second,"Count")+".actions.get('deny')");
+            await q.Wait("!"+Page.State(obj,"Count")+".pending");That(Frames(store).Count==beforeRebut,"Alias rebut unexpectedly committed data");
+            await q.Button(obj,"Count","초안 취소");
+            await p.Click(Mirror(first,"Count")+".actions.get('save')");
+            await q.Confirm(obj,"Count",28);
+            await p.Wait(Mirror(second,"Count")+".input.value==='28'&&!documents.get("+J(obj)+").fields.get('Count').dirty");
+            // The same declared View setting is a native, versioned grouped
+            // edit; menu and alias title change only after durable confirmation.
+            const string settings="$view-settings";
+            await q.Open(dashboard);await r.Open(dashboard);
+            string Settings(Page page,string id,string part)=>Page.Field(id,settings)+".querySelector('[data-part="+J(part)+"]')";
+            await p.Fill(Settings(p,dashboard,"view-name"),"Renamed dashboard 한글");
+            await p.Fill(Settings(p,dashboard,"view-menu"),"element-view-card");
+            That((await q.Eval("availableProjectViews().some(v=>v.title==='Project dashboard 한글')"))!.GetValue<bool>(),"Unsaved View metadata leaked");
+            await q.Fill(Settings(q,dashboard,"view-name"),"Peer unsaved metadata");await Rebut(p,q,dashboard,settings,dashboard,settings,store);
+            That((await p.Eval(Page.State(dashboard,settings)+".dirty"))!.GetValue<bool>(),"View settings rebut lost draft");
+            await q.Button(dashboard,settings,"초안 취소");
+            await p.Button(dashboard,settings);await p.Wait("!"+Page.State(dashboard,settings)+".pending&&!"+Page.State(dashboard,settings)+".dirty");
+            await q.Wait("availableProjectViews().some(v=>v.title==='Renamed dashboard 한글'&&v.renderer==='element-view-card')");
+            await p.Wait("viewInstances.get("+J(first)+").title.textContent.includes('Renamed dashboard 한글')&&viewInstances.get("+J(first)+").properties.dataset.viewLayout==='element-view-card'");
+            That((await r.Eval(Page.State(dashboard,settings)+".input.disabled"))!.GetValue<bool>(),"Reader can author View settings");
+            await p.Open(details);
+            await p.Fill(Settings(p,details,"view-main"),"element-view-table");
+            await p.Button(details,settings);await p.Wait("!"+Page.State(details,settings)+".pending&&"+Page.State(details,settings)+".dirty");
+            That(Frames(store).Count==5,"Competing opening View silently replaced the current assignment");
+            await p.Button(details,settings,"초안 취소");
+            await p.Fill(Settings(p,dashboard,"view-main"),"@inherit");await p.Button(dashboard,settings);
+            await p.Wait("!"+Page.State(dashboard,settings)+".pending&&!"+Page.State(dashboard,settings)+".dirty");
+            await p.Fill(Settings(p,details,"view-main"),"element-view-table");await p.Button(details,settings);
+            await p.Wait("!"+Page.State(details,settings)+".pending&&!"+Page.State(details,settings)+".dirty");
+            await q.Wait("availableProjectViews().some(v=>v.id==="+J(details)+"&&v.opening==='element-view-table')");
+            await using(var fresh=await Login(server,"reader"))await fresh.Wait(Mode(detailsObject)+"==='element-view-table'");
+            // Reopen Universal alongside the aliases; they remain separate
+            // geometry and presentation, but still one source row.
+            await p.Open(obj);await p.Wait(Page.State(obj,"Count")+".saved.value===28");
+            await p.Open(card);await p.Fill(Settings(p,card,"view-menu"),"@none");await p.Button(card,settings);
+            await p.Wait("!"+Page.State(card,settings)+".pending&&!"+Page.State(card,settings)+".dirty");
+            await p.Wait("!availableProjectViews().some(v=>v.id==="+J(card)+")&&viewInstances.get("+J(second)+").mirrors.size===0");
+            That((await p.Eval("viewInstances.get("+J(second)+").instanceStatus.textContent.includes('Universal')&&"+Page.State(obj,"Count")+".input===window.retainedViewInput"))!.GetValue<bool>(),"Disabled View did not safely fall back with canonical draft intact");
+            await p.Fill(Settings(p,card,"view-menu"),"element-view-card");await p.Button(card,settings);
+            await p.Wait("!"+Page.State(card,settings)+".pending&&!"+Page.State(card,settings)+".dirty");
+            await p.Wait(Mirror(second,"Count")+"?.input.value==='28'");
             await p.Button(independent,"Count","초안 취소");await TargetOnly(p);
-            That(Frames(store).Count==3,"Presentation or rebuttal committed additional values");Same(source,original);
+            That(Frames(store).Count==9,"Presentation or rebuttal committed additional values");Same(source,original);
             if(server.Trace is { } trace)
             {
                 string log=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)offset));
@@ -95,14 +157,19 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,resume:true,port:port))
         {
             await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
-            await p.Wait(Mode(obj)+"==='element-view-table'&&openingIds.size===0");
-            await p.Confirm(obj,"Count",15);await p.Confirm(detailsObject,"Name","프로젝트별 View");await p.Confirm(detailsObject,"Flag",true);
+            await p.Wait("viewInstances.size===2&&openingIds.size===0&&windows.has("+J(obj)+")");
+            await p.Confirm(obj,"Count",28);
+            That((await p.Eval("[...viewInstances.values()].every(instance=>instance.source===documents.get("+J(obj)+")&&instance.mirrors.get('Count').field.saved.value===28)"))!.GetValue<bool>(),"Restored aliases diverged from confirmed canonical document");await p.Confirm(detailsObject,"Name","프로젝트별 View");await p.Confirm(detailsObject,"Flag",true);
         }
         await using(var server=await tools.Server(other,otherStore,otherDigest))
         {
             await using var fresh=await Login(server,"writerA");
             await fresh.Wait("openingIds.size===0");
             That((await fresh.Eval("windows.size===0&&projectViews.every(view=>!view.opening)&&availableProjectViews().some(view=>view.title==='Different project')"))!.GetValue<bool>(),"Ambiguous opening not Universal or project identities mixed");
+            await Monitor(fresh);
+            await fresh.Eval("Promise.all([openViewInstance("+J(dashboard)+"),openViewInstance("+J(card)+")])");
+            await fresh.Wait("viewInstances.size===2");
+            That((await fresh.Eval("[...viewInstances.values()].every(instance=>instance.source===documents.get("+J(obj)+"))&&recorded.filter(r=>r.path==='/api/read').length===1"))!.GetValue<bool>(),"Concurrent same-object View openings duplicated model/read");
             await Menu(fresh,dashboard);await fresh.Wait(Mode(obj)+"==='element-view-table'");await fresh.Confirm(obj,"Count",3);Same(other,otherOriginal);
         }
         // Run is still a separate, exact operator-approved execution. The
@@ -120,14 +187,23 @@ sealed partial class Scenarios
             await home.Click("document.querySelector('#run')");
             await home.Wait("editors.get(selected).jobs.some(j=>j.state==='awaiting-approval')");
             string job=(await home.Eval("editors.get(selected).jobs.find(j=>j.state==='awaiting-approval').id")).S();
-            var review=await host.Review(job);That(review["revision"].I()==3&&host.Results==0,"View executed before explicit approval");
+            var review=await host.Review(job);That(review["revision"].I()==9&&host.Results==0,"View executed before explicit approval");
             await host.Command("approve "+job+" "+review["approval"].S());
             await home.Wait("editors.get(selected).jobs.some(j=>j.id==="+J(job)+"&&['completed','failed'].includes(j.state))",120);
             var outcome=await home.Eval("editors.get(selected).jobs.find(j=>j.id==="+J(job)+")");
             That(outcome?["state"].S()=="completed","Native View project Build failed: "+outcome?.ToJsonString());
             await home.Wait("jobLogs.get("+J(job)+")?.includes('pack-view-caption')");
         }
-        Same(source,original);That(Frames(store).Count==3,"Run changed confirmed data");
-        pass("native project View derived from dependency template, menu/opening and Universal shared draft layout, peer rebut and confirmed Save, readonly/unsupported/project isolation, restart and explicit pack Build/Run");
+        var receipt=await Build(store,9,digest,"portable");
+        try
+        {
+            string output=receipt["output"].S();
+            string native=File.ReadAllText(Path.Combine(output,"dashboard.celem"));
+            That(native.Contains("Renamed dashboard",StringComparison.Ordinal)&&native.Contains("element-view-card",StringComparison.Ordinal)&&!native.Contains("editorMain",StringComparison.Ordinal)&&native.Contains("// retained native comment",StringComparison.Ordinal),"Native View name/menu/clear not materialized");
+            That(File.ReadAllText(Path.Combine(output,"details.celem")).Contains("editorMain = \"element-view-table\";",StringComparison.Ordinal),"Native opening assignment not materialized");
+            That(File.ReadAllBytes(Path.Combine(source,"lib/tabletemplate.celem")).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(output,"lib/tabletemplate.celem"))),"Dependency template changed");
+        }finally{DeleteBuild(receipt,tools.BuildTemp);}
+        Same(source,original);That(Frames(store).Count==9,"Run changed confirmed data");
+        pass("native project View template and revisioned declaration settings, independent same-object presentation instances sharing one draft, peer rebut/Save, current menu and opening assignment, readonly/project isolation, restart and explicit pack Build/Run");
     }
 }

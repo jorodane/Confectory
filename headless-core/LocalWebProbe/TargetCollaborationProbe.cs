@@ -180,8 +180,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                    }, validateCommit: (commit, state) => catalog.ViewSettings.ValidateCommit(commit) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
+                    createTarget: (target,value) => catalog.ViewSettings.Valid(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{catalog.ViewSettings.ObserveApplied(commit);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                foreach(var item in catalog.ViewSettings.Fields())
+                {
+                    objectFields[item.Id]=[..objectFields.GetValueOrDefault(item.Id,[]),item.Field];
+                    descriptors.Add(new(item.Id,item.Field.Name),item.Field);
+                }
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
                     {
@@ -257,7 +262,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             FunctionCreation.ParseSignature(document.Function,journal.Get(new(document.Function,"$contract")).Value.GetString()!) is { } current)
             document=document with {Signature=current.Format(),Inputs=current.Args.ToArray(),ReturnType=current.Return};
         string[] extra=FullRole(role)&&role.Write?(new[]{contracts?.Anchor==id?"create-contract":null,kinds?.Anchor==id?"create-kind":null}).OfType<string>().ToArray():[];
-        entry=entry with {Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Length>0,Document=document};
+        entry=entry with {Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Length>0,Document=document,DisplayName=catalog.ViewSettings.Title(id)};
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
@@ -621,7 +626,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var edit=functions.EditValue(target,journal);
                 return (object)new{edit.Version,edit.Value,field.Type,canWrite=session.Role.Write&&functions.CanEvolve(target),graph=(object?)null};
             }
-            var saved=contracts?.IsVirtual(target)==true?contracts.VirtualValue(target,journal):target.FieldId==ContractAuthoring.Fields&&contracts?.IsInfo(target.ObjectId)==true?contracts.InfoProjection(target.ObjectId,journal):journal.Get(target);
+            var saved=catalog.ViewSettings.Target(target)?catalog.ViewSettings.Value(target,journal):contracts?.IsVirtual(target)==true?contracts.VirtualValue(target,journal):target.FieldId==ContractAuthoring.Fields&&contracts?.IsInfo(target.ObjectId)==true?contracts.InfoProjection(target.ObjectId,journal):journal.Get(target);
             if(contracts?.IsEdit(target)==true)
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&contracts.CanEdit(target),
                     choices=contracts.ProviderChoices(target),graph=(object?)null};
@@ -667,6 +672,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             foreach(var route in routeEditor.Routes)fields.Add(route.Target.FieldId,RouteField(routeEditor,route,session.Role.Write));
             foreach(var edit in routeEditor.Enums)fields.Add(edit.Target.FieldId,EnumField(routeEditor,edit,session.Role.Write));
         }
+        if(catalog.ViewSettings.Target(new(input.Id,NativeViewSettings.Field))&&catalog.ReadDefinition(input.Id) is { } nativeView)
+            fields.Add("$definition",new {nativeView.Version,value=nativeView.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null});
         if(semantic?.HasRelationPanel(input.Id)==true&&FullRole(session.Role))
             foreach(var target in journal.Targets(input.Id).Where(target=>SemanticDeclarationCreation.IsRelation(target)&&!fields.ContainsKey(target.FieldId)&&CanReadField(session.Role,target)))
             {
@@ -802,6 +809,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         else if(field.StartsWith("kind:create:",StringComparison.Ordinal))label="Kind 생성 · "+field.Split(':').Last();
         else if(field==KindAuthoring.Members)label="Kind 멤버 정의";
         else if(field.StartsWith("semantic:create:",StringComparison.Ordinal))label="선언 생성 · "+field.Split(':').Last();
+        else if(field==NativeViewSettings.Field)label="View 설정";
         else if(field==SemanticDeclarationCreation.Description)label="설명";
         else if(field==SemanticDeclarationCreation.Folder)label="분류 위치";
         else if(field==SemanticDeclarationCreation.Parent)label="상속 부모";
@@ -971,6 +979,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     long? GraphRevision(RevisionTarget target)=>blueprints.GraphRevision(target,journal);
 
     bool Valid(RevisionTarget target,JsonElement value) =>
+        catalog.ViewSettings.Target(target)?catalog.ViewSettings.Valid(target,value):
         blueprints.IsReorderValue(target)?blueprints.ValidReorderValue(target,value):functions?.IsEditValue(target)==true?functions.ValidEdit(target,value):contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?contracts.ValidEdit(target,value):
         kinds?.IsMemberTarget(target)==true?kinds.ValidEdit(target,value):
         target.FieldId==SchemaParentCatalog.Field?schemaParents?.Valid(target,value)==true:
@@ -1091,6 +1100,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(target.FieldId==SemanticDeclarationCreation.Parent&&semantic is not null&&
             (!semantic.ValidMetadata(target,stored)||(!journal.Contains(target)&&!semantic.CanCreateParent(target,stored))))
         {Cancel(p);return Results.Conflict(new {error="Invalid local metadata-only inheritance or structural cycle",code="inheritance_invalid"});}
+        if(catalog.ViewSettings.Target(target)&&!catalog.ViewSettings.Valid(target,stored))
+        {Cancel(p);return Results.Conflict(new {error="Invalid View settings or another confirmed project opening View; clear that assignment first",code="view_settings_invalid"});}
         if(target.FieldId==SchemaParentCatalog.Field&&schemaParents?.Valid(target,stored)!=true)
         {Cancel(p);return Results.Conflict(new {error="Schema parent requires an admitted leaf and exact compatible native field contracts",code="schema_inheritance_invalid"});}
         if(SchemaParentCatalog.IsValue(target)&&input.Version==0&&(!TypedDataCatalog.Shape(stored)||!TypedDataCatalog.Local(stored)))
@@ -1236,6 +1247,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
                             effective.Version,effective.Value});
                 }
             }
+            if(catalog.ViewSettings.Target(target))
+                foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(target.ObjectId)))
+                {
+                    Emit(recipient,target,new{kind="project-views-updated",id=target.ObjectId,views=catalog.ProjectViews(id=>recipient.Role.Read.Contains(id)&&CatalogContains(id))});
+                    Emit(recipient,target,new CatalogEntryNotice("catalog-entry",target.ObjectId,Describe(recipient.Role,target.ObjectId)));
+                }
             if(SemanticDeclarationCreation.IsRelation(target))
             {
                 string destination=SemanticDeclarationCreation.RelationDestination(target);

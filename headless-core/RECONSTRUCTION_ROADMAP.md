@@ -84,7 +84,7 @@ the previous narrow scope's evidence and regression are known.
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
-| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout borrows exactly the existing authorized Universal property controls and local layout. | Native View authoring, arbitrary approved renderer contract execution/lifetime, independent same-object simultaneous presentations, composite/custom controls and broader platform UI. |
+| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft. | New native View creation/rebinding, arbitrary approved renderer contract execution/lifetime, broader compound/custom controls and platform UI. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
 
 ## C. Local collaboration and work management
@@ -626,3 +626,39 @@ runtime remains unverified. 15/405-object medians: first usable
 26.95/26.4ms, six parallel 41.05/50.25ms, warm reopen 3.2/3ms,
 durable ack 4.95/5.35ms (p95 728/790.1ms), peer visible 179.85/170.35ms,
 unchanged 226-byte journal frame. Ordinary-edit syscall audit passed.
+
+Native View editing and independent presentation instances (B10):
+existing eligible locally owned inert View declarations expose a grouped
+`$view-settings` command for native `editorName`, `editorWindow`, and
+`editorMain` metadata. The virtual version-zero target preserves existing
+journal baseline identity; exact typed settings, original dependency
+ownership, active opening assignment and revision are validated on
+commit and replay. Inherited metadata, explicit disabled menu and absent
+startup key remain distinct. No unrelated View is silently modified to
+change the opening assignment. The confirmed menu/name update follows
+ordinary target-only proposal/vote/append and authorized deltas. Only
+explicit Build reconstructs the selected metadata statement(s) in a
+private native source tree, retaining the original template, object
+relationship and unrelated source bytes.
+
+Independent View windows use browser-local presentation IDs, dimensions
+and focus. Multiple windows, including the Universal object window,
+borrow the same canonical loaded document and field draft; concurrent
+first openings share one read. Scalar/Kind/reference picker controls
+mirror the canonical input, Save, rebase, reset and conflict decisions
+without creating a second draft or sending View-instance state to the
+server. Unsupported compound controls use Universal. Closing an
+individual presentation does not discard the canonical draft; local
+layout restores authorized instances, with Universal fallback for a
+now-disabled presentation. Retained view names update from confirmed
+metadata. Explicit disconnect clears presentation instances and session
+references. No executable renderer is loaded or compiled by ordinary
+opening, switching or Save.
+
+Remaining B10: creation/rebinding/deletion of native View declarations,
+full compound control projection and approved arbitrary pack renderer
+ABI integration (the legacy ElementView uses actual runtime workspace
+handles, not declarative IDs). The current narrow renderer vocabulary
+is deliberately the existing card/table data layout; native runtime
+instances and authored renderer execution need a separate, explicitly
+authorized session rather than an automatic code path.
