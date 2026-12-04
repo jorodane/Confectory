@@ -1125,3 +1125,17 @@ Native Windows runtime is unverified.
   real ready Task and restart. Original source bytes unchanged.
   No live providers, multi-target/source-changing Worker proposals,
   or automatic projection dispatch; Windows native is separate.
+
+- Extended `worker-scalar-proposal`: native independent grouped Worker
+  result, owner secondary draft retention, multi-object target-only
+  preflight and closed-peer rebuttal/consent, one atomic group frame,
+  immutable provenance, explicit partial adoption without full task
+  verification, no omitted field write and restart.
+- `public-projection`: actual function/schema document help including
+  XML text, historical selected-source syntax outline with no private
+  source output, authorized shared read and scoped/host-authority
+  refusal, durable exact body version cache, stale output refusal,
+  two confirmed edits coalesce into one callback, local unconfirmed
+  input and unrelated data do not enter the callback, invalid syntax
+  diagnostic, restart and explicit opt-in automatic local callback
+  on confirmed body Save only. No external provider or semantic proof.

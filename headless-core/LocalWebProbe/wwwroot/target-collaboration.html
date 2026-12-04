@@ -147,7 +147,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 const $=id=>document.getElementById(id);
 const homeProjectId=location.pathname.match(/^\/project\/([a-z][a-z0-9-]{0,31})\/$/)?.[1]||null;
 const apiBase=homeProjectId?'/project/'+homeProjectId:'';
-let token='',session='',cursor=0,canWrite=false,connected=false;
+let token='',session='',cursor=0,canWrite=false,connected=false,workerGroup=null;
 let chatAvailable=false,chatRequest=null,durableSession=false,chatHistoryBefore=null;const chatObserved=new Set();
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
 let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,layoutScrollTimer=null;
@@ -304,7 +304,7 @@ function render(field){
   // dependent structural controls wait for that author event cursor.
   const graphWaiting=(field.row.projectionWait??0)>(field.row.lastEventCursor??0)&&
     (field.type==='compound'||field.type==='cell-presence'||field.type==='local-presence'||field.type==='local-create'||field.type==='route'||field.type==='execution-enum-edit'||field.type==='insert-code'||field.bindingForm);
-  const locked=Boolean(field.row.reloading||graphWaiting||field.pending||field.incoming||relatedFields(field).some(other=>other.pending||other.incoming));
+  const locked=Boolean(field.row.reloading||graphWaiting||field.pending||field.incoming||field.workerGroupLock||relatedFields(field).some(other=>other.pending||other.incoming));
   const active=available(field);
   field.section.dataset.dirty=String(field.dirty);
   field.input.disabled=!field.canWrite||locked||!connected||!active;
@@ -1567,7 +1567,7 @@ function snapshotRow(id,event){
 }
 
 function busy(row){return [...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)}
-function unsettled(){return [...documents.values()].some(row=>busy(row)||row.reloading)}
+function unsettled(){return Boolean(workerGroup)||[...documents.values()].some(row=>busy(row)||row.reloading)}
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
@@ -1834,6 +1834,7 @@ if(homeProjectId&&window.parent!==window){
     }
     if(event.data.kind==='worker-review'){
       const review=event.data.review;
+      if(review?.group){await proposeWorkerGroup(review);return}
       let message='현재 확정 대상 확인 실패 · 초안 보존';
       if(connected&&canWrite&&review?.current&&review.review){
         await openObject(review.target);
@@ -1846,6 +1847,7 @@ if(homeProjectId&&window.parent!==window){
       }
       window.parent.postMessage({kind:'worker-review-result',id:homeProjectId,message},location.origin);
     }
+    if(event.data.kind==='public-projection-maintained'){for(const row of documents.values())if(row.publicProjection)void readPublicProjection(row,row.publicProjection);}
     if(event.data.kind==='home-close'){
       if(unsettled()||openingIds.size){window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:false},location.origin);return}
       if(connected)await $('disconnect').onclick();
@@ -1859,6 +1861,49 @@ window.addEventListener('pagehide',event=>{
 });
 $('open').onclick=()=>openObject($('objects').value);
 $('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};
+function workerGroupMessage(message){window.parent.postMessage({kind:'worker-review-result',id:homeProjectId,message},location.origin)}
+function endWorkerGroup(group,message){
+  if(workerGroup!==group)return;
+  workerGroup=null;for(const field of group.fields){field.workerGroupLock=false;renderAffected(field)}
+  workerGroupMessage(message);
+}
+async function proposeWorkerGroup(review){
+  if(!connected||!canWrite||workerGroup||!review?.current||!review.review||!Array.isArray(review.deltas)||!review.deltas.length){workerGroupMessage('묶음 검토 불가 · 초안 보존');return}
+  const group={review,fields:[],id:null,ready:new Set(),cancelled:new Set(),sent:false};workerGroup=group;
+  try{
+    for(const delta of review.deltas)await openObject(delta.target);
+    for(const delta of review.deltas){
+      const field=documents.get(delta.target)?.fields.get(delta.field);
+      if(!field||field.type!==delta.type||field.dirty||field.pending||field.incoming||!available(field)||field.saved.version!==delta.version||JSON.stringify(field.saved.value)!==JSON.stringify(delta.before))
+        throw new Error('내 미저장 초안 또는 현재 대상 차이 · 초안 보존');
+      group.fields.push(field);
+    }
+    for(const field of group.fields){field.workerGroupLock=true;renderAffected(field)}
+    const first=review.deltas[0];
+    const response=await call('/api/propose',{id:first.target,field:first.field,version:first.version,workerReview:review.review});
+    if(workerGroup!==group)return;
+    group.id=response.proposal;
+    if(group.cancelled.has(group.id)){endWorkerGroup(group,'묶음 제안 반박 · 검토 유지');return}
+    if(response.ready||group.ready.has(group.id))void submitWorkerGroup(group);
+    else workerGroupMessage('묶음 협업 응답 대기');
+  }catch(error){endWorkerGroup(group,error.message)}
+}
+async function submitWorkerGroup(group){
+  if(workerGroup!==group||group.sent||!group.id)return;
+  group.sent=true;
+  try{
+    const deltas=group.review.deltas,first=deltas[0];
+    for(let i=0;i<deltas.length;i++){
+      const field=group.fields[i],delta=deltas[i];
+      if(field.dirty||field.pending||field.incoming||field.saved.version!==delta.version||!available(field))
+        throw new Error('현재 초안/대상 변경 · 검토 유지');
+    }
+    const saved=await call('/api/submit',{proposal:group.id,id:first.target,field:first.field,version:first.version,value:first.after,
+      group:deltas.map(d=>({id:d.target,field:d.field,version:d.version,value:d.after}))});
+    // Actual confirmed deltas are delivered through the normal event path.
+    endWorkerGroup(group,'묶음 확정 r'+saved.revision);
+  }catch(error){endWorkerGroup(group,error.message)}
+}
 function target(field,version){return {id:field.row.id,field:field.name,version}}
 async function propose(field){
   if(field.name==='$schema-extends'&&[...documents.values()].some(row=>row.optionalSchema===field.row.id&&[...row.fields.values()].some(other=>other.name.startsWith('$inherited-value:')&&other.dirty))){
@@ -1867,7 +1912,7 @@ async function propose(field){
   if(field.name==='$semantic-presence'&&[...field.row.fields.values()].some(other=>other!==field&&other.dirty)){
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
-  if(!connected||field.row.reloading||field.pending||field.incoming||!field.dirty||!available(field))return;
+  if(!connected||field.row.reloading||field.pending||field.incoming||field.workerGroupLock||!field.dirty||!available(field))return;
   if((field.type==='execution-enum-edit'||field.type==='compound'||['cell-presence','local-presence'].includes(field.type)&&field.input.value==='false'||(field.typedForm||field.isTypedGroup)&&field.related.length)&&relatedFields(field).some(other=>other.dirty||other.pending||other.incoming)){
     field.state.textContent='겹치는 내 초안을 먼저 저장하거나 취소하세요.';
     return;
@@ -2186,14 +2231,43 @@ function renderSelection(){
 }
 $('selection-open').onclick=()=>Promise.all([...finderSelection].map(id=>openObject(id)));
 $('selection-clear').onclick=()=>{finderSelection.clear();renderSelection();scheduleBrowser()};
+async function readPublicProjection(row,selection){
+  const box=row.functionDocument?.querySelector('.public-projection');if(!box)return;
+  row.publicProjection=selection;const serial=row.publicProjectionSerial=(row.publicProjectionSerial||0)+1;
+  try{
+    const data=await call('/api/public-projection',selection);if(row.publicProjectionSerial!==serial||!box.isConnected)return;
+    box.replaceChildren();
+    const metadata=data.metadata||{},description=document.createElement('p');description.textContent=metadata.description||'공개 설명 없음';box.append(description);
+    for(const item of metadata.help||[]){const p=document.createElement('p');p.textContent=[item.name,item.tag,item.parameter].filter(Boolean).join(' · ')+': '+item.text;box.append(p)}
+    if(data.status){
+      const p=document.createElement('p');p.textContent='확정 의미 투영 · '+data.status+(data.sourceRevision!=null?' · r'+data.sourceRevision:'');p.dataset.projectionStatus=data.status;box.append(p);
+      if(data.artifact){
+        const note=document.createElement('p');note.textContent=data.artifact.status+' · 구문 관찰만 · 동작 검증 아님'+(data.artifact.truncated?' · 일부 표시':'');box.append(note);
+        function tree(node){const li=document.createElement('li');li.textContent=node.label;if(node.children?.length){const ul=document.createElement('ul');ul.append(...node.children.map(tree));li.append(ul)}return li}
+        const ul=document.createElement('ul');ul.append(tree(data.artifact.tree));box.append(ul);
+      }else if(homeProjectId&&window.parent!==window&&data.status!=='contract-changed'&&data.status!=='cache-blocked'){
+        box.append(button('확정 리비전 의미 투영 요청',()=>window.parent.postMessage({kind:'public-projection-maintain',id:homeProjectId,selected:{function:selection.id,implementation:selection.implementation,variant:selection.variant}},location.origin)));
+      }
+    }
+  }catch(error){if(row.publicProjectionSerial===serial&&box.isConnected)box.textContent=error.message}
+}
 function renderFunctionDocument(row){
   const box=row.functionDocument;if(!box)return;const doc=row.entry?.document;
-  box.replaceChildren();box.hidden=!doc;if(!doc)return;
+  box.replaceChildren();box.hidden=!doc&&row.entry?.kind!=='schema';if(!doc&&row.entry?.kind!=='schema')return;
+  if(!doc){
+    const help=document.createElement('section');help.className='public-projection';
+    box.append(button('공개 스키마 도움말',()=>readPublicProjection(row,{id:row.id})),help);return;
+  }
   const title=document.createElement('h4');title.textContent='함수 계약 · '+shortName(doc.function)+(contextActions.some(a=>a.function===doc.function)?' · 등록된 편집기 기능':' · 일반 함수');box.append(title);
   const signature=document.createElement('code');signature.textContent=doc.signature;box.append(signature);
   const types=document.createElement('p');types.textContent='입력: '+(doc.inputs||[]).map(p=>[p.mode,p.type,p.name].filter(Boolean).join(' ')).join(', ')+' · 반환: '+doc.returnType;box.append(types);
   for(const id of new Set([doc.function,doc.provider,doc.implementation].filter(Boolean)))if(id!==row.id)box.append(button(shortName(id)+' 열기',()=>openObject(id)));
   const variants=document.createElement('p');variants.textContent=(doc.variants||[]).map(v=>v.target+' · '+v.sourceKind).join(' / ')||'표시할 구현 없음';box.append(variants);
+  const projection=document.createElement('section');projection.className='public-projection';
+  box.append(button('공개 함수 도움말',()=>readPublicProjection(row,{id:doc.function})));
+  for(const variant of doc.variants||[])if(variant.sourceKind==='csharp'&&(doc.implementation||doc.provider))
+    box.append(button('공개 알고리즘 · '+variant.target,()=>readPublicProjection(row,{id:doc.function,implementation:doc.implementation||doc.provider,variant:variant.target})));
+  box.append(projection);
 }
 $('finder-create').onclick=()=>{
   const menu=$('finder-create-menu');menu.replaceChildren();menu.hidden=!menu.hidden;if(menu.hidden)return;
@@ -2364,7 +2438,7 @@ function handleProposal(event){
   // actionable via the local closed-draft notice, not a server subscription.
   const row=windows.get(event.id);
   let control=conflict;
-  if(!claims.size&&event.field!=='$schema-extends'&&event.field!=='$information-fields'){
+  if(!event.group&&!claims.size&&event.field!=='$schema-extends'&&event.field!=='$information-fields'){
     control=row?.fields.get(event.field)||
       (creationTarget(event.field)?row?.fields.get('object:new'):null)||conflict;
   }
@@ -2374,6 +2448,20 @@ function handleProposal(event){
   control.state.textContent=event.participant+' · 겹치는 초안';renderAffected(control);updateClosedDrafts();
 }
 function handle(event){
+  if(event.kind==='projection-current'){for(const row of documents.values())if(row.publicProjection?.implementation===event.implementation&&row.publicProjection?.variant===event.variant)void readPublicProjection(row,row.publicProjection);return;}
+  if(event.kind==='committed'){
+    for(const row of documents.values())if(row.publicProjection?.implementation===event.id||row.publicProjection?.id===event.id){
+      const chosen=row.publicProjection;const box=row.functionDocument?.querySelector('.public-projection');
+      if(box)box.textContent='확정 리비전 변경 · 갱신 확인 중';void readPublicProjection(row,chosen);
+    }
+  }
+  if(workerGroup&&['ready','cancelled'].includes(event.kind)){
+    const group=workerGroup,first=group.review.deltas[0];
+    if(event.id===first.target&&event.field===first.field&&event.version===first.version&&(!group.id||group.id===event.proposal)){
+      if(event.kind==='ready'){if(group.id)void submitWorkerGroup(group);else group.ready.add(event.proposal)}
+      else if(group.id)endWorkerGroup(group,'묶음 제안 반박 · 검토 유지');else group.cancelled.add(event.proposal);
+    }
+  }
   if(event.kind==='scope-refresh'){
     const row=documents.get(event.id);if(row)void refreshDocument(row);
     return;

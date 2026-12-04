@@ -25,11 +25,11 @@ sealed partial class Scenarios
             await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",120);
             That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(),"Native Worker process not ready");return p;
         }
-        async Task Command(Page p,string action,string task="",string target="",string property="",int epoch=1,string actor="chief",string other="",bool accepted=true)
+        async Task Command(Page p,string action,string task="",string target="",string property="",int epoch=1,string actor="chief",string other="",bool accepted=true,string group="")
         {
             await p.Wait(State+".state==='ready'&&"+State+".pending===null");
             int sequence=(await p.Eval(State+".sequence")).I()+1;
-            foreach(var (name,value) in new[]{("action",action),("actor",actor),("other",other),("team","chief"),("task",task),("target",target),("field",property),("epoch",epoch.ToString(System.Globalization.CultureInfo.InvariantCulture)),("text","Propose one confirmed scalar change")})
+            foreach(var (name,value) in new[]{("action",action),("actor",actor),("other",other),("team","chief"),("task",task),("target",target),("field",property),("epoch",epoch.ToString(System.Globalization.CultureInfo.InvariantCulture)),("targets",group),("text","Propose one confirmed scalar change")})
                 await p.Fill("document.querySelector('#helper-"+name+"')",value);
             await p.Click("document.querySelector('#helper-send')");
             if(action=="close"){await p.Wait(State+".state==='closed'");return;}
@@ -46,6 +46,17 @@ sealed partial class Scenarios
                 await Command(p,"refresh",task);
             }
             throw new TimeoutException("Worker did not produce actual scalar result");
+        }
+        async Task Group(Page p,string task)
+        {
+            await Command(p,"assign-group",task,group:obj+" | Count\n"+Id("Anchortwo")+" | Count");
+            await Command(p,"start",task);await Command(p,"release",task);
+            for(int i=0;i<20;i++)
+            {
+                if((await p.Eval(Task(task)+".status==='awaiting-verification'"))!.GetValue<bool>())return;
+                await Command(p,"refresh",task);
+            }
+            throw new TimeoutException("Worker group result unavailable");
         }
         async Task Review(Page p,string task,string condition="true")
         {
@@ -129,18 +140,54 @@ sealed partial class Scenarios
             await Command(p,"augment-select",other:oldCard,accepted:false);
             That((await p.Eval(Runtime+".tasks.length==="+(tasks+1)+"&&"+view+".cards[0].eligibility==='stale-proposal'"))!.GetValue<bool>(),"Stale Augment selection became Task");
             That(Frames(store).Count==3&&Frames(store).Last().Commit["WorkerOrigin"] is null,"Augment selection changed confirmed project");
+            string second=Id("Anchortwo"),secondField=Page.State(second,"Count");
+            await peer.Open(second);int secondBefore=(await peer.Eval(secondField+".saved.value")).I();
+            await Group(p,"group");
+            await Review(p,"group");
+            await p.Wait("document.querySelectorAll('#worker-group-review input').length===2");
+            await p.Eval(Inside(Page.OpenAction(second)));await p.Wait(Inside("windows.has("+J(second)+")"));
+            await p.Fill(Inside(secondField+".input"),"92");
+            await p.Click("document.querySelector('#worker-approve')");
+            await p.Wait("document.querySelector('#worker-review-status').textContent.includes('미저장 초안')");
+            That((await p.Eval(Inside(secondField+".dirty&&"+secondField+".input.value==='92'")) )!.GetValue<bool>()&&Frames(store).Count==3,"Group review lost owner secondary draft");
+            await p.Click(Inside(secondField+".reset"));
+            await peer.Input(second,"Count","91");await peer.Close(second);
+            await p.Click("document.querySelector('#worker-approve')");
+            await peer.Wait("documents.get("+J(second)+").fields.get('Count').incoming?.needsDecision===true");
+            await peer.Wait("workerNotices.some(n=>n.kind==='proposal'&&n.group&&n.affected.length===2&&n.affected.every(t=>Object.keys(t).sort().join(',')==='field,id,version'))");
+            await peer.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='반박')");
+            await p.Wait(Inside("workerGroup===null"));That(Frames(store).Count==3,"Rejected group partially committed");
+            await p.Click("document.querySelector('#worker-approve')");
+            await peer.Wait("documents.get("+J(second)+").fields.get('Count').incoming?.needsDecision===true");
+            await peer.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='승인')");
+            await p.Wait(Inside("workerGroup===null&&"+field+".saved.value===44&&"+secondField+".saved.value==="+(secondBefore+1)));
+            var grouped=Frames(store).Last().Commit;
+            That(Frames(store).Count==4&&grouped["Changes"]!.AsArray().Count==2&&grouped["WorkerOrigin"]?["Task"].S()=="group","Worker group not one typed commit");
+            await Command(p,"verify-proposal","group");
+            await peer.Open(second);That((await peer.Eval(secondField+".dirty&&"+secondField+".input.value==='91'"))!.GetValue<bool>(),"Group approval lost peer draft");
+            await peer.Button(second,"Count","초안 취소");
+            await Group(p,"partial");await Review(p,"partial");
+            await p.Click("document.querySelectorAll('#worker-group-review input')[1]");
+            await p.Click("document.querySelector('#worker-approve')");
+            await p.Wait(Inside("workerGroup===null&&"+field+".saved.value===45"));
+            That(Frames(store).Count==5&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==1&&
+                (await p.Eval(Inside(secondField+".saved.value==="+(secondBefore+1))))!.GetValue<bool>(),"Partial selection changed omitted field");
+            await Review(p,"partial","editors.get('shared').workerReview.confirmedRevision===5");
+            That((await p.Eval("!editors.get('shared').workerReview.complete&&document.querySelector('#worker-review-status').textContent.includes('일부 채택')"))!.GetValue<bool>(),"Partial falsely marked complete");
+            var partialVerify=await p.Eval("(async()=>String((await fetch('/home/supervision/command',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'shared',action:'verify-proposal',expectedSequence:"+State+".sequence,actor:'chief',task:'partial',epoch:1})})).status))()");
+            That(partialVerify.S()=="409","Partial verified full Worker completion");
             await Command(p,"close");Same(source,original);
         }
         await using(var host=await StartHome(config))
         {
             await using var p=await Owner(host);
-            That((await p.Eval(Task("scalar")+".status==='completed'&&"+Task("stale")+".status==='awaiting-verification'"))!.GetValue<bool>(),"Worker review lineage lost on restart");
+            That((await p.Eval(Task("scalar")+".status==='completed'&&"+Task("stale")+".status==='awaiting-verification'&&"+Task("group")+".status==='completed'&&"+Task("partial")+".status==='awaiting-verification'"))!.GetValue<bool>(),"Worker review lineage lost on restart");
             await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
-            That((await p.Eval(Inside("catalogEntries.get("+J(obj)+").responsibleHelper==='chief'&&"+field+".saved.value===43")) )!.GetValue<bool>(),"Worker origin or later human value lost on replay");
+            That((await p.Eval(Inside("catalogEntries.get("+J(obj)+").responsibleHelper==='chief'&&"+field+".saved.value===45")) )!.GetValue<bool>(),"Worker origin or later human value lost on replay");
             await Command(p,"augment-open",target:obj,property:"Count");
             That((await p.Eval(Runtime+".augmentation.selections===1&&"+Runtime+".tasks.filter(t=>t.task.startsWith('augment-')).length===1"))!.GetValue<bool>(),"Augment selection lineage lost on restart");
             await Command(p,"close");Same(source,original);
         }
-        pass("actual deterministic native Worker typed scalar proposal, friendly before/after, owner local draft protection, closed-peer target-only rebut/approval, exact confirmed provenance and receipt verification, stale review refusal, normal human Save, chief-only native Augment generation/re-roll/selection/skip/stale refusal, and restart");
+        pass("actual deterministic native Worker typed scalar proposal, friendly before/after, owner local draft protection, closed-peer target-only rebut/approval, exact confirmed provenance and receipt verification, stale review refusal, normal human Save, chief-only native Augment generation/re-roll/selection/skip/stale refusal, group atomic commit/partial selection, and restart");
     }
 }

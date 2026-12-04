@@ -55,6 +55,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<string, Proposal> proposals = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, string> pending = [];
     readonly Dictionary<string,WorkerScalarReview> workerReviews=new(StringComparer.Ordinal);
+    readonly ConfirmedPublicProjection? publicProjection;
+    readonly object projectionMaintenanceGate=new();
+    readonly SemaphoreSlim projectionWake=new(0,1);
+    CancellationTokenSource? projectionStop;
+    Task? projectionLoop;
     public Dictionary<string,string> Tokens { get; } = new();
 
     sealed record Role(string Name, HashSet<string> Read, bool Write,bool Full=true,bool Participant=false,bool Scoped=false);
@@ -109,7 +114,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] bool Approve);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
-        [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value);
+        [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null);
+    internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
     TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null)
     {
@@ -196,6 +202,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             foreach(var role in roles.Values.Where(FullRole))
                 role.Read.UnionWith(catalog.DefinitionIds);
 
+            publicProjection=ConfirmedPublicProjection.Admit(baseline.Reconstruction,descriptors,directory,scope);
             journalFile = directory.OpenJournal(create);
             try
             {
@@ -205,7 +212,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
                 PublishImportedPack(false);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
@@ -709,7 +716,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return new
         {
             kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
-            participant=p.Author.Role.Name, vote,
+            participant=p.Author.Role.Name, vote, group=p.WorkerReview?.Proposal.Group is not null,
             affected = new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).Concat(p.Affected).ToArray()
         };
     }
@@ -1200,25 +1207,38 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return basis;
         }
     }
-    bool CurrentWorker(WorkerScalarProposal proposal)
+    internal WorkerScalarTarget[] CaptureWorkerGroup(LocalSupervisionHost.WorkerTargetRequest[]? targets)
     {
-        var basis=proposal.Delta.Target;var target=new RevisionTarget(basis.Id,basis.Field);
-        return WorkerTargetAllowed(target)&&descriptors[target].Type==basis.Type&&Version(target)==basis.Version&&
-            JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&Valid(target,proposal.Delta.After)&&
-            JsonElement.DeepEquals(WorkerScalar.Candidate(basis),proposal.Delta.After)&&journal.FindWorker(proposal.Worker) is null;
+        lock(gate)
+        {
+            if(targets is not {Length:>=2 and <=8}||targets.Any(t=>t is null||t.Id is not {Length:>0 and <=512}||t.Field is not {Length:>0 and <=128})||
+                targets.Select(t=>(t.Id,t.Field)).Distinct().Count()!=targets.Length)
+                throw new InvalidOperationException("Two to eight distinct independently writable scalars required");
+            return targets.Select(t=>CaptureWorkerTarget(t.Id,t.Field)).ToArray();
+        }
     }
+    bool CurrentDelta(WorkerScalarDelta delta)
+    {
+        var basis=delta.Target;var target=new RevisionTarget(basis.Id,basis.Field);
+        return WorkerTargetAllowed(target)&&descriptors[target].Type==basis.Type&&Version(target)==basis.Version&&
+            JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&Valid(target,delta.After)&&
+            JsonElement.DeepEquals(WorkerScalar.Candidate(basis),delta.After);
+    }
+    bool CurrentWorker(WorkerScalarProposal proposal,WorkerScalarDelta[]? selection=null)=>
+        (selection??proposal.Deltas).All(CurrentDelta)&&journal.FindWorker(proposal.Worker) is null;
     RevisionCommit? WorkerReceipt(WorkerScalarProposal proposal)
     {
-        var basis=proposal.Delta.Target;
         var prior=journal.FindWorker(proposal.Worker);
-        return prior?.WorkerOrigin is { } origin&&origin.Task==proposal.Task&&origin.Helper==proposal.Helper&&prior.Changes is [var change]&&
-            change.Target==new RevisionTarget(basis.Id,basis.Field)&&change.BaseVersion==basis.Version&&JsonElement.DeepEquals(change.Value,proposal.Delta.After)?prior:null;
+        return prior?.WorkerOrigin is { } origin&&origin.Task==proposal.Task&&origin.Helper==proposal.Helper&&
+            prior.Changes.Length>0&&prior.Changes.All(change=>proposal.Deltas.Any(delta=>
+                change.Target==new RevisionTarget(delta.Target.Id,delta.Target.Field)&&change.BaseVersion==delta.Target.Version&&JsonElement.DeepEquals(change.Value,delta.After)))?prior:null;
     }
     internal long VerifiedWorkerRevision(WorkerScalarProposal proposal)
     {
         lock(gate)
         {
-            if(journal.IsUncertain||WorkerReceipt(proposal) is not { } receipt)throw new InvalidOperationException("Confirmed Worker delta receipt required");
+            if(journal.IsUncertain||WorkerReceipt(proposal) is not { } receipt||receipt.Changes.Length!=proposal.Deltas.Length)
+                throw new InvalidOperationException("Complete confirmed Worker delta receipt required; partial adoption is not completion");
             return receipt.Revision;
         }
     }
@@ -1235,13 +1255,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             }
         }
     }
-    internal object ReviewWorker(WorkerScalarProposal proposal,bool approve)
+    internal object ReviewWorker(WorkerScalarProposal proposal,bool approve,int[]? selected=null)
     {
         lock(gate)
         {
-            var basis=proposal.Delta.Target;
+            if(selected is not null&&(selected.Length==0||selected.Length>proposal.Deltas.Length||selected.Distinct().Count()!=selected.Length||
+                selected.Any(i=>i<0||i>=proposal.Deltas.Length)))throw new InvalidOperationException("Explicit valid independent selection required");
+            var selection=(selected??Enumerable.Range(0,proposal.Deltas.Length).ToArray()).Order().Select(i=>proposal.Deltas[i]).ToArray();
             var receipt=WorkerReceipt(proposal);
-            bool current=receipt is null&&CurrentWorker(proposal);
+            bool current=receipt is null&&CurrentWorker(proposal,selection);
             string? review=null;
             if(approve)
             {
@@ -1249,13 +1271,21 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 foreach(var expired in workerReviews.Where(pair=>pair.Value.Expires<=Now()).Select(pair=>pair.Key).ToArray())workerReviews.Remove(expired);
                 if(workerReviews.Count>=64)throw new InvalidOperationException("Worker review capacity");
                 review=Guid.NewGuid().ToString("N");
-                workerReviews.Add(review,new(review,proposal,Deadline(300)));
+                workerReviews.Add(review,new(review,proposal,Deadline(300),selection));
             }
-            string subject=basis.Id.Split("::").Last();
+            object DescribeDelta(WorkerScalarDelta delta)
+            {
+                var basis=delta.Target;string subject=basis.Id.Split("::").Last();
+                if(CatalogContains(basis.Id))subject=Describe(roles[Tokens["writerA"]],basis.Id).DisplayName??subject;
+                return new{target=basis.Id,subject,field=basis.Field,type=basis.Type,version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=delta.After,
+                    current=receipt is null&&CurrentDelta(delta),applied=receipt?.Changes.Any(c=>c.Target==new RevisionTarget(basis.Id,basis.Field))==true};
+            }
+            if(proposal.Group is not null)return new{proposal.Task,proposal.Worker,proposal.Helper,current,review,confirmedRevision=receipt?.Revision,
+                complete=receipt?.Changes.Length==proposal.Deltas.Length,group=true,deltas=(approve?selection:proposal.Deltas).Select(DescribeDelta).ToArray()};
+            var basis=proposal.Delta.Target;string subject=basis.Id.Split("::").Last();
             if(CatalogContains(basis.Id))subject=Describe(roles[Tokens["writerA"]],basis.Id).DisplayName??subject;
             return new{proposal.Task,proposal.Worker,proposal.Helper,target=basis.Id,subject,field=basis.Field,type=basis.Type,
-                version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=proposal.Delta.After,current,
-                confirmedRevision=receipt?.Revision,review};
+                version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=proposal.Delta.After,current,confirmedRevision=receipt?.Revision,review};
         }
     }
     IResult Propose(Session author,ProposeRequest input)
@@ -1282,21 +1312,22 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var basis = Basis(target);
         if(!basis.SequenceEqual(input.Basis ?? []))
             return Results.Conflict(new {error="Stale structural dependency revision",code="stale_revision"});
-        var affected=Affected(target);
-        if(pending.ContainsKey(target) || Related(target).Any(pending.ContainsKey) ||
-            creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)) ||
-            pending.Keys.Any(other=>reservations.Overlaps(target,other)||functions?.Overlaps(target,other)==true||semantic?.Overlaps(target,other)==true) ||
-            affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
-            proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)))
-            return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         WorkerScalarReview? review=null;
         if(input.WorkerReview is not null)
         {
             if(author.Role.Name!="owner"||author.Role.Participant||!workerReviews.TryGetValue(input.WorkerReview,out review)||
-                review.Expires<=Now()||review.Proposal.Delta.Target.Id!=input.Id||review.Proposal.Delta.Target.Field!=input.Field||
-                review.Proposal.Delta.Target.Version!=input.Version||!CurrentWorker(review.Proposal))
+                review.Expires<=Now()||review.First.Target.Id!=input.Id||review.First.Target.Field!=input.Field||
+                review.First.Target.Version!=input.Version||!CurrentWorker(review.Proposal,review.Deltas))
                 return Results.Conflict(new{error="Worker review unavailable"});
         }
+        var affected=review?.Proposal.Group is not null?review.Deltas.Skip(1).Select(d=>new TargetBasis(d.Target.Id,d.Target.Field,d.Target.Version)).ToArray():Affected(target);
+        if(pending.ContainsKey(target) || Related(target).Any(pending.ContainsKey) ||
+            creation is {Pair:true} && pending.Keys.Any(other=>creation.Overlaps(target,other)) ||
+            pending.Keys.Any(other=>reservations.Overlaps(target,other)||functions?.Overlaps(target,other)==true||semantic?.Overlaps(target,other)==true) ||
+            affected.Any(item=>pending.ContainsKey(new(item.Id,item.Field))) ||
+            proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==target.ObjectId&&item.Field==target.FieldId)||
+                affected.Any(item=>other.Affected.Any(o=>item.Id==o.Id&&item.Field==o.Field))))
+            return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
             Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected,review);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
@@ -1307,7 +1338,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     bool Match(Proposal p,string id,string field,long version)=>
         p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
-        blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) && Affected(p.Target).SequenceEqual(p.Affected) &&
+        blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
+        (p.WorkerReview?.Proposal.Group is not null?workerReviews.ContainsKey(p.WorkerReview.Id)&&CurrentWorker(p.WorkerReview.Proposal,p.WorkerReview.Deltas):Affected(p.Target).SequenceEqual(p.Affected)) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
     IResult Vote(Session voter,VoteRequest input)
     {
@@ -1378,6 +1410,45 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return new {saved.Version,addition.Value,addition.Type,revision};
     }
 
+    IResult SubmitWorkerGroup(Session author,SubmitRequest input,Guid id)
+    {
+        if(author.Role.Name!="owner"||author.Role.Participant||input.Group is not {Length:>=1 and <=8}||input.Group.Any(item=>item is null)||
+            input.Group[0].Id!=input.Id||input.Group[0].Field!=input.Field||input.Group[0].Version!=input.Version||
+            !JsonElement.DeepEquals(input.Group[0].Value,input.Value))return Results.Conflict(new{error="Exact reviewed group required"});
+        bool SameChanges(RevisionChange[] changes)=>changes.Length==input.Group.Length&&changes.Zip(input.Group).All(pair=>
+            pair.First.Target==new RevisionTarget(pair.Second.Id,pair.Second.Field)&&pair.First.BaseVersion==pair.Second.Version&&
+            JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
+        if(journal.Find(id) is { } prior)
+            return prior.WorkerOrigin is not null&&prior.Author==author.Role.Name&&SameChanges(prior.Changes)?
+                Results.Json(new{revision=prior.Revision,changes=prior.Changes}):Results.Conflict(new{error="Group replay differs"});
+        if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||p.Awaiting.Count!=0||
+            p.WorkerReview is not { } review||review.Proposal.Group is null||review.Expires<=Now()||
+            !workerReviews.ContainsKey(review.Id)||!Match(p,input.Id,input.Field,input.Version))
+            return Results.Conflict(new{error="Reviewed group unavailable"});
+        var changes=review.Deltas.Select(d=>new RevisionChange(new(d.Target.Id,d.Target.Field),d.Target.Version,d.After)).ToArray();
+        if(!SameChanges(changes)||creation?.Lifetime?.Valid(changes,creation)==false)
+        {Cancel(p);return Results.Conflict(new{error="Reviewed group differs"});}
+        try
+        {
+            var commit=journal.Commit(id,author.Role.Name,changes,review.Origin);
+            workerReviews.Remove(review.Id);
+            foreach(var change in changes)
+            {
+                var saved=journal.Get(change.Target);
+                foreach(var recipient in sessions.Values.Where(s=>CanReceive(s.Role,change.Target)))
+                {
+                    if(FullRole(recipient.Role))
+                        Emit(recipient,change.Target,new{kind="committed",proposal=p.Id,id=change.Target.ObjectId,field=change.Target.FieldId,saved.Version,saved.Value,canWrite=MayWrite(recipient,change.Target),participant=author.Role.Name,revision=commit.Revision});
+                    else Emit(recipient,change.Target,new{kind="scope-refresh",id=change.Target.ObjectId});
+                }
+            }
+            foreach(string objectId in changes.Select(c=>c.Target.ObjectId).Distinct(StringComparer.Ordinal))
+                foreach(var recipient in sessions.Values.Where(s=>FullRole(s.Role)&&s.Role.Read.Contains(objectId)))
+                    Emit(recipient,new(objectId,""),new CatalogEntryNotice("catalog-entry",objectId,Describe(recipient.Role,objectId)));
+            Finish(p);return Results.Json(new{revision=commit.Revision,changes});
+        }
+        catch(InvalidOperationException){Cancel(p);return Results.Conflict(new{error=journal.IsUncertain?"Group result uncertain; reopen confirmed state":"Group confirmation rejected"});}
+    }
     IResult Submit(Session author,SubmitRequest input)
     {
         if(!Guid.TryParseExact(input.Proposal,"N",out Guid id))
@@ -1387,6 +1458,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.StatusCode(403);
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
+        if(input.Group is not null)return SubmitWorkerGroup(author,input,id);
         JsonElement stored = input.Value;
         if (dynamicSchemas.IsDynamic(target) && input.Version > 0)
         {
@@ -1401,7 +1473,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             // schema-state base version, not the current definition.
             var first=prior.Changes[0];
             long expectedVersion=createdName is not null&&creation!.IsEvolution(createdName)?prior.Changes[^1].BaseVersion:first.BaseVersion;
-            if(prior.Author!=author.Role.Name||first.Target!=target||expectedVersion!=input.Version||
+            if(prior.WorkerOrigin is not null&&prior.Changes.Length>1||prior.Author!=author.Role.Name||first.Target!=target||expectedVersion!=input.Version||
                 !JsonElement.DeepEquals(first.Value,stored))
                 return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
             return Results.Json(SavedResponse(target,new(input.Version+1,stored),prior.Revision));
@@ -1410,7 +1482,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
         if(p.WorkerReview is { } approved&&
-            (approved.Expires<=Now()||!workerReviews.ContainsKey(approved.Id)||!CurrentWorker(approved.Proposal)||!JsonElement.DeepEquals(stored,approved.Proposal.Delta.After)))
+            (approved.Proposal.Group is not null||approved.Expires<=Now()||!workerReviews.ContainsKey(approved.Id)||!CurrentWorker(approved.Proposal)||!JsonElement.DeepEquals(stored,approved.Proposal.Delta.After)))
         {Cancel(p);return Results.Conflict(new{error="Reviewed Worker proposal differs; input retained"});}
         if(blueprints.Find(target) is not null&&!blueprints.CallSignatureAllowed(stored))
         {Cancel(p);return Results.Conflict(new {error="Call contract changed; preserve draft and select current contract",code="stale_call_contract"});}
@@ -2167,6 +2239,89 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return new(path,revision,homeApproval,OverlayBuild.SnapshotDigest(bytes,copy));
         }
     }
+    IResult ReadPublicProjection(Session session,ConfirmedPublicProjection.Request request)
+    {
+        if(publicProjection is null||!FullRole(session.Role)||!session.Role.Read.Contains(request.Id)||!CatalogContains(request.Id))return Results.StatusCode(403);
+        try{return Results.Json(publicProjection.Read(request,session.Role.Read.Contains));}
+        catch(InvalidOperationException){return Results.Conflict(new{error="Exact admitted public declaration or C# variant unavailable"});}
+    }
+    void WakeProjection()
+    {
+        if(projectionStop is not null&&projectionWake.CurrentCount==0)
+            projectionWake.Release();
+    }
+    internal void EnableLocalProjectionMaintenance()
+    {
+        lock(gate)
+        {
+            if(homeApproval is null||publicProjection is null||projectionStop is not null)
+                throw new InvalidOperationException("Explicit admitted local projection callback required");
+            projectionStop=new CancellationTokenSource();
+            var stop=projectionStop.Token;
+            projectionLoop=Task.Run(async()=>
+            {
+                try
+                {
+                    while(true)
+                    {
+                        await projectionWake.WaitAsync(stop);
+                        // Coalesce accepted changes before analysis; no timer
+                        // work for ordinary typing or non-function saves.
+                        await Task.Delay(250,stop);
+                        try
+                        {
+                            while(!stop.IsCancellationRequested)
+                            {
+                                lock(gate)if(publicProjection.Pending().Length==0||journal.IsUncertain)break;
+                                if(!MaintainBatch(null,out bool more)||!more)break;
+                            }
+                        }
+                        catch(Exception error) when(error is IOException or InvalidOperationException or ArgumentException or JsonException or BuildError)
+                        {
+                            // Keep the pending revision and refuse stale output.
+                            // Operator can inspect/retry via the explicit route.
+                        }
+                    }
+                }
+                catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+            });
+            WakeProjection();
+        }
+    }
+    internal object MaintainPublicProjection(ConfirmedPublicProjection.Key? key)
+    {
+        lock(projectionMaintenanceGate)return MaintainCore(key,out _,out _);
+    }
+    bool MaintainBatch(ConfirmedPublicProjection.Key? key,out bool more)
+    {
+        lock(projectionMaintenanceGate){_=MaintainCore(key,out bool accepted,out more);return accepted;}
+    }
+    object MaintainCore(ConfirmedPublicProjection.Key? key,out bool accepted,out bool more)
+    {
+        ConfirmedPublicProjection.Input[] batch;
+        lock(gate)
+        {
+            if(homeApproval is null||publicProjection is null||journal.IsUncertain)throw new InvalidOperationException("Approved current project required");
+            batch=publicProjection.Capture(key);
+        }
+        var result=new List<object>();accepted=batch.Length>0;
+        foreach(var input in batch)
+        {
+            // No project lock held while parsing. Only the captured current
+            // accepted body, never browser drafts or original source.
+            var artifact=ConfirmedPublicProjection.Analyze(input);
+            lock(gate)
+            {
+                bool published=!journal.IsUncertain&&publicProjection.Publish(input,artifact);
+                accepted&=published;
+                if(published)
+                    foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(input.Function)&&session.Role.Read.Contains(input.Implementation)))
+                        Emit(recipient,new(input.Function,""),new{kind="projection-current",id=input.Function,implementation=input.Implementation,variant=input.Variant,sourceVersion=input.Version,sourceRevision=input.Revision});
+                result.Add(new{input.Function,input.Implementation,input.Variant,input.Version,input.Revision,accepted=published});
+            }
+        }
+        lock(gate){var pending=publicProjection.Pending();more=pending.Length>0;return new{results=result.ToArray(),pending};}
+    }
     internal static void MapHomeRoutes(WebApplication app,Func<string,TargetCollaborationProbe?> project)
     {
         var group=app.MapGroup("/project/{id}");
@@ -2179,6 +2334,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));
+        group.MapPost("/api/public-projection",(string id,HttpContext c,ConfirmedPublicProjection.Request request)=>Route(id,state=>state.WithSession(c,session=>state.ReadPublicProjection(session,request))));
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after))));
@@ -2205,6 +2361,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/connect",(HttpContext c)=>state.Connect(c));
         app.MapPost("/api/disconnect",(HttpContext c)=>state.WithSession(c,state.Disconnect));
         app.MapPost("/api/preview",(HttpContext c,ReadRequest request)=>state.Preview(c,request));
+        app.MapPost("/api/public-projection",(HttpContext c,ConfirmedPublicProjection.Request request)=>state.WithSession(c,s=>state.ReadPublicProjection(s,request)));
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));
@@ -2216,7 +2373,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     public void Dispose()
     {
+        projectionStop?.Cancel();projectionLoop?.GetAwaiter().GetResult();projectionStop?.Dispose();projectionWake.Dispose();
         collaboration?.Dispose();
+        publicProjection?.Dispose();
         journalFile.Dispose();
         directory.Dispose();
     }

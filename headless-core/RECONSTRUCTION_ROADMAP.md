@@ -1211,3 +1211,27 @@ not hidden; these are Linux local measurements, not a Windows claim.
 NativeAcceptance, LocalWebProbe and LegacyDemo win-x64 cross-builds
 all passed with zero warnings/errors. Native Windows execution is
 not verified for this slice.
+
+### Atomic Worker groups and confirmed public function projection (C04)
+
+Native deterministic Worker can now propose 2–8 independently writable
+primitive fields, with an exact owner-selected subset, shared grouped
+target-only preflight, local dirty target comparison, one durable
+confirmed group and explicit full-vs-partial completion receipt.
+Dependency-coupled and source/structural changes remain refused.
+The historical Checkpoint 9 source-free selected-C# syntax projector is
+actually reused. Direct admitted function/schema descriptions and
+XML help are shared as text; exact qualified local C# contract/body
+variants have source-free bounded projections and a separate durable
+derived journal. A creator-authorized explicit local callback drains
+coalesced confirmed human body changes; host opt-in automatic local
+callback does the same, never processing typing or unrelated data.
+No compilation, source-file writes, behavior claim or live model.
+Unsupported contract/import/source identity transitions must not serve
+an old tree. Newly created/Blueprint functions, live dependency help,
+description authoring/inherited help, AI-authored function plus own
+projection in one existing task, full browse/delta pagination and
+structural multi-target Worker proposals remain open. The queue does
+not recruit duplicate maintenance for future Worker-origin function
+revisions. The automatic callback is the deterministic local parser,
+not automatic external Worker dispatch.

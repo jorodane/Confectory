@@ -4436,3 +4436,71 @@ dotnet run --project headless-core/NativeAcceptance -c Release -- --section=work
 ```
 
 The complete NativeAcceptance command includes this test.
+
+#### Grouped independent Worker changes
+
+`assign-group` takes two to eight distinct existing writable primitive
+targets, one `qualified object ID | field` per line. The same native
+Worker produces a typed array of deltas on fixed current revisions.
+Review selects any nonempty subset of those proven independent scalar
+targets. Selected targets alone are announced (IDs and versions only);
+the existing project participant negotiation applies to the entire
+group including drafts in closed panels. The whole selected array is
+validated again, persisted in one confirmed journal frame and published
+after durable success. Owner drafts are not overwritten while staging,
+and other clients' drafts remain local even after consent. An adopted
+subset has a real receipt but **does not complete the original Worker
+task**; a remaining or stale target requires a new explicit task.
+Partial selection is not offered for structural, reference, compound,
+schema, dependency-coupled or source-changing deltas. Ordinary human
+Save remains review-free.
+
+#### Public function projection and help
+
+The historical selected-function Roslyn syntax analyzer from the
+Checkpoint 9 implementation is linked directly; no compile, execution,
+private-source snippets, private aliases or semantic proof is involved.
+In an admitted function document, use **공개 알고리즘 · common** (or an
+admitted direct C# variant) to read its public qualified syntax tree.
+The owner of a creator-enrolled project with `"localSupervision":true`
+can explicitly request the current variant's projection, or drain the
+pending confirmed-function batch from Helper's **확정 함수 의미 투영 ·
+변경분 갱신** control. For an explicit automatic local consumer, add
+`"projectionMaintenance":true` to that host project entry. It runs the
+same fixed local analyzer after a short 250 ms coalescing window;
+confirmed human body edits enqueue only the affected variant, not
+keystrokes, non-function data changes or speculative drafts. The
+callback runs outside the ordinary Save lock; publication rechecks the
+exact accepted body version, revision and the fixed declared contract
+before persisting a bounded source-free artifact in the separate
+private `projection.journal`. The journal is a derived cache, not a
+project change. Restart replays pending accepted body deltas and the
+cache; stale/incompatible artifacts are not served. No automatic
+provider start or external model call occurs. Ordinary Save still
+does not compile or open project DLLs.
+
+Function/schema help uses the approved native description and
+`editorHelp*` / `editorTag*` metadata. XML fragments such as
+`<summary>`, `<param name="...">` and `<returns>` are rendered as
+safe text labels/content, never markup or external resources. Full
+authorized participants may read the source-free projection; a scoped
+object viewer may not read hidden functions, and guests cannot invoke
+the host callback. Public syntax trees carry explicit uncertainty and
+syntax diagnostics; no claim of behavior validation is made.
+
+Current scope: fixed admitted direct local C# implementation variants
+with unchanged public contract/import declarations. The view is a
+bounded root tree (192 nodes, eight levels, explicit truncation).
+Direct admitted help only; metadata authoring/inherited help migration,
+newly introduced/changed contract and Blueprint projection, changed
+external-pack help, and author-provided AI source/algorithm projections
+remain separate gates. The future AI body task must supply its own
+matching projection; Worker-origin edits are deliberately not queued
+for automatic human maintenance. The scalar Worker tasks above never
+author functions. No project source is changed by the projection.
+
+Focused acceptance:
+```
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-scalar-proposal
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=public-projection
+```

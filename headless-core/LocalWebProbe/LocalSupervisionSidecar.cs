@@ -72,6 +72,11 @@ internal static class LocalSupervisionSidecar
         string verify=Text("Supervision.fixture.Verifier.csbody");
         Write(root,"Verifier.csbody","""
             var spec=System.Text.Json.Nodes.JsonNode.Parse(specification)!;
+            if(spec["completion"]?.ToString()=="exact confirmed worker group delta"){
+              if(!evidence.StartsWith("confirmed:",StringComparison.Ordinal)||!long.TryParse(evidence.Substring(10),out long r)||r<=0)return false;
+              var deltas=System.Text.Json.Nodes.JsonNode.Parse(progress)?.AsArray();var targets=spec["workerTargets"]!.AsArray();
+              return deltas is not null&&targets.Count==deltas.Count&&System.Linq.Enumerable.All(System.Linq.Enumerable.Zip(targets,deltas),pair=>System.Text.Json.Nodes.JsonNode.DeepEquals(pair.First,pair.Second?["target"])&&pair.Second?["after"] is not null);
+            }
             if(spec["completion"]?.ToString()=="exact confirmed worker scalar delta"){
               if(!evidence.StartsWith("confirmed:",StringComparison.Ordinal)||!long.TryParse(evidence.Substring(10),out long revision)||revision<=0)return false;
               var delta=System.Text.Json.Nodes.JsonNode.Parse(progress);

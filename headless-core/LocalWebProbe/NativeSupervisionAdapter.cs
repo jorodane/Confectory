@@ -72,20 +72,23 @@ internal static class NativeSupervisionAdapter
               if(action=="recruit"){
                 if(actor!=chief)throw new UnauthorizedAccessException();
                 calls.HelperRecruit.Invoke(helpers,owner,Template(team,text,extra));
-              }else if(action=="assign"||action=="assign-proposal"){
+              }else if(action=="assign"||action=="assign-proposal"||action=="assign-group"){
                 if(Json(calls.WorkerTasksList.Invoke(session)).AsArray().Count>=32)throw new InvalidOperationException("Task limit");
                 string spec=action=="assign-proposal"?Encode(new{goal=text,stage="typed scalar proposal",completion="exact confirmed worker scalar delta",
-                  rationale="Explicit local mock Worker; no source edit",workerTarget=command["basis"]}):Encode(new{goal=text,stage="diagnostic",completion="exact diagnostic marker",rationale="Explicit local mock task"});
+                  rationale="Explicit local mock Worker; no source edit",workerTarget=command["basis"]}):action=="assign-group"?Encode(new{goal=text,stage="typed independent group proposal",completion="exact confirmed worker group delta",rationale="Explicit local mock Worker; independent fields",workerTargets=command["group"]}):Encode(new{goal=text,stage="diagnostic",completion="exact diagnostic marker",rationale="Explicit local mock task"});
                 calls.WorkerTasksAssign.Invoke(session,actor,epoch,directive,team,task,spec);
               }else if(action=="start"){
                 var record=Json(calls.WorkerTasksInspect.Invoke(session,task));
                 string[] chunks=new[]{"validated-","result"};
-                if(record["specification"]?["workerTarget"] is { } basis){
-                  var before=basis["before"]!;object after=basis["type"]!.ToString() switch{
+                object Candidate(System.Text.Json.Nodes.JsonNode basis){
+                  var before=basis["before"]!;return basis["type"]!.ToString() switch{
                     "int" => checked(before.GetValue<int>()+1),"bool"=>!before.GetValue<bool>(),"string"=>before.GetValue<string>()+" [worker]",
                     _=>throw new InvalidOperationException()};
-                  chunks=new[]{Encode(new{target=basis,after})};
-                }
+                  }
+                if(record["specification"]?["workerTarget"] is { } basis)
+                  chunks=new[]{Encode(new{target=basis,after=Candidate(basis)})};
+                else if(record["specification"]?["workerTargets"] is { } group)
+                  chunks=new[]{Encode(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(group.AsArray(),target=>new{target,after=Candidate(target!)})))};
                 calls.WorkerTasksStart.Invoke(session,actor,epoch,directive,task,agent,Encode(new{gate=task,chunks}));
               }else if(action=="release"){
                 var current=Json(calls.WorkerTasksInspect.Invoke(session,task));var lease=Json(calls.WorkerTasksLease.Invoke(session,current["ownerHelper"]!.GetValue<string>()));

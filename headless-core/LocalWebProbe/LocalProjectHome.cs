@@ -17,7 +17,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
         string? Entry=null,LocalDependency[]? Dependencies=null);
@@ -85,6 +85,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator);
                 }
                 state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash);
+                if(project.ProjectionMaintenance)state.EnableLocalProjectionMaintenance();
                 return state;
         }
         public void Dispose(){lock(gate){state?.Dispose();state=null;}}
@@ -158,6 +159,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!Within(root,projectFile))throw new InvalidDataException("Manifest must be within selected source root");
                 approval=entry.Approval!;
             }
+            if(entry.ProjectionMaintenance&&!entry.LocalSupervision)throw new InvalidDataException("Automatic local projection requires explicit local supervision opt-in");
             if(entry.LocalSupervision&&entry.CollaborationOwnerHash is null)throw new InvalidDataException("Local supervision requires creator-enrolled project");
             if(entry.LanEnabled&&(catalog.Lan is null||entry.CollaborationOwnerHash is null))throw new InvalidDataException("LAN requires explicitly selected creator-enrolled project");
             if(entry.CollaborationOwnerHash is not null&&!Hex(entry.CollaborationOwnerHash))throw new InvalidDataException("Creator enrollment requires exact SHA256");
@@ -258,11 +260,12 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 "reject"=>()=>state.WithdrawWorkerReviews(request.Task,rejectWorker),
                 "cancel"=>()=>state.WithdrawWorkerReviews(request.Task),
                 "close"=>()=>state.WithdrawWorkerReviews(null),_=>null};
-            return host.Send(request,basis,verified,withdraw);
+            var group=request.Action=="assign-group"?state.CaptureWorkerGroup(request.Targets):null;
+            return host.Send(request,basis,verified,withdraw,group);
         }
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record WorkerReviewRequest([property:JsonRequired]string Id,[property:JsonRequired]string Task,[property:JsonRequired]bool Approve);
+    internal sealed record WorkerReviewRequest([property:JsonRequired]string Id,[property:JsonRequired]string Task,[property:JsonRequired]bool Approve,int[]? Selected=null);
     IResult WorkerReview(WorkerReviewRequest request)
     {
         lock(supervisionGate)
@@ -270,8 +273,15 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             if(request.Id is null||request.Task is null||!supervisors.TryGetValue(request.Id,out var host)||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)
                 return Results.NotFound();
             if(host.Proposal(request.Task) is not { } proposal)return Results.Conflict(new{error="Actual Worker result required"});
-            return Results.Json(state.ReviewWorker(proposal,request.Approve));
+            return Results.Json(state.ReviewWorker(proposal,request.Approve,request.Selected));
         }
+    }
+    internal sealed record ProjectionMaintenanceRequest([property:JsonRequired]string Id,ConfirmedPublicProjection.Key? Selected=null);
+    IResult MaintainProjection(ProjectionMaintenanceRequest request)
+    {
+        if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state||!slot.Project.LocalSupervision)
+            return Results.NotFound();
+        return Results.Json(state.MaintainPublicProjection(request.Selected));
     }
     IResult RequestRun(RunRequest request)
     {
@@ -674,6 +684,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
         app.MapPost("/home/supervision/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.StartSupervision(request)));
         app.MapGet("/home/supervision/status",(HttpContext c,string id)=>home.Access(c,()=>home.SupervisionStatus(id)));
+        app.MapPost("/home/projection/maintain",(HttpContext c,ProjectionMaintenanceRequest request)=>home.Access(c,()=>home.MaintainProjection(request)));
         app.MapPost("/home/supervision/review",(HttpContext c,WorkerReviewRequest request)=>home.Access(c,()=>home.WorkerReview(request)));
         app.MapPost("/home/supervision/command",(HttpContext c,LocalSupervisionHost.Command request)=>home.Access(c,()=>home.SupervisionCommand(request)));
         app.MapGet("/home/participants",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?Results.Json(state.Participants()):Results.NotFound()));

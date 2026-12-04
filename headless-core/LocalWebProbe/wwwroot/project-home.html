@@ -48,7 +48,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <button id="helper-start">로컬 감독 시작 / 재열기</button> <span id="helper-status"></span>
 <div id="helper-roster"></div><div id="helper-tasks"></div><details><summary>메인 Helper 지시 기록</summary><div id="helper-orders"></div></details>
 <div class="helper-row">
-<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="assign-proposal">기존 스칼라 변경 작업</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">진단 결과 검토 · 승인</option><option value="verify-proposal">확정 변경으로 작업 검증</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="augment">Augment 권한 확인</option><option value="augment-open">Augment 범위 열기</option><option value="augment-reroll">Augment 다시 제안</option><option value="augment-select">Augment 선택 · Task</option><option value="augment-skip">Augment 건너뛰기</option><option value="close">감독 세션 닫기</option></select></label>
+<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="assign-proposal">기존 스칼라 변경 작업</option><option value="assign-group">독립 속성 묶음 변경 작업</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">진단 결과 검토 · 승인</option><option value="verify-proposal">확정 변경으로 작업 검증</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="augment">Augment 권한 확인</option><option value="augment-open">Augment 범위 열기</option><option value="augment-reroll">Augment 다시 제안</option><option value="augment-select">Augment 선택 · Task</option><option value="augment-skip">Augment 건너뛰기</option><option value="close">감독 세션 닫기</option></select></label>
 <label>Helper <input id="helper-actor" value="chief" list="helper-ids"></label><datalist id="helper-ids"></datalist>
 <label>팀 <input id="helper-team" list="helper-ids"></label>
 <label>작업 ID <input id="helper-task" list="helper-task-ids"></label><datalist id="helper-task-ids"></datalist>
@@ -57,11 +57,11 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <label>목표 / 대화 / 상태 / 성격 <input id="helper-text" maxlength="1024"></label>
 <label>전문분야 <input id="helper-extra" maxlength="128"></label>
 <label>대상 객체 ID <input id="helper-target" maxlength="512"></label><label>기본 필드 <input id="helper-field" maxlength="128"></label>
-<button id="helper-send" disabled>실행</button></div>
-<p id="helper-conversation"></p>
+<label>묶음 대상 (한 줄에 객체 ID | 속성)<textarea id="helper-targets" maxlength="5120"></textarea></label><button id="helper-send" disabled>실행</button></div>
+<p id="helper-conversation"></p><button id="projection-maintain">확정 함수 의미 투영 · 변경분 갱신</button><p id="projection-maintain-status"></p>
 <div class="helper-row"><button id="worker-review-open">선택 작업 결과 검토</button></div>
 <div id="augment-panel" hidden><strong>Augment · 메인 Helper</strong><div id="augment-cards"></div><button id="augment-skip">현재 제안 건너뛰기</button></div>
-<div id="worker-review" hidden><strong id="worker-review-title"></strong><p id="worker-before"></p><p id="worker-after"></p><p id="worker-review-status"></p>
+<div id="worker-review" hidden><strong id="worker-review-title"></strong><p id="worker-before"></p><p id="worker-after"></p><div id="worker-group-review"></div><p id="worker-review-status"></p>
 <button id="worker-approve">변경 승인 · 협업 제안</button><button id="worker-reject">변경 반려</button></div>
 </aside>
 <aside id="logs" hidden aria-label="프로젝트 실행 로그"><strong>Logs · 확정 리비전만 실행</strong><p>호스트 콘솔에서 별도 승인해야 실행합니다. 미저장 초안은 포함하지 않습니다.</p><div id="job-list"></div></aside>
@@ -223,7 +223,7 @@ async function loadSettings(editor){
   finally{editor.settingsLoading=false}
 }
 let helperTimer=null,helperFormEditor=null;
-const helperFields=['action','actor','team','task','epoch','other','text','extra','target','field'];
+const helperFields=['action','actor','team','task','epoch','other','text','extra','target','field','targets'];
 for(const name of helperFields){
   const field=$('helper-'+name);
   const remember=()=>{const editor=editors.get(selected);if(editor?.helperOpen)editor.helperDrafts[name]=field.value};
@@ -295,10 +295,21 @@ $('helper-send').onclick=async()=>{
   const editor=editors.get(selected);if(!editor?.helperState||editor.helperSending)return;editor.helperSending=true;renderLocalPanels(editor);
   const payload={id:editor.id,expectedSequence:editor.helperState.sequence,action:$('helper-action').value,actor:$('helper-actor').value,team:$('helper-team').value,
     task:$('helper-task').value,epoch:Number($('helper-epoch').value),other:$('helper-other').value,text:$('helper-text').value,extra:$('helper-extra').value,target:$('helper-target').value,field:$('helper-field').value};
+  if(payload.action==='assign-group')payload.targets=$('helper-targets').value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{const [id,field]=line.split('|');return {id:id?.trim()||'',field:field?.trim()||''}});
   try{const result=await request('/home/supervision/command',payload);editor.helperState.pending=result.sequence}
   catch(error){status(error.message)}
   finally{editor.helperSending=false;if(selected===editor.id)renderLocalPanels(editor);pollHelper(editor)}
 };
+async function maintainProjection(editor,selected){
+  $('projection-maintain-status').textContent='확정 리비전 분석 중';
+  try{
+    const result=await request('/home/projection/maintain',{id:editor.id,selected:selected||null});
+    $('projection-maintain-status').textContent=result.results.length+'개 처리 · '+result.pending.length+'개 대기';
+    editor.frame.contentWindow.postMessage({kind:'public-projection-maintained',id:editor.id},location.origin);
+    return result;
+  }catch(error){$('projection-maintain-status').textContent=error.message;status(error.message)}
+}
+$('projection-maintain').onclick=()=>{const editor=editors.get(selected);if(editor)void maintainProjection(editor,null)};
 function renderAugment(editor){
   const rt=editor.helperState?.runtime,view=rt?.augmentation;
   $('augment-panel').hidden=!view;
@@ -324,6 +335,21 @@ $('augment-skip').onclick=()=>{const editor=editors.get(selected);if(editor?.hel
 function renderWorkerReview(editor){
   const review=editor.workerReview;$('worker-review').hidden=!review;
   if(!review)return;
+  $('worker-group-review').replaceChildren();
+  if(review.group){
+    $('worker-review-title').textContent='Helper '+review.helper+' · 독립 속성 묶음 검토';
+    $('worker-before').textContent='';$('worker-after').textContent='';
+    const choose=()=>{$('worker-approve').disabled=review.confirmedRevision!=null||!$('worker-group-review').querySelector('input:checked:not(:disabled)')};
+    review.deltas.forEach((delta,index)=>{
+      const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.dataset.workerIndex=index;
+      box.checked=delta.applied||(!review.confirmedRevision&&delta.current&&(editor.workerSelection?.includes(index)??true));box.disabled=review.confirmedRevision!=null||!delta.current;
+      box.onchange=()=>{editor.workerSelection=[...$('worker-group-review').querySelectorAll('input:checked:not(:disabled)')].map(box=>Number(box.dataset.workerIndex));choose()};
+      label.append(box,document.createTextNode(delta.subject+' / '+delta.field+' · '+JSON.stringify(delta.before)+' → '+JSON.stringify(delta.after)+(delta.applied?' · 확정':delta.current?'':' · 현재 버전 아님')));
+      const row=document.createElement('p');row.append(label);$('worker-group-review').append(row);
+    });
+    $('worker-review-status').textContent=editor.workerReviewMessage||(review.confirmedRevision!=null?'확정 r'+review.confirmedRevision+(review.complete?' · 전체':' · 일부 채택, 작업 완료 아님'):'선택한 독립 속성만 한 번에 확정');
+    $('worker-reject').disabled=review.confirmedRevision!=null;choose();return;
+  }
   $('worker-review-title').textContent='Helper '+review.helper+' · '+review.subject+' / '+review.field+' ('+review.type+')';
   $('worker-before').textContent='이전 확정값: '+JSON.stringify(review.before);
   $('worker-after').textContent='제안값: '+JSON.stringify(review.after);
@@ -332,15 +358,16 @@ function renderWorkerReview(editor){
 }
 $('worker-review-open').onclick=async()=>{
   const editor=editors.get(selected);if(!editor)return;
-  try{editor.workerReview=await request('/home/supervision/review',{id:editor.id,task:$('helper-task').value,approve:false});editor.workerReviewMessage=''}
+  try{editor.workerReview=await request('/home/supervision/review',{id:editor.id,task:$('helper-task').value,approve:false});editor.workerReviewMessage='';editor.workerSelection=null}
   catch(error){editor.workerReview=null;status(error.message)}
   if(selected===editor.id)renderWorkerReview(editor);
 };
 $('worker-approve').onclick=async()=>{
   const editor=editors.get(selected);if(!editor?.workerReview)return;
   try{
-    const review=await request('/home/supervision/review',{id:editor.id,task:editor.workerReview.task,approve:true});
-    editor.workerReview=review;editor.workerReviewMessage='협업 대상 확인 중';
+    const selection=editor.workerReview.group?[...$('worker-group-review').querySelectorAll('input:checked:not(:disabled)')].map(box=>Number(box.dataset.workerIndex)):null;
+    const review=await request('/home/supervision/review',{id:editor.id,task:editor.workerReview.task,approve:true,selected:selection});
+    if(!review.group)editor.workerReview=review;editor.workerReviewMessage='협업 대상 확인 중';
     editor.frame.contentWindow.postMessage({kind:'worker-review',id:editor.id,review},location.origin);
   }catch(error){editor.workerReviewMessage=error.message}
   if(selected===editor.id)renderWorkerReview(editor);
@@ -432,6 +459,7 @@ window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
   if(event.data.kind==='worker-review-result'){editor.workerReviewMessage=event.data.message;if(selected===editor.id)renderWorkerReview(editor)}
+  if(event.data.kind==='public-projection-maintain'&&selected===editor.id)void maintainProjection(editor,event.data.selected);
   if(event.data.kind==='home-context-request'&&selected===editor.id)requestRun(true,event.data.context);
   if(event.data.kind==='home-editor-close'){
     if(event.data.closed===true){editor.frame.remove();editors.delete(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}

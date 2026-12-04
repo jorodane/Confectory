@@ -179,7 +179,7 @@ public sealed class RevisionJournal
         if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
             revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
         if(commit.WorkerOrigin is { } origin&&
-            (commit.Author!="owner"||commit.Changes.Length!=1||!Identity(origin.Task)||!Identity(origin.Helper)||
+            (commit.Author!="owner"||commit.Changes.Length>8||!Identity(origin.Task)||!Identity(origin.Helper)||
                 !Guid.TryParseExact(origin.Worker,"N",out _)||!Guid.TryParseExact(origin.Review,"N",out _)||workerCommits.ContainsKey(origin.Worker)))return false;
         var targets = new HashSet<RevisionTarget>();
         foreach (var change in commit.Changes)
@@ -209,7 +209,7 @@ public sealed class RevisionJournal
             state[change.Target] = new(checked(change.BaseVersion + 1), change.Value);
         }
         commits.Add(commit.Id, commit);
-        if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);latestWorker[commit.Changes[0].Target.ObjectId]=commit;}
+        if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);foreach(var change in commit.Changes)latestWorker[change.Target.ObjectId]=commit;}
         revision = commit.Revision;
         try { onApplied?.Invoke(commit); }
         catch { uncertain = true; throw; }
