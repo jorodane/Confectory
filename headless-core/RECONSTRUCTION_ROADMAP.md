@@ -1843,3 +1843,18 @@ Linux launcher remains target-owned. No self-contained deployment,
 installer or code signing. Native mod requirements remain bounded by
 MOD_EXTENSION_BOUNDARY rather than inventing a loader or security
 policy. See LocalWebProbe README for host-only commands and limits.
+
+#### B07 native migration/runtime acceptance
+
+Implementation checkpoint `f9f4f3b5cb937d49c8b5f3cff89cfbbd1ea071b6`.
+Focused `runtime-package`: 2 PASS, 70.6 s; native v1 proof and
+sidecar refusal, source package restore, portable CLR relocation,
+Linux launcher, actual native WebUI file-backed resource lookup
+and modified-byte rejection. Four win-x64 builds 0 warnings/errors.
+The full suite continued in its original process despite a cancelled
+monitoring call; it completed uninterrupted with **86 PASS** in
+3645.0 s. Evidence: `/tmp/confectory-native-approved-895c288533f74296b88b814384ef1117`.
+Both 15 and 405-object ordinary save audits had zero original source
+opens, compiler execve, and project DLL opens; median durable ack
+11.30/10.55 ms, p95 933.5/986.3 ms; journal frame 226 B. This is
+Linux-only evidence, not Windows execution or package performance.
