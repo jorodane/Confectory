@@ -25,7 +25,7 @@ sealed partial class Scenarios
         }
         async Task Ready(Page p)
         {
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",120);
             That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(), "Native supervision failed to reach ready state");
         }

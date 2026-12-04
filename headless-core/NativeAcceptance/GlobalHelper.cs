@@ -59,7 +59,10 @@ sealed partial class Scenarios
         {
             await Fill(p,"message",input);
             if((await p.Eval("document.querySelector('#global-common').checked"))!.GetValue<bool>()!=common)await Click(p,"common");
-            await Command(p,"prepare");
+            await p.Wait("!globalSending&&!globalState.pending&&globalPendingSequence===null");
+            int seq=(await p.Eval("globalState.sequence")).I()+1;
+            await p.Eval("document.querySelector('#global-message').focus()");await p.Enter();
+            await p.Wait("globalState?.sequence==="+seq+"&&!globalState.pending&&!globalSending&&globalPendingSequence===null",30);
             That((await p.Eval(state+".prepared.request.context.projectId===''&&"+state+".prepared.request.message==="+J(input)))!.GetValue<bool>(),"Global request scope differs");
         }
         async Task<JsonNode> Post(Page p,string path,object body)
@@ -119,7 +122,7 @@ sealed partial class Scenarios
             // Global session and explicit project binding have different authority.
             That((await Post(p,"/home/supervision/open",new{id="shared"}))["status"].I()==409,"Global session authorized project Helper");
             await p.Click("document.querySelector('#agent-toggle')");await p.Click("document.querySelector('#agent-bind')");await p.Wait("agentSnapshot.bindings.some(b=>b.project==='shared'&&b.id==='local')");
-            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
+            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             const string projectState="editors.get('shared').helperState";
             await p.Wait(projectState+"?.state==='ready'",120);
             await p.Fill("document.querySelector('#helper-action')","remember-project");await p.Fill("document.querySelector('#helper-other')","p-memo");
@@ -132,7 +135,7 @@ sealed partial class Scenarios
             await p.Fill("document.querySelector('#helper-action')","close");await p.Click("document.querySelector('#helper-send')");await p.Wait(projectState+".state==='closed'",120);
             await p.Click("document.querySelector('#home-button')");await p.Click("document.querySelector('#project-list [data-open-project=second]')");await p.Wait("editors.get('second')?.ready===true");
             await p.Click("document.querySelector('#agent-toggle')");await p.Click("document.querySelector('#agent-bind')");await p.Wait("agentSnapshot.bindings.some(b=>b.project==='second'&&b.id==='local')");
-            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
+            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             const string otherState="editors.get('second').helperState";
             await p.Wait(otherState+"?.state==='ready'",120);
             await p.Fill("document.querySelector('#helper-action')","context");await p.Click("document.querySelector('#helper-send')");

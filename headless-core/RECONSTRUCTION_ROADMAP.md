@@ -1513,3 +1513,42 @@ Save. Independent samples, not a paired performance claim.
 Evidence: `/tmp/confectory-native-approved-3e821530d2f54606a7cff7ba60ed2cce/status.json`
 and `integrated-performance.json` therein. The published Windows
 acceptance milestone is unchanged.
+
+### Local Helper/participant workspace presentation (C01/C04/C05, editor parity)
+
+The project Home uses compact Helper and participant tiles, native Worker
+status dots, and an anchored profile card that can be entered without
+closing and dismisses on leaving, Escape, pointer-outside, viewport
+change, project switch or loss of visibility. A real active task's
+typed semantic targets render current responsible Helper/controller
+badges in the owner's Finder and object windows; when the assignment
+ends the existing confirmed Worker provenance remains. Both views
+consume the existing native runtime state, not a second task model.
+The owner-only Helper sidebar floats over rather than reflows the
+workspace, and detailed supervision commands are explicitly collapsed.
+Awaiting-review tasks have a compact selection and still use the
+existing Worker review/normal target-only conflict path. A human
+property Save never opens review.
+
+Direct project Helper conversation selects a real Helper, not a Worker,
+uses Enter to send and Shift+Enter for line breaks, ignores IME
+composition and repeated key events, and keeps per-project/per-Helper
+input until an exact completed conversation response. The local
+sidecar exposes the completed conversation sequence so unrelated
+commands cannot create spurious unread responses. Hidden project or
+Helper responses are indicated locally; returning to the selected
+conversation marks it read. Existing global Helper Enter only prepares
+the already required approval; it does not approve or start execution.
+Human project chat is an independent local dock inside each workspace,
+with unread counts on Home tabs and existing host/guest history
+semantics. Neither visibility nor panel state is registered in the
+server's edit conflict model. No external provider call or new
+authority is enabled.
+
+This is behavior parity against the existing legacy source
+(`examples/editor-home/ui/v508-runtime.js` participant hover and
+`helper-agents.js` composer); the v821 archive was not available in
+this checkout for pixel comparison. Local unread and conversation
+composer drafts are tab/workspace state, not a durable unread service
+or cross-device chat-draft synchronization. Live-provider identity,
+remote notifications and actual native Windows runtime remain separate.

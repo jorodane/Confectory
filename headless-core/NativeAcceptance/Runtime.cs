@@ -312,6 +312,17 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         Check.That(point?["hit"]?.GetValue<bool>()==true,"Pointer target is not topmost: "+selector);
         return(point!["x"].D(),point["y"].D());
     }
+    public async Task Hover(string selector)
+    {
+        var(x,y)=await PointerPosition(selector);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x,y},session);
+    }
+    public async Task Enter(bool shift=false)
+    {
+        int modifiers=shift?8:0;
+        await browser.Send("Input.dispatchKeyEvent",new{type="keyDown",key="Enter",code="Enter",windowsVirtualKeyCode=13,modifiers,text="\r"},session);
+        await browser.Send("Input.dispatchKeyEvent",new{type="keyUp",key="Enter",code="Enter",windowsVirtualKeyCode=13,modifiers},session);
+    }
     public async Task PointerClick(string selector)
     {
         var(x,y)=await PointerPosition(selector);

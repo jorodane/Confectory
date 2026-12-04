@@ -11,7 +11,7 @@ internal static class NativeSupervisionAdapter
         string project=Environment.GetEnvironmentVariable("CONFECTORY_SUPERVISION_PROJECT")??throw new InvalidOperationException("Project identity required");
         const string owner="local-owner",chief="chief";
         string helpers=calls.HelperOpen.Invoke(System.IO.Path.Combine(storage,"helpers")),session="",agent="";
-        string conversation="",conversationHelper="";
+        string conversation="",conversationHelper="";int conversationSequence=-1;
         System.Text.Json.Nodes.JsonNode? conversationContext=null;
         bool augment=false;string augmentView="";
         System.Text.Json.Nodes.JsonNode? augmentBasis=null;
@@ -61,7 +61,7 @@ internal static class NativeSupervisionAdapter
             var snapshot=Json(calls.AugmentSnapshot.Invoke(augmentView));
             augmentation=new{current=snapshot["current"],cards=snapshot["cards"],selections=snapshot["selections"]!.AsObject().Count};
           }
-          Console.WriteLine("SUPERVISION_STATE "+Encode(new{sequence,accepted,reason,helpers=profiles,tasks,leases,orders=tail,conversation,conversationHelper,conversationContext,augmentAllowed=augment,augmentBasis,augmentation,counts=Json(calls.Counts.Invoke())}));
+          Console.WriteLine("SUPERVISION_STATE "+Encode(new{sequence,accepted,reason,helpers=profiles,tasks,leases,orders=tail,conversation,conversationHelper,conversationSequence,conversationContext,augmentAllowed=augment,augmentBasis,augmentation,counts=Json(calls.Counts.Invoke())}));
           Console.Out.Flush();
         }
         try{
@@ -187,7 +187,7 @@ internal static class NativeSupervisionAdapter
                 string turn=Encode(new{kind="helper-turn",message=text,reply});
                 if(turn.Length>2048)throw new InvalidOperationException("Conversation entry exceeds native memory bound");
                 calls.HelperRememberScoped.Invoke(helpers,actor,owner,"chat-"+directive,"project",project,turn);
-                conversation=reply;conversationHelper=actor;conversationContext=Context(actor);
+                conversation=reply;conversationHelper=actor;conversationContext=Context(actor);conversationSequence=sequence;
               }else if(action!="refresh")throw new ArgumentException();
             }catch(UnauthorizedAccessException){ok=false;reason="authority refused";}
             catch(ArgumentException){ok=false;reason="invalid operation";}

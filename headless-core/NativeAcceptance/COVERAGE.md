@@ -1219,3 +1219,19 @@ Native Windows runtime is unverified.
   bytes preserved. Browser-local storage not encrypted; historical
   native file-backed Save ABI only mapped at declaration/lifecycle
   boundary, not executed server-side.
+
+### Compact Helper/participant presentation and independent chat
+
+`helper-workspace` uses the actual Home, native local supervision
+sidecar, confirmed journal, two admitted disposable projects and two
+isolated Chromium sessions. It checks no workspace reflow from the
+collapsed diagnostic panel, actual profile-hover crossing and
+dismissal, native status/assignment badges, Helper Enter/Shift+Enter/IME
+and hidden-reply unread routing, compact typed Worker review selection
+without a commit, per-Helper draft preservation, project-specific
+participant profile, peer chat unread across navigation, and
+Logs-independent chat draft/open state. The AI-free project and both
+original source trees stay unchanged. `global-helper` prepares through
+the same native keyboard path and still requires a separate approval.
+The existing supervision/Worker/chat scenarios continue exercising
+native authority, persistence, review and project isolation.

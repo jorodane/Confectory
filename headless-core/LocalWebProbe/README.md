@@ -4994,3 +4994,35 @@ dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-s
 
 The consolidated native command includes this section. Windows native
 runtime must be checked separately from cross-build.
+
+### Compact local Helper and participant workspace
+
+On an enrolled project, **Helper** opens a floating status/conversation
+panel. Hover a profile to view its role and Worker statuses; select a
+Helper to read the bounded local project conversation and compose a
+message. Enter sends; Shift+Enter inserts a newline. Only an exact
+successful response clears the submitted input, and a response to a
+hidden conversation is indicated on its tile and project tab. The
+**감독 및 작업 관리 · 진단** disclosure exposes the existing owner-only
+bounded command controls when explicitly needed. The normal review
+selector shows awaiting-verification tasks and uses the existing typed
+Worker review; it is not a human Save review. Assigned Helper badges
+reflect actual current typed Worker targets in that project's owner
+workspace; the existing confirmed provenance remains distinct.
+**참여자** shows connected/revoked status from the authorized member
+list. The project chat dock is separate from the semantic panel layout
+and retains its draft/open state across project navigation and Logs.
+Unread indicators are local to the open workspace and do not extend
+guest history or enable an external provider. In the global Helper
+composer Enter prepares the authorization preview only; its explicit
+approval is unchanged.
+
+Focused local native acceptance:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --section=helper-workspace
+```
+
+The existing consolidated native command includes this browser
+scenario. Local fixture provider only; no live AI, public networking,
+v821 pixel comparison, or native Windows execution is implied.

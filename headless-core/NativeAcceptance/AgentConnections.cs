@@ -135,7 +135,7 @@ sealed partial class Scenarios
             var guestDenied=await guest.Eval("(async()=>String((await fetch('/home/agents/catalog',{headers:{Authorization:'Bearer '+token}})).status))()");
             That(guestDenied.S()=="401","Guest read private Agent profile");
             await p.Click("document.querySelector('#agent-close')");
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             const string state="editors.get('shared').helperState";
             await p.Wait(state+"?.state==='ready'",120);
             That(await Post(p,"/home/agents/disconnect",new{id="local",version=1})=="409"&&await Post(p,"/home/agents/bind",new{project="shared",id="cli",version=5})=="409","Active supervision changed connection authority");

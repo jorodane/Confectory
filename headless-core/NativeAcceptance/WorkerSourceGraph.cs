@@ -28,7 +28,7 @@ sealed partial class Scenarios
             var p=await browser.NewPage(host.Url);await p.Fill("document.querySelector('#home-token')",host.Token);
             await p.Click("document.querySelector('#home-connect')");await p.Wait("!document.querySelector('#catalog').hidden");
             await p.Click("document.querySelector('#project-list [data-open-project=shared]')");await p.Wait("editors.get('shared')?.ready===true");
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",120);
             That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(),"Native Worker process unavailable");return p;
         }
@@ -56,7 +56,7 @@ sealed partial class Scenarios
         async Task Review(Page p,string task)
         {
             await p.Fill("document.querySelector('#helper-task')",task);
-            await p.Click("document.querySelector('#worker-review-open')");
+            await p.Click("document.querySelector('#worker-review-diagnostic')");
             await p.Wait("editors.get('shared').workerReview?.task==="+J(task)+"&&!document.querySelector('#worker-review').hidden");
         }
         async Task Open(Page p,string id)
