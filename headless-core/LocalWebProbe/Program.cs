@@ -52,6 +52,21 @@ if(args.FirstOrDefault()=="--export-local-editor-package")
     OverlayBuild.Reconstruct(exportStore,revision,approval,execute:false,target:"portable",sourceApproval:sourceApproval=="-"?null:sourceApproval,packageDirectory:destination,resourceRevision:resourceRevision);
     return;
 }
+if(args.FirstOrDefault()=="--export-local-editor-package-legacy-resources")
+{
+    if(args is not [_,var store,var revisionText,var approval,var sourceApproval,var manifest,var digest,var destination]||
+        !long.TryParse(revisionText,out long revision)||revision<0)throw new ArgumentException("Usage: --export-local-editor-package-legacy-resources STORE REVISION APPROVAL SOURCE_APPROVAL_OR_DASH LEGACY_MANIFEST RESOURCE_DIGEST NEW_DIRECTORY");
+    OverlayBuild.Reconstruct(store,revision,approval,execute:false,sourceApproval:sourceApproval=="-"?null:sourceApproval,packageDirectory:destination,resourceRevision:0,legacyResources:new(manifest,digest));
+    return;
+}
+if(args.FirstOrDefault()=="--export-local-runtime")
+{
+    if(args is not [_,var store,var revisionText,var resourceText,var approval,var target,var sourceApproval,var destination]||
+        !long.TryParse(revisionText,out long revision)||revision<0||!long.TryParse(resourceText,out long resourceRevision)||resourceRevision<0)
+        throw new ArgumentException("Usage: --export-local-runtime STORE REVISION RESOURCE_REVISION APPROVAL TARGET SOURCE_APPROVAL_OR_DASH NEW_DIRECTORY");
+    OverlayBuild.Reconstruct(store,revision,approval,execute:false,target:target,sourceApproval:sourceApproval=="-"?null:sourceApproval,runtimeDirectory:destination,resourceRevision:resourceRevision);
+    return;
+}
 if(args.FirstOrDefault()=="--restore-local-editor-package")
 {
     if(args is not [_,var package,var digest,var destination])throw new ArgumentException("Usage: --restore-local-editor-package PACKAGE EXACT_DIGEST NEW_DIRECTORY");

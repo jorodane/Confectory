@@ -5097,3 +5097,67 @@ The small [Counter Studio example](../examples/CounterStudio/README.md)
 requires no AI and generates a real native project and local Home
 catalog in a new disposable directory. It is independently validated
 through `--section=editor-example`.
+
+### Selected legacy resource migration and runtime package
+
+The original `Confectory.ProjectResources::Request` is an editor copy
+provider bound to an exact source manifest and durable identity, not a
+portable runtime asset lookup. A stopped locally owned v1 source may
+be imported **read-only into a new native source package**, when its
+manifest bytes match the admitted project and the operator explicitly
+pins the resource catalog digest:
+
+```powershell
+$legacyDigest = (Get-FileHash -Algorithm SHA256 -LiteralPath $legacyResourceCatalog).Hash.ToLowerInvariant()
+dotnet $probe --export-local-editor-package-legacy-resources $store $revision $approval $sourceApproval $legacyManifest $legacyDigest $newPackageDirectory
+```
+
+Use the existing restore command with the new receipt digest. This
+does not alter the original project, resource catalog or existing
+managed journal. Only v1, original immutable files (512 KiB each,
+4 MiB total, 64 IDs), exact item and import receipts, no resource
+layout/name/content/deletion/description sidecars, and an unused
+managed resource ledger are admitted. A sidecar or v2/oversized catalog
+is refused rather than silently flattened. The original durable
+identity is validated but not migrated. The package receipt records
+the exact legacy catalog digest. This is a new active-copy history,
+not a migration of the legacy receipt history or project identity.
+
+An operator can explicitly **build and export** a relocatable
+framework-dependent native runtime package, with both exact confirmed
+revisions:
+
+```powershell
+dotnet $probe --export-local-runtime $store $revision $resourceRevision $approval portable $sourceApproval $newRuntimeDirectory
+```
+
+The existing native .NET target compiles and links the project; no
+execution occurs at export. The output contains the app DLL,
+executable linked pack/contract DLLs, .NET 10 runtime configuration,
+unchanged native public linkage, and a SHA-256 file receipt
+(`runtime-package.json`). It is independent of the original source and
+managed store. Use `dotnet <newRuntimeDirectory>/Confectory.App.dll`
+only after explicitly authorizing the packaged code. The existing
+`windows` target maps to the portable CLR package, and on a Linux host
+`linux` includes the native executable `run` launcher. There is no
+self-contained .exe, installer, signing, distribution or sandbox claim.
+The receipt is an exact file inventory, not a runtime signature.
+
+Active copied bytes are packaged at `assets/<stable-resource-id>`,
+not user-controlled display names. `web-resources.json` contains
+the existing `Confectory.WebUI::Open` file-backed resource rows
+(`file`, `mime`, `size`, `sha256`), which an authored native consumer
+can explicitly select into its own descriptor with
+`resourceDirectory=AppContext.BaseDirectory`. The copied MIME is
+`application/octet-stream` deliberately; an import does not grant
+HTML/script/renderer execution. The native `Resource(owner,id)`
+lookup returns the actual SHA-verified bytes only for a declared ID.
+No automatic typed asset field, global resource lookup, implicit
+browser publication, or automatic execution of an imported resource
+is introduced. Ordinary Save is unchanged.
+
+Mod discovery/activation, mod-enabled/disabled enforcement, external
+inheritance enforcement and authoring SDK are still separate settled
+requirements in `docs/MOD_EXTENSION_BOUNDARY.md`; this uses only
+the existing target and native linkage catalog, whose core runtime
+loader flag remains false. It does not implement or infer a mod policy.

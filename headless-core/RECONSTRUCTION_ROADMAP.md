@@ -81,7 +81,7 @@ the previous narrow scope's evidence and regression are known.
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval and nominal information value binding/manual compound inputs; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
-| B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, native legacy resource migration and runtime material consumption; separate guest permissions and actual native OS drop/download. Explicit native-source/active-copy package boundary below. No original path writes. |
+| B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
@@ -1820,3 +1820,26 @@ substantial outliers. Linux syscall audit reports 0 original source
 opens, compiler execve and project DLL opens after readiness for both.
 Those are integrated scalar-edit timings, not resource layout or package
 export benchmarks. Remote Windows rerun milestone remains untouched.
+
+#### B07 native resource migration and runtime packaging
+
+The legacy pack's `Request` is an owner-bound source-local copy
+provider, not a runtime resource loader. Explicit read-only v1
+migration to a new source package validates the original manifest
+bytes, ProjectManager identity, selected catalog digest and canonical
+per-item/last import receipts. Version 2, unsupported sidecars,
+oversized copies and occupied managed resource history are refused.
+No native identity or legacy update history is migrated.
+
+Explicit exported native runtime packages use the already approved
+Builder and .NET final target, and separate exact resource revision.
+Only default runtime files are exported, along with a file receipt and
+active copied bytes. Existing WebUI file-backed descriptor rows allow
+an expressly authored consumer to select those stable IDs and verify
+real bytes; MIME is inert octet-stream. No inferred general typed
+asset field semantics, renderer execution, or pack/mod loader.
+Portable and Windows target CLR artifacts require .NET 10; native
+Linux launcher remains target-owned. No self-contained deployment,
+installer or code signing. Native mod requirements remain bounded by
+MOD_EXTENSION_BOUNDARY rather than inventing a loader or security
+policy. See LocalWebProbe README for host-only commands and limits.

@@ -211,10 +211,15 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null)
     {
         ManagedResourceLedger.ExportCopy? resourceCopy=null;
-        if(packageDirectory is not null){if(execute||resourceRevision is null||context is not null||interactiveStage)throw new InvalidOperationException("Explicit non-executing package export required");LocalEditorPackage.RequireFresh(packageDirectory,store);}
+        string? exportDirectory=packageDirectory??runtimeDirectory;
+        if(exportDirectory is not null){
+            if(execute||resourceRevision is null||context is not null||interactiveStage||packageDirectory is not null&&runtimeDirectory is not null||
+                legacyResources is not null&&(packageDirectory is null||resourceRevision!=0))throw new InvalidOperationException("Explicit non-executing export required");
+            LocalEditorPackage.RequireFresh(exportDirectory,store);
+        }
         var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
@@ -270,8 +275,13 @@ internal static class OverlayBuild
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
                 targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice);
-        },snapshotApproval,packageDirectory is null?null:(directory,baseline,scope)=>{
+        },snapshotApproval,exportDirectory is null?null:(directory,baseline,scope)=>{
             if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires a separate explicit authority protocol");
+            if(legacyResources is not null)
+            {
+                if(directory.JournalExists(ManagedResourceLedger.Name))throw new InvalidOperationException("Legacy migration requires an unused resource ledger");
+                resourceCopy=LegacyResourceSnapshot.Read(legacyResources,baseline.Reconstruction!,exportDirectory);return;
+            }
             if(!directory.JournalExists(ManagedResourceLedger.Name))
             {if(resourceRevision!=0)throw new InvalidOperationException("Exact current resource revision required");resourceCopy=new(0,[],[]);return;}
             string key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(store))+"\n"+scope)));
@@ -571,7 +581,7 @@ internal static class OverlayBuild
             {
                 VerifyFiles();
                 var nativeFiles=files.Where(pair=>!tool.Keys.Any(relative=>files.Comparer.Equals(Destination(relative),pair.Key))).ToDictionary(pair=>pair.Key,pair=>pair.Value,files.Comparer);
-                LocalEditorPackage.Write(packageDirectory,root,manifest,nativeFiles,revision,resourceCopy??throw new InvalidOperationException("Resource export snapshot required"),inputs.Approval,sourceApproval);
+                LocalEditorPackage.Write(packageDirectory,root,manifest,nativeFiles,revision,resourceCopy??throw new InvalidOperationException("Resource export snapshot required"),inputs.Approval,sourceApproval,legacyResources?.Digest);
                 return; // no compiler, executable, or target launcher
             }
             if(context is not null)
@@ -601,6 +611,11 @@ internal static class OverlayBuild
             }
             var report = new Builder(manifest, target).Build("");
             VerifyFiles();
+            if(runtimeDirectory is not null)
+            {
+                LocalRuntimePackage.Write(runtimeDirectory,root,report,revision,target,resourceCopy??throw new InvalidDataException("Exact resource snapshot required"),inputs.Approval,sourceApproval);
+                return;
+            }
             string? stdout = null;
             if (execute)
             {

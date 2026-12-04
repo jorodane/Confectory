@@ -15,7 +15,8 @@ internal static class LocalEditorPackage
     sealed record FileEntry(string Path,int Size,string Hash);
     sealed record Asset(string Id,string ImportName,string Name,string Type,int Size,string Hash,long ModifiedAt,string? Parent);
     sealed record Package(string Format,string Project,long SourceRevision,long ResourceRevision,string? Approval,string? SourceApproval,
-        FileEntry[] Files,ManagedResourceLedger.FolderCopy[] Folders,Asset[] Assets);
+        FileEntry[] Files,ManagedResourceLedger.FolderCopy[] Folders,Asset[] Assets,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? LegacyResourceDigest=null);
     static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     static bool Hex(string? text)=>text is {Length:64}&&text.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     static bool Within(string parent,string child)
@@ -39,7 +40,7 @@ internal static class LocalEditorPackage
     static byte[] Decode(string text)=>Convert.FromBase64String(text.Replace('-','+').Replace('_','/'));
 
     internal static void Write(string destination,string root,string manifest,IReadOnlyDictionary<string,byte[]> source,long revision,
-        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval)
+        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval,string? legacyResourceDigest=null)
     {
         var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach(var pair in source)
@@ -52,17 +53,18 @@ internal static class LocalEditorPackage
         string project="project/"+Path.GetRelativePath(root,manifest).Replace(Path.DirectorySeparatorChar,'/');
         var package=new Package(Format,project,revision,resources.Revision,approval,sourceApproval,
             files.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new FileEntry(pair.Key,pair.Value.Length,Hash(pair.Value))).ToArray(),
-            resources.Folders,assets);
+            resources.Folders,assets,legacyResourceDigest);
         Validate(package,files);
         var receipt=JsonSerializer.SerializeToUtf8Bytes(package,Web);
         files.Add(Receipt,receipt);
         Publish(destination,files);
-        Console.WriteLine(JsonSerializer.Serialize(new{package=Full(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,executed=false,compiled=false},Web));
+        Console.WriteLine(JsonSerializer.Serialize(new{package=Full(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,legacyResourceDigest,executed=false,compiled=false},Web));
     }
     static void Validate(Package package,IReadOnlyDictionary<string,byte[]> files)
     {
         if(package.Format!=Format||package.SourceRevision<0||package.ResourceRevision<0||!Hex(package.Approval)||
             package.SourceApproval is not null&&!Hex(package.SourceApproval)||
+            package.LegacyResourceDigest is not null&&(!Hex(package.LegacyResourceDigest)||package.ResourceRevision!=0)||
             !Relative(package.Project)||!package.Project.StartsWith("project/",StringComparison.Ordinal)||
             package.Files is not {Length:>0 and <=MaxFiles}||package.Folders is not {Length:<=ManagedResourceLedger.FolderLimit}||
             package.Assets is not {Length:<=ManagedResourceLedger.CountLimit}||files.Count!=package.Files.Length||
@@ -179,7 +181,7 @@ internal static class LocalEditorPackage
             Mode=FileMode.CreateNew,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
         file.Write(bytes);file.Flush(true);
     }
-    static void Publish(string destination,IReadOnlyDictionary<string,byte[]> files)
+    internal static void Publish(string destination,IReadOnlyDictionary<string,byte[]> files,bool executableLauncher=false)
     {
         string root=Full(destination),parent=Path.GetDirectoryName(root)??throw new IOException("New package directory required");
         if(Directory.Exists(root)||File.Exists(root)||new DirectoryInfo(root).LinkTarget is not null||!DeclarationInventory.WindowsComponent(Path.GetFileName(root)))
@@ -188,6 +190,7 @@ internal static class LocalEditorPackage
         if(OperatingSystem.IsLinux())
         {
             LinuxSourceFiles.RequireDirectories(parent);LinuxSourceFiles.CreatePrivateDirectory(stage);WriteTree(stage,files);
+            if(executableLauncher)File.SetUnixFileMode(Path.Combine(stage,"run"),UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
             foreach(var directory in Directory.EnumerateDirectories(stage,"*",SearchOption.AllDirectories).OrderByDescending(x=>x.Length))LinuxSourceFiles.FlushDirectory(directory);
             LinuxSourceFiles.FlushDirectory(stage);LinuxSourceFiles.PublishDirectory(stage,root);LinuxSourceFiles.FlushDirectory(parent);
         }

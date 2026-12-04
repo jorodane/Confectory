@@ -1,0 +1,60 @@
+using Confectory.Headless.Legacy;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+// Relocatable, framework-dependent output of the existing .NET target.
+// Resource rows use the existing WebUI file descriptor grammar. They are
+// inert bytes unless an explicitly authored consumer selects them.
+internal static class LocalRuntimePackage
+{
+    static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
+    static string Hash(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+    internal static void Write(string destination,string reconstruction,JsonObject report,long revision,string target,
+        ManagedResourceLedger.ExportCopy resources,string? approval,string? sourceApproval)
+    {
+        LocalEditorPackage.RequireFresh(destination,reconstruction);
+        string output=Path.GetFullPath(report["output"]!.GetValue<string>());
+        string relative=Path.GetRelativePath(reconstruction,output);
+        if(Path.IsPathRooted(relative)||relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||
+            new DirectoryInfo(output).LinkTarget is not null||report["mode"]?.GetValue<string>()!="final"||report["target"]?.GetValue<string>()!=target)
+            throw new InvalidDataException("Native build output differs");
+        bool launcher=target=="linux";
+        string application=Path.Combine(output,"Confectory.App.dll"),catalog=Path.Combine(output,"public-linkage.json");
+        var run=report["run"]!.AsArray().Select(node=>node!.GetValue<string>()).ToArray();
+        if(report["publicCatalog"]!.GetValue<string>()!=catalog||
+            (launcher?!run.SequenceEqual(new[]{Path.Combine(output,"run")}):run.Length!=2||run[1]!=application))
+            throw new InvalidDataException("Native runtime entry differs");
+        var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
+        long total=0;
+        foreach(string file in Directory.EnumerateFiles(output))
+        {
+            string name=Path.GetFileName(file);
+            if(!(name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)||name is "Confectory.App.runtimeconfig.json" or "public-linkage.json" or "connection-preview-v1.json"||launcher&&name=="run"))continue;
+            var info=new FileInfo(file);
+            if(!DeclarationInventory.WindowsComponent(name)||info.LinkTarget is not null||info.Length>32*1024*1024||
+                (total+=info.Length)>128*1024*1024||files.Count>=128)throw new InvalidDataException("Native runtime output budget or path differs");
+            files.Add(name,File.ReadAllBytes(file));
+        }
+        if(!files.ContainsKey("Confectory.App.dll")||!files.ContainsKey("Confectory.App.runtimeconfig.json")||!files.ContainsKey("public-linkage.json")||
+            launcher&&!files.ContainsKey("run"))throw new InvalidDataException("Native runtime output incomplete");
+        var rows=new JsonObject();
+        foreach(var asset in resources.Files)
+        {
+            string id=asset.Item.Id,path="assets/"+id;
+            var bytes=Convert.FromBase64String(asset.Item.Data.Replace('-','+').Replace('_','/'));
+            if(bytes.Length!=asset.Item.Size||Hash(bytes)!=asset.Item.Hash)throw new InvalidDataException("Confirmed resource bytes differ");
+            files.Add(path,bytes);
+            // MIME is deliberately data-only: a copied file does not gain
+            // authority to become an HTML entry, script or renderer.
+            rows.Add(path,new JsonObject{["file"]=path,["mime"]="application/octet-stream",["size"]=bytes.Length,["sha256"]=asset.Item.Hash});
+        }
+        files.Add("web-resources.json",JsonSerializer.SerializeToUtf8Bytes(rows,Web));
+        var receipt=JsonSerializer.SerializeToUtf8Bytes(new{format="confectory-native-runtime-package-v1",revision,resourceRevision=resources.Revision,
+            target,approval,sourceApproval,entry=launcher?new[]{"./run"}:new[]{"dotnet","Confectory.App.dll"},runtime=".NET 10",compiled=true,executed=false,
+            files=files.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new{path=pair.Key,size=pair.Value.Length,sha256=Hash(pair.Value)}).ToArray()},Web);
+        files.Add("runtime-package.json",receipt);
+        LocalEditorPackage.Publish(destination,files,launcher);
+        Console.WriteLine(JsonSerializer.Serialize(new{package=Path.GetFullPath(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,target,compiled=true,executed=false},Web));
+    }
+}

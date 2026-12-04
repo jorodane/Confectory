@@ -1278,3 +1278,14 @@ confirmed scalar edit with the active asset hierarchy, stale/digest/tampered-byt
 no-overwrite refusals, independent new managed history and an explicitly
 host-approved restored native Run. Neither action is a runtime asset
 binding or a private history backup.
+
+`runtime-package` exercises an owned v1 legacy copy catalog with
+exact native identity/import receipts and source bytes, stale digest,
+sidecar and changed-proof refusal, explicit new native source package
+and browser restore, and the existing native WebUI/RuntimeBase
+contracts in an actual exported .NET application. Stable resource ID
+and SHA pin actual bytes after relocation, changed file is refused by
+native WebUI, compile and execution are separate, and native target
+launcher/portable packaging is verified on the executing host.
+No legacy sidecar/v2 migration, self-contained native binary,
+automatic asset execution or mod loader is claimed.
