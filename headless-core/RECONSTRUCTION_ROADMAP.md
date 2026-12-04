@@ -1198,3 +1198,16 @@ multi-target Worker changes, automatic function projection callbacks,
 live providers or Internet. General implementation/review of narrative
 tasks remains open. The earlier diagnostic-only limitation above is
 superseded for this narrow scalar/narrative scope.
+
+Validation of `3fd5eee8`: uninterrupted Linux native C#
+acceptance **73 PASS**, 2085.0 s, 177 owned descendants reaped,
+zero remaining; both local-supervision and new Worker/Augment
+browser tests passed. Linux ordinary edit trace still records zero
+compiler process/project DLL/source opens after readiness. Integrated
+15/405 objects median warm reopen 4.55/3.35 ms, six-panel editable
+40.8/55.55 ms, durable ack 7.3/8.15 ms, peer visibility 167.15/165.2 ms
+and 226-byte ordinary frames. Ack p95 947.1/1012.2 ms is reported,
+not hidden; these are Linux local measurements, not a Windows claim.
+NativeAcceptance, LocalWebProbe and LegacyDemo win-x64 cross-builds
+all passed with zero warnings/errors. Native Windows execution is
+not verified for this slice.
