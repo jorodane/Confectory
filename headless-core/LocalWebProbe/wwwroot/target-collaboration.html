@@ -1397,14 +1397,14 @@ function closeWindowPopup(restore=false){
 function openWindowPopup(row){
   closeWindowPopup();focusPanel(row);popupOwner=row;
   const popup=$('window-popup');
-  if(row.entry?.kind==='object'){
+  for(const [label,action] of [[row.collapsed?'펼치기':'접기',()=>setCollapsed(row,!row.collapsed)],[row.wide?'기본 폭':'넓게',()=>setWide(row,!row.wide)],['창 위치 초기화',()=>{row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout()}],['닫기',()=>hideRow(row)]]){
+    const item=button(label,()=>{closeWindowPopup();action()});item.setAttribute('role','menuitem');popup.append(item);
+  }
+  if(row.entry?.kind==='object'&&availableProjectViews().some(view=>view.target===row.id)){
     const universal=button('Universal · 스키마 편집기',()=>{closeWindowPopup();applyProjectView(row,null);rememberLayout()});universal.setAttribute('role','menuitem');popup.append(universal);
     for(const view of availableProjectViews().filter(item=>item.target===row.id&&item.renderer)){
       const item=button(view.title,()=>{closeWindowPopup();applyProjectView(row,{id:view.id,opening:false});rememberLayout()});item.setAttribute('role','menuitem');popup.append(item);
     }
-  }
-  for(const [label,action] of [[row.collapsed?'펼치기':'접기',()=>setCollapsed(row,!row.collapsed)],[row.wide?'기본 폭':'넓게',()=>setWide(row,!row.wide)],['창 위치 초기화',()=>{row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout()}],['닫기',()=>hideRow(row)]]){
-    const item=button(label,()=>{closeWindowPopup();action()});item.setAttribute('role','menuitem');popup.append(item);
   }
   popup.hidden=false;const anchor=row.menu.getBoundingClientRect();
   popup.style.left=Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px';
