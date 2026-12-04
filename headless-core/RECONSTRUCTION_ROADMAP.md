@@ -1658,3 +1658,49 @@ checks are unmodified. On actual Windows the semantic relationship
 scenario additionally requires a second write handle to be refused
 while read-only frame observation succeeds. This new assertion needs
 native Windows execution; cross-build alone does not prove it.
+
+### Validation and Windows rerun handoff
+
+The prior chat timeout lacked a captured vote trace; its orphan-writer
+mechanism was reproduced deterministically and the actual fixture's
+unacknowledged bootstrap lifetime was eliminated rather than weakening
+the production consent model. Focused transport passed (25.8 s), creator
+role controls passed (95.7 s), and character presentation/actual native
+context passed (101.5 s). Uninterrupted Linux NativeAcceptance of the
+production code at `fb1d01ef`: **81 PASS**, 3601.0 s. After the Windows
+test-only observer correction, uninterrupted Linux NativeAcceptance at
+`dfdde71a`: **81 PASS**, 3724.0 s, 208 descendants reaped, 0 remaining.
+All four final win-x64 assembly builds (NativeAcceptance, LocalWebProbe,
+LegacyDemo, AgentVersionFixture) succeeded with zero warnings/errors.
+Native Windows runtime is still to be retested on the new revision.
+
+Final Linux 15/405-object warm reopen median 5.65/4.6 ms, six
+parallel editable 63.4/83.55 ms, durable ack 12.05/7.45 ms
+(p95 1059.7/1332.6 ms), peer visible 159.35/158.95 ms, identical
+226-byte confirmed frames and 132-byte Save response. Linux syscall
+audit confirmed zero compiler, project DLL and original source opens
+after readiness. Not a paired timing improvement claim. Self-role
+metadata adds 23 bytes to the non-enrolled connect response only.
+
+Evidence:
+`/tmp/confectory-native-approved-ea082f5137b548e9aa555262a51da7d3/status.json`;
+`/tmp/confectory-native-approved-e07faf78a08246bdb46192f7a9f5cc59/status.json`;
+`/tmp/confectory-native-approved-e07faf78a08246bdb46192f7a9f5cc59/integrated-performance.json`;
+`/tmp/confectory-windows-observer-win-builds.log`.
+
+Focused Windows rerun from repository root:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --section=semantic-relationships
+```
+
+Full Windows acceptance (same existing native entry point):
+
+```powershell
+& .\headless-core\NativeAcceptance\Run-Windows.ps1
+```
+
+The focused case verifies the live read-only observer and second-writer
+exclusion as well as the actual relation edits, restart and Build/Run.
+Only the full command checks the later scenarios not reached on the
+previous native Windows run.
