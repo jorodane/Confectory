@@ -988,3 +988,29 @@ recruitment and handoff chain with native acceptance; distinguish
 real task lifecycle from simulated provider outputs and actual
 approved external-provider integration. Worker source contribution
 review remains separate from normal owner Save.
+
+Validation of `3fab127a` + `fcbf4a7c`: graph-focused real browser
+and Build/Run passed (72.8 s); Stage-focused passed (105.2 s)
+after correcting an initial test expectation: native Subscribe begins
+at the current revision and Poll returns only changed values, not an
+immediate initial snapshot. Full Linux NativeAcceptance **69 PASS**,
+1783.5 s, 163 descendants reaped, zero remaining. NativeAcceptance,
+LocalWebProbe and LegacyDemo win-x64 cross-builds passed (zero
+warnings/errors); native Windows runtime remains unverified.
+Ordinary-edit syscall audit (15 and 405 objects): zero original source
+opens, compiler execve, project DLL opens. Medians 15/405: first
+editable 19.65/26.15 ms, six parallel 30.8/46.1 ms, warm reopen
+3.9/3 ms, durable ack 7/6.2 ms (p95 695.6/713 ms), peer visible
+172.85/175.5 ms. Confirmed frame 226 bytes, Save response 132 bytes,
+warm cached reopen response 0 bytes. Independent regression sample,
+not a paired performance improvement claim.
+Evidence: `/tmp/confectory-native-approved-4d271b4b7cda477ebdd8cf55a1945924/status.json`
+and its `integrated-performance.json`.
+
+Next local collaboration entry gate: explicit host-admitted project
+participant identities and least-privilege roles, with real isolated
+browser sessions and scoped revoke/reconnect/replay. Existing local
+target-only conflict/confirmed-delta transport is the foundation;
+do not add panel presence, public Internet, or AI/Worker authority
+before this boundary. Broader pack declaration admission and native
+graphical Stage rendering remain expressly incomplete.
