@@ -47,6 +47,14 @@ sealed partial class Scenarios
                 await home.Wait("!document.querySelector('#catalog').hidden");await home.Click("document.querySelector('#project-list [data-open-project=shared]')");
                 await home.Wait("editors.get('shared')?.ready===true");
                 string token=(await home.Eval("document.querySelector('iframe').contentWindow.eval('token')")).S();
+                // Obtaining the credential through Home creates a real writer.
+                // Close it through the normal UI and prove the server has
+                // released that exact generation before the standalone owner
+                // joins. Browser disposal alone deliberately retains a lease.
+                await home.Eval("(()=>{const child=document.querySelector('iframe').contentWindow,credential=child.eval('token'),generation=child.eval('session');window.fixtureBootstrapStatus=async()=> (await fetch('/project/shared/api/events?after=0',{headers:{Authorization:'Bearer '+credential,'X-Target-Session':generation}})).status})()");
+                That((await home.Eval("fixtureBootstrapStatus()")).I()==200,"Home bootstrap writer not admitted");
+                await home.Click("document.querySelector('#project-close')");await home.Wait("!editors.has('shared')");
+                That((await home.Eval("fixtureBootstrapStatus()")).I()==401,"Home bootstrap writer was not released");
                 var owner=await browser.NewPage(host.Url+"project/shared/");await owner.Login(token);return owner;
             }
             finally{await home.DisposeAsync();}
@@ -78,6 +86,7 @@ sealed partial class Scenarios
             guestToken=(await guest.Eval("token")).S();guestIdentity=invitation["participant"].S();
             That((await guest.Eval("location.protocol==='https:'&&document.querySelector('#chat-history').hidden&&chatObserved.size===0"))!.GetValue<bool>(),"Guest inherited prior chat or transport differs");
             That(await Api(guest,"/project/shared/api/chat/history")==403,"Guest archive access allowed");
+            That(await Api(guest,"/home/participants/change",new{id="shared",participant=guestIdentity,action="editor",expectedVersion=1})==403,"TLS participant could use host authority control");
             var before=Snapshot(store);
             await Chat(guest,"live attachment",true);
             await owner.Wait("document.querySelector('#chat-messages').textContent.includes('live attachment')");
@@ -96,7 +105,41 @@ sealed partial class Scenarios
             That(await Download(guest,attachmentMessage)=="403","Earlier session attachment remained available");
             await Chat(owner,"after reconnect");await guest.Wait("document.querySelector('#chat-messages').textContent.includes('after reconnect')");
             await guest.Button(obj,"Name","초안 취소");await owner.Open(obj);
-            await guest.Save(obj,"Name","confirmed after recovery","confirmed after recovery");await owner.Confirm(obj,"Name","confirmed after recovery");
+            string field=Page.State(obj,"Name");
+            // Deliberately reproduce the old fixture's orphaned writer:
+            // a distinct owner tab closes without a disconnect receipt.
+            // The server must not infer consent or auto-commit.
+            string orphan;
+            await using(var abandoned=await browser.NewPage(host.Url+"project/shared/"))
+            {
+                await abandoned.Login(ownerToken);await abandoned.Wait("connected");
+                orphan=(await abandoned.Eval("session")).S();
+                // Model an abrupt loss: neither the test harness's graceful
+                // Dispose nor the browser's best-effort pagehide request
+                // reaches the server. All other traffic remains real.
+                await abandoned.Eval("(()=>{const original=window.fetch;window.fetch=(path,options)=>path===apiBase+'/api/disconnect'?Promise.reject(Error('fixture lost transport')):original(path,options)})()");
+            }
+            await owner.Eval("(()=>{const generation="+J(orphan)+";window.fixtureOrphan=async(path,method)=> (await fetch(apiBase+path,{method,headers:{Authorization:'Bearer '+token,'X-Target-Session':generation},cache:'no-store'})).status;window.fixtureVoteAcks=[];const original=window.fetch;window.fetch=async(path,options)=>{const reply=await original(path,options);if(path===apiBase+'/api/vote'&&reply.ok)fixtureVoteAcks.push(JSON.parse(options.body).proposal);return reply}})()");
+            That((await owner.Eval("fixtureOrphan('/api/events?after=0','GET')")).I()==200,"A browser-disposed writer must retain the existing lease");
+            await guest.Input(obj,"Name","confirmed after recovery");await guest.Button(obj,"Name");
+            await guest.Wait(field+".pending?.id!=null");
+            string proposed=(await guest.Eval(field+".pending.id")).S();
+            await owner.Wait("fixtureVoteAcks.includes("+J(proposed)+")");
+            That((await guest.Eval(field+".pending?.id!=null&&!"+field+".pending.sent&&"+field+".dirty"))!.GetValue<bool>()&&Frames(store).Count==0,
+                "Orphaned writer did not keep the actual target awaiting consent");
+            That((await owner.Eval("fixtureOrphan('/api/disconnect','POST')")).I()==200,"Explicit orphan release failed");
+            await guest.Wait("!"+field+".pending&&"+field+".dirty&&"+field+".input.value==='confirmed after recovery'");
+            That((await owner.Eval("fixtureOrphan('/api/events?after=0','GET')")).I()==401&&Frames(store).Count==0,"Release did not cancel the old proposal and fence its generation");
+            // A new proposal after the observed release must commit with
+            // only the actual connected owner voting. No expiry/sleep/retry.
+            await guest.Button(obj,"Name");
+            try{await guest.Confirm(obj,"Name","confirmed after recovery");await owner.Confirm(obj,"Name","confirmed after recovery");}
+            catch(TimeoutException error){
+                string state="(()=>{const f="+field+";return {connected,dirty:f?.dirty,pending:!!f?.pending,sent:f?.pending?.sent??false,decision:!!f?.incoming,version:f?.saved?.version,status:f?.state?.textContent}})()";
+                throw new InvalidOperationException("Chat reconnect Save after explicit session release: guest="+(await guest.Eval(state))+"; owner="+(await owner.Eval(state))+"; frames="+Frames(store).Count,error);
+            }
+            await guest.Wait("!"+field+".dirty&&!"+field+".pending");
+            That(Frames(store).Count==1,"Reconnect Save did not produce exactly one confirmed delta");
             Same(source,original);
         }
         await using(var host=await StartHome(config,ownerPort))
@@ -114,6 +157,6 @@ sealed partial class Scenarios
             Same(source,original);
         }
         // The fixture never listens on a shared cloud/LAN interface.
-        pass("creator-only durable chat and exact attachments, live guest-only session view, no old archive/file on recovery or restart, same durable participant, isolated TLS second listener rejects host authority, actual browser editor recovery and source unchanged");
+        pass("creator-only durable chat and exact attachments, live guest-only session view, no old archive/file on recovery or restart, same durable participant, isolated TLS second listener rejects host authority, orphan writer lease/release with target consent cancellation, deterministic browser editor recovery and source unchanged");
     }
 }

@@ -47,10 +47,13 @@ sealed partial class Scenarios
             await home.Click("document.querySelector('#project-list [data-open-project=shared]')");
             await home.Wait("editors.get('shared')?.ready===true");
             string ownerToken=(await home.Eval(Inside("token"))).S();
-            await using var owner=await browser.NewPage(host.Url+"project/shared/");await owner.Login(ownerToken);
-            // Disconnect the clean home iframe so it is not a duplicate voter.
+            // Local connected=false precedes the disconnect response. Prove
+            // server release before another writer can propose.
+            await home.Eval("(()=>{const child=document.querySelector('iframe').contentWindow,credential=child.eval('token'),generation=child.eval('session');window.fixtureBootstrapStatus=async()=> (await fetch('/project/shared/api/events?after=0',{headers:{Authorization:'Bearer '+credential,'X-Target-Session':generation}})).status})()");
             await home.Eval(Inside("document.querySelector('#disconnect').click()"));
-            await home.Wait(Inside("!connected"));
+            await home.Wait(Inside("!connected&&session===''"));
+            That((await home.Eval("fixtureBootstrapStatus()")).I()==401,"Home bootstrap writer not released");
+            await using var owner=await browser.NewPage(host.Url+"project/shared/");await owner.Login(ownerToken);
             var editorInvitation=await host.ParticipantReply("invite shared Editor editor",true);
             var scopedInvitation=await host.ParticipantReply("invite shared Observer scoped-viewer "+obj,true);
             var viewerInvitation=await host.ParticipantReply("invite shared Reader viewer",true);
@@ -92,13 +95,37 @@ sealed partial class Scenarios
             await owner.Confirm(obj,"Name","owner value");await scoped.Confirm(obj,"Name","owner value");
             // Downgrade and upgrade require reconnect under the same stable
             // identity, with editing capability changed by the creator only.
-            await host.ParticipantReply("participant shared "+editorId+" viewer",true);await editor.Wait("!connected");
+            // Use the actual creator-only Home role control. Preview is
+            // local; the explicit versioned confirmation is the mutation.
+            await home.Click("document.querySelector('#participants-toggle')");
+            await home.Wait("editors.get('shared').participants?.members.some(m=>m.id==="+J(editorId)+")===true");
+            string Member(string id)=>"editors.get('shared').participants.members.find(m=>m.id==="+J(id)+")";
+            string Tile(string id)=>"document.querySelector('[data-participant-id="+id+"]')";
+            async Task<int> Versioned(Page page,string id,string action,int version)=>await Api(page,"/home/participants/change",new{id="shared",participant=id,action,expectedVersion=version});
+            int initialVersion=(await home.Eval(Member(editorId)+".version")).I();
+            That(await Versioned(editor,editorId,"viewer",initialVersion)==401,"Participant could mutate owner authority");
+            // Scoped viewers cannot become broad writers through this UI.
+            await home.Click(Tile(scopedInvitation["participant"].S()));
+            That((await home.Eval("[...document.querySelector('#participant-action').options].every(o=>o.value==='revoke')"))!.GetValue<bool>(),"Scoped role control broadened scope");
+            async Task Change(string action,string expectedMode,bool revoked=false)
+            {
+                int prior=(await home.Eval(Member(editorId)+".version")).I();
+                await home.Click(Tile(editorId));await home.Fill("document.querySelector('#participant-action')",action);
+                await home.Click("document.querySelector('#participant-preview')");
+                await home.Wait("!document.querySelector('#participant-confirm').disabled");
+                That((await home.Eval(Member(editorId)+".version==="+prior+"&&!"+Member(editorId)+".revoked"))!.GetValue<bool>(),"Preview altered current role");
+                await home.Click("document.querySelector('#participant-confirm')");
+                await home.Wait(Member(editorId)+".mode==="+J(expectedMode)+"&&"+Member(editorId)+".revoked==="+J(revoked)+"&&document.querySelector('#participant-result').textContent.includes('확정')");
+            }
+            await Change("viewer","viewer");await editor.Wait("!connected");
+            var stale=await home.Eval("(async()=>{const r=await fetch('/home/participants/change',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:"+J(J(new{id="shared",participant=editorId,action="editor",expectedVersion=initialVersion}))+"});return r.status})()");
+            That(stale.I()==409,"Stale role preview succeeded");
             That(await ReadStatus(editor,obj)==401,"Old session survived role downgrade");
-            await editor.Click("document.querySelector('#connect')");await editor.Wait("connected&&!canWrite");
+            await editor.Click("document.querySelector('#connect')");await editor.Wait("connected&&!canWrite&&document.querySelector('#participant-self-role').dataset.mode==='viewer'&&document.querySelector('#participant-self-role').textContent.includes('새 권한')");
             await editor.Open(obj);await editor.Wait("!"+Page.State(obj,"Name")+".canWrite");
             That((await editor.Eval(Page.State(obj,"Name")+".input.value==='local parked'&&"+Page.State(obj,"Name")+".dirty&&!"+Page.State(obj,"Name")+".canWrite"))!.GetValue<bool>(), "Role downgrade lost draft or retained write access");
-            await host.ParticipantReply("participant shared "+editorId+" editor",true);await editor.Wait("!connected");
-            await editor.Click("document.querySelector('#connect')");await editor.Wait("connected&&canWrite");
+            await Change("editor","editor");await editor.Wait("!connected");
+            await editor.Click("document.querySelector('#connect')");await editor.Wait("connected&&canWrite&&document.querySelector('#participant-self-role').dataset.mode==='editor'&&document.querySelector('#participant-self-role').textContent.includes('새 권한')");
             await editor.Wait(Page.State(obj,"Name")+".canWrite");
             await editor.Button(obj,"Name","초안 취소");
             await editor.Save(obj,"Name","peer confirmed","peer confirmed");await owner.Confirm(obj,"Name","peer confirmed");
@@ -108,7 +135,7 @@ sealed partial class Scenarios
             await owner.Input(obj,"Name","owner parked");await editor.Input(obj,"Name","revoked pending");
             before=Snapshot(store);await editor.Button(obj,"Name");
             await owner.Wait(Page.State(obj,"Name")+".incoming?.needsDecision===true");
-            await host.ParticipantReply("participant shared "+editorId+" revoke",true);
+            await Change("revoke","editor",true);
             await owner.Wait("!"+Page.State(obj,"Name")+".incoming");
             That(Snapshot(store)["confirmed.journal"]==before["confirmed.journal"]&&Snapshot(store)["baseline.json"]==before["baseline.json"],"Revocation changed confirmed project");await owner.Button(obj,"Name","초안 취소");
             await editor.Wait("!connected&&document.querySelector('#workspace').hidden");

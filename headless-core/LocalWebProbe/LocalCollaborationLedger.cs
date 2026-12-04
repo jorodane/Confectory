@@ -85,6 +85,7 @@ internal sealed class LocalCollaborationLedger : IDisposable
         journal.Commit(Guid.NewGuid(),"owner",[new(target,journal.Contains(target)?journal.Get(target).Version:0,JsonSerializer.SerializeToElement(member,Web))]);
     }
     internal Member? FindMember(string id)=>members.GetValueOrDefault(id);
+    internal long MemberVersion(string id)=>journal.Contains(new RevisionTarget(Members,id))?journal.Get(new RevisionTarget(Members,id)).Version:0;
     internal Message Append(string author,string id,string text,Attachment? attachment,out bool fresh)
     {
         if(!Guid.TryParseExact(id,"N",out Guid guid)||guid==Guid.Empty)throw new InvalidOperationException("Exact chat request ID required");

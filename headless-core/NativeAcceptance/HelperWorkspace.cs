@@ -30,6 +30,10 @@ sealed partial class Scenarios
         That((await p.Eval("!document.querySelector('#helper-diagnostics').open&&document.querySelector('#helper-send').offsetParent===null"))!.GetValue<bool>(),"Diagnostic surface initially exposed");
         That((await p.Eval("JSON.stringify(document.querySelector('iframe').getBoundingClientRect().toJSON())==="+J(frameRect!.ToJsonString())))!.GetValue<bool>(),"Helper displaced workspace");
         await p.Hover(Tile("chief"));await p.Wait("!document.querySelector('#helper-profile-hover').hidden&&document.querySelector('#helper-profile-hover').textContent.includes('coordination')");
+        That((await p.Eval("document.querySelector('#helper-profile-hover').textContent.includes('calm')"))!.GetValue<bool>(),"Native personality absent");
+        await p.PointerClick(E("helper-character-display"));await p.Hover(Tile("chief"));
+        await p.Wait("!document.querySelector('#helper-profile-hover').hidden&&document.querySelector('#helper-profile-hover').textContent.includes('coordination')&&!document.querySelector('#helper-profile-hover').textContent.includes('calm')");
+        That((await p.Eval("localStorage.getItem('confectory-helper-character-display-v1')==='off'"))!.GetValue<bool>(),"Character display local preference not stored");
         await p.Hover(E("helper-profile-hover"));await Task.Delay(350);That((await p.Eval("!document.querySelector('#helper-profile-hover').hidden"))!.GetValue<bool>(),"Hover did not survive card transition");
         await p.Hover("document.querySelector('h1')");await p.Wait("document.querySelector('#helper-profile-hover').hidden");
         await p.Hover(Tile("chief"));await p.Wait("!document.querySelector('#helper-profile-hover').hidden");await p.Escape();await p.Wait("document.querySelector('#helper-profile-hover').hidden");
@@ -46,6 +50,8 @@ sealed partial class Scenarios
         await p.Click(E("helper-toggle"));await p.Wait(E("helper-chat-history")+".textContent.includes('direct local question')&&"+E("helper-chat-input")+".value===''&&editors.get('shared').helperUnread.size===0");
         await p.Fill(E("helper-chat-input"),"keyboard submit");await p.Eval(E("helper-chat-input")+".focus()");await p.Enter();
         await p.Wait(E("helper-chat-history")+".textContent.includes('keyboard submit')&&"+E("helper-chat-input")+".value===''&&"+State+".pending===null",45);
+        That((await p.Eval(Runtime+".conversationContext.profile.personality==='calm'&&"+Runtime+".conversationContext.profile.speciality==='coordination'"))!.GetValue<bool>(),"Display toggle altered native request context");
+        await p.PointerClick(E("helper-character-display"));
         await p.Eval(E("helper-diagnostics")+".open=true");
         async Task Command(string action,string actor="chief",string team="chief",string task="",string target="",string field="",string text="")
         {
@@ -57,6 +63,8 @@ sealed partial class Scenarios
         await Command("recruit",team:"layout",text:"careful");
         await Command("assign-proposal",task:"assigned",target:obj,field:"Count",text:"Assigned object");
         await p.Wait(Tile("chief")+".querySelector('.worker-dot')!==null&&"+Inside("windows.get("+J(obj)+").titleElement.querySelector('[data-assigned-helper=chief]')!==null"));
+        await p.Hover(Tile("chief"));await p.Wait("document.querySelector('#helper-profile-hover [data-supervision-relation=chief]')?.textContent.includes('chief → chief')");
+        await p.Escape();
         await Command("start",task:"assigned");await Command("release",task:"assigned");
         for(int i=0;i<20;i++){if((await p.Eval(Runtime+".tasks.find(t=>t.task==='assigned').status==='awaiting-verification'"))!.GetValue<bool>())break;await Command("refresh");}
         await p.Eval(E("helper-diagnostics")+".open=false");

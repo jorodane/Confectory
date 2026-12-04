@@ -1235,3 +1235,17 @@ original source trees stay unchanged. `global-helper` prepares through
 the same native keyboard path and still requires a separate approval.
 The existing supervision/Worker/chat scenarios continue exercising
 native authority, persistence, review and project isolation.
+
+The local chat transport section now proves release of the exact
+temporary Home writer before standalone login. It also deliberately
+drops an additional writer's actual disconnect request, observes that
+the old generation is still admitted and a real owner's vote alone
+cannot complete the guest proposal, then explicitly releases the
+generation. The cancelled draft remains and a fresh proposal writes
+exactly one frame. No sleeps for lease expiry or blind retry.
+The local participants section exercises actual Home creator-only
+preview/confirm, stale-version and guest/TLS rejection, scoped role
+restrictions, current own-role notification and reconnect/revoke
+fencing using the existing ledger. Helper workspace also checks
+local-only personality display toggle, unchanged actual context and
+native work-controller relationship.

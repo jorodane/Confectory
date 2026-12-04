@@ -5026,3 +5026,21 @@ dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-s
 The existing consolidated native command includes this browser
 scenario. Local fixture provider only; no live AI, public networking,
 v821 pixel comparison, or native Windows execution is implied.
+
+### Creator-only participant controls and local character display
+
+The owner can select a durable member in the Home **참여자** panel,
+preview the new role, then explicitly confirm against the current
+member revision. Existing full members may be changed between editor
+and viewer; a scoped viewer may only be revoked. The same durable
+ledger and existing session/vote fencing remain authoritative.
+Reconnection shows the participant's own confirmed role; the
+owner-only audit is not distributed to guests. Invitations and
+creator enrollment remain the existing host console operations.
+No public listener, ownership transfer, or external service is added.
+
+**도우미 캐릭터 표현 표시** is a browser-local Helper presentation
+preference. It does not exclude the actual recruitment personality
+from native request context, change scoped memory or grant authority.
+The known team/controller relationship is displayed as native work
+authority, not as a simulated interpersonal relationship.

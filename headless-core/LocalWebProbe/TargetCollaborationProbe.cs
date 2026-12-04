@@ -525,15 +525,17 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             Expire();
             if(collaboration is not {Available:true})throw new InvalidOperationException("Durable participant records required");
-            return new{members=collaboration.MembersList.Select(member=>new{member.Id,member.Mode,member.Object,member.Revoked,
+            return new{members=collaboration.MembersList.Select(member=>new{member.Id,member.Mode,member.Object,member.Revoked,version=collaboration.MemberVersion(member.Id),
                 connected=sessions.Values.Any(session=>session.Role.Name==member.Id)}).ToArray(),audit=collaboration.MemberAudit()};
         }
     }
-    internal object ChangeParticipant(string participant,string action)
+    internal object ChangeParticipant(string participant,string action,long? expectedVersion=null)
     {
         lock(gate)
         {
             if(!enrolled||collaboration?.Available==false)throw new InvalidOperationException("Creator-enrolled project required");
+            if(expectedVersion is { } expected&&(expected<=0||collaboration is null||collaboration.MemberVersion(participant)!=expected))
+                throw new InvalidOperationException("Current participant revision required");
             var pair=roles.SingleOrDefault(item=>item.Value.Participant&&item.Value.Name==participant);
             if(pair.Value is null)
             {
@@ -550,7 +552,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             {
                 var member=collaboration.FindMember(participant)??throw new InvalidOperationException("Member record absent");
                 var next=action=="revoke"?member with{Revoked=true}:member with{Mode=action};
-                if(next!=member)collaboration.SetMember(next);
+                if(next!=member)collaboration.SetMember(next);else if(expectedVersion is not null)return new{participant,role=member.Mode};
             }
             // Invalidate all current sessions and votes before updating authority.
             foreach(var session in sessions.Values.Where(session=>session.Role==old).ToArray())ReleaseSession(session);
@@ -591,7 +593,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             // old peer-consent set before admitting a new participant.
             if(role.Write)foreach(var proposal in proposals.Values.Where(p=>MayReceive(role,p.Target,p.Affected)).ToArray())Cancel(proposal);
             sessions.Add(session.Id,session);
-            return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write, recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,
+            return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
+                participantMode=collaboration is null?null:!role.Participant?"owner":role.Scoped?"scoped-viewer":role.Write?"editor":"viewer",
+                recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
                 catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],

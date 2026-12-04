@@ -26,6 +26,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     sealed record PackPending(string Candidate,long Revision,string Approval);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record OpenRequest([property:JsonRequired]string Id);
+    internal sealed record ParticipantChangeRequest([property:JsonRequired]string Id,[property:JsonRequired]string Participant,
+        [property:JsonRequired]string Action,[property:JsonRequired]long ExpectedVersion);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record RunRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,
         [property:JsonRequired]string Target,[property:JsonRequired]bool Execute,ContextInvocation? Context=null,bool InteractiveStage=false);
@@ -350,6 +352,13 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 return Results.Conflict(new{error="Global local Agent readiness expired; close and check the profile"});
             return globalHelper.SendGlobal(request);
         }
+    }
+    IResult ChangeParticipant(ParticipantChangeRequest request)
+    {
+        if(request.Id is null||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
+        if(!slot.Unlocked||!state.LanAvailable)return Results.StatusCode(403);
+        if(string.IsNullOrEmpty(request.Participant)||request.Participant.Length>61||request.ExpectedVersion<=0)return Results.BadRequest();
+        return Results.Json(state.ChangeParticipant(request.Participant,request.Action,request.ExpectedVersion));
     }
     IResult Open(OpenRequest request)
     {
@@ -847,6 +856,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/projection/maintain",(HttpContext c,ProjectionMaintenanceRequest request)=>home.Access(c,()=>home.MaintainProjection(request)));
         app.MapPost("/home/supervision/review",(HttpContext c,WorkerReviewRequest request)=>home.Access(c,()=>home.WorkerReview(request)));
         app.MapPost("/home/supervision/command",(HttpContext c,LocalSupervisionHost.Command request)=>home.Access(c,()=>home.SupervisionCommand(request)));
+        app.MapPost("/home/participants/change",(HttpContext c,ParticipantChangeRequest request)=>home.Access(c,()=>home.ChangeParticipant(request)));
         app.MapGet("/home/participants",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?Results.Json(state.Participants()):Results.NotFound()));
         app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings(slot.Project.ConfigurationPack) is { } settings?Results.Json(settings):Results.NotFound()));
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));

@@ -1599,3 +1599,43 @@ performance
 Full focused run list: `/tmp/confectory-helper-final-focused.log`.
 Final cross-build log: `/tmp/confectory-helper-final-win-builds.log`.
 No push; the published Windows milestone remains intentionally pinned.
+
+### Deterministic collaboration reconnect acceptance and local authority display
+
+The chat transport timeout was traced to the test's temporary Home
+credential bootstrap opening a real writer iframe. Closing the Home
+browser context can lose the iframe's best-effort pagehide request;
+the old generation remains a required consent participant until its
+lease expires. A deterministic regression simulates loss of that
+disconnect request at the transport boundary and observes the retained
+writer through its actual authenticated session, the real owner vote,
+the guest's unsent pending proposal, and zero journal frames. Explicit
+release cancels that proposal, preserves its draft, and fences the old
+generation. A new proposal with the actual connected writer commits
+once without an expiry timer or blind retry. Both real test bootstrap
+paths now wait for the normal explicit close and verify server release.
+The product's conservative 40-second transport grace and all consent
+requirements are unchanged.
+
+Creator-enrolled local Home now offers explicit participant role
+preview and confirmation. The host-only endpoint reuses existing
+durable participant mutation under the current member version and
+creator-unlocked slot. It can downgrade/upgrade an existing full
+member or revoke; a scoped viewer can only be revoked (new scope
+requires a new invitation). The TLS participant listener remains
+restricted to participant routes, and guest credentials cannot access
+the host controls. Stale versions, including away-and-back revisions,
+are refused. The owner's result/audit is private; the old member
+session loses its authority, and the member's own newly authenticated
+role is displayed on reconnect. There is no broadcast of membership
+audit or hidden project data. Ownership transfer, inviting through
+browser UI and production networking remain separate.
+
+The local character display preference follows `docs/helper-agents.md`:
+it hides personality presentation without changing the native immutable
+recruitment profile, scoped memory, exact local request context or
+provider permission. Actual supervisor/work-controller relationships and
+status remain visible regardless. The current native model has no
+separate optional affinity/character relationship field, and none is
+invented. The setting is per browser origin/profile, not shared project
+state. No external provider execution.

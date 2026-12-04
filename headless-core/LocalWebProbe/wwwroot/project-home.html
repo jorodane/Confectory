@@ -76,9 +76,13 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <aside id="project-settings" hidden aria-label="프로젝트 설정"><strong>프로젝트 · 승인된 팩 및 타깃</strong><p>호스트 콘솔에서 승인된 로컬 후보와 타깃만 변경할 수 있습니다. 설정 변경은 Build/Run을 시작하지 않습니다. 타깃 선택만 이 브라우저에 저장됩니다.</p><div id="settings-content"></div></aside>
 <aside id="stage-controls" hidden aria-label="실행 중 Stage"><strong>Stage · 승인된 런타임 인스턴스</strong>
 <p>실행 중 스칼라 값은 프로젝트 데이터나 편집 초안이 아닙니다.</p><span id="stage-status"></span><div id="stage-slots"></div><button id="stage-finish">모든 Stage 닫기 / 종료</button></aside>
-<aside id="participant-panel" hidden aria-label="참여자"><strong>프로젝트 참여자 · 호스트 관리</strong> <button id="participant-panel-close">닫기</button><div id="participant-list"></div><details><summary>권한 변경 기록</summary><div id="participant-audit"></div></details></aside>
+<aside id="participant-panel" hidden aria-label="참여자"><strong>프로젝트 참여자 · 호스트 관리</strong> <button id="participant-panel-close">닫기</button><div id="participant-list"></div>
+<section id="participant-control" hidden aria-label="참여자 권한 변경"><strong id="participant-selected"></strong>
+<div class="helper-row"><select id="participant-action" aria-label="새 권한"></select><button id="participant-preview">변경 내용 확인</button></div>
+<p id="participant-preview-text"></p><button id="participant-confirm" disabled>권한 변경 확정</button><button id="participant-cancel">취소</button></section><p id="participant-result" role="status"></p><details><summary>권한 변경 기록</summary><div id="participant-audit"></div></details></aside>
 <aside id="helper-panel" hidden aria-label="Helper 감독">
 <strong>Helper · 로컬 모의 제공자</strong> <button id="helper-panel-close">닫기</button><p>실제 네이티브 Helper / WorkerTasks / Agent. 외부 모델 연결·프로젝트 변경 없음. 명시적 진단 작업 검증.</p>
+<label><input id="helper-character-display" type="checkbox" checked> 도우미 캐릭터 표현 표시</label>
 <button id="helper-start">로컬 감독 시작 / 재열기</button> <span id="helper-status"></span>
 <div id="helper-roster"></div>
 <section aria-label="선택한 Helper 대화"><strong id="helper-chat-name"></strong><div id="helper-chat-history" aria-live="polite"></div>
@@ -440,10 +444,10 @@ async function refreshStatus(id,epoch){
     const editor=editors.get(id),generation=editor.jobEpoch;
     const result=await request('/home/status?id='+encodeURIComponent(id));if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
     editor.info=result.info;editor.jobs=result.jobs;
-    if(editor.participantsOpen){
-      const participants=await request('/home/participants?id='+encodeURIComponent(id));
+    if(editor.participantsOpen&&!editor.participantSending){
+      const participantEpoch=editor.participantEpoch,participants=await request('/home/participants?id='+encodeURIComponent(id));
       if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
-      if(editor.participantsOpen)editor.participants=participants;
+      if(editor.participantsOpen&&participantEpoch===editor.participantEpoch&&!editor.participantSending)editor.participants=participants;
     }
     const finished=editor.jobs.filter(job=>['completed','failed','cancelled'].includes(job.state)&&!jobLogs.has(job.id));
     for(const job of finished){const log=await request('/home/log?job='+encodeURIComponent(job.id));jobLogs.set(job.id,log.output||'');while(jobLogs.size>64)jobLogs.delete(jobLogs.keys().next().value)}
@@ -497,10 +501,22 @@ function positionProfileCard(anchor,card){
   card.hidden=false;const rect=anchor.getBoundingClientRect(),width=card.offsetWidth,height=card.offsetHeight;
   card.style.left=Math.max(8,Math.min(rect.left,innerWidth-width-8))+'px';card.style.top=Math.max(8,Math.min(rect.bottom+5,innerHeight-height-8))+'px';
 }
+let helperCharacterDisplay=true;
+try{helperCharacterDisplay=localStorage.getItem('confectory-helper-character-display-v1')!=='off'}catch{}
+$('helper-character-display').checked=helperCharacterDisplay;
+$('helper-character-display').onchange=()=>{
+  helperCharacterDisplay=$('helper-character-display').checked;closeHelperHover();
+  try{localStorage.setItem('confectory-helper-character-display-v1',helperCharacterDisplay?'on':'off')}catch{}
+};
 function showHelperHover(anchor,profile,tasks,leases){
   clearTimeout(helperHoverTimer);helperHoverAnchor=anchor;const card=$('helper-profile-hover');card.replaceChildren();
   const title=document.createElement('strong');title.textContent=(profile.helper==='chief'?'Main Helper · ':'Helper · ')+profile.helper;card.append(title);
-  const body=document.createElement('p');body.textContent=profile.speciality+' · '+profile.personality;card.append(body);
+  const body=document.createElement('p');body.textContent=profile.speciality+(helperCharacterDisplay?' · '+profile.personality:'');card.append(body);
+  // Actual current supervision authority is a work relationship, not
+  // optional personality or an invented relationship/affinity score.
+  for(const [team,lease] of Object.entries(leases||{}))if(team===profile.helper||lease.controller===profile.helper){
+    const relation=document.createElement('small');relation.dataset.supervisionRelation=team;relation.textContent='감독 관계 · '+team+' → '+lease.controller+' (epoch '+lease.epoch+')';card.append(relation)
+  }
   for(const task of tasks){const row=document.createElement('div');row.textContent='● '+task.specification.goal+' · '+task.status+(leases[task.ownerHelper]?.controller!==profile.helper?' / '+(leases[task.ownerHelper]?.controller||'—'):'');row.className='worker-dot';row.dataset.tone=workerTone(task.status);card.append(row)}
   positionProfileCard(anchor,card);
 }
@@ -580,6 +596,36 @@ function positionLocalPanels(){
 }
 window.addEventListener('resize',positionLocalPanels);window.addEventListener('scroll',positionLocalPanels,{passive:true});
 new ResizeObserver(positionLocalPanels).observe($('project-head'));
+function selectParticipant(editor,member){
+  editor.participantSelected=member.id;editor.participantPreview=null;editor.participantResult='';renderParticipantControl(editor);
+}
+function renderParticipantControl(editor){
+  const member=(editor.participants?.members||[]).find(m=>m.id===editor.participantSelected),panel=$('participant-control');
+  $('participant-result').textContent=editor.participantResult||'';panel.hidden=!member||member.revoked;if(panel.hidden)return;
+  $('participant-selected').textContent=member.id+' · '+member.mode;
+  const options=member.mode==='scoped-viewer'?['revoke']:member.mode==='editor'?['viewer','revoke']:['editor','revoke'];
+  const select=$('participant-action'),key=JSON.stringify([editor.id,member.id,member.version,options]);
+  if(select.dataset.key!==key){select.dataset.key=key;select.replaceChildren(...options.map(action=>new Option({viewer:'읽기 전용',editor:'편집자',revoke:'권한 회수'}[action],action)));editor.participantPreview=null}
+  if(editor.participantPreview&&(editor.participantPreview.version!==member.version||editor.participantPreview.action!==select.value))editor.participantPreview=null;
+  const preview=editor.participantPreview;
+  $('participant-preview-text').textContent=preview?member.id+' · '+member.mode+' → '+preview.action+(preview.action==='revoke'?' · 현재 세션과 권한을 회수합니다.':' · 현재 세션은 종료되며 새 권한으로 재접속해야 합니다.'):'';
+  $('participant-confirm').disabled=!preview||!!editor.participantSending;$('participant-preview').disabled=!!editor.participantSending;select.disabled=!!editor.participantSending;
+  $('participant-result').textContent=editor.participantResult||'';
+}
+$('participant-action').onchange=()=>{const editor=editors.get(selected);if(editor){editor.participantPreview=null;renderParticipantControl(editor)}};
+$('participant-preview').onclick=()=>{const editor=editors.get(selected),member=editor?.participants?.members.find(m=>m.id===editor.participantSelected);if(member&&!member.revoked){editor.participantPreview={participant:member.id,version:member.version,action:$('participant-action').value};renderParticipantControl(editor)}};
+$('participant-cancel').onclick=()=>{const editor=editors.get(selected);if(editor){editor.participantPreview=null;renderParticipantControl(editor)}};
+$('participant-confirm').onclick=async()=>{
+  const editor=editors.get(selected),preview=editor?.participantPreview;
+  if(!preview||editor.participantSending)return;
+  editor.participantSending=true;editor.participantEpoch=(editor.participantEpoch||0)+1;renderParticipantControl(editor);
+  try{
+    const result=await request('/home/participants/change',{id:editor.id,participant:preview.participant,action:preview.action,expectedVersion:preview.version});
+    editor.participantResult=result.participant+' · '+result.role+' · 권한 변경 확정';editor.participantPreview=null;
+    editor.participants=await request('/home/participants?id='+encodeURIComponent(editor.id));
+  }catch(error){editor.participantResult='권한 변경 거부 · '+error.message;editor.participantPreview=null}
+  finally{editor.participantSending=false;if(selected===editor.id)renderLocalPanels(editor)}
+};
 function renderLocalPanels(editor){
   positionLocalPanels();
   $('participants-toggle').hidden=!editor.participantsAvailable;$('helper-toggle').hidden=!editor.localSupervision;
@@ -589,10 +635,11 @@ function renderLocalPanels(editor){
     const row=m=>{const node=document.createElement('div');node.textContent=m.id+' · '+m.mode+(m.revoked?' · 회수됨':m.connected?' · 접속':'');return node};
     const roster=$('participant-list'),key=JSON.stringify([editor.id,info.members||[]]);
     if(roster.dataset.key!==key){roster.dataset.key=key;closeHelperHover();roster.replaceChildren(...(info.members||[]).map(m=>{
-      const tile=button(m.id+' · '+m.mode,()=>showParticipantHover(tile,m));tile.className='helper-tile';tile.dataset.participantId=m.id;
+      const tile=button(m.id+' · '+m.mode,()=>{selectParticipant(editor,m);showParticipantHover(tile,m)});tile.className='helper-tile';tile.dataset.participantId=m.id;
       const dot=document.createElement('span');dot.className='worker-dot';dot.dataset.tone=m.revoked?'error':m.connected?'done':'waiting';dot.textContent='●';dot.title=m.revoked?'회수됨':m.connected?'접속':'오프라인';tile.prepend(dot);
       tile.onmouseenter=tile.onfocus=()=>showParticipantHover(tile,m);tile.onmouseleave=tile.onblur=leaveHelperHover;return tile;
     }))}
+    renderParticipantControl(editor);
     $('participant-audit').replaceChildren(...(info.audit||[]).map(m=>{const node=row(m);node.prepend('r'+m.revision+' · ');return node}));
   }
   if(!editor.helperOpen)return;
