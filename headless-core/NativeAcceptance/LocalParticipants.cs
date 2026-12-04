@@ -43,7 +43,7 @@ sealed partial class Scenarios
             await host.ParticipantReply("owner shared "+new string('0',64),false);
             That(await OpenStatus(home)=="403"&&!Directory.Exists(store),"Wrong creator proof created store");
             await host.ParticipantReply("owner shared "+secret,true);
-            That(Parse(File.ReadAllText(Path.Combine(store,"baseline.json")))["CreatorHash"].S()==hash,"Creator binding not persisted in exact baseline");
+            That(Parse(Encoding.UTF8.GetString(ReadObservedBytes(Path.Combine(store,"baseline.json"))))["CreatorHash"].S()==hash,"Creator binding not persisted in exact baseline");
             await home.Click("document.querySelector('#project-list [data-open-project=shared]')");
             await home.Wait("editors.get('shared')?.ready===true");
             string ownerToken=(await home.Eval(Inside("token"))).S();

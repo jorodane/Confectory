@@ -17,15 +17,32 @@ sealed partial class Scenarios(HostTools tools,Browser browser,Action<string> pa
             // and presence, and exact hashes of the actual state files.
             if(Path.GetFileName(path)==".writer")return "lease-marker:"+new FileInfo(path).Length;
             using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
-            return Convert.ToHexString(SHA256.HashData(file));
+            long length=file.Length;string digest=Convert.ToHexString(SHA256.HashData(file));
+            That(file.Length==length&&file.Position==length,"Acceptance snapshot changed during observation");
+            return digest;
         });
     static void Same(string root,Dictionary<string,string> expected)
     {
         var current=Snapshot(root);That(current.Count==expected.Count&&expected.All(x=>current.GetValueOrDefault(x.Key)==x.Value),"Files changed outside confirmed transaction");
     }
+    // The native Windows writer opens with FILE_SHARE_READ: a simultaneous
+    // observer must itself share the already-open writer's access. This
+    // handle only requests read access, and does not permit a second writer
+    // through the engine's original handle. Called at observed scenario
+    // boundaries, not as a new production snapshot or journal reader.
+    static byte[] ReadObservedBytes(string path)
+    {
+        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        long length=file.Length;
+        That(length is >=0 and <=64L*1024*1024,"Acceptance observation exceeded bounded size");
+        var bytes=new byte[(int)length];
+        file.ReadExactly(bytes);
+        That(file.Length==length&&file.Position==length,"Acceptance observation changed during read; require a quiescent receipt");
+        return bytes;
+    }
     static List<(JsonNode Commit,int Size)> Frames(string store)
     {
-        var bytes=File.ReadAllBytes(Path.Combine(store,"confirmed.journal"));byte[] magic=Encoding.ASCII.GetBytes("CFCT-DELTA-1\n");
+        var bytes=ReadObservedBytes(Path.Combine(store,"confirmed.journal"));byte[] magic=Encoding.ASCII.GetBytes("CFCT-DELTA-1\n");
         That(bytes.AsSpan().StartsWith(magic),"Journal header");
         int offset=magic.Length+32;var frames=new List<(JsonNode,int)>();
         while(offset<bytes.Length)

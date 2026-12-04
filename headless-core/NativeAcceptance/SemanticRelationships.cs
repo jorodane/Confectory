@@ -43,6 +43,15 @@ sealed partial class Scenarios
             await p.Wait(Page.State(parent,inheritanceCycle)+".state.textContent.includes('relationship_invalid')");
             await p.Button(parent,inheritanceCycle,"초안 취소");
             That(Frames(store).Count==0,"Cycle was committed");
+            if(OperatingSystem.IsWindows())
+            {
+                // The actual active server still denies a second write
+                // handle even though the test observer can read frames.
+                bool refused=false;
+                try{using var unexpected=new FileStream(Path.Combine(store,"confirmed.journal"),FileMode.Open,FileAccess.Write,FileShare.ReadWrite);}
+                catch(IOException){refused=true;}
+                That(refused&&Frames(store).Count==0,"Live journal second-writer exclusion or read-only observation differs");
+            }
             await PickRelation(p,a,"use",b);await PickRelation(q,a,"use",b);
             await p.Input(a,useB,"true");await q.Input(a,useB,"true");
             await Rebut(p,q,a,useB,a,useB,store);await Consent(p,q,a,useB,a,useB);

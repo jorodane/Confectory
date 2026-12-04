@@ -84,7 +84,7 @@ sealed partial class Scenarios
             string synthetic="sk-fake-fixture-not-a-key";
             await p.Fill("document.querySelector('#agent-field-credentialReference')",synthetic);
             await p.Click("document.querySelector('#agent-save')");await p.Wait("document.querySelector('#agent-error').textContent.includes('credential reference')");
-            That(!Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(agents,"confirmed.journal"))).Contains(synthetic),"Literal credential written");
+            That(!Encoding.UTF8.GetString(ReadObservedBytes(Path.Combine(agents,"confirmed.journal"))).Contains(synthetic),"Literal credential written");
             That(await Post(p,"/home/agents/save",new{profile=new{id="invalid",label="Invalid",provider=codex,method="local-cli",installation="unapproved"},version=0})=="409","Unapproved installation accepted");
             await p.Click("document.querySelector('#agent-reset')");
             await Choose(p,"cli");

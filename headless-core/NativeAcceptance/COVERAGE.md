@@ -1249,3 +1249,10 @@ restrictions, current own-role notification and reconnect/revoke
 fencing using the existing ledger. Helper workspace also checks
 local-only personality display toggle, unchanged actual context and
 native work-controller relationship.
+
+For live Windows journal observation, the test helper opens read-only
+with reciprocal sharing for the existing writer and checks an exact
+bounded length at a quiescent receipt. Frame magic, checksum and
+revision sequence remain unchanged. The same active writer must
+reject a second write handle in the Windows semantic-relationships
+case. No production handle or write authority is changed.

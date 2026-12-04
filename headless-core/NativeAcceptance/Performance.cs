@@ -74,7 +74,7 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,trace:audit))
         {
             Add("admission_ms",server.Admission);trace=server.Trace;if(trace is not null)traceOffset=new FileInfo(trace).Length;
-            baselineHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(baseline)));Add("baseline_bytes",new FileInfo(baseline).Length);
+            baselineHash=Convert.ToHexString(SHA256.HashData(ReadObservedBytes(baseline)));Add("baseline_bytes",new FileInfo(baseline).Length);
             await using var p=await browser.NewPage(server.Url);await using var q=await browser.NewPage(server.Url);
             await p.Eval("performance.setResourceTimingBufferSize(4096)");
             await p.Fill("document.querySelector('#token')",server.Token("writerA"));
@@ -112,7 +112,7 @@ sealed partial class Scenarios
                 That((await p.Eval(Page.State(ids[1],"Count")+".input.value")).S()=="1"&&(await p.Eval(Page.State(ids[0],"Label")+".input.value")).S()=="unchanged","Other field changed");
             }
         }
-        That(baselineHash==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(baseline))),"Baseline bytes changed");
+        That(baselineHash==Convert.ToHexString(SHA256.HashData(ReadObservedBytes(baseline))),"Baseline bytes changed");
         var frames=Frames(store);That(frames.Count==saves,"Unexpected perf journal records");
         for(int i=0;i<frames.Count;i++)
         {

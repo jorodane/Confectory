@@ -1639,3 +1639,22 @@ status remain visible regardless. The current native model has no
 separate optional affinity/character relationship field, and none is
 invented. The setting is per browser origin/profile, not shared project
 state. No external provider execution.
+
+Native Windows milestone `ba017b7a` owner-run result: 32 PASS in
+587.9 s, then `semantic-relationships` stopped at the native acceptance
+observer's `File.ReadAllBytes(confirmed.journal)`. This is not evidence
+of a failed engine Save. The active Windows journal handle requests
+read/write access with read-only sharing; the ordinary
+`File.ReadAllBytes` observer also requests read-only sharing, which
+cannot coexist with the already-open write access. NativeAcceptance's
+quiescent receipt observer now requests read access only with
+`FileShare.ReadWrite`, reads a bounded exact observed length, rejects
+length changes without retry, and retains journal header, full frame
+checksum and sequence assertions. The same observer handles the live
+Agent journal and baseline reads; snapshot hashing rejects length
+changes too. Deliberate offline corruption/recovery assertions retain
+their original strict access. The engine's Windows writer and ACL
+checks are unmodified. On actual Windows the semantic relationship
+scenario additionally requires a second write handle to be refused
+while read-only frame observation succeeds. This new assertion needs
+native Windows execution; cross-build alone does not prove it.
