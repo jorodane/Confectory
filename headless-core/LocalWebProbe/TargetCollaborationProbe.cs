@@ -5,6 +5,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Confectory.Headless.Core;
 
@@ -211,7 +212,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
+                    }, validateCommit: (commit, state) => (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
                     createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
                 PublishImportedPack(false);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
@@ -1212,6 +1213,41 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return basis;
         }
     }
+    bool WorkerSourceAllowed(RevisionTarget target)=>enrolled&&homeApproval is not null&&!journal.IsUncertain&&
+        descriptors.TryGetValue(target,out var field)&&field.Type==AuthoredSourceTarget.Type&&field.Writable&&journal.Contains(target)&&
+        MayWrite(new Session("",roles[Tokens["writerA"]]),target)&&Basis(target).Length==0&&Affected(target).Length==0&&
+        publicProjection?.WorkerProof(target) is not null;
+    internal WorkerScalarTarget CaptureWorkerSource(string id,string field)
+    {
+        lock(gate)
+        {
+            var target=new RevisionTarget(id,field);
+            if(!WorkerSourceAllowed(target)||publicProjection?.WorkerProof(target) is not { } proof)
+                throw new InvalidOperationException("Exact admitted direct integer literal-return source required");
+            var saved=journal.Get(target);
+            return new(id,field,AuthoredSourceTarget.Type,saved.Version,journal.Revision,saved.Value.Clone(),proof);
+        }
+    }
+    RevisionWorkerDependency[] WorkerCompoundDependencies(RevisionTarget target)=>Basis(target).Concat(Affected(target))
+        .Where(item=>item.Id!=target.ObjectId||item.Field!=target.FieldId)
+        .Select(item=>new RevisionWorkerDependency(new(item.Id,item.Field),item.Version)).Distinct()
+        .OrderBy(item=>item.Target.ObjectId,StringComparer.Ordinal).ThenBy(item=>item.Target.FieldId,StringComparer.Ordinal).ToArray();
+    bool WorkerCompoundAllowed(RevisionTarget target)=>enrolled&&homeApproval is not null&&!journal.IsUncertain&&
+        blueprints.FindScope(target.ObjectId) is {Compound:{ } group} scope&&group.TargetCell==target.FieldId&&
+        JsonNode.DeepEquals(scope.View(journal),group.View(true))&&
+        descriptors.TryGetValue(target,out var field)&&field.Type==OverlayCompound.Type&&journal.Contains(target)&&
+        journal.Get(target).Value.ValueKind==JsonValueKind.True&&MayWrite(new Session("",roles[Tokens["writerA"]]),target)&&
+        WorkerCompoundDependencies(target) is {Length:>0 and <=32} dependencies&&dependencies.All(dep=>dep.Target.ObjectId==target.ObjectId&&journal.Contains(dep.Target)&&journal.Get(dep.Target).Version==dep.Version);
+    internal WorkerScalarTarget CaptureWorkerCompound(string id,string field)
+    {
+        lock(gate)
+        {
+            var target=new RevisionTarget(id,field);
+            if(!WorkerCompoundAllowed(target))throw new InvalidOperationException("Exact existing present native compound with complete child dependency basis required");
+            var saved=journal.Get(target);
+            return new(id,field,OverlayCompound.Type,saved.Version,journal.Revision,saved.Value.Clone(),Dependencies:WorkerCompoundDependencies(target));
+        }
+    }
     internal WorkerScalarTarget[] CaptureWorkerGroup(LocalSupervisionHost.WorkerTargetRequest[]? targets)
     {
         lock(gate)
@@ -1225,9 +1261,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool CurrentDelta(WorkerScalarDelta delta)
     {
         var basis=delta.Target;var target=new RevisionTarget(basis.Id,basis.Field);
-        return WorkerTargetAllowed(target)&&descriptors[target].Type==basis.Type&&Version(target)==basis.Version&&
-            JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&Valid(target,delta.After)&&
-            JsonElement.DeepEquals(WorkerScalar.Candidate(basis),delta.After);
+        bool admitted=basis.Type switch{
+            AuthoredSourceTarget.Type=>WorkerSourceAllowed(target)&&basis.Source==publicProjection?.WorkerProof(target)&&basis.Dependencies is null,
+            OverlayCompound.Type=>WorkerCompoundAllowed(target)&&basis.Source is null&&basis.Dependencies is not null&&basis.Dependencies.SequenceEqual(WorkerCompoundDependencies(target)),
+            _=>WorkerTargetAllowed(target)&&basis.Source is null&&basis.Dependencies is null};
+        return admitted&&descriptors[target].Type==basis.Type&&Version(target)==basis.Version&&
+            JsonElement.DeepEquals(journal.Get(target).Value,basis.Before)&&Valid(target,delta.After)&&WorkerScalar.ValidDelta(delta);
     }
     bool CurrentWorker(WorkerScalarProposal proposal,WorkerScalarDelta[]? selection=null)=>
         (selection??proposal.Deltas).All(CurrentDelta)&&journal.FindWorker(proposal.Worker) is null;
@@ -1235,6 +1274,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         var prior=journal.FindWorker(proposal.Worker);
         return prior?.WorkerOrigin is { } origin&&origin.Task==proposal.Task&&origin.Helper==proposal.Helper&&
+            (proposal.Delta.Projection is null?origin.Projection is null:origin.Projection is { } projection&&JsonElement.DeepEquals(proposal.Delta.Projection.Value,projection))&&
+            (proposal.Delta.Target.Dependencies??[]).SequenceEqual(origin.Dependencies??[])&&
             prior.Changes.Length>0&&prior.Changes.All(change=>proposal.Deltas.Any(delta=>
                 change.Target==new RevisionTarget(delta.Target.Id,delta.Target.Field)&&change.BaseVersion==delta.Target.Version&&JsonElement.DeepEquals(change.Value,delta.After)))?prior:null;
     }
@@ -1289,8 +1330,22 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 complete=receipt?.Changes.Length==proposal.Deltas.Length,group=true,deltas=(approve?selection:proposal.Deltas).Select(DescribeDelta).ToArray()};
             var basis=proposal.Delta.Target;string subject=basis.Id.Split("::").Last();
             if(CatalogContains(basis.Id))subject=Describe(roles[Tokens["writerA"]],basis.Id).DisplayName??subject;
+            object? effect=null;
+            var labels=new Dictionary<string,string>(StringComparer.Ordinal);
+            if(basis.Dependencies is not null&&blueprints.FindScope(basis.Id)?.Compound is { } compound)
+            {
+                var before=compound.View(true);var after=compound.View(false);
+                var kept=BlueprintTree.Nodes(after).Select(node=>node.Key).ToHashSet(StringComparer.Ordinal);
+                var removed=BlueprintTree.Nodes(before).Where(node=>!kept.Contains(node.Key)).ToArray();
+                foreach(var node in removed)
+                    if(node.Node["intent"]?.ToString() is {Length:>0 and <=160} intent&&!intent.Any(char.IsControl))labels["node:"+node.Key]=intent;
+                effect=new{removed=removed.Select(node=>new{id=node.Key,label=labels.GetValueOrDefault("node:"+node.Key)??node.Key}).ToArray(),
+                    edgesBefore=before["edges"]!.AsArray().Count,edgesAfter=after["edges"]!.AsArray().Count,retainsSources=true};
+            }
             return new{proposal.Task,proposal.Worker,proposal.Helper,target=basis.Id,subject,field=basis.Field,type=basis.Type,
-                version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=proposal.Delta.After,current,confirmedRevision=receipt?.Revision,review};
+                version=basis.Version,basisRevision=basis.Revision,before=basis.Before,after=proposal.Delta.After,current,confirmedRevision=receipt?.Revision,review,
+                projection=proposal.Delta.Projection,dependencies=basis.Dependencies?.Select(dep=>new{id=dep.Target.ObjectId,field=dep.Target.FieldId,version=dep.Version,
+                    label=labels.GetValueOrDefault(dep.Target.FieldId)??(dep.Target.FieldId.StartsWith("node:",StringComparison.Ordinal)?dep.Target.FieldId["node:".Length..]:dep.Target.FieldId)}).ToArray(),coupled=basis.Dependencies is not null,effect};
         }
     }
     IResult Propose(Session author,ProposeRequest input)
@@ -2248,8 +2303,23 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult ReadPublicProjection(Session session,ConfirmedPublicProjection.Request request)
     {
         if(publicProjection is null||!FullRole(session.Role)||!session.Role.Read.Contains(request.Id)||!CatalogContains(request.Id))return Results.StatusCode(403);
-        try{return Results.Json(publicProjection.Read(request,session.Role.Read.Contains));}
-        catch(InvalidOperationException){return Results.Conflict(new{error="Exact admitted public declaration or C# variant unavailable"});}
+        if(journal.IsUncertain)return Results.Conflict(new{error="Confirmed revision requires recovery"});
+        try
+        {
+            if(request.Implementation is { } implementation&&request.Variant=="common"&&session.Role.Read.Contains(implementation)&&
+                CatalogContains(implementation)&&blueprints.FindScope(implementation) is { } scope)
+            {
+                var document=Describe(session.Role,implementation).Document;
+                var graph=scope.View(journal);
+                if(document?.Function!=request.Id||!document.Variants.Any(variant=>variant.Target=="common"&&variant.SourceKind=="blueprint")||
+                    graph["feature"]?.ToString()!=request.Id)return Results.Conflict(new{error="Exact admitted native Blueprint variant required"});
+                return Results.Json(new{metadata=publicProjection.Metadata(request.Id)??new{id=request.Id,description="",help=Array.Empty<object>()},
+                    sourceVersion=scope.Revision(journal),sourceRevision=journal.Revision,status="current",
+                    artifact=BlueprintPublicProjection.Create(implementation,graph,session.Role.Read.Contains)});
+            }
+            return Results.Json(publicProjection.Read(request,session.Role.Read.Contains));
+        }
+        catch(Exception error) when(error is InvalidOperationException or ArgumentException){return Results.Conflict(new{error="Exact admitted public declaration or variant unavailable"});}
     }
     void WakeProjection()
     {

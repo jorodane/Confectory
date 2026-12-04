@@ -48,17 +48,17 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <button id="helper-start">로컬 감독 시작 / 재열기</button> <span id="helper-status"></span>
 <div id="helper-roster"></div><div id="helper-tasks"></div><details><summary>메인 Helper 지시 기록</summary><div id="helper-orders"></div></details>
 <div class="helper-row">
-<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="assign-proposal">기존 스칼라 변경 작업</option><option value="assign-group">독립 속성 묶음 변경 작업</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">진단 결과 검토 · 승인</option><option value="verify-proposal">확정 변경으로 작업 검증</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="augment">Augment 권한 확인</option><option value="augment-open">Augment 범위 열기</option><option value="augment-reroll">Augment 다시 제안</option><option value="augment-select">Augment 선택 · Task</option><option value="augment-skip">Augment 건너뛰기</option><option value="close">감독 세션 닫기</option></select></label>
+<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="assign-proposal">기존 스칼라 변경 작업</option><option value="assign-source">함수 본문 및 공개 투영</option><option value="assign-compound">복합 셀 전체 제거 작업</option><option value="assign-group">독립 속성 묶음 변경 작업</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">진단 결과 검토 · 승인</option><option value="verify-proposal">확정 변경으로 작업 검증</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="context">Helper 프로젝트 기억 열기</option><option value="remember-project">프로젝트 기억 추가</option><option value="augment">Augment 권한 확인</option><option value="augment-open">Augment 범위 열기</option><option value="augment-reroll">Augment 다시 제안</option><option value="augment-select">Augment 선택 · Task</option><option value="augment-skip">Augment 건너뛰기</option><option value="close">감독 세션 닫기</option></select></label>
 <label>Helper <input id="helper-actor" value="chief" list="helper-ids"></label><datalist id="helper-ids"></datalist>
 <label>팀 <input id="helper-team" list="helper-ids"></label>
 <label>작업 ID <input id="helper-task" list="helper-task-ids"></label><datalist id="helper-task-ids"></datalist>
 <label>감독 epoch <input id="helper-epoch" type="number" min="0" value="0"></label>
-<label>인계 Helper <input id="helper-other" list="helper-ids"></label>
+<label>인계 Helper / 기억 ID <input id="helper-other" list="helper-ids"></label>
 <label>목표 / 대화 / 상태 / 성격 <input id="helper-text" maxlength="1024"></label>
 <label>전문분야 <input id="helper-extra" maxlength="128"></label>
 <label>대상 객체 ID <input id="helper-target" maxlength="512"></label><label>기본 필드 <input id="helper-field" maxlength="128"></label>
 <label>묶음 대상 (한 줄에 객체 ID | 속성)<textarea id="helper-targets" maxlength="5120"></textarea></label><button id="helper-send" disabled>실행</button></div>
-<p id="helper-conversation"></p><button id="projection-maintain">확정 함수 의미 투영 · 변경분 갱신</button><p id="projection-maintain-status"></p>
+<p id="helper-conversation"></p><div id="helper-context"></div><button id="projection-maintain">확정 함수 의미 투영 · 변경분 갱신</button><p id="projection-maintain-status"></p>
 <div class="helper-row"><button id="worker-review-open">선택 작업 결과 검토</button></div>
 <div id="augment-panel" hidden><strong>Augment · 메인 Helper</strong><div id="augment-cards"></div><button id="augment-skip">현재 제안 건너뛰기</button></div>
 <div id="worker-review" hidden><strong id="worker-review-title"></strong><p id="worker-before"></p><p id="worker-after"></p><div id="worker-group-review"></div><p id="worker-review-status"></p>
@@ -267,7 +267,16 @@ function renderLocalPanels(editor){
     $('helper-task-ids').replaceChildren(...rt.tasks.map(t=>new Option(t.specification.goal,t.task)));
     $('helper-orders').replaceChildren(...rt.orders.map(o=>{const node=document.createElement('div');node.textContent=(o.kind||'')+' · '+(o.detail||o.task||'');return node}));
     $('helper-conversation').textContent=rt.conversation?rt.conversationHelper+' · '+rt.conversation:'';
-  }else{$('helper-roster').replaceChildren();$('helper-tasks').replaceChildren();$('helper-orders').replaceChildren();$('helper-conversation').textContent=''}
+    $('helper-context').replaceChildren();
+    if(rt.conversationContext){
+      const caption=document.createElement('p');caption.textContent=rt.conversationContext.helper+' · 현재 프로젝트 기억 (최근 최대 16개)';$('helper-context').append(caption);
+      for(const entry of rt.conversationContext.memory||[]){
+        const line=document.createElement('p');let content=entry.text;
+        if(entry.memoryID.startsWith('chat-'))try{const turn=JSON.parse(entry.text);if(turn.kind==='helper-turn')content='나: '+turn.message+' / Helper: '+turn.reply}catch{}
+        line.textContent=content;$('helper-context').append(line);
+      }
+    }
+  }else{$('helper-roster').replaceChildren();$('helper-tasks').replaceChildren();$('helper-orders').replaceChildren();$('helper-conversation').textContent='';$('helper-context').replaceChildren()}
 }
 async function pollHelper(editor){
   try{
@@ -351,8 +360,18 @@ function renderWorkerReview(editor){
     $('worker-reject').disabled=review.confirmedRevision!=null;choose();return;
   }
   $('worker-review-title').textContent='Helper '+review.helper+' · '+review.subject+' / '+review.field+' ('+review.type+')';
-  $('worker-before').textContent='이전 확정값: '+JSON.stringify(review.before);
-  $('worker-after').textContent='제안값: '+JSON.stringify(review.after);
+  $('worker-before').textContent=review.coupled?'이전 확정: 복합 셀 및 자식 포함':'이전 확정값: '+JSON.stringify(review.before);
+  $('worker-after').textContent=review.coupled?'제안: 전체 복합 셀 및 자식 참조 분리 · 소스 보존':'제안값: '+JSON.stringify(review.after);
+  if(review.coupled){
+    const note=document.createElement('p');note.textContent='의존 변경은 반드시 함께 승인 · 부분 선택 불가';$('worker-group-review').append(note);
+    if(review.effect){const details=document.createElement('p');details.textContent='제거 '+review.effect.removed.map(item=>item.label).join(', ')+' · 상위 실행 연결 '+review.effect.edgesBefore+' → '+review.effect.edgesAfter;$('worker-group-review').append(details)}
+    for(const dep of review.dependencies||[]){const item=document.createElement('p');item.textContent=dep.label+' · 기준 버전 '+dep.version;$('worker-group-review').append(item)}
+  }
+  if(review.projection){
+    const title=document.createElement('p');title.textContent='함수 본문과 공개 알고리즘 함께 승인 · 구문 관찰, 동작 검증 아님';$('worker-group-review').append(title);
+    function outline(node){const li=document.createElement('li');li.textContent=node.label;if(node.children?.length){const ul=document.createElement('ul');ul.append(...node.children.map(outline));li.append(ul)}return li}
+    const list=document.createElement('ul');list.append(outline(review.projection.tree));$('worker-group-review').append(list);
+  }
   $('worker-review-status').textContent=editor.workerReviewMessage||(review.confirmedRevision!=null?'확정 r'+review.confirmedRevision:review.current?'기준 r'+review.basisRevision:'대상 변경됨 · 재배정 필요');
   $('worker-approve').disabled=!review.current;$('worker-reject').disabled=review.confirmedRevision!=null;
 }

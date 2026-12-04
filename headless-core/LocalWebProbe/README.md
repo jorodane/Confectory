@@ -4362,10 +4362,11 @@ the mock emits the fixed marker, then native VerifyCompletion
 must accept the owner's explicit review. Reject preserves the
 awaiting-verification result with a checkpoint. No project data
 or source is automatically edited or saved by these diagnostic
-tasks. Helper Talk calls the native Helper conversation contract
-and returns a deterministic local reply; no Worker chat or
-promotion, no live provider. The displayed conversation is
-session-only; no claim of durable general Helper conversation.
+tasks. Helper conversation uses native ProjectContext and the explicitly
+borrowed local Agent; the former private-memory Helper.Talk shortcut
+is no longer used by this project consumer. The fixed mock returns
+a deterministic local reply. See scoped durable memory below; no
+Worker chat/promotion or live provider.
 
 Only confirmed failed/ended ordinary supervisor can be temporarily
 replaced by the Main Helper; slow/unreachable alone is insufficient.
@@ -4503,4 +4504,79 @@ Focused acceptance:
 ```
 dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-scalar-proposal
 dotnet run --project headless-core/NativeAcceptance -c Release -- --section=public-projection
+```
+
+#### Same-task authored body and Blueprint public structure
+
+`assign-source` supports the explicitly admitted, unchanged direct
+C# contract `() -> int` with a body consisting of a single integer
+literal return. The local deterministic Worker actually emits the
+next literal-return body **and its matching source-free syntax
+outline** in the same native task result. The host recognizes the
+fixed recipe and verifies the exact body/contract/provider hashes,
+source version and outline before approval. This is not arbitrary
+AI source generation. The owner sees the proposed source and public
+outline, then the usual target-only participant negotiation applies.
+The accepted body and Worker-supplied projection are in the same
+confirmed journal frame, with the actual confirmed revision bound
+on replay. No separate projection journal append, new task, compiler
+or automatic maintenance is needed. A subsequent human source edit
+continues using the ordinary confirmed-source callback. Explicit
+Build/Run is still separate.
+
+The public function document also supports an admitted common
+Blueprint graph. It projects the exact current native graph view,
+scoped stable node IDs (including nested child paths), typed inputs
+and return, control ports, local types, bindings/entry/output links
+and safe bounded authored intent text. It never includes authored
+cell code, source file paths or literal binding values. An opaque
+authored cell is explicitly behavior-unverified. Identically named
+nodes in different implementations remain distinct. The selected
+view is bounded (192 projected nodes, 384 edges, 240000 UTF-8 bytes
+or explicit refusal). This is a read-time projection of accepted
+state, not a stored shadow graph or execution proof.
+
+`assign-compound` supports the original admitted present compound
+cell whose native topology still exactly matches the admitted graph.
+The Worker proposes the whole existing group removal as one
+native marker. Review shows the affected cells and connection
+counts, and exact child dependency versions. Partial selection is
+not available. Any changed dependency or topology refuses the old
+proposal; closed child drafts still rebut through the existing
+target-only negotiation. The native confirmed group marker and
+dependency receipt are one frame, leaving child source bytes/values
+available for ordinary grouped Undo. This is not unrestricted
+multi-declaration structural proposal authoring.
+
+#### Private scoped Helper conversations
+
+The project consumer now uses the original native
+`Confectory.Helper::ProjectContext` with the durable current project
+identity and `allowCommon=false`, rather than passing the private
+Inspect/Talk memory record to the Agent. Worker dispatch uses the
+original owning Helper's eligible scoped context even when a
+temporary supervisor controls the task. The provider request
+retains a bounded recent context (up to 16 entries, 32000 JSON
+characters). No legacy-private, other Helper or other-project
+memory is automatically included.
+
+In the owner-only Helper panel, `remember-project` stores an explicit
+memory ID (in the other/ID input) and text through the real native
+RememberScoped contract. Identical repeats are idempotent and a
+different payload at the same identity is refused. `context` opens
+the selected Helper's recent eligible context without starting a
+provider. `talk` invokes the fixed local Agent, then persists one
+completed user/reply turn as a project-scoped native memory entry.
+Incomplete or failed persistence is not presented as a durable
+turn. Reopen via `context` retains it without replaying Agent
+requests. It is not project shared chat or a guest archive; only
+the creator's private Helper panel can read it. No direct Worker
+chat, AI service login, connection, external call or automatic
+remote dispatch. Common memory and cross-project Helper membership
+remain separate policy gates.
+
+Additional focused acceptance:
+```
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-source-graph
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=local-supervision
 ```

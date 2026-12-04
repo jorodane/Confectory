@@ -245,7 +245,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         lock(supervisionGate)
         {
             if(request.Id is null||!supervisors.TryGetValue(request.Id,out var host)||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
-            WorkerScalarTarget? basis=request.Action is "assign-proposal" or "augment-open"?state.CaptureWorkerTarget(request.Target,request.Field):null;
+            WorkerScalarTarget? basis=request.Action switch{
+                "assign-proposal" or "augment-open"=>state.CaptureWorkerTarget(request.Target,request.Field),
+                "assign-source"=>state.CaptureWorkerSource(request.Target,request.Field),
+                "assign-compound"=>state.CaptureWorkerCompound(request.Target,request.Field),_=>null};
             if(request.Action is "augment-reroll" or "augment-select")
             {
                 var prior=host.AugmentBasis()??throw new InvalidOperationException("Open Augment projection first");

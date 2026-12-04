@@ -1252,3 +1252,35 @@ durable ack 7.55/7.55 ms, peer visibility 170.60/171.05 ms,
 These measurements are Linux only. All three win-x64 builds
 (NativeAcceptance, LocalWebProbe, LegacyDemo) passed 0 warnings/errors;
 native Windows execution for this revision remains unverified.
+
+### Authored Worker projection, native graph projection and scoped Helper conversation (C04/C05)
+
+Actual fixed native Worker task produces a narrow direct zero-input
+int literal-return body change and its own exact source-free outline.
+The existing owner review and target-only collaboration authorize
+the combined result; one confirmed journal frame includes the body
+and Worker projection receipt. No duplicate maintenance, source
+write, compile or live provider. Reopen reconstructs the accepted
+outline; explicit native Build consumes the changed body. Native
+Blueprint public projection reads confirmed scoped graph identities,
+typed ports/output bindings, ordered/control connections, local
+types and safe intent without literals/source paths/code, and
+explicitly labels authored cells behavior-unverified. Exact original
+compound topology removal is a bounded dependency-coupled Worker
+operation with child-version proof, human effect review, no partial
+selection, group conflict and ordinary Undo; newly modified
+topologies and arbitrary structural groups remain refused.
+
+Use original native Helper ProjectContext and RememberScoped for
+private project conversation and Worker preparation. No private
+Inspect/Talk memory shortcut, always current durable project with
+common/legacy memory excluded. Explicit remember/context commands,
+a completed local mock user/reply turn persisted as one native
+project-scoped memory entry, reopening without provider replay;
+selected owning Helper context follows the original task even
+under temporary supervision. More general source generation,
+AI-generated behavior validation, Blueprint authored-cell algorithm
+outlines, generalized coupled schema/reference/contract proposals,
+editable/inherited descriptions, shared/common memory policy and real
+authorized provider integration remain open. No direct Worker chat
+or promotion, no external messages.

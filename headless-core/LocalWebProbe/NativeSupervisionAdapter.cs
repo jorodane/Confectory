@@ -12,6 +12,7 @@ internal static class NativeSupervisionAdapter
         const string owner="local-owner",chief="chief";
         string helpers=calls.HelperOpen.Invoke(System.IO.Path.Combine(storage,"helpers")),session="",agent="";
         string conversation="",conversationHelper="";
+        System.Text.Json.Nodes.JsonNode? conversationContext=null;
         bool augment=false;string augmentView="";
         System.Text.Json.Nodes.JsonNode? augmentBasis=null;
         string projectionRoot=System.IO.Path.Combine(Environment.GetEnvironmentVariable("CONFECTORY_SUPERVISION_WORK")!,"augmentation-projection");
@@ -28,6 +29,17 @@ internal static class NativeSupervisionAdapter
         }
         string Template(string id,string personality,string speciality)=>new System.Text.Json.Nodes.JsonObject{["helper"]=id,["owner"]=owner,["personality"]=personality,["speciality"]=speciality,
           ["membership"]=new System.Text.Json.Nodes.JsonObject{["kind"]="project",["projectId"]=project}}.ToJsonString();
+        System.Text.Json.Nodes.JsonNode Context(string helper){
+          var context=Json(calls.HelperProjectContext.Invoke(helpers,helper,owner,project,false));
+          if(context["projectId"]?.ToString()!=project||context["legacyMemoryExcluded"]?.GetValue<bool>()!=true)
+            throw new InvalidOperationException("Exact project memory scope required");
+          var memory=context["memory"]!.AsArray();
+          foreach(var entry in memory)
+            if(entry?["scope"]?.ToString()!="project"||entry["projectId"]?.ToString()!=project)throw new InvalidOperationException("Foreign memory refused");
+          while(memory.Count>16)memory.RemoveAt(0);
+          while(memory.Count>0&&context.ToJsonString().Length>32000)memory.RemoveAt(0);
+          return context;
+        }
         void Reply(int sequence,bool accepted,string reason){
           var profiles=Json(calls.HelperCommand.Invoke(helpers,owner,"list","{}")).AsArray();
           var tasks=new System.Collections.Generic.List<System.Text.Json.Nodes.JsonNode>();
@@ -49,7 +61,7 @@ internal static class NativeSupervisionAdapter
             var snapshot=Json(calls.AugmentSnapshot.Invoke(augmentView));
             augmentation=new{current=snapshot["current"],cards=snapshot["cards"],selections=snapshot["selections"]!.AsObject().Count};
           }
-          Console.WriteLine("SUPERVISION_STATE "+Encode(new{sequence,accepted,reason,helpers=profiles,tasks,leases,orders=tail,conversation,conversationHelper,augmentAllowed=augment,augmentBasis,augmentation,counts=Json(calls.Counts.Invoke())}));
+          Console.WriteLine("SUPERVISION_STATE "+Encode(new{sequence,accepted,reason,helpers=profiles,tasks,leases,orders=tail,conversation,conversationHelper,conversationContext,augmentAllowed=augment,augmentBasis,augmentation,counts=Json(calls.Counts.Invoke())}));
           Console.Out.Flush();
         }
         try{
@@ -72,9 +84,9 @@ internal static class NativeSupervisionAdapter
               if(action=="recruit"){
                 if(actor!=chief)throw new UnauthorizedAccessException();
                 calls.HelperRecruit.Invoke(helpers,owner,Template(team,text,extra));
-              }else if(action=="assign"||action=="assign-proposal"||action=="assign-group"){
+              }else if(action=="assign"||action=="assign-proposal"||action=="assign-source"||action=="assign-compound"||action=="assign-group"){
                 if(Json(calls.WorkerTasksList.Invoke(session)).AsArray().Count>=32)throw new InvalidOperationException("Task limit");
-                string spec=action=="assign-proposal"?Encode(new{goal=text,stage="typed scalar proposal",completion="exact confirmed worker scalar delta",
+                string spec=action=="assign-source"?Encode(new{goal=text,stage="authored source and public outline",completion="exact confirmed worker source and projection",rationale="Explicit local literal-return authoring recipe",workerTarget=command["basis"]}):action=="assign-compound"?Encode(new{goal=text,stage="dependency-coupled compound removal",completion="exact confirmed worker compound removal",rationale="Whole native compound and child dependencies",workerTarget=command["basis"]}):action=="assign-proposal"?Encode(new{goal=text,stage="typed scalar proposal",completion="exact confirmed worker scalar delta",
                   rationale="Explicit local mock Worker; no source edit",workerTarget=command["basis"]}):action=="assign-group"?Encode(new{goal=text,stage="typed independent group proposal",completion="exact confirmed worker group delta",rationale="Explicit local mock Worker; independent fields",workerTargets=command["group"]}):Encode(new{goal=text,stage="diagnostic",completion="exact diagnostic marker",rationale="Explicit local mock task"});
                 calls.WorkerTasksAssign.Invoke(session,actor,epoch,directive,team,task,spec);
               }else if(action=="start"){
@@ -83,13 +95,27 @@ internal static class NativeSupervisionAdapter
                 object Candidate(System.Text.Json.Nodes.JsonNode basis){
                   var before=basis["before"]!;return basis["type"]!.ToString() switch{
                     "int" => checked(before.GetValue<int>()+1),"bool"=>!before.GetValue<bool>(),"string"=>before.GetValue<string>()+" [worker]",
+                    "compound"=>false,
+                    "source"=>"return "+checked(int.Parse(System.Text.RegularExpressions.Regex.Match(before.GetValue<string>(),@"\A\s*return\s+(0|-?[1-9][0-9]*)\s*;\s*\z").Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture)+1).ToString(System.Globalization.CultureInfo.InvariantCulture)+";",
                     _=>throw new InvalidOperationException()};
                   }
-                if(record["specification"]?["workerTarget"] is { } basis)
-                  chunks=new[]{Encode(new{target=basis,after=Candidate(basis)})};
+                if(record["specification"]?["workerTarget"] is { } basis){
+                  var after=Candidate(basis);
+                  if(basis["type"]!.ToString()=="source"){
+                    var proof=basis["source"]!;string Hash(string value)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+                    string bodyHash=Hash((string)after);
+                    object Node(string kind,string label,string position,object[] children)=>new{kind,label,callee=(string?)null,nodeID=Hash(bodyHash+"|"+position).Substring(0,24),certainty="syntax only; behavior unverified",children};
+                    var projection=new{function=proof["function"],implementation=proof["implementation"],variant=proof["variant"],sourceVersion=basis["version"]!.GetValue<long>()+1,sourceRevision=0L,
+                      bodyHash,contractHash=proof["contractHash"],implementationHash=proof["implementationHash"],status="syntax-projected",
+                      claims=new{level="syntactic-outline",semanticReview="not-performed",behaviorValidated=false},
+                      unknowns=new[]{"callee effects and dynamic dispatch","alias/data flow","termination and determinism","concurrency and cancellation correctness","pre/postcondition satisfaction"},
+                      diagnosticCodes=Array.Empty<string>(),tree=Node("block","sequence","root",new[]{Node("return","return","root/0",Array.Empty<object>())}),truncated=false};
+                    chunks=new[]{Encode(new{target=basis,after,projection})};
+                  }else chunks=new[]{Encode(new{target=basis,after})};
+                }
                 else if(record["specification"]?["workerTargets"] is { } group)
                   chunks=new[]{Encode(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(group.AsArray(),target=>new{target,after=Candidate(target!)})))};
-                calls.WorkerTasksStart.Invoke(session,actor,epoch,directive,task,agent,Encode(new{gate=task,chunks}));
+                calls.WorkerTasksStart.Invoke(session,actor,epoch,directive,task,agent,Encode(new{gate=task,chunks,context=Context(record["ownerHelper"]!.GetValue<string>())}));
               }else if(action=="release"){
                 var current=Json(calls.WorkerTasksInspect.Invoke(session,task));var lease=Json(calls.WorkerTasksLease.Invoke(session,current["ownerHelper"]!.GetValue<string>()));
                 if(lease["controller"]!.ToString()!=actor||lease["epoch"]!.GetValue<long>()!=epoch||!lease["connected"]!.GetValue<bool>()||current["status"]!.ToString()!="running")
@@ -136,17 +162,32 @@ internal static class NativeSupervisionAdapter
                     }
                   }else calls.AugmentCommand.Invoke(augmentView,actor,"skip-current",Encode(new{commandID=directive,expectedBatch=other,reason=text}));
                 }
+              }else if(action=="remember-project"){
+                if(other.Length==0||string.IsNullOrWhiteSpace(text))throw new ArgumentException();
+                _=Context(actor);
+                calls.HelperRememberScoped.Invoke(helpers,actor,owner,"memo-"+other,"project",project,text);
+                conversationHelper=actor;conversation="";conversationContext=Context(actor);
+              }else if(action=="context"){
+                var context=Context(actor);conversationHelper=actor;conversation="";conversationContext=context;
               }else if(action=="talk"){
-                string run=calls.HelperTalk.Invoke(helpers,actor,owner,agent,directive,text);
+                if(string.IsNullOrWhiteSpace(text)||text.Length>512)throw new ArgumentException("Bounded local conversation");
+                var context=Context(actor);
+                string run=calls.AgentStart.Invoke(agent,"helper:"+actor+":"+directive,Encode(new{kind="helper-chat",helper=actor,message=text,context}));
+                string? reply=null;
                 try{
                   var result=new System.Text.StringBuilder();var wait=System.Diagnostics.Stopwatch.StartNew();
                   while(wait.ElapsedMilliseconds<3000){
                     var poll=Json(calls.AgentPoll.Invoke(run));
                     foreach(var e in poll["events"]!.AsArray())if(e!["kind"]!.ToString()=="delta")result.Append(e["text"]!.GetValue<string>());
-                    if(poll["state"]!.ToString()=="completed"){conversation=result.ToString();conversationHelper=actor;break;}
+                    if(poll["state"]!.ToString()=="completed"){reply=result.ToString();break;}
                     System.Threading.Thread.Sleep(5);
                   }
                 }finally{calls.AgentCloseRun.Invoke(run);}
+                if(reply is null)throw new InvalidOperationException("Incomplete conversation not persisted");
+                string turn=Encode(new{kind="helper-turn",message=text,reply});
+                if(turn.Length>2048)throw new InvalidOperationException("Conversation entry exceeds native memory bound");
+                calls.HelperRememberScoped.Invoke(helpers,actor,owner,"chat-"+directive,"project",project,turn);
+                conversation=reply;conversationHelper=actor;conversationContext=Context(actor);
               }else if(action!="refresh")throw new ArgumentException();
             }catch(UnauthorizedAccessException){ok=false;reason="authority refused";}
             catch(ArgumentException){ok=false;reason="invalid operation";}

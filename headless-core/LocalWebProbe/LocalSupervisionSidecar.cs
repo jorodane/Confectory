@@ -43,6 +43,12 @@ internal static class LocalSupervisionSidecar
         string manifest=Text("Supervision.fixture.project.cpack").Replace("../../packs/","packs/").Replace("../../targets/dotnet/","target/");
         var declarations=new List<string>();
         string main=Text("Supervision.fixture.Main.celem"),body=Text("Supervision.fixture.MainBody.celem");
+        // Project conversations must not use the private Helper.Talk
+        // shortcut. ProjectContext is the native scoped-memory boundary.
+        body=string.Join("\n",body.Split('\n').Where(line=>!line.StartsWith("import Confectory.Helper::Talk ",StringComparison.Ordinal)&&
+            !line.StartsWith("import Confectory.Helper::Inspect ",StringComparison.Ordinal)&&!line.StartsWith("import Confectory.Helper::Remember ",StringComparison.Ordinal)));
+        body=body.Replace("body common \"MainBody.csbody\";","import Confectory.Helper::ProjectContext as HelperProjectContext (string,string,string,string,bool) -> string;\n"+
+            "import Confectory.Helper::RememberScoped as HelperRememberScoped (string,string,string,string,string,string,string) -> void;\nbody common \"MainBody.csbody\";");
         var bindings=new List<string>();
         foreach(var pack in NativeAugmentProjection.Packs)
             declarations.Add($"registry {pack.Namespace} \"packs/{pack.Folder}/pack.cpack\"; dependency {pack.Namespace} version \"0.1.0\";");
@@ -66,7 +72,7 @@ internal static class LocalSupervisionSidecar
         // Original deterministic gate provider, with only an explicit
         // local Helper conversation response added. No external IO.
         var fixtureProvider=Text("Supervision.fixture.Provider.csbody").Replace(
-            "var chunks=request[\"chunks\"]", "if(request[\"kind\"]?.GetValue<string>()==\"helper-chat\"){if((int)state[1]>0)return \"{\\\"kind\\\":\\\"completed\\\"}\";state[1]=1;return new System.Text.Json.Nodes.JsonObject{[\"kind\"]=\"delta\",[\"text\"]=\"Local mock reply: \"+request[\"message\"]!.GetValue<string>()}.ToJsonString();}var chunks=request[\"chunks\"]");
+            "var chunks=request[\"chunks\"]", "if(request[\"kind\"]?.GetValue<string>()==\"helper-chat\"){if((int)state[1]>0)return \"{\\\"kind\\\":\\\"completed\\\"}\";state[1]=1;return new System.Text.Json.Nodes.JsonObject{[\"kind\"]=\"delta\",[\"text\"]=\"Local mock reply: \"+request[\"message\"]!.GetValue<string>()+\" [project entries: \"+request[\"context\"]![\"memory\"]!.AsArray().Count+\"]\"}.ToJsonString();}var chunks=request[\"chunks\"]");
         Write(root,"Provider.csbody",fixtureProvider);
         Write(root,"Policy.csbody",Text("Supervision.fixture.Policy.csbody").Replace("10000","120000"));
         string verify=Text("Supervision.fixture.Verifier.csbody");
@@ -76,6 +82,12 @@ internal static class LocalSupervisionSidecar
               if(!evidence.StartsWith("confirmed:",StringComparison.Ordinal)||!long.TryParse(evidence.Substring(10),out long r)||r<=0)return false;
               var deltas=System.Text.Json.Nodes.JsonNode.Parse(progress)?.AsArray();var targets=spec["workerTargets"]!.AsArray();
               return deltas is not null&&targets.Count==deltas.Count&&System.Linq.Enumerable.All(System.Linq.Enumerable.Zip(targets,deltas),pair=>System.Text.Json.Nodes.JsonNode.DeepEquals(pair.First,pair.Second?["target"])&&pair.Second?["after"] is not null);
+            }
+            if(spec["completion"]?.ToString() is "exact confirmed worker source and projection" or "exact confirmed worker compound removal"){
+              if(!evidence.StartsWith("confirmed:",StringComparison.Ordinal)||!long.TryParse(evidence.Substring(10),out long revision)||revision<=0)return false;
+              var delta=System.Text.Json.Nodes.JsonNode.Parse(progress);
+              return delta is not null&&System.Text.Json.Nodes.JsonNode.DeepEquals(delta["target"],spec["workerTarget"])&&delta["after"] is not null&&
+                (spec["completion"]!.ToString()=="exact confirmed worker source and projection"?delta["projection"] is not null:delta["projection"] is null);
             }
             if(spec["completion"]?.ToString()=="exact confirmed worker scalar delta"){
               if(!evidence.StartsWith("confirmed:",StringComparison.Ordinal)||!long.TryParse(evidence.Substring(10),out long revision)||revision<=0)return false;
@@ -93,6 +105,10 @@ internal static class LocalSupervisionSidecar
                binding.Implementation!="Example.Supervision::"+provider.Name||
                plan.Bindings.Values.Any(candidate=>candidate.Function==provider.Function&&candidate.Implementation!=binding.Implementation))
                 throw new InvalidDataException("Fixed Augment provider binding not proven");
+        foreach(string function in new[]{"ProjectContext","RememberScoped"})
+            if(!plan.Bindings.TryGetValue(new("Example.Supervision::Main","Confectory.Helper::"+function),out var scoped)||
+                scoped.Implementation!="Confectory.Helper::"+function+"Body")
+                throw new InvalidDataException("Native scoped Helper binding not proven");
         var report=builder.Build("");
         var command=report["run"]!.AsArray().Select(n=>n!.GetValue<string>()).ToArray();
         var launch=new ProcessStartInfo(command[0]){UseShellExecute=false,CreateNoWindow=true};

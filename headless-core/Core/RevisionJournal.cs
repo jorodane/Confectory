@@ -8,7 +8,10 @@ namespace Confectory.Headless.Core;
 public sealed record RevisionTarget(string ObjectId, string FieldId);
 public sealed record RevisionValue(long Version, JsonElement Value);
 public sealed record RevisionChange(RevisionTarget Target, long BaseVersion, JsonElement Value);
-public sealed record RevisionWorkerOrigin(string Task,string Worker,string Helper,string Review);
+public sealed record RevisionWorkerDependency(RevisionTarget Target,long Version);
+public sealed record RevisionWorkerOrigin(string Task,string Worker,string Helper,string Review,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] JsonElement? Projection=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerDependency[]? Dependencies=null);
 public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerOrigin? WorkerOrigin=null);
 public sealed record RevisionHistoryChange(RevisionTarget Target, RevisionValue? Before, RevisionValue After);
@@ -181,6 +184,13 @@ public sealed class RevisionJournal
         if(commit.WorkerOrigin is { } origin&&
             (commit.Author!="owner"||commit.Changes.Length>8||!Identity(origin.Task)||!Identity(origin.Helper)||
                 !Guid.TryParseExact(origin.Worker,"N",out _)||!Guid.TryParseExact(origin.Review,"N",out _)||workerCommits.ContainsKey(origin.Worker)))return false;
+        if(commit.WorkerOrigin is { } authored)
+        {
+            if(authored.Projection is { } artifact&&(commit.Changes.Length!=1||commit.Changes[0]?.Target?.FieldId.StartsWith("body:",StringComparison.Ordinal)!=true||
+                artifact.ValueKind!=JsonValueKind.Object||artifact.GetRawText().Length>240000||authored.Dependencies is not null))return false;
+            if(authored.Dependencies is { } dependencies&&(commit.Changes.Length!=1||dependencies.Length is <1 or >32||dependencies.Any(d=>d?.Target is null||d.Target.ObjectId!=commit.Changes[0]?.Target?.ObjectId||d.Target==commit.Changes[0]?.Target||!state.TryGetValue(d.Target,out var current)||current.Version!=d.Version)||
+                dependencies.Select(d=>d.Target).Distinct().Count()!=dependencies.Length))return false;
+        }
         var targets = new HashSet<RevisionTarget>();
         foreach (var change in commit.Changes)
         {
@@ -220,13 +230,17 @@ public sealed class RevisionJournal
         }
     }
 
+    static bool SameOrigin(RevisionWorkerOrigin? left,RevisionWorkerOrigin? right)=>
+        left is null?right is null:right is not null&&left.Task==right.Task&&left.Worker==right.Worker&&left.Helper==right.Helper&&left.Review==right.Review&&
+        (left.Projection is null?right.Projection is null:right.Projection is { } artifact&&JsonElement.DeepEquals(left.Projection.Value,artifact))&&
+        (left.Dependencies??[]).SequenceEqual(right.Dependencies??[]);
     // The caller serializes access. Authorization and proposal negotiation take place before this boundary.
     public RevisionCommit Commit(Guid id, string author, IReadOnlyList<RevisionChange> changes,RevisionWorkerOrigin? workerOrigin=null)
     {
         if (uncertain) throw new IOException("Journal requires restart");
         if (commits.TryGetValue(id, out var existing))
         {
-            if (existing.Author != author || existing.WorkerOrigin!=workerOrigin || existing.Changes.Length != changes.Count ||
+            if (existing.Author != author || !SameOrigin(existing.WorkerOrigin,workerOrigin) || existing.Changes.Length != changes.Count ||
                 !existing.Changes.Zip(changes).All(pair => pair.First.Target == pair.Second.Target &&
                     pair.First.BaseVersion == pair.Second.BaseVersion &&
                     JsonElement.DeepEquals(pair.First.Value, pair.Second.Value)))

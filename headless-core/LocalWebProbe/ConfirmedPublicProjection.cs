@@ -26,6 +26,8 @@ internal sealed class ConfirmedPublicProjection : IDisposable
     readonly Dictionary<RevisionTarget,HashSet<string>> publicCalls=[];
     readonly Dictionary<string,HashSet<Key>> declarationTargets=new(StringComparer.Ordinal);
     readonly HashSet<Key> pending=[];
+    readonly HashSet<Key> mockAuthoring=[];
+    readonly Dictionary<Key,JsonElement> workerArtifacts=[];
     readonly HashSet<Key> unsupported=[];
     readonly TargetJournalDirectory directory;
     readonly string identity;
@@ -93,6 +95,7 @@ internal sealed class ConfirmedPublicProjection : IDisposable
                 var key=new Key(feature.Element.Id,provider.Id,variant);
                 result.inputs.Add(key,new(key.Function,key.Implementation,key.Variant,feature.Text,text,field.Value.GetString()!,1,0));
                 result.bodyTargets.Add(target,key);
+                if(contract.Args.Count==0&&contract.Return=="int")result.mockAuthoring.Add(key);
                 result.publicCalls.Add(target,provider.Imports.Values.Select(import=>import.Id).ToHashSet(StringComparer.Ordinal));
                 foreach(string declaration in new[]{key.Function,key.Implementation})
                 {
@@ -158,6 +161,25 @@ internal sealed class ConfirmedPublicProjection : IDisposable
         }
         catch{file.Dispose();file=null;throw;}
     }
+    internal WorkerSourceProof? WorkerProof(RevisionTarget target)
+    {
+        if(!bodyTargets.TryGetValue(target,out var key)||unsupported.Contains(key)||!mockAuthoring.Contains(key))return null;
+        var input=inputs[key];
+        return WorkerSourceRecipe.TryNext(input.Body,out _)?new(input.Function,input.Implementation,input.Variant,Hash(input.Contract),Hash(input.Provider)):null;
+    }
+    internal bool ValidateWorkerCommit(RevisionCommit commit)
+    {
+        if(commit.WorkerOrigin is not { } origin)return true;
+        var authored=commit.Changes.Where(change=>change.Target.FieldId.StartsWith("body:",StringComparison.Ordinal)).ToArray();
+        if(authored.Length==0)return origin.Projection is null;
+        if(authored.Length!=1||commit.Changes.Length!=1||origin.Projection is not { } artifact)return false;
+        var change=authored[0];
+        if(WorkerProof(change.Target) is not { } proof||!bodyTargets.TryGetValue(change.Target,out var key))return false;
+        var before=inputs[key];
+        return before.Version==change.BaseVersion&&WorkerSourceRecipe.TryNext(before.Body,out var expected)&&
+            change.Value.ValueKind==JsonValueKind.String&&change.Value.GetString()==expected&&
+            ValidArtifact(change.Target,artifact)&&JsonElement.DeepEquals(WorkerSourceRecipe.Projection(proof,expected,change.BaseVersion+1),artifact);
+    }
     internal bool Observe(RevisionCommit commit)
     {
         bool queued=false;
@@ -167,9 +189,17 @@ internal sealed class ConfirmedPublicProjection : IDisposable
             if(bodyTargets.TryGetValue(change.Target,out var key))
             {
                 var prior=inputs[key];inputs[key]=prior with{Body=change.Value.GetString()!,Version=change.BaseVersion+1,Revision=commit.Revision};
-                // A native Worker-authored future body must carry its own
-                // projection; never recruit duplicate maintenance.
-                if(commit.WorkerOrigin is null&&!unsupported.Contains(key)){pending.Add(key);queued=true;}
+                workerArtifacts.Remove(key);
+                // A Worker authored body and its matching source-free
+                // artifact are one confirmed journal transaction.
+                if(commit.WorkerOrigin?.Projection is { } supplied)
+                {
+                    var node=JsonNode.Parse(supplied.GetRawText())!.AsObject();
+                    node["sourceRevision"]=commit.Revision;
+                    workerArtifacts[key]=JsonSerializer.SerializeToElement(node);
+                    pending.Remove(key);
+                }
+                else if(commit.WorkerOrigin is null&&!unsupported.Contains(key)){pending.Add(key);queued=true;}
                 else pending.Remove(key);
             }
             else if(declarationTargets.TryGetValue(change.Target.ObjectId,out var affected))
@@ -186,6 +216,7 @@ internal sealed class ConfirmedPublicProjection : IDisposable
     static RevisionTarget Target(Input input)=>new(input.Implementation,"body:"+input.Variant);
     JsonElement? Artifact(Input input)
     {
+        if(workerArtifacts.TryGetValue(new(input.Function,input.Implementation,input.Variant),out var supplied)&&Current(input,supplied))return supplied;
         if(blocked||store is null||!store.Contains(Target(input)))return null;
         var value=store.Get(Target(input)).Value;
         return Current(input,value)?value:null;
@@ -241,6 +272,7 @@ internal sealed class ConfirmedPublicProjection : IDisposable
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidOperationException){blocked=true;return false;}
     }
+    internal object? Metadata(string id)=>metadata.TryGetValue(id,out var help)&&!(externalMetadataChanged&&externalMetadata.Contains(id))?help:null;
     internal object Read(Request request,Func<string,bool> visible)
     {
         if(!visible(request.Id)||externalMetadataChanged&&externalMetadata.Contains(request.Id)||!metadata.TryGetValue(request.Id,out var help))throw new InvalidOperationException("Public declaration unavailable");
@@ -250,7 +282,7 @@ internal sealed class ConfirmedPublicProjection : IDisposable
         if(!visible(id.Implementation)||!inputs.TryGetValue(id,out var input))throw new InvalidOperationException("Admitted variant unavailable");
         var artifact=unsupported.Contains(id)?null:Artifact(input);
         return new{metadata=help,sourceVersion=input.Version,sourceRevision=input.Revision,
-            status=blocked?"cache-blocked":unsupported.Contains(id)?"contract-changed":artifact is not null?"current":pending.Contains(id)?"pending":"not-projected",artifact};
+            status=unsupported.Contains(id)?"contract-changed":artifact is not null?"current":blocked?"cache-blocked":pending.Contains(id)?"pending":"not-projected",artifact};
     }
     public void Dispose()=>file?.Dispose();
 }

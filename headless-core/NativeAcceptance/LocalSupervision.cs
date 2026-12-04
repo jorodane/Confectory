@@ -72,6 +72,9 @@ sealed partial class Scenarios
             That((await p.Eval(Runtime+".augmentAllowed"))!.GetValue<bool>(),"Chief Augment authorization denied");
             await Command(p,"augment",actor:"foreman",accept:false);
             That((await p.Eval("!"+Runtime+".augmentAllowed"))!.GetValue<bool>(),"Ordinary Helper gained Augment authority");
+            await Command(p,"remember-project",actor:"foreman",other:"note",text:"Only this Helper's project note");
+            await Command(p,"remember-project",actor:"foreman",other:"note",text:"Only this Helper's project note");
+            await Command(p,"remember-project",actor:"foreman",other:"note",text:"conflicting note",accept:false);
             await Command(p,"start",actor:"foreman",team:"foreman",task:"work",epoch:1);
             string worker=(await p.Eval(Task("work")+".worker")).S(),run=(await p.Eval(Task("work")+".run")).S();
             await Command(p,"detach",actor:"foreman",team:"foreman",epoch:1,text:"unreachable");
@@ -92,8 +95,15 @@ sealed partial class Scenarios
             await Command(p,"start",actor:"chief",team:"chief",task:"chief-task",epoch:1);
             await Complete(p,"chief","chief","chief-task",1);
             await Command(p,"verify",actor:"chief",team:"chief",task:"chief-task",epoch:1);
+            var taskStore=Parse(File.ReadAllText(Path.Combine(store,"supervision","tasks","tasks.json")));
+            var workerRequest=Parse(taskStore["tasks"]!["work"]!["executionRequest"].S());
+            var chiefRequest=Parse(taskStore["tasks"]!["chief-task"]!["executionRequest"].S());
+            That(workerRequest["input"]?["context"]?["memory"]!.AsArray().Any(m=>m?["memoryID"].S()=="memo-note")==true&&
+                chiefRequest["input"]?["context"]?["memory"]!.AsArray().Count==0,"Worker dispatch did not use owning Helper scoped context");
+            await Command(p,"context",actor:"chief");
+            That((await p.Eval(Runtime+".conversationContext.helper==='chief'&&"+Runtime+".conversationContext.memory.length===0"))!.GetValue<bool>(),"Other Helper memory leaked");
             await Command(p,"talk",actor:"foreman",text:"Local question");
-            That((await p.Eval(Runtime+".conversationHelper==='foreman'&&"+Runtime+".conversation.includes('Local question')&&"+Runtime+".tasks.length===3&&"+Runtime+".counts.open===3"))!.GetValue<bool>(),"Helper Talk or native execution lineage differs");
+            That((await p.Eval(Runtime+".conversationHelper==='foreman'&&"+Runtime+".conversation.includes('Local question')&&"+Runtime+".tasks.length===3&&"+Runtime+".counts.open===3&&"+Runtime+".conversation.includes('project entries: 1')&&"+Runtime+".conversationContext.memory.length===2"))!.GetValue<bool>(),"Helper Talk or native execution lineage differs");
             // Worker result verification never commits project data.
             That(Frames(store).Count==0,"Native mock task implicitly changed project");
             long traceOffset=host.Trace is null?0:new FileInfo(host.Trace).Length;
@@ -114,8 +124,12 @@ sealed partial class Scenarios
             await using var p=await Owner(host);await Ready(p);
             That((await p.Eval(Task("work")+".status==='completed'&&"+Task("chief-task")+".status==='completed'&&"+Task("second")+".status==='ready'&&"+
                 Runtime+".leases.foreman.epoch===3&&"+Runtime+".counts.open===0"))!.GetValue<bool>(),"Restart lost native tasks or replayed provider calls");
+            await Command(p,"context",actor:"foreman");
+            That((await p.Eval(Runtime+".conversationContext.memory.length===2&&"+Runtime+".conversationContext.memory.every(m=>m.scope==='project')&&document.querySelector('#helper-context').textContent.includes('Local question')&&"+Runtime+".counts.open===0"))!.GetValue<bool>(),"Scoped private conversation did not reopen without provider replay");
+            string worker=(await p.Eval(Task("work")+".worker")).S();
+            await Command(p,"talk",actor:worker,text:"No direct Worker chat",accept:false);
             await Command(p,"close");Same(source,original);
         }
-        pass("owner-visible participant audit and actual native local Helper/Agent/WorkerTasks mock sidecar, chief own Worker and exclusive Augment authority, ordinary supervision, unreachable refusal and explicit temporary epoch recovery retaining live lineage, review/reject/verify, original handoff, Helper-only conversation, project Save isolation and no restart replay");
+        pass("owner-visible participant audit and actual native local Helper/Agent/WorkerTasks mock sidecar, chief own Worker and exclusive Augment authority, ordinary supervision, unreachable refusal and explicit temporary epoch recovery retaining live lineage, review/reject/verify, original handoff, Helper-only scoped durable conversation and memory, project Save isolation and no restart replay");
     }
 }

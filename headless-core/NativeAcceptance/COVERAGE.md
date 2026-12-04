@@ -1139,3 +1139,19 @@ Native Windows runtime is unverified.
   input and unrelated data do not enter the callback, invalid syntax
   diagnostic, restart and explicit opt-in automatic local callback
   on confirmed body Save only. No external provider or semantic proof.
+
+- `worker-source-graph`: actual native same-task authored literal C#
+  body and exact source-free outline; two-context closed-peer rebuttal
+  and consent, one confirmed body+projection receipt, no duplicate
+  maintenance even opted in, typed source-free native Blueprint
+  identities/entry/edges/output/return, cross-graph identity separation,
+  child dependency staleness, whole compound removal with no partial
+  option and grouped Undo after restart preserving the latest confirmed
+  child, source bytes unchanged and explicit real native Build/Run
+  observes both removed/restored state.
+- Extended `local-supervision`: original native scoped ProjectContext
+  in Worker request and private Helper conversation, explicit memory
+  idempotency and conflict, isolation of other Helpers, actual scoped
+  mock reply, persisted user/reply turn reopened without provider
+  execution, direct Worker chat refusal and existing guest authority
+  refusal. No real model or cross-project memory.

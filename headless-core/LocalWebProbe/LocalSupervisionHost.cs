@@ -51,8 +51,8 @@ internal sealed class LocalSupervisionHost : IAsyncDisposable
     {
         if(request.ExpectedSequence<0||request.Epoch<0||!Identity(request.Actor)||!Identity(request.Team)||!Identity(request.Task)||!Identity(request.Other)||
             request.Text is not {Length:<=1024}||request.Extra is not {Length:<=128}||request.Target is not {Length:<=512}||request.Field is not {Length:<=128}||
-            (request.Action is "assign-proposal" or "augment-open" or "augment-reroll" or "augment-select")!=(basis is not null)||(request.Action=="verify-proposal")!=(verifiedRevision is not null)||(request.Action=="assign-group")!=(group is not null)||
-            request.Action is not ("recruit" or "assign" or "assign-proposal" or "assign-group" or "verify-proposal" or "start" or "release" or "verify" or "reject" or "cancel" or "detach" or "recover" or "handoff" or "augment" or "augment-open" or "augment-reroll" or "augment-select" or "augment-skip" or "talk" or "refresh" or "close"))
+            (request.Action is "assign-proposal" or "assign-source" or "assign-compound" or "augment-open" or "augment-reroll" or "augment-select")!=(basis is not null)||(request.Action=="verify-proposal")!=(verifiedRevision is not null)||(request.Action=="assign-group")!=(group is not null)||
+            request.Action is not ("recruit" or "assign" or "assign-proposal" or "assign-source" or "assign-compound" or "assign-group" or "verify-proposal" or "start" or "release" or "verify" or "reject" or "cancel" or "detach" or "recover" or "handoff" or "augment" or "augment-open" or "augment-reroll" or "augment-select" or "augment-skip" or "talk" or "context" or "remember-project" or "refresh" or "close"))
             return Results.BadRequest(new{error="Bounded native supervision command required"});
         lock(gate)
         {
