@@ -81,7 +81,7 @@ the previous narrow scope's evidence and regression are known.
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval and nominal information value binding/manual compound inputs; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
-| B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
+| B07 material/resource files and folders — V6 | Partial verified local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Folder classification/name/move/delete/Undo and richer renderers, native legacy resource migration/export and runtime material consumption; separate guest permissions and actual native OS drop/download. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
@@ -1751,3 +1751,27 @@ Finder and field editing, resource import, explicit console-approved
 Run and source-offline/restart behavior are documented in
 [Counter Studio](examples/CounterStudio/README.md). The managed
 asset journal is not an execution input.
+
+
+Validation of local checkpoint `1e8bb1a7`: focused actual editor
+example **PASS**, 70.5 s. Final uninterrupted Linux NativeAcceptance
+**82 PASS**, 4229.6 s, 210 descendants reaped and 0 remaining.
+Includes actual new resource import/receipt replay, source-offline
+reopen and invalid occupant refusal, exact confirmed sample Run
+(`Counter: 9`) while Count 99 remains a local unconfirmed input.
+All four final win-x64 assembly builds succeeded with zero warnings
+and errors; native Windows runtime not executed.
+
+Final Linux performance 15/405 objects: warm reopen median
+4.45/3.95 ms, six parallel editable 60.65/70.45 ms, durable ack
+10.3/9.4 ms (p95 2285.4/994.8 ms), peer visible 156.05/167.1 ms,
+same 226-byte confirmed delta and 132-byte Save response. Linux
+syscall audit passed, zero compiler/project DLL/original-source
+opens after readiness. Separate samples, not a paired gain claim.
+Evidence:
+`/tmp/confectory-native-approved-407ff6c75f4046ada5305cc10245d4bf/status.json`;
+`/tmp/confectory-native-approved-75aca22de0d546b0b40b171d99ebc9eb/status.json`;
+`/tmp/confectory-native-approved-75aca22de0d546b0b40b171d99ebc9eb/integrated-performance.json`;
+`/tmp/confectory-resource-example-win-builds.log`.
+The remote Windows targeted rerun milestone `00ae4630` remains
+intentionally unchanged; this work is local only.
