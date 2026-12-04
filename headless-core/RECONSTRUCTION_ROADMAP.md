@@ -1797,3 +1797,26 @@ Evidence:
 `/tmp/confectory-resource-example-win-builds.log`.
 The remote Windows targeted rerun milestone `00ae4630` remains
 intentionally unchanged; this work is local only.
+
+#### B07 folder and native source package acceptance
+
+Local implementation checkpoint `9b21a21b050c0672da1ac801cdfefc89e43dcd29`.
+The new native `--section=resource-layout` passed 2 groups in 73.6 s
+on Linux Chromium, including active asset tampering with an unchanged
+receipt, exact no-overwrite refusal, new managed history, and explicit
+host-approved restored Counter Studio Run (`Counter: 7`).
+Full uninterrupted native C# acceptance completed with 84 PASS lines in
+3615.9 s (Linux Chromium, 213 owned descendants reaped, 0 remaining).
+Evidence: `/tmp/confectory-native-approved-e505d68d973b4511bcdf645ef5675c30`
+(`acceptance.log`, `status.json`, `integrated-performance.json`).
+Four Release win-x64 cross-builds (NativeAcceptance, LocalWebProbe,
+LegacyDemo, AgentVersionFixture) succeeded with 0 warnings/errors.
+No native Windows execution of this change yet.
+
+The separate integrated performance check for 15/405 objects retains
+226-byte median journal frames, warm reopen medians 4.85/4.05 ms and
+durable save ack medians 9.95/8.50 ms; p95 ack 888.6/2689.9 ms shows
+substantial outliers. Linux syscall audit reports 0 original source
+opens, compiler execve and project DLL opens after readiness for both.
+Those are integrated scalar-edit timings, not resource layout or package
+export benchmarks. Remote Windows rerun milestone remains untouched.
