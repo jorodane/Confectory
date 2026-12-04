@@ -1042,3 +1042,23 @@ with structural dependencies, multi-project participant management
 and real local-network transport with an approved security model.
 C03 recovery and history remain their own boundary. Do not add
 external provider or Internet collaboration prematurely.
+
+Validation of `1e3cc382`: final focused native browser participant
+lifecycle and exact owner Build/Run **PASS** (52.0 s). Initial
+focused assertion identified a dirty field retaining its internal
+write flag after downgrade; the field is now explicitly nonwritable
+until authorized reconnect, with parked draft retained. Owner
+identity binds the immutable baseline and journal scope rather than
+a separate optional marker. Full uninterrupted Linux NativeAcceptance
+**70 PASS**, 1916.8 s, 167 descendants reaped, zero remaining.
+NativeAcceptance, LocalWebProbe and LegacyDemo win-x64 cross-builds
+passed, zero warnings/errors. Native Windows execution not claimed.
+Linux syscall audit: zero original source reads, compiler execve
+and project DLL opens in ordinary edits. 15/405 object medians:
+first editable 23.05/24.4ms, six parallel 39.55/59.5ms,
+warm reopen 4.75/3.35ms, durable ack 5.1/6.3ms
+(p95 885.2/796.5ms), peer visible 170.45/178.7ms, 226-byte
+journal frame, 132-byte response, 0 warm-open response bytes.
+Independent regression sample; not a paired speedup claim.
+Evidence: `/tmp/confectory-native-approved-30e08aafa7eb423d946a39626c762529/status.json`
+and `integrated-performance.json` in the same directory.
