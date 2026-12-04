@@ -102,7 +102,7 @@ the previous narrow scope's evidence and regression are known.
 | ID | Reconstructed status | Completion gate |
 |---|---|---|
 | D01 remote authenticated collaboration | Open, no production transport. | Approved identity/authentication, encrypted transport, service/project/role security, durable replay/reconnect, conflict and permission tests outside loopback. No automatic internet exposure. |
-| D02 Agent/AI integration, Helper/Worker | Open new integration; legacy agent-codex/responses and AI docs are references. | Explicit service consent and account connection, correct scopes/drafts, tool intent, rate/cost/usage and error handling; optional offline remains. No model/service call without authorization. |
+| D02 Agent/AI integration, Helper/Worker | Partial owner-private independent native Codex/Responses profile configuration, explicit bounded version-only installed CLI check, owned fixture protocol and local mock binding; no live external authority. | Explicit service consent and account connection, correct scopes/drafts, tool intent, rate/cost/usage and error handling; optional offline remains. No model/service call without authorization. |
 | D03 external sharing, marketplace and pack publication/install | Open; legacy pack-manager/plugin metadata and MOD_EXTENSION docs. | Signed/approved source identity, permissions, explicit install/export/publish, reversible version/ownership gates. Unsettled mod loader policy remains decision, not invented. |
 | D04 actual distribution/native device/hosted service | Authorization/environment gate. | Windows native full suite, Linux desktop, Android signing/install and browser deployment as applicable, packaging/upgrade/rollback. No development push to main or deployment without explicit authorization. |
 
@@ -1298,3 +1298,34 @@ peer visibility 175.95/181.3 ms, 226-byte ordinary frames;
 durable ack p95 833.1/847.6 ms. Linux-only measurement.
 NativeAcceptance, LocalWebProbe, LegacyDemo win-x64 cross-builds
 passed 0 warnings/errors; Windows native runtime remains unverified.
+
+
+### Independent Agent profiles and offline connection lifecycle (D02)
+
+The native AIConnection and inherited Codex/Responses configuration
+declarations supply the public connection-method/settings metadata.
+An optional host-private profile journal is independent of project
+stores and can be opened with zero projects. Save stores only typed
+public setting values, credential binding names and installation IDs.
+An explicit bounded, cancellable check uses a host-approved exact
+native CLI executable for version only, or an owned protocol fixture.
+No secret resolution, account read, login/device flow, live provider
+request, tool execution or project content transfer is authorized.
+The fixture's initialize/config-read and MCP/plugin refusal are
+not a claim of live Codex protocol compatibility. Recorded supported
+version is historical, not a current provider support promise.
+
+Connection evidence is revision-specific, expiring and session-only;
+disconnect/cancel and stale-result suppression are separate from
+configuration persistence. Explicit current fixed local mock binding
+is required to start native creator-only Helper supervision in the
+opt-in host configuration. Active bound supervision fences changes.
+The guest cannot see private profiles, and ordinary project saves
+remain unaffected. Remaining D02: actual owner-approved installed
+protocol compatibility, explicit account/device authentication,
+credential storage/resolution policy, effective configuration/model
+and MCP/tool permission, separately authorized per-request project
+content and usage, real provider conversation/task integration and
+native platform verification. Do not restore shared private sockets,
+assume receipt means a Helper reply, or start live execution from
+settings save.

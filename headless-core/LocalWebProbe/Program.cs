@@ -6,6 +6,10 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if(args is ["--agent-offline-fixture",var offlineMode,var offlineAction])
+{
+    await AgentOfflineProbe.Fixture(offlineMode,offlineAction);return;
+}
 if(args is ["--local-supervision-sidecar",var nativeWork,var nativeStore,var nativeProject])
 {
     LocalSupervisionSidecar.Run(nativeWork,nativeStore,nativeProject);

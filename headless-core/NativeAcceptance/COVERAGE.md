@@ -1155,3 +1155,16 @@ Native Windows runtime is unverified.
   mock reply, persisted user/reply turn reopened without provider
   execution, direct Worker chat refusal and existing guest authority
   refusal. No real model or cross-project memory.
+
+- `agent-connections`: owner-private independent native provider/method
+  catalog opened without any project, profile revisions and local draft
+  retention, exact host-approved installation ID, actual owned
+  version-only executable in empty private environment, modified
+  executable refusal, deterministic protocol fixture initialization,
+  MCP refusal, unsupported version, bounded timeout/cancel and stale
+  result, credential-reference validation, inactive method settings,
+  restart configuration without receipts/bindings, creator-only local
+  mock binding and actual native scoped Helper conversation, active
+  profile fencing, guest denial and original project bytes unchanged.
+  No actual installed external provider, account, model or network
+  request is tested or authorized.

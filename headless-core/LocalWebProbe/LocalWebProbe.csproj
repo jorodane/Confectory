@@ -4,6 +4,15 @@
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="TrustedSample/**/*;BlueprintSample/**/*" />
+    <EmbeddedResource Include="../../packs/ai-connection/Configuration.celem;../../packs/ai-connection/Connection.celem">
+      <LogicalName>AgentDeclarations.ai-connection.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/agent-codex/Settings.celem;../../packs/agent-codex/Connection.celem">
+      <LogicalName>AgentDeclarations.agent-codex.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/agent-responses/Settings.celem;../../packs/agent-responses/Connection.celem">
+      <LogicalName>AgentDeclarations.agent-responses.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/agent/*.cpack;../../packs/agent/*.celem;../../packs/agent/*.csbody">
       <LogicalName>Supervision.agent.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

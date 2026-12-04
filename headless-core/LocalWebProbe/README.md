@@ -4580,3 +4580,82 @@ Additional focused acceptance:
 dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-source-graph
 dotnet run --project headless-core/NativeAcceptance -c Release -- --section=local-supervision
 ```
+
+#### Project-independent Agent connection settings (offline gate)
+
+The existing loopback `--local-project-home` catalog may include an
+optional owner-private configuration, independently of project roots
+and project revision journals:
+
+```json
+{
+  "projects": [],
+  "agentConnections": {
+    "store": "/absolute/private/agent-profiles",
+    "installations": []
+  }
+}
+```
+
+Use an absolute native path on Windows too, with normal JSON escaping.
+The store is a new private journal directory or a previously initialized
+one, disjoint from all admitted project, source, pack and working roots.
+The host may supply a bounded list of installations, each with `id`,
+`label`, absolute `executable` (native `codex` or `codex.exe`) and
+lowercase SHA-256 `sha256`. Only the host operator supplies this catalog;
+the browser sees installation IDs/labels/kinds, not paths or digests.
+There is no executable discovery, download, or package installation.
+The optional `fixtureMode` is restricted to the exact current
+LocalWebProbe assembly and owned acceptance modes, not a general
+executable configuration.
+
+Open **AI Agent** at Home, even with no open project. The settings and
+connection-method descriptors come from the original AIConnection,
+Codex and Responses native declarations. Credential references are
+public binding names only (never literal credentials); managed home,
+external session socket and HTTP endpoint are not editable here.
+Choosing one method retains inactive method settings. Save is
+configuration only, requires the current profile version, and does not
+check, login, connect, or run any provider. Unsaved profile drafts
+stay local when switching profiles until explicitly reset.
+
+An explicit checked acknowledgment permits a bounded offline check.
+For a host-approved installed CLI this is exactly `--version` with
+a cleared environment and a fresh private empty home, against the
+historically recorded supported version 0.159.0-alpha.3, with exact
+executable bytes checked before/after and linked paths refused.
+It does **not** establish current account/model/protocol compatibility,
+and is not a sandbox against noncooperating same-account programs.
+Only the owned deterministic fixture tests initialize/config-read and
+refusal of configured MCP/plugins. No real app-server, account read,
+device login, credential access, remote model call, tool/MCP dispatch,
+project content transmission, or usage authorization is performed.
+Responses/desktop/Work methods remain configuration-only.
+
+Checks are cancellable, bounded, session-local and expire after ten
+minutes. Saving a different profile version invalidates old evidence;
+a stopped check cannot publish late results. Disconnect withdraws
+session evidence without removing the saved profile. Reopening the
+server replays configuration only, not a connected account or project
+binding. Owner-only binding to an opened creator-enrolled project
+is separately explicit; only the currently checked fixed local
+deterministic fixture can start existing native Helper supervision.
+An active supervision session fences changes to its bound profile.
+Configurations without the optional Agent registry retain their
+existing deterministic-only supervision behavior. Participant
+sessions cannot access the private profile routes. None of this
+changes ordinary human Save or the project data journal.
+
+Focused owned-fixture acceptance, from repository root:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=agent-connections
+```
+
+The full NativeAcceptance command includes it. The version-only
+executable and protocol fixture are repository-owned synthetic
+processes, not actual account/provider checks. Tests cover cancellation,
+timeout, stale revisions, offline refusal, profile persistence,
+project-bound local Helper execution, active fencing and guest denial.
+Actual installed Codex/device authorization and native Windows
+execution of this new slice require separate verification.

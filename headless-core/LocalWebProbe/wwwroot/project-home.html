@@ -16,7 +16,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 #project-head{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.45rem 0}
 #project-head strong{font-size:1.15rem;color:var(--mint)}
 #editor-frames iframe{width:100%;height:calc(100vh - 155px);min-height:450px;border:1px solid var(--line);border-radius:.45rem;background:var(--panel)}
-#helper-panel,#participant-panel{padding:.65rem;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;background:#14232b;max-height:48vh;overflow:auto}.helper-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}.helper-row input{max-width:12rem}
+#agent-panel,#helper-panel,#participant-panel{padding:.65rem;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;background:#14232b;max-height:48vh;overflow:auto}.helper-row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.4rem 0}.helper-row input{max-width:12rem}
 #stage-controls{padding:.6rem;border:1px solid var(--line);border-radius:.4rem;margin:.4rem 0;background:#14232b}
 .stage-row{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin:.3rem 0}.stage-row input{max-width:12rem}
 #project-settings{background:#14232b;border:1px solid var(--line);border-radius:.4rem;padding:.65rem;margin:.4rem 0;max-height:36vh;overflow:auto}
@@ -26,11 +26,21 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 .log small{color:#b7c8cd}#status{color:#ffd898;margin:.35rem 1rem;min-height:1.3rem}
 @media(max-width:700px){#editor-frames iframe{height:70vh}header{padding:.6rem}main{padding:.5rem}}
 </style>
-<header><h1>Confectory</h1><button id="home-button" hidden>프로젝트 홈</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
+<header><h1>Confectory</h1><button id="home-button" hidden>프로젝트 홈</button><button id="agent-toggle" hidden>AI Agent 연결</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
 <div id="login"><label>호스트 접속 토큰 <input id="home-token" type="password" autocomplete="off"></label><button id="home-connect">접속</button></div>
 </header>
 <p id="status" role="status"></p>
 <main>
+<aside id="agent-panel" hidden aria-label="소유자 AI Agent 연결">
+<strong>AI Agent 연결 · 프로젝트 독립 프로필</strong>
+<p>설정과 설치 확인은 계정 로그인, 사용량, 프로젝트 내용 전송 또는 모델 실행 승인과 다릅니다. 현재 로컬 결정형 fixture만 프로젝트 Helper 실행에 연결됩니다.</p>
+<div class="helper-row"><label>저장된 프로필 <select id="agent-select"></select></label><button id="agent-new">새 프로필</button><button id="agent-refresh">상태 갱신</button><button id="agent-close">닫기</button></div>
+<div class="helper-row"><label>ID <input id="agent-id" maxlength="32"></label><label>이름 <input id="agent-label" maxlength="80"></label><label>제공자 <select id="agent-provider"></select></label><label>연결 방식 <select id="agent-method"></select></label></div>
+<div id="agent-method-details"></div><div id="agent-fields"></div>
+<div class="helper-row"><button id="agent-save">설정 저장</button><button id="agent-reset">설정 초안 취소</button><label><input id="agent-approve-offline" type="checkbox"> 승인된 설치의 계정 없는 오프라인 확인</label><button id="agent-check">연결 확인</button>
+<button id="agent-cancel">확인 취소</button><button id="agent-disconnect">연결 해제</button><button id="agent-bind">현재 프로젝트에 선택</button></div>
+<p id="agent-status"></p><p id="agent-binding"></p><p id="agent-error" role="status"></p>
+</aside>
 <section id="catalog" hidden>
 <h2>프로젝트 홈</h2><p>호스트가 승인한 목록에서 기존 프로젝트를 열거나 새 네이티브 프로젝트를 생성합니다.</p>
 <h3>최근 프로젝트</h3><div id="recent-projects" class="cards"></div>
@@ -133,12 +143,114 @@ function renderTabs(){
     const tab=button(editor.label,()=>showProject(editor.id));tab.dataset.editor=editor.id;tab.setAttribute('aria-current',String(selected===editor.id));return tab;
   }));updateTabJobs();scheduleBackgroundStatus();
 }
+let agentSnapshot=null,agentDraft=null,agentVersion=0,agentDirty=false,agentSelected='',agentTimer=null,agentSending=false,agentReadSerial=0;
+const agentDrafts=new Map();
+const mockProvider='Confectory.Local::DeterministicFixture';
+function blankAgent(provider=mockProvider,method='local'){return {id:'',label:'',provider,method,model:'',credentialReference:'',installation:'',workspaceTriggerId:'',workspaceCredentialReference:'',maxRounds:4}}
+function agentSaved(){return agentSnapshot?.profiles.find(item=>item.profile.id===agentSelected)}
+function stashAgentDraft(){if(agentDraft&&agentDirty)agentDrafts.set(agentSelected||'$new',{draft:structuredClone(agentDraft),version:agentVersion})}
+function agentSetDraft(item,restore=false){
+  const id=item?.profile.id||'',parked=restore?agentDrafts.get(id||'$new'):null;
+  agentSelected=id;agentVersion=parked?.version??item?.version??0;agentDraft=parked?structuredClone(parked.draft):item?structuredClone(item.profile):blankAgent();agentDirty=!!parked;$('agent-approve-offline').checked=false;
+  renderAgentForm();renderAgentStatus();
+}
+function syncAgentChoices(){
+  $('agent-select').replaceChildren(new Option('새 프로필',''),...agentSnapshot.profiles.map(item=>new Option(item.profile.label,item.profile.id)));
+  $('agent-select').value=agentSelected;
+}
+function renderAgentForm(){
+  if(!agentSnapshot||!agentDraft)return;
+  syncAgentChoices();
+  $('agent-provider').replaceChildren(...agentSnapshot.providers.map(provider=>new Option(provider.displayName,provider.id)));
+  $('agent-provider').value=agentDraft.provider;
+  $('agent-id').value=agentDraft.id;$('agent-id').disabled=agentVersion>0;
+  $('agent-label').value=agentDraft.label;
+  const provider=agentSnapshot.providers.find(item=>item.id===agentDraft.provider);
+  if(!provider)return;
+  $('agent-method').replaceChildren(...provider.methods.map(method=>new Option(method.title,method.id)));
+  $('agent-method').value=agentDraft.method;
+  const method=provider.methods.find(method=>method.id===agentDraft.method);if(!method)return;
+  const details=$('agent-method-details');details.replaceChildren();
+  const text=document.createElement('p');text.textContent=method.summary+' · '+method.status;details.append(text);
+  const steps=document.createElement('ol');for(const step of method.steps){const li=document.createElement('li');li.textContent=step;steps.append(li)}details.append(steps);
+  if(method.documentation){const doc=document.createElement('small');doc.textContent=method.documentation;details.append(doc)}
+  const fields=$('agent-fields');fields.replaceChildren();
+  for(const name of method.fields){
+    const definition=provider.fields.find(field=>field.name===name);if(!definition)continue;
+    const row=document.createElement('div');row.className='settings-row';
+    const label=document.createElement('label');label.textContent=name+' ';
+    const key=name==='executable'?'installation':name;let input;
+    if(name==='executable'){
+      input=document.createElement('select');input.append(new Option('승인된 설치 선택',''));
+      for(const item of agentSnapshot.installations)input.append(new Option(item.label+' · '+item.kind,item.id));
+      if(agentDraft.installation&&!agentSnapshot.installations.some(item=>item.id===agentDraft.installation))input.append(new Option('이전 설치 · 현재 승인 목록 없음',agentDraft.installation));
+      input.value=agentDraft.installation;
+    }else{
+      input=document.createElement('input');input.type=definition.type==='int'?'number':'text';
+      input.value=definition.editable?String(agentDraft[key]??''):name==='endpoint'?'https://api.openai.com/v1/responses':'별도 호스트 권한 · 현재 미지원';
+      input.readOnly=!definition.editable;input.maxLength=128;
+    }
+    input.id='agent-field-'+name;input.disabled=!definition.editable;
+    input.oninput=()=>{if(!definition.editable)return;agentDraft[key]=definition.type==='int'?Number(input.value):input.value;agentDirty=true;$('agent-approve-offline').checked=false;renderAgentStatus()};
+    label.append(input);row.append(label);const help=document.createElement('small');help.textContent=definition.help||'공개 설정 값 또는 참조 이름만';row.append(help);fields.append(row);
+  }
+}
+function renderAgentStatus(){
+  if(!agentSnapshot||!agentDraft)return;
+  const saved=agentSaved(),checking=['checking','stopping','cleanup-uncertain'].includes(saved?.state);
+  $('agent-status').textContent=agentDirty?'저장되지 않은 설정':saved?saved.state+' · '+saved.detail+(saved.installedVersion?' · '+saved.installedVersion:'')+' · 계정 미확인 · 실서비스 실행 불가':'새 프로필';
+  const binding=agentSnapshot.bindings.find(item=>item.project===selected);
+  $('agent-binding').textContent=selected?(binding?'현재 프로젝트 선택: '+binding.id+' r'+binding.version+(binding.localRunAllowed?' · 로컬 fixture 준비':' · 실행 권한 없음'):'현재 프로젝트 연결 미선택'):'프로젝트와 별개로 프로필을 보관합니다.';
+  $('agent-save').disabled=agentSending;$('agent-reset').disabled=agentSending||!agentDirty;
+  $('agent-check').disabled=agentSending||!saved||agentDirty||checking||!$('agent-approve-offline').checked;
+  $('agent-cancel').disabled=agentSending||saved?.state!=='checking';
+  $('agent-disconnect').disabled=agentSending||!saved;
+  $('agent-bind').disabled=agentSending||!selected||!saved||agentDirty;
+}
+async function readAgents(initial=false){
+  const serial=++agentReadSerial;
+  try{
+    const result=await request('/home/agents/catalog');if(serial!==agentReadSerial)return;agentSnapshot=result;
+    if(initial||!agentDraft)agentSetDraft(agentSaved()||agentSnapshot.profiles[0]||null);
+    else{syncAgentChoices();renderAgentStatus();}
+  }catch(error){$('agent-error').textContent=error.message}
+  clearTimeout(agentTimer);
+  if(!$('agent-panel').hidden&&agentSnapshot?.profiles.some(item=>['checking','stopping'].includes(item.state)))agentTimer=setTimeout(()=>readAgents(),250);
+}
+async function agentAction(action,body){
+  if(agentSending)return;agentSending=true;renderAgentStatus();$('agent-error').textContent='';
+  try{
+    const result=await request('/home/agents/'+action,body);
+    await readAgents();
+    if(action==='save'){agentDrafts.delete(agentSelected||'$new');agentDrafts.delete(result.profile.id);agentSetDraft(result);}
+  }catch(error){$('agent-error').textContent=error.message}
+  finally{agentSending=false;renderAgentStatus()}
+}
+$('agent-toggle').onclick=async()=>{$('agent-panel').hidden=!$('agent-panel').hidden;if(!$('agent-panel').hidden)await readAgents(!agentDraft)};
+$('agent-close').onclick=()=>{$('agent-panel').hidden=true;clearTimeout(agentTimer)};
+$('agent-refresh').onclick=()=>readAgents();
+$('agent-new').onclick=()=>{stashAgentDraft();agentSetDraft(null,true)};
+$('agent-select').onchange=()=>{const id=$('agent-select').value;stashAgentDraft();agentSetDraft(agentSnapshot.profiles.find(item=>item.profile.id===id)||null,true)};
+$('agent-reset').onclick=()=>{agentDrafts.delete(agentSelected||'$new');agentSetDraft(agentSaved()||null)};
+$('agent-id').oninput=()=>{agentDraft.id=$('agent-id').value;agentDirty=true;renderAgentStatus()};
+$('agent-label').oninput=()=>{agentDraft.label=$('agent-label').value;agentDirty=true;renderAgentStatus()};
+$('agent-provider').onchange=()=>{
+  const provider=agentSnapshot.providers.find(item=>item.id===$('agent-provider').value);if(!provider)return;
+  agentDraft={...blankAgent(provider.id,provider.methods[0].id),id:agentDraft.id,label:agentDraft.label};agentDirty=true;renderAgentForm();renderAgentStatus();
+};
+$('agent-method').onchange=()=>{agentDraft.method=$('agent-method').value;agentDirty=true;$('agent-approve-offline').checked=false;renderAgentForm();renderAgentStatus()};
+$('agent-approve-offline').onchange=renderAgentStatus;
+$('agent-save').onclick=()=>agentAction('save',{profile:agentDraft,version:agentVersion});
+$('agent-check').onclick=()=>{const approval=$('agent-approve-offline').checked;$('agent-approve-offline').checked=false;return agentAction('check',{id:agentSelected,version:agentVersion,approveOffline:approval})};
+$('agent-cancel').onclick=()=>agentAction('cancel',{id:agentSelected,version:agentVersion});
+$('agent-disconnect').onclick=()=>agentAction('disconnect',{id:agentSelected,version:agentVersion});
+$('agent-bind').onclick=()=>agentAction('bind',{project:selected,id:agentSelected,version:agentVersion});
 function showHome(){
-  selected=null;statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
+  selected=null;renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
 }
 function showProject(id){
   const editor=editors.get(id);if(!editor)return;
-  selected=id;editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
+  selected=id;renderAgentStatus();editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
   for(const row of editors.values())row.frame.hidden=row.id!==id;
   $('project-title').textContent=editor.label;$('logs').hidden=!editor.logs;renderSettings(editor);
   renderTabs();remember(id);renderProject(editor);refreshStatus(id,statusEpoch);
@@ -463,7 +575,7 @@ async function requestRun(execute,context=null,interactiveStage=false){
 }
 $('home-connect').onclick=async()=>{
   $('home-connect').disabled=true;homeToken=$('home-token').value;
-  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;showHome();status('호스트 프로젝트 목록 연결 완료')}
+  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료')}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
 };
 $('home-button').onclick=showHome;

@@ -14,7 +14,7 @@ using Confectory.Core;
 internal sealed class LocalProjectHome : IAsyncDisposable
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null);
+    internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null,AgentConnectionRegistry.Settings? AgentConnections=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
         [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false);
@@ -116,6 +116,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     }
     readonly Dictionary<string,Slot> slots;
     readonly LocalLanTransport.Settings? lanSettings;
+    readonly AgentConnectionRegistry? agentConnections;
     readonly Dictionary<string,LocalSupervisionHost> supervisors=new(StringComparer.Ordinal);
     readonly object supervisionGate=new();
     readonly ConcurrentDictionary<string,Job> jobs=new(StringComparer.Ordinal);
@@ -128,7 +129,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     {
         if(new FileInfo(config).Length>65536)throw new InvalidDataException("Home catalog exceeds byte limit");
         var catalog=JsonSerializer.Deserialize<Catalog>(File.ReadAllBytes(config),Web)??throw new InvalidDataException("Home catalog required");
-        if(catalog.Projects is not {Length:>0 and <=8})throw new InvalidDataException("Select one to eight host projects");
+        if(catalog.Projects is not {Length:<=8}||catalog.Projects.Length==0&&catalog.AgentConnections is null)throw new InvalidDataException("Select host projects or explicit independent agent settings");
         lanSettings=catalog.Lan;
         slots=new(StringComparer.Ordinal);
         var locations=new List<string>();
@@ -197,6 +198,17 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             }
             slots.Add(entry.Id,new(entry with {Root=root,Store=store,ProjectFile=projectFile,LocalPacks=localPacks.ToArray()},approval));
         }
+        if(catalog.AgentConnections is { } agents)
+        {
+            if(agents.Store is null||!Path.IsPathFullyQualified(agents.Store))throw new InvalidDataException("Absolute private agent store required");
+            string agentRoot=Path.TrimEndingDirectorySeparator(Path.GetFullPath(agents.Store));
+            if(locations.Any(other=>Within(agentRoot,other)||Within(other,agentRoot)))throw new InvalidDataException("Agent settings store must be independent of project/source/pack roots");
+            foreach(var installation in agents.Installations??[])
+                if(installation is not null&&installation.Executable is { } executable&&Path.IsPathFullyQualified(executable)&&
+                    (locations.Any(other=>Within(other,Path.GetFullPath(executable)))||Within(agentRoot,Path.GetFullPath(executable))))
+                    throw new InvalidDataException("Provider installation cannot be project content or agent store data");
+            agentConnections=new AgentConnectionRegistry(agents with{Store=agentRoot});
+        }
         catalogKey=JsonData.Digest(slots.Values.OrderBy(slot=>slot.Project.Id,StringComparer.Ordinal).Select(slot=>new{slot.Project.Id,slot.Project.Store}).ToArray());
     }
 
@@ -210,6 +222,49 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         {
             Console.WriteLine("HOME_ERROR "+JsonSerializer.Serialize(new{reason=error.Message}));
             return Results.Conflict(new{error="Host project or revision unavailable; see host console"});
+        }
+    }
+    IResult AgentAccess(HttpContext context,Func<AgentConnectionRegistry,IResult> action)
+    {
+        if(!Authorized(context))return Results.Unauthorized();
+        if(agentConnections is null)return Results.NotFound();
+        try{return action(agentConnections);}
+        catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        {return Results.Conflict(new{error="Private agent profile store or approved installation unavailable"});}
+    }
+    bool ProfileActive(string id)=>agentConnections is not null&&supervisors.Any(pair=>!pair.Value.Terminal&&agentConnections.BoundProfile(pair.Key)==id);
+    IResult SaveAgent(AgentConnectionRegistry registry,AgentConnectionRegistry.SaveRequest request)
+    {
+        lock(supervisionGate)
+        {
+            if(request.Profile is not null&&ProfileActive(request.Profile.Id))return Results.Conflict(new{error="Close the bound local supervision session before changing its profile"});
+            return Results.Json(registry.Save(request));
+        }
+    }
+    IResult CheckAgent(AgentConnectionRegistry registry,AgentConnectionRegistry.CheckRequest request)
+    {
+        lock(supervisionGate)
+        {
+            if(ProfileActive(request.Id))return Results.Conflict(new{error="Close the bound local supervision session before checking"});
+            return Results.Json(registry.Check(request));
+        }
+    }
+    IResult StopAgent(AgentConnectionRegistry registry,AgentConnectionRegistry.StateRequest request,bool disconnect)
+    {
+        lock(supervisionGate)
+        {
+            if(ProfileActive(request.Id))return Results.Conflict(new{error="Close the bound local supervision session before disconnecting"});
+            return Results.Json(registry.Stop(request,disconnect));
+        }
+    }
+    IResult BindAgent(AgentConnectionRegistry registry,AgentConnectionRegistry.BindRequest request)
+    {
+        lock(supervisionGate)
+        {
+            if(request.Project is null||!slots.TryGetValue(request.Project,out var slot)||!slot.Unlocked||slot.State is null||!slot.Project.LocalSupervision)return Results.StatusCode(403);
+            if(supervisors.TryGetValue(request.Project,out var running)&&!running.Terminal)return Results.Conflict(new{error="Close local supervision before changing the project connection"});
+            return Results.Json(registry.Bind(request));
         }
     }
     IResult Open(OpenRequest request)
@@ -230,6 +285,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(!previous.Terminal)return Results.Json(previous.Info());
                 previous.DisposeAsync().AsTask().GetAwaiter().GetResult();supervisors.Remove(request.Id);
             }
+            if(agentConnections is not null&&!agentConnections.PermitMock(request.Id))return Results.Conflict(new{error="Explicit current checked local fixture profile binding required; live providers remain disabled"});
             if(supervisors.Values.Count(host=>!host.Terminal)>=4)return Results.Conflict(new{error="Local supervision capacity"});
             var basis=state.PrepareSupervision(slot.Project.Store);
             var host=new LocalSupervisionHost(basis.Store,basis.Project);
@@ -680,8 +736,14 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             context.Response.Headers.CacheControl="no-store";await next();
         });
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
-        app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
+        app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
             template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked})})));
+        app.MapGet("/home/agents/catalog",(HttpContext c)=>home.AgentAccess(c,registry=>Results.Json(registry.Snapshot())));
+        app.MapPost("/home/agents/save",(HttpContext c,AgentConnectionRegistry.SaveRequest request)=>home.AgentAccess(c,registry=>home.SaveAgent(registry,request)));
+        app.MapPost("/home/agents/check",(HttpContext c,AgentConnectionRegistry.CheckRequest request)=>home.AgentAccess(c,registry=>home.CheckAgent(registry,request)));
+        app.MapPost("/home/agents/cancel",(HttpContext c,AgentConnectionRegistry.StateRequest request)=>home.AgentAccess(c,registry=>home.StopAgent(registry,request,false)));
+        app.MapPost("/home/agents/disconnect",(HttpContext c,AgentConnectionRegistry.StateRequest request)=>home.AgentAccess(c,registry=>home.StopAgent(registry,request,true)));
+        app.MapPost("/home/agents/bind",(HttpContext c,AgentConnectionRegistry.BindRequest request)=>home.AgentAccess(c,registry=>home.BindAgent(registry,request)));
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
@@ -706,6 +768,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         shutdown.Cancel();foreach(var job in jobs.Values)Stop(job);
         await Task.WhenAll(jobs.Values.Select(job=>job.Task));
         await Task.WhenAll(supervisors.Values.Select(host=>host.DisposeAsync().AsTask()));
+        if(agentConnections is not null)await agentConnections.DisposeAsync();
         foreach(var slot in slots.Values)slot.Dispose();
         foreach(var job in jobs.Values)job.Cancel.Dispose();
         shutdown.Dispose();
