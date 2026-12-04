@@ -1003,3 +1003,19 @@ Native Windows runtime is unverified.
   inputs and unrelated wide data. Ordinary edit trace excludes source
   reread/compiler launches. Imported retirement and arbitrary executable
   renderer lifetime are outside this verified slice.
+
+
+- Extended `view-lifecycle`: active imported View with no incoming
+  edges can retire and restore its latest confirmed settings/edge,
+  reachable imported declaration cannot retire; new confirmed object
+  becomes an eligible target in an existing open form and view,
+  data is persisted, replay order publishes object before View
+  relationships, explicit Build excludes both retired declarations
+  and restores them after restart. Original bytes unchanged.
+- Extended `project-home`: authorized read-only captured project/pack
+  settings, two-project isolation, local per-project target preference
+  restored after source-offline restart, no settings journal changes,
+  unauthorized and unknown project refusal. Independent approved
+  background Build while another project's runtime remains executing,
+  exact per-project tab statuses and isolated Stop. Existing execution
+  approval/failure/tamper and local draft coverage remains.

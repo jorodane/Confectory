@@ -14,6 +14,7 @@ internal sealed class NativeViewSettings
     readonly HashSet<string> names=new(StringComparer.OrdinalIgnoreCase),paths=new(StringComparer.OrdinalIgnoreCase),activeObjects=new(StringComparer.Ordinal),knownObjects=new(StringComparer.Ordinal),created=new(StringComparer.Ordinal),retired=new(StringComparer.Ordinal);
     readonly Dictionary<string,Element> templates=new(StringComparer.Ordinal);
     readonly ClosedContractProof closure;
+    readonly HashSet<string> importedRetirable=new(StringComparer.Ordinal);
     public string? Anchor{get;}
     internal sealed record Creation(string Target,string? Template,string? Name,string? Menu,string? Main);
     static string FileName(string name)=>"overlay-view-"+name+".celem";
@@ -40,6 +41,21 @@ internal sealed class NativeViewSettings
             Shape(NativeProjectView.Settings.Read(item.View),item,false))
             .ToDictionary(item=>item.View.Id,item=>NativeProjectView.Settings.Read(item.View),StringComparer.Ordinal);
         current=new(initial,StringComparer.Ordinal);
+        // Imported removal requires a positive closed source proof, not
+        // merely the absence of a generated function. Block opaque metadata,
+        // every native inbound edge and any extra qualified source occurrence.
+        if(project is not null&&declarations is not null&&inputs is not null&&closure.Enabled&&
+            declarations.Values.All(item=>item.Values.All(row=>
+                (NativeProjectView.Inert(item)&&Keys.Contains(row.Key,StringComparer.Ordinal)||
+                item.Kind is "concept" or "category"&&row.Key is "editorBrowserGroup" or "editorFolder")&&row.Value.Value.ValueKind==JsonValueKind.String)))
+        {
+            var manifests=inputs.CatalogManifests().Select(row=>row.Manifest).ToArray();
+            foreach(var id in initial.Keys)
+                if(closure.AllowsOwned(id)&&!manifests.Any(m=>m.Entry==id||m.Always.Any(edge=>edge.Id==id)||m.Targets.Values.Any(edge=>edge.Id==id))&&
+                    !declarations.Values.Any(item=>ObjectCreationSpec.References(item,id))&&
+                    bindings[id].View.Options.Count==0)
+                    importedRetirable.Add(id);
+        }
     }
     public static NativeViewSettings Admit(ReconstructionInputs? inputs)
     {
@@ -59,12 +75,14 @@ internal sealed class NativeViewSettings
     }
     static JsonElement Text(NativeProjectView.Settings value)=>JsonSerializer.SerializeToElement(value,Web);
     public bool Target(RevisionTarget target)=>initial.ContainsKey(target.ObjectId)&&
-        (target.FieldId is Field or TargetField||target.FieldId==Presence&&created.Contains(target.ObjectId));
+        (target.FieldId is Field or TargetField||target.FieldId==Presence&&HasPresence(target.ObjectId));
     public bool Present(string id)=>!retired.Contains(id);
     public string? TemplateId(string id)=>bindings.GetValueOrDefault(id)?.Template?.Id;
     public string? BoundTarget(string id)=>bindings.GetValueOrDefault(id)?.Target;
     public bool Created(string id)=>created.Contains(id);
-    public bool CanEdit(RevisionTarget target)=>Target(target)&&(target.FieldId==Presence?created.Contains(target.ObjectId)&&(!Present(target.ObjectId)||closure.Allows(target.ObjectId)):Present(target.ObjectId));
+    bool HasPresence(string id)=>created.Contains(id)||importedRetirable.Contains(id);
+    public bool CanEdit(RevisionTarget target)=>Target(target)&&(target.FieldId==Presence?HasPresence(target.ObjectId)&&(!Present(target.ObjectId)||
+        (created.Contains(target.ObjectId)?closure.Allows(target.ObjectId):closure.AllowsOwned(target.ObjectId))):Present(target.ObjectId));
     public bool Eligible(string id)=>activeObjects.Contains(id);
     public string[] Choices(Func<string,bool> visible)=>activeObjects.Where(visible).Order(StringComparer.Ordinal).ToArray();
     public string[] Templates(Func<string,bool> visible)=>templates.Keys.Where(visible).Order(StringComparer.Ordinal).ToArray();
@@ -152,6 +170,10 @@ internal sealed class NativeViewSettings
             if(objects?.IsRetirement(change.Target,change.Value,out var id,out bool present)==true&&knownObjects.Contains(id))
             {if(present)activeObjects.Add(id);else activeObjects.Remove(id);}
         }
+        if(ns is not null&&objects?.MarkerName(commit.Changes[0].Target) is { } key&&!objects.IsField(key)&&!objects.IsPresence(key))
+        {
+            var objectId=objects.Id(key);knownObjects.Add(objectId);activeObjects.Add(objectId);
+        }
         closure.Observe(commit,_=>null);
     }
     IEnumerable<NativeProjectView> RawViews()=>bindings.Values.Where(binding=>Present(binding.View.Id)).Select(binding=>NativeProjectView.Describe(binding,current.GetValueOrDefault(binding.View.Id))).OfType<NativeProjectView>();
@@ -174,7 +196,7 @@ internal sealed class NativeViewSettings
         {
             yield return (pair.Key,new(Field,Type,true,Text(pair.Value)));
             var binding=bindings[pair.Key];yield return (pair.Key,new(TargetField,"string",true,JsonSerializer.SerializeToElement(binding.View.Uses.Single().Id)));
-            if(created.Contains(pair.Key))yield return (pair.Key,new(Presence,"bool",true,JsonSerializer.SerializeToElement(true)));
+            if(HasPresence(pair.Key))yield return (pair.Key,new(Presence,"bool",true,JsonSerializer.SerializeToElement(true)));
         }
     }
     public RevisionValue Value(RevisionTarget target,RevisionJournal journal)=>journal.Contains(target)?journal.Get(target):new(0,target.FieldId==Field?Text(initial[target.ObjectId]):
@@ -191,7 +213,7 @@ internal sealed class NativeViewSettings
             bindings.Add(id,new(element,definition.Template is null?null:templates[definition.Template],definition.Target,true));
             initial.Add(id,Settings(definition));created.Add(id);
         }
-        return initial.Where(pair=>created.Contains(pair.Key)||journal.Contains(new(pair.Key,Field))||journal.Contains(new(pair.Key,TargetField))).Select(pair=>
+        return initial.Where(pair=>created.Contains(pair.Key)||journal.Contains(new(pair.Key,Field))||journal.Contains(new(pair.Key,TargetField))||journal.Contains(new(pair.Key,Presence))).Select(pair=>
             new Edit(pair.Key,journal.Contains(new(pair.Key,Field))?journal.Get(new(pair.Key,Field)).Value.Deserialize<NativeProjectView.Settings>(Web)!:pair.Value,
                 journal.Contains(new(pair.Key,TargetField))?journal.Get(new(pair.Key,TargetField)).Value.GetString()!:bindings[pair.Key].Target,
                 bindings[pair.Key].Template?.Id,created.Contains(pair.Key),!journal.Contains(new(pair.Key,Presence))||journal.Get(new(pair.Key,Presence)).Value.GetBoolean())).ToArray();
@@ -200,8 +222,10 @@ internal sealed class NativeViewSettings
     public static void Materialize(string manifest,Dictionary<string,byte[]> files,Edit[] edits)
     {
         if(edits.Length==0)return;
+        var retired=edits.Where(edit=>!edit.Created&&!edit.Present).Select(edit=>edit.Id).ToArray();
+        if(retired.Length>0)OverlayBuild.RemoveImportedObjects(manifest,files,retired,view:true);
         var project=new Parser(LegacyRead.Decode(files[manifest]),manifest).ParseManifest();
-        foreach(var edit in edits)
+        foreach(var edit in edits.Where(edit=>edit.Present))
         {
             if(edit.Created)
             {

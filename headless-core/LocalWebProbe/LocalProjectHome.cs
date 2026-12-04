@@ -332,6 +332,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/open",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.Open(request)));
         app.MapGet("/home/status",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State is { } state?
             Results.Json(new{info=state.HomeInfo(),jobs=home.jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).Select(job=>job.Info()).ToArray()}):Results.NotFound()));
+        app.MapGet("/home/settings",(HttpContext c,string id)=>home.Access(c,()=>home.slots.TryGetValue(id,out var slot)&&slot.State?.HomeSettings is { } settings?Results.Json(settings):Results.NotFound()));
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
         app.MapPost("/home/stop",(HttpContext c,StopRequest request)=>home.Access(c,()=>{if(request.Job is null||!home.jobs.TryGetValue(request.Job,out var job))return Results.NotFound();Stop(job);return Results.Ok();}));

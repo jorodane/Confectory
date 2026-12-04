@@ -154,7 +154,7 @@ internal static class OverlayBuild
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
-    static void RemoveImportedObjects(string path,Dictionary<string,byte[]> files,string[] deleted,bool semantic=false)
+    internal static void RemoveImportedObjects(string path,Dictionary<string,byte[]> files,string[] deleted,bool semantic=false,bool view=false)
     {
         // Private Build tree only. Reconstruct the entire known manifest
         // grammar from the admitted parser model, not a regex or text diff.
@@ -165,8 +165,8 @@ internal static class OverlayBuild
             string prefix=project.Namespace+"::";
             if(!id.StartsWith(prefix,StringComparison.Ordinal)||project.Entry==id||
                 project.Targets.Values.Any(target=>target.Id==id)||
-                !project.Elements.Remove(id[prefix.Length..],out var locator)||(semantic?locator.Kind is not ("category" or "concept"):locator.Kind!="object")||
-                semantic&&project.Always.Any(reference=>reference.Id==id))
+                !project.Elements.Remove(id[prefix.Length..],out var locator)||(view?locator.Kind!="view":semantic?locator.Kind is not ("category" or "concept"):locator.Kind!="object")||
+                (semantic||view)&&project.Always.Any(reference=>reference.Id==id))
                 throw new InvalidDataException("Imported object removal registration mismatch");
             string objectPath=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!,locator.Path));
             if(!files.Remove(objectPath,out var bytes)||new Parser(LegacyRead.Decode(bytes),objectPath).ParseElement().Id!=id)

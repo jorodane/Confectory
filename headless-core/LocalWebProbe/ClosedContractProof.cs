@@ -16,9 +16,9 @@ internal sealed class ClosedContractProof
     static readonly Regex ImportedCall=new(@"\A(?:return calls\.[A-Za-z_][A-Za-z0-9_]*\.Invoke\((?:-?[0-9]{1,9}|true|false)?(?:, ?(?:-?[0-9]{1,9}|true|false))*\);|global::System\.Console\.WriteLine\(calls\.[A-Za-z_][A-Za-z0-9_]*\.Invoke\((?:-?[0-9]{1,9}|true|false)?(?:, ?(?:-?[0-9]{1,9}|true|false))*\)\);\s*return 0;)\z",RegexOptions.CultureInvariant);
     static readonly Regex ParameterExpression=new(@"\Areturn ([a-z][A-Za-z0-9_]*|-?[0-9]{1,9})(?:\s*[+*-]\s*(?:[a-z][A-Za-z0-9_]*|-?[0-9]{1,9}))*;\z",RegexOptions.CultureInvariant);
     static readonly Regex Identifiers=new(@"[a-z][A-Za-z0-9_]*",RegexOptions.CultureInvariant);
-    readonly HashSet<string> originalNames=new(StringComparer.Ordinal);
+    readonly Dictionary<string,int> originalNames=new(StringComparer.Ordinal);
     static readonly Regex Ids=new(@"\b[A-Za-z_][A-Za-z0-9_.]*::[A-Za-z_][A-Za-z0-9_]*\b",RegexOptions.CultureInvariant);
-    void Remember(string text){foreach(Match match in Ids.Matches(text))originalNames.Add(match.Value);}
+    void Remember(string text){foreach(Match match in Ids.Matches(text))originalNames[match.Value]=checked(originalNames.GetValueOrDefault(match.Value)+1);}
     void RememberJson(JsonElement value)
     {
         if(value.ValueKind==JsonValueKind.String)Remember(value.GetString()!);
@@ -26,7 +26,9 @@ internal sealed class ClosedContractProof
         else if(value.ValueKind==JsonValueKind.Array)foreach(var item in value.EnumerateArray())RememberJson(item);
     }
     public bool Enabled{get;private set;}
-    public bool Allows(string id)=>Enabled&&!originalNames.Contains(id)&&!originalNames.Contains(id+"_Body");
+    public bool Allows(string id)=>Enabled&&!originalNames.ContainsKey(id)&&!originalNames.ContainsKey(id+"_Body");
+    // The imported declaration itself accounts for exactly one qualified occurrence.
+    public bool AllowsOwned(string id)=>Enabled&&originalNames.GetValueOrDefault(id)==1&&!originalNames.ContainsKey(id+"_Body");
     public ClosedContractProof(ReconstructionInputs? inputs)
     {
         if(inputs?.Selection is not {ObjectSchema:ObjectCreationSpec.MultiScope})return;

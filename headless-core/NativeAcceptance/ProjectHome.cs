@@ -60,7 +60,7 @@ sealed partial class Scenarios
     {
         string source=Path.Combine(tools.Root,"home source 한글"),store=Path.Combine(tools.Root,"home-store"),
             fresh=Path.Combine(tools.Root,"new project 한글"),freshStore=Path.Combine(tools.Root,"fresh-home-store"),config=Path.Combine(tools.Root,"home-catalog.json");
-        await tools.Emit(source);var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
+        await tools.Emit(source);Append(source,"project.cproj","target windows Confectory.Build.DotNet::Portable;");var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         Write(tools.Root,Path.GetFileName(config),J(new{projects=new object[]{
             new{id="existing",label="Existing project",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval},
             new{id="fresh",label="New local project",root=fresh,store=freshStore,templateName="Fresh"}}}));
@@ -123,10 +123,25 @@ sealed partial class Scenarios
                 """))!.AsArray().Select(x=>x.I()).ToArray();
             That(boundary.SequenceEqual([401,404,400]),"Home authentication/path boundary");
             await OpenProject(p,"existing");await OpenDocument(p,"existing",graph);await OpenDocument(p,"existing",obj);
+            await p.Click("document.querySelector('#settings-toggle')");
+            await p.Wait("document.querySelector('[data-pack=\"Integrated.Lib\"]')!==null&&document.querySelector('[data-target=windows]')!==null");
+            That((await p.Eval("editors.get('existing').settings.namespace==='Integrated.App'&&editors.get('existing').settings.packs.some(p=>p.namespace==='Integrated.Lib'&&p.version==='1'&&p.direct)&&!JSON.stringify(editors.get('existing').settings).includes('pack.cpack')"))!.GetValue<bool>(),"Approved settings projection missing native pack identity or exposed source paths");
+            var settingsRefusals=(await p.Eval("""
+                (async()=>[(await fetch('/home/settings?id=existing')).status,(await fetch('/home/settings?id=missing',{headers:{Authorization:'Bearer '+homeToken}})).status])()
+                """))!.AsArray().Select(x=>x.I()).ToArray();
+            That(settingsRefusals.SequenceEqual([401,404]),"Project settings authority boundary");
+            await p.Fill("document.querySelector('#run-target')","windows");
+            That((await p.Eval("localStorage.getItem(targetKey('existing'))==='windows'"))!.GetValue<bool>(),"Target preference not local");
+            That(Frames(store).Count==0,"Settings navigation changed native journal");
+            await p.Click("document.querySelector('#settings-toggle')");
             await Input(p,"existing",obj,"Count","81");await p.Eval(Inside("existing","window.heldHomeInput="+Page.State(obj,"Count")+".input"));
             await p.Click("document.querySelector('#project-close')");await p.Wait("document.querySelector('#status').textContent.includes('미저장')");
             await p.Click("document.querySelector('#home-button')");await OpenProject(p,"fresh");
             That(Directory.Exists(fresh)&&Directory.Exists(freshStore),"Native home creation did not publish actual project");
+            await p.Click("document.querySelector('#settings-toggle')");
+            await p.Wait("document.querySelector('[data-namespace=\"Project.Fresh\"]')!==null");
+            That((await p.Eval("!document.querySelector('[data-pack=\"Integrated.Lib\"]')&&document.querySelector('#run-target').value==='portable'"))!.GetValue<bool>(),"Pack settings or target preference crossed project");
+            await p.Click("document.querySelector('#settings-toggle')");
             freshOriginal=Snapshot(fresh);
             var crossed=await p.Eval("(async()=>{const foreign="+Inside("existing","token")+";return (await fetch('/project/fresh/api/connect',{method:'POST',headers:{Authorization:'Bearer '+foreign,'Content-Type':'application/json'},body:'{}'})).status})()");
             That(crossed.I()==401,"Project token crossed project boundary");
@@ -134,6 +149,8 @@ sealed partial class Scenarios
             long ordinaryOffset=host.Trace is null?0:new FileInfo(host.Trace).Length;
             await Save(p,"fresh",main,"body:common","Console.WriteLine(\"fresh home run\"); return 0;","Console.WriteLine(\"fresh home run\"); return 0;");
             await p.Click("document.querySelector('[data-editor=existing]')");
+            await p.Wait("document.querySelector('#run-target').value==='windows'");
+            await p.Fill("document.querySelector('#run-target')","portable");
             That((await p.Eval(Inside("existing",Page.State(obj,"Count")+".dirty&&"+Page.State(obj,"Count")+".input===window.heldHomeInput&&window.heldHomeInput.value==='81'")))!.GetValue<bool>(),"Project navigation destroyed unrelated draft");
             await Save(p,"existing",graph,"node:before","return 42;","return 42;");
             await p.Wait("editors.get(selected).info.revision===1");
@@ -191,14 +208,25 @@ sealed partial class Scenarios
             That((await p.Eval("editors.get(selected).jobs.find(j=>j.id==="+J(invalid)+").message.includes('CS0103')"))!.GetValue<bool>()&&host.Results==1,"Invalid source silently ran or diagnostic missing");
             await Save(p,"existing",graph,"node:before","return 43;","return 43;");
             // Real approved job Stop uses the owned process tree.
-            string body="System.Threading.Thread.Sleep(15000); Console.WriteLine(\"not completed\"); return 0;";
+            string body="System.Threading.Thread.Sleep(60000); Console.WriteLine(\"not completed\"); return 0;";
             await OpenDocument(p,"existing",Id("StartBody"));await Save(p,"existing",Id("StartBody"),"body:common",body,body);
             await p.Wait("editors.get(selected).info.revision===5");
             string running=await RequestJob(p);await Approve(host,running);await p.Wait(JobState(running,"executing"));
+            // A separate project's Build can complete while this Run is
+            // active. Its hidden tab must track lifecycle without closing
+            // or polling the editor documents or leaking the other job.
+            await p.Click("document.querySelector('[data-editor=fresh]')");
+            await p.Wait("document.querySelector('[data-editor=existing]').dataset.jobState==='executing'");
+            await p.Wait("editors.get(selected).info.revision===1");
+            string backgroundBuild=await RequestJob(p,false);var backgroundApproval=await host.Review(backgroundBuild);
+            await p.Click("document.querySelector('[data-editor=existing]')");
+            await host.Command("approve "+backgroundBuild+" "+backgroundApproval["approval"].S());
+            await p.Wait("document.querySelector('[data-editor=fresh]').dataset.jobState==='completed'",120);
+            That((await p.Eval("document.querySelector('[data-editor=existing]').dataset.jobState==='executing'"))!.GetValue<bool>(),"Another project's build disturbed current runtime");
             await p.Click("document.querySelector('#stop')");await p.Wait(JobState(running,"cancelled"),120);
-            That(host.Results==1,"Stopped runtime reported success");
+            That(host.Results==2,"Stopped runtime reported success or the independent Build was lost");
             // Logs are independent from editor input and Build is explicit.
-            await p.Click(Inside("existing",Page.State(obj,"Count")+".reset"));await p.Click("document.querySelector('[data-editor=fresh]')");
+            await p.Click(Inside("existing",Page.State(obj,"Count")+".reset"));await p.Fill("document.querySelector('#run-target')","windows");await p.Click("document.querySelector('[data-editor=fresh]')");
             await p.Wait("selected==='fresh'&&editors.get(selected).info.revision===1");
             string build=await RequestJob(p,false);await Approve(host,build);await p.Wait(JobState(build,"completed"),120);
             string run=await RequestJob(p);await Approve(host,run);await LogOutput(p,run,"fresh home run");
@@ -213,6 +241,9 @@ sealed partial class Scenarios
             await LoginHome(p,host);
             That((await p.Eval("recentIds().includes('existing')&&recentIds().includes('fresh')&&JSON.parse(localStorage.getItem(recentKey())).every(id=>['existing','fresh'].includes(id))"))!.GetValue<bool>(),"Recent project IDs not restored or stored extra data");
             await OpenProject(p,"existing");await OpenDocument(p,"existing",graph);
+            await p.Wait("document.querySelector('#run-target').value==='windows'");
+            await p.Click("document.querySelector('#settings-toggle')");await p.Wait("document.querySelector('[data-pack=\"Integrated.Lib\"]')!==null");
+            await p.Click("document.querySelector('#settings-toggle')");
             await p.Wait(Inside("existing",Page.State(graph,"node:before")+".saved.value==='return 43;'"));
             await p.Click("document.querySelector('#home-button')");await OpenProject(p,"fresh");await OpenDocument(p,"fresh",main);
             await p.Wait(Inside("fresh",Page.State(main,"body:common")+".saved.value.includes('fresh home run')"));
@@ -226,6 +257,6 @@ sealed partial class Scenarios
                 That(File.ReadAllBytes(journal).AsSpan().SequenceEqual(physical),"Live corrupt journal evidence was overwritten");
             }
         }
-        pass("actual host-approved project home new/open/recent and independent editor lifecycle, exact current snapshot Build/Run with separate console approval, newer edit isolation, wrong/cancelled approval and tamper refusal, Stop, Logs and source-offline restart");
+        pass("actual host-approved project home new/open/recent, isolated approved pack/target settings and local preferences, independent editor lifecycle, exact current snapshot Build/Run with separate console approval, newer edit isolation, wrong/cancelled approval and tamper refusal, independent background Build and Run/Stop tab lifecycle, Logs and source-offline restart");
     }
 }

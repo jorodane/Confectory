@@ -45,6 +45,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Action? homeVerify;
     readonly string? homeApproval;
     readonly string[] homeTargets=[];
+    internal HomeProjectSettings? HomeSettings{get;}
     readonly Dictionary<string, TargetProjectField[]> objectFields;
     readonly Dictionary<RevisionTarget, TargetProjectField> descriptors;
     readonly object gate = new();
@@ -113,7 +114,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         !ObjectCreationSpec.Integrated(selection.ObjectSchema)||baseline.Reconstruction.Approval!=expectedHomeApproval)
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
                     homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=expectedHomeApproval;
-                    homeTargets=baseline.Reconstruction.ApprovedTargets();
+                    HomeSettings=HomeProjectSettings.Capture(baseline.Reconstruction);
+                    homeTargets=HomeSettings.Targets.Select(target=>target.Name).ToArray();
                 }
             }
             else
@@ -182,7 +184,6 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
                     createTarget: (target,value) => catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
-                foreach(var id in catalog.ViewSettings.Fields().Select(item=>item.Id).Distinct())PublishNativeView(id);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
                     {
@@ -209,6 +210,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     if(creation.Pair)
                         foreach(var schema in creation.Schemas(journal))PublishSchema(schema,false);
                 }
+                foreach(var id in catalog.ViewSettings.Fields().Select(item=>item.Id).Distinct())PublishNativeView(id);
                 if(contracts is not null)
                 {
                     // Keep these targets virtual at zero until a command is
@@ -322,8 +324,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         objectFields[id]=[..objectFields.GetValueOrDefault(id,[]),..added];
         foreach(var field in added)descriptors.Add(new(id,field.Name),field);
         var prior=catalog.Navigation(id,_=>true).Where(edge=>edge.RelationKind=="use"&&edge.Kind=="object").ToArray();
-        foreach(var edge in prior)if(edge.Id!=catalog.ViewSettings.BoundTarget(id))catalog.SetRelationship(id,"use",edge.Id,false);
-        if(catalog.ViewSettings.BoundTarget(id) is { } target)catalog.SetRelationship(id,"use",target,true);
+        foreach(var edge in prior)if(!catalog.ViewSettings.Present(id)||edge.Id!=catalog.ViewSettings.BoundTarget(id))catalog.SetRelationship(id,"use",edge.Id,false);
+        if(catalog.ViewSettings.Present(id)&&catalog.ViewSettings.BoundTarget(id) is { } target)catalog.SetRelationship(id,"use",target,true);
     }
     void PublishFunction(string name)
     {

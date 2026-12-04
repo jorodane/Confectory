@@ -925,7 +925,7 @@ function addField(row,name,saved){
   if(saved.folderChoices||saved.viewTargets&&name==='$view-target'){
     const list=document.createElement('datalist');list.id='folder-'+name.replace(/[^A-Za-z0-9]/g,'_')+'-'+row.id.replace(/[^A-Za-z0-9]/g,'_');
     for(const id of saved.folderChoices||viewTargetChoices())if(id)list.append(new Option(id,id));
-    input.setAttribute('list',list.id);label.append(list);
+    input.setAttribute('list',list.id);if(saved.viewTargets)list.dataset.viewTargets='true';label.append(list);
   }
   let schema=null,objectForm=null,functionForm=null,semanticForm=null,kindCreateForm=null,contractForm=null;
   if(saved.type==='contract-create'){
@@ -2176,7 +2176,22 @@ function openContextInputs(selected,action,selection){
 }
 document.addEventListener('pointerdown',event=>{if(!$('context-menu').contains(event.target)&&!event.target.closest('[data-context-for]'))$('context-menu').hidden=true});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){ $('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true; }});
+function refreshViewTargetControls(){
+  const ids=viewTargetChoices();
+  for(const row of documents.values()){
+    const selector=row.fields.get('view:new')?.viewForm?.target;
+    if(selector){
+      const old=selector.value;
+      selector.replaceChildren(...ids.map(id=>new Option(shortName(id),id)));
+      if(old&&!ids.includes(old)){const unavailable=new Option(shortName(old)+' · 사용할 수 없음',old);unavailable.disabled=true;selector.append(unavailable)}
+      if(old)selector.value=old;
+    }
+    const list=row.fields.get('$view-target')?.section.querySelector('[data-view-targets]');
+    if(list)list.replaceChildren(...ids.map(id=>new Option(id,id)));
+  }
+}
 function addCatalogObject(id,entry){
+  const priorTarget=!!catalogEntries.get(id)?.viewTarget;
   if(id){
     let changed=false;let option=[...$('objects').options].find(o=>o.value===id);
     if(!option){option=new Option(shortName(id)+' · '+namespaceOf(id),id);$('objects').append(option);changed=true}
@@ -2185,10 +2200,11 @@ function addCatalogObject(id,entry){
     }
     if(changed){if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();if(projectViews.some(view=>view.id===id||view.target===id||view.template===id))renderProjectViewMenu();}
   }
+  if(priorTarget!==!!catalogEntries.get(id)?.viewTarget)refreshViewTargetControls();
   const row=documents.get(id);if(row){if(entry?.kind){row.entry=entry;if(row.titleElement?.firstChild?.nodeType===Node.TEXT_NODE)row.titleElement.firstChild.nodeValue=entry.displayName||shortName(id);renderFunctionDocument(row);if(row.tab)renderPanelStatus(row)}row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
 function removeCatalogObject(id){
-  catalogEntries.delete(id);finderSelection.delete(id);renderSelection();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
+  const wasViewTarget=catalogEntries.get(id)?.viewTarget;catalogEntries.delete(id);if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
   for(const option of [...$('objects').options])if(option.value===id)option.remove();
   scheduleBrowser();
   const row=documents.get(id);

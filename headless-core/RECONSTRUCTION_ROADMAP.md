@@ -84,7 +84,7 @@ the previous narrow scope's evidence and regression are known.
 | B07 material/resource files and folders — V6 | Open reconstructed. | Owned asset receipt, bounded import/read/data policy, classification folder/name/drag/copy, exact original bytes/no paths to unauthorized clients. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
-| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft. | Native View creation and rebind, guarded creation-only retirement and grouped Undo, typed compound/array projection; imported View retirement, dynamic object targets, arbitrary approved renderer contract execution/lifetime and platform UI remain outstanding. |
+| B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft. | Native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
 
 ## C. Local collaboration and work management
@@ -746,3 +746,50 @@ ordinary-edit syscall audit passed. These are independent regression
 samples, not a paired improvement claim. Evidence:
 `/tmp/confectory-native-approved-84d636f0caef4ee5971b89453e7eec2e/status.json`
 and `integrated-performance.json` in that directory.
+
+
+Imported View lifetime and confirmed dynamic object binding (B10):
+the existing closed-source proof now distinguishes the owner's single
+native qualified declaration occurrence from additional references.
+An imported local inert View is eligible for retirement only when the
+admitted manifests and declarations establish no incoming registered
+edge, no extra qualified occurrence, no entry/always/target reach,
+known metadata and no opaque authored implementation. A referenced
+imported View remains unablatable through both UI and request API.
+This conservative slice does not accept arbitrary compiled-code
+dependencies. Positive proof is invalidated by opaque body edits.
+Created Views retain the existing rules. Retired settings and bindings
+remain in the journal; Undo restores the latest confirmed definition,
+registration and edge, not baseline settings. The private explicit
+Build excludes retired imported View registrations/source and restores
+them on Undo; original project files are untouched.
+
+Confirmed local object creation updates the same View binding
+eligibility index on append and replay. Catalog deltas update active
+creation target pickers without discarding stale or dirty input. A
+View bound to a live created object can open a shared editor, edit
+data, retire and restore; replay publishes objects before its forward
+and reverse edges. Active View prevents object retirement; restoration
+requires the target still active, so ambiguous lifetimes are refused.
+No ordinary compiler/project reread. The actual ElementView pack's
+Create/Bind/Poll/Layout/Labels/Input/Info/Close contracts require borrowed
+EditWorkspace/runtime handles, not an ID or arbitrary JSON renderer.
+Do not call them as automatic browser code or invent a replacement
+ABI. The admitted declarative card/table projection remains distinct.
+
+Approved project settings / runtime job lifecycle (B01/B08/A01/A13):
+the local host home now exposes a read-only projection of the exact
+admitted project manifest, version, description, standalone entry,
+native target mapping and registered pack identities/versions/direct
+dependency relations. It is captured once from the approved baseline;
+the browser gets no host file paths or source and settings navigation
+does not write the journal. Target selection is a local per-project
+preference, checked against admitted available targets on each open;
+it does not alter the source manifest or authorize a Build. Pack
+registration changes, package installation/version replacement,
+editable manifest metadata and project/runtime object context
+lifecycle remain open. Independent project's approved build/run
+status is visible in its own tab, including while another project
+is active; hidden active jobs alone receive bounded read-only status
+polls, not editor-window or draft notifications. Console approval,
+exact snapshot capture and isolated Stop semantics remain unchanged.
