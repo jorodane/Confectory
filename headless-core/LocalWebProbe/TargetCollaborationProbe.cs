@@ -713,11 +713,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
             kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
             participant=p.Author.Role.Name, vote
         };
+        var affected=new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).Concat(p.Affected).ToArray();
+        if(p.WorkerReview?.Proposal.Group is not null)return new
+        {
+            kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,
+            participant=p.Author.Role.Name,vote,group=true,affected
+        };
         return new
         {
-            kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
-            participant=p.Author.Role.Name, vote, group=p.WorkerReview?.Proposal.Group is not null,
-            affected = new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).Concat(p.Affected).ToArray()
+            kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,
+            participant=p.Author.Role.Name,vote,affected
         };
     }
     void Finish(Proposal p)
