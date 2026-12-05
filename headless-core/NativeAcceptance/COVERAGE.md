@@ -1578,3 +1578,14 @@ never controls the color. No fixture-injected production incident.
   trace ordinary Save no original source/compiler/project DLL access.
   No native Sprite/picture-to-pose mapping or physical native display
   claim.
+
+- `rig-picture-timeline`: actual Home-managed PNG imports in an exact
+  original native Rig/Render pair and a distinct Render-only project.
+  Actual local picture/KeyPose track controls, no draft POST, target-only
+  proposal and confirmed persistence; real browser-decoded red/blue pixels,
+  simultaneous skeleton, exact boundary, endpoint and wrap; invalid
+  resource hash, missing KeyPose and referenced-resource removal refusal,
+  unauthorized image read refusal, restart, native explicit Build/Run
+  frame identity, editor package export/restore and original bytes
+  preserved. Warm Save trace of original source/compiler/project DLL
+  absence on Linux; no native Windows or physical rendering claim.

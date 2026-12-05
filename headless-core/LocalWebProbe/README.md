@@ -6088,13 +6088,52 @@ approved Build/Run, in its private reconstruction.
 
 Ordinary finished-image resources remain independently usable;
 Rig/pose is optional for motion authoring and is never a prerequisite
-for the existing resource browser. Native render reference strings
-are metadata, not proof of a picture-per-pose/animation frame mapping.
-A real imported image-to-frame/pose association, texture atlas,
-skinning, mesh/production rendering, multiple admitted pairs,
-native exact per-member semantic deltas and independent floating
-native Workbench views are not claimed by this slice.
+for the existing resource browser. The original render reference strings remain metadata; the separate
+managed picture extension below supplies real picture-per-frame/pose
+association. Texture atlas, skinning, mesh/production rendering,
+multiple admitted pairs, native exact per-member semantic deltas and
+independent floating native Workbench views are not claimed.
 
 `NativeAcceptance --section=rig-workbench` exercises the original
 native asset-project documents and actual pack policy/Build, not
 an invented model.
+
+### Managed finished pictures and native frame tracks
+
+The optional picture extension above is now available in an explicitly
+admitted local Home project using the current exact RenderAuthoring
+pack. A single unambiguous local Render document without motion can
+be admitted on its own, without a Rig; a paired document uses the
+existing exact RigMotion/Compose validation. Exact prior Render
+Command captures stay on the older no-picture capability. The
+boundaries around other provider versions and ambiguous documents
+remain unchanged.
+
+Import real finished PNGs in the existing managed resource browser,
+then use the Render document's picture controls to select a still
+picture, an Action, and its ordered frames. Independent pictures
+have duration; motion pictures bind every exact native KeyPose in
+order. The controls edit the same local document draft. Ordinary
+Save uses its existing target-only proposal, then validates the
+native contract and the specific active managed resource references;
+it invokes no project compiler, reads no project DLL or original
+source, and does not copy or rewrite artwork. Active references block
+resource removal; opening/replay, package restore and explicit
+editor export verify the final referenced resource identities and bytes.
+
+The confirmed timeline displays the actual managed picture beside
+the native projected skeleton when present, or the picture alone
+without Rig. Images use bounded static PNGs (512 KiB, axes at most
+2048 and at most 1,048,576 pixels), checked by the host and browser;
+the picture endpoints are loopback, local Home-owner-only. No
+unapproved guest or external picture URLs are enabled. The UI holds
+the picture until the next actual authored KeyPose boundary while
+the skeleton uses native Bezier interpolation. Preview duration,
+looping and playback are local; unconfirmed drafts are not sent for
+preview. Explicit Build reconstructs the confirmed native Render
+metadata; the pack returns selected frame/resource identities.
+Managed package export/restore carries actual resource bytes, but a
+plain executable does not automatically render or bundle pictures.
+No animation pixel synthesis, skinning, texture atlas, automatic
+registration/alignment, arbitrary multi-document pairing or granular
+per-frame journal merge is claimed.

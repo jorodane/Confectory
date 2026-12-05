@@ -226,7 +226,7 @@ internal static class OverlayBuild
                 legacyResources is not null&&(packageDirectory is null||resourceRevision!=0))throw new InvalidOperationException("Explicit non-executing export required");
             LocalEditorPackage.RequireFresh(exportDirectory,store);
         }
-        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
+        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice,pictureRefs) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -280,7 +280,7 @@ internal static class OverlayBuild
             var semantic=SemanticDeclarationCreation.Admit(captured,creation,functions);
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
-                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice);
+                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice,captured.RigAssets()?.References(journal)??[]);
         },snapshotApproval,exportDirectory is null?null:(directory,baseline,scope)=>{
             if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires a separate explicit authority protocol");
             if(approvedResources is not null)
@@ -299,6 +299,8 @@ internal static class OverlayBuild
             string key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(store))+"\n"+scope)));
             using var resources=new ManagedResourceLedger(directory,false,key);resourceCopy=resources.Export(resourceRevision!.Value);
         });
+        if(exportDirectory is not null&&pictureRefs.Length!=0&&(resourceCopy is null||!ManagedResourceLedger.VerifyExportPictures(resourceCopy,pictureRefs)))
+            throw new InvalidDataException("Export requires exact confirmed managed picture references");
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
         // at import, never from a project-specified DLL or path.

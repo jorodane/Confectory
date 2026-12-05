@@ -243,7 +243,7 @@ internal sealed class ManagedResourceLedger : IDisposable
         return new{revision=journal.Revision,item=Metadata(row),replayed=false};
     }
     internal static bool ValidInitialLayout(LayoutRequest request)=>request.Revision==0&&request.Operation=="folder"&&request.Parent is null&&request.UndoOf is null&&SafeName(request.Name)&&Id(request.Resource)&&Id(request.Command);
-    internal object ChangeLayout(LayoutRequest request)
+    internal object ChangeLayout(LayoutRequest request,IReadOnlySet<string>? protectedPictures=null)
     {
         Verify();
         if(!Id(request.Command))throw new InvalidOperationException("Exact resource command required");
@@ -256,8 +256,32 @@ internal sealed class ManagedResourceLedger : IDisposable
             return new{revision=journal.Revision,replayed=true,affected=stored.Changes.Length};
         }
         if(request.Revision!=journal.Revision||Plan(request) is not { } plan)throw new InvalidOperationException("Stale or invalid resource layout, dependency or budget");
+        if(protectedPictures is not null&&plan.Changes.Any(change=>!change.After.Present&&protectedPictures.Contains(change.After.Id)))
+            throw new InvalidOperationException("Confirmed picture frame references this resource; unlink before removal");
         Commit(command,new("layout",request.Command),JsonSerializer.SerializeToElement(plan,Web));
         return new{revision=journal.Revision,replayed=false,affected=plan.Changes.Length};
+    }
+    internal sealed record PictureChoice(string Id,string Name,string Hash,int Size,int Width,int Height);
+    PictureChoice? Picture(Stored row)
+    {
+        if(!nodes[row.Item.Id].Present||Bytes(row.Item) is not { } bytes||ManagedPicture.Inspect(bytes) is not { } image)return null;
+        return new(row.Item.Id,nodes[row.Item.Id].Name,row.Item.Hash,row.Item.Size,image.Width,image.Height);
+    }
+    internal PictureChoice[] Pictures()
+    {
+        Verify();return items.Values.Select(Picture).OfType<PictureChoice>().ToArray();
+    }
+    internal bool VerifyPictures(IEnumerable<RigAssetCatalog.PictureRef> references)
+    {
+        Verify();
+        return references.All(reference=>items.TryGetValue(reference.Id,out var row)&&row.Item.Hash==reference.Hash&&Picture(row) is not null);
+    }
+    internal object ReadPicture(RigAssetCatalog.PictureRef reference)
+    {
+        Verify();
+        if(!items.TryGetValue(reference.Id,out var row)||row.Item.Hash!=reference.Hash||Picture(row) is not { } picture)
+            throw new InvalidOperationException("Current verified managed picture required");
+        return new{picture,data=row.Item.Data,encoding="base64url"};
     }
     internal object Read(ReadRequest request)
     {
@@ -272,6 +296,9 @@ internal sealed class ManagedResourceLedger : IDisposable
         }
         return new{item=Metadata(row),data=row.Item.Data,encoding="base64url",preview};
     }
+    internal static bool VerifyExportPictures(ExportCopy copy,IEnumerable<RigAssetCatalog.PictureRef> references)=>
+        references.All(reference=>copy.Files.SingleOrDefault(file=>file.Item.Id==reference.Id) is { } row&&
+            row.Item.Hash==reference.Hash&&Bytes(row.Item) is { } bytes&&ManagedPicture.Inspect(bytes) is not null);
     internal sealed record FolderCopy(string Id,string Name,string? Parent);
     internal sealed record FileCopy(Item Item,string Name,string? Parent);
     internal sealed record ExportCopy(long Revision,FolderCopy[] Folders,FileCopy[] Files);

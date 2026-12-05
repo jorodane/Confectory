@@ -3534,3 +3534,40 @@ Final exact-code Linux actual Chromium evidence:
   No new uninterrupted full suite or native Windows device claim.
 - Remote `work/current` verified identical to
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local-only.
+
+#### Follow-through — real picture/KeyPose association
+
+RenderAuthoring now explicitly owns optional managed finished-picture
+references and ordered Action tracks, and the existing rig-lab Compose
+checks ordered native KeyPose IDs. The actual integration admits a
+Render-only leaf without requiring Rig, or the existing Rig/Render
+pair. Local owner chooses previously imported static PNG resources;
+no new artwork generation, network URL or raw filesystem access.
+The native picture metadata is a local document draft until ordinary
+target-only Save verifies the referenced active resource identities,
+hashes and bounded static PNG format. Independent timed images and
+pose-bound images share the original Action identity. At an authored
+pose boundary the actual held image changes; native interpolated
+skeleton remains separately visible. A finished image alone has no
+skeleton dependency. Referenced-resource removal refuses; startup,
+editor package export and restore verify active referenced bytes.
+Original source files and old captured pack capability remain intact.
+
+Focused actual Linux Chromium `rig-picture-timeline`: **1 PASS,
+46.9s**, evidence
+`/tmp/confectory-native-approved-60d2423484d74c8db646f4219608590d/status.json`.
+Two separate real-format disposable projects, actual imported 2x2
+red/blue PNGs and pixel assertions, creation of stable independent
+frames and fixed KeyPose bindings via browser controls, exact
+boundary/endpoint/loop, simultaneous actual skeleton and picture,
+no draft POST, target-only Save and zero warm source/compiler/project
+DLL access in trace; wrong hash, unknown KeyPose, unauthorized read
+and removal refusal; restart, explicitly approved native Build/Run
+of both documents and image-only editor package export/restore.
+All owned processes reaped. Actual native Run selects the resource
+ID/hash and frame identity; the editor presents actual image bytes.
+Plain game executable does not automatically ship or render picture
+pixels. Limitations: one local pair or Render-only leaf, bounded
+static PNG, one document-level journal target, local owner only,
+no generated tween art/texture atlas/skinning/alignment or multiple
+ambiguous native pairs. Windows native validation remains distinct.

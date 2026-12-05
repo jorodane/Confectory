@@ -1,5 +1,5 @@
 
-if(operation=="capabilities")return "{\"schemaVersion\":1,\"categoryInheritance\":true,\"actionMeaning\":true,\"optionalConceptHarness\":true,\"phenotype\":true,\"independentLayers\":true,\"generation\":false,\"occlusionMasks\":false,\"skinning\":false}";
+if(operation=="capabilities")return "{\"schemaVersion\":1,\"categoryInheritance\":true,\"actionMeaning\":true,\"optionalConceptHarness\":true,\"phenotype\":true,\"independentLayers\":true,\"managedPictureTracks\":true,\"generation\":false,\"occlusionMasks\":false,\"skinning\":false}";
 if(document.Length>131072)throw new ArgumentException("Bounded render definition");var data=System.Text.Json.Nodes.JsonNode.Parse(document)!.AsObject();
 void Fields(System.Text.Json.Nodes.JsonObject node,params string[] names){foreach(var item in node)if(Array.IndexOf(names,item.Key)<0)throw new ArgumentException("Unsupported render field: "+item.Key);}
 string ID(System.Text.Json.Nodes.JsonNode? node){string id=node?.GetValue<string>()??throw new ArgumentException("Stable ID required");if(id.Length<1||id.Length>64||!System.Text.RegularExpressions.Regex.IsMatch(id,"^[A-Za-z][A-Za-z0-9_.-]*$"))throw new ArgumentException("Bounded stable ID");return id;}
@@ -7,7 +7,7 @@ string Text(System.Text.Json.Nodes.JsonNode? node,int maximum=1024){string text=
 Fields(data,"schemaVersion","categories","object");if(data["schemaVersion"]?.GetValue<int>()!=1)throw new ArgumentException("Render schemaVersion1 required");var categories=data["categories"]!.AsArray();if(categories.Count<1||categories.Count>32)throw new ArgumentException("Bounded categories");var map=new System.Collections.Generic.Dictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
 foreach(var item in categories){var category=item!.AsObject();Fields(category,"id","parent","style","rules","baseActions","actions","removeActions","commonRig","layers","removeLayers");if(!map.TryAdd(ID(category["id"]),category))throw new ArgumentException("Duplicate category");}
 var marks=new System.Collections.Generic.Dictionary<string,int>(StringComparer.Ordinal);void Visit(string id,int depth){if(depth>32)throw new ArgumentException("Category depth bound");if(marks.TryGetValue(id,out int mark)){if(mark==1)throw new ArgumentException("Cyclic category");return;}marks[id]=1;string? parent=map[id]["parent"]?.GetValue<string>();if(parent is not null){ID(map[id]["parent"]);if(!map.ContainsKey(parent))throw new ArgumentException("Missing category parent");Visit(parent,depth+1);}marks[id]=2;}foreach(string id in map.Keys)Visit(id,0);
-var obj=data["object"]!.AsObject();Fields(obj,"id","category","expression","reference","concept","phenotype","rig","style","rules","actions","removeActions","layers","removeLayers");string objectID=ID(obj["id"]),categoryID=ID(obj["category"]);if(!map.ContainsKey(categoryID))throw new ArgumentException("Unknown object category");Text(obj["expression"]);if(obj["reference"] is not null)Text(obj["reference"]);
+var obj=data["object"]!.AsObject();Fields(obj,"id","category","expression","reference","concept","phenotype","rig","style","rules","actions","removeActions","layers","removeLayers","picture","pictureTracks");string objectID=ID(obj["id"]),categoryID=ID(obj["category"]);if(!map.ContainsKey(categoryID))throw new ArgumentException("Unknown object category");Text(obj["expression"]);if(obj["reference"] is not null)Text(obj["reference"]);
 if(obj["concept"] is not null){var concept=obj["concept"]!.AsObject();Fields(concept,"expression","references","harness");Text(concept["expression"]);if(concept["references"] is not null){var refs=concept["references"]!.AsArray();if(refs.Count>16)throw new ArgumentException("Concept references bound");foreach(var r in refs)Text(r);}if(concept["harness"] is not null){var harness=concept["harness"]!.AsObject();Fields(harness,"front","back","left","right","top","bottom","structure");foreach(var item in harness)Text(item.Value);}}
 var style=new System.Text.Json.Nodes.JsonObject();var rules=new System.Text.Json.Nodes.JsonObject();var actions=new System.Collections.Generic.SortedDictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);var layers=new System.Collections.Generic.SortedDictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);string? rig=null;
 void MergeMap(System.Text.Json.Nodes.JsonNode? source,System.Text.Json.Nodes.JsonObject destination){if(source is null)return;var values=source.AsObject();if(values.Count>32)throw new ArgumentException("Style/rule bound");foreach(var item in values){ID(System.Text.Json.Nodes.JsonValue.Create(item.Key));Text(item.Value);destination[item.Key]=item.Value!.DeepClone();}}
@@ -16,6 +16,75 @@ if(node["removeLayers"] is not null){var removed=node["removeLayers"]!.AsArray()
 foreach(string category in map.Keys){style.Clear();rules.Clear();actions.Clear();layers.Clear();rig=null;var lineage=new System.Collections.Generic.List<string>();for(string? current=category;current is not null;current=map[current]["parent"]?.GetValue<string>())lineage.Add(current);lineage.Reverse();foreach(string current in lineage)Apply(map[current]);var positions=new System.Collections.Generic.HashSet<int>();foreach(var layer in layers.Values)if(!positions.Add(layer["order"]!.GetValue<int>()))throw new ArgumentException("Unique category layer order required");}style.Clear();rules.Clear();actions.Clear();layers.Clear();rig=null;
 var chain=new System.Collections.Generic.List<string>();for(string? id=categoryID;id is not null;id=map[id]["parent"]?.GetValue<string>())chain.Add(id);chain.Reverse();foreach(string id in chain)Apply(map[id]);Apply(obj);
 var orders=new System.Collections.Generic.HashSet<int>();foreach(var layer in layers.Values)if(!orders.Add(layer["order"]!.GetValue<int>()))throw new ArgumentException("Unique resolved layer order required");var phenotype=obj["phenotype"]?.AsArray()??new System.Text.Json.Nodes.JsonArray();if(phenotype.Count>32)throw new ArgumentException("Phenotype bound");var states=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);foreach(var item in phenotype){var state=item!.AsObject();Fields(state,"id","action");if(!states.Add(ID(state["id"]))||!actions.ContainsKey(ID(state["action"])))throw new ArgumentException("Phenotype must reference available action");}
+// Optional managed-picture metadata. No filesystem, URL, decoding or
+// generation authority belongs to this pure pack.
+void Picture(System.Text.Json.Nodes.JsonNode? value)
+{
+ var picture=value?.AsObject()??throw new ArgumentException("Exact picture reference required");
+ Fields(picture,"id","hash");string id=picture["id"]?.GetValue<string>()??"",hash=picture["hash"]?.GetValue<string>()??"";
+ if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-f0-9]{32}\z")||
+    !System.Text.RegularExpressions.Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z"))throw new ArgumentException("Managed picture identity/hash required");
+}
+if(obj["picture"] is not null)Picture(obj["picture"]);
+var tracks=obj["pictureTracks"]?.AsArray()??new System.Text.Json.Nodes.JsonArray();
+if(tracks.Count>16)throw new ArgumentException("Bounded picture track count");
+var trackMap=new System.Collections.Generic.Dictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);
+var frameIds=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+foreach(var entry in tracks)
+{
+ var track=entry!.AsObject();Fields(track,"action","mode","frames");
+ string action=ID(track["action"]),mode=track["mode"]?.GetValue<string>()??"";
+ if(!actions.TryGetValue(action,out var resolvedAction)||!trackMap.TryAdd(action,track)||mode is not ("pictures" or "poses"))
+    throw new ArgumentException("Picture track must select a unique resolved Action");
+ bool bound=mode=="poses";
+ if(bound?(rig is null||resolvedAction["motion"] is null):resolvedAction["motion"] is not null)
+    throw new ArgumentException("Rig-bound Actions require KeyPose tracks; independent pictures require no motion");
+ var frames=track["frames"]!.AsArray();if(frames.Count<1||frames.Count>32)throw new ArgumentException("Bounded picture frames");
+ var poses=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);double total=0;
+ foreach(var item in frames)
+ {
+  var frame=item!.AsObject();Fields(frame,bound?new[]{"id","picture","keyPose"}:new[]{"id","picture","duration"});
+  if(!frameIds.Add(ID(frame["id"])))throw new ArgumentException("Unique stable picture frame ID required");Picture(frame["picture"]);
+  if(bound){if(!poses.Add(ID(frame["keyPose"])))throw new ArgumentException("Unique KeyPose picture association required");}
+  else
+  {
+   double duration=frame["duration"]!.GetValue<double>();
+   if(!double.IsFinite(duration)||duration<.001||duration>600||(total+=duration)>3600)throw new ArgumentException("Bounded picture duration required");
+  }
+ }
+}
 var actionArray=new System.Text.Json.Nodes.JsonArray();foreach(var item in actions.Values)actionArray.Add(item.DeepClone());var layerArray=new System.Text.Json.Nodes.JsonArray();foreach(var item in System.Linq.Enumerable.OrderBy(layers.Values,x=>x["order"]!.GetValue<int>()))layerArray.Add(item.DeepClone());
-if(operation=="validate")return data.ToJsonString();if(operation!="resolve")throw new ArgumentException("Unsupported render operation");return new System.Text.Json.Nodes.JsonObject{["schemaVersion"]=1,["object"]=objectID,["categoryChain"]=System.Text.Json.JsonSerializer.SerializeToNode(chain),["expression"]=obj["expression"]!.DeepClone(),["reference"]=obj["reference"]?.DeepClone(),["concept"]=obj["concept"]?.DeepClone(),["style"]=style,["rules"]=rules,["rig"]=rig,["actions"]=actionArray,["phenotype"]=phenotype.DeepClone(),["layers"]=layerArray}.ToJsonString();
-
+if(operation=="validate")return data.ToJsonString();
+if(operation=="picture")
+{
+ if(arguments.Length>4096)throw new ArgumentException("Bounded picture sampling request");
+ var args=System.Text.Json.Nodes.JsonNode.Parse(arguments)!.AsObject();Fields(args,"action","time","loop","keyPose");
+ string action=args["action"]?.GetValue<string>()??"";if(action.Length>64||action.Length!=0&&!actions.ContainsKey(action))throw new ArgumentException("Unknown picture Action");
+ double time=args["time"]!.GetValue<double>();bool loop=args["loop"]!.GetValue<bool>();
+ if(!double.IsFinite(time)||time<0||time>1e9)throw new ArgumentException("Bounded picture time");
+ if(!trackMap.TryGetValue(action,out var track))
+ {
+  if(args["keyPose"] is not null)throw new ArgumentException("No KeyPose picture track");
+  return new System.Text.Json.Nodes.JsonObject{["mode"]="still",["action"]=action,["picture"]=obj["picture"]?.DeepClone(),["time"]=0,["duration"]=0}.ToJsonString();
+ }
+ var frames=track["frames"]!.AsArray();string mode=track["mode"]!.GetValue<string>();System.Text.Json.Nodes.JsonNode frame;
+ double at=0,total=0;
+ if(mode=="poses")
+ {
+  string pose=ID(args["keyPose"]);frame=System.Linq.Enumerable.SingleOrDefault(frames,f=>f!["keyPose"]!.ToString()==pose)??throw new ArgumentException("No picture for exact KeyPose");
+  at=time;
+ }
+ else
+ {
+  if(args["keyPose"] is not null)throw new ArgumentException("Independent picture track has no KeyPose");
+  total=System.Linq.Enumerable.Sum(frames,f=>f!["duration"]!.GetValue<double>());at=loop?time%total:Math.Min(time,total);
+  double boundary=0;frame=frames[frames.Count-1]!;
+  foreach(var item in frames){boundary+=item!["duration"]!.GetValue<double>();if(at<boundary){frame=item;break;}}
+ }
+ return new System.Text.Json.Nodes.JsonObject{["mode"]=mode,["action"]=action,["frame"]=frame["id"]!.DeepClone(),["keyPose"]=frame["keyPose"]?.DeepClone(),["picture"]=frame["picture"]!.DeepClone(),["time"]=at,["duration"]=total}.ToJsonString();
+}
+if(operation!="resolve")throw new ArgumentException("Unsupported render operation");
+var result=new System.Text.Json.Nodes.JsonObject{["schemaVersion"]=1,["object"]=objectID,["categoryChain"]=System.Text.Json.JsonSerializer.SerializeToNode(chain),["expression"]=obj["expression"]!.DeepClone(),["reference"]=obj["reference"]?.DeepClone(),["concept"]=obj["concept"]?.DeepClone(),["style"]=style,["rules"]=rules,["rig"]=rig,["actions"]=actionArray,["phenotype"]=phenotype.DeepClone(),["layers"]=layerArray};
+if(obj["picture"] is not null)result["picture"]=obj["picture"]!.DeepClone();
+if(obj["pictureTracks"] is not null)result["pictureTracks"]=tracks.DeepClone();
+return result.ToJsonString();

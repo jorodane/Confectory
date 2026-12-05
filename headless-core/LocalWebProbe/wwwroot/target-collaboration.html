@@ -746,6 +746,106 @@ function staleBasis(field){return JSON.stringify(field.baseBasis)!==JSON.stringi
 // Native Rig/Render document editor. Controls edit the canonical local
 // string field; the ordinary proposal and Save path remains its only writer.
 function rigDocumentType(type){return type==='rig-document'||type==='render-document'}
+function pictureRef(value){return value&&/^[a-f0-9]{32}$/.test(value.id)&&/^[a-f0-9]{64}$/.test(value.hash)?{id:value.id,hash:value.hash}:null}
+function clearRigPicture(view){
+  view.image.hidden=true;view.image.removeAttribute('src');view.imageKey=null;
+  if(view.imageUrl)URL.revokeObjectURL(view.imageUrl);view.imageUrl=null;
+}
+async function showRigPicture(view,ref,current){
+  ref=pictureRef(ref);const key=ref?ref.id+':'+ref.hash:null;
+  if(key&&view.imageKey===key&&view.imageUrl)return;
+  clearRigPicture(view);if(!ref)return;
+  const reply=await call('/api/rig/picture-read',ref);
+  if(!current())return;
+  const item=reply.picture;
+  if(reply.encoding!=='base64url'||!item||item.id!==ref.id||item.hash!==ref.hash||!Number.isInteger(item.size)||item.size<1||item.size>512*1024)throw Error('그림 사본 식별 불일치');
+  const raw=atob(reply.data.replaceAll('-','+').replaceAll('_','/')),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  if(bytes.length!==item.size||btoa(raw).replaceAll('+','-').replaceAll('/','_')!==reply.data||
+     Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')!==ref.hash)
+    throw Error('그림 사본 해시 불일치');
+  if(!current())return;
+  const url=URL.createObjectURL(new Blob([bytes],{type:'image/png'})),probe=new Image();
+  try{
+    probe.src=url;await probe.decode();
+    if(!current()||probe.naturalWidth!==item.width||probe.naturalHeight!==item.height)return;
+    view.imageUrl=url;view.imageKey=key;view.image.src=url;view.image.hidden=false;
+  }finally{if(view.imageUrl!==url)URL.revokeObjectURL(url)}
+}
+function mountPictureEditor(field,state){
+  const holder=document.createElement('div');holder.className='picture-editor';holder.style.cssText='display:grid;gap:6px;border-top:1px solid #658293;padding-top:8px';
+  const title=document.createElement('strong');title.textContent='실제 관리 그림 · Action / KeyPose 프레임';
+  const status=document.createElement('small');status.textContent='확정 관리 그림 목록을 선택하세요.';
+  const choices=button('그림 및 확정 Action 목록',async()=>{
+    if(field.input.disabled)return;const active=session;
+    try{
+      const result=await call('/api/rig/picture-choices');
+      if(session!==active||!windows.has(field.row.id)||!field.saved.pictureAssets)return;
+      state.pictureChoices=result;state.pictureText=null;status.textContent='확정 r'+result.native.revision+' · 실제 PNG '+result.resources.length+'개';
+      refreshPictureEditor(field);
+    }catch(error){status.textContent=error.message}
+  });
+  choices.dataset.part='picture-load';
+  const controls=document.createElement('div');controls.className='picture-controls';controls.style.cssText='display:grid;gap:6px';
+  holder.append(title,choices,status,controls);state.picturePanel={holder,choices,status,controls};state.panel.append(holder);
+}
+function refreshPictureEditor(field){
+  const state=field.rigEditor,panel=state?.picturePanel;if(!panel)return;
+  panel.holder.hidden=!field.saved.pictureAssets;
+  const disabled=field.input.disabled||!field.saved.pictureAssets;panel.choices.disabled=disabled;
+  if(state.pictureText===field.input.value){for(const control of panel.controls.querySelectorAll('input,select,button'))control.disabled=disabled||control.dataset.unavailable==='true';return}
+  state.pictureText=field.input.value;panel.controls.replaceChildren();
+  if(!state.pictureChoices||!field.saved.pictureAssets)return;
+  let model;try{model=JSON.parse(field.input.value)}catch{return}
+  if(!model?.object)return;const obj=model.object;
+  const resources=state.pictureChoices.resources,actions=state.pictureChoices.native.actions;
+  const find=id=>resources.find(r=>r.id===id), mutate=()=>{if(!field.input.disabled){field.input.value=JSON.stringify(model);field.input.oninput()}};
+  const makeSelect=(part,label,options,value,onchange)=>{
+    const text=document.createElement('label');text.textContent=label+' ';
+    const select=document.createElement('select');select.dataset.part=part;
+    for(const [id,name] of options)select.append(new Option(name,id));
+    if(value&&!options.some(o=>o[0]===value)){const missing=new Option('현재 목록에 없는 그림/Action',value);missing.disabled=true;select.append(missing)}
+    select.value=value||'';select.disabled=disabled;select.onchange=()=>onchange(select.value);text.append(select);panel.controls.append(text);return select;
+  };
+  const pictures=[['','(선택 없음)'],...resources.map(r=>[r.id,r.name+' · '+r.width+'×'+r.height])];
+  const ref=id=>{const selected=find(id);return selected?{id:selected.id,hash:selected.hash}:null};
+  makeSelect('picture-still','기본 완성 그림',pictures,obj.picture?.id??'',id=>{if(id){const selected=ref(id);if(selected)obj.picture=selected}else delete obj.picture;mutate()});
+  const action=makeSelect('picture-action','Action',[['','선택'],...actions.map(a=>[a.id,a.id+' · '+a.meaning])],state.pictureAction??'',id=>{state.pictureAction=id;state.pictureText=null;refreshPictureEditor(field)});
+  const selectedAction=actions.find(a=>a.id===action.value);
+  const initial=makeSelect('picture-initial','새 프레임 그림',pictures,state.pictureInitial??'',id=>{state.pictureInitial=id;state.pictureText=null;refreshPictureEditor(field)});
+  const frameId=()=> 'Frame'+crypto.randomUUID().replaceAll('-','');
+  const tracks=Array.isArray(obj.pictureTracks)?obj.pictureTracks:[];
+  const track=tracks.find(t=>t.action===action.value);
+  const addTrack=button('Action 그림 트랙 추가',()=>{
+    const picture=ref(initial.value);if(!picture||!selectedAction||track)return;
+    const bound=!!selectedAction.motion;
+    const frames=bound?selectedAction.keyPoses.map(k=>({id:frameId(),keyPose:k.id,picture:{...picture}})):[{id:frameId(),picture:{...picture},duration:1}];
+    obj.pictureTracks=[...tracks,{action:selectedAction.id,mode:bound?'poses':'pictures',frames}];mutate();
+  });
+  addTrack.dataset.part='picture-add-track';addTrack.dataset.unavailable=String(!selectedAction||!initial.value||!!track||!!selectedAction?.motion&&!selectedAction.keyPoses.length);
+  addTrack.disabled=disabled||addTrack.dataset.unavailable==='true';panel.controls.append(addTrack);
+  if(!track)return;
+  const remove=button('트랙 제거 (초안)',()=>{obj.pictureTracks=tracks.filter(t=>t!==track);if(!obj.pictureTracks.length)delete obj.pictureTracks;mutate()});
+  remove.dataset.part='picture-remove-track';remove.disabled=disabled;panel.controls.append(remove);
+  let timeline=0;
+  track.frames.forEach((frame,index)=>{
+    const time=track.mode==='poses'?selectedAction?.keyPoses.find(k=>k.id===frame.keyPose)?.time:timeline;
+    const row=document.createElement('div');row.dataset.pictureFrame=frame.id;row.textContent=(index+1)+' · '+(frame.keyPose??'그림')+' · '+(time??'?')+'s';
+    panel.controls.append(row);
+    makeSelect('picture-frame-'+index,'프레임 그림',pictures.filter(p=>p[0]!==''),frame.picture?.id??'',id=>{const selected=ref(id);if(selected){frame.picture=selected;mutate()}});
+    if(track.mode==='pictures'){
+      const label=document.createElement('label');label.textContent='지속 시간 (초) ';
+      const input=document.createElement('input');input.type='number';input.min='.001';input.max='600';input.step='.05';input.value=frame.duration;input.dataset.part='picture-duration-'+index;
+      input.disabled=disabled;input.onchange=()=>{const n=Number(input.value);if(Number.isFinite(n)&&n>=.001&&n<=600){frame.duration=n;mutate()}else input.value=frame.duration};label.append(input);panel.controls.append(label);
+      const drop=button('프레임 제거',()=>{if(track.frames.length>1){track.frames.splice(index,1);mutate()}});
+      drop.dataset.part='picture-remove-frame-'+index;drop.dataset.unavailable=String(track.frames.length<=1);drop.disabled=disabled||track.frames.length<=1;panel.controls.append(drop);
+      timeline+=Number(frame.duration)||0;
+    }
+  });
+  if(track.mode==='pictures'){
+    const append=button('프레임 추가',()=>{const selected=ref(initial.value);if(selected&&track.frames.length<32){track.frames.push({id:frameId(),picture:selected,duration:1});mutate()}});
+    append.dataset.part='picture-add-frame';append.dataset.unavailable=String(!initial.value||track.frames.length>=32);append.disabled=disabled||append.dataset.unavailable==='true';panel.controls.append(append);
+  }
+}
 function mountRigEditor(field){
   const panel=document.createElement('div');panel.className='rig-editor';panel.style.cssText='display:grid;gap:6px;border:1px solid #658293;padding:8px';
   const caption=document.createElement('strong');caption.textContent=field.type==='rig-document'?'Rig · KeyPose / AnimationDelta':'Render · inherited layers';
@@ -754,19 +854,22 @@ function mountRigEditor(field){
   panel.append(caption,hint,controls);
   const state=field.rigEditor={panel,controls,text:null,selection:{},views:[]};
   field.section.append(panel);
-  if(field.type==='rig-document'){
+  if(field.type==='render-document'&&field.saved.pictureAssets)mountPictureEditor(field,state);
+  if(field.type==='rig-document'||field.saved.pictureAssets&&!field.saved.rigPaired){
     const group=document.createElement('div');group.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px';
-    for(const plane of ['front','side']){
+    for(const plane of (field.type==='rig-document'?['front','side']:['front'])){
       const view=document.createElement('div');view.dataset.rigPlane=plane;view.style.cssText='border:1px solid #658293;padding:6px';
-      const title=document.createElement('strong');title.textContent=plane==='front'?'정면 · 확정본':'측면 · 확정본';
+      const title=document.createElement('strong');title.textContent=field.type==='render-document'?'그림 타임라인 · 확정본':plane==='front'?'정면 · 확정본':'측면 · 확정본';
       const canvas=document.createElement('canvas');canvas.width=320;canvas.height=220;canvas.style.cssText='width:100%;background:#14232d';canvas.setAttribute('aria-label',plane+' confirmed native pose');
+      const image=document.createElement('img');image.hidden=true;image.style.cssText='max-width:100%;max-height:220px;object-fit:contain;image-rendering:auto';image.alt='현재 확정 프레임 그림';
+      if(field.type==='render-document')canvas.hidden=true;
       const action=document.createElement('select');action.dataset.part='rig-preview-action';action.append(new Option('확정 Action',''));
       const time=document.createElement('input');time.type='number';time.min='0';time.max='3600';time.step='.05';time.value='0';time.dataset.part='rig-time';
       const loop=document.createElement('input');loop.type='checkbox';loop.checked=true;
       const refresh=button('확정 미리보기',()=>sample());
       const play=button('재생',()=>{v.playing=!v.playing;play.textContent=v.playing?'정지':'재생';if(v.playing){v.last=performance.now();sample()}else clearTimeout(v.timer)});
       const label=document.createElement('small');label.textContent='확정본 선택';
-      const v={view,canvas,action,time,loop,refresh,play,label,playing:false,last:0,timer:null,serial:0,busy:false,value:null};
+      const v={view,canvas,image,action,time,loop,refresh,play,label,playing:false,last:0,timer:null,serial:0,busy:false,value:null};
       state.views.push(v);
       function current(){return connected&&homeActive&&!document.hidden&&windows.get(field.row.id)===field.row&&!field.row.collapsed&&!field.row.card.hidden&&field.section.isConnected&&!field.row.reconnectBlocked&&catalogEntries.has(field.row.id)}
       async function sample(){
@@ -777,24 +880,32 @@ function mountRigEditor(field){
           if(!current()||session!==activeSession||expected!==v.serial)return;
           v.value=result;const selected=result.action;
           action.replaceChildren(...result.actions.map(item=>new Option(item.id+' · '+item.meaning,item.id)));action.value=selected;
-          label.textContent='확정 r'+result.revision+' · '+result.projected.action+' · '+Number(result.projected.time).toFixed(2)+'s';
-          drawRigProjection(canvas,result);
-        }catch(error){if(current()&&expected===v.serial){v.value=null;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);label.textContent=error.message;v.playing=false;play.textContent='재생'}}
+          const frame=result.picture;
+          const sampled=result.projected?.time??frame?.time??requested;
+          label.textContent='확정 r'+result.revision+' · '+(result.projected?.action??result.action??'그림')+' · '+Number(sampled).toFixed(2)+'s'+(frame?.frame?' · '+frame.frame:'')+(frame?.keyPose?' / '+frame.keyPose:'');
+          const ref=field.saved.pictureAssets?frame?.picture:null;
+          if(!ref||v.imageKey!==ref.id+':'+ref.hash)clearRigPicture(v);
+          canvas.hidden=!result.projected;
+          if(result.projected)drawRigProjection(canvas,result);
+          else canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+          try{await showRigPicture(v,ref,()=>current()&&session===activeSession&&expected===v.serial)}
+          catch(error){if(current()&&expected===v.serial){clearRigPicture(v);label.textContent+=' · '+error.message}}
+        }catch(error){if(current()&&expected===v.serial){v.value=null;clearRigPicture(v);canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);label.textContent=error.message;v.playing=false;play.textContent='재생'}}
         finally{
           v.busy=false;
           if(v.queued&&current()){v.queued=false;sample();return}
           if(v.playing&&current())v.timer=setTimeout(()=>{const now=performance.now();let next=Number(time.value)+(now-v.last)/1000;v.last=now;
-            const duration=Number(v.value?.pose?.duration??0);
+            const duration=Number(v.value?.pose?.duration??v.value?.picture?.duration??0);
             if(duration>0&&loop.checked)next%=duration;else if(duration>0&&next>=duration){next=duration;v.playing=false;play.textContent='재생'}
             time.value=String(Math.min(3600,next));sample()},200);
           else{v.playing=false;play.textContent='재생'}
         }
       }
-      v.stop=()=>{v.playing=false;v.queued=false;v.serial++;clearTimeout(v.timer);play.textContent='재생';v.value=null;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height)};
+      v.stop=()=>{v.playing=false;v.queued=false;v.serial++;clearTimeout(v.timer);play.textContent='재생';v.value=null;clearRigPicture(v);canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height)};
       action.onchange=()=>sample();time.onchange=()=>sample();loop.onchange=()=>sample();
       const timeLabel=document.createElement('label');timeLabel.textContent='시간 (초) ';timeLabel.append(time);
       const loopLabel=document.createElement('label');loopLabel.textContent='반복 ';loopLabel.append(loop);
-      view.append(title,canvas,action,timeLabel,loopLabel,refresh,play,label);group.append(view);
+      view.append(title,canvas,image,action,timeLabel,loopLabel,refresh,play,label);group.append(view);
     }
     panel.append(group);
   }
@@ -902,7 +1013,7 @@ function render(field){
   if(field.type==='local-presence')field.save.textContent=field.input.value==='true'?'로컬 Undo 저장':'로컬 삭제 저장';
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
-  if(field.rigEditor){field.confirmed.textContent='확정 native document · v'+field.saved.version;refreshRigEditor(field);}
+  if(field.rigEditor){field.confirmed.textContent='확정 native document · v'+field.saved.version;refreshRigEditor(field);refreshPictureEditor(field);}
 }
 function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBlueprintDragHandles(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row);refreshInstantTableRow(row)}
 function renderAffected(field){
@@ -1459,6 +1570,7 @@ function isOlderTypedProjection(field,saved){
 function setSaved(field,saved){
   if(isOlderTypedProjection(field,saved)||saved.version<field.saved.version||(field.type==='compound'||field.name==='$graph')&&
     (saved.graphRevision??0)<(field.saved.graphRevision??0))return;
+  if(rigDocumentType(field.type))saved={...field.saved,...saved};
   field.saved=saved;if(typeof saved.canWrite==='boolean')field.canWrite=saved.canWrite;
   if(!field.dirty||matchesInput(field,saved.value))clean(field)
   for(const peer of relatedFields(field))if(!peer.dirty)peer.baseBasis=currentBasis(peer);

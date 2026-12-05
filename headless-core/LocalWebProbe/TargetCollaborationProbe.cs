@@ -159,7 +159,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -256,6 +256,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => (rigAssets?.ValidateCommit(commit,state)??true) && (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
                     createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                if(!restoringResources)VerifyPictureReferences();
                 PublishImportedPack(false);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
                     foreach(string id in contracts.Ids())
@@ -326,7 +327,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 }
                 if (create) directory.CompleteInitialization();
             }
-            catch { collaboration?.Dispose();journalFile.Dispose(); throw; }
+            catch { managedResources?.Dispose();collaboration?.Dispose();journalFile.Dispose(); throw; }
         }
         catch { directory.Dispose(); throw; }
     }
@@ -689,13 +690,30 @@ internal sealed class TargetCollaborationProbe : IDisposable
         ReleaseSession(session);
         return Results.Ok();
     }
+    bool CanReadRig(Role role)=>rigAssets is not null&&role.Read.Contains(rigAssets.Render.ObjectId)&&CanReadField(role,rigAssets.Render)&&
+        (rigAssets.Rig is not { } rig||role.Read.Contains(rig.ObjectId)&&CanReadField(role,rig));
+    bool PictureOwner(Role role)=>homeApproval is not null&&rigAssets?.PicturesEnabled==true&&role==roles[Tokens["writerA"]]&&
+        !role.Participant&&role.Write&&CanReadRig(role);
     IResult RigPreview(Session session,RigAssetCatalog.PreviewRequest request)
     {
-        if(rigAssets is null||!session.Role.Read.Contains(rigAssets.Rig.ObjectId)||!session.Role.Read.Contains(rigAssets.Render.ObjectId)||
-            !CanReadField(session.Role,rigAssets.Rig)||!CanReadField(session.Role,rigAssets.Render))return Results.NotFound();
-        try{return Results.Json(rigAssets.Preview(journal,request));}
+        if(!CanReadRig(session.Role))return Results.NotFound();
+        try{return Results.Json(rigAssets!.Preview(journal,request));}
         catch(Exception error)when(error is ArgumentException or InvalidOperationException or JsonException or FormatException or OverflowException)
-        {return Results.BadRequest(new{error="Confirmed native motion cannot be evaluated at this time"});}
+        {return Results.BadRequest(new{error="Confirmed native motion/picture cannot be evaluated at this time"});}
+    }
+    IResult RigPictureChoices(Session session)
+    {
+        if(!PictureOwner(session.Role))return Results.StatusCode(403);
+        try{return Results.Json(new{native=rigAssets!.Choices(journal),resources=Resources(false)?.Pictures()??[]});}
+        catch(Exception error)when(error is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {return Results.Conflict(new{error="Current managed picture library unavailable"});}
+    }
+    IResult RigPictureRead(Session session,RigAssetCatalog.PictureRef request)
+    {
+        if(!PictureOwner(session.Role))return Results.StatusCode(403);
+        try{return Results.Json((Resources(false)??throw new InvalidOperationException()).ReadPicture(request));}
+        catch(Exception error)when(error is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
+        {return Results.Conflict(new{error="Current verified managed picture unavailable"});}
     }
     bool CanReadField(Role role,RevisionTarget target)
     {
@@ -925,6 +943,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     viewTargets=target.FieldId==NativeViewSettings.TargetField,graph=(object?)null};
             }
             var saved=contracts?.IsVirtual(target)==true?contracts.VirtualValue(target,journal):target.FieldId==ContractAuthoring.Fields&&contracts?.IsInfo(target.ObjectId)==true?contracts.InfoProjection(target.ObjectId,journal):journal.Get(target);
+            if(RigAssetCatalog.IsType(field.Type))
+                return (object)new{saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&field.Writable,
+                    pictureAssets=PictureOwner(session.Role),rigPaired=rigAssets?.Rig is not null,graph=(object?)null};
             if(contracts?.IsEdit(target)==true)
                 return (object)new {saved.Version,saved.Value,field.Type,canWrite=session.Role.Write&&contracts.CanEdit(target),
                     choices=contracts.ProviderChoices(target),graph=(object?)null};
@@ -2223,6 +2244,23 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(descriptors.GetValueOrDefault(target)?.ReferenceSchema is not null&&
             references?.Valid(target,stored)==true&&!author.Role.Read.Contains(stored.GetProperty("$ref").GetString()!))
         {Cancel(p);return Results.StatusCode(403);}
+        if(rigAssets?.Render==target&&stored.ValueKind==JsonValueKind.String&&RigAssetCatalog.Valid(RigAssetCatalog.RenderType,stored))
+        {
+            string candidate=stored.GetString()!,priorText=journal.Get(target).Value.GetString()!;
+            if(!RigAssetCatalog.SamePictures(candidate,priorText)&&!PictureOwner(author.Role))
+            {Cancel(p);return Results.StatusCode(403);}
+            var refs=RigAssetCatalog.References(candidate);
+            if(refs.Length!=0)
+            {
+                try
+                {
+                    if(Resources(false)?.VerifyPictures(refs)!=true)
+                    {Cancel(p);return Results.Conflict(new{error="Exact active managed pictures required; draft retained",code="picture_reference"});}
+                }
+                catch(Exception error)when(error is IOException or InvalidOperationException or UnauthorizedAccessException)
+                {Cancel(p);return Results.Conflict(new{error="Managed picture evidence unavailable; draft retained",code="picture_reference"});}
+            }
+        }
         var insertedSlot=blueprints.Find(target);
         var lifecycleCell=blueprints.FindCell(target);
         var binding=blueprints.FindBinding(target);
@@ -2869,14 +2907,21 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             var resources=Resources(false);
             if(resources is null&&!ManagedResourceLedger.ValidInitialLayout(request))throw new InvalidOperationException("No managed resource layout");
-            return (resources??Resources(true)!).ChangeLayout(request);
+            return (resources??Resources(true)!).ChangeLayout(request,
+                rigAssets?.References(journal).Select(reference=>reference.Id).ToHashSet(StringComparer.Ordinal));
         }
     }
     internal object ReadResource(ManagedResourceLedger.ReadRequest request)
     {lock(gate)return (Resources(false)??throw new InvalidOperationException("No managed resource copy")).Read(request);}
+    internal void VerifyPictureReferences()
+    {
+        var refs=rigAssets?.References(journal)??[];
+        if(refs.Length!=0&&Resources(false)?.VerifyPictures(refs)!=true)
+            throw new InvalidDataException("Confirmed picture references require their exact active managed resource copies");
+    }
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest,ManagedResourceLedger.ExportCopy? Resources=null);
-    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null)
-        =>new(store,0,create,true,imported,approval,ownerEnrollment);
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false)
+        =>new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources);
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;
     internal object HomeInfo()
     {
@@ -3017,7 +3062,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 try{homeVerify();directory.VerifyBaselineContents(homeBaseline);directory.VerifyJournal(journalFile);}
                 catch(Exception error) when(error is IOException or UnauthorizedAccessException){journal.BlockForExternalChange();throw;}
             }
-            VerifyLive();
+            VerifyLive();VerifyPictureReferences();
             ManagedResourceLedger.ExportCopy? resources=null;
             if(resourceRevision is not null)
             {
@@ -3153,6 +3198,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));
         group.MapPost("/api/public-projection",(string id,HttpContext c,ConfirmedPublicProjection.Request request)=>Route(id,state=>state.WithSession(c,session=>state.ReadPublicProjection(session,request))));
+        group.MapGet("/api/rig/picture-choices",(string id,HttpContext c)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,state.RigPictureChoices)):Results.StatusCode(403));
+        group.MapPost("/api/rig/picture-read",(string id,HttpContext c,RigAssetCatalog.PictureRef request)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.RigPictureRead(s,request))):Results.StatusCode(403));
         group.MapPost("/api/rig/preview",(string id,HttpContext c,RigAssetCatalog.PreviewRequest request)=>Route(id,state=>state.WithSession(c,s=>state.RigPreview(s,request))));
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));

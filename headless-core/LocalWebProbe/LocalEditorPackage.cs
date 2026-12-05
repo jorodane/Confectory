@@ -149,7 +149,7 @@ internal static class LocalEditorPackage
         string approval=JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!.Approval??throw new InvalidDataException("Restored native approval missing");
         // The managed resource key is bound to the final private store
         // path. Publish the catalog last, only after complete restoration.
-        using(var state=TargetCollaborationProbe.OpenHome(store,true,baseline,approval))
+        using(var state=TargetCollaborationProbe.OpenHome(store,true,baseline,approval,restoringResources:true))
         {
             long revision=0;var remaining=package.Folders.ToList();var published=new HashSet<string>(StringComparer.Ordinal);
             while(remaining.Count!=0)
@@ -168,7 +168,7 @@ internal static class LocalEditorPackage
                 _=state.ImportResource(new("restored",revision++,Guid.NewGuid().ToString("N"),item,asset.Parent));
                 if(asset.Name!=asset.ImportName)_=state.ChangeResourceLayout(new("restored",revision++,Guid.NewGuid().ToString("N"),"rename",asset.Id,Name:asset.Name));
             }
-            _=state.LoadResources();
+            _=state.LoadResources();state.VerifyPictureReferences();
         }
         string catalog=Path.Combine(root,"catalog.json");
         WriteFile(catalog,JsonSerializer.SerializeToUtf8Bytes(new LocalProjectHome.Catalog([new("restored","Restored native project",source,store,project,approval)]),Web));
