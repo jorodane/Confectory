@@ -5702,7 +5702,8 @@ The supported editable field slice is general single int/long/bool/
 string for Read/Set and the original bool/int/long restriction for
 mutable RefCell. Existing property graphs are displayed with semantic
 read/write/ref labels, receiver binding and an explicit ref output.
-Root property argument binding targets are native stable cell ID +
+For the bounded root editor (at most 16 root nodes and 32 root
+edges), property argument binding targets are native stable cell ID +
 argument identities; where an exact compatible function input exists,
 the current binding can be switched to that input or back to the
 original binding. No declaration ID is offered as an object handle.

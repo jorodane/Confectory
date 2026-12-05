@@ -43,7 +43,7 @@ sealed partial class Scenarios
         }
         async Task Choose(Page p,string id,string actor,bool owner=false)
         {
-            string click=Card(id)+".querySelector("+J("[data-candidate='"+actor+"']")+")";
+            string click=Card(id)+"?.querySelector("+J("[data-candidate='"+actor+"']")+")";
             await p.Click(owner?Inside(click):click);
         }
         string first="",second="",failedId="",aToken="";

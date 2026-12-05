@@ -2846,3 +2846,38 @@ primitive slice, full active schema/contract migration, and complete
 native graph/lifecycle profile authoring. The bounded integration
 does not establish those forms, a new runtime handle API, live
 hot swap, or Windows runtime execution.
+
+Focused final-source Linux verification (implementation
+`6e1adffd0e4723b94ebfc2f1642d54cff24be3dd`):
+- New native-property-cells: 1 PASS, 60.5 s,
+  `/tmp/confectory-native-approved-b0923ade223f4d80b4fd6b32aa9ac897/status.json`.
+  Existing independent instances, invalid receiver/hash, actual
+  direct property input rebind, distinct receiver and setter input,
+  same target rebuttal and disjoint draft merge, protected dependency,
+  source-offline restart, native Run and Linux zero original/ordinary
+  compiler/project DLL access.
+- imported-control-flow: 1 PASS, 54.4 s,
+  08877777e7924bc785b69045f5f188c4.
+- flow-routes: 1 PASS, 185.5 s,
+  5eb7c5ea99a84c5b9c049ed5fd78473c.
+- execution-enum-lifecycle: 1 PASS, 67.6 s,
+  0da2530d4a9a485d8736341ae1cfaa17.
+- imported-storage: 1 PASS, 65.2 s,
+  fb67390297b147a193765cf1a1e416f1.
+- native-io: 1 PASS, 69.9 s,
+  5793901fca5a4ec8a184b1f6c92d8b31.
+- integrated: 7 PASS, 49.2 s,
+  f1cb1f03a4904da0b7c801999e9262b8.
+- group-negotiation-archive: 1 PASS, 24.0 s,
+  ffe4abce30ce40ad82b2d3ba34ed0764. First regression attempt
+  encountered the test's null card selector before async rendering;
+  the test now waits for the actual card using optional chaining,
+  not a sleep, without changing the collaboration implementation.
+- Total 14 PASS in eight focused sections, 576.4 s, 88 owned
+  processes reaped, zero remaining in every successful run. This is
+  not a fresh full-suite result (last full 94 PASS: 2bdd29a8).
+- Exact current remote remains pinned at 00ae4630; no push.
+- NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+  win-x64 cross-builds all succeeded, zero warning/error; exact final
+  build log `/tmp/confectory-winx64-native-property-T33Jiqkq.log`.
+  Native Windows execution and external AI were not performed.
