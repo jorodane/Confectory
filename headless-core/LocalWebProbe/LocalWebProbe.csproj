@@ -15,6 +15,12 @@
     <EmbeddedResource Include="../../packs/workspace-3d/ui/**/*">
       <LogicalName>Workspace3D.ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="ElementViewClient/**/*">
+      <LogicalName>NativeElementView.client/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/element-view/*.cpack;../../packs/element-view/*.celem;../../packs/element-view/*.csbody">
+      <LogicalName>NativeElementView.packs/element-view/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/rig-motion/*.cpack;../../packs/rig-motion/*.celem;../../packs/rig-motion/*.csbody">
       <LogicalName>NativeRig.rig-motion.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

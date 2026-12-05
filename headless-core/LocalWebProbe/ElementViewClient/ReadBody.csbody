@@ -1,0 +1,2 @@
+var rows=AppDomain.CurrentDomain.GetData("Local.ElementViewClient."+handle) as System.Collections.Generic.Dictionary<string,string[]>??throw new ObjectDisposedException("Local View workspace");
+return rows.TryGetValue(id,out var row)?(string[])row.Clone():throw new ArgumentException("Unknown local authorized snapshot");

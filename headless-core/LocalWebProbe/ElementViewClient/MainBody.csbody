@@ -1,0 +1,68 @@
+// This compiled client is only a projection over local, already-authorized
+// snapshots. It has no network, file, source, Save, Confirm or compiler call.
+if(!OperatingSystem.IsBrowser())throw new PlatformNotSupportedException("Client-local browser View target required");
+string workspace=Guid.NewGuid().ToString("N");
+var rows=new System.Collections.Generic.Dictionary<string,string[]>(StringComparer.Ordinal);
+var views=new System.Collections.Generic.Dictionary<string,(string Id,string Mode)>(StringComparer.Ordinal);
+AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+workspace,rows);
+long revision=0,created=0,polled=0,bound=0,resized=0,closed=0;
+void Retire(string view){if(views.Remove(view)){calls.Close.Invoke(view);closed++;}}
+void Reset(){foreach(string view in System.Linq.Enumerable.ToArray(views.Keys))Retire(view);rows.Clear();}
+string Display(string view,string status)
+{
+    if(!views.ContainsKey(view))throw new ArgumentException("Unknown local View");
+    bool changed=calls.Poll.Invoke(view);polled++;
+    return System.Text.Json.JsonSerializer.Serialize(new{view,changed,info=calls.Info.Invoke(view),
+        layout=calls.Layout.Invoke(view),labels=calls.Labels.Invoke(view,status)});
+}
+string Request(string operation,string payload)
+{
+    if(payload.Length>16384)throw new ArgumentException("View request budget exceeded");
+    var request=System.Text.Json.Nodes.JsonNode.Parse(payload)!.AsObject();
+    string Text(string name,int max){string value=request[name]?.GetValue<string>()??throw new ArgumentException("Missing "+name);if(value.Length>max)throw new ArgumentException("Bounded "+name+" required");return value;}
+    int Dim(string name){int v=request[name]!.GetValue<int>();if(v is <1 or >4096)throw new ArgumentException("Bounded view size");return v;}
+    string Id()=>Text("id",512);
+    string View()=>Text("view",64);
+    string Status()=>Text("status",256);
+    switch(operation)
+    {
+        case "upsert":
+        {
+            string id=Id(),kind=Text("kind",64),text=Text("text",4096),basis=Text("basis",4096),dirty=request["dirty"]!.GetValue<bool>()?"dirty":"clean";
+            if(id.Length==0||kind.Length==0||(!rows.ContainsKey(id)&&rows.Count>=96))throw new ArgumentException("Bounded local snapshots required");
+            if(!rows.TryGetValue(id,out var prior)||prior[1]!=kind||prior[3]!=text||prior[5]!=basis||prior[6]!=dirty)
+                rows[id]=new[]{id,kind,"local",text,(++revision).ToString(System.Globalization.CultureInfo.InvariantCulture),basis,dirty};
+            return System.Text.Json.JsonSerializer.Serialize(new{revision=rows[id][4]});
+        }
+        case "create":
+        {
+            string id=Id(),mode=Text("mode",8);
+            if(!rows.ContainsKey(id)||views.Count>=64||mode is not ("card" or "table"))throw new ArgumentException("Local View unavailable");
+            string view=calls.Create.Invoke(workspace,id,mode,Dim("width"),Dim("height"));
+            views.Add(view,(id,mode));created++;return Display(view,Status());
+        }
+        case "poll":return Display(View(),Status());
+        case "resize":
+        {
+            string view=View();if(!views.ContainsKey(view))throw new ArgumentException("Unknown local View");
+            calls.Input.Invoke(view,7,Dim("width"),Dim("height"),0,0);resized++;return Display(view,Status());
+        }
+        case "bind":
+        {
+            string view=View(),id=Id();if(!views.TryGetValue(view,out var prior)||!rows.ContainsKey(id))throw new ArgumentException("Unknown local binding");
+            calls.Bind.Invoke(view,id);views[view]=(id,prior.Mode);bound++;return Display(view,Status());
+        }
+        case "close":Retire(View());return "{}";
+        case "drop":
+        {
+            string id=Id();if(System.Linq.Enumerable.Any(views.Values,v=>v.Id==id))throw new ArgumentException("Borrowed snapshot remains active");
+            rows.Remove(id);return "{}";
+        }
+        case "reset":Reset();return "{}";
+        case "stats":return System.Text.Json.JsonSerializer.Serialize(new{browser=true,views=views.Count,rows=rows.Count,created,polled,bound,resized,closed});
+        default:throw new ArgumentException("Unknown local View operation");
+    }
+}
+AppDomain.CurrentDomain.SetData("Confectory.Browser.Request",(Func<string,string,string>)Request);
+AppDomain.CurrentDomain.SetData("Confectory.Browser.Close",(Action)(()=>{Reset();AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+workspace,null);}));
+return 0;

@@ -3698,3 +3698,76 @@ Exact implementation checkpoint `1db8467e084313b68a7d5c2d0065bdd873998f04`:
   Windows native execution and physical devices not tested.
 - Remote work/current confirmed identical to
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`; local only.
+
+#### Actual precompiled native ElementView lifecycle (B04/B10)
+
+Reused **unchanged original** ElementView Create/Bind/Poll/Layout/
+Labels/Input/Info/Close and the public EditWorkspace Read/List/
+Subscribe/Poll/Unsubscribe contracts. The previously file-backed
+workspace provider is not reached by the native plan. The fixed
+client alternative provider only borrows the browser's already
+authorized local snapshot. All eight original implementation
+bindings and five local alternative provider bindings are verified
+before an explicit existing BrowserWasm target Build. The real
+browser managed WASM runtime has a separate local workspace and
+independent native handles; it has no HTTP/project mutation/source
+or compiler operation. The original native Layout/Labels first
+four readonly slots are displayed in the existing primary and
+independent card/table windows. Canonical interactive typed fields
+remain the existing same draft and direct Save path. Old prototype
+self-Confirm/command slots are intentionally excluded, not restored.
+This proves the compiled View lifecycle and view-data boundary,
+not a full arbitrary compiled custom-control renderer ABI.
+
+Explicit preparation compiles the fixed repository-owned canonical
+UTF-8/LF sources via the native Builder and existing BrowserWasm
+target. Its manifest binds all served artifact bytes and the fixed
+input fingerprint. The host receives the exact digest as explicit
+configuration and serves that digest's approved static module on
+loopback only; altered/mismatched artifacts fail closed. No remote
+project code or arbitrary paths. The regular editor and test host
+do not require the wasm-tools workload. When missing, the optional
+compiled gate explicitly SKIPs in the cumulative runner and normal
+Universal/template controls remain available. A later in-page
+withdrawal clears only the native provider projection and closes
+its handles; regrant can initialize the retained local module anew.
+No server open/close/resize/draft messages; a cache miss uses the
+existing ordinary authorized object read. Nothing is recompiled on
+opening individual windows or on property/data Save.
+
+Actual prepared artifact (local Work, not Git, no publication):
+`/workspace/confectory-elementview-bundle-4b3a72c4`.
+Receipt SHA-256:
+`162b947ecb957add5dc640971240b141af1ddc59d81a8cba407f8c0fef2e8c5b`.
+Fixed canonical input fingerprint:
+`4b3a72c4f4a426823b4545662fb9022fad23457ce02d4cf2550bb1f319424e37`.
+190 served files, 29,059,796 bytes; verified after durable local
+copy. The official .NET 10 wasm-tools was installed in an isolated
+temporary SDK for preparation only; initial overlay inode failure
+was resolved by moving that developer SDK to the temp filesystem.
+No tool installation on the ordinary editor runtime. Current
+Windows CRLF fixed-input build normalization is implemented; native
+Windows host/browser execution not tested.
+
+Actual Linux Chromium focused `compiled-element-view`: **1 PASS,
+58.9s**, 8 owned processes reaped, zero remaining.
+`/tmp/confectory-native-approved-0deeeebedb1a40558af1a05370cc751e/status.json`.
+Proves exact digest/tampered artifact/no-overwrite/stale route
+refusal; actual native WASM boot/resource and original eight
+function use; separate card/table native IDs and independent
+resize/close/reopen, shared canonical property edits through
+independent and primary View/Universal, peer committed changes,
+readonly/limited isolation, local Bind, same-page withdrawal/
+regrant and cold layout restore, explicit separate native Build/Run.
+Warm syscall trace confirms no compiler/project DLL/original source;
+local editing sends no proposal until Save and target-only preflight.
+Single actual browser cold first View (authorized read and module
+boot) **1,053.8ms**; warm cached second View **30.5ms**, warm renderer
+resource reload zero. Initial static transfer 27,022,644 bytes;
+this is the full .NET WASM runtime, not an editor object read or
+a Windows performance claim. Evidence:
+`/tmp/confectory-native-approved-0deeeebedb1a40558af1a05370cc751e/elementview-performance.json`.
+Remaining View gate: general compiled typed control/intent binding
+beyond the readonly legacy Layout/Labels projection, arbitrary
+approved project renderer ABI if defined by existing contracts,
+cross-platform artifact distribution/native device verification.

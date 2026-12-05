@@ -1,0 +1,1 @@
+implementation Local.ElementViewClient::ReadBody for Confectory.EditWorkspace::Read (string handle,string id) -> string[] { body common "ReadBody.csbody"; }

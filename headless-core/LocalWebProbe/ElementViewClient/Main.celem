@@ -1,0 +1,16 @@
+function Local.ElementViewClient::Main () -> int {
+provide Local.ElementViewClient::Main with Local.ElementViewClient::MainBody;
+provide Confectory.ElementView::Create with Confectory.ElementView::CreateBody;
+provide Confectory.ElementView::Bind with Confectory.ElementView::BindBody;
+provide Confectory.ElementView::Poll with Confectory.ElementView::PollBody;
+provide Confectory.ElementView::Layout with Confectory.ElementView::LayoutBody;
+provide Confectory.ElementView::Labels with Confectory.ElementView::LabelsBody;
+provide Confectory.ElementView::Input with Confectory.ElementView::InputBody;
+provide Confectory.ElementView::Info with Confectory.ElementView::InfoBody;
+provide Confectory.ElementView::Close with Confectory.ElementView::CloseBody;
+provide Confectory.EditWorkspace::Read with Local.ElementViewClient::ReadBody;
+provide Confectory.EditWorkspace::List with Local.ElementViewClient::ListBody;
+provide Confectory.EditWorkspace::Poll with Local.ElementViewClient::PollBody;
+provide Confectory.EditWorkspace::Subscribe with Local.ElementViewClient::SubscribeBody;
+provide Confectory.EditWorkspace::Unsubscribe with Local.ElementViewClient::UnsubscribeBody;
+}

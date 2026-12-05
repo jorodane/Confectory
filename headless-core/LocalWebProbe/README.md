@@ -6181,3 +6181,68 @@ an editor resource attachment mechanism.
 `NativeAcceptance --section=rig-picture-runtime` uses a real native
 child executable, its approved actual RGBA output, and the original
 Home browser observer; no browser-side synthetic image renderer.
+
+### Optional precompiled native ElementView in the browser
+
+The existing original ElementView pack's Create, Bind, Poll, Layout,
+Labels, Input, Info and Close are compiled by the existing Confectory
+BrowserWasm target once, **before** project editing. The fixed client
+binds the existing EditWorkspace read/list/subscription contracts to
+an in-memory projection of the browser's already-authorized canonical
+documents. No old file-backed workspace provider is reached. The
+module has no server mutation function, no project source bytes or
+browser-supplied code, and no arbitrary external runtime. The local
+client passes data to its own WebAssembly runtime; opening/closing a
+workspace window does not send a server event. On a cache miss only
+the existing authorized object read is allowed.
+
+The native card/table projection is mounted in a declared native View
+or independent View instance. Native layout and label output (the
+original first four readonly slots), resize Input, native handle and
+revision Poll are real compiled C#; existing typed field controls
+remain bound to the one canonical draft. The last ten legacy
+prototype command slots are deliberately not exposed: in particular
+no self-Confirm or old source-writing Save is introduced. The
+original native Labels contract truncates its summary, so this is
+not a general compiled custom widget or arbitrary authored renderer
+ABI. A declared project View's confirmed target rebind retains the
+existing stale-instance/Universal behavior; the native generic
+Bind function is independently callable on authorized local snapshots.
+
+Preparation is an explicit operator/developer action (requires the
+official .NET 10 `wasm-tools` workload on the **preparation machine**;
+no workload or compiler is needed on an editor machine receiving
+the already prepared matching bundle). Build the local host then:
+
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release --disable-build-servers
+$probe = "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+$bundle = Join-Path $env:TEMP ("confectory-elementview-" + [guid]::NewGuid().ToString("N"))
+$receipt = (dotnet $probe --prepare-element-view $bundle | ConvertFrom-Json)
+$env:CONFECTORY_ELEMENTVIEW_BUNDLE = $receipt.bundle
+$env:CONFECTORY_ELEMENTVIEW_BUNDLE_DIGEST = $receipt.digest
+```
+
+Or configure those two values for an already prepared exact approved
+bundle. Verify it independently with
+`dotnet $probe --verify-element-view $env:CONFECTORY_ELEMENTVIEW_BUNDLE $env:CONFECTORY_ELEMENTVIEW_BUNDLE_DIGEST`.
+Then use the ordinary Start-LocalEditor launcher. The preparation uses
+the existing native Builder and pins the original fixed source
+fingerprint (strict UTF-8/LF canonical build inputs), exact complete
+artifact bytes in its receipt and explicit approved digest. Nothing
+is downloaded or compiled on project connect, View open, edit,
+ordinary Save or warm rendering; the browser fetches the approved
+static runtime module and assemblies once on first use in that
+iframe. The local listener serves only that exact digest-specific
+bundle, no browser-selected filesystem path. Reconnect clears the
+local projection; a removed or changed approval retires the earlier
+native authority, preserving the canonical editor. If unavailable,
+the normal Universal and existing template controls remain available.
+
+Run the actual optional acceptance after configuring the verified
+bundle:
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=compiled-element-view`.
+The cumulative harness explicitly reports this optional section as
+SKIP when there is no prepared bundle; it must not be counted as
+verified native View parity. The regular Windows/Linux host build
+does not require the workload.

@@ -647,7 +647,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 participantMode=collaboration is null?null:!role.Participant?"owner":role.Scoped?"scoped-viewer":role.Write?"editor":"viewer",
                 recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,yogiAvailable=YogiAllowed(session),
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
-                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),workspace3dAvailable=integrated&&FullRole(role)&&IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)&&NativeWorkspaceBundle.Available,
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),elementViewAvailable=integrated&&IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)&&NativeElementViewBundle.Available,elementViewIdentity=integrated&&IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?NativeElementViewBundle.Identity:null,workspace3dAvailable=integrated&&FullRole(role)&&IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)&&NativeWorkspaceBundle.Available,
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
@@ -3225,6 +3225,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         builder.WebHost.ConfigureKestrel(o=>o.Listen(IPAddress.Loopback,port));
         var app=builder.Build();
         NativeWorkspaceBundle.Map(app);
+        NativeElementViewBundle.Map(app);
         app.Use(async (c,next)=>
         {
             if(!IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)||c.Request.Host.Host is not ("localhost" or "127.0.0.1"))

@@ -6,6 +6,14 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if(args is ["--prepare-element-view",var elementViewOutput])
+{
+    Console.WriteLine(JsonSerializer.Serialize(NativeElementViewBundle.Prepare(elementViewOutput)));return;
+}
+if(args is ["--verify-element-view",var elementViewBundle,var elementViewDigest])
+{
+    Console.WriteLine(JsonSerializer.Serialize(NativeElementViewBundle.Inspect(elementViewBundle,elementViewDigest)));return;
+}
 if(args is ["--prepare-workspace3d"])
 {
     Console.WriteLine(JsonSerializer.Serialize(await NativeWorkspaceBundle.Prepare()));return;

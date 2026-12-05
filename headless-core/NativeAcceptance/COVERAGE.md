@@ -1602,3 +1602,18 @@ never controls the color. No fixture-injected production incident.
   unrelated resource exclusion, original source/compiler/project DLL
   access zero during traced Save, journal and actual output isolation.
   Native Windows execution and physical screen/device not asserted.
+
+- `compiled-element-view` (optional explicit precompiled browser
+  bundle gate): actual original ElementView compiled by existing
+  BrowserWasm target with alternative client-local EditWorkspace
+  contract providers, exact bundle approval/tamper/no-overwrite
+  and wrong-digest refusal. Real Chromium managed WASM native
+  Create/Bind/Poll/Layout/Labels/Input/Close, primary and independent
+  card/table views, canonical local draft shared and independently
+  resized/closed/reopened, peer confirmed updates/read-only scope,
+  zero warm static reload/server view state and target-only Save,
+  approval withdrawal/regrant and cold layout restoration, explicit
+  separate native project Build/Run. Linux syscall trace no warm
+  original source/compiler/project DLL access. Without a matching
+  prebuilt approved bundle the cumulative harness labels this
+  section SKIP; Windows native execution not established.

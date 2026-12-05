@@ -1,0 +1,13 @@
+project Local.ElementViewClient version "0.1.0" {
+standalone true; entry Local.ElementViewClient::Main;
+registry Confectory.ElementView "packs/element-view/pack.cpack"; dependency Confectory.ElementView version "0.1.0";
+registry Confectory.EditWorkspace "packs/edit-workspace/pack.cpack"; dependency Confectory.EditWorkspace version "0.1.0";
+registry Confectory.SchemaEditing "packs/schema-editing/pack.cpack"; dependency Confectory.SchemaEditing version "0.1.0";
+registry Confectory.FileStream "packs/file-stream/pack.cpack"; dependency Confectory.FileStream version "0.1.0";
+registry Confectory.Build.BrowserWasm "target/pack.cpack"; dependency Confectory.Build.BrowserWasm version "0.1.0";
+target browser Confectory.Build.BrowserWasm::ElementView;
+element Main function "Main.celem"; element MainBody implementation "MainBody.celem";
+element ReadBody implementation "ReadBody.celem"; element ListBody implementation "ListBody.celem";
+element PollBody implementation "PollBody.celem"; element SubscribeBody implementation "SubscribeBody.celem";
+element UnsubscribeBody implementation "UnsubscribeBody.celem";
+}

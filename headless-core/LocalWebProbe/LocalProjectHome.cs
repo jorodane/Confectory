@@ -1033,6 +1033,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             await next();
         });
         NativeWorkspaceBundle.Map(app);
+        NativeElementViewBundle.Map(app);
         app.MapPost("/home/launch",(HttpContext c,LaunchRequest request)=>home.RedeemLaunch(c,request));
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
         app.MapGet("/run-output.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","run-output.js"),"text/javascript"));
