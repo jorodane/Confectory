@@ -3771,3 +3771,34 @@ Remaining View gate: general compiled typed control/intent binding
 beyond the readonly legacy Layout/Labels projection, arbitrary
 approved project renderer ABI if defined by existing contracts,
 cross-platform artifact distribution/native device verification.
+
+Exact implementation checkpoint `562e4ea1eab2e9eed80fb319159b6a6b4ea5bb3b`:
+- Final seven focused Linux sections: **8 PASS / 364.2s**,
+  68 owned processes reaped, zero remaining.
+  - `compiled-element-view` (approved actual WASM): 1 PASS,
+    58.9s, evidence above.
+  - `project-views` with compiled module configured: 1 PASS, 51.1s,
+    `/tmp/confectory-native-approved-b4ff4654e2064342ad9f39c52f299da1`.
+  - `view-lifecycle` with compiled module configured: 1 PASS, 28.8s,
+    `/tmp/confectory-native-approved-ed9314dd6abf415a90f8cddc9652c775`.
+  - Unconfigured fallback regressions: `local-workspace` 1 PASS,
+    54.7s (`/tmp/confectory-native-approved-49ca4fb950704764bda14a2bf3a06f5a`);
+    `private-draft-recovery` 1 PASS, 28.9s
+    (`/tmp/confectory-native-approved-fb19e7a3afbe445cbb654a6753eac333`);
+    `project-home` 1 PASS, 81.4s
+    (`/tmp/confectory-native-approved-63ada800869f48dcb3dad477dfb9f6f8`).
+  - `performance` unconfigured fallback: 2 PASS, 60.4s,
+    `/tmp/confectory-native-approved-d10ced60a0b34055b4e33b3e528c86da`.
+    15/405 objects warm reopen 5.05/5.5ms, six parallel editable
+    51.3/43.4ms, durable ack 8.45/7.4ms, journal 226B; syscall
+    audit zero compiler/project DLL/original source accesses. No
+    broad performance-improvement or Windows timing claim.
+- Four NativeAcceptance/LocalWebProbe/LegacyDemo/AgentVersionFixture
+  win-x64 cross-builds passed with zero warnings/errors
+  (`/tmp/cf-elementview-v2-winx64.log`). The previous full 113 PASS
+  is the earlier checkpoint, not a new uninterrupted cumulative
+  run of this change. Native Windows execution not performed.
+- No owned preparation/test descendants remain. Exact durable
+  bundle copy verified by the ordinary SDK without wasm-tools.
+- Remote `work/current` confirmed identical to
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`; local-only commits.
