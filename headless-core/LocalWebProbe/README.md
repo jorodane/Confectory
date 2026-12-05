@@ -6293,3 +6293,53 @@ state snapshot/compaction or same-account tamper-proof security
 boundary. Keep the private store/key under the established trusted
 owner's control. Current Build/Run always observes the original
 confirmed journal, not a checkpoint-only revision.
+
+**Closed native declaration groups (Category/Concept + contain/use):**
+in the existing exact `--integrated-data-only` admission, a writable local
+category with a proven closed containment subtree can now explicitly
+retire that category, every contained eligible category/concept, and
+all incident internal native contain/use relations in one confirmed
+journal frame. No editor-folder or inheritance semantics are conflated
+with native containment. The ordinary single-declaration deletion
+contract remains unchanged.
+
+Use the category window's **포함된 선언 묶음 확인** to read the exact
+current eligible targets, then **그룹 삭제 확정** to request the grouped
+change; after retirement the same root offers **그룹 Undo 확정**.
+The explicit preview is a destructive-command safeguard, not Review
+on ordinary Save. The closed-data proof must already permit each
+declaration's retirement. Only already admitted, explicitly known
+local nodes and confirmed internal edges are considered (including
+eligible newly authored metadata-only nodes). External incident edges,
+classification or Variation links, unknown/opaque authored references,
+and noneligible members fail closed. There is a bounded maximum of 32
+declared members and 64 total consented targets plus versions. The
+group's original author can restore the exact entire accepted group;
+individual member restoration is refused. The index is rebuilt from
+the actual original journal, including through an authenticated
+checkpoint; no physical source deletion, new journal format or
+separate group-persistence file.
+
+To use this existing stricter admission in the ordinary local Project
+Home, the operator can provide an existing project slot with
+`"closedDataOnly": true`, absolute host-selected `root`,
+`projectFile`, separate `store`, and the exact approval obtained from
+`--inspect-overlay-reconstruction ROOT MANIFEST STORE --integrated-data-only`.
+The default authored-integrated Home admission is unchanged. A
+different existing store/profile or approval, opaque authored project,
+or an incompatible pack/source/runtime configuration is refused. This
+explicit profile may open a fresh proven store or reopen the matching
+already admitted store, and uses a separate exact confirmed snapshot
+inspection command for operator-approved Build/Run with no authored
+source changes. The original authored approval CLI is not relaxed.
+
+Group offers and peer notices use the existing target-only negotiation
+and local dirty indices, including closed member drafts and drafts of
+incoming semantic edges. An outside local draft is not sent in order
+to make the overlap decision. Exact versions and complete group shape
+are checked again before the durable append; only confirmed changes
+publish values. A stale, denied, malformed or partial submission does
+not save a subset. Unrelated Save remains independent. The initial
+closed proof remains intentionally restricted; arbitrary mixed
+object/schema/function/View/Blueprint changes or migrations in
+authored projects are not accepted by this command.

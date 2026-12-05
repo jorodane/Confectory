@@ -1632,9 +1632,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     label=labels.GetValueOrDefault(dep.Target.FieldId)??(dep.Target.FieldId.StartsWith("node:",StringComparison.Ordinal)?dep.Target.FieldId["node:".Length..]:dep.Target.FieldId)}).ToArray(),coupled=basis.Dependencies is not null,effect};
         }
     }
-    // Human groups are either independent materialized scalar fields or
-    // complete native typed root plans on different objects. Never mix
-    // structural transactions with arbitrary direct writes.
+    // Human groups use the original independent scalar / complete typed
+    // root plans or an exact closed semantic subtree plan. A structural
+    // group is never mixed with arbitrary direct writes.
     bool IndependentTableTarget(Session author,RevisionTarget target)=>
         integrated&&FullRole(author.Role)&&journal.Contains(target)&&
         descriptors.TryGetValue(target,out var field)&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference"&&
@@ -1693,8 +1693,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
     // Reconstruct an inverse from the journal's actual bounded retained
     // history, not from client-supplied prior values. Any intervening
     // affected-target revision invalidates it; unrelated commits do not.
-    // This supports only the same proven scalar or complete native root
-    // group shapes, not arbitrary structural plans or Worker review.
+    // Table inverses support only proven scalar or complete native root
+    // shapes. A closed semantic subtree uses its separate in-memory
+    // accepted-frame index, not a new persisted authority or Worker review.
     GroupUndoPlan? UndoPlan(Session author,long revision)
     {
         if(!integrated||!FullRole(author.Role)||!author.Role.Write||journal.IsUncertain||revision<1)return null;

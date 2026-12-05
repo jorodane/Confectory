@@ -1618,7 +1618,7 @@ never controls the color. No fixture-injected production incident.
   prebuilt approved bundle the cumulative harness labels this
   section SKIP; Windows native execution not established.
 
-## Focused native Windows handoff (100 sections)
+## Focused native Windows handoff (101 sections)
 
 The full entry remains unchanged and the same C# runner now also supports
 a named focused group. No Python, WSL, new dependency or additional
@@ -1648,7 +1648,7 @@ may emit multiple PASS records.
 |---|---:|---|
 | workflow | 5 | New project, integrated authoring-to-export/reopen journey, Home, example and local launch |
 | workspace | 11 | Local panels/drafts, history, Finder/table, floating Blueprint, views and office |
-| data | 13 | Native catalog, schema/object creation/retirement and semantic relationships |
+| data | 14 | Native catalog, schema/object creation/retirement and semantic relationships |
 | types | 10 | Nominal/wide/compound/reference types, inheritance and contract declarations |
 | functions | 10 | Target/dependency builds, source edits and contracts, pack and function DLL reuse |
 | blueprints | 14 | Nested/serial cells, movement/copy, native I/O/storage/control flow |
@@ -1683,3 +1683,17 @@ with its existing history; the separate explicit native source package
 restores the current declarations and managed assets to a new editable
 project, with a new history (not a history migration). No external calls,
 no real user data, no AI, no implicit compile/Run on ordinary Save.
+
+`semantic-group` (in the `data` focused group) exercises the actual
+closed-data browser command for an imported category and nested
+category with a newly created concept, three internal contain/use
+edges, exact single-frame retirement and inverse. It covers external
+dependency/classification rejection, own and closed-peer drafts
+(including an incoming relation drafted outside the subtree), target-only
+preflight, rebuttal/consent, stale/subset refusal, partial approved
+submission and idempotent exact receipt retry, read-only refusal,
+latest descriptions and independent value Save, source-offline
+private Build and repeated Undo. It also exercises explicit closed-only
+Project Home admission, refusal of the default authored profile with a
+closed receipt, actual nested editor route, Home checkpoint/restart
+and exact operator-approved native Run after restore.

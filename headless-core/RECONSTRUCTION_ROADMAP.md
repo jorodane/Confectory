@@ -4356,3 +4356,89 @@ and a native Windows runtime were unavailable here. The checked-in
 wrapper and direct `.NET --group=workflow` command are prepared;
 neither native Windows execution nor real user projects are claimed.
 Remote work/current remains pinned at `00ae4630`, local commits only.
+
+### A07/C02 mixed native structural group: closed declaration subtree
+
+The first new heterogeneous structural group reuses the existing
+native category/concept declaration identity and native contain/use
+relation targets, confirmed journal, grouped consent and inverse
+receipt model. This adds no separate graph, group journal or raw file
+replacement. In the existing literal-return-only, closed local data
+admission, the owner can preview and explicitly retire a category and
+its whole proven contained subtree, including all internal relation
+edges, as one atomic journal frame. The exact inverse is one frame
+restoring the same semantic identities, latest confirmed descriptions
+and native relationships. Retired group membership is indexed during
+normal replay and checkpoint replay; it cannot be independently
+restored or altered. The inverse is bound to the original accepted
+revision and author and does not rely on a client-supplied old value.
+Repeated delete/restore creates fresh exact version sets.
+
+The affected subset is proven from the existing per-node containment
+and lifetime data plus a per-node incident-edge index, not a full
+project walk. All members must pass the original closed retirement
+proof. Only local eligible metadata-only Category and Concept
+declared members and their internal known contain/use relations are
+accepted. Any outgoing or incoming edge outside the selected subtree,
+classification/Variation dependency, inherited/opaque/authored
+reference or noneligible declaration is refused. The original
+classification and inheritance concepts are not conflated with
+native containment. Members capped at 32; targets and versioned
+consent basis together capped at 64. No arbitrary structural
+transaction or cross-author Undo is implied.
+
+The same existing grouped proposal/submit API is used. Before
+approval it carries only target IDs, versions, basis and inverse
+revision. The browser's local dirty-object broad phase also indexes
+unconfirmed semantic relation/folder/parent destinations; even a
+closed-panel draft of an incoming edge from outside the subtree
+can rebut. The owner cannot implicitly consume its own overlapping
+draft. Confirmed publication occurs only after durable validation;
+all values are emitted as the same confirmed revision.
+
+Actual Home now explicitly supports this **already-existing closed
+data-only proof** via a host-selected `closedDataOnly` catalog flag.
+Default authored-integrated Home admission remains unchanged,
+and no previously admitted store can switch trust mode. Incompatible
+source/pack/runtime mutation settings are refused in this profile.
+A dedicated exact closed-data snapshot inspection (not a fallback
+from authored inspection) enables the existing separately approved
+native Build/Run. Ordinary Save remains independent of original
+file access or compilation. The authoring project with arbitrary
+authored body references still cannot use this retirement proof.
+
+NativeAcceptance `semantic-group` now lives in the existing **data**
+focused group (101 total sections, no repeated test runner).
+It tests actual browser preview/group delete/Undo, original source
+and mixed existing/new declaration identities, two independent writers
+and read-only observer, local/closed incoming draft conflicts,
+external dependencies, malformed/stale preflight and partial approved
+submit refusal, idempotent exact duplicate, unchanged unrelated data,
+one exact six-target journal frame, source-offline native Build,
+restart and repeated inverse, explicit Home profile admission and
+checkpoint/restart/approved Run. General heterogeneous plans involving
+object/schema/function/View/Blueprint declarations and active
+contract changes, source-aware migration and referenced subtree
+retirement remain open; do not simulate those by calling independent
+saves consecutively.
+
+Verification for implementation checkpoint `369f4758`: the final
+native C# focused regression loop completed **10 PASS, 0 failures**
+in 481.1s, 77 owned descendants reaped, zero remaining. Actual
+`semantic-group` passed in 83.7s including the normal Home route,
+exact explicit profile and checkpoint and Build/Run (evidence
+`/tmp/confectory-native-approved-e7ac7be49c9b4f029a1fc550f19084c6/status.json`).
+The original semantic-lifecycle, semantic-relationships,
+reference-lifetime, InstantTable, local-workspace,
+group-negotiation-archive, confirmed-checkpoint, local-authoring-journey
+and ProjectHome focused sections all passed independently.
+Exact evidence index: `/tmp/confectory-semantic-group-regression.log`.
+The checkpoint test returned 3,005-frame journal-open median
+158.95 → 151.19ms in this run; no new universal speed claim.
+All five win-x64 managed Release builds succeeded with zero warnings
+and errors (same AnyCPU/UseAppHost=false flags as preceding native
+handoff; `/tmp/confectory-semantic-group-winx64.log`). Native Windows
+execution is not asserted. The prior uninterrupted 120-PASS full
+suite was before this addition; no new cumulative pass claimed.
+Remote `work/current` remains pinned at `00ae4630`; local checkpoint
+only. No actual user files were touched.
