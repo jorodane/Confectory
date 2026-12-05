@@ -1047,7 +1047,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(insertion is not null)
         {
             foreach(var binding in insertion.Bindings())
-                fields.Add(binding.Target.FieldId,BindingField(insertion,binding,session.Role.Write&&!insertion.Relocation.Active));
+                fields.Add(binding.Target.FieldId,BindingField(insertion,binding,session.Role.Write));
             fields.Add(BlueprintRelocation.Field,RelocationField(insertion,session.Role.Write));
             if(insertion.SupportsLocalCreation)
             {

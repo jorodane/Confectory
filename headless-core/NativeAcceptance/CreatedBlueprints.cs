@@ -46,7 +46,16 @@ sealed partial class Scenarios
             await p.Save(calc,"insert:result:"+b,LogBody("E"),LogBody("E"));
             await p.Save(calc,"insert:"+a+":"+c,LogBody("F"),LogBody("F"));
             sequence=Order(await Graph(r,calc,"$graph",9));That(sequence.Length==7&&sequence[0]=="result","Six dynamic cells");
+            string move=await RelocationChoice(p,calc,"move",sequence[2],sequence[^1],"exit:return");
+            await p.Save(calc,"$cell-relocate",move,move);await Graph(r,calc,"$graph",10);
+            await q.Close(calc);await q.Open(calc);
+            string output=Page.State(calc,"$return-binding");
+            await q.Wait(output+"?.bindingForm.choice.disabled");
             await p.Save(imported,"insert:after:exit:return",LogBody("P"),LogBody("P"));
+            string undo=await RelocationChoice(p,calc,"undo","","","");
+            await p.Save(calc,"$cell-relocate",undo,undo);
+            await q.Wait(output+"?.bindingForm.choice.disabled===false");
+            That(Order(await Graph(r,calc,"$graph",11)).SequenceEqual(sequence),"Created graph relocation Undo changed independent serial cells");
             const string main="Console.WriteLine(\"compute=\" + calls.Compute.Invoke(7,true)); Console.WriteLine(\"label=\" + calls.Label.Invoke(\"hello\")); Console.WriteLine(\"flag=\" + calls.Toggle.Invoke()); calls.Pulse.Invoke(); Console.WriteLine(\"first=\" + calls.First.Invoke()); return 0;";
             await p.Save(caller,"body:common",main,main);await TargetOnly(p);await TargetOnly(q);Same(source,original);
         }
@@ -54,7 +63,7 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
             await using var r=await Login(server,"reader");await r.Open(calc);await r.Open(pulse);
-            That(Order(await Graph(r,calc,"$graph",9)).SequenceEqual(sequence),"Restored serial order");
+            That(Order(await Graph(r,calc,"$graph",11)).SequenceEqual(sequence),"Restored serial order");
             await r.Confirm(pulse,"node:result",LogBody("pulse"));
         }
         var receipt=await Build(store,revision,digest,"portable");
