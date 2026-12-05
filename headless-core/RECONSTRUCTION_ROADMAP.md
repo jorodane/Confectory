@@ -4168,3 +4168,45 @@ group Undo, duplicate replay, tail, peer conflict, Build/Run, and
 invalid/incomplete/authenticated-inconsistent receipt recovery.
 Worker scalar/group and source/projection/coupled graph restart
 scenarios exercise checkpoints at their actual provenance boundary.
+
+Measured on Linux (actual C# NativeAcceptance local Chromium project,
+code `06c1abde`; three paired alternating fresh opens, identical accepted
+journal, normal full replay versus checkpoint restore including host
+key/chunk/prefix verification). The direct-scalar changes are durable
+ordinary Save requests, not synthesized journal frames:
+
+| Accepted prefix | Full open segment (ms, 3 trials) | Checkpoint open segment (ms, 3 trials) | Median change |
+| --- | --- | --- | --- |
+| 3,005 commits (3,000 scalar Saves) | 168.40 / 187.59 / 173.64 | 140.53 / 155.66 / 133.82 | 173.64 → 140.53 ms (−19.1%) |
+| 10,005 commits (10,000 scalar Saves) | 345.97 / 374.63 / 366.33 | 271.67 / 269.47 / 271.69 | 366.33 → 271.67 ms (−25.8%) |
+
+Core-only medians were 169.14 → 132.53 ms and 362.00 → 247.95 ms.
+These measure the journal opening/replay segment, not entire project or
+browser startup. An earlier receipt path retaining all no-op observers
+had mixed timing results; no performance claim is made for that path.
+Small or predominantly structural journals may not benefit. The final
+fast observer subset remains deliberately narrow; changing observers
+requires reassessing its no-op proof, and changed loaded module identity
+invalidates existing receipts. The original journal and historical
+records remain the authority and occupy the same disk space. Prefix
+capture is capped at 32 MiB through the existing explicit snapshot
+observation bound, envelope at 64 MiB, and generations at 128. No power
+loss guarantee, automatic compaction, or general noncooperative
+same-account writer guarantee is claimed.
+
+Both 3,000- and 10,000-Save acceptance sections passed (102.3 s and
+99.6 s; zero remaining managed descendants). Their corruption checks
+include altered MAC, missing part/authority, internally inconsistent
+authenticated state, and complete original prefix/tail corruption;
+only the existing incomplete original tail policy permits truncation.
+The standalone revision-journal grouped atomic append/idempotence/limit
+smoke and focused ProjectHome and InstantTable scenarios also passed.
+The final optimized revision also passed Worker scalar/group replay
+(106.6 s) and Worker source/algorithm-projection/graph replay (112.5 s).
+In total six focused C# browser runs (two checkpoint sizes, ProjectHome,
+InstantTable, and both Worker sections) completed with zero remaining
+managed descendants, plus the standalone grouped journal smoke.
+win-x64 Release cross-builds of LocalWebProbe, NativeAcceptance,
+LegacyDemo, ConsoleDemo and AgentVersionFixture passed without warnings
+or errors. No native Windows execution or new full cumulative regression
+is claimed for this checkpoint milestone.
