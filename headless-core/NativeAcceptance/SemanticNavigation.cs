@@ -43,6 +43,14 @@ sealed partial class Scenarios
             Console.WriteLine("external="+calls.Externalfn.Invoke()); return 0;
             """);
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
+        string E(string id)=>"document.querySelector("+J("#"+id)+")";
+        string Node(string id)=>"document.querySelector("+J("[data-map-node='"+id+"']")+")";
+        string Edge(string from,string to,string kind)=>"mapState.snapshot.edges.some(e=>e.source==="+J(from)+"&&e.target==="+J(to)+"&&e.relation==="+J(kind)+")";
+        string Reverse(string id,string kind)=>"document.querySelector("+J("[data-map-direction='incoming'][data-map-link='"+id+"'][data-map-role='"+kind+"']")+")";
+        async Task Map(Page page)
+        {
+            await page.Click(E("map-open"));await page.Wait("mapState.snapshot!==null&&!mapState.loading");
+        }
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
@@ -72,11 +80,22 @@ sealed partial class Scenarios
             That(foreignChoices.SetEquals([foreign,mirror]),"Registered dependency reference choices");
             await Monitor(p);await Monitor(q);
             var before=Snapshot(store);
+            await Map(p);
+            That((await p.Eval(Edge(member,nested,"editor-folder")+"&&"+Edge(member,parent,"extends")+"&&"+Edge(root,member,"contain")+"&&"+Edge(one,baseId,"data")+"&&!"+Edge(member,root,"editor-folder")))!.GetValue<bool>(),"Map conflated declared relation kinds or omitted current reference");
+            That((await limited.Eval(E("map-open")+".hidden"))!.GetValue<bool>()&&await Api(limited,"/api/relations-map",null)==403,"Scoped observer was offered full map");
+            await p.Click(Node(baseId));await p.Click(E("map-focus"));
+            await p.Wait(Reverse(one,"data")+"!==null&&"+Node(one)+"!==null");
+            await p.Click(Reverse(one,"data"));await p.Wait("windows.has("+J(one)+")&&mapState.selected==="+J(one));
+            // Local map operations do not post any panel state or draft.
+            await p.Click(E("map-close"));await p.Click(E("map-open"));
+            That((await p.Eval("recorded.length===0"))!.GetValue<bool>(),"Map navigation sent a write");
             await p.Input(one,"Link",derived);await p.Input(one,"Link",baseId);
             That((await p.Eval("recorded.length===0&&!"+Page.State(one,"Link")+".dirty"))!.GetValue<bool>(),"Reference net revert emitted data");Same(store,before);
             await p.Input(one,"Link",derived);await q.Input(one,"Link",child);
             await Rebut(p,q,one,"Link",one,"Link",store);await Consent(p,q,one,"Link",one,"Link");
             await r.Confirm(one,"Link",Ref(derived));await p.Confirm(one,"Link",Ref(derived));
+            await p.Wait("mapState.stale&&"+E("map-status")+".textContent.includes('변경됨')");
+            await p.Click(E("map-refresh"));await p.Wait("!mapState.loading&&"+Edge(one,derived,"data")+"&&!"+Edge(one,baseId,"data"));
             await p.Click(Page.Field(one,"Link")+".querySelector('[data-part=\"reference-open\"]')");await p.Wait("windows.has("+J(derived)+")");
             That((await q.Eval(Page.State(one,"Link")+".input.value")).S()==child,"Reference draft lost after consent");
             await q.Button(one,"Link");await q.Wait(Page.State(one,"Link")+".state.textContent.includes('stale_revision')");await q.Button(one,"Link","초안 취소");
@@ -99,6 +118,8 @@ sealed partial class Scenarios
         {
             await using var p=await Login(server,"reader");await p.Open(one);await p.Open(two);await p.Open(root);
             await p.Confirm(one,"Link",Ref(derived));await p.Confirm(one,"ForeignLink",Ref(mirror));await p.Confirm(one,"Count",31);await p.Confirm(two,"ForeignLink",Ref(foreign));
+            await Map(p);
+            That((await p.Eval(Edge(one,derived,"data")+"&&"+Edge(member,nested,"editor-folder")+"&&"+Edge(member,parent,"extends")))!.GetValue<bool>(),"Confirmed map not restored after restart");
             That((await p.Eval(Nav(root,"contain",member)+"!==null&&"+Nav(root,"classified-member",nested)+"!==null"))!.GetValue<bool>(),"Navigation not replayed from approved declarations");
         }
         var receipt=await Build(store,revision,digest,"portable");
@@ -114,6 +135,6 @@ sealed partial class Scenarios
                 receipt["stdout"].S().Contains("link="+derived,StringComparison.Ordinal),"Actual approved build/run did not consume the reference");
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("semantic category/classification/containment and concept inheritance navigation, stable typed reference selection, conflict/stale/authority refusal, exact revision replay and actual Build/Run");
+        pass("semantic category/classification/containment and concept inheritance navigation, confirmed graphical relationship map and reverse data navigation, stable typed reference selection, conflict/stale/authority refusal, exact revision replay and actual Build/Run");
     }
 }

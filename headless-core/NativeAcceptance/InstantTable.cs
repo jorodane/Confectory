@@ -6,7 +6,11 @@ sealed partial class Scenarios
     {
         string source=Path.Combine(tools.Root,"instant-table"),store=source+"-store",one=Id("Anchorone"),two=Id("Anchortwo");
         await tools.Emit(source);
-        Append(source,"pair-schema.celem","field Wide single general long;");
+        Append(source,"project.cproj","element TablePayload schema \"table-payload.celem\";");
+        Write(source,"table-payload.celem",$"schema {Id("TablePayload")} {{ field Label single general string; field Flag single general bool; field Link single reference {Id("BaseSchema")}; }}");
+        Append(source,"pair-schema.celem",$"field Wide single general long; field Link single reference {Id("BaseSchema")}; field Payload single compound {Id("TablePayload")};");
+        Append(source,"anchorone.celem",$"data Link = {Id("Base")}; data Payload = {{ Label = \"initial-one\"; Flag = false; Link = {Id("Base")}; }};");
+        Append(source,"anchortwo.celem",$"data Link = {Id("Child")}; data Payload = {{ Label = \"initial-two\"; Flag = false; Link = {Id("Child")}; }};");
         Append(source,"anchorone.celem","data Wide = 9007199254740993;");
         Append(source,"anchortwo.celem","data Wide = 9007199254740992;");
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
@@ -42,7 +46,7 @@ sealed partial class Scenarios
         async Task SaveCell(Page p,Page peer,string id,string field,object expected)
         {
             await p.Click(Action(id,field,"save"));await peer.Confirm(id,field,expected);
-            await p.Wait("documents.get("+J(id)+").fields.get("+J(field)+").saved.value==="+J(expected)+"&&!documents.get("+J(id)+").fields.get("+J(field)+").pending");
+            await p.Wait("JSON.stringify(documents.get("+J(id)+").fields.get("+J(field)+").saved.value)===JSON.stringify("+J(expected)+")&&!documents.get("+J(id)+").fields.get("+J(field)+").pending");
         }
         int port;
         await using var p=await browser.NewPage("about:blank");
@@ -59,7 +63,7 @@ sealed partial class Scenarios
             That((await p.Eval(Input(one,"Wide")+".value==='9007199254740993'&&"+Input(two,"Wide")+".value==='9007199254740992'"))!.GetValue<bool>(),"Wide numeric table value rounded");
             await p.Fill(E("table-config-column"),keyWide);await p.Fill(E("table-column-width"),"240");await p.Click(E("table-column-left"));
             await p.Wait("tableState.columns[0].key==="+J(keyWide)+"&&tableState.columns[0].width===240");
-            await Monitor(p);int before=Frames(store).Count;
+            await Monitor(p);await Monitor(q);int before=Frames(store).Count;
             await p.Fill(Input(one,"Count"),"17");await p.Wait("documents.get("+J(one)+").fields.get('Count').dirty");
             That(Frames(store).Count==before&&(await p.Eval("recorded.length===0"))!.GetValue<bool>(),"Table typing transmitted or committed values");
             await p.Open(one);await p.Wait(Page.State(one,"Count")+".input.value==='17'");
@@ -91,13 +95,73 @@ sealed partial class Scenarios
             // The table can close with both canonical drafts retained.
             await p.Click(E("table-close"));await p.Wait(E("instant-table")+".hidden");
             await p.Click(E("table-reopen"));await p.Wait("!"+E("instant-table")+".hidden&&"+Input(two,"Count")+".value==='21'");
-            await SaveCell(p,r,one,"Count",21);await SaveCell(p,r,two,"Count",21);
+            // One conflict in either member must reject the whole confirmation.
+            await q.Input(two,"Count","23");
+            await p.Click(E("table-save-selected"));await q.Wait("!"+Page.State(two,"Count")+".deny.hidden");
+            That(Frames(store).Count==before&&(await p.Eval("!recorded.some(x=>x.path==='/api/submit'&&x.body.saveGroup)"))!.GetValue<bool>(),"Unapproved group transmitted values");
+            await q.Button(two,"Count","반박");await p.Wait("tableGroup===null");
+            That(Frames(store).Count==before&&(await p.Eval(Input(one,"Count")+".value==='21'&&"+Input(two,"Count")+".value==='21'"))!.GetValue<bool>(),"Rebuttal partially saved or lost a draft");
+            // A separately approved peer change makes only that captured
+            // member stale; attempting the group must not persist the other.
+            await q.Button(two,"Count");await p.Wait("!"+Action(two,"Count","approve")+".hidden");
+            await p.Click(Action(two,"Count","approve"));await r.Confirm(two,"Count",23);
+            await p.Wait("documents.get("+J(two)+").fields.get('Count').saved.value===23");
+            before=Frames(store).Count;
+            await p.Click(E("table-save-selected"));await p.Wait(E("table-status")+".textContent.includes('현재 변경 초안')");
+            That(Frames(store).Count==before&&(await p.Eval(Input(one,"Count")+".value==='21'&&"+Input(two,"Count")+".value==='21'"))!.GetValue<bool>(),"Stale member partially committed");
+            await p.Click(Action(two,"Count","reset"));await p.Fill(Input(two,"Count"),"21");
+            await q.Input(two,"Wide","9007199254740994");
+            await p.Click(E("table-save-selected"));await q.Button(two,"Wide");await p.Wait("tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 확정 저장')");
+            await r.Confirm(one,"Count",21);await r.Confirm(two,"Count",21);
+            await r.Confirm(two,"Wide","9007199254740994");
+            await p.Wait("documents.get("+J(two)+").fields.get('Wide').saved.value==='9007199254740994'");
+            var grouped=Frames(store);
+            That(grouped.Count==before+2&&grouped.Skip(before).Count(frame=>frame.Commit["Changes"]!.AsArray().Count==2)==1,"Selected rows not a single confirmed transaction or independent save lost");
             await Prepare(p,keyWide,"9223372036854775807");await p.Click(E("table-fill-apply"));
             await p.Wait("tableState.fill===null&&"+Input(one,"Wide")+".value==='9223372036854775807'&&"+Input(two,"Wide")+".value==='9223372036854775807'");
-            await SaveCell(p,r,one,"Wide","9223372036854775807");await SaveCell(p,r,two,"Wide","9223372036854775807");
+            before=Frames(store).Count;
+            await p.Click(E("table-save-selected"));await p.Wait("tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 확정 저장')");
+            await r.Confirm(one,"Wide","9223372036854775807");await r.Confirm(two,"Wide","9223372036854775807");
+            That(Frames(store).Count==before+1,"Wide group was not atomic");
+            var link=await Column(p,"Link");
+            await p.Fill(Input(one,"Link"),Id("Child"));await SaveCell(p,r,one,"Link",Ref(Id("Child")));
+            await p.Wait(Input(one,"Link")+".value==="+J(Id("Child")));
+            await Prepare(p,link,Id("Base"));await p.Click(E("table-fill-apply"));
+            await p.Wait("tableState.fill===null&&"+Input(one,"Link")+".value==="+J(Id("Base"))+"&&"+Input(two,"Link")+".value==="+J(Id("Base")));
+            before=Frames(store).Count;
+            await p.Click(E("table-save-selected"));await p.Wait("tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 확정 저장')");
+            await r.Confirm(one,"Link",Ref(Id("Base")));await r.Confirm(two,"Link",Ref(Id("Base")));
+            That(Frames(store).Count==before+1,"Reference group was not atomic");
+            await Column(p,"$path:Payload/Label");
+            string leaf=Cell(one,"$path:Payload/Label")+".querySelector('[data-typed-path]')";
+            await p.Fill(leaf,"edited-one");await p.Wait(Page.State(one,"$path:Payload/Label")+".dirty");
+            // Independent member edits still go through native leaf targets.
+            await q.Input(one,"$path:Payload/Flag","true");
+            await p.Click(Action(one,"$path:Payload/Label","save"));await q.Button(one,"$path:Payload/Flag");
+            await r.Confirm(one,"$path:Payload/Label",Datum(true,J("edited-one")));
+            await r.Confirm(one,"$path:Payload/Flag",Datum(true,"true"));
+            await p.Wait("!"+Page.State(one,"$path:Payload/Label")+".dirty");
+            var root=await Column(p,"$data:Payload");
+            // Structural compound drafts remain one native root target, not
+            // a multi-row scalar write. Shared typed visual edits and a
+            // granular leaf update both reach the explicit build.
+            string rootCell=Cell(two,"$data:Payload");
+            // Select by actual stable path without relying on CSS escaping.
+            string rootLabel="[..."+rootCell+".querySelectorAll('[data-typed-path]')].find(e=>e.dataset.typedPath===JSON.stringify(['Label']))";
+            await p.Fill(rootLabel,"edited-two");await p.Wait("documents.get("+J(two)+").fields.get('$data:Payload').dirty");
+            await p.Fill(E("table-fill-column"),root);before=Frames(store).Count;
+            await p.Click(E("table-save-selected"));await p.Wait(E("table-status")+".textContent.includes('복합/구조')");
+            That(Frames(store).Count==before,"Unsupported compound group partially committed");
+            await p.Click(Action(two,"$data:Payload","save"));await p.Wait("!documents.get("+J(two)+").fields.get('$data:Payload').dirty");
+            await p.Click(E("map-open"));await p.Wait("mapState.snapshot!==null&&!mapState.loading");
+            That((await p.Eval("mapState.snapshot.edges.some(e=>e.source==="+J(one)+"&&e.target==="+J(Id("Base"))+"&&e.relation==='data'&&e.field==='Payload')"))!.GetValue<bool>(),"Map missed compound reference");
+            await p.Click(E("map-close"));
             await OpenTable(r);await Column(r,"Count");
-            That((await r.Eval(Input(one,"Count")+".disabled&&"+E("table-fill-prepare")+".disabled"))!.GetValue<bool>(),"Reader could edit table");
-            await TargetOnly(p);Same(source,original);
+            That((await r.Eval(Input(one,"Count")+".disabled&&"+E("table-fill-prepare")+".disabled&&"+E("table-save-selected")+".disabled"))!.GetValue<bool>(),"Reader could edit table");
+            That((await p.Eval("recorded.filter(r=>r.path==='/api/propose').every(r=>Object.keys(r.body).every(k=>['id','field','version','basis','saveGroup'].includes(k))&&(r.body.saveGroup??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group proposal contained values");
+            await q.Wait("notices.some(n=>n.kind==='proposal'&&n.group)");
+            That((await q.Eval("notices.filter(n=>n.kind==='proposal'&&n.group).every(n=>Object.keys(n).every(k=>['kind','proposal','id','field','version','participant','vote','group','affected'].includes(k))&&n.affected.every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group peer notification contained values");
+            Same(source,original);
             await p.Click(E("disconnect"));await p.Wait(E("workspace")+".hidden");
         }
         int revision=Frames(store).Count;Directory.Move(source,source+"-offline");
@@ -105,7 +169,7 @@ sealed partial class Scenarios
         {
             await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
             await p.Wait("tableState.open&&!tableState.loading&&"+Input(one,"Wide")+".value==='9223372036854775807'&&"+Input(two,"Count")+".value==='21'");
-            That((await p.Eval("tableState.columns.length===2&&tableState.columns[0].key==="+J(keyWide)+"&&tableState.columns[0].width===240&&tableState.selected.size===2"))!.GetValue<bool>(),"Table personal definition/selection not restored");
+            That((await p.Eval("tableState.columns.length===5&&tableState.columns[0].key==="+J(keyWide)+"&&tableState.columns[0].width===240&&tableState.selected.size===2"))!.GetValue<bool>(),"Table personal definition/selection not restored");
         }
         var receipt=await Build(store,revision,digest,"portable");
         try
@@ -115,10 +179,12 @@ sealed partial class Scenarios
             {
                 var element=catalog["elements"]!.AsArray().Single(e=>e?["id"].S()==id)!;
                 That(element["typedData"]?["Count"]?["scalar"]?.GetValue<int>()==21&&element["typedData"]?["Wide"]?["scalar"]?.GetValue<long>()==long.MaxValue,"Native build data differs");
+                That(element["typedData"]?["Link"]?["reference"].S()==Id("Base"),"Native reference group build differs");
+                That(element["typedData"]?["Payload"]?["members"]?["Label"]?["scalar"].S()==(id==one?"edited-one":"edited-two"),"Native compound value build differs");
             }
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("native borrowed InstantTable explicit rows and typed columns, exact long sorting, same object drafts, stale/invalid atomic local fill and target-only rebuttal, hidden selection, explicit per-cell Save, reader denial, local reopen/restart and native Build");
+        pass("native borrowed InstantTable explicit rows and typed columns, exact long sorting, same object drafts, stale/invalid atomic local fill and target-only rebuttal, hidden selection, atomic multi-row confirmed saves, typed reference and independent compound leaf edits, reader denial, local reopen/restart and native Build");
     }
 }

@@ -91,7 +91,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public HashSet<string> ChatSeen { get; } = new(StringComparer.Ordinal);
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null)
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null,TargetBasis[]? saveGroup=null)
     {
         public string Id { get; } = id;
         public RevisionTarget Target { get; } = target;
@@ -100,6 +100,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public TargetBasis[] Basis { get; } = basis;
         public TargetBasis[] Affected { get; } = affected;
         public WorkerScalarReview? WorkerReview{get;}=workerReview;
+        public TargetBasis[]? SaveGroup{get;}=saveGroup;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
@@ -109,13 +110,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ProposeRequest([property: JsonRequired] string Id, [property: JsonRequired] string Field,
-        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null);
+        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null,TargetBasis[]? SaveGroup=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record VoteRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] bool Approve);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
-        [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null);
+        [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
     TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null)
@@ -591,7 +592,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var session=new Session(NewId(),role);
             // Joining writers can carry local drafts. Invalidate the
             // old peer-consent set before admitting a new participant.
-            if(role.Write)foreach(var proposal in proposals.Values.Where(p=>MayReceive(role,p.Target,p.Affected)).ToArray())Cancel(proposal);
+            if(role.Write)foreach(var proposal in proposals.Values.Where(p=>NegotiationOverlap(role,p)).ToArray())Cancel(proposal);
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
                 participantMode=collaboration is null?null:!role.Participant?"owner":role.Scoped?"scoped-viewer":role.Write?"editor":"viewer",
@@ -630,7 +631,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     void ReleaseSession(Session session)
     {
         if(session.Role.Write)
-            foreach(var proposal in proposals.Values.Where(p=>p.Author==session||MayReceive(session.Role,p.Target,p.Affected)).ToArray())Cancel(proposal);
+            foreach(var proposal in proposals.Values.Where(p=>p.Author==session||NegotiationOverlap(session.Role,p)).ToArray())Cancel(proposal);
         sessions.Remove(session.Id);
     }
     IResult Disconnect(Session session)
@@ -675,7 +676,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
     // panel subscriptions or locally dirty targets exist.
     bool MayReceive(Role role,RevisionTarget target,TargetBasis[] affected)=>CanReceive(role,target)&&(affected.Length==0||FullRole(role));
     IEnumerable<Session> Viewers(RevisionTarget target,TargetBasis[] affected)=>sessions.Values.Where(s=>MayReceive(s.Role,target,affected));
-    IEnumerable<Session> Viewers(Proposal p)=>Viewers(p.Target,p.Affected);
+    bool NegotiationOverlap(Role role,Proposal p)=>p.SaveGroup is { } group
+        ? group.Any(item=>CanReceive(role,new(item.Id,item.Field))) : MayReceive(role,p.Target,p.Affected);
+    IEnumerable<Session> Viewers(Proposal p)=>p.SaveGroup is { } group
+        ? sessions.Values.Where(s=>FullRole(s.Role)&&group.All(item=>CanReceive(s.Role,new(item.Id,item.Field))))
+        : Viewers(p.Target,p.Affected);
     void EmitProposal(Session session,Proposal p,object payload)
     {
         if(session.Role.Scoped)
@@ -719,7 +724,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             participant=p.Author.Role.Name, vote
         };
         var affected=new[] { new TargetBasis(p.Target.ObjectId, p.Target.FieldId, p.Version) }.Concat(p.Basis).Concat(p.Affected).ToArray();
-        if(p.WorkerReview?.Proposal.Group is not null)return new
+        if(p.WorkerReview?.Proposal.Group is not null||p.SaveGroup is not null)return new
         {
             kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,
             participant=p.Author.Role.Name,vote,group=true,affected
@@ -734,6 +739,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         proposals.Remove(p.Id);
         pending.Remove(p.Target);
+        if(p.SaveGroup is { } group)foreach(var member in group)pending.Remove(new(member.Id,member.Field));
     }
     void Cancel(Proposal p)
     {
@@ -997,6 +1003,58 @@ internal sealed class TargetCollaborationProbe : IDisposable
             callCatalog=blueprints.CallChoices(insertion,id=>CallVisible(input.Id,id)),
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
             callInputs=insertion?.CallerInputs()??[],localChoices=insertion?.LocalChoices(journal)??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,optionalSchemaVersion,optionalSchema=optionalSchemaId});
+    }
+    // Explicit read-only map projection from the admitted catalog and
+    // confirmed journal. No file observation, source evaluation or editor
+    // panel registration. Reverse links are computed from the same edges.
+    IResult RelationsMap(Session session)
+    {
+        if(!integrated||!FullRole(session.Role))return Results.StatusCode(403);
+        if(journal.IsUncertain)return Results.Conflict(new{error="Confirmed state requires restart"});
+        var nodes=session.Role.Read.Where(CatalogContains).Order(StringComparer.Ordinal)
+            .Select(id=>Describe(session.Role,id)).Where(entry=>!entry.Kind.StartsWith("retired-",StringComparison.Ordinal)).ToArray();
+        if(nodes.Length>1500)return Results.Json(new{error="Map exceeds local projection limit"},statusCode:413);
+        var visible=nodes.Select(node=>node.Id).ToHashSet(StringComparer.Ordinal);
+        var edges=new HashSet<(string Source,string Target,string Role,string? Field)>();
+        foreach(var node in nodes)
+        {
+            foreach(var edge in catalog.Navigation(node.Id,visible.Contains))
+                if(edge.RelationKind is "editor-folder" or "extends" or "use" or "contain" or "module" or "include" or "implements")
+                    edges.Add((node.Id,edge.Id,edge.RelationKind,null));
+            if(node.Kind!="object")continue;
+            foreach(var field in objectFields.GetValueOrDefault(node.Id,[]))
+            {
+                var target=new RevisionTarget(node.Id,field.Name);
+                if(!journal.Contains(target)||!CanReadField(session.Role,target))continue;
+                JsonElement? native=null;string caption=field.Name;
+                if(typedData?.Find(target) is {IsDefault:false} entry)
+                {
+                    if(typedData.IsPath(target))continue;
+                    var saved=typedData.Project(target,journal);
+                    native=entry.RawRoot?TypedDataCatalog.NativeText(saved.Value):TypedDataCatalog.EffectiveNative(saved.Value);
+                    caption=entry.Field;
+                }
+                else if(field.ReferenceSchema is not null)
+                {
+                    var saved=journal.Get(target);
+                    native=typedData?.EffectiveProjection(target,field,journal,saved).Value??saved.Value;
+                }
+                if(native is not { } value)continue;
+                void Visit(SchemaDatum datum)
+                {
+                    if(datum.Reference is { } id&&visible.Contains(id))edges.Add((node.Id,id,"data",caption));
+                    if(datum.Items is { } items)foreach(var child in items)Visit(child);
+                    if(datum.Members is { } members)foreach(var child in members.Values)Visit(child);
+                }
+                Visit(SchemaContracts.FromTransport(value,node.Id));
+            }
+            if(edges.Count>12000)return Results.Json(new{error="Map exceeds local edge limit"},statusCode:413);
+        }
+        if(edges.Count>12000)return Results.Json(new{error="Map exceeds local edge limit"},statusCode:413);
+        return Results.Json(new{revision=journal.Revision,nodes=nodes.Select(node=>new{node.Id,node.Kind,node.DisplayName,node.Ownership}),
+            edges=edges.OrderBy(edge=>edge.Source,StringComparer.Ordinal).ThenBy(edge=>edge.Target,StringComparer.Ordinal)
+                .ThenBy(edge=>edge.Role,StringComparer.Ordinal).ThenBy(edge=>edge.Field,StringComparer.Ordinal)
+                .Select(edge=>new{edge.Source,edge.Target,relation=edge.Role,field=edge.Field})});
     }
     IResult History(Session session,long? before,int? limit)
     {
@@ -1352,8 +1410,50 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     label=labels.GetValueOrDefault(dep.Target.FieldId)??(dep.Target.FieldId.StartsWith("node:",StringComparison.Ordinal)?dep.Target.FieldId["node:".Length..]:dep.Target.FieldId)}).ToArray(),coupled=basis.Dependencies is not null,effect};
         }
     }
+    // Human groups are deliberately limited to already materialized, independent
+    // scalar fields. Structural/typed-root operations have their own planners;
+    // never bypass those by pretending a group is a sequence of direct writes.
+    bool IndependentTableTarget(Session author,RevisionTarget target)=>
+        integrated&&FullRole(author.Role)&&journal.Contains(target)&&
+        descriptors.TryGetValue(target,out var field)&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference"&&
+        !target.FieldId.StartsWith('$')&&!dynamicSchemas.IsDynamic(target)&&typedData?.Find(target) is null&&
+        !SemanticDeclarationCreation.IsMetadata(target)&&!catalog.ViewSettings.Target(target)&&
+        catalog.Describe(target.ObjectId,objectFields.GetValueOrDefault(target.ObjectId,[]),false,false,false,false).Kind=="object"&&
+        MayWrite(author,target)&&creation?.BlockReason(target,journal) is null&&creation?.Available(target,journal)!=false&&
+        Basis(target).Length==0&&Affected(target).Length==0;
+    bool CurrentTableGroup(Session author,TargetBasis[] group)=>!journal.IsUncertain&&group.All(item=>
+        IndependentTableTarget(author,new(item.Id,item.Field))&&Version(new(item.Id,item.Field))==item.Version);
+    IResult ProposeTableGroup(Session author,ProposeRequest input)
+    {
+        var group=input.SaveGroup!;
+        if(input.WorkerReview is not null||input.Basis is {Length:>0}||group.Length is <2 or >64||
+            group.Any(item=>item is null)||group[0]!=new TargetBasis(input.Id,input.Field,input.Version)||
+            group.Select(item=>new RevisionTarget(item.Id,item.Field)).Distinct().Count()!=group.Length)
+            return Results.BadRequest(new{error="Exact independent group required"});
+        if(!CurrentTableGroup(author,group))return Results.Conflict(new{error="Unavailable/stale independent group; all drafts retained",code="stale_revision"});
+        var keys=group.Select(item=>new RevisionTarget(item.Id,item.Field)).ToArray();
+        if(keys.Any(key=>pending.ContainsKey(key)||pending.Keys.Any(other=>Related(other).Contains(key)||
+                creation?.Overlaps(key,other)==true||reservations.Overlaps(key,other)||functions?.Overlaps(key,other)==true||semantic?.Overlaps(key,other)==true)||
+                proposals.Values.Any(other=>other.Affected.Any(item=>item.Id==key.ObjectId&&item.Field==key.FieldId))))
+            return Results.Conflict(new{error="Active target conflict",code="active_target_conflict"});
+        // Authorized partial readers receive only their post-commit changes;
+        // a partial writer cannot negotiate a group without disclosing IDs.
+        if(sessions.Values.Any(s=>s.Role.Write&&keys.Any(key=>CanReceive(s.Role,key))&&
+                (!FullRole(s.Role)||!keys.All(key=>CanReceive(s.Role,key)))))
+            return Results.Conflict(new{error="Group spans different authorizations"});
+        var target=keys[0];
+        var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
+            sessions.Values.Where(s=>s!=author&&s.Role.Write&&FullRole(s.Role)&&keys.All(key=>CanReceive(s.Role,key))),
+            [],group.Skip(1).ToArray(),saveGroup:group);
+        proposals.Add(p.Id,p);foreach(var key in keys)pending.Add(key,p.Id);
+        foreach(var recipient in Viewers(p).Where(s=>s!=author))
+            EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
+        if(p.Awaiting.Count==0)Ready(p);
+        return Results.Json(new{proposal=p.Id,ready=p.Awaiting.Count==0});
+    }
     IResult Propose(Session author,ProposeRequest input)
     {
+        if(input.SaveGroup is not null)return ProposeTableGroup(author,input);
         var target=new RevisionTarget(input.Id,input.Field);
         if(!MayWrite(author,target))return Results.StatusCode(403);
         if(journal.IsUncertain)
@@ -1402,10 +1502,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&(p.SaveGroup is { } group?CurrentTableGroup(p.Author,group):Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
         blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
         (p.WorkerReview?.Proposal.Group is not null?workerReviews.ContainsKey(p.WorkerReview.Id)&&CurrentWorker(p.WorkerReview.Proposal,p.WorkerReview.Deltas):Affected(p.Target).SequenceEqual(p.Affected)) &&
-        (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null);
+        (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null));
     IResult Vote(Session voter,VoteRequest input)
     {
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||
@@ -1514,10 +1614,49 @@ internal sealed class TargetCollaborationProbe : IDisposable
         }
         catch(InvalidOperationException){Cancel(p);return Results.Conflict(new{error=journal.IsUncertain?"Group result uncertain; reopen confirmed state":"Group confirmation rejected"});}
     }
+    IResult SubmitTableGroup(Session author,SubmitRequest input,Guid id)
+    {
+        var items=input.SaveGroup!;
+        if(input.Group is not null||items.Length is <2 or >64||items.Any(item=>item is null)||
+            items[0].Id!=input.Id||items[0].Field!=input.Field||items[0].Version!=input.Version||
+            !JsonElement.DeepEquals(items[0].Value,input.Value))return Results.BadRequest(new{error="Exact independent group required"});
+        var changes=items.Select(item=>new RevisionChange(new(item.Id,item.Field),item.Version,item.Value)).ToArray();
+        if(changes.Select(change=>change.Target).Distinct().Count()!=changes.Length||
+            changes.Any(change=>!IndependentTableTarget(author,change.Target)))return Results.StatusCode(403);
+        if(journal.IsUncertain)return Results.Conflict(new{error="Journal blocked; restart required",code="journal_uncertain"});
+        if(journal.Find(id) is { } prior)
+            return prior.WorkerOrigin is null&&prior.Author==author.Role.Name&&prior.Changes.Length==changes.Length&&
+                prior.Changes.Zip(changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value))?
+                Results.Json(new{revision=prior.Revision,changes=prior.Changes}):Results.Conflict(new{error="Group replay differs"});
+        if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||p.Awaiting.Count!=0||
+            p.SaveGroup is not { } group||!Match(p,input.Id,input.Field,input.Version)||
+            !group.SequenceEqual(items.Select(item=>new TargetBasis(item.Id,item.Field,item.Version))))
+            return Results.Conflict(new{error="Group submission unavailable; inputs retained"});
+        if(changes.Any(change=>!Valid(change.Target,change.Value)||JsonElement.DeepEquals(journal.Get(change.Target).Value,change.Value)||
+            descriptors[change.Target].ReferenceSchema is not null&&(!change.Value.TryGetProperty("$ref",out var reference)||reference.ValueKind!=JsonValueKind.String||!author.Role.Read.Contains(reference.GetString()!)))||
+            creation?.Lifetime?.Valid(changes,creation)==false)
+        {Cancel(p);return Results.Conflict(new{error="Invalid or unchanged field; entire group retained"});}
+        try
+        {
+            var commit=journal.Commit(id,author.Role.Name,changes);
+            foreach(var change in changes)
+            {
+                var saved=journal.Get(change.Target);
+                foreach(var recipient in Viewers(change.Target))
+                    Emit(recipient,change.Target,new{kind="committed",proposal=p.Id,id=change.Target.ObjectId,field=change.Target.FieldId,saved.Version,saved.Value,canWrite=MayWrite(recipient,change.Target),participant=author.Role.Name,revision=commit.Revision});
+            }
+            Finish(p);return Results.Json(new{revision=commit.Revision,changes});
+        }
+        catch(RevisionFrameLimitException){Cancel(p);return Results.Json(new{error="Atomic transaction exceeds journal frame limit",code="transaction_limit"},statusCode:413);}
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException)
+        {foreach(var pendingProposal in proposals.Values.ToArray())Cancel(pendingProposal);return Results.Conflict(new{error="Storage uncertain; input retained",code="journal_uncertain"});}
+        catch(InvalidOperationException){Cancel(p);return Results.Conflict(new{error=journal.IsUncertain?"Group result uncertain; reopen confirmed state":"Group confirmation rejected"});}
+    }
     IResult Submit(Session author,SubmitRequest input)
     {
         if(!Guid.TryParseExact(input.Proposal,"N",out Guid id))
             return Results.Conflict(new {error="Submission unavailable"});
+        if(input.SaveGroup is not null)return SubmitTableGroup(author,input,id);
         var target=new RevisionTarget(input.Id,input.Field);
         if(!MayWrite(author,target)&&!(target.FieldId.StartsWith("view:create:",StringComparison.Ordinal)&&author.Role.Write&&FullRole(author.Role)&&author.Role.Read.Contains(target.ObjectId)&&journal.Find(id) is not null)&&!(contracts?.IsSpecial(target)==true&&author.Role.Write&&CanReceive(author.Role,target)&&journal.Find(id) is not null))
             return Results.StatusCode(403);
@@ -1538,13 +1677,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
             // schema-state base version, not the current definition.
             var first=prior.Changes[0];
             long expectedVersion=createdName is not null&&creation!.IsEvolution(createdName)?prior.Changes[^1].BaseVersion:first.BaseVersion;
-            if(prior.WorkerOrigin is not null&&prior.Changes.Length>1||prior.Author!=author.Role.Name||first.Target!=target||expectedVersion!=input.Version||
+            if(prior.Changes.Length>1&&(prior.WorkerOrigin is not null||IndependentTableTarget(author,target))||prior.Author!=author.Role.Name||first.Target!=target||expectedVersion!=input.Version||
                 !JsonElement.DeepEquals(first.Value,stored))
                 return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
             return Results.Json(SavedResponse(target,new(input.Version+1,stored),prior.Revision));
         }
         if(!proposals.TryGetValue(input.Proposal,out var p)||p.Author!=author||
-            !Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
+            p.SaveGroup is not null||!Match(p,input.Id,input.Field,input.Version)||p.Awaiting.Count!=0)
             return Results.Conflict(new {error="Submission unavailable"});
         if(p.WorkerReview is { } approved&&
             (approved.Proposal.Group is not null||approved.Expires<=Now()||!workerReviews.ContainsKey(approved.Id)||!CurrentWorker(approved.Proposal)||!JsonElement.DeepEquals(stored,approved.Proposal.Delta.After)))
@@ -2459,6 +2598,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));
         group.MapPost("/api/public-projection",(string id,HttpContext c,ConfirmedPublicProjection.Request request)=>Route(id,state=>state.WithSession(c,session=>state.ReadPublicProjection(session,request))));
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
+        group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after))));
         group.MapPost("/api/propose",(string id,HttpContext c,ProposeRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Propose(s,request))));
@@ -2487,6 +2627,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/preview",(HttpContext c,ReadRequest request)=>state.Preview(c,request));
         app.MapPost("/api/public-projection",(HttpContext c,ConfirmedPublicProjection.Request request)=>state.WithSession(c,s=>state.ReadPublicProjection(s,request)));
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
+        app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));
         app.MapPost("/api/propose",(HttpContext c,ProposeRequest request)=>state.WithSession(c,s=>state.Propose(s,request)));

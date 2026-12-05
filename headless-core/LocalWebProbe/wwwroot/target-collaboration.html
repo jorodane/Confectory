@@ -134,6 +134,19 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 .instant-table td[data-dirty=true]{border-color:#ffd898;background:#2c3436}
 .instant-table .table-confirmed,.instant-table .table-cell-state{white-space:pre-wrap;max-height:5rem;overflow:auto}
 #table-fill-input{min-width:12rem;max-width:100%;font-family:monospace}
+#semantic-map{border:1px solid #658293;border-radius:.45rem;background:#182b35;padding:.55rem;margin:.5rem 0}
+#semantic-map header,#map-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;justify-content:space-between}
+#map-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,27%);gap:.45rem}
+#map-viewport{overflow:auto;max-height:50vh;min-height:190px;background:#14212a}
+#map-scene{position:relative;transform-origin:top left}
+#map-scene svg{position:absolute;inset:0;pointer-events:none}
+#map-scene .map-node{position:absolute;width:174px;height:60px;text-align:left;overflow:hidden}
+#map-scene .map-node small{display:block}
+#map-scene .map-node[aria-pressed=true]{outline:2px solid #ffd898}
+#map-details{overflow:auto;max-height:50vh}
+#map-details button{display:block;margin:.3rem 0;text-align:left}
+#map-roles label{display:inline-flex;align-items:center;gap:.2rem;margin:.3rem}
+.instant-table td textarea{width:100%;min-width:0;max-width:100%;font-family:monospace}
 </style>
 <header><h1>Confectory · 로컬 작업공간</h1></header>
 <p id="scope">폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
@@ -159,7 +172,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
     <label>탐색 기준 <select id="browse-mode"><option value="all">전체 선언</option><option value="folder">분류 / Category</option><option value="parent">상속</option><option value="namespace">네임스페이스</option></select></label>
     <label>표시 <select id="browse-density"><option value="compact">Compact</option><option value="preview">Preview</option><option value="data">Data (계약 요약)</option></select></label>
   </div>
-  <button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="table-open" disabled>선택 객체 표</button> <button id="table-reopen" disabled>표 다시 열기</button></div><p id="browse-path"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
+  <button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="table-open" disabled>선택 객체 표</button> <button id="table-reopen" disabled>표 다시 열기</button> <button id="map-open" hidden>개념 맵</button></div><p id="browse-path"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
   <div id="browse-list" class="browse-results" aria-label="선언 목록"></div>
   <div><button id="browse-prev" disabled>이전</button><span id="browse-count" role="status"></span><button id="browse-next" disabled>다음</button></div>
   <details open><summary>직접 ID 선택 / 일괄 열기</summary><label>선언 <select id="objects"></select></label><button id="open">창 열기</button><button id="open-six">전체 창 열기</button></details>
@@ -187,8 +200,14 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <label>객체 검색 <input type="search" id="table-query" maxlength="128"></label></div>
 <div class="table-controls"><span id="table-selection">채우기 선택 0개</span><button id="table-clear-selection">채우기 선택 해제</button>
 <label>채우기 열 <select id="table-fill-column"></select></label><button id="table-fill-prepare">채우기 준비</button>
-<label>값 (정확한 텍스트) <input id="table-fill-input" maxlength="16384" disabled></label><button id="table-fill-apply" disabled>초안에 함께 적용</button><button id="table-fill-cancel" disabled>채우기 취소</button></div>
+<label>값 (정확한 텍스트) <input id="table-fill-input" maxlength="16384" disabled></label><button id="table-fill-apply" disabled>초안에 함께 적용</button><button id="table-fill-cancel" disabled>채우기 취소</button> <button id="table-save-selected" disabled>선택 행 · 선택 열 초안 함께 저장</button></div>
 <p id="table-status" role="status"></p><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
+</section>
+<section id="semantic-map" hidden aria-label="개념 맵 · 확정 선언 관계">
+<header><strong>개념 맵 · 확정 선언 관계</strong><button id="map-close">닫기</button></header>
+<div id="map-tools"><label>검색 <input id="map-query" type="search" maxlength="128"></label><label><input id="map-focus" type="checkbox"> 선택 및 연결만</label><button id="map-refresh">확정 관계 다시 읽기</button></div>
+<div id="map-roles"></div><p id="map-status" role="status"></p>
+<div id="map-main"><div id="map-viewport"><div id="map-scene"></div></div><aside id="map-details" aria-label="선택 노드 연결"></aside></div>
 </section>
 <div id="workspace-surface" data-mode="floating"><div id="grid"></div></div>
 </div></div></main>
@@ -198,7 +217,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 const $=id=>document.getElementById(id);
 const homeProjectId=location.pathname.match(/^\/project\/([a-z][a-z0-9-]{0,31})\/$/)?.[1]||null;
 const apiBase=homeProjectId?'/project/'+homeProjectId:'';
-let token='',session='',cursor=0,canWrite=false,connected=false,workerGroup=null,participantMode=null;
+let token='',session='',cursor=0,canWrite=false,connected=false,workerGroup=null,tableGroup=null,tableGroupAllowed=false,participantMode=null;
 function showParticipantMode(mode,previous=null){
   const node=$('participant-self-role'),labels={owner:'프로젝트 생성자',editor:'편집자',viewer:'읽기 전용', 'scoped-viewer':'지정 대상 읽기 전용'};
   node.hidden=!mode||!labels[mode];node.dataset.mode=mode||'';
@@ -1424,7 +1443,7 @@ async function startPrivateSave(response){
 $('checkpoint-refresh').onclick=()=>{checkpointProblem='';readCheckpointCandidates();updateCheckpointStatus()};
 $('checkpoint-retry').onclick=()=>{checkpointProblem='';if(privateSave)privateSave.Write();updateCheckpointStatus()};
 function closeNeedsWarning(){return Boolean(tableState.fill)||checkpointStarting||restoringDrafts||openingIds.size>0||[...documents.values()].some(row=>row.reloading||[...row.fields.values()].some(f=>f.pending||f.incoming))||
-  Boolean(workerGroup)||dirtyObjects.size>0&&(!privateSave?.Safe()||[...dirtyObjects.values()].some(fields=>[...fields].some(f=>!privateSave.entries.has(PrivateDraftSave.Unit(f.row.id,f.name)))))}
+  Boolean(workerGroup)||Boolean(tableGroup)||dirtyObjects.size>0&&(!privateSave?.Safe()||[...dirtyObjects.values()].some(fields=>[...fields].some(f=>!privateSave.entries.has(PrivateDraftSave.Unit(f.row.id,f.name)))))}
 // Layout is deliberately tab-local metadata. Private drafts use a separate
 // origin-local Save record and never enter layout or the server.
 
@@ -2029,7 +2048,7 @@ function snapshotRow(id,event){
 }
 
 function busy(row){return [...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)}
-function unsettled(){return Boolean(tableState.fill)||Boolean(workerGroup)||[...documents.values()].some(row=>busy(row)||row.reloading)}
+function unsettled(){return Boolean(tableState.fill)||Boolean(workerGroup)||Boolean(tableGroup)||[...documents.values()].some(row=>busy(row)||row.reloading)}
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
@@ -2158,7 +2177,7 @@ async function refreshDocument(row){
   }finally{row.reloading=false;renderRow(row)}
 }
 function loseConnection(message){
-  connected=false;showParticipantMode(null);clearChat(true);$('connect').disabled=false;
+  connected=false;resetMap();if(tableGroup)finishTableGroup(tableGroup,"연결 끊김 · 확정 다시 확인 · 초안 보존");showParticipantMode(null);clearChat(true);$('connect').disabled=false;
   incomingProposals.clear();deferred.length=0;openingIds.clear();openingDocuments.clear();
   for(const row of documents.values()){
     row.reloading=false;
@@ -2257,7 +2276,7 @@ $('connect').onclick=async()=>{
       throw Error('이전 프로젝트/권한의 초안이 남아 있습니다. 같은 세션 범위로 재접속하세요.');
     }
     const previousMode=sessionIdentity===identity?participantMode:null;
-    sessionIdentity=identity;canWrite=response.canWrite;connected=true;participantMode=response.participantMode||null;showParticipantMode(participantMode,previousMode);
+    sessionIdentity=identity;canWrite=response.canWrite;connected=true;tableGroupAllowed=!!response.integrated&&!!response.canWrite;resetMap();$('map-open').hidden=!response.historyAvailable;participantMode=response.participantMode||null;showParticipantMode(participantMode,previousMode);
     durableSession=response.durableSession===true;clearChat(resuming||response.recovered===true);chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;contextActions=response.contextActions||[];projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){nextPanelOrder=0;nextZ=0;activePanel=null;setWorkspaceMode('floating',false);}
@@ -2278,7 +2297,7 @@ $('connect').onclick=async()=>{
 };
 $('disconnect').onclick=async(keepDrafts=false)=>{
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
-  rememberLayout();saveTableLayout();resetTable();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  rememberLayout();saveTableLayout();resetTable();resetMap();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
@@ -2944,11 +2963,19 @@ function handleProposal(event){
   control.state.textContent=event.participant+' · 겹치는 초안';renderAffected(control);updateClosedDrafts();
 }
 function handle(event){
+  if(event.kind==='committed'||event.kind.endsWith('-committed')||['catalog-entry','object-removed','navigation-updated','scope-refresh','schema-updated'].includes(event.kind))markMapStale();
   if(event.kind==='projection-current'){for(const row of documents.values())if(row.publicProjection?.implementation===event.implementation&&row.publicProjection?.variant===event.variant)void readPublicProjection(row,row.publicProjection);return;}
   if(event.kind==='committed'){
     for(const row of documents.values())if(row.publicProjection?.implementation===event.id||row.publicProjection?.id===event.id){
       const chosen=row.publicProjection;const box=row.functionDocument?.querySelector('.public-projection');
       if(box)box.textContent='확정 리비전 변경 · 갱신 확인 중';void readPublicProjection(row,chosen);
+    }
+  }
+  if(tableGroup&&['ready','cancelled'].includes(event.kind)){
+    const group=tableGroup,first=group.targets[0];
+    if(event.id===first.id&&event.field===first.field&&event.version===first.version&&(!group.id||group.id===event.proposal)){
+      if(event.kind==='ready'){if(group.id)void submitTableGroup(group);else group.ready.add(event.proposal)}
+      else if(group.id)finishTableGroup(group,'묶음 제안 반박/취소 · 모든 초안 보존');else group.cancelled.add(event.proposal);
     }
   }
   if(workerGroup&&['ready','cancelled'].includes(event.kind)){
@@ -3308,14 +3335,105 @@ async function poll(){
     await new Promise(resolve=>setTimeout(resolve,200));
   }
 }
+// Read-only confirmed relationships: explicit refresh, local filter and
+// selection, never an editor draft or a server window registration.
+const mapState={snapshot:null,selected:null,roles:null,epoch:0,changes:0,stale:false,loading:false};
+const relationLabels={'editor-folder':'분류 위치',extends:'상속',use:'사용',contain:'포함',module:'모듈',include:'모듈 포함',implements:'구현',data:'값 참조'};
+const relationColors={'editor-folder':'#ffca80',extends:'#8fcaf9',use:'#a0d6a4',contain:'#dab8ff',module:'#d4b38c',include:'#c4a7e7',implements:'#d7dee5',data:'#f69cbd'};
+function resetMap(){mapState.epoch++;mapState.snapshot=null;mapState.selected=null;mapState.roles=null;mapState.stale=false;mapState.loading=false;mapState.changes=0;$('semantic-map').hidden=true;$('map-scene').replaceChildren();$('map-details').replaceChildren();$('map-roles').replaceChildren();$('map-query').value='';$('map-focus').checked=false}
+function mapNotice(){const data=mapState.snapshot;
+  $('map-status').textContent=mapState.loading?'확정 관계 읽는 중…':!data?'확정 관계를 다시 읽으세요.':'확정 r'+data.revision+' · '+data.nodes.length+'개 선언 / '+data.edges.length+'개 관계'+(mapState.stale?' · 변경됨: 새 확정 관계를 다시 읽으세요.':' · 로컬 초안 및 불명확한 코드 참조 제외');
+}
+function markMapStale(){mapState.changes++;if(mapState.snapshot){mapState.stale=true;if(!$('semantic-map').hidden)mapNotice()}}
+async function loadMap(){
+  if(!connected||mapState.loading)return;
+  const epoch=++mapState.epoch,changes=mapState.changes;mapState.loading=true;$('semantic-map').hidden=false;mapNotice();
+  try{
+    const data=await call('/api/relations-map');
+    if(epoch!==mapState.epoch||!connected)return;
+    mapState.snapshot=data;mapState.loading=false;mapState.stale=changes!==mapState.changes;
+    if(!data.nodes.some(node=>node.id===mapState.selected))mapState.selected=null;
+    const roles=[...new Set(data.edges.map(edge=>edge.relation))];
+    if(!mapState.roles)mapState.roles=new Set(Object.keys(relationLabels));
+    $('map-roles').replaceChildren(...roles.map(role=>{
+      const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=mapState.roles.has(role);input.dataset.mapRole=role;
+      input.onchange=()=>{if(input.checked)mapState.roles.add(role);else mapState.roles.delete(role);drawMap()};
+      label.append(input,document.createTextNode(relationLabels[role]||role));label.style.color=relationColors[role]||'#dbe7ef';return label;
+    }));
+    drawMap();mapNotice();
+  }catch(error){if(epoch===mapState.epoch){mapState.loading=false;mapState.stale=true;$('map-status').textContent=error.message+' · 현재 관계 확인 실패'}}
+}
+function drawMap(){
+  const data=mapState.snapshot;if(!data)return;
+  const all=new Map(data.nodes.map(node=>[node.id,node])),name=id=>all.get(id)?.displayName||shortName(id);
+  const query=$('map-query').value.trim().toLocaleLowerCase(),edges=data.edges.filter(edge=>mapState.roles.has(edge.relation));
+  const focus=mapState.selected&&$('map-focus').checked,related=new Set([mapState.selected]);
+  if(focus)for(const edge of edges){if(edge.source===mapState.selected)related.add(edge.target);if(edge.target===mapState.selected)related.add(edge.source)}
+  const nodes=data.nodes.filter(node=>(!focus||related.has(node.id))&&(!query||(node.id+' '+name(node.id)).toLocaleLowerCase().includes(query)));
+  const positions=new Map(),columns=Math.max(1,Math.min(6,Math.ceil(Math.sqrt(nodes.length||1))));
+  nodes.forEach((node,index)=>positions.set(node.id,{x:20+(index%columns)*222,y:20+Math.floor(index/columns)*118}));
+  const width=columns*222+20,height=Math.max(190,Math.ceil(nodes.length/columns)*118+20);
+  const scene=$('map-scene');scene.style.width=width+'px';scene.style.height=height+'px';scene.replaceChildren();
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('width',width);svg.setAttribute('height',height);svg.setAttribute('aria-hidden','true');
+  const defs=document.createElementNS(svg.namespaceURI,'defs');
+  for(const [role,color] of Object.entries(relationColors)){
+    const marker=document.createElementNS(svg.namespaceURI,'marker');marker.id='map-arrow-'+role;
+    for(const [key,value] of Object.entries({viewBox:'0 0 8 8',refX:8,refY:4,markerWidth:6,markerHeight:6,orient:'auto'}))marker.setAttribute(key,value);
+    const arrow=document.createElementNS(svg.namespaceURI,'path');arrow.setAttribute('d','M0 0 L8 4 L0 8 Z');arrow.setAttribute('fill',color);marker.append(arrow);defs.append(marker)
+  }svg.append(defs);
+  for(const edge of edges){
+    const a=positions.get(edge.source),b=positions.get(edge.target);if(!a||!b)continue;
+    const path=document.createElementNS(svg.namespaceURI,'path'),x=a.x+174,y=a.y+30,u=b.x,v=b.y+30;
+    path.setAttribute('d',edge.source===edge.target?`M ${x} ${y} C ${x+50} ${y+80} ${u-45} ${v+80} ${u} ${v}`:`M ${x} ${y} C ${x+34} ${y} ${u-34} ${v} ${u} ${v}`);
+    path.setAttribute('fill','none');path.setAttribute('stroke',relationColors[edge.relation]||'#aaa');
+    path.setAttribute('stroke-width',edge.source===mapState.selected||edge.target===mapState.selected?'3':'1.3');
+    if(edge.relation==='editor-folder')path.setAttribute('stroke-dasharray','5 4');
+    path.setAttribute('marker-end','url(#map-arrow-'+edge.relation+')');
+    path.dataset.mapRelation=edge.relation;path.dataset.mapSource=edge.source;path.dataset.mapTarget=edge.target;
+    svg.append(path);
+  }scene.append(svg);
+  function select(id){mapState.selected=id;drawMap()}
+  for(const node of nodes){const pos=positions.get(node.id),control=button(name(node.id),()=>select(node.id));control.className='map-node';control.dataset.mapNode=node.id;
+    control.setAttribute('aria-pressed',String(node.id===mapState.selected));control.style.left=pos.x+'px';control.style.top=pos.y+'px';control.title=node.id;
+    const caption=document.createElement('small');caption.textContent=node.kind+' · '+namespaceOf(node.id);control.append(caption);
+    control.ondblclick=()=>{if(catalogEntries.has(node.id))openObject(node.id)};scene.append(control);
+  }
+  const detail=$('map-details');detail.replaceChildren();
+  if(!all.has(mapState.selected)){detail.textContent='노드를 선택하면 방향별 선언 및 값 참조를 확인할 수 있습니다.';return}
+  const node=all.get(mapState.selected),heading=document.createElement('strong');heading.textContent=name(node.id);detail.append(heading);
+  const idLabel=document.createElement('small');idLabel.textContent=node.id+' · '+node.ownership;detail.append(idLabel);
+  const open=button('선언 열기',()=>{if(catalogEntries.has(node.id))openObject(node.id)});open.dataset.mapOpen=node.id;open.disabled=!catalogEntries.has(node.id);detail.append(open);
+  for(const reverse of [false,true]){
+    const title=document.createElement('h4');title.textContent=reverse?'들어오는 연결 / 역참조':'나가는 연결';detail.append(title);
+    const links=edges.filter(edge=>reverse?edge.target===node.id:edge.source===node.id);
+    if(!links.length){const empty=document.createElement('small');empty.textContent='없음';detail.append(empty)}
+    for(const edge of links){const other=reverse?edge.source:edge.target,link=button((relationLabels[edge.relation]||edge.relation)+(edge.field?' · '+edge.field:'')+' · '+name(other),()=>{if(catalogEntries.has(other)){openObject(other);select(other)}});
+      link.dataset.mapDirection=reverse?'incoming':'outgoing';link.dataset.mapLink=other;link.dataset.mapRole=edge.relation;link.title=other;link.disabled=!catalogEntries.has(other);detail.append(link)}
+  }
+}
+$('map-open').onclick=()=>{if(!connected)return;$('semantic-map').hidden=false;if(mapState.snapshot){drawMap();mapNotice()}else void loadMap()};
+$('map-close').onclick=()=>{$('semantic-map').hidden=true};
+$('map-refresh').onclick=loadMap;$('map-query').oninput=drawMap;$('map-focus').onchange=drawMap;
+
 // A borrowed, browser-local InstantTable projection. It has no mutable
 // project values of its own: all editable cells mirror existing documents.
 const MaxTableRows=64,MaxTableColumns=16;
 const tableState={open:false,ids:[],columns:[],selected:new Set(),sort:null,query:'',fill:null,mirrors:new Map(),rows:new Map(),epoch:0,loading:false};
-function tableKey(field){return JSON.stringify([field.name,field.type,field.saved.enumId||null,field.saved.referenceSchema||null,field.saved.referenceKind||null])}
+function tableDescriptor(field){
+  // Confirmed value receipts need not repeat the field declaration.
+  const prior=field.tableDescriptor||{};
+  field.tableDescriptor={...prior,...field.saved};
+  return field.tableDescriptor;
+}
+function tableKey(field){
+  const descriptor=tableDescriptor(field);
+  const identity=[field.name,field.type,descriptor.enumId||null,descriptor.referenceSchema||null,descriptor.referenceKind||null];
+  if(field.typedForm)identity.push(field.typedForm.contract||null);
+  return JSON.stringify(identity);
+}
 function tableEligible(row,field){
-  return row&&isPropertyField(row,field)&&!field.typedForm&&!field.bindingForm&&!field.compoundForm&&
-    ['int','long','float','double','string','bool','enum','reference'].includes(field.type);
+  return row&&isPropertyField(row,field)&&!field.bindingForm&&!field.compoundForm&&
+    ['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type);
 }
 function tableField(id,key){
   const row=documents.get(id);
@@ -3328,7 +3446,7 @@ function tableOptions(){
   for(const id of tableState.ids){const row=documents.get(id);if(!row||!catalogEntries.has(id)||row.deleted||row.reconnectBlocked)continue;
     for(const field of row.fields.values())if(tableEligible(row,field)&&!field.removed){
       const key=tableKey(field);
-      if(!choices.has(key))choices.set(key,{key,label:field.name+' · '+propertyType(field.saved),name:field.name,type:field.type});
+      if(validTableKey(key)&&!choices.has(key))choices.set(key,{key,label:(tableDescriptor(field).dataField||field.name)+' · '+propertyType(tableDescriptor(field)),name:field.name,type:field.type});
     }
   }
   return [...choices.values()].sort((a,b)=>a.label.localeCompare(b.label));
@@ -3344,7 +3462,7 @@ function resetTable(){
   tableState.sort=null;tableState.query='';tableState.fill=null;tableState.mirrors.clear();tableState.rows.clear();
   $('instant-table').hidden=true;$('table-reopen').disabled=true;$('table-body').replaceChildren();$('table-head').replaceChildren();
 }
-function validTableKey(key){return typeof key==='string'&&key.length<=1024}
+function validTableKey(key){return typeof key==='string'&&key.length<=16384}
 async function restoreTableLayout(){
   if(!layoutKey)return;
   try{
@@ -3364,7 +3482,7 @@ async function restoreTableLayout(){
   }catch{tableStatus('이전 표 설정을 복원하지 못했습니다.')}
 }
 async function openInstantTable(ids,restore=false){
-  if(!connected||tableState.loading)return;
+  if(!connected||tableState.loading||tableGroup)return;
   if(!ids.length||ids.length>MaxTableRows||ids.some(id=>catalogEntries.get(id)?.kind!=='object')){status('객체 1~64개를 명시적으로 선택하세요.');return}
   if(!restore&&tableState.fill){await openInstantTable(tableState.ids,true);tableStatus('보관된 채우기를 취소하거나 적용한 뒤 행을 변경하세요.');return}
   const epoch=++tableState.epoch,activeSession=session;
@@ -3382,6 +3500,7 @@ async function openInstantTable(ids,restore=false){
   }finally{if(epoch===tableState.epoch)tableState.loading=false}
 }
 function closeInstantTable(){
+  if(tableGroup){tableStatus("묶음 저장 결과를 기다리세요.");return}
   tableState.open=false;tableState.loading=false;tableState.epoch++;$('instant-table').hidden=true;
   tableState.mirrors.clear();tableState.rows.clear();$('table-body').replaceChildren();$('table-head').replaceChildren();
   saveTableLayout();pruneCache();
@@ -3393,6 +3512,7 @@ function compareTableRows(left,right,key){
   if(a.type==='long')try{const i=BigInt(x),j=BigInt(y);cmp=i<j?-1:i>j?1:0}catch{cmp=String(x).localeCompare(String(y))}
   else if(['int','float','double'].includes(a.type)){const i=Number(x),j=Number(y);cmp=i<j?-1:i>j?1:0}
   else if(a.type==='bool')cmp=Number(x)-Number(y);
+  else if(a.type==='typed-data')cmp=String(x?.text??'').localeCompare(String(y?.text??''));
   else if(a.type==='reference')cmp=String(x?.$ref??'').localeCompare(String(y?.$ref??''));
   else cmp=String(x??'').localeCompare(String(y??''));
   return cmp||left.localeCompare(right);
@@ -3417,14 +3537,21 @@ function tableMirror(id,column){
     field.input.value=input.value;field.input.dispatchEvent(new Event('input',{bubbles:true}));
   };
   td.append(input);
+  let typedMirror=null;
+  if(field.typedForm){
+    const mode=field.typedForm.mode.cloneNode(true),visual=document.createElement('div');visual.className='typed-tree';
+    td.insertBefore(mode,input);td.append(visual);
+    mode.oninput=()=>{if(!field.typedForm.mode.disabled){field.typedForm.mode.value=mode.value;field.typedForm.mode.oninput()}};
+    typedMirror={input,state:field.state,saved:field.saved,typedForm:{...field.typedForm,mode,visual,visualText:null}};
+  }
   const actions=new Map();
-  for(const name of ['save','reset','rebase','approve','deny']){
+  for(const name of ['save','reset','rebase','approve','deny','referenceOpen','dataUndo']){
     const original=field[name];if(!original)continue;
     const control=button(original.textContent,()=>{if(tableField(id,column.key)===field&&!original.disabled&&!original.hidden)original.click()});
     control.dataset.tableAction=name;td.append(control);actions.set(name,control);
   }
   const state=document.createElement('small');state.className='table-cell-state';td.append(state);
-  mirror={field,td,input,confirmed,state,actions};tableState.mirrors.set(key,mirror);return mirror;
+  mirror={field,td,input,confirmed,state,actions,typedMirror};tableState.mirrors.set(key,mirror);return mirror;
 }
 function renderTableMirror(mirror){
   if(!mirror.field)return;
@@ -3433,6 +3560,11 @@ function renderTableMirror(mirror){
   if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
   if(input.value!==field.input.value)input.value=field.input.value;
   input.disabled=field.input.disabled;
+  if(mirror.typedMirror){
+    const facade=mirror.typedMirror,form=facade.typedForm,actual=field.typedForm;
+    if(form.contract!==actual.contract){form.contract=actual.contract;form.visualText=null}
+    form.mode.value=actual.mode.value;form.mode.disabled=actual.mode.disabled;facade.saved=field.saved;renderTypedTree(facade);
+  }
   for(const [name,control] of actions){const original=field[name];control.disabled=original.disabled;control.hidden=original.hidden;control.textContent=original.textContent}
 }
 function renderTableRow(id){
@@ -3446,17 +3578,19 @@ function renderTableRow(id){
   }
   const authorized=catalogEntries.get(id)?.kind==='object'&&documents.has(id)&&!documents.get(id).reconnectBlocked&&!documents.get(id).deleted;
   row.open.disabled=!authorized;row.open.textContent=authorized?(catalogEntries.get(id).displayName||shortName(id)):'현재 조회 불가';
-  row.selection.disabled=!!tableState.fill||!authorized||!canWrite;row.selection.checked=tableState.selected.has(id);
+  row.selection.disabled=!!tableState.fill||!!tableGroup||!authorized||!canWrite;row.selection.checked=tableState.selected.has(id);
   const cells=tableState.columns.map(col=>{const mirror=tableMirror(id,col);mirror.td.style.width=col.width+'px';renderTableMirror(mirror);return mirror.td});
   arrangeChildren(row.tr,[row.heading,...cells]);return row.tr;
 }
 function renderTableSelection(){
   const visible=new Set(tableVisibleRows()),hidden=[...tableState.selected].filter(id=>!visible.has(id)).length;
   $('table-selection').textContent='채우기 선택 '+tableState.selected.size+'개'+(hidden?' · 숨은 선택 '+hidden+'개':'');
-  $('table-fill-prepare').disabled=!connected||!canWrite||!tableState.selected.size||!tableState.columns.length||!!tableState.fill;
-  $('table-clear-selection').disabled=!!tableState.fill||!tableState.selected.size;
+  $('table-fill-prepare').disabled=!connected||!canWrite||!tableState.selected.size||!tableState.columns.length||!!tableState.fill||!!tableGroup;
+  $('table-clear-selection').disabled=!!tableState.fill||!!tableGroup||!tableState.selected.size;
   $('table-fill-apply').disabled=!tableState.fill||!connected;$('table-fill-cancel').disabled=!tableState.fill;
   $('table-fill-input').disabled=!tableState.fill;
+  $('table-save-selected').disabled=!connected||!canWrite||!tableGroupAllowed||!!tableState.fill||!!tableGroup||!!tableState.loading||tableState.selected.size<2;
+  $('table-close').disabled=!!tableGroup;
 }
 function renderInstantTable(){
   if(!tableState.open||tableState.loading)return;
@@ -3492,15 +3626,67 @@ function refreshInstantTableRow(row){
 }
 function tableInputValid(field,raw){
   if(typeof raw!=='string'||raw.length>16384)return false;
+  if(field.type==='typed-data')return false; // structured fill has no cross-row native validation proof
   if(field.type==='int')return /^-?(?:0|[1-9][0-9]*)$/.test(raw)&&Number.isInteger(Number(raw))&&Number(raw)>=-2147483648&&Number(raw)<=2147483647;
   if(field.type==='long')try{return raw.length<=64&&/^-?(?:0|[1-9][0-9]*)$/.test(raw)&&BigInt(raw)>=-9223372036854775808n&&BigInt(raw)<=9223372036854775807n}catch{return false}
   if(field.type==='float'||field.type==='double')return raw.length<=64&&/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(raw)&&Number.isFinite(Number(raw))&&(field.type!=='float'||Number.isFinite(Math.fround(Number(raw))));
   if(['bool','enum','reference'].includes(field.type))return [...field.input.options].some(option=>option.value===raw&&!option.disabled);
   return field.type==='string';
 }
+function independentTableDraft(field){
+  return field&&!field.typedForm&&!field.related.length&&!field.name.startsWith('$')&&
+    field.dirty&&!field.pending&&!field.incoming&&!field.workerGroupLock&&!field.save.disabled&&field.base===field.saved.version&&
+    tableInputValid(field,field.input.value);
+}
+function finishTableGroup(group,message){
+  if(tableGroup!==group)return;
+  tableGroup=null;
+  for(const field of group.fields){field.workerGroupLock=false;renderAffected(field)}
+  tableStatus(message);if(tableState.open)renderInstantTable();
+}
+async function submitTableGroup(group){
+  if(tableGroup!==group||group.sent||!group.id)return;
+  group.sent=true;
+  try{
+    // The captured values and bases are immutable while the group is
+    // negotiated; verify that neither reconnect nor another confirmation
+    // has replaced the local documents.
+    if(!connected||session!==group.session||group.fields.some((field,index)=>
+      field.row.fields.get(field.name)!==field||!field.dirty||!available(field)||field.saved.version!==group.targets[index].version||
+      JSON.stringify(draftCandidate(field))!==JSON.stringify(group.values[index])))throw Error('현재 초안/대상 변경 · 모두 유지');
+    const first=group.targets[0];
+    const saved=await call('/api/submit',{proposal:group.id,...first,value:group.values[0],
+      saveGroup:group.targets.map((target,index)=>({...target,value:group.values[index]}))});
+    if(tableGroup!==group)return;
+    if(!Array.isArray(saved.changes)||saved.changes.length!==group.fields.length)throw Error('확정 묶음 결과 확인 필요');
+    for(let i=0;i<group.fields.length;i++){
+      const field=group.fields[i],change=saved.changes[i];
+      if(change.target.objectId!==field.row.id||change.target.fieldId!==field.name||change.baseVersion!==group.targets[i].version||
+        JSON.stringify(change.value)!==JSON.stringify(group.values[i]))throw Error('확정 묶음 결과 확인 필요');
+    }
+    for(let i=0;i<group.fields.length;i++)setSaved(group.fields[i],{...group.fields[i].saved,version:group.targets[i].version+1,value:group.values[i],revision:saved.revision});
+    finishTableGroup(group,'묶음 확정 저장 r'+saved.revision+' · '+group.fields.length+'개');
+  }catch(error){finishTableGroup(group,error.message+' · 기존 입력 보존')}
+}
+$('table-save-selected').onclick=async()=>{
+  const key=$('table-fill-column').value,ids=[...tableState.selected].sort();
+  const fields=ids.map(id=>tableField(id,key));
+  if(!connected||!canWrite||!tableGroupAllowed||tableGroup||tableState.fill||ids.length<2||fields.some(field=>!independentTableDraft(field))){
+    tableStatus('모든 선택 행에 독립적인 현재 변경 초안이 필요합니다. 복합/구조 변경 또는 미변경 행은 묶음 저장하지 않습니다.');return
+  }
+  const group={fields,targets:fields.map(field=>target(field,field.base)),values:fields.map(field=>draftCandidate(field)),id:null,ready:new Set(),cancelled:new Set(),sent:false,session};
+  tableGroup=group;for(const field of fields){field.workerGroupLock=true;renderAffected(field)}
+  try{
+    const response=await call('/api/propose',{...group.targets[0],saveGroup:group.targets});
+    if(tableGroup!==group)return;group.id=response.proposal;
+    if(group.cancelled.has(group.id)){finishTableGroup(group,'묶음 제안 반박 · 모든 초안 보존');return}
+    if(response.ready||group.ready.has(group.id))void submitTableGroup(group);
+    else tableStatus('묶음 대상 협업 응답 대기 · 값 전송 전');
+  }catch(error){finishTableGroup(group,error.message+' · 모든 초안 보존')}
+};
 function fillBasis(id,key){
   const field=tableField(id,key);
-  if(!field||field.input.disabled||field.dirty||field.pending||field.incoming||field.row.reloading)return null;
+  if(!field||field.typedForm||field.input.disabled||field.dirty||field.pending||field.incoming||field.row.reloading)return null;
   return {id,field:field.name,version:field.saved.version,basis:currentBasis(field)};
 }
 $('table-fill-prepare').onclick=()=>{
@@ -3547,7 +3733,7 @@ $('table-column-left').onclick=()=>shiftTableColumn(-1);$('table-column-right').
 $('table-config-column').onchange=()=>{const column=tableState.columns.find(col=>col.key===$('table-config-column').value);$('table-column-width').value=String(column?.width||170)};
 $('table-column-width').onchange=()=>{if(tableState.fill)return;const column=tableState.columns.find(col=>col.key===$('table-config-column').value);if(column){column.width=bounded(Number($('table-column-width').value),100,420,170);renderInstantTable();saveTableLayout()}};
 $('table-query').oninput=()=>{tableState.query=$('table-query').value;arrangeChildren($('table-body'),tableVisibleRows().map(renderTableRow));renderTableSelection();saveTableLayout()};
-$('table-clear-selection').onclick=()=>{if(tableState.fill)return;tableState.selected.clear();for(const row of tableState.rows.values())row.selection.checked=false;renderTableSelection();saveTableLayout()};
+$('table-clear-selection').onclick=()=>{if(tableState.fill||tableGroup)return;tableState.selected.clear();for(const row of tableState.rows.values())row.selection.checked=false;renderTableSelection();saveTableLayout()};
 
 </script>
 </html>
