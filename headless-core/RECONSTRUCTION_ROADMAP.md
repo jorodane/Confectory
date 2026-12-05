@@ -4015,3 +4015,79 @@ physical source/authority/prefix and fault recovery across publication
 and restart on both platforms. Only consider compaction after proving
 every old/new authority and retention boundary. No truncation, new
 persistence schema, or startup shortcut is enabled by this investigation.
+
+Measured native acceptance at product checkpoint
+`e31928794a3196228246e3fc29550f9614caa171`:
+
+| Actual approved Home job (4 root implementations + 1 imported pack) | Implementation compiler requests | Contract compiler requests |
+| --- | ---: | ---: |
+| First development Run | 5 | 2 |
+| Data-only confirmed edit then Run | 0 | 0 |
+| Root C# body edit then Run | 1 (exact changed implementation) | 0 |
+| Root Blueprint authored-node edit then Run | 1 (exact changed implementation) | 0 |
+| Same-revision development Build-only | 0 | 0 |
+| Different target | 5 | 2 |
+| Explicit original final pack Build | 1 root pack, imported pack reused | 0 |
+| Select development again at unchanged revision | 0 | 0 |
+| Separately approved cold retry after tamper refusal | 5 | 2 |
+
+Cold native compiler buckets: 8412.7 ms implementation, 2881.2 ms
+contract; C# edit 1812.2 ms and Blueprint edit 1685.0 ms implementation,
+both 0 contract; data/no-change implementation and contract buckets
+both zero. Final link still requested (e.g. 1695.5 ms in the data job).
+These are actual native tool suboperation counts/times, not a whole
+UI latency benchmark or a Windows timing claim. The first development
+Build has more small-DLL compiler requests than the original grouped
+pack mode; warm development reuse is its explicit purpose.
+
+Actual final execution produced changed C# Bonus and Blueprint First
+results without touching other function keys. Four local implementations
+had four distinct `Implementation_*.dll` assemblies, external retained
+`Pack_*.dll`; switching explicitly to final mode restored the single
+grouped root pack DLL. Actual CallerFilePath returned the exact private
+body bytes; data or unrelated graph changes retained that location,
+changed C# bytes acquired a new one and preserved the old source.
+Tampered cache source was refused, corrected separately approved cold
+development ran, invalid authored compile failed and previous linked
+artifact independently executed, corrected text ran. No automatic
+fallback to final pack mode, no source rewrite, no ordinary Save
+compiler/project DLL/cache/original access. Evidence:
+`/tmp/confectory-native-approved-15175c6be7424659b78caececfaa03fc/development-function-build.json`.
+
+The separate native Builder oracle (fresh disposable legacy-format
+project) moved the identical C# bytes to a different declared/physical
+source path. Exactly the moved implementation compiled; the three
+other implementations retained keys, actual CallerFilePath changed,
+old linked output still ran. A selected function's public signature
+change rebuilt the owning physical contract pack and all three root
+implementation clients, including an unchanged other body because
+its physical contract dependency changed; external library reused.
+A repeated revised Build had zero contract/implementation compiler
+requests. This is explicit dependency invalidation, not unsafe
+function-only reuse across a changed public contract.
+Evidence:
+`/tmp/confectory-native-approved-8ef2cf92d9614962b9f832f67301ce2c/development-oracle.json`.
+
+Final focused native acceptance (Linux, exact code checkpoint above):
+**5 PASS / 534.2 s**, 35 owned descendants reaped, 0 remaining.
+- `development-function-build` 224.7 s and
+  `development-function-invalidation` 26.9 s (evidence above).
+- `incremental-pack-build` 129.8 s:
+  `/tmp/confectory-native-approved-52b83a3ae260482b906985d5567415da`.
+- `project-home` 84.6 s including disabled-profile request rejection:
+  `/tmp/confectory-native-approved-c687ade43bd04298b74fbbeeb73e2453`.
+- `local-pack-graph` 68.3 s:
+  `/tmp/confectory-native-approved-078fc86b393a4f29a7d30b38e5a654c9`.
+- Independent original LegacyDemo `final-smoke` passed, including
+  actual original default ABI/physical two pack DLLs, old independent
+  function compile path, data-only warm final pack and unchanged
+  final-link reuse, body/public contract invalidation, Linux target
+  and failed-build previous output. Reports:
+  `/tmp/confectory-final-smoke-1796501377`. No alternate production
+  pack ABI was activated.
+- NativeAcceptance/LocalWebProbe/LegacyDemo/AgentVersionFixture
+  win-x64 cross-builds: all 0 warnings/errors. Native Windows runtime
+  not executed. The earlier full 113-PASS suite is not a new
+  cumulative run of this milestone. Both new sections are included
+  in the existing C# NativeAcceptance cumulative runner. Remote
+  work/current remains pinned at 00ae4630; local checkpoints only.
