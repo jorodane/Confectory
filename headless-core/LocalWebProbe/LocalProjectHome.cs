@@ -26,6 +26,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     sealed record PackPending(string Candidate,long Revision,string Approval);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record OpenRequest([property:JsonRequired]string Id);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record LaunchRequest([property:JsonRequired]string Ticket);
     internal sealed record ParticipantChangeRequest([property:JsonRequired]string Id,[property:JsonRequired]string Participant,
         [property:JsonRequired]string Action,[property:JsonRequired]long ExpectedVersion);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -133,6 +135,24 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     long nextSequence;
     readonly string token=RandomId(),catalogKey;
     readonly CancellationTokenSource shutdown=new();
+    readonly object launchGate=new();
+    string? launchTicket,launchProject;
+    DateTimeOffset launchExpiry;
+    IResult RedeemLaunch(HttpContext context,LaunchRequest request)
+    {
+        // One-use short-lived local bootstrap. The fragment is removed by
+        // the page before the POST; no bearer or ticket in HTTP URLs.
+        if(context.Request.Headers.Origin.ToString()!="http://"+context.Request.Host)
+            return Results.StatusCode(403);
+        lock(launchGate)
+        {
+            if(launchTicket is null||launchProject is null||DateTimeOffset.UtcNow>=launchExpiry||
+                request.Ticket is not {Length:48}||!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Ticket),Encoding.UTF8.GetBytes(launchTicket)))
+                return Results.StatusCode(403);
+            string project=launchProject;launchTicket=null;
+            return Results.Json(new{token,project});
+        }
+    }
 
     LocalProjectHome(string config)
     {
@@ -767,13 +787,19 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             Console.WriteLine("HOME_PACK_COMMITTED "+JsonSerializer.Serialize(result,Web));
         }
     }
-    async Task OperatorLoop()
+    async Task OperatorLoop(Action stopApplication,bool exitOnEof)
     {
         try
         {
             while(await Console.In.ReadLineAsync(shutdown.Token) is { } line)
             {
                 string[] args=line.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+                if(args is ["quit"])
+                {
+                    // Confirmed journal already durable; local drafts are
+                    // never implicitly submitted by a host shutdown.
+                    Console.WriteLine("HOME_STOPPING");stopApplication();return;
+                }
                 if(args is ["approve",var id,var digest])Approve(id,digest);
                 else if(args is ["stop",var job]&&jobs.TryGetValue(job,out var active))Stop(active);
                 else if(args.Length>=1&&args[0] is "owner" or "invite" or "participant" or "participants")
@@ -830,12 +856,19 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 }
                 else Console.WriteLine("HOME_COMMAND_REFUSED");
             }
+            if(exitOnEof&&!shutdown.IsCancellationRequested)stopApplication();
         }
         catch(OperationCanceledException){ }
     }
-    public static async Task Run(string config,int port)
+    public static async Task Run(string config,int port,string? launchProject=null,bool openBrowser=true)
     {
         await using var home=new LocalProjectHome(config);
+        if(launchProject is not null)
+        {
+            if(home.lanSettings is not null||!home.slots.TryGetValue(launchProject,out var selected)||!selected.Unlocked)
+                throw new InvalidOperationException("Launch requires an explicitly selected unlocked local-only project");
+            home.launchProject=launchProject;home.launchTicket=RandomId();home.launchExpiry=DateTimeOffset.UtcNow.AddMinutes(2);
+        }
         using var lan=home.lanSettings is { } settings?new LocalLanTransport(settings,port):null;
         var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
         builder.Logging.ClearProviders();builder.WebHost.ConfigureKestrel(options=>{options.Listen(IPAddress.Loopback,port);lan?.Configure(options);});
@@ -867,8 +900,16 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
                 if(feature is {IsReadOnly:false})feature.MaxRequestBodySize=limit;
             }
-            context.Response.Headers.CacheControl="no-store";await next();
+            context.Response.Headers.CacheControl="no-store";context.Response.Headers["Referrer-Policy"]="no-referrer";
+            if(context.Request.Path=="/home/launch")
+            {
+                if(context.Request.ContentLength>1024){context.Response.StatusCode=413;return;}
+                var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+                if(feature is {IsReadOnly:false})feature.MaxRequestBodySize=1024;
+            }
+            await next();
         });
+        app.MapPost("/home/launch",(HttpContext c,LaunchRequest request)=>home.RedeemLaunch(c,request));
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
         app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,globalHelpersAvailable=home.globalHelperRoot is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
             template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
@@ -909,9 +950,26 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/stage",(HttpContext c,StageRequest request)=>home.Access(c,()=>home.StageControl(request)));
         app.MapPost("/home/stop",(HttpContext c,StopRequest request)=>home.Access(c,()=>{if(request.Job is null||!home.jobs.TryGetValue(request.Job,out var job))return Results.NotFound();Stop(job);return Results.Ok();}));
         TargetCollaborationProbe.MapHomeRoutes(app,id=>home.slots.GetValueOrDefault(id)?.State);
-        Console.WriteLine("HOME_READY "+JsonSerializer.Serialize(new{port,token=home.token}));
-        _=Task.Run(home.OperatorLoop);
-        await app.RunAsync();
+        await using(app)
+        {
+            // Do not publish/open a URL until the loopback bind succeeds.
+            await app.StartAsync();
+            Console.WriteLine("HOME_READY "+JsonSerializer.Serialize(new{port,token=home.token}));
+            if(launchProject is not null)
+            {
+                string url="http://127.0.0.1:"+port+"/#launch="+home.launchTicket;
+                Console.WriteLine("HOME_LAUNCH "+JsonSerializer.Serialize(new{url,project=launchProject,expiresInSeconds=120}));
+                if(openBrowser)
+                {
+                    try{using var opened=Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
+                    catch(Exception error) when(error is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
+                    {Console.WriteLine("HOME_BROWSER_OPEN_FAILED; use the local URL or manual token");}
+                }
+                Console.WriteLine("Close/checkpoint editor drafts before typing quit. No implicit Save.");
+            }
+            _=Task.Run(()=>home.OperatorLoop(app.Lifetime.StopApplication,launchProject is not null));
+            await app.WaitForShutdownAsync();
+        }
     }
     public async ValueTask DisposeAsync()
     {

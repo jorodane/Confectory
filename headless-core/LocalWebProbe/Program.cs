@@ -17,6 +17,13 @@ if(args is ["--local-supervision-sidecar",var nativeWork,var nativeStore,var nat
     LocalSupervisionSidecar.Run(nativeWork,nativeStore,nativeProject);
     return;
 }
+if(args.FirstOrDefault()=="--launch-local-editor")
+{
+    if(args.Length is not (4 or 5)||!int.TryParse(args[2],out int launchPort)||launchPort is <1024 or >65535||
+        args.Length==5&&args[4]!="--no-browser")
+        throw new ArgumentException("Usage: --launch-local-editor CATALOG PORT PROJECT_ID [--no-browser]");
+    await LocalProjectHome.Run(args[1],launchPort,args[3],openBrowser:args.Length==4);return;
+}
 if(args is ["--local-project-home",var homeConfig,var homePort]&&int.TryParse(homePort,out int localHomePort)&&localHomePort is >=1024 and <=65535)
 {
     await LocalProjectHome.Run(homeConfig,localHomePort);

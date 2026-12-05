@@ -1072,11 +1072,22 @@ async function requestRun(execute,context=null,interactiveStage=false,runtimeExp
   }catch(error){if(selected===id)status(error.message)}
   finally{editor.jobEpoch++;editor.requesting=false;updateTabJobs();scheduleBackgroundStatus();renderProject(editor)}
 }
-$('home-connect').onclick=async()=>{
-  $('home-connect').disabled=true;homeToken=$('home-token').value;
-  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료')}
+async function connectHome(credential,project=null){
+  $('home-connect').disabled=true;homeToken=credential;
+  try{homeCatalog=await request('/home/catalog');$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project)await openProject(project)}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
-};
+}
+$('home-connect').onclick=()=>connectHome($('home-token').value);
+async function redeemLaunch(){
+  const match=/^#launch=([a-f0-9]{48})$/.exec(location.hash);if(!match)return;
+  history.replaceState(null,'',location.pathname+location.search);
+  $('home-connect').disabled=true;
+  try{
+    const response=await fetch('/home/launch',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:match[1]})});
+    if(!response.ok)throw Error('실행 링크가 만료되었거나 사용되었습니다. 호스트 토큰으로 연결하세요.');
+    const result=await response.json();await connectHome(result.token,result.project);
+  }catch(error){$('home-connect').disabled=false;status(error.message)}
+}
 $('home-button').onclick=showHome;
 $('settings-toggle').onclick=toggleSettings;
 $('run-target').onchange=()=>{const editor=editors.get(selected);if(editor){editor.target=$('run-target').value;rememberTarget(editor)}};
@@ -1102,5 +1113,7 @@ window.addEventListener('beforeunload',event=>{
   // Child documents hold local drafts. Never auto-save on navigation.
   if([...editors.values()].some(editor=>{if(editor.resourceDraft||editor.resourceLayoutDraft||editor.resourceSending)return true;try{return editor.frame.contentWindow.closeNeedsWarning()}catch{return true}})){event.preventDefault();event.returnValue=''}
 });
+
+void redeemLaunch();
 </script>
 </html>

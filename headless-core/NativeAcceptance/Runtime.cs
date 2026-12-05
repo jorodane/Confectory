@@ -272,7 +272,10 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         await browser.Send("Page.navigate",new{url},session);
         // The connect element exists before the inline script has bound
         // its handler. A click during that interval is silently lost.
-        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.readyState!=='loading'&&typeof (document.querySelector('#connect')||document.querySelector('#home-connect'))?.onclick==='function'");
+        string expected=url;
+        if(Uri.TryCreate(url,UriKind.Absolute,out var launch)&&System.Text.RegularExpressions.Regex.IsMatch(launch.Fragment,@"\A#launch=[a-f0-9]{48}\z"))
+            expected=launch.GetLeftPart(UriPartial.Query); // launch fragment is deliberately removed
+        if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(expected)+"&&document.readyState!=='loading'&&typeof (document.querySelector('#connect')||document.querySelector('#home-connect'))?.onclick==='function'");
     }
     public async Task Wait(string condition,int seconds=25)
     {

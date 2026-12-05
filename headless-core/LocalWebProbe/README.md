@@ -5212,3 +5212,45 @@ The operating-system browser launch/dialog, desktop file association,
 legacy GUI wiring and native Windows visual comparison against v821
 are still separate tasks. This prepares and launches the reconstructed
 local browser editor, not the old Confectory desktop application.
+
+### Windows PowerShell local launcher
+
+Use the checked-in launcher from the repository root (no repository
+update or WSL step):
+
+```powershell
+.\headless-core\Start-LocalEditor.ps1 -NewWorkspace "C:\Work\MyWorkspace" -Name "MyProject"
+```
+
+Resume an already prepared workspace:
+
+```powershell
+.\headless-core\Start-LocalEditor.ps1 -Catalog "C:\Work\MyWorkspace\catalog.json" -NoBuild
+```
+
+For an existing host-selected copied project, use
+`-SourceRoot <absolute source root> -Manifest <selected .cproj> -Workspace <new disjoint directory>`.
+The launcher inspects exact native admission, displays the digest, and
+requires the exact approval (or supplied `-Approval`). It does not
+implicitly approve, overwrite, migrate or run that project. For a
+catalog whose slot ID differs from `project`, specify `-ProjectId`.
+The default port is 8765; use the same origin on subsequent openings
+for browser-local checkpoints. `-NoBrowser` is an explicit diagnostic
+option if the OS default browser is unavailable.
+
+The equivalent .NET-only entry is
+`dotnet $probe --launch-local-editor $catalog 8765 project`.
+After binding loopback successfully, it invokes the OS default browser
+with a random, single-use two-minute launch fragment. The page removes
+the fragment before redemption; no bearer is put in the URL. A replay
+or expired link does not reconnect. The approved selected project opens
+directly, and its ordinary local draft persistence remains unchanged.
+On shell browser-launch failure, use the host's local URL or manual
+Home token. No LAN listener is allowed in the launch entry.
+
+Checkpoint/close local drafts before stopping the process. Type
+`quit` in the same host console to stop gracefully, cancel outstanding
+owned jobs and release stores; closing launcher stdin also requests
+shutdown. Neither action submits an unsaved edit or approves a pending
+Build/Run/Export. A hard process kill, browser platform policy, and OS
+default browser association remain separate from this graceful path.

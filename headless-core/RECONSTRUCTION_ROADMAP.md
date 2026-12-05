@@ -1898,3 +1898,35 @@ Four win-x64 cross-builds succeeded (0 warnings/errors). Normal
 project DLL opens 0; 226 B frames; median durable ack 9.15/8.25 ms,
 p95 850.1/1175.7 ms. No native Windows execution or old desktop
 visual claim. Publication remains pinned at `00ae4630`.
+
+#### Local launch and v821 document hierarchy
+
+The host-only PowerShell launcher prepares/opens a selected approved
+project directly, invokes the OS default browser after the loopback
+listener is ready, and uses a short-lived one-use launch fragment
+removed before redemption (not a bearer URL). Replay is refused.
+Graceful console quit and launch-mode stdin EOF stop the owned host
+without implicit Save or run. Native Windows shell invocation remains
+a separate verification gate; the same .NET launch/bootstrap can be
+tested with the actual Chromium page using the no-browser switch.
+
+For the v821 reference, the physical attachment was not present in
+the accessible local reference/Library folders. The approved
+`docs/V821_UI_BASELINE.md` and original repository editor source
+(`examples/editor-home/ui/style.css`, existing Blueprint code) were
+used to identify a concrete gap: the previously flat branch list and
+one inline input/output string. Reconstructed native bool branch
+scopes with provably disjoint linear arms use local condition tabs,
+separate action titles, and actual left/right typed pins. Shared or
+ambiguous routes retain the full explicit existing native projection.
+Branch tab selection and local draft markers do not touch server
+state or rewrite the graph. No attachment/pixel match or historical
+WebView2 implementation claim; no source persistence path is revived.
+
+Focused launch acceptance: 1 PASS 19.2 s (actual Chromium bootstrap,
+foreign-origin/occupied-port refusal, graceful quit and EOF).
+Supplementary Linux OS shell dispatch test invoked the actual default
+launch path through a controlled BROWSER setting to an isolated
+headless Chromium (CDP confirmed selected project readiness and fragment
+removal), evidence `/tmp/confectory-shell-launch.2pl1QY/observed.log`.
+This is not an OS desktop default association or native Windows test.

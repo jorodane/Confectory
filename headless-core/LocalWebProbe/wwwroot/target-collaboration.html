@@ -70,9 +70,19 @@ input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 .blueprint-document{padding:.4rem 0}
 .blueprint-cell{border:1px solid #658293;border-radius:.45rem;background:#182b35;margin:.45rem 0;padding:.45rem;overflow-wrap:anywhere}
 .blueprint-cell[data-kind="graph"]{border-color:#92ddc9;background:#20343e}
-.blueprint-cell-title{display:flex;gap:.4rem;align-items:center;justify-content:space-between}
-.blueprint-cell-title strong{font-size:1rem}
-.blueprint-pins{display:flex;justify-content:space-between;gap:.5rem;font-size:.78rem;color:#b7c8cd}
+.blueprint-cell-title{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem;align-items:center}
+.blueprint-cell-title strong{font-size:1rem;overflow-wrap:anywhere}
+.blueprint-kind{font-size:.72rem;color:#a8bdc8}
+.blueprint-pins{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.5rem;font-size:.78rem;color:#b7c8cd}
+.blueprint-inputs{text-align:left;border-left:2px solid #92ddc9;padding-left:.35rem}
+.blueprint-outputs{text-align:right;border-right:2px solid #9cbfe6;padding-right:.35rem}
+.blueprint-branches{margin:.4rem 0 .4rem .65rem;border-left:2px solid #92ddc9;padding-left:.45rem}
+.blueprint-branch-tabs{display:flex;gap:.3rem;border-bottom:1px solid #658293}
+.blueprint-branch-tabs button{border-bottom-left-radius:0;border-bottom-right-radius:0;margin:0}
+.blueprint-branch-tabs button[aria-selected=true]{border-color:#92ddc9;background:#20343e}
+.blueprint-branches:has([data-branch-panel=true] .field[data-dirty=true]) [data-branch-port=true]::after,
+.blueprint-branches:has([data-branch-panel=false] .field[data-dirty=true]) [data-branch-port=false]::after{content:" •";color:#ffd898}
+.blueprint-branch-panel{padding:.25rem 0 .25rem .4rem}
 .blueprint-children{margin-left:.55rem;padding-left:.5rem;border-left:2px solid #658293}
 .blueprint-edge{font-size:.8rem;color:#92ddc9;margin:.3rem 0}
 .blueprint-edge .field{color:#f1f6f8}
@@ -1527,12 +1537,12 @@ function renderBlueprint(row,force=false){
     let item=ui.containers.get(key);
     if(!item){
       const box=document.createElement(kind==='cell'?'article':'div');
-      box.className=kind==='cell'?'blueprint-cell':kind==='edge'?'blueprint-edge':'blueprint-endpoint';
+      box.className=kind==='cell'?'blueprint-cell':kind==='edge'?'blueprint-edge':kind==='branch'?'blueprint-branches':'blueprint-endpoint';
       const title=document.createElement('div'),controls=document.createElement('div');
-      title.className='blueprint-cell-title';const text=document.createElement('strong'),pins=document.createElement('small');pins.className='blueprint-pins';
-      title.append(text,pins);box.append(title,controls);
+      title.className='blueprint-cell-title';const text=document.createElement('strong'),pins=document.createElement('small'),kindLabel=document.createElement('span');pins.className='blueprint-pins';kindLabel.className='blueprint-kind';
+      title.append(text,kindLabel,pins);box.append(title,controls);
       const children=document.createElement('div');children.className='blueprint-children';box.append(children);
-      item={box,text,pins,controls,children};ui.containers.set(key,item);
+      item={box,title,text,pins,kindLabel,controls,children};ui.containers.set(key,item);
     }
     usedContainers.add(key);return item;
   }
@@ -1548,32 +1558,93 @@ function renderBlueprint(row,force=false){
     for(const edge of graph.edges){if(!byFrom.has(edge.from))byFrom.set(edge.from,[]);byFrom.get(edge.from).push(edge);
       if(!byTo.has(edge.to))byTo.set(edge.to,[]);byTo.get(edge.to).push(edge);}
 
-    for(const node of orderedNativeNodes(graph)){
+    const byId=new Map(graph.nodes.map(node=>[node.id,node]));
+    // Only the exact disjoint linear bool branches can be tabbed. A
+    // shared continuation, cycle or non-next internal edge keeps the
+    // complete explicit native projection, never a guessed execution tree.
+    function branchChains(){
+      const from=byId.get(graph.entry),routes=byFrom.get(graph.entry)||[];
+      if(!from||from.signature?.return!=='bool'||routes.length!==2||!['true','false'].every(port=>routes.some(edge=>edge.port===port)))return null;
+      const used=new Set([graph.entry]),chains={};
+      for(const port of ['true','false']){
+        const route=routes.find(edge=>edge.port===port);let edge=route;const chain=[];
+        if(!byId.has(edge.to))return null;
+        while(byId.has(edge.to)){
+          if(used.has(edge.to))return null;
+          const node=byId.get(edge.to),incoming=byTo.get(node.id)||[];
+          if(incoming.length!==1||incoming[0]!==edge)return null;
+          used.add(node.id);chain.push(node);
+          const outgoing=byFrom.get(node.id)||[];
+          if(outgoing.length===0)break;
+          if(outgoing.length!==1||outgoing[0].port!=='next')return null;
+          edge=outgoing[0];
+        }
+        chains[port]={route,chain};
+      }
+      return used.size===byId.size?chains:null;
+    }
+    function edgeBox(key,edge,index){
+      const edgeItem=container('edge:'+path+'|'+edge.from+'|'+edge.port+'|'+edge.to+'|'+index,'edge');
+      edgeItem.box.dataset.from=qualify(edge.from);edgeItem.box.dataset.to=qualify(edge.to);edgeItem.box.dataset.port=edge.port;
+      edgeItem.text.textContent=String(edge.port)+' → '+String(edge.to);edgeItem.pins.textContent='';
+      arrangeChildren(edgeItem.controls,[take('insert:'+qualify(edge.from)+':'+qualify(edge.to)),take('$route:'+key+':'+edge.port)].filter(Boolean));
+      arrangeChildren(edgeItem.children,[]);return edgeItem.box;
+    }
+    function renderNode(node,omitPorts=false){
       const key=qualify(node.id),item=container('node:'+key,'cell');
       item.box.dataset.cellId=key;item.box.dataset.kind=node.kind;
       const kind=({code:'C#',graph:'복합 셀',call:'함수 호출',set:'값 설정',export:'출력'})[node.kind]||node.kind;
-      const incoming=(byTo.get(node.id)||[]).filter(edge=>edge.port!=='next').map(edge=>edge.from+' / '+edge.port);
-      item.text.textContent=(node.intent||node.feature&&shortName(node.feature)||node.id)+' · '+kind+(incoming.length?' · '+incoming.join(', '):'');
+      item.text.textContent=node.intent||node.feature&&shortName(node.feature)||node.id;
+      item.kindLabel.textContent=kind===item.text.textContent?'':kind;
       item.text.title=key;
       const args=node.signature?.args||[],returns=node.signature?.return;
-      item.pins.textContent=(args.length?'입력 '+args.map(arg=>arg.name+' : '+arg.type).join(', '):'입력 없음')+'  →  '+(returns&&returns!=='void'?'출력 '+returns:'실행');
+      const inputs=document.createElement('span'),outputs=document.createElement('span');
+      inputs.className='blueprint-inputs';outputs.className='blueprint-outputs';
+      inputs.textContent=args.length?'입력 '+args.map(arg=>arg.name+' : '+arg.type).join(', '):'입력 없음';
+      outputs.textContent=returns&&returns!=='void'?'출력 '+returns:'실행';
+      item.pins.replaceChildren(inputs,outputs);
       const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name)];
       if(node.kind==='export'&&node.output)names.push('$output-binding:'+node.output);
       arrangeChildren(item.controls,names.map(take).filter(Boolean));
       arrangeChildren(item.children,node.kind==='graph'&&node.graph?scope(node.graph,key,depth+1):[]);
-      items.push(item.box);
-      for(const [index,edge] of (byFrom.get(node.id)||[]).entries()){
-        const edgeItem=container('edge:'+path+'|'+edge.from+'|'+edge.port+'|'+edge.to+'|'+index,'edge');
-        edgeItem.box.dataset.from=qualify(edge.from);edgeItem.box.dataset.to=qualify(edge.to);edgeItem.box.dataset.port=edge.port;
-        edgeItem.text.textContent=String(edge.port)+' → '+String(edge.to);edgeItem.pins.textContent='';
-        arrangeChildren(edgeItem.controls,[take('insert:'+qualify(edge.from)+':'+qualify(edge.to)),take('$route:'+key+':'+edge.port)].filter(Boolean));
-        arrangeChildren(edgeItem.children,[]);items.push(edgeItem.box);
-      }
-      for(const name of routesByNode.get(key)||[])if(!usedFields.has(name)){
+      const result=[item.box];
+      if(!omitPorts)for(const [index,edge] of (byFrom.get(node.id)||[]).entries())result.push(edgeBox(key,edge,index));
+      for(const name of routesByNode.get(key)||[])if(!usedFields.has(name)&&(!omitPorts||!['true','false'].some(port=>name==='$route:'+key+':'+port))){
         const optional=container('optional:'+name,'edge');optional.text.textContent='선택 연결 · '+name.slice(('$route:'+key+':').length);
-        arrangeChildren(optional.controls,[take(name)].filter(Boolean));arrangeChildren(optional.children,[]);items.push(optional.box);
+        arrangeChildren(optional.controls,[take(name)].filter(Boolean));arrangeChildren(optional.children,[]);result.push(optional.box);
       }
+      return result;
     }
+    const branches=branchChains();
+    if(branches){
+      const condition=byId.get(graph.entry);items.push(...renderNode(condition,true));
+      const group=container('branches:'+path,'branch');group.box.dataset.branchScope=path||'$root';group.title.hidden=true;
+      if(!group.tabs){
+        group.tabs=document.createElement('div');group.tabs.className='blueprint-branch-tabs';group.tabs.setAttribute('role','tablist');
+        group.tabs.setAttribute('aria-label','조건 분기');group.choices={};group.panels={};group.activePort='true';
+        const choose=port=>{
+          group.activePort=port;
+          for(const key of ['true','false']){
+            group.choices[key].setAttribute('aria-selected',String(key===port));
+            group.choices[key].tabIndex=key===port?0:-1;group.panels[key].hidden=key!==port;
+          }
+        };
+        for(const [port,label] of [['true','참 (true)'],['false','거짓 (false)']]){
+          const tab=button(label,()=>choose(port)),pane=document.createElement('div'),id='branch-'+crypto.randomUUID();
+          tab.dataset.branchPort=port;tab.setAttribute('role','tab');tab.id=id+'-tab';tab.setAttribute('aria-controls',id);
+          tab.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'true':event.key==='End'?'false':port==='true'?'false':'true';choose(next);group.choices[next].focus()}});
+          pane.dataset.branchPanel=port;pane.className='blueprint-branch-panel';pane.setAttribute('role','tabpanel');pane.id=id;pane.setAttribute('aria-labelledby',tab.id);
+          group.tabs.append(tab);group.choices[port]=tab;group.panels[port]=pane;
+        }
+        group.choose=choose;group.controls.append(group.tabs);group.children.append(group.panels.true,group.panels.false);
+      }
+      const routes=byFrom.get(condition.id);
+      for(const port of ['true','false']){
+        const {route,chain}=branches[port];
+        arrangeChildren(group.panels[port],[edgeBox(qualify(condition.id),route,routes.indexOf(route)),...chain.flatMap(node=>renderNode(node))]);
+      }
+      group.choose(group.activePort);items.push(group.box);
+    }else for(const node of orderedNativeNodes(graph))items.push(...renderNode(node));
     items.push(endpoint('exit:'+path,'종료 / 출력'+(Object.keys(graph.exits||{}).length?' · '+Object.keys(graph.exits).join(', '):''),path?[]:[take('$return-binding')]));
     return items;
   }

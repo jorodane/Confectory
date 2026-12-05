@@ -1297,3 +1297,16 @@ and resource revisions, host-only generated output path, explicit
 approval, later independent asset import, retained unsaved input,
 native packaged execution, stale/path/editor credential refusal,
 and restart with unchanged source bytes.
+
+`local-launch` tests the real .NET launch entry (no-browser diagnostic)
+and actual Chromium bootstrap: listener ready, exact selected project,
+fragment removal, one-use replay and wrong ticket/slot refusal,
+confirmed data plus pending explicit Build and unsaved input, graceful
+console quit/EOF and durable restart. OS shell association and native
+PowerShell execution are separate Windows verification.
+
+The existing `native-branch` acceptance now additionally checks the
+actual condition-tab UI and left/right typed pins, branch-local draft
+DOM identity and no confirmed revision change on tab selection. It
+retains the original native graph, conflicting draft, grouped Undo,
+restart and exclusive actual Build/Run checks.
