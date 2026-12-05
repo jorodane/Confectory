@@ -3051,3 +3051,36 @@ editing and other graphs are separate. This is not yet a general
 mixed-topology transaction/Undo system. Dependencies are conservative
 within the bounded graph, so independent same-graph topology proposals
 are not claimed to merge. See LocalWebProbe README for exact bounds.
+
+Relocation validation (Linux Chromium, .NET 10):
+- Core checkpoint d09a263d plus reopen binding-control fix d7416398.
+- Final-code `native-relocation`: 1 PASS, 34.7 s,
+  `/tmp/confectory-native-approved-22e6a9dc823d416c9c10d3b441ac07fe/status.json`.
+  Ordinary/compound move and copy, original IDs, latest text, new
+  child IDs and typed private producer/consumer remapping, rejected
+  producer-after-consumer move, stale proposal, peer draft rebuttal,
+  exact grouped journal counts (move 1 / compound copy 3 / ordinary
+  copy 2 / each Undo 1), source-offline Build and restart Undo.
+  Original bytes unchanged; Linux warm trace compiler/project DLL/
+  original-source access zero.
+- Final-code `created-blueprints`: 1 PASS, 71.0 s,
+  `/tmp/confectory-native-approved-3c32a622747041498735cab716d82874/status.json`.
+  Created graph movement, another graph's independent save while the
+  relocation stack is active, reopen and return-binding control
+  disabled until grouped Undo, exact sequence restored and Build/Run.
+- Existing focused regressions at d09a263d before the single
+  binding-control correction: serial-lifecycle (1 PASS, 35.2 s,
+  0c567d7830e9442ea65511d68100f135), nested-compound (1 PASS,
+  40.5 s, 7af3b7edd5e44ee5aa78d5d6ad877e57), typed-calls (1 PASS,
+  30.2 s, eb6b4c072a1c4761a305aa3510c973a9), integrated (7 PASS,
+  53.0 s, d3e783a4f0aa43f3bd3cc743717ff309),
+  group-negotiation-archive (1 PASS, 27.2 s,
+  0c4b7679844b472ba19c98bbd42d91e6).
+- 13 focused PASS lines across those seven sections, 291.8 s,
+  54 owned processes reaped, zero remaining. The previous full 98
+  PASS is at its own checkpoint and is not a full run of this code.
+- Final-code NativeAcceptance, LocalWebProbe, LegacyDemo and
+  AgentVersionFixture win-x64 cross-builds succeeded with zero
+  warnings/errors. Native Windows and live external AI not executed.
+- GitHub work/current compared identical to pinned 00ae4630; local
+  commits only. No user project or main changes.
