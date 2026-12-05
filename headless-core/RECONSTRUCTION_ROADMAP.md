@@ -4294,3 +4294,65 @@ partition all 100 current sections exactly and retain the same C#
 runner and disposable evidence boundaries. Run the workflow group
 first, then targeted groups rather than requiring an hour-long
 uninterrupted user session. Full cumulative mode remains available.
+
+**Uninterrupted cumulative regression on product/test code
+`524e5938` (docs/wrapper-only checkpoint `0e40e6b4`):**
+100 sections, 120 PASS messages, 0 failures, 0 optional skips,
+4,388.4s (73m08s), 297 managed descendants reaped, 0 remaining.
+Existing locally prepared exact-approved ElementView bundle included
+(actual fingerprint and all 190 resource files independently verified).
+Evidence:
+`/tmp/confectory-native-approved-812dddeccb414d919dc50fa56a11a79b/status.json`,
+`acceptance.log`, `integrated-performance.json`, and
+`checkpoint-performance.json` in the same directory.
+The full test includes the new blank project journey and checkpoint,
+native function/pack reuse, real graphics/frame/audio and resource
+runtime, all tested collaboration and Worker scenarios.
+
+| Linux median from same run | 15 local objects | 405 local objects |
+| --- | ---: | ---: |
+| Admission | 956.75 ms | 1,610.60 ms |
+| First editable after connection | 17.8 ms | 23.9 ms |
+| Six parallel panels editable | 39.6 ms | 41.1 ms |
+| Warm reopen | 3.7 ms | 4.65 ms |
+| Durable Save ack | 6.8 ms | 9.5 ms |
+| Save ack p95 | 905.7 ms | 963.1 ms |
+| Peer visibility | 176.5 ms | 172.2 ms |
+| Confirmed journal frame | 226 B | 226 B |
+| Warm reopen response | 0 B | 0 B |
+
+Separate Linux syscall audit: 0 original-source opens,
+0 compiler execs, and 0 project DLL opens at both sizes.
+The notably higher p95 is recorded, not represented by the median
+alone. The cumulative 3,005-commit checkpoint median was
+163.94 → 135.52 ms; this is the journal segment, not whole editor
+startup. The full runner was uninterrupted; no assertion skipped
+or test silently substituted. This is Linux evidence only.
+
+During the long regression, four previous exited synthetic test
+runs' generated `work/buildtmp` directories were archived with
+gzip, archive-list verification, byte comparison and SHA256 in
+`/workspace/confectory-headless-integration-evidence/native-acceptance-buildtmp-*.tar.gz`
+and corresponding digest files. Only those old disposable generated
+build trees were removed after comparison to maintain free /tmp space;
+their original acceptance logs, trace and fixture evidence remain in
+place. Stale diagnostic Unix sockets were not included in the archives.
+No original project, repository or current test files were removed.
+The actual new focused entry point `--group=workflow` ran independently
+on Linux: 5 sections, 10 PASS, 219.2s (3m39s), 18 managed descendants
+reaped, zero remaining, no optional skip.
+`/tmp/confectory-native-approved-f314e2f17dfe4b449c7977dcf5da6727/status.json`.
+
+Win-x64 managed cross-builds: LocalWebProbe, NativeAcceptance,
+LegacyDemo, ConsoleDemo and TestFixtures/AgentVersionFixture succeeded
+with 0 warnings and errors using `-r win-x64 -p:UseAppHost=false
+-p:PlatformTarget=AnyCPU --self-contained false`. Evidence
+`/tmp/confectory-journey-winx64-portable.log`. The unmodified Linux
+SDK lacks the Windows apphost pack 10.0.12 (NU1100), and directly
+targeting x64 against the Linux SDK's platform-specific ReadyToRun
+Roslyn assemblies produced CS8012, so these are **managed**
+cross-builds, not packaged Windows executable validation. PowerShell
+and a native Windows runtime were unavailable here. The checked-in
+wrapper and direct `.NET --group=workflow` command are prepared;
+neither native Windows execution nor real user projects are claimed.
+Remote work/current remains pinned at `00ae4630`, local commits only.
