@@ -262,14 +262,22 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 {
                     if(commit.WorkerOrigin is not null||commit.Changes is not [var change]||
                         !initial.ContainsKey(change.Target)||!state.ContainsKey(change.Target)||
-                        typedData?.MixedScalar(change.Target)!=true||
+                        typedData?.MixedScalar(change.Target)!=true||typedData.Find(change.Target) is not null||typedData.IsPath(change.Target)||typedData.IsGroup(change.Target)||
+                        creation?.Lifetime?.Tracks(change.Target)==true||publicProjection?.Tracks(change.Target)==true||
+                        dynamicSchemas.IsDynamic(change.Target)||change.Target.FieldId.Length==0||!char.IsAsciiLetter(change.Target.FieldId[0])||
+                        !change.Target.FieldId.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||
                         !descriptors.TryGetValue(change.Target,out var field)||!field.Writable||
                         field.Type is not ("int" or "long" or "float" or "double" or "string" or "bool")||
                         field.EnumId is not null||field.ReferenceSchema is not null||schemaAdds.ContainsKey(change.Target)||
                         blueprints.FindScope(change.Target.ObjectId) is not null)
                         return false;
-                    // Preserve any native Blueprint validation preparation,
-                    // even though an admitted direct scalar cannot own a scope.
+                    // This narrow captured native object/direct identifier
+                    // proof excludes all declaration/contract/pack/graph/
+                    // view/schema marker fields, typed path and reference
+                    // indexes, and public source input observers. Those
+                    // observers are no-ops for this scalar. Preserve native
+                    // Blueprint preparation/observer order regardless.
+                    // Review this proof when adding any stateful observer.
                     return blueprints.ValidateCommit(commit,state);
                 }
                 try
@@ -281,7 +289,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => (rigAssets?.ValidateCommit(commit,state)??true) && (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
                     createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target),
-                    checkpoint:checkpoint?.Input,fastCheckpointReceipt:FastReceipt,checkpointStatus:checkpoint?.Status??checkpointStatus);
+                    checkpoint:checkpoint?.Input,fastCheckpointReceipt:FastReceipt,fastCheckpointApplied:blueprints.ObserveApplied,checkpointStatus:checkpoint?.Status??checkpointStatus);
                 }
                 finally{if(checkpoint?.Input is { } input)CryptographicOperations.ZeroMemory(input.Key);}
                 journalOpenMilliseconds=journalWatch.Elapsed.TotalMilliseconds;

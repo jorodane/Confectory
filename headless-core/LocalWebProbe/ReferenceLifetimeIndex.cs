@@ -74,6 +74,7 @@ internal sealed class ReferenceLifetimeIndex
         if(next.Count==0)edges.Remove(target);else edges[target]=next;
     }
     public bool HasIncoming(string id)=>incoming.ContainsKey(id);
+    internal bool Tracks(RevisionTarget target)=>mutableRoots.ContainsKey(target)||current.ContainsKey(target);
     public bool Active(string id)=>!retired.Contains(id);
     Dictionary<RevisionTarget,HashSet<string>> Changes(RevisionChange[] changes)
     {

@@ -57,7 +57,7 @@ public sealed class RevisionJournal
         Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null, bool retainHistory = false,
         Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch = null,
         RevisionCheckpointInput? checkpoint=null,Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? fastCheckpointReceipt=null,
-        string checkpointStatus="absent")
+        Action<RevisionCommit>? fastCheckpointApplied=null,string checkpointStatus="absent")
     {
         this.stream = stream;
         this.validate = validate;
@@ -101,10 +101,11 @@ public sealed class RevisionJournal
                 // several validators prepare state consumed by onApplied.
                 foreach(var commit in accepted.Commits)
                 {
-                    bool shortcut=fastCheckpointReceipt?.Invoke(commit,state)==true;
+                    bool shortcut=commit.WorkerOrigin is null&&commit.Changes is [var change]&&state.ContainsKey(change.Target)&&
+                        fastCheckpointReceipt?.Invoke(commit,state)==true;
                     if(!Valid(commit,shortcut))throw new InvalidDataException("Checkpoint commit differs from current replay");
                     if(shortcut)fast++;else validated++;
-                    Apply(commit);
+                    Apply(commit,shortcut?fastCheckpointApplied:null);
                 }
                 if(revision!=accepted.Revision||StateDigest()!=accepted.StateDigest)
                     throw new InvalidDataException("Checkpoint restored state differs");
@@ -334,7 +335,11 @@ public sealed class RevisionJournal
         return skipGroupValidation||(validateCommit?.Invoke(commit, state) ?? true);
     }
 
-    void Apply(RevisionCommit commit)
+    // An alternate observer is allowed only for a host-proven no-op
+    // scalar replay receipt. Core state/version/idempotence/history
+    // updates remain identical, and default/ordinary commit observers
+    // are never changed.
+    void Apply(RevisionCommit commit,Action<RevisionCommit>? checkpointObserver=null)
     {
         // A null Before means no stored prior target; a virtual/default
         // value is not guessed. JsonElements reference already owned values.
@@ -349,7 +354,7 @@ public sealed class RevisionJournal
         commits.Add(commit.Id, commit);
         if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);foreach(var change in commit.Changes)latestWorker[change.Target.ObjectId]=commit;}
         revision = commit.Revision;
-        try { onApplied?.Invoke(commit); }
+        try { (checkpointObserver??onApplied)?.Invoke(commit); }
         catch { uncertain = true; throw; }
         if (observed is not null)
         {

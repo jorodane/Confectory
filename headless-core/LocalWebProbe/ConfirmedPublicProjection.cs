@@ -180,6 +180,7 @@ internal sealed class ConfirmedPublicProjection : IDisposable
             change.Value.ValueKind==JsonValueKind.String&&change.Value.GetString()==expected&&
             ValidArtifact(change.Target,artifact)&&JsonElement.DeepEquals(WorkerSourceRecipe.Projection(proof,expected,change.BaseVersion+1),artifact);
     }
+    internal bool Tracks(RevisionTarget target)=>bodyTargets.ContainsKey(target)||declarationTargets.ContainsKey(target.ObjectId);
     internal bool Observe(RevisionCommit commit)
     {
         bool queued=false;

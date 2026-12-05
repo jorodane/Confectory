@@ -30,7 +30,7 @@ internal sealed class ConfirmedJournalCheckpoint(string store,TargetJournalDirec
             typeof(Registry).Assembly,typeof(LegacyRead).Assembly,typeof(Confectory.Headless.Contracts.IReadOnlyData).Assembly,
             typeof(Microsoft.CodeAnalysis.SyntaxNode).Assembly,typeof(Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree).Assembly,
             typeof(System.Text.Json.JsonSerializer).Assembly,typeof(object).Assembly};
-        return JsonData.Digest(new{version="confirmed-checkpoint-scalar-replay-v1",store=Path.GetFullPath(store),scope,
+        return JsonData.Digest(new{version="confirmed-checkpoint-scalar-replay-v2",store=Path.GetFullPath(store),scope,
             framework=RuntimeInformation.FrameworkDescription,host=OperatingSystem.IsWindows()?"windows":"linux",architecture=RuntimeInformation.ProcessArchitecture.ToString(),
             modules=modules.Distinct().OrderBy(a=>a.FullName,StringComparer.Ordinal).Select(a=>new{a.FullName,module=a.ManifestModule.ModuleVersionId}).ToArray()});
     }

@@ -4133,7 +4133,13 @@ preparation steps (creation, relocation and contract migration). Only
 a single already-accepted direct writable primitive scalar on a
 captured native object can use the accelerated receipt; ordinary
 per-target shape/type/version checks and native Blueprint preparation
-still run, and all onApplied observers run. Authored source,
+still run. For this strictly captured direct native scalar (simple
+identifier; no typed path/reference/public source observer tracking),
+the native Blueprint preparation/observer runs; the remaining
+audited declaration, schema, contract, graph, view and projection
+observers are no-ops and omitted only in this authenticated prefix
+path. All core state/version/history/idempotence updates remain.
+Authored source,
 reference/nominal/grouped/structural/dynamic/Worker changes and all
 post-checkpoint tail frames use full original validation. The restored
 state/index/provenance/history digest is compared before tail replay.

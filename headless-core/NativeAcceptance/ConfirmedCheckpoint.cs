@@ -8,7 +8,7 @@ sealed partial class Scenarios
 {
     public async Task ConfirmedCheckpoint()
     {
-        const int saves=3000;
+        int saves=Environment.GetEnvironmentVariable("CONFECTORY_CHECKPOINT_TEST_SAVES") is { } size&&int.TryParse(size,out int selected)&&selected is >=3000 and <=12000?selected:3000;
         string source=Path.Combine(tools.Root,"checkpoint-source"),store=source+"-store",config=source+"-home.json";
         await tools.Emit(source);var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -218,17 +218,19 @@ sealed partial class Scenarios
         // merely a broken MAC: it gets as far as applying dynamic indexes,
         // then must open a completely fresh context for full replay.
         var parts=Directory.GetFiles(generation).Order(StringComparer.Ordinal).ToArray();
-        var envelope=parts.SelectMany(File.ReadAllBytes).ToArray();
+        var originalParts=parts.Select(File.ReadAllBytes).ToArray();
+        var envelope=originalParts.SelectMany(bytes=>bytes).ToArray();
         byte[] magic=Encoding.ASCII.GetBytes("CFCT-CHECKPOINT-1\n");
         var payload=Parse(Encoding.UTF8.GetString(envelope.AsSpan(magic.Length,envelope.Length-magic.Length-32))).AsObject();
         string digest=payload["StateDigest"]!.S();payload["StateDigest"]=(digest[0]=='0'?"1":"0")+digest[1..];
         byte[] key=File.ReadAllBytes(Path.Combine(store,"checkpoint-authority-v1","key.bin"));
         byte[] json=Encoding.UTF8.GetBytes(payload.ToJsonString());byte[] content=magic.Concat(json).ToArray();
         byte[] inconsistent=content.Concat(HMACSHA256.HashData(key,content)).ToArray();CryptographicOperations.ZeroMemory(key);
-        That(inconsistent.Length<=1024*1024,"Fault fixture envelope expected to fit one part");
-        File.WriteAllBytes(part,inconsistent);
-        await Fallback("fallback");That(File.ReadAllBytes(part).SequenceEqual(inconsistent),"Inconsistent checkpoint evidence overwritten");
-        File.WriteAllBytes(part,originalPart);
+        const int chunk=1024*1024;
+        That((inconsistent.Length+chunk-1)/chunk==parts.Length,"Fault fixture checkpoint part count differs");
+        for(int i=0;i<parts.Length;i++)File.WriteAllBytes(parts[i],inconsistent.AsSpan(i*chunk,Math.Min(chunk,inconsistent.Length-i*chunk)).ToArray());
+        await Fallback("fallback");That(parts.SelectMany(File.ReadAllBytes).SequenceEqual(inconsistent),"Inconsistent checkpoint evidence overwritten");
+        for(int i=0;i<parts.Length;i++)File.WriteAllBytes(parts[i],originalParts[i]);
         // A corrupted complete authoritative prefix frame is never
         // replaced by a valid-looking checkpoint. Refusal preserves bytes.
         string journalPath=Path.Combine(store,"confirmed.journal");
@@ -254,6 +256,6 @@ sealed partial class Scenarios
             That(replay["status"].S()=="restored"&&ReadObservedBytes(journalPath).SequenceEqual(finalJournal),"Incomplete tail recovery altered confirmed prefix");
         }
         Same(source,original);That(ReadObservedBytes(Path.Combine(store,"baseline.json")).SequenceEqual(baseline),"Original baseline changed");
-        pass("Confirmed checkpoint: exact original prefix and retained history, 3000 actual scalar Saves, full structural replay and dynamic Blueprint/object index, idempotent retry, grouped Undo, independent tail, real conflict and Build/Run, invalid/incomplete checkpoint full fallback without source/journal writes");
+        pass($"Confirmed checkpoint: exact original prefix and retained history, {saves} actual scalar Saves, full structural replay and dynamic Blueprint/object index, idempotent retry, grouped Undo, independent tail, real conflict and Build/Run, invalid/incomplete checkpoint full fallback without source/journal writes");
     }
 }
