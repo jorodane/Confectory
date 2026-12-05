@@ -3440,3 +3440,97 @@ Final-code native Linux + actual Chromium evidence:
   remain distinct from the now-working manual native size CAS.
 - Remote `work/current` independently identical to
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local-only.
+
+### Native Rig/Render asset workbench — restored bounded slice
+
+Code checkpoint `53593d879fb1dc2b8b2aec4c50f8b502278fab67`.
+The original inherited `RigDocument` and
+`RenderDefinitionDocument` declarations are now editable when one
+unambiguous local leaf pair is admitted and both optional pack
+manifests/bodies/declarations exactly match the captured native policy
+(no different provider selection). Their native `value document`
+strings are deliberately one atomic journal target per document,
+within the 65,536-character editor bound, not a fictitious collection
+of stable array-index deltas. Other projects and already complete
+image resources do not need either pack.
+
+The actual integrated object editor offers existing stable joint
+parent, Action/KeyPose and transform fields, AnimationDelta duration
+and Bezier controls, plus category/object declared layer visibility
+and order. Raw JSON and structured controls share one client-local
+draft. The original RigMotion and RenderAuthoring Command bodies and
+rig-lab Compose source are compiled into the host at host build time
+with the exact native delegates, not executed from the project DLL
+on Save. The current pair's domain and cross-reference constraints
+are validated at the existing atomic confirmed commit/replay
+boundary. A changed body is materialized only as the native local
+metadata literal in explicit approved private Build reconstruction;
+original source and registered pack bytes remain untouched.
+
+Two independent browser orthographic views use stateless requests
+for the **confirmed** project pair, original native Evaluate/Project
+and resolved layer outputs. Each has own Action/time/loop/playback
+and canvas; no private draft payload, server panel state or implicit
+project Run is involved. Canvas paints native projected geometry
+only, not a new rig solver. Close/collapse/hide/disconnect retire
+local playback and stale sampling. This does not restore an exact
+native floating Workbench window, sustained 60Hz rendering, multiple
+ambiguous pairs or per-member stable journal edits inside the JSON
+string. Existing separately completed image resources remain
+independent, as required. A true picture-per-frame/KeyPose asset
+association remains a distinct requirement: the native Render
+reference field is metadata, not an implemented image-frame
+mapping. No speculative Sprite schema, mandatory Rig, skinning,
+IK, image generation or remote asset fetch has been introduced.
+
+Final exact-code Linux actual Chromium evidence:
+- `rig-workbench`: **1 PASS, 33.8s**,
+  `/tmp/confectory-native-approved-9eda2b62393e43a6b9d819957dc1cea9/status.json`.
+  Exact original source asset documents and native pack declarations,
+  actual UI parent/KeyPose translation/duration/Bezier/layer controls
+  (asserted actual native values), independently sampled front/side
+  time/plane, actual canvas pixels and playback. Local edits sent
+  no messages; explicitly requested confirmed preview sent only
+  ID/Action/time/plane/loop. Existing target-only proposal and peer
+  overlap rebuttal kept both drafts; cycle and unknown joint
+  rejected; limited role refused. Confirmed journal exactly two
+  changes, exact revision restart, source bytes unchanged; traced
+  Save zero original source/compiler/project DLL opens. Actual Home
+  explicit console-approved Run consumed revision 2 using the
+  existing rig-lab provider binding declarations in a disposable
+  consumer and original native packs. Duration 3, resolved tool
+  layer invisible/order3, and all native output joint IDs/parents
+  and projected coordinates matched browser's exact 1.5s side
+  preview to 1e-9 numeric tolerance.
+- Earlier fixture refused the unsupported Android target, then
+  the actual native compile correctly refused missing native
+  provider bindings. Disposable fixture was corrected using
+  original provider-bindings.txt; no target or validation guard
+  relaxed. Later comparison exposed an asynchronously sampled
+  preview basis; final acceptance waits exact Action/time and
+  compares actual semantic coordinates, rather than treating a
+  stale observation as a product success.
+- `resource-preview`: **1 PASS, 43.0s**,
+  `/tmp/confectory-native-approved-9ae22078f4f64cb680a513e0d8e3e527`.
+  Existing direct finished PNG copy/actual raster preview without
+  Rig, safe MIME refusal and local lifetime remained functional.
+- `local-workspace`: **1 PASS, 17.9s**,
+  `/tmp/confectory-native-approved-b569b776e18c494c8e677cc1f0021338`.
+  Existing local open/close, target-only conflicts and reconnect.
+- `project-home`: **1 PASS, 86.7s**,
+  `/tmp/confectory-native-approved-cb108a1365d64771b8e974a04702900b`.
+  Existing actual multi-project and approved Build/Run/Stop lifecycle.
+- `performance`: **2 PASS/2 PERF, 58.0s**,
+  `/tmp/confectory-native-approved-1345f3f5d5f246579ceef79ca2edb02c`.
+  15/405 local objects: warm reopen 3.4/4.6ms, six parallel
+  first-editable 40.65/45.6ms, durable acknowledgement medians
+  6.2/7.75ms, p95 997.7/898.5ms, peer-visible median 167.9/168.7ms,
+  226B journal frames both sizes; no compiler/project DLL/original
+  source reads in warm trace. Not a general improvement claim.
+- Final five focused sections **6 PASS, 239.4s**, all zero remaining
+  owned processes. NativeAcceptance/LocalWebProbe/LegacyDemo/
+  AgentVersionFixture win-x64 cross-builds: all succeeded with
+  zero warnings/errors (`/tmp/cf-rig-final-winx64.log`).
+  No new uninterrupted full suite or native Windows device claim.
+- Remote `work/current` verified identical to
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local-only.
