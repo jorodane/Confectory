@@ -2920,3 +2920,36 @@ Remaining property authoring: nested and branch edge positions,
 new output-consumer binding, broader native reference/function/
 enum field kinds, arbitrary new owner/accessor selection, explicit
 verified contract migration, and unrestricted graph structural forms.
+
+Verification of exact product/test checkpoint
+`27d1eff415b47f200fba235f87d5150abef7ceaa`:
+- Focused native-property-lifecycle: 1 PASS, 72.7 s,
+  `/tmp/confectory-native-approved-8477bfa27de34a87bce1485c7dc199c4/status.json`.
+- Focused native-property-values (with separate declaration data edits):
+  1 PASS, 85.2 s,
+  `/tmp/confectory-native-approved-e93e6a781b3c4408a2110f4e3182cc61/status.json`.
+- Focused prior native-property-cells, explicit contract migration
+  refusal included: 1 PASS, 38.6 s,
+  `/tmp/confectory-native-approved-c74bc99f9429453982688cdc0b1ffa36/status.json`.
+- **Uninterrupted complete Linux NativeAcceptance: 98 PASS,
+  3047.2 s** (50m47s), 247 owned processes reaped, zero remaining.
+  `/tmp/confectory-native-approved-cb7f99975be44b1ebdcb3f2dc26a5437/status.json`.
+  Includes actual multi-target negotiation and durable owner incident
+  archive, original and new native property scenarios, all integration,
+  platform target-selection, browser, Worker and editor cases.
+  The entire suite ran on this exact source checkpoint without
+  intermediate code changes.
+- In its `integrated-performance.json`, 15/405-object median warm
+  reopening 5.25/4.15 ms, six parallel editable 46.55/48.4 ms,
+  durable acknowledgement 8.1/6.45 ms, peer visible 170.6/165.15 ms,
+  and 226 B journal frames. Durable ack p95 960.9/918.3 ms; no
+  performance-improvement claim from this single noisy run.
+  Full Linux syscall audit verified no compiler process, project
+  DLL opens, or original source opens after readiness in ordinary Save.
+- NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+  win-x64 cross-builds all successful, zero warning/error,
+  `/tmp/confectory-winx64-property-lifecycle-W8wD4ET5.log`.
+  Not native Windows execution or live external AI.
+- Independently compared remote work/current with
+  00ae463030e3fe02cae2eb531e6a45b9614452f0: identical.
+  No push; local commits only.
