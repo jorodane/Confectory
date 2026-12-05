@@ -27,6 +27,21 @@ button:disabled{opacity:.5}
 .browse-open strong{display:block}
 .browse-open small{font-size:.75rem;color:#b7c8cd;min-height:0}
 .browse-drill{margin:0}
+#browse-list[data-density=preview]{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));align-content:start}
+#browse-list[data-density=preview] .browse-row{display:flex;flex-wrap:wrap;align-items:center;padding:.3rem;border:1px solid #415d69;border-radius:.4rem}
+#browse-list[data-density=preview] .browse-open{flex:1 1 100%;text-align:center}
+#browse-list .semantic-icon{display:inline-grid;place-items:center;width:1.6rem;height:1.6rem;color:var(--accent);font-size:1.2rem}
+#browse-list[data-density=preview] .semantic-icon{display:grid;width:100%;height:3.8rem;font-size:2.9rem}
+#browse-list[data-density=data]{display:block;overflow:auto}
+.finder-data-table{border-collapse:collapse;min-width:100%;width:max-content}
+.finder-data-table th,.finder-data-table td{vertical-align:top;border:1px solid #415d69;padding:.3rem;max-width:250px}
+.finder-data-table thead th{position:sticky;top:0;z-index:1;background:var(--surface)}
+.finder-data-table tbody th{position:sticky;left:0;background:var(--surface);max-width:190px}
+.finder-data-table td input,.finder-data-table td select,.finder-data-table td textarea{width:100%}
+.finder-data-table .browse-row{display:flex;flex-wrap:wrap;align-items:center;border:0}
+.finder-data-table td[data-dirty=true]{border-color:#ffd898}
+.browse-variation{font-size:.8rem}
+
 #browse-path{font-size:.85rem;overflow-wrap:anywhere;color:var(--accent)}
 #browse-count{font-size:.82rem;color:#b7c8cd}
 #window-bar{display:flex;gap:.3rem;flex-wrap:wrap;margin:.1rem 0 .6rem}
@@ -178,7 +193,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
     <label>이름 / ID <input id="catalog-search" type="search" autocomplete="off"></label>
     <label>종류 <select id="catalog-kind"><option value="">전체</option></select></label>
     <label>탐색 기준 <select id="browse-mode"><option value="all">전체 선언</option><option value="folder">분류 / Category</option><option value="parent">상속</option><option value="namespace">네임스페이스</option></select></label>
-    <label>표시 <select id="browse-density"><option value="compact">Compact</option><option value="preview">Preview</option><option value="data">Data (계약 요약)</option></select></label>
+    <label>표시 <select id="browse-density"><option value="compact">Compact</option><option value="preview">Preview</option><option value="data">Data (속성 편집)</option></select></label>
   </div>
   <button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="table-open" disabled>선택 객체 표</button> <button id="table-reopen" disabled>표 다시 열기</button> <button id="map-open" hidden>개념 맵</button> <button id="office-open" hidden>3D Workspace</button></div><p id="browse-path"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
   <div id="browse-list" class="browse-results" aria-label="선언 목록"></div>
@@ -239,6 +254,8 @@ let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
 let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,popupAnchor=null,popupBinding=null,layoutScrollTimer=null;
 const catalogEntries=new Map(),finderSelection=new Set();
 let browserRoot='',browserPage=0,browserScheduled=false;
+const finderData={ids:[],mirrors:new Map(),rows:new Map(),epoch:0,key:'',loading:false,attempted:new Set(),table:null,head:null,body:null};
+let finderPosition=null;const finderScroll=new Map();
 let historyCursor=null,historyBusy=false,historyRequest=0;
 const windows=new Map(),documents=new Map(),deferred=[],openingIds=new Set(),viewInstances=new Map(),openingDocuments=new Map();
 const dirtyObjects=new Map(),dirtyClaims=new Map(),incomingProposals=new Map();
@@ -1495,7 +1512,7 @@ function updateClosedDrafts(){
 function pruneCache(){
   for(const [id,row] of documents){
     if(documents.size<=MaxCleanCache)break;
-    if(!windows.has(id)&&!(tableState.open&&tableState.ids.includes(id))&&![...viewInstances.values()].some(instance=>instance.source===row)&&!busy(row)&&!row.reloading)documents.delete(id);
+    if(!windows.has(id)&&!finderData.ids.includes(id)&&!(tableState.open&&tableState.ids.includes(id))&&![...viewInstances.values()].some(instance=>instance.source===row)&&!busy(row)&&!row.reloading)documents.delete(id);
   }
 }
 function helperBadge(id,entry){
@@ -2295,7 +2312,7 @@ $('connect').onclick=async()=>{
     resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];functionTypeChoices=response.functionTypes||[];moduleChoices=response.moduleChoices||[];moduleIds=response.moduleIds||[];
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
-    catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
+    resetFinderData();finderScroll.clear();finderPosition=null;catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
@@ -2310,7 +2327,7 @@ $('connect').onclick=async()=>{
 $('disconnect').onclick=async(keepDrafts=false)=>{
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
   if(officeState.view&&!officeState.view.checkpoint()){status('개인 배치 저장 실패 · 3D 화면에서 재시도 후 종료하세요.');return}
-  rememberLayout();saveTableLayout();resetTable();resetMap();resetOffice();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  rememberLayout();saveTableLayout();resetTable();resetFinderData();resetMap();resetOffice();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
@@ -2573,15 +2590,28 @@ function renderBrowser(){
     (query?' · 전체 검색':browserRoot?' · '+shortName(browserRoot):' · 최상위');
   $('browse-up').hidden=$('browse-root').hidden=!browserRoot;
   const size=48;browserPage=Math.max(0,Math.min(browserPage,Math.max(0,Math.ceil(rows.length/size)-1)));
-  const start=browserPage*size;list.replaceChildren();
+  const start=browserPage*size,visible=rows.slice(start,start+size);
   const parents=new Set(entries.map(entry=>entry[visibleRelation]).filter(Boolean));
-  for(const entry of rows.slice(start,start+size)){
+  const position=JSON.stringify([mode,browserRoot,query,browserPage,density,$('catalog-group').value,$('catalog-kind').value]);
+  const changed=finderPosition!==position;
+  if(changed&&finderPosition!==null){finderScroll.set(finderPosition,{x:list.scrollLeft,y:list.scrollTop});if(finderScroll.size>128)finderScroll.delete(finderScroll.keys().next().value)}
+  finderPosition=position;list.dataset.density=density;
+  if(density==='data')renderFinderData(visible,mode,parents);
+  else{
+    resetFinderData();list.replaceChildren(...visible.map(entry=>browserEntry(entry,mode,density,parents)));pruneCache()
+  }
+  if(changed){const prior=finderScroll.get(position);list.scrollLeft=prior?.x||0;list.scrollTop=prior?.y||0}
+  $('browse-count').textContent=rows.length?String(start+1)+'–'+Math.min(start+size,rows.length)+' / '+rows.length:'선언 없음';
+  $('browse-prev').disabled=browserPage===0;$('browse-next').disabled=start+size>=rows.length;
+}
+function browserEntry(entry,mode,density,parents){
     const row=document.createElement('div');row.className='browse-row';
     if(entry.namespace){
       const nav=button(entry.id,()=>setBrowserRoot(entry.id));nav.className='browse-open';nav.dataset.namespace=entry.id;row.append(nav);
     }else{
       const open=button('',()=>{if(windows.has(entry.id))focusPanel(windows.get(entry.id),true);else openObject(entry.id)});
       open.className='browse-open';open.dataset.browseId=entry.id;open.title=entry.id;
+      const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');icon.textContent=({category:'▰',object:'◇',concept:'◇',schema:'▤',function:'ƒ',implementation:'{ }',blueprint:'▦',module:'▣',enum:'≡',view:'▧'})[entry.kind]||'◻';open.append(icon);
       const name=document.createElement('strong');name.textContent=entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
       if(entry.responsibleHelper||helperAssignments.has(entry.id))open.append(helperBadge(entry.id,entry));
       const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+namespaceOf(entry.id)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');open.append(sub);
@@ -2601,11 +2631,56 @@ function renderBrowser(){
       if(hasChildren||mode==='folder'&&entry.kind==='category'){
         const drill=button('›',()=>{$('catalog-search').value='';applyCatalogFilter();setBrowserRoot(entry.id)});drill.className='browse-drill';drill.dataset.browseInto=entry.id;drill.title=mode==='folder'?'분류 안으로':'상속 자식';drill.setAttribute('aria-label',drill.title+' · '+shortName(entry.id));row.append(drill);
       }
+      if(mode!=='parent'&&entry.kind!=='category'&&[...catalogEntries.values()].some(candidate=>candidate.parent===entry.id)){
+        const variation=button('↳ 상속',()=>{$('browse-mode').value='parent';$('catalog-search').value='';applyCatalogFilter();setBrowserRoot(entry.id)});
+        variation.className='browse-variation';variation.dataset.browseVariation=entry.id;row.append(variation)
+      }
     }
-    list.append(row);
+    return row
+}
+function resetFinderData(){
+  if(!finderData.key&&!finderData.table)return;
+  finderData.epoch++;finderData.key='';finderData.ids=[];finderData.loading=false;finderData.attempted.clear();finderData.table?.remove();finderData.mirrors.clear();finderData.rows.clear();finderData.table=null;finderData.head=null;finderData.body=null
+}
+function renderFinderData(entries,mode,parents){
+  const list=$('browse-list'),ids=entries.filter(entry=>entry.kind==='object'&&catalogEntries.has(entry.id)).map(entry=>entry.id);
+  const key=JSON.stringify(entries.map(entry=>entry.id));
+  if(finderData.key!==key){
+    resetFinderData();finderData.key=key;finderData.ids=ids;
+    finderData.table=document.createElement('table');finderData.table.className='finder-data-table';finderData.table.setAttribute('aria-label','현재 탐색 범위 속성 편집');
+    finderData.head=finderData.table.createTHead();finderData.body=finderData.table.createTBody();
+    list.replaceChildren(finderData.table)
   }
-  $('browse-count').textContent=rows.length?String(start+1)+'–'+Math.min(start+size,rows.length)+' / '+rows.length:'선언 없음';
-  $('browse-prev').disabled=browserPage===0;$('browse-next').disabled=start+size>=rows.length;
+  const columns=new Map();
+  for(const id of ids){const row=documents.get(id);if(!row||row.deleted||row.reconnectBlocked)continue;
+    for(const field of row.fields.values())if(tableEligible(row,field)&&!field.removed){const k=tableKey(field);if(validTableKey(k)&&!columns.has(k))columns.set(k,{key:k,label:tableDescriptor(field).dataField||field.name,width:160})}
+  }
+  const visible=[...columns.values()].sort((x,y)=>x.label.localeCompare(y.label)||x.key.localeCompare(y.key)).slice(0,32);
+  const header=document.createElement('tr'),title=document.createElement('th');title.textContent='이름 / 분류';header.append(title);
+  for(const col of visible){const th=document.createElement('th');th.textContent=col.label;th.title=col.key;header.append(th)}
+  if(columns.size>visible.length){const th=document.createElement('th');th.textContent='추가 '+(columns.size-visible.length)+'개 · 객체 창에서 편집';header.append(th)}
+  finderData.head.replaceChildren(header);
+  const rendered=entries.map(entry=>{
+    let row=finderData.rows.get(entry.id);
+    if(!row){const tr=document.createElement('tr');tr.dataset.finderRow=entry.id;const heading=document.createElement('th');tr.append(heading);row={tr,heading};finderData.rows.set(entry.id,row)}
+    row.heading.replaceChildren(browserEntry(entry,mode,'data',parents));
+    const cells=visible.map(col=>{const mirror=tableMirror(entry.id,col,finderData.mirrors);renderTableMirror(mirror);return mirror.td});
+    if(entry.kind==='object'&&!documents.has(entry.id)){const td=document.createElement('td');td.textContent=finderData.loading?'데이터 확인 중…':'데이터 확인 필요';td.colSpan=Math.max(1,visible.length);return (arrangeChildren(row.tr,[row.heading,td]),row.tr)}
+    arrangeChildren(row.tr,[row.heading,...cells]);return row.tr
+  });
+  arrangeChildren(finderData.body,rendered);
+  // Bounded current page only, never instantiate unrelated windows or
+  // independent drafts. A second mode uses the same cached documents.
+  const missing=ids.filter(id=>!documents.has(id)&&!openingDocuments.has(id)&&!finderData.attempted.has(id));
+  if(missing.length&&!finderData.loading){
+    finderData.loading=true;for(const id of missing)finderData.attempted.add(id);const epoch=finderData.epoch,active=session;
+    void Promise.all(missing.map(id=>openObject(id,true))).finally(()=>{
+      if(epoch!==finderData.epoch||session!==active||!connected)return;
+      finderData.loading=false;
+      // Refused reads must not create an automatic retry loop.
+      scheduleBrowser()
+    })
+  }
 }
 $('catalog-kind').onchange=applyCatalogFilter;$('catalog-group').onchange=()=>{browserRoot='';applyCatalogFilter()};
 $('catalog-search').oninput=applyCatalogFilter;
@@ -3800,12 +3875,12 @@ function tableVisibleRows(){
   if(tableState.sort)ids.sort((a,b)=>compareTableRows(a,b,tableState.sort.key)*(tableState.sort.descending?-1:1));
   return ids;
 }
-function tableMirror(id,column){
+function tableMirror(id,column,cache=tableState.mirrors){
   const key=id+'\n'+column.key,field=tableField(id,column.key);
-  let mirror=tableState.mirrors.get(key);
+  let mirror=cache.get(key);
   if(mirror&&mirror.field===field)return mirror;
   const td=document.createElement('td');td.dataset.tableColumn=column.key;td.style.width=column.width+'px';
-  if(!field){td.textContent='—';mirror={field:null,td};tableState.mirrors.set(key,mirror);return mirror}
+  if(!field){td.textContent='—';mirror={field:null,td};cache.set(key,mirror);return mirror}
   td.dataset.tableField=field.name;
   const confirmed=document.createElement('small');confirmed.className='table-confirmed';td.append(confirmed);
   const input=field.input.cloneNode(true);input.removeAttribute('id');input.removeAttribute('name');input.setAttribute('aria-label',shortName(id)+' '+field.name);
@@ -3828,7 +3903,7 @@ function tableMirror(id,column){
     control.dataset.tableAction=name;td.append(control);actions.set(name,control);
   }
   const state=document.createElement('small');state.className='table-cell-state';td.append(state);
-  mirror={field,td,input,confirmed,state,actions,typedMirror};tableState.mirrors.set(key,mirror);return mirror;
+  mirror={field,td,input,confirmed,state,actions,typedMirror};cache.set(key,mirror);return mirror;
 }
 function renderTableMirror(mirror){
   if(!mirror.field)return;
@@ -3896,6 +3971,9 @@ function renderInstantTable(){
   renderTableSelection();
 }
 function refreshInstantTableRow(row){
+  if(finderData.ids.includes(row.id)){
+    for(const mirror of finderData.mirrors.values())if(mirror.field?.row===row)renderTableMirror(mirror)
+  }
   if(!tableState.open||tableState.loading||!tableState.ids.includes(row.id))return;
   if(tableState.rows.has(row.id))renderTableRow(row.id);
   // Re-sort only when the displayed confirmed sort value changes. The

@@ -18,6 +18,7 @@ sealed partial class Scenarios
         Write(source,"archive.celem",$"category {other} {{ value editorBrowserGroup = \"concept\"; }}");
         Write(source,"parentconcept.celem",$"concept {parent} {{ description \"Parent concept\"; }}");
         Write(source,"childconcept.celem",$"concept {child} extends {parent} {{ value editorFolder = {J(root)}; }}");
+        Append(source,"anchorone.celem",$"value editorFolder = {J(root)};");Append(source,"anchortwo.celem",$"value editorFolder = {J(root)};");
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         string ButtonFor(string id)=>"document.querySelector("+J("#browse-list [data-browse-id=\""+id+"\"]")+")";
         string Into(string id)=>"document.querySelector("+J("#browse-list [data-browse-into=\""+id+"\"]")+")";
@@ -39,6 +40,28 @@ sealed partial class Scenarios
             await Browse(p,"folder","concept");await p.Wait(Into(root)+"!==null");
             await p.Click(Into(root));await p.Wait(ButtonFor(child)+"!==null");
             That((await p.Eval(ButtonFor(parent)+"===null"))!.GetValue<bool>(),"Inheritance conflated with classification");
+            // Same category and selection across all three densities.
+            await p.Click("document.querySelector("+J("[data-select-id=\""+obj+"\"]")+")");
+            await p.Fill("document.querySelector('#browse-density')","preview");
+            await p.Wait("document.querySelector('#browse-list').dataset.density==='preview'&&"+ButtonFor(obj)+"?.querySelector('.semantic-icon')!==null");
+            That((await p.Eval("browserRoot==="+J(root)+"&&finderSelection.has("+J(obj)+")&&windows.size===0"))!.GetValue<bool>(),"Preview lost category selection or opened panels");
+            await p.Fill("document.querySelector('#browse-density')","data");
+            string cell="document.querySelector("+J("[data-finder-row=\""+obj+"\"] [data-table-field=Count]")+")";
+            await p.Wait(cell+"?.querySelector('input')!==null&&finderData.loading===false");
+            That((await p.Eval("!tableState.open&&browserRoot==="+J(root)+"&&finderSelection.has("+J(obj)+")&&windows.size===0"))!.GetValue<bool>(),"Data density opened InstantTable or changed folder");
+            await p.Fill(cell+".querySelector('input')","27");
+            await p.Wait("documents.get("+J(obj)+").fields.get('Count').dirty");
+            await p.Fill("document.querySelector('#browse-density')","compact");await p.Wait("document.querySelector('#browse-list').dataset.density==='compact'");
+            await p.Fill("document.querySelector('#browse-density')","data");
+            await p.Wait(cell+"?.querySelector('input').value==='27'");
+            await q.Open(obj);await q.Input(obj,"Count","28");
+            await p.Click(cell+".querySelector('[data-table-action=save]')");await q.Wait("!"+Page.State(obj,"Count")+".deny.hidden");
+            await q.Button(obj,"Count","반박");await p.Wait("documents.get("+J(obj)+").fields.get('Count').dirty&&!documents.get("+J(obj)+").fields.get('Count').pending");
+            await q.Wait("!"+Page.State(obj,"Count")+".incoming&&!"+Page.State(obj,"Count")+".pending");await q.Click(Page.State(obj,"Count")+".reset");await q.Wait("!"+Page.State(obj,"Count")+".dirty");
+            await p.Click(cell+".querySelector('[data-table-action=save]')");await q.Confirm(obj,"Count",27);
+            await p.Wait(cell+".querySelector('input').value==='27'&&!documents.get("+J(obj)+").fields.get('Count').dirty");
+            await p.Fill("document.querySelector('#browse-density')","compact");await p.Wait("!browserScheduled");
+            That((await p.Eval("browserRoot==="+J(root)+"&&finderSelection.has("+J(obj)+")&&!tableState.open"))!.GetValue<bool>(),"Density transition reset selected category");
             await p.Click(ButtonFor(child));await p.Wait("windows.has("+J(child)+")");
             await p.Wait(Nav(child,"extends",parent)+"!==null");
             await Browse(p,"parent","concept");await p.Click(Into(parent));await p.Wait(ButtonFor(child)+"!==null");
@@ -94,6 +117,6 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("functional semantic Finder classification/inheritance/namespace, compact/contract display, default schema property editor, local panel focus/order/collapse/close and dirty retention, peer move and direct Save, restart and explicit Build/Run");
+        pass("functional semantic Finder classification/inheritance/namespace, compact/preview/data density with borrowed canonical editable fields, default schema property editor, local panel focus/order/collapse/close and dirty retention, peer move and direct Save, restart and explicit Build/Run");
     }
 }
