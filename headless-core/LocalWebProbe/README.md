@@ -6259,3 +6259,19 @@ across server restart, and no automatic deletion of uncertain cache
 evidence. Stage, Frame, resource-bound and export/context execution
 retain their existing isolated path. Native Windows runtime needs
 verification; cross-build alone is not that verification.
+
+**Development function DLL Build (opt-in):** an operator can set
+`"developmentFunctionBuild": true` on an existing Home catalog project.
+The normal Build mode still defaults to **최종 팩 DLL**. Select
+**개발 함수별 DLL** in the build-mode selector to request the separate
+approved development layout. The console approval confirms its exact
+revision, target, authored input and function-build mode. Root local
+implementations compile into individual real DLLs using the existing
+Planner/Builder, typed physical contract pack, Blueprint lowering and
+linker; unchanged units can be reused within that host's verified cache.
+Imported packs remain pack grouped. This is not pack deployment or a
+hot reload: assembly layout and immutable private C# body source paths
+are observable, so code depending on same-assembly or same-folder
+assumptions should use the separately approved final pack mode.
+The selected layout does not permit resource-bound, Stage/Frame,
+context or export jobs. Save remains a data/source delta only.

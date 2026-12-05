@@ -3924,3 +3924,94 @@ Measured at local implementation `a74593cd90135676b567351f9d177eb35724097c`
   prove compiler inputs before implementation. Runtime-bound,
   resource/export/context and broader imported graph/nominal-contract
   cache cases must be separately verified.
+
+#### Explicit development function DLL layout (A09)
+
+The original native final pack ABI is intentionally unchanged. Host
+catalog entries may explicitly enable `developmentFunctionBuild: true`;
+the user's ordinary project window then offers a separate **development
+function DLL** Build/Run selection (default is still final pack DLL).
+The selected layout is bound into the exact confirmed revision/source/
+target approval and verified in the actual child receipt. Unenabled
+projects cannot request it by HTTP. Context, frame/Stage, resource-bound
+and runtime-export jobs keep their established separate paths; a
+resource-bound development request is refused, not silently converted.
+Development output is not advertised as a distributable pack artifact.
+
+The existing native Planner still selects and validates the complete
+reachable typed provider graph; native contract assembly selection,
+generated C# type names, Blueprint lowering and node evidence, target
+tool fingerprint and final linker are reused. In the opt-in profile the
+native Builder compiles each selected **root-owned implementation** as
+one separate actual `Implementation_<stable semantic id symbol>.dll`.
+Registered external packs retain their existing pack assembly grouping.
+The logical pack artifact record aggregates the actual implementation
+artifacts and their keys; the separate development layout identity also
+participates in final link identity. No small-DLL artifact is passed off
+as the final pack DLL. The regular Builder constructor/Check/default
+Build remain the original layout.
+
+For exact captured C# source, the approved host constructs an immutable
+private body capsule keyed by owning identity, admitted relative source
+path and exact bytes. The actual capsule path is passed to the generated
+`#line` directive, and the Builder compares the original selected
+snapshot bytes and decoded body with the prepared physical source.
+No path normalization to force a cache hit. The unit key binds selected
+implementation/function ID, body origin, selected variant, declared path,
+exact body bytes, generated source, original compiler/target identity,
+and physical contract artifact keys; Blueprint unit additionally binds
+the exact native node compiler payload, with fresh graph observation on
+every requested Build. Distinct source paths/targets/contracts cannot
+silently reuse an earlier implementation. A private body edit or graph
+node edit need not invalidate unrelated implementation binaries.
+Public contract pack grouping is retained: changing a physical public
+contract DLL correctly invalidates all consumers of that artifact, not
+merely the changed function. Final linking still occurs per approved
+Build. No automatic compilation/activation on Save, and no live swap.
+
+The assembly grouping and physical development source capsule path are
+observable to authored C# (e.g. CallerFilePath, reflection, assembly-local
+cross-implementation references, or adjacent-file assumptions).
+Development is explicitly separate, not a claim that every arbitrary
+authored C# assembly-relative assumption is interchangeable with a
+final pack. Rejected development compile is a diagnostic; the separately
+approved original final pack layout is available, never an automatic
+fallback. A failed/tampered cache receipt is discarded; a subsequent
+explicitly approved development job may compile cold in the *same*
+development layout. Old independently linked executable artifacts and
+uncertain cache evidence are retained. No cache reuse across a host
+restart claimed. Native Windows execution is a separate validation gate.
+
+#### A02 next boundary: confirmed journal checkpoint (investigation only)
+
+The actual `headless-core/Core/RevisionJournal.cs` has a
+`CFCT-DELTA-1` + schema-identity header, length/complement framed JSON
+commits with SHA-256, strictly sequential revisions, write+flush+readback
+and owned file verification. Startup independently replays all accepted
+frames and only truncates an isolated incomplete tail under its existing
+recovery policy; corrupt full frames remain blockers. Explicit Home
+snapshot currently locks the confirmed revision, verifies physical
+baseline and journal identity, and `CopyConfirmedTo` copies/compares
+every accepted frame with live accepted bytes, limited to 32 MiB.
+Individual frames are limited to 1 MiB. Ordinary Save does not copy the
+full journal. This is an explicit build snapshot, **not** a replay
+checkpoint or log compaction.
+
+A safe next checkpoint cannot contain just current values. The journal
+retains commit IDs/author/changes for idempotent retries and Worker
+provenance, latest Worker indexes, per-target version/identity and the
+256-entry retained history (some exact inverse/Undo proofs depend on
+this). TargetCollaborationProbe's `onApplied` callback reconstructs
+dynamic schema/creation/function/contract/Blueprint/semantic/typed
+data/inheritance/project settings and projection state as replay
+proceeds. A checkpoint needs an exact approved baseline identity,
+validated prefix/byte boundary and revision, equivalent durable semantic
+state/indexes, commit identity/Worker/Undo evidence and a tail replay
+contract. Existing resource journal is also a separate validated writer,
+not a replacement for project checkpoint state. First implement an
+explicit host-only immutable checkpoint alongside the unchanged journal,
+compare complete independent replay and restore against it, verify
+physical source/authority/prefix and fault recovery across publication
+and restart on both platforms. Only consider compaction after proving
+every old/new authority and retention boundary. No truncation, new
+persistence schema, or startup shortcut is enabled by this investigation.

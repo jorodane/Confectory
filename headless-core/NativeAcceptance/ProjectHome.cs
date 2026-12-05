@@ -197,7 +197,11 @@ sealed partial class Scenarios
                 })()
                 """))!.AsArray().Select(x=>x.I()).ToArray();
             That(boundary.SequenceEqual([401,404,400]),"Home authentication/path boundary");
-            await OpenProject(p,"existing");await OpenDocument(p,"existing",graph);await OpenDocument(p,"existing",obj);
+            await OpenProject(p,"existing");
+            That((await p.Eval("document.querySelector('#build-profile-label').hidden"))!.GetValue<bool>(),"Unapproved development layout shown");
+            int unauthorisedLayout=(await p.Eval("(async()=> (await fetch('/home/run',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'existing',revision:0,target:'portable',execute:false,functionBuild:true})})).status)()")).I();
+            That(unauthorisedLayout==400,"Browser enabled unapproved development layout");
+            await OpenDocument(p,"existing",graph);await OpenDocument(p,"existing",obj);
             await p.Click("document.querySelector('#settings-toggle')");
             await p.Wait("document.querySelector('[data-pack=\"Integrated.Lib\"]')!==null&&document.querySelector('[data-target=windows]')!==null");
             That((await p.Eval("editors.get('existing').settings.namespace==='Integrated.App'&&editors.get('existing').settings.packs.some(p=>p.namespace==='Integrated.Lib'&&p.version==='1'&&p.direct)&&!JSON.stringify(editors.get('existing').settings).includes('pack.cpack')"))!.GetValue<bool>(),"Approved settings projection missing native pack identity or exposed source paths");

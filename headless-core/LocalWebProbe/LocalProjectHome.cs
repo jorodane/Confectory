@@ -17,7 +17,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null,AgentConnectionRegistry.Settings? AgentConnections=null,string? GlobalHelpers=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false,string? RuntimeExportRoot=null,bool FrameRuntime=false);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false,string? RuntimeExportRoot=null,bool FrameRuntime=false,bool DevelopmentFunctionBuild=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
         string? Entry=null,LocalDependency[]? Dependencies=null);
@@ -32,7 +32,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         [property:JsonRequired]string Action,[property:JsonRequired]long ExpectedVersion);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record RunRequest([property:JsonRequired]string Id,[property:JsonRequired]long Revision,
-        [property:JsonRequired]string Target,[property:JsonRequired]bool Execute,ContextInvocation? Context=null,bool InteractiveStage=false,long? ResourceRevision=null);
+        [property:JsonRequired]string Target,[property:JsonRequired]bool Execute,ContextInvocation? Context=null,bool InteractiveStage=false,long? ResourceRevision=null,bool FunctionBuild=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record StageRequest([property:JsonRequired]string Job,[property:JsonRequired]string Action,
         [property:JsonRequired]string Slot,[property:JsonRequired]int ExpectedSequence,string? Epoch=null,string? Value=null,string? OtherEpoch=null);
@@ -104,7 +104,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         }
         public void Dispose(){lock(gate){state?.Dispose();state=null;}}
     }
-    sealed class Job(string id,Slot slot,long revision,string target,bool execute,long sequence,ContextInvocation? context,bool stage,long? resourceRevision,bool frame)
+    sealed class Job(string id,Slot slot,long revision,string target,bool execute,long sequence,ContextInvocation? context,bool stage,long? resourceRevision,bool frame,bool functionBuild)
     {
         public readonly object Gate=new();
         public string Id=>id;
@@ -115,6 +115,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public ContextInvocation? Context=>context;
         public bool Stage=>stage;
         public bool Frame=>frame;
+        public bool FunctionBuild=>functionBuild;
         public OwnedFrameControl? FrameOwner;
         public long LogVersion;
         public long? ResourceRevision=>resourceRevision;
@@ -132,7 +133,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public readonly CancellationTokenSource Cancel=new();
         public Task Task=Task.CompletedTask;
         public bool Terminal{get{lock(Gate)return State is "completed" or "failed" or "cancelled";}}
-        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,kind=Export?"export":stage?"stage":frame?"frame":context is null?"build":"context",resourceRevision,function=context?.Function,state=State,message=Message,output=includeOutput?Output:null,logVersion=LogVersion,runtime=RuntimeState,runtimePending=RuntimePending is not null,frame=FrameOwner?.Status()};}
+        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,functionBuild,kind=Export?"export":stage?"stage":frame?"frame":context is null?"build":"context",resourceRevision,function=context?.Function,state=State,message=Message,output=includeOutput?Output:null,logVersion=LogVersion,runtime=RuntimeState,runtimePending=RuntimePending is not null,frame=FrameOwner?.Status()};}
     }
     readonly Dictionary<string,Slot> slots;
     readonly LocalLanTransport.Settings? lanSettings;
@@ -416,7 +417,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
         if(!slot.Unlocked)return Results.StatusCode(403);
         var state=slot.Open();
-        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage,participantsAvailable=state.LanAvailable,localSupervision=slot.Project.LocalSupervision,runtimeExportAvailable=slot.Project.RuntimeExportRoot is not null,frameRuntime=slot.Project.FrameRuntime,frameTarget=OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":null});
+        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage,participantsAvailable=state.LanAvailable,localSupervision=slot.Project.LocalSupervision,runtimeExportAvailable=slot.Project.RuntimeExportRoot is not null,developmentFunctionBuild=slot.Project.DevelopmentFunctionBuild&&!slot.Project.FrameRuntime,frameRuntime=slot.Project.FrameRuntime,frameTarget=OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":null});
     }
     IResult StartSupervision(OpenRequest request)
     {
@@ -494,6 +495,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             return Results.BadRequest(new{error="Host-enabled explicit native Stage execution required"});
         if(request.ResourceRevision is not null&&(request.ResourceRevision<0||request.Execute||request.Context is not null||request.InteractiveStage||slot.Project.RuntimeExportRoot is null))
             return Results.BadRequest(new{error="Explicit host-configured confirmed runtime export required"});
+        if(request.FunctionBuild&&(!slot.Project.DevelopmentFunctionBuild||slot.Project.FrameRuntime||request.InteractiveStage||request.Context is not null||request.ResourceRevision is not null))
+            return Results.BadRequest(new{error="Host-enabled ordinary development function DLL Build required"});
         ContextInvocation? context=null;
         if(request.Context is not null)
         {
@@ -513,7 +516,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             bool frame=slot.Project.FrameRuntime&&request.Execute&&!request.InteractiveStage&&context is null;
             if(frame&&request.Target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":""))
                 return Results.BadRequest(new{error="Cooperative desktop Run requires the native host target"});
-            var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence,context,request.InteractiveStage,request.ResourceRevision,frame);
+            var job=new Job(RandomId(),slot,request.Revision,request.Target,request.Execute,++nextSequence,context,request.InteractiveStage,request.ResourceRevision,frame,request.FunctionBuild);
             jobs.TryAdd(job.Id,job);
             lock(job.Gate)job.Task=Task.Run(()=>Prepare(job,state));
             return Results.Json(new{id=job.Id});
@@ -525,6 +528,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         {
             job.Cancel.Token.ThrowIfCancellationRequested();
             var snapshot=state.CaptureHomeSnapshot(job.Revision,job.Target,job.ResourceRevision,capturePictures:job.Context is null&&!job.Stage);
+            if(job.FunctionBuild&&snapshot.Resources is not null)throw new InvalidOperationException("Development function DLL Build does not support resource-bound runtime; select final pack Build");
             job.Cancel.Token.ThrowIfCancellationRequested();
             var inspection=await Child(job,["--inspect-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,snapshot.Digest]);
             if(inspection.Code!=0||inspection.Truncated)throw new InvalidOperationException("Confirmed source inspection failed: "+inspection.Err);
@@ -534,13 +538,13 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             if(source is not null&&!Hex(source))throw new InvalidDataException("Invalid source approval receipt");
             string? resourceDigest=snapshot.Resources is null?null:JsonData.Digest(snapshot.Resources);
             if(job.ExportPath is { } destination)LocalEditorPackage.RequireFresh(destination,job.Slot.Project.Store);
-            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,snapshot.Approval,snapshot.Digest,source,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,resourceRevision=snapshot.Resources?.Revision??job.ResourceRevision,resourceDigest,exportPath=job.ExportPath});
+            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,job.FunctionBuild,snapshot.Approval,snapshot.Digest,source,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,resourceRevision=snapshot.Resources?.Revision??job.ResourceRevision,resourceDigest,exportPath=job.ExportPath});
             lock(job.Gate)
             {
                 job.Cancel.Token.ThrowIfCancellationRequested();
                 job.Snapshot=snapshot;job.SourceApproval=source;job.Approval=digest;
                 job.State="awaiting-approval";job.Message="Waiting for exact host console approval";
-                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,resourceRevision=snapshot.Resources?.Revision??job.ResourceRevision,resourceDigest,exportPath=job.ExportPath},Web));
+                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,functionBuild=job.FunctionBuild,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,resourceRevision=snapshot.Resources?.Revision??job.ResourceRevision,resourceDigest,exportPath=job.ExportPath},Web));
                 Console.WriteLine("HOME_APPROVE_COMMAND approve "+job.Id+" "+digest);
             }
         }
@@ -554,7 +558,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         {
             if(job.State!="awaiting-approval"||job.Approval!=digest||job.Snapshot is null||job.Cancel.IsCancellationRequested)
             {Console.WriteLine("HOME_APPROVAL_REFUSED");return;}
-            job.State="executing";job.Message=job.Export?"Building approved runtime export":job.Execute?"Building and running approved revision":"Building approved revision";
+            job.State="executing";job.Message=job.FunctionBuild?"Building approved development function DLLs":job.Export?"Building approved runtime export":job.Execute?"Building and running approved revision":"Building approved revision";
             job.Task=Task.Run(()=>Execute(job));
             Console.WriteLine("HOME_APPROVED "+id);
         }
@@ -593,6 +597,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 ?await Child(job,["--execute-home-run-snapshot-resources",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
                     job.Target,job.Frame?"frame":job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-",pictures.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),JsonData.Digest(pictures)],
                     JsonSerializer.Serialize(pictures,Web))
+                :job.FunctionBuild
+                ?await Child(job,["--execute-home-function-build-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
+                    job.Target,job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-",packCache?.Root??"-",packCache?.PriorDigest??"-"])
                 :packCache is not null
                 ?await Child(job,["--execute-home-build-cache",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
                     job.Target,job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-",packCache.Root,packCache.PriorDigest??"-"])
@@ -605,6 +612,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 receipt["sourceApproval"]?.GetValue<string>()!=job.SourceApproval||receipt["target"]?.GetValue<string>()!=job.Target||
                 receipt["executed"]?.GetValue<bool>()!=job.Execute)
                 throw new InvalidDataException("Native receipt differs from approved job");
+            if(job.FunctionBuild&&receipt["report"]?["artifactLayout"]?.GetValue<string>()!=Builder.DevelopmentArtifactLayout)
+                throw new InvalidDataException("Development layout receipt differs from approved job");
             if(job.Export&&(receipt["resourceRevision"]?.GetValue<long>()!=job.ResourceRevision||
                 receipt["package"]?.GetValue<string>()!=job.ExportPath||receipt["compiled"]?.GetValue<bool>()!=true||!Hex(receipt["digest"]?.GetValue<string>())))
                 throw new InvalidDataException("Runtime export receipt differs from approved job");

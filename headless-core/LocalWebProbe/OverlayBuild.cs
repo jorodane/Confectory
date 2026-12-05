@@ -213,9 +213,9 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false,ApprovedPackBuildCache.Request? packCache=null)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false,ApprovedPackBuildCache.Request? packCache=null,bool developmentFunctions=false)
     {
-        if(packCache is not null&&(snapshotApproval is null||context is not null||interactiveStage||interactiveFrame||packageDirectory is not null||runtimeDirectory is not null||approvedResources is not null))
+        if((packCache is not null||developmentFunctions)&&(snapshotApproval is null||context is not null||interactiveStage||interactiveFrame||packageDirectory is not null||runtimeDirectory is not null||approvedResources is not null))
             throw new InvalidDataException("Explicit approved ordinary native Build cache required");
         if(interactiveFrame&&(snapshotApproval is null||!execute||interactiveStage||context is not null||
             target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":"")))
@@ -648,7 +648,10 @@ internal static class OverlayBuild
             }
             using var cache=packCache is null?null:new ApprovedPackBuildCache(packCache);
             string compileManifest=cache?.Prepare(manifest,snapshot.Registry!,files)??manifest;
-            var report = new Builder(compileManifest,target,cache?.Artifacts,cache?.Artifacts).Build("");
+            Builder.DevelopmentFunctions? profile=developmentFunctions
+                ?new(cache is null?null:(implementation,body,path)=>cache.PrepareFunctionBody(manifest,implementation,body,path,files))
+                :null;
+            var report = new Builder(compileManifest,target,cache?.Artifacts,cache?.Artifacts,profile).Build("");
             string? buildCacheDigest=cache?.Verify();
             VerifyFiles();
             if(runtimeDirectory is not null)

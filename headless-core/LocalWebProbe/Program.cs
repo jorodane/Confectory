@@ -50,6 +50,14 @@ if(args is ["--inspect-home-run-snapshot",var inspectStore,var inspectRevision,v
     OverlayBuild.InspectAuthored(inspectStore,inspected,inspectApproval,inspectSnapshot);
     return;
 }
+if(args is ["--execute-home-function-build-snapshot",var fnStore,var fnRevision,var fnApproval,var fnTarget,var fnMode,var fnSnapshot,var fnSource,var fnRoot,var fnDigest]&&
+    long.TryParse(fnRevision,out long fnRev)&&fnRev>=0&&fnMode is "build" or "run")
+{
+    if(fnRoot=="-"&&fnDigest!="-")throw new InvalidDataException("Function Build cache receipt without cache");
+    OverlayBuild.Reconstruct(fnStore,fnRev,fnApproval,fnMode=="run",fnTarget,fnSource=="-"?null:fnSource,fnSnapshot,
+        packCache:fnRoot=="-"?null:new(fnRoot,fnDigest=="-"?null:fnDigest),developmentFunctions:true);
+    return;
+}
 if(args is ["--execute-home-build-cache",var cacheStore,var cacheRevision,var cacheApproval,var cacheTarget,var cacheMode,var cacheSnapshot,var cacheSource,var cacheRoot,var cacheDigest]&&
     long.TryParse(cacheRevision,out long cacheRev)&&cacheRev>=0&&cacheMode is "build" or "run")
 {

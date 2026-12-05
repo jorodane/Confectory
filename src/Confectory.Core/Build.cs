@@ -135,6 +135,13 @@ public sealed partial class Builder
     private readonly Artifacts cache;
     private readonly Artifacts contractCache;
     private readonly Artifacts implementationCache;
+    // Explicit development layout only. Final pack distribution retains
+    // the original default ABI/layout. The host can provide a verified
+    // immutable physical body location; it is not a path normalization.
+    public sealed record DevelopmentFunctions(Func<Element,Body,string,string>? BodyLocation = null);
+    private readonly DevelopmentFunctions? development;
+    public const string DevelopmentArtifactLayout = "development-function-assemblies-v1";
+    private string FinalLayout => development is null ? ArtifactLayout : DevelopmentArtifactLayout;
     public Dictionary<string, JsonObject> Contracts { get; } = new(StringComparer.Ordinal);
 
     public Builder(string project, string target) : this(project,target,null) { }
@@ -143,6 +150,8 @@ public sealed partial class Builder
     // proofs and declaration snapshots remain local. A separately verified
     // final-link copy may be retained only after the source commit.
     public Builder(string project, string target, string? contractCacheRoot, string? implementationCacheRoot = null)
+        :this(project,target,contractCacheRoot,implementationCacheRoot,null) { }
+    public Builder(string project, string target, string? contractCacheRoot, string? implementationCacheRoot, DevelopmentFunctions? development)
     {
         Project = PackPaths.Resolve(project); Target = target; State = Path.Combine(Path.GetDirectoryName(Project)!, ".confectory");
         Documents = new(Path.Combine(State, "cache", "declarations"), Statistics);
@@ -150,6 +159,9 @@ public sealed partial class Builder
         cache = new(Path.Combine(State, "cache", "artifacts"));
         contractCache = contractCacheRoot is null?cache:new(contractCacheRoot);
         implementationCache = implementationCacheRoot is null?cache:new(implementationCacheRoot);
+        this.development = development;
+        if(development is not null&&Tool.Info["linkReuse"]?.ToString()!="dotnet-relocatable-v1")
+            throw new BuildError("DEVELOPMENT_LAYOUT","Explicit function DLL layout requires the existing relocatable .NET target",Tool.Element.Loc);
     }
     private static string WriteSource(string path, string text)
     { File.WriteAllText(path, text, new UTF8Encoding(false)); return path; }
@@ -223,11 +235,30 @@ public sealed partial class Builder
         var selected = implementations.OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();
         if (selected.Length == 0) throw new BuildError("LOCAL_INPUT", $"No implementation declarations in {ns}");
         if (contractGroups.Count == 0) PrepareContracts(selected.SelectMany(e => new[] { e.Function! }.Concat(e.Imports.Values.Select(x => x.Id))));
+        if(development is null||ns!=Registry.Project.Namespace)return CompileImplementationGroup(ns,selected,false);
+        // Keep original generated types and contracts. Only the physical
+        // implementation grouping differs in this opt-in development build.
+        var units=new JsonObject();var assemblies=new JsonArray();var keys=new List<string>();
+        int compiledBefore=Statistics.CompiledImplementations.Count;
+        foreach(var implementation in selected)
+        {
+            var result=CompileImplementationGroup(ns,[implementation],true);
+            units[implementation.Id]=result["implementationArtifacts"]![implementation.Id]!.DeepClone();
+            assemblies.Add(result["assembly"]!.DeepClone());keys.Add(result["key"]!.GetValue<string>());
+        }
+        if(Statistics.CompiledImplementations.Count==compiledBefore)Statistics.ReusedPacks.Add(ns);
+        else Statistics.CompiledPacks.Add(ns);
+        return JsonData.Object(new{key=JsonData.Digest(new{layout=DevelopmentArtifactLayout,ns,keys}),implementations=selected.Select(e=>e.Id).ToArray(),assemblies,implementationArtifacts=units});
+    }
+
+    private JsonObject CompileImplementationGroup(string ns,Element[] selected,bool singleton)
+    {
         var sources = new List<(string Id, string Code)>();
         var refs = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         // Only immutable inputs outside the candidate may cross validation
         // directories. Blueprint results still require a fresh source observation.
         bool reusableImport = ns != Registry.Project.Namespace, hasBlueprint = false;
+        var unitInputs=new List<object>();
         int nodeStart=blueprint?.Nodes.Count??0;
         foreach (var e in selected)
         {
@@ -243,13 +274,32 @@ public sealed partial class Builder
             reusableImport &= PackPaths.Namespace(body.Origin) != Registry.Project.Namespace &&
                 (Path.IsPathRooted(candidateRelative) || candidateRelative == ".." || candidateRelative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal));
             string source = body.SourceKind == "blueprint" ? (blueprint ??= new BlueprintCompilation(Registry, Target, Tool)).Assemble(e, body, path) : Documents.Body(path);
-            sources.Add((e.Id, Generation.ImplementationSource(e, source, body.SourceKind == "blueprint" ? "graph:" + e.Function : path, blueprint?.Members.GetValueOrDefault(e.Id) ?? "", blueprint?.EntrySignatures.GetValueOrDefault(e.Id), executionFeature, e.Imports.Values.Where(i => BlueprintAsync.Has(Registry.Get(i.Id, "function"))).Select(i => i.Id).ToHashSet(StringComparer.Ordinal))));
+            string sourceLocation=path;
+            if(singleton)
+            {
+                // Physical source identity is part of the key, not merely
+                // generated source text. Keep the logical declared body path
+                // and selected variant as well (including graph paths).
+                if(body.SourceKind=="csharp"&&development!.BodyLocation is { } location)
+                {
+                    sourceLocation=location(e,body,path);
+                    if(!File.ReadAllBytes(path).AsSpan().SequenceEqual(File.ReadAllBytes(sourceLocation))||Documents.Body(sourceLocation)!=source)
+                        throw new BuildError("DEVELOPMENT_SOURCE","Prepared body differs from selected source",body.Loc);
+                }
+                unitInputs.Add(new{e.Id,e.Function,body.Origin,body.Path,selectedTarget=e.Bodies.ContainsKey(Target)?Target:"common",body.SourceKind,
+                    bytes=JsonData.HashBytes(File.ReadAllBytes(path))});
+            }
+            sources.Add((e.Id, Generation.ImplementationSource(e, source, body.SourceKind == "blueprint" ? "graph:" + e.Function : sourceLocation, blueprint?.Members.GetValueOrDefault(e.Id) ?? "", blueprint?.EntrySignatures.GetValueOrDefault(e.Id), executionFeature, e.Imports.Values.Where(i => BlueprintAsync.Has(Registry.Get(i.Id, "function"))).Select(i => i.Id).ToHashSet(StringComparer.Ordinal))));
             foreach (string fn in new[] { e.Function! }.Concat(e.Imports.Values.Select(x => x.Id))) refs[fn] = Contract(fn);
         }
         string key = JsonData.Digest(new object[] { ArtifactLayout, Generation.Abi, Tool.Identity, "implementations", ns,
             sources.Select(x => new[] { x.Id, x.Code }).ToArray(),
             refs.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new[] { x.Key, x.Value["key"]!.GetValue<string>() }).ToArray() });
-        var packCache = reusableImport?implementationCache:cache;
+        if(singleton)key=JsonData.Digest(new{layout=DevelopmentArtifactLayout,unit=selected[0].Id,inputs=unitInputs,key});
+        // The development host may preserve exact source locations and
+        // artifact evidence between approved jobs. Legacy candidate cache
+        // admission is unchanged for the default layout.
+        var packCache = singleton||reusableImport?implementationCache:cache;
         // The build-wide Blueprint observer retains earlier source receipts
         // for CAS, but a physical pack compiler sees only this selection's
         // node payload. Bind those exact inputs for both local and imported
@@ -258,10 +308,10 @@ public sealed partial class Builder
         if(packNodes is not null)
             key=JsonData.Digest(new object[] { key, "blueprint-compiler-input-v2", packNodes });
         var artifact = packCache.Get(key);
-        if (artifact is not null) { Statistics.ReusedPacks.Add(ns); Statistics.ReusedImplementations.AddRange(selected.Select(x => x.Id)); }
+        if (artifact is not null) { if(!singleton)Statistics.ReusedPacks.Add(ns); Statistics.ReusedImplementations.AddRange(selected.Select(x => x.Id)); }
         else
         {
-            JsonObject Compile(string work) => Tool.Invoke("compile-pack", new { output = work, name = "Pack_" + Generation.Symbol(ns),
+            JsonObject Compile(string work) => Tool.Invoke("compile-pack", new { output = work, name = singleton?"Implementation_"+Generation.Symbol(selected[0].Id):"Pack_" + Generation.Symbol(ns),
                 sources = sources.Select(x => WriteSource(Path.Combine(work, Generation.Symbol(x.Id) + ".cs"), x.Code)).ToArray(),
                 // Preserve the exact original compiler payload on a miss.
                 blueprintNodes = packNodes,
@@ -270,7 +320,7 @@ public sealed partial class Builder
             try { artifact = packCache.Produce(key, Compile); }
             catch (Exception error) when (!ReferenceEquals(packCache,cache) && error is IOException or UnauthorizedAccessException)
             { artifact = cache.Get(key) ?? cache.Produce(key, Compile); }
-            Statistics.CompiledPacks.Add(ns); Statistics.CompiledImplementations.AddRange(selected.Select(x => x.Id));
+            if(!singleton)Statistics.CompiledPacks.Add(ns); Statistics.CompiledImplementations.AddRange(selected.Select(x => x.Id));
         }
         blueprint?.EnsureUnchanged(verifyCompiler: true);
         if (!artifact.ContainsKey("assembly")) throw new BuildError("TOOL_PROTOCOL", "Pack compilation must return an assembly");
@@ -322,6 +372,7 @@ public sealed partial class Builder
 
     public JsonObject Check(string ns)
     {
+        if(development is not null)throw new BuildError("DEVELOPMENT_LAYOUT","Use explicit development Build; ordinary pack Check retains original layout");
         if (!Registry.Packs.TryGetValue(ns, out var pack)) throw new BuildError("MISSING_NAMESPACE", $"Pack {ns} is not selected") { NamespaceDiagnostic = new(ns, "pack-check") };
         List<Element> implementations = []; var planner = new Planner(Registry, Target);
         foreach (var (local, locator) in pack.Elements)
@@ -347,7 +398,7 @@ public sealed partial class Builder
         var catalogData = Generation.PublicCatalog(plan, packs, Contracts, Target);
         if (informationTypes.Count > 0) catalogData["informationTypes"] = InformationCatalog();
         var connectionPresentation = ConnectionPresentationResource.Prepare(Project, Target, catalogData, editorPresentationTool ?? Environment.GetEnvironmentVariable("CONFECTORY_ELEMENT_AUTHORING_HOST"));
-        var linkIdentity = new object[] { ArtifactLayout, Generation.Abi, Tool.Identity, "link", code, JsonData.Digest(catalogData), packs.ToDictionary(x => x.Key, x => x.Value["key"]!.GetValue<string>()), Contracts.ToDictionary(x => x.Key, x => x.Value["key"]!.GetValue<string>()) };
+        var linkIdentity = new object[] { FinalLayout, Generation.Abi, Tool.Identity, "link", code, JsonData.Digest(catalogData), packs.ToDictionary(x => x.Key, x => x.Value["key"]!.GetValue<string>()), Contracts.ToDictionary(x => x.Key, x => x.Value["key"]!.GetValue<string>()) };
         string key = JsonData.Digest(connectionPresentation is null ? linkIdentity : new object[] { linkIdentity, JsonData.Digest(connectionPresentation) });
         string outputRoot = Path.Combine(State, "outputs", Target), work = Path.Combine(outputRoot, $"{key}.{Guid.NewGuid():N}.pending"); Directory.CreateDirectory(work);
         try
@@ -391,7 +442,7 @@ public sealed partial class Builder
             var reached = plan.Reached.Select(PackPaths.Namespace).ToHashSet(StringComparer.Ordinal);
             var report = JsonData.Object(new
             {
-                mode = "final", artifactLayout = ArtifactLayout, project = Registry.Project.Namespace, target = Target, entry = Registry.Project.Entry, key, output = dest,
+                mode = development is null?"final":"development", artifactLayout = FinalLayout, project = Registry.Project.Namespace, target = Target, entry = Registry.Project.Entry, key, output = dest,
                 run = runArray.Select(x => x!.GetValue<string>().Replace(work, dest, StringComparison.Ordinal)).ToArray(), publicCatalog = artifacts["publicCatalog"]!.GetValue<string>().Replace(work, dest, StringComparison.Ordinal),
                 registeredPacks = Registry.Packs.Keys.Order(StringComparer.Ordinal).ToArray(), includedPacks = reached.Order(StringComparer.Ordinal).ToArray(), excludedPacks = Registry.Packs.Keys.Except(reached).Order(StringComparer.Ordinal).ToArray(),
                 blueprints = blueprint?.Receipts, blueprintWarnings = blueprint?.Warnings, implementationArtifacts = packs, contractArtifacts = Contracts, bindings = plan.Bindings.Values.ToArray(), warnings = Registry.Warnings, statistics = Statistics, tool = Tool.Info

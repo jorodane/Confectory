@@ -138,16 +138,43 @@ internal sealed class ApprovedPackBuildCache : IDisposable
         return compile;
     }
 
+    // Development-only source capsules. A file's original namespace and
+    // relative path participate alongside its exact bytes; moving a source
+    // cannot accidentally keep the old CallerFilePath. Never borrow an
+    // uncaptured file or normalize generated source paths.
+    public string PrepareFunctionBody(string projectManifest,Element implementation,Body body,string path,Dictionary<string,byte[]> files)
+    {
+        if(captured.TryGetValue(path,out var alreadyCaptured))
+        {
+            if(!File.ReadAllBytes(path).AsSpan().SequenceEqual(alreadyCaptured))throw new IOException("Selected imported body changed");
+            return path;
+        }
+        string projectRoot=Path.GetDirectoryName(projectManifest)!;
+        if(!Within(projectRoot,path)||!files.TryGetValue(path,out var bytes))
+            throw new IOException("Selected development body not captured");
+        string relative=Path.GetRelativePath(projectRoot,path).Replace('\\','/');
+        string hash=JsonData.Digest(new{project=PackPaths.Namespace(implementation.Id),body.Origin,relative,bytes=JsonData.HashBytes(bytes)});
+        string capsule=Path.Combine(root,"sources","body-"+hash);
+        if(!Directory.Exists(capsule))LocalEditorPackage.Publish(capsule,new Dictionary<string,byte[]>{{relative,bytes}});
+        string actual=Path.GetFullPath(Path.Combine(capsule,relative));
+        if(!captured.TryAdd(actual,bytes)&&!captured[actual].AsSpan().SequenceEqual(bytes))
+            throw new IOException("Prepared body evidence differs");
+        VerifySource(actual,bytes);
+        return actual;
+    }
+
+    static void VerifySource(string path,byte[] bytes)
+    {
+        if(!PathComparer.Equals(PackPaths.Resolve(path),path))
+            throw new IOException("Pack capsule path changed");
+        byte[] actual=OperatingSystem.IsLinux()?LinuxSourceFiles.CaptureImportSource(path).Bytes:
+            OperatingSystem.IsWindows()?WindowsFixtureFiles.CapturePath(path).Bytes:throw new PlatformNotSupportedException();
+        if(!actual.AsSpan().SequenceEqual(bytes))throw new IOException("Pack capsule source changed");
+    }
+
     void VerifySources()
     {
-        foreach(var (path,bytes) in captured)
-        {
-            if(!PathComparer.Equals(PackPaths.Resolve(path),path))
-                throw new IOException("Pack capsule path changed");
-            byte[] actual=OperatingSystem.IsLinux()?LinuxSourceFiles.CaptureImportSource(path).Bytes:
-                OperatingSystem.IsWindows()?WindowsFixtureFiles.CapturePath(path).Bytes:throw new PlatformNotSupportedException();
-            if(!actual.AsSpan().SequenceEqual(bytes))throw new IOException("Pack capsule source changed");
-        }
+        foreach(var (path,bytes) in captured)VerifySource(path,bytes);
     }
 
     public string Verify()
