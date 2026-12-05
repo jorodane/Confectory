@@ -66,13 +66,14 @@ sealed class HostTools(string repo,string root,string evidence,string dotnet)
     public string Dll=>Path.Combine(repo,"headless-core","LocalWebProbe","bin","Release","net10.0","LocalWebProbe.dll");
     public string Dotnet=>dotnet;
     public string BuildTemp=Path.Combine(root,"buildtmp");
-    public Process Start(string executable,IEnumerable<string> args,bool useTemp=false,bool interactive=false)
+    public Process Start(string executable,IEnumerable<string> args,bool useTemp=false,bool interactive=false,IReadOnlyDictionary<string,string>? environment=null)
     {
         var info=new ProcessStartInfo(executable){WorkingDirectory=repo,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=interactive,CreateNoWindow=true};
         foreach(var arg in args)info.ArgumentList.Add(arg);
         info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
         info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";
         if(useTemp)foreach(var name in new[]{"TMPDIR","TEMP","TMP"})info.Environment[name]=BuildTemp;
+        if(environment is not null)foreach(var pair in environment)info.Environment[pair.Key]=pair.Value;
         return Process.Start(info)??throw new IOException("Process start failed");
     }
     public async Task<(int Code,string Out,string Err)> Command(string executable,IEnumerable<string> args,int timeout=180,bool useTemp=false)

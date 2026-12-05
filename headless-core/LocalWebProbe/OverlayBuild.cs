@@ -213,7 +213,7 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false)
     {
         ManagedResourceLedger.ExportCopy? resourceCopy=null;
         string? exportDirectory=packageDirectory??runtimeDirectory;
@@ -624,6 +624,10 @@ internal static class OverlayBuild
                 if(snapshotApproval is null||!execute||context is not null)throw new InvalidDataException("Explicit approved Stage snapshot required");
                 RequireStageInteractive(snapshot.Registry!,target,ReadCaptured);
             }
+            if(interactiveFrame&&(snapshotApproval is null||!execute||interactiveStage||context is not null||
+                target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":"")||
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONFECTORY_FRAME_PIPE"))))
+                throw new InvalidDataException("Explicit approved native desktop frame snapshot required");
             var report = new Builder(manifest, target).Build("");
             VerifyFiles();
             if(runtimeDirectory is not null)
@@ -648,6 +652,7 @@ internal static class OverlayBuild
                     if(runtime.ExitCode!=0)throw new InvalidOperationException("Native Stage execution failed");
                     stdout="Native Stage session closed";
                 }
+                else if(interactiveFrame)stdout=RunOwnedFrame(command);
                 else
                 {
                     var run = Processes.Run(command);
@@ -662,6 +667,35 @@ internal static class OverlayBuild
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);
             Console.WriteLine(json);
         }
+    }
+
+    static string RunOwnedFrame(string[] command)
+    {
+        var start=new System.Diagnostics.ProcessStartInfo(command[0]){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        foreach(string arg in command.Skip(1))start.ArgumentList.Add(arg);
+        using var runtime=System.Diagnostics.Process.Start(start)??throw new IOException("Native desktop process unavailable");
+        try
+        {
+            Console.WriteLine("HOME_FRAME_STARTED");Console.Out.Flush();
+            async Task<string> Drain(StreamReader reader)
+            {
+                var buffer=new char[2048];var tail=new StringBuilder();
+                for(int count;(count=await reader.ReadAsync(buffer))!=0;)
+                {
+                    string chunk=new(buffer,0,count);tail.Append(chunk);
+                    if(tail.Length>65536)tail.Remove(0,tail.Length-65536);
+                    // Runtime text is always escaped, never interpreted as
+                    // a frame receipt or a process-control command.
+                    Console.WriteLine("HOME_FRAME_LOG "+JsonSerializer.Serialize(chunk));Console.Out.Flush();
+                }
+                return tail.ToString();
+            }
+            var output=Drain(runtime.StandardOutput);var error=Drain(runtime.StandardError);
+            runtime.WaitForExit();Task.WhenAll(output,error).GetAwaiter().GetResult();
+            if(runtime.ExitCode!=0)throw new InvalidOperationException("Native desktop runtime exited unsuccessfully: "+error.Result);
+            return output.Result;
+        }
+        finally{if(!runtime.HasExited){runtime.Kill(entireProcessTree:true);runtime.WaitForExit();}}
     }
 
     static void RequireStageInteractive(Registry registry,string target,Func<string,byte[]> read)

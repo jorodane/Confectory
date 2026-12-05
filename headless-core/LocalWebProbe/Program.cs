@@ -43,9 +43,9 @@ if(args is ["--inspect-home-run-snapshot",var inspectStore,var inspectRevision,v
     return;
 }
 if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,var executeApproval,var executeTarget,var executeMode,var executeSnapshot,var executeSource]&&
-    long.TryParse(executeRevision,out long executing)&&executing>=0&&executeMode is "build" or "run" or "stage")
+    long.TryParse(executeRevision,out long executing)&&executing>=0&&executeMode is "build" or "run" or "stage" or "frame")
 {
-    OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode!="build",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot,interactiveStage:executeMode=="stage");
+    OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode!="build",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot,interactiveStage:executeMode=="stage",interactiveFrame:executeMode=="frame");
     return;
 }
 if(args is ["--execute-home-runtime-export",var exportSnapshot,var exportRevision,var exportApproval,var exportTarget,var exportSnapshotDigest,var exportSource,var exportResourceRevision,var exportResourceDigest,var exportDestination]&&

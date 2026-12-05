@@ -99,13 +99,13 @@ sealed partial class Scenarios
             await OwnedProcesses.Stop(process);await output;await stderr;process.Dispose();
         }
     }
-    async Task<HomeHost> StartHome(string config,int? port=null)
+    async Task<HomeHost> StartHome(string config,int? port=null,IReadOnlyDictionary<string,string>? environment=null)
     {
         if(port is null){using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();port=((IPEndPoint)listener.LocalEndpoint).Port;}
         var arguments=new[]{tools.Dotnet,tools.Dll,"--local-project-home",config,port.Value.ToString()};
         string? trace=OperatingSystem.IsLinux()?Path.Combine(tools.Evidence,"home-"+Guid.NewGuid().ToString("N")+".trace"):null;
-        var process=trace is null?tools.Start(arguments[0],arguments.Skip(1),useTemp:true,interactive:true):
-            tools.Start("strace",new[]{"-f","-e","trace=execve,openat,openat2,open","-o",trace}.Concat(arguments),useTemp:true,interactive:true);
+        var process=trace is null?tools.Start(arguments[0],arguments.Skip(1),useTemp:true,interactive:true,environment:environment):
+            tools.Start("strace",new[]{"-f","-e","trace=execve,openat,openat2,open","-o",trace}.Concat(arguments),useTemp:true,interactive:true,environment:environment);
         var stderr=process.StandardError.ReadToEndAsync();var lines=new ConcurrentQueue<string>();
         try
         {
