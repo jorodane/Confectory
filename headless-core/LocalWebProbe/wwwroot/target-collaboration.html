@@ -3389,19 +3389,29 @@ function acceptOfficeObservation(observation){
   officeState.observation={helpers:observation.helpers.slice(0,256).filter(validHelper),workers:observation.workers.slice(0,32).filter(validWorker)};
   scheduleOfficeRefresh();
 }
-function readOfficeLayout(){
+function officeSessionLayout(){
   if(!layoutKey)return null;const raw=sessionStorage.getItem(layoutKey+':workspace3d-v1');
   if(raw===null)return null;if(raw.length>300000)throw Error('개인 배치 크기 확인 필요');
   const value=JSON.parse(raw);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('개인 배치 형식 확인 필요');return value
 }
+function readOfficeLayout(){
+  if(!layoutKey)return null;const personal=officeSessionLayout()||{};
+  const raw=localStorage.getItem(layoutKey+':workspace3d-geometry-v1');
+  if(raw===null)return personal;
+  if(raw.length>262144)throw Error('개인 배치 크기 확인 필요');
+  const geometry=JSON.parse(raw);if(!geometry||typeof geometry!=='object'||Array.isArray(geometry))throw Error('개인 배치 형식 확인 필요');
+  return {...personal,camera:personal.camera||geometry.camera,geometry}
+}
 function officeLayout(){try{return readOfficeLayout()}catch{return null}}
-function saveOfficeLayout(geometry,enabled){
+function officeCheckpointFailed(message){
+  $('office-retry-private').hidden=false;$('office-status').textContent='개인 배치 저장 실패 · 확정 메모리 보존 · '+String(message).slice(0,140)
+}
+function saveOfficeLayout(camera,enabled){
   if(!layoutKey||!officeState.identity)return false;
   try{
-    const prior=readOfficeLayout()||{},result={...prior,enabled};
-    if(geometry){result.geometry=geometry;result.camera=geometry.camera}
+    const prior=officeSessionLayout()||{},result={enabled,camera:camera||prior.camera};
     sessionStorage.setItem(layoutKey+':workspace3d-v1',JSON.stringify(result));$('office-retry-private').hidden=true;return true
-  }catch{$('office-retry-private').hidden=false;$('office-status').textContent='개인 배치 저장 실패 · 확정 메모리 보존 · 재시도';return false}
+  }catch(error){officeCheckpointFailed(error.message);return false}
 }
 // Reverse lookup over the same actual authorized work observation. The
 // choice is not a server presence registration or task assignment.
@@ -3436,15 +3446,15 @@ function scheduleOfficeRefresh(){
   queueMicrotask(()=>{officeState.refresh=false;try{officeState.view?.refresh();renderOfficeWork()}catch{officeFailure()}});
 }
 async function showOffice(){
-  if(!connected||!officeState.available||officeState.loading)return;
+  if(!connected||!layoutKey||!officeState.available||officeState.loading)return;
   if(officeState.view){$('office-host').hidden=false;$('workspace-surface').hidden=true;officeState.view.visible(homeActive);$('office-host').dataset.officeStatus='ready';officeState.view.checkpoint();renderOfficeWork();return}
   const epoch=++officeState.epoch,identity=officeState.identity,active=()=>connected&&officeState.epoch===epoch&&officeState.identity===identity;
   officeState.loading=true;$('office-host').hidden=false;$('office-host').dataset.officeStatus='loading';$('office-status').textContent='검증된 표시 팩 읽는 중…';
   try{
     const {createWorkspace3DHost}=await import('/renderer/workspace3d-host.js');
     if(!active())return;
-    const view=await createWorkspace3DHost({host:$('office-host'),identity,current:active,source:officeSource,
-      visible:()=>homeActive&&!$('office-host').hidden,restore:readOfficeLayout,persist:geometry=>saveOfficeLayout(geometry,!$('office-host').hidden),
+    const view=await createWorkspace3DHost({host:$('office-host'),identity,scope:layoutKey,current:active,source:officeSource,
+      visible:()=>homeActive&&!$('office-host').hidden,restore:readOfficeLayout,persist:camera=>saveOfficeLayout(camera,!$('office-host').hidden),failed:officeCheckpointFailed,
       zoom:scale=>{$('office-zoom').textContent=Math.round(scale*100)+'%'},announce:message=>{$('office-status').textContent=String(message).slice(0,256)},
       openObject:id=>{if(catalogEntries.has(id)&&officeSource().objects.some(row=>row.id===id)){showPanels();void openObject(id)}},
       openCategory:(group,parent)=>{
@@ -3453,7 +3463,9 @@ async function showOffice(){
       },unavailable:officeFailure});
     if(!active()){view.dispose();return}
     officeState.view=view;officeState.loading=false;view.visible(homeActive);$('workspace-surface').hidden=true;
-    $('office-host').dataset.officeStatus='ready';$('office-status').textContent='개인 작업실 배치 · 프로젝트 데이터와 별도';view.checkpoint();renderOfficeWork();
+    $('office-host').dataset.officeStatus='ready';$('office-arrange-bubble').disabled=!view.arrangeAvailable();
+    $('office-status').textContent=view.arrangeAvailable()?'개인 작업실 배치 · 프로젝트 데이터와 별도':'개인 배치 다른 탭 사용 중 또는 저장 미지원 · 읽기 전용 표시';
+    view.checkpoint();renderOfficeWork();
   }catch(error){if(active())officeFailure()}
 }
 function restoreOfficeChoice(){if(officeState.available&&officeLayout()?.enabled===true)void showOffice()}

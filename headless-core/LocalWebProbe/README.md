@@ -5420,3 +5420,55 @@ redo. Existing local drafts must be clean for these targets before
 staging; rejection preserves inputs, never rewrites old history. This
 does not supply a global structural Undo stack, history compaction, or
 general mixed-transaction inverse.
+
+#### Private Workspace3D arrangement and mixed native data plans
+
+With the same optional native display bundle enabled, the original
+renderer arrangement button, furniture catalog, placement/collision
+checks, local 30-entry Undo/Redo, cancel and confirm are now connected.
+The private host uses the original `checkpointLayout()` contract
+(`arrangeSnapshot` / action-handle before state); only committed
+geometry reaches the private checkpoint. The same-workspace panel
+switch pauses the renderer and retains its pending arrangement in
+memory; its checkpoint excludes provisional geometry. Retired or
+hidden callbacks cannot confirm it. Scope exit disposes the renderer
+and rolls back provisional geometry. Confirmed geometry is restored
+from scoped browser localStorage after cold browser and server
+restart; view choice/current camera are tab-local session metadata.
+A cooperating Web Locks lease per exact origin/project/participant
+allows one arrangement writer, while a second tab with the same
+scope can display the committed layout without acquiring write
+authority. Exact stored value comparison refuses uncertain writes;
+a failed checkpoint preserves prior data and keeps the confirmed
+geometry in memory for explicit retry. Invalid bounded records are
+not automatically replaced. Browser profile deletion, non-cooperating
+same-origin script mutation, or forced scope loss with an unsaved
+checkpoint are not recovery guarantees. Nothing is stored on the
+project server; no tasks, declarations or source permissions change.
+
+The view's work target selector uses actual authorized native
+WorkerTask IDs and semantic targets. A selected element lists only
+its currently observed active workers; selecting a worker navigates
+to the actual actor via the original pack Finder, and opening an
+element uses the ordinary semantic editor. No task is inferred from
+opening a panel, and no human work state is fabricated. A genuine
+multi-target task may appear for multiple elements without selecting
+a fictitious single physical target. Private furniture is not a
+Category/Concept or registered element.
+
+InstantTable now offers **selected rows / changed columns together**:
+one eligible net changed field per selected owner, across different
+columns, in one confirmed journal frame. Alongside homogeneous
+groups, mixed groups may include fixed admitted local direct scalar/
+reference fields and complete native compound-root plans on distinct
+owners. Each root and all its named members have the original exact
+native validation/affected version basis, and the fixed scalar proof
+is captured from the same baseline on both server and Build replay.
+An invalid root, stale basis, permission or peer rebuttal rejects
+the entire group. The bounded history-derived inverse supports this
+same mixed shape. No full source scan, compiler or DLL load on
+ordinary Save. Independent current values not in scope are retained.
+Arbitrary schema/graph/object lifecycle combinations, same-owner
+overlapping roots, independently grouped leaf paths and positional
+array identities remain unsupported; the separate native operations
+retain their existing guards.

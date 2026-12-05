@@ -83,7 +83,7 @@ the previous narrow scope's evidence and regression are known.
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart; shared native typed root/member and reference controls, explicit bounded atomic independent-scalar and complete multi-object native root/member-plan group Save. | Shared-object dependency groups, mixed structural/scalar transactions, independent typed-leaf groups, multiple independent table definitions and calculated columns only after defined contract. No arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
-| B09 workspace office/3D and private arrangement — V3 | Partial: original native Workspace3D pack Bundle explicitly built and verified, fixed local renderer, actual WebGL rooms and authorized declaration/Helper/Worker projection, private camera and panel fallback. | Private room/furniture arrangement and subworkspace lifecycle, remaining original renderer interactions, native Windows visual evidence; no simulated worker actions as real. |
+| B09 workspace office/3D and private arrangement — V3 | Partial: original native Workspace3D pack Bundle explicitly built and verified, fixed local renderer, actual WebGL rooms and authorized declaration/Helper/Worker projection, private camera and native private furniture arrangement with cold browser restore, exact worker/element navigation and panel fallback. | Private child subworkspace lifecycle, remaining original renderer interactions and actual human explicitly observed work state, native Windows visual evidence; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
 
@@ -2290,3 +2290,29 @@ attachment transport does not by itself establish EY/LaY parity.
 Record this as outstanding C05/B02 integration; no external
 recipient or native desktop capture is authorized by the local
 milestone.
+
+The private arrangement slice now reuses the pack's actual geometry
+editor and original checkpoint contract. Confirmed geometry is bounded
+and stored only in scoped local browser storage with one cooperating
+Web Locks owner and exact raw comparison; camera/panel choice are
+private presentation. The browser and server are restarted in the
+actual acceptance test, while a same-scope second tab is read-only.
+No server panel/work registration, project journal entry or source
+write. Native Finder navigates from a selected exact semantic object
+to its actual authorized active Worker and back to the ordinary
+editor; task-less viewing provides no work record. Physical/human
+presence beyond actual native observations remains open.
+
+Mixed selected-row group Save expands A02/B06 beyond homogeneous
+plans: a fixed admitted native direct scalar/reference target plus
+a complete native compound-root plan on a different owner may share
+one frame. Exact fixed-field proof is captured from the admitted
+native registry for replay and Build, root/member plan validation is
+unchanged and current target versions are rechecked. History-derived
+inverse uses exact prior values and native projection with all
+affected revisions; unrelated changes are not reset. A general
+dependency-coupled arbitrary structural operation, same-owner mixed
+plans and independent typed leaf grouping are not yet equivalent.
+In particular leaf groups must not reserve a shared ancestor beyond
+the actual conflict scope just to obtain atomicity. Other native
+structural operations still use their own proven validators.

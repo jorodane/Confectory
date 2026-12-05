@@ -1355,3 +1355,24 @@ mixed/overlapping structural transactions remain unsupported.
   unrelated committed change retained, same-author authority, restart
   with source offline, stale related member refusal, actual reconstructed
   catalog. Exact target-only preflight and one frame per inverse verified.
+
+### Private Workspace3D arrangement and mixed native grouped plan extension
+
+- `workspace-3d`: actual original furniture catalog and pointer placement,
+  provisional geometry excluded from checkpoint, native Undo/Redo,
+  cancel and confirm, injected browser storage refusal with retry,
+  same-workspace panel pause and stale callback refusal, same-profile
+  same-participant competing tab read-only, independent participant
+  layout isolation, actual browser and server cold restart with
+  confirmed furniture identity, source and journal unchanged except
+  the two intended ordinary data Saves, WebGL fallback and private draft.
+- `worker-scalar-proposal`: actual native worker target observed from
+  the existing assigned typed proposal; authorized semantic target
+  selection finds the exact worker, native Finder selects its actor,
+  and exact element opens through the ordinary editor; normal Worker
+  review remains unchanged.
+- `instant-table`: mixed captured scalar / complete native compound
+  root on distinct owners, client-local rebuttal, invalid root no
+  scalar partial commit, one three-change journal frame and one exact
+  inverse, source-offline journal replay and native Build. Previous
+  homogeneous/scalar/reference and complete root group tests retained.

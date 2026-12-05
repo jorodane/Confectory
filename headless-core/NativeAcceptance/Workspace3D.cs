@@ -26,12 +26,14 @@ sealed partial class Scenarios
         Write(source,"office-zone.celem",$"category {category} {{ description \"Office projection\"; value editorBrowserGroup = \"concept\"; }}");
         Append(source,"anchorone.celem",$"value editorFolder = {J(category)};");
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
+        string profile=source+"-browser",committedLayout="";int port;
         string E(string id)=>"document.querySelector("+J("#"+id)+")";
         string Room(string id)=>"document.querySelector("+J("[data-office-map-list='"+id+"']")+")";
         string Canvas="document.querySelector('#office-host .office-scene>canvas')";
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
-            await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var limited=await Login(server,"limited");
+            port=server.Port;await using var persistent=await Browser.Launch(tools,persistentProfile:profile);
+            await using var p=await persistent.NewPersistentPage(server.Url);await p.Login(server.Token("writerA"));await using var q=await Login(server,"writerB");await using var limited=await Login(server,"limited");
             await p.Viewport(1600,1000);await p.Open(one);await q.Open(two);await p.Input(one,"Count","19");await Monitor(p);
             That((await p.Eval("!"+E("office-open")+".hidden&&"+E("office-host")+".hidden"))!.GetValue<bool>(),"Prepared view not offered as optional");
             That((await limited.Eval(E("office-open")+".hidden"))!.GetValue<bool>(),"Scoped reader offered full office projection");
@@ -89,12 +91,19 @@ sealed partial class Scenarios
             await p.Click(selector("[data-office-build-cancel]"));await p.Wait(catalog+".hidden");
             That((await p.Eval(propCount+"===0"))!.GetValue<bool>(),"Cancel persisted furniture");
             await p.Click(E("office-arrange-bubble"));await Place();
-            await p.Eval("window.originalOfficeStorage=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key.endsWith(':workspace3d-v1'))throw new DOMException('fixture quota','QuotaExceededError');return originalOfficeStorage.call(this,key,value)}");
+            await p.Eval("window.originalOfficeStorage=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key.endsWith(':workspace3d-geometry-v1'))throw new DOMException('fixture quota','QuotaExceededError');return originalOfficeStorage.call(this,key,value)}");
             await p.Click(selector("[data-office-build-confirm]"));await p.Wait(catalog+".hidden&&!"+E("office-retry-private")+".hidden");
             That((await p.Eval(propCount+"===0"))!.GetValue<bool>(),"Failed private checkpoint replaced prior value");
             await p.Eval("Storage.prototype.setItem=originalOfficeStorage");await p.Click(E("office-retry-private"));await p.Wait(propCount+"===1");
 
-            string committed=(await p.Eval("JSON.stringify(officeLayout().geometry.props)")).S();
+            string committed=(await p.Eval("JSON.stringify(officeLayout().geometry.props)")).S();committedLayout=committed;
+            // Same browser profile and same role: a second tab can read
+            // confirmed geometry but must not compete as arrangement owner.
+            await using(var twin=await persistent.NewPersistentPage(server.Url))
+            {
+                await twin.Login(server.Token("writerA"));await twin.Click(E("office-open"));await twin.Wait(E("office-host")+".dataset.officeStatus==='ready'",45);
+                That((await twin.Eval(E("office-arrange-bubble")+".disabled&&JSON.stringify(officeLayout().geometry.props)==="+J(committed)))!.GetValue<bool>(),"Competing tab obtained private arrangement authority");
+            }
             // A distinct browser has its own independent private state.
             await q.Click(E("office-open"));await q.Wait(E("office-host")+".dataset.officeStatus==='ready'",45);
             That((await q.Eval(propCount+"===0"))!.GetValue<bool>(),"Private arrangement leaked to independent browser");
@@ -125,6 +134,16 @@ sealed partial class Scenarios
             That(Frames(store).Count==2,"Presentation created a confirmed journal entry");
             Same(source,original);
         }
-        pass("compiled original Workspace3D native Bundle, exact renderer resources and tamper refusal, actual WebGL room/map and local camera, scope filtering and no fake actors, native private placement, local Undo/Redo, cancel, checkpoint failure/retry, hidden callback fencing and separate browser state, panel/draft isolation, real fallback and ordinary Save");
+        // Actual persistent browser and server process both restarted.
+        // No sessionStorage survives this new tab.
+        await using(var server=await tools.Server(source,store,digest,resume:true,trace:true,port:port))
+        await using(var persistent=await Browser.Launch(tools,persistentProfile:profile))
+        await using(var p=await persistent.NewPersistentPage(server.Url))
+        {
+            await p.Login(server.Token("writerA"));await p.Click(E("office-open"));await p.Wait(E("office-host")+".dataset.officeStatus==='ready'",45);
+            That((await p.Eval("!"+E("office-arrange-bubble")+".disabled&&JSON.stringify(officeLayout().geometry.props)==="+J(committedLayout)))!.GetValue<bool>(),"Cold browser private arrangement not restored");
+            That(Frames(store).Count==2,"Private geometry restart changed project");Same(source,original);
+        }
+        pass("compiled original Workspace3D native Bundle, exact renderer resources and tamper refusal, actual WebGL room/map and local camera, scope filtering and no fake actors, native private placement, local Undo/Redo, cancel, checkpoint failure/retry, hidden callback fencing, competing tab read-only and actual browser/server cold restore, separate browser state, panel/draft isolation, real fallback and ordinary Save");
     }
 }
