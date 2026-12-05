@@ -1959,16 +1959,26 @@ function openWindowPopup(row){
   }
   positionWindowPopup(row.menu);
 }
-function positionWindowPopup(element){
+function positionWindowPopup(element,focus=true){
   const popup=$('window-popup');popup.hidden=false;const anchor=element.getBoundingClientRect();
   popup.style.left=Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px';
   popup.style.top=Math.max(8,Math.min(anchor.bottom+4,innerHeight-popup.offsetHeight-8))+'px';
-  popup.firstElementChild?.focus();
+  if(focus)popup.firstElementChild?.focus({preventScroll:true});
 }
 document.addEventListener('pointerdown',event=>{if(popupOwner&&!$('window-popup').contains(event.target)&&!popupAnchor?.contains(event.target))closeWindowPopup()});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(windowGesture)endWindowGesture(true);else if(popupOwner)closeWindowPopup(true)}});
 window.addEventListener('resize',()=>{closeWindowPopup();for(const row of windows.values())applyGeometry(row);sizeCanvas()});
-document.addEventListener('scroll',()=>{if(popupOwner)closeWindowPopup()},true);
+document.addEventListener('scroll',()=>{
+  if(!popupOwner)return;
+  if(popupBinding&&popupAnchor?.isConnected&&popupAnchor.offsetParent!==null){
+    // Pin navigation can reveal a destination and deliver its scroll
+    // event after the next click. Keep a still-live anchored picker
+    // positioned instead of dropping an otherwise exact local choice.
+    const a=popupAnchor.getBoundingClientRect(),body=popupOwner.body.getBoundingClientRect();
+    if(a.bottom<=Math.max(0,body.top)||a.top>=Math.min(innerHeight,body.bottom)||a.right<=Math.max(0,body.left)||a.left>=Math.min(innerWidth,body.right))closeWindowPopup();
+    else positionWindowPopup(popupAnchor,false);
+  }else closeWindowPopup();
+},true);
 function scheduleLayoutScroll(){
   if(restoring||!layoutKey)return;
   clearTimeout(layoutScrollTimer);layoutScrollTimer=setTimeout(()=>{layoutScrollTimer=null;rememberLayout()},180);

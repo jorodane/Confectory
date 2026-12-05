@@ -214,15 +214,16 @@ sealed partial class Scenarios
             int beforePins=Frames(store).Count;
             await p.Click(Cell(callOne)+".querySelector('[data-input-pin=n]')");
             That((await p.Eval("document.activeElement==="+Page.State(created,firstN)+".bindingForm.choice"))!.GetValue<bool>(),"Input pin did not focus shared binding field");
-            await p.Click(Output("result"));await p.Wait(Target(firstN)+"!==null");
-            await p.Click(Target(firstN));
+            await p.PointerClick(Output("result"));
+            try{await p.Wait(Target(firstN)+"!==null");}catch(TimeoutException error){throw new InvalidOperationException("First output pin choices: "+(await p.Eval("JSON.stringify({popup:document.querySelector('#window-popup').textContent,hidden:document.querySelector('#window-popup').hidden,options:"+Page.State(created,firstN)+".bindingForm.options,disabled:"+Page.State(created,firstN)+".bindingForm.choice.disabled})")),error);}
+            await p.Wait(Target(firstN)+"?.disabled===false");await p.PointerClick(Target(firstN));
             That((await p.Eval(Page.State(created,firstN)+".dirty&&"+Page.State(created,firstN)+".bindingForm.choice.value==='node:result'"))!.GetValue<bool>()&&Frames(store).Count==beforePins,
                 "Output pin implicitly confirmed or did not set native draft");
             await p.Button(created,firstN);await p.Confirm(created,firstN,new{node="result"});
-            await p.Click(Output(callOne));
+            await p.PointerClick(Output(callOne));
             try{await p.Wait(Target(secondN)+"!==null");}catch(TimeoutException error){throw new InvalidOperationException("Output pin choices: "+(await p.Eval("JSON.stringify({popup:document.querySelector('#window-popup').textContent,hidden:document.querySelector('#window-popup').hidden,options:"+Page.State(created,secondN)+".bindingForm.options,disabled:"+Page.State(created,secondN)+".bindingForm.choice.disabled})")),error);}
             That((await p.Eval(Target(firstN)+"===null&&"+Target(label)+"===null"))!.GetValue<bool>(),"Output picker admitted incompatible or self target");
-            await p.Click(Target(secondN));await p.Wait(Page.State(created,secondN)+".dirty&&"+Page.State(created,secondN)+".bindingForm.choice.value==="+J("node:"+callOne));
+            await p.Wait(Target(secondN)+"?.disabled===false");await p.PointerClick(Target(secondN));await p.Wait(Page.State(created,secondN)+".dirty&&"+Page.State(created,secondN)+".bindingForm.choice.value==="+J("node:"+callOne));
             await BindingDraft(q,created,label,new{constant="최종"});
             await p.Button(created,secondN);await q.Button(created,label);await r.Confirm(created,secondN,new{node=callOne});await r.Confirm(created,label,new{constant="최종"});
             await BindingSave(p,created,"arg:"+callTwo+":ready",new{constant=false});
