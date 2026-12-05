@@ -97,19 +97,26 @@ internal sealed class ApprovedPackBuildCache : IDisposable
         // tool pack and any root/shared directory in the original job tree.
         var roots=registry.Paths.ToDictionary(p=>p.Key,p=>Path.GetDirectoryName(p.Value)!,StringComparer.Ordinal);
         bool changed=false;
-        foreach(var (ns,registration) in project.Registry.ToArray())
+        foreach(string ns in project.Registry.Keys.ToArray())
         {
             if(!roots.TryGetValue(ns,out string? packRoot)||!Within(projectRoot,packRoot)||PathComparer.Equals(packRoot,projectRoot)||
-                registry.Packs[ns].Elements.Values.Any(x=>x.Kind=="buildtarget")||
-                roots.Any(p=>p.Key!=ns&&p.Key!=project.Namespace&&(Within(p.Value,packRoot)||Within(packRoot,p.Value)))||
+                roots.Any(p=>p.Key!=ns&&p.Key!=project.Namespace&&!PathComparer.Equals(p.Value,packRoot)&&Within(p.Value,packRoot))||
                 project.Elements.Values.Any(x=>Within(packRoot,Path.GetFullPath(Path.Combine(projectRoot,x.Path)))))
                 continue;
+            // Local pack graph materialization may put registered dependency
+            // roots below a parent pack. Preserve that entire exact subtree
+            // as one capsule; never sever a parent-owned relative path. Same
+            // directory ambiguities and target-tool groups stay isolated.
+            var group=roots.Where(p=>p.Key!=project.Namespace&&Within(packRoot,p.Value)).OrderBy(p=>p.Key,StringComparer.Ordinal).ToArray();
+            if(group.Select(p=>p.Value).Distinct(PathComparer).Count()!=group.Length||
+                group.Any(p=>registry.Packs[p.Key].Elements.Values.Any(x=>x.Kind=="buildtarget")))
+                continue;
             var tree=files.Where(p=>Within(packRoot,p.Key)).ToDictionary(p=>Path.GetRelativePath(packRoot,p.Key).Replace('\\','/'),p=>p.Value,StringComparer.Ordinal);
-            string relativeManifest=Path.GetRelativePath(packRoot,registry.Paths[ns]).Replace('\\','/');
-            if(!tree.ContainsKey(relativeManifest)||tree.Count==0)continue;
-            // Pack grammar resolves owned sources relative to this manifest.
+            var registrations=group.ToDictionary(p=>p.Key,p=>Path.GetRelativePath(packRoot,registry.Paths[p.Key]).Replace('\\','/'),StringComparer.Ordinal);
+            if(registrations.Values.Any(path=>!tree.ContainsKey(path)))continue;
+            // Pack grammar resolves owned sources relative to its manifest.
             // The tree is all exact captured files under that disjoint root.
-            string hash=JsonData.Digest(new{ns,files=tree.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>new[]{p.Key,JsonData.HashBytes(p.Value)}).ToArray()});
+            string hash=JsonData.Digest(new{registrations,files=tree.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>new[]{p.Key,JsonData.HashBytes(p.Value)}).ToArray()});
             string capsule=Path.Combine(root,"sources",hash);
             if(!Directory.Exists(capsule))LocalEditorPackage.Publish(capsule,tree);
             foreach(var (relative,bytes) in tree)
@@ -117,7 +124,8 @@ internal sealed class ApprovedPackBuildCache : IDisposable
                 string path=Path.GetFullPath(Path.Combine(capsule,relative));
                 if(!captured.TryAdd(path,bytes))throw new InvalidDataException("Duplicate pack capsule path");
             }
-            project.Registry[ns]=registration with {Path=Path.Combine(capsule,relativeManifest)};
+            foreach(var (name,relativeManifest) in registrations)
+                project.Registry[name]=project.Registry[name] with {Path=Path.Combine(capsule,relativeManifest)};
             changed=true;
         }
         VerifySources();

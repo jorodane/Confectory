@@ -3848,8 +3848,10 @@ directories and no claim against a noncooperating program running
 under the same account. No reuse across a host process restart.
 Context/Stage/frame/picture/runtime export jobs retain their original
 isolated paths. Imported pack source/target changes produce new
-native identities; same-root or overlapping pack trees and build
-tool packs are not relocated. General imported Blueprint and
+native identities; same-directory multiple pack registrations and build-tool groups
+are not relocated. Nested registered dependency trees retain their
+original relative layout in a single capsule; a changed subtree
+conservatively invalidates that layout as a unit. General imported Blueprint and
 information/module-flow pack reuse still needs targeted evidence.
 No original project access, cache observation, DLL access or
 compiler work is added to ordinary Save. Cache receipts and paths
