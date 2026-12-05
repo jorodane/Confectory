@@ -215,6 +215,10 @@ internal static class OverlayBuild
 
     public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false)
     {
+        if(interactiveFrame&&(snapshotApproval is null||!execute||interactiveStage||context is not null||
+            target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":"")))
+            throw new InvalidDataException("Explicit approved native desktop frame snapshot required");
+        var frameEnvironment=interactiveFrame?OwnedFrameControl.TakeLaunchEnvironment():null;
         ManagedResourceLedger.ExportCopy? resourceCopy=null;
         string? exportDirectory=packageDirectory??runtimeDirectory;
         if(exportDirectory is not null){
@@ -624,10 +628,6 @@ internal static class OverlayBuild
                 if(snapshotApproval is null||!execute||context is not null)throw new InvalidDataException("Explicit approved Stage snapshot required");
                 RequireStageInteractive(snapshot.Registry!,target,ReadCaptured);
             }
-            if(interactiveFrame&&(snapshotApproval is null||!execute||interactiveStage||context is not null||
-                target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":"")||
-                string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONFECTORY_FRAME_PIPE"))))
-                throw new InvalidDataException("Explicit approved native desktop frame snapshot required");
             var report = new Builder(manifest, target).Build("");
             VerifyFiles();
             if(runtimeDirectory is not null)
@@ -652,7 +652,7 @@ internal static class OverlayBuild
                     if(runtime.ExitCode!=0)throw new InvalidOperationException("Native Stage execution failed");
                     stdout="Native Stage session closed";
                 }
-                else if(interactiveFrame)stdout=RunOwnedFrame(command);
+                else if(interactiveFrame)stdout=RunOwnedFrame(command,frameEnvironment!);
                 else
                 {
                     var run = Processes.Run(command);
@@ -669,14 +669,15 @@ internal static class OverlayBuild
         }
     }
 
-    static string RunOwnedFrame(string[] command)
+    static string RunOwnedFrame(string[] command,IReadOnlyDictionary<string,string> environment)
     {
         var start=new System.Diagnostics.ProcessStartInfo(command[0]){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(string arg in command.Skip(1))start.ArgumentList.Add(arg);
+        OwnedFrameControl.RemoveAmbient(start);foreach(var pair in environment)start.Environment[pair.Key]=pair.Value;
         using var runtime=System.Diagnostics.Process.Start(start)??throw new IOException("Native desktop process unavailable");
         try
         {
-            Console.WriteLine("HOME_FRAME_STARTED");Console.Out.Flush();
+            Console.WriteLine("HOME_FRAME_STARTED "+runtime.Id);Console.Out.Flush();
             async Task<string> Drain(StreamReader reader)
             {
                 var buffer=new char[2048];var tail=new StringBuilder();

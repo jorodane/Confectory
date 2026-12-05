@@ -70,6 +70,16 @@ sealed partial class Scenarios
             }
             throw new TimeoutException("Participant receipt unavailable");
         }
+        public async Task<int> FrameProcess(string id)
+        {
+            for(int i=0;i<500;i++)
+            {
+                foreach(string line in lines.Where(line=>line.StartsWith("HOME_FRAME_PROCESS ",StringComparison.Ordinal)))
+                {var row=Parse(line[19..]);if(row["job"].S()==id)return row["pid"].I();}
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("Owned native frame process receipt unavailable");
+        }
         public async Task<string> Artifact(string id)
         {
             for(int i=0;i<500;i++)

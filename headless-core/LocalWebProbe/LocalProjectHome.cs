@@ -109,6 +109,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public bool Stage=>stage;
         public bool Frame=>frame;
         public OwnedFrameControl? FrameOwner;
+        public long LogVersion;
         public long? ResourceRevision=>resourceRevision;
         public bool Export=>resourceRevision is not null;
         public string? ExportPath=>Export?Path.Combine(slot.Project.RuntimeExportRoot!,slot.Project.Id+"-"+Id):null;
@@ -124,7 +125,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public readonly CancellationTokenSource Cancel=new();
         public Task Task=Task.CompletedTask;
         public bool Terminal{get{lock(Gate)return State is "completed" or "failed" or "cancelled";}}
-        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,kind=Export?"export":stage?"stage":frame?"frame":context is null?"build":"context",resourceRevision,function=context?.Function,state=State,message=Message,output=includeOutput?Output:null,runtime=RuntimeState,runtimePending=RuntimePending is not null,frame=FrameOwner?.Status()};}
+        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,kind=Export?"export":stage?"stage":frame?"frame":context is null?"build":"context",resourceRevision,function=context?.Function,state=State,message=Message,output=includeOutput?Output:null,logVersion=LogVersion,runtime=RuntimeState,runtimePending=RuntimePending is not null,frame=FrameOwner?.Status()};}
     }
     readonly Dictionary<string,Slot> slots;
     readonly LocalLanTransport.Settings? lanSettings;
@@ -589,14 +590,14 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         }
         catch(OperationCanceledException){Finish(job,"cancelled","Cancelled");}
         catch(Exception error){Failure(job,error);}
-        finally{try{job.FrameOwner?.Dispose();}catch(IOException){Console.WriteLine("HOME_FRAME_CLEANUP_PENDING "+job.Id);}}
+        finally{try{job.FrameOwner?.Dispose();}catch(Exception error) when(error is IOException or UnauthorizedAccessException){Console.WriteLine("HOME_FRAME_CLEANUP_PENDING "+job.Id);}}
     }
     static void Finish(Job job,string state,string message,string output="")
     {
         lock(job.Gate)
         {
             job.State=job.Cancel.IsCancellationRequested?"cancelled":state;
-            job.Message=job.State=="cancelled"?"Cancelled":message;job.Output=job.State=="cancelled"?(job.Frame?job.Output:""):output;
+            job.Message=job.State=="cancelled"?"Cancelled":message;job.Output=job.State=="cancelled"?(job.Frame?job.Output:""):output;job.LogVersion++;
             if(job.Export&&job.Snapshot is { } snapshot)job.Snapshot=snapshot with{Resources=null};
         }
     }
@@ -632,14 +633,14 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     IResult FrameControl(FrameRequest request)
     {
         if(request.Job is null||!jobs.TryGetValue(request.Job,out var job))return Results.NotFound();
-        OwnedFrameControl owner;
+        OwnedFrameControl owner;CancellationToken cancellation;
         lock(job.Gate)
         {
             if(!job.Frame||job.State!="running"||job.FrameOwner is null||job.Cancel.IsCancellationRequested)
                 return Results.Conflict(new{error="Current owned frame runtime unavailable"});
-            owner=job.FrameOwner;
+            owner=job.FrameOwner;cancellation=job.Cancel.Token;
         }
-        try{return Results.Json(owner.Control(request.Operation,request.Epoch,request.Sequence,request.Ack,job.Cancel.Token));}
+        try{return Results.Json(owner.Control(request.Operation,request.Epoch,request.Sequence,request.Ack,cancellation));}
         catch(ArgumentException){return Results.BadRequest(new{error="Unknown frame operation"});}
         catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
     }
@@ -649,8 +650,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         var active=jobs.Values.Where(job=>job.Slot==slot).OrderBy(job=>job.Sequence).ToArray();
         foreach(var job in active)
         {
-            OwnedFrameControl? owner;lock(job.Gate)owner=job.Frame&&job.State=="running"?job.FrameOwner:null;
-            owner?.Observe(job.Cancel.Token);
+            OwnedFrameControl? owner;CancellationToken cancellation=default;
+            lock(job.Gate){owner=job.Frame&&job.State=="running"?job.FrameOwner:null;if(owner is not null)cancellation=job.Cancel.Token;}
+            owner?.Observe(cancellation);
         }
         return Results.Json(new{info=state.HomeInfo(),jobs=active.Select(job=>job.Info()).ToArray()});
     }
@@ -659,11 +661,13 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         var result=new StringBuilder();bool truncated=false,started=false;
         await foreach(string line in BoundedLines(reader))
         {
-            if(line=="HOME_FRAME_STARTED")
+            const string start="HOME_FRAME_STARTED ";
+            if(line.StartsWith(start,StringComparison.Ordinal))
             {
-                if(started)throw new InvalidDataException("Repeated runtime start receipt");
+                if(started||!int.TryParse(line[start.Length..],out int pid)||pid<=0)throw new InvalidDataException("Invalid runtime start receipt");
                 started=true;timeout.CancelAfter(Timeout.InfiniteTimeSpan);
                 lock(job.Gate){if(!job.Cancel.IsCancellationRequested){job.State="running";job.Message="Approved native desktop runtime";}}
+                Console.WriteLine("HOME_FRAME_PROCESS "+JsonSerializer.Serialize(new{job=job.Id,pid}));
                 continue;
             }
             const string prefix="HOME_FRAME_LOG ";
@@ -671,7 +675,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             {
                 if(!started||line.Length>65536)throw new InvalidDataException("Native runtime log envelope");
                 string chunk=JsonSerializer.Deserialize<string>(line[prefix.Length..])??throw new InvalidDataException("Native runtime log text required");
-                lock(job.Gate){job.Output+=chunk;if(job.Output.Length>65536)job.Output=job.Output[^65536..];}
+                lock(job.Gate){job.Output+=chunk;if(job.Output.Length>65536)job.Output=job.Output[^65536..];job.LogVersion++;}
                 continue;
             }
             int keep=Math.Min(line.Length,8*1024*1024-result.Length);

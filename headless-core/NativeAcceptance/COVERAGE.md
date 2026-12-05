@@ -1545,3 +1545,12 @@ never controls the color. No fixture-injected production incident.
   into another private scope with complete new descendant identities
   and latest confirmed source values, grouped Undo/restart and native
   Build output. This is copy, not qualified-identity-crossing move.
+- `frame-runtime`: actual editor approved native-target Build/Run of
+  original reusable FrameControl/RenderInput/BaseUI/Window/RuntimeBase
+  pack functions, private X11 native window pixel and input assertions
+  (Windows owned-HWND test path), actual completed-frame Pause/Step/
+  Resume, two-second disconnect/reconnect pause, late/stale/unauthorized
+  commands, independent native Views, confirmed editor Save independent
+  of the runtime revision and no warm compiler/DLL/source accesses,
+  graceful native close and owned Stop. No simulated/pixel-mock runtime
+  or claim of embedded browser rendering.

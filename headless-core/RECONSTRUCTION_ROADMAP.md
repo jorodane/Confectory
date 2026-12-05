@@ -3171,3 +3171,40 @@ Final exact-code evidence at `37115616d55f7fc6c20f7245b314c62a03c3ef6a`
   execution and any external service unverified.
 - Remote work/current independently compared identical to pinned
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local commits only.
+
+### Actual native desktop runtime / FrameControl (A13–A14/B08)
+
+The host-owned confirmed Run pipeline now optionally launches the exact
+registered native host target with the original FrameControl v1
+current-user named-pipe capability. The capability is generated after
+the separate host approval, never supplied by a browser or propagated
+to the compiler. The host observes authentic completed-frame
+acknowledgements and exposes Pause/Step/Resume and lease detach/reconnect;
+it does not implement runtime simulation or a GUI renderer. Existing
+native FrameControl Begin/Complete and per-View RenderInput/Window
+providers own callbacks, draw and close/input behavior. Nonparticipating
+runtimes and unapproved/stale/foreign commands cannot become active
+frame controls. Build/startup retains existing timeout; actual runtime
+lifetime remains owned until natural exit, Stop or host shutdown.
+
+NativeAcceptance uses the existing ButtonGame example's ordinary
+BaseUI, Window, RenderInput, FrameControl and RuntimeBase pack contracts
+and existing target implementation selection. A real native Linux
+private authenticated X11 display observes actual rendered button
+pixels, pointer press/release and two independent View/model values.
+The fixture tests actual acknowledged single-draw Step, paused input
+separation, stale/authority refusal, reconnect pause, ordinary Save
+while the runtime remains at its approved old revision, graceful
+closing of one View followed by a single remaining-View Step and final
+native shutdown, and new revision Run with separate owned Stop.
+Original fixture source bytes remain unchanged.
+
+This restores the external native desktop Run screen and input, not
+embedded RunSurface/RunAudio streaming or arbitrary renderer authoring.
+Windows native execution, cross-device/native device targets and
+general interactive renderer lifecycle remain separate acceptance
+gates. Next meaningful runtime feature: use the existing RunSurface
+output contract and its exact bounded native output receipt, with
+owner-only view/read and input command scopes (do not claim an actual
+surface without literal rendered output). Audio and arbitrary target
+launch remain separate.

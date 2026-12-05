@@ -47,6 +47,18 @@ sealed partial class Scenarios
         await p.Wait("editors.get('frame')?.ready===true");
         string Inside(string expression)=>"document.querySelector('iframe[data-project=frame]').contentWindow.eval("+J(expression)+")";
         await p.Fill("document.querySelector('#run-target')",target);
+        // Explicit Build on the same opt-in slot must not launch a runtime
+        // or allocate a frame owner/permission. Its artifact is real.
+        await p.Click("document.querySelector('#build')");
+        await p.Wait("editors.get(selected).jobs.some(j=>j.kind==='build'&&j.state==='awaiting-approval')",120);
+        string buildId=(await p.Eval("editors.get(selected).jobs.find(j=>j.kind==='build'&&j.state==='awaiting-approval').id")).S();
+        var buildReview=await host.Review(buildId);
+        That(!buildReview["frameRuntime"]!.GetValue<bool>()&&!buildReview["execute"]!.GetValue<bool>()&&buildReview["target"].S()==target,"Build was coupled to native Run");
+        await host.Command("approve "+buildId+" "+buildReview["approval"].S());
+        await p.Wait("editors.get(selected).jobs.find(j=>j.id==="+J(buildId)+").state==='completed'",180);
+        await native.Closed(a);await native.Closed(b);
+        var buildReceipt=Parse(File.ReadAllText(Path.Combine(await host.Artifact(buildId),"reconstruction-receipt.json")));
+        That(!buildReceipt["executed"]!.GetValue<bool>()&&buildReceipt["report"]!["includedPacks"]!.AsArray().Any(row=>row.S()=="Confectory.FrameControl"),"Explicit Build artifact was not native pack closure");
         async Task<string> Prepare(int revision)
         {
             await p.Click("document.querySelector('#run')");
@@ -68,7 +80,7 @@ sealed partial class Scenarios
             await p.Wait("!document.querySelector('#frame-controls').hidden");
         }
         await Ready();
-        nint wa=await native.Window(a),wb=await native.Window(b);
+        int pid=await host.FrameProcess(id);nint wa=await native.Window(a,pid),wb=await native.Window(b,pid);
         await native.Paint(wa,0x28465D);await native.Paint(wb,0x28465D);
         async Task<string> Log()=> (await p.Eval("(async()=>{const r=await request('/home/log?job='+encodeURIComponent("+J(id)+"));return r.output||''})()")).S();
         async Task<JsonNode> Actual(string prefix,Func<JsonNode,bool> predicate)
@@ -85,9 +97,9 @@ sealed partial class Scenarios
             }
             throw new InvalidOperationException("Expected actual runtime telemetry was not observed: "+prefix);
         }
-        Task<JsonNode> Score(int view,long score)=>Actual("BUTTON_GAME_UI ",row=>row["view"].I()==view&&row["score"]!.GetValue<long>()==score);
+        Task<JsonNode> Score(int view,long score,long after=0)=>Actual("BUTTON_GAME_UI ",row=>row["view"].I()==view&&row["score"]!.GetValue<long>()==score&&row["frames"]!.GetValue<long>()>=after);
         native.Mouse(wa,true);await native.Paint(wa,0x1A3447);native.Mouse(wa,false);
-        await Score(0,1);await Score(1,0);
+        var clicked=await Score(0,1);await Score(1,0,clicked["frames"]!.GetValue<long>());
         async Task Control(string op,string mode)
         {
             string old=(await p.Eval(Receipt()+".frame")).S();int before=(await p.Eval(Receipt()+".ack")).I();
@@ -122,7 +134,8 @@ sealed partial class Scenarios
                 !text.Split('\n').Any(line=>line.Contains(".dll",StringComparison.OrdinalIgnoreCase)&&line.Contains(tools.Root+Path.DirectorySeparatorChar,StringComparison.Ordinal)),"Ordinary Save accessed compiler, source or project DLL");
         }
         await Control("resume","running");
-        native.Mouse(wb,true);await native.Paint(wb,0x1A3447);native.Mouse(wb,false);await Score(1,1);
+        await Score(1,0,long.Parse(stepped));
+        native.Mouse(wb,true);await native.Paint(wb,0x1A3447);native.Mouse(wb,false);var clickedB=await Score(1,1,long.Parse(stepped));await Score(0,1,clickedB["frames"]!.GetValue<long>());
         await p.Click("document.querySelector('#frame-disconnect')");await p.Wait("!"+Receipt()+".connected");
         await Task.Delay(2600);await p.Click("document.querySelector('#frame-reconnect')");await p.Wait(Receipt()+".connected&&"+Receipt()+".mode==='paused'");
         await Control("step","paused");string one=(await p.Eval(Receipt()+".frame")).S();
@@ -135,12 +148,12 @@ sealed partial class Scenarios
         string artifact=await host.Artifact(id);
         var confirm=Parse(File.ReadAllText(Path.Combine(artifact,"reconstruction-receipt.json")));
         That(confirm["revision"].I()==0&&confirm["report"]!["includedPacks"]!.AsArray().Any(row=>row.S()=="Confectory.RenderInput")&&
-            confirm["report"]!["includedPacks"]!.AsArray().Any(row=>row.S()=="Confectory.BaseUI"),"Native executable closure changed");
-        string oldId=id;id=await Prepare(1);await Ready();await native.Window(a);await native.Window(b);
+            confirm["report"]!["includedPacks"]!.AsArray().Any(row=>row.S()=="Confectory.BaseUI")&&confirm["report"]!["includedPacks"]!.AsArray().Any(row=>row.S()=="Confectory.FrameControl"),"Native executable closure changed");
+        string oldId=id;id=await Prepare(1);await Ready();pid=await host.FrameProcess(id);await native.Window(a,pid);await native.Window(b,pid);
         var old=await p.Eval("(async()=>{const r=await fetch('/home/frame',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(oldId)+",operation:'pause',epoch:null,sequence:0,ack:0})});return r.status})()");
         That(old.I()==409,"Old native job regained control");
         await p.Click("document.querySelector('#stop')");await p.Wait(Job()+".state==='cancelled'",120);await native.Closed(a);await native.Closed(b);
-        That(Frames(store).Count==1&&host.Results==1,"Frame control wrote project data or stopped run claimed success");
+        That(Frames(store).Count==1&&host.Results==2,"Frame control wrote project data or stopped run claimed success");
         Same(source,original);
         pass("actual approved native FrameControl/RenderInput/BaseUI desktop Build/Run, rendered button and independent native input, real Pause/Step/Resume and lease reconnect, revision-isolated Save, graceful native window close and owned Stop");
     }

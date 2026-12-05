@@ -136,7 +136,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <script>
 const $=id=>document.getElementById(id);
 let homeToken='',homeCatalog=null,selected=null,opening=new Set(),statusTimer=null,statusEpoch=0,renderedLogKey='';
-const editors=new Map(),jobLogs=new Map(),finalJobLogs=new Set();
+const editors=new Map(),jobLogs=new Map(),finalJobLogs=new Set(),jobLogVersions=new Map();
 let backgroundTimer=null,backgroundBusy=false,stagePanelJob=null;
 function status(message){$('status').textContent=message}
 function button(text,action){const b=document.createElement('button');b.textContent=text;b.onclick=action;return b}
@@ -484,12 +484,12 @@ async function refreshStatus(id,epoch){
       if(editor.participantsOpen&&participantEpoch===editor.participantEpoch&&!editor.participantSending)editor.participants=participants;
     }
     const active=activeJob(editor);
-    if(editor.logs&&active?.kind==='frame'){
-      const log=await request('/home/log?job='+encodeURIComponent(active.id));jobLogs.set(active.id,log.output||'');
+    if(editor.logs&&active?.kind==='frame'&&jobLogVersions.get(active.id)!==active.logVersion){
+      const log=await request('/home/log?job='+encodeURIComponent(active.id));jobLogs.set(active.id,log.output||'');jobLogVersions.set(active.id,log.logVersion);
     }
     const finished=editor.jobs.filter(job=>['completed','failed','cancelled'].includes(job.state)&&!finalJobLogs.has(job.id));
     for(const job of finished){const log=await request('/home/log?job='+encodeURIComponent(job.id));jobLogs.set(job.id,log.output||'');finalJobLogs.add(job.id)}
-    while(jobLogs.size>64){const old=jobLogs.keys().next().value;jobLogs.delete(old);finalJobLogs.delete(old)}
+    while(jobLogs.size>64){const old=jobLogs.keys().next().value;jobLogs.delete(old);finalJobLogs.delete(old);jobLogVersions.delete(old)}
     if(selected===id&&epoch===statusEpoch)renderProject(editor);
   }catch(error){if(selected===id&&epoch===statusEpoch)status(error.message)}
   finally{if(selected===id&&epoch===statusEpoch)statusTimer=setTimeout(()=>refreshStatus(id,epoch),800)}

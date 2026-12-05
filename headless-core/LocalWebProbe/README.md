@@ -5910,3 +5910,67 @@ or renaming source. General mixed graph mutations and cross-scope
 data/return/reference remaps remain unsupported. Existing route/enum
 edit controls remain separate, and do not quietly bypass an active
 transfer.
+
+### Approved native desktop FrameControl Run
+
+A selected host-only LocalProjectHome catalog entry may opt into the
+original native cooperative execution capability with
+`"frameRuntime":true`. Its ordinary explicit Run uses the registered
+native host target (Linux `linux`, Windows `windows`). Build remains
+non-executing. The same confirmed snapshot, target, authored-source
+proof and separate host-console approval are required; the approval
+includes frame Runtime mode. Browser-supplied process paths, launch
+environment, capabilities and shell commands are not accepted.
+Existing non-participating project Run and explicit Stage mode remain
+separate.
+
+The actual built executable receives a new random current-user named
+pipe, secret and execution handle, and its existing registered
+`Confectory.FrameControl` pack opens the channel if the runtime
+participates. The exact v1 client verifies request nonce, runtime
+epoch, ordered command/acknowledgement, completed frame, pending action
+and one-frame Step receipt. No automatic command replay or local
+counter presents a fake completion. The build worker removes the
+capability before invoking the compiler and supplies it only to the
+approved executable. Linux uses an exclusively created short private
+IPC directory; Windows uses the original current-user named-pipe
+identity. Cleanup checks the owned Linux directory identity and socket
+type; ambiguous evidence is not removed.
+
+The project Run panel controls Pause, Step, Resume, Disconnect and
+Reconnect via host-only operations bound to the exact live job and
+last shown epoch/sequence/ack. Existing status polling observes the
+real runtime; loss of observation permits the original two-second
+lease to pause at its next cooperative boundary. Reconnect observes
+the same epoch and never resumes or replays a previous command.
+A runtime that never opens FrameControl does not advertise a fake
+frame or successful control. Stop still cancels only the owned job
+tree; the native process can also close its own windows and return
+normally. The four-minute existing timeout covers build/startup;
+after the owned runtime starts, the job awaits actual exit or
+explicit Stop/host shutdown rather than terminating on a fixed
+frame timeout. Bounded logs are escaped text, separate from the
+authenticated frame protocol and final receipt.
+
+Rendering and input run in the executable's actual platform windows.
+The original `RenderInput`, `Window`, `BaseUI`, RuntimeBase and
+FrameControl functions/providers remain ordinary registered pack
+contracts and target-selected implementations. The host does not
+render a game, route arbitrary browser input to an OS window, or
+invent simulation updates. Ordinary project Save remains separate
+from the runtime's pinned confirmed revision and compiler. Closing
+one runtime-native window does not dispose a different runtime View
+or close an editor window.
+
+NativeAcceptance `--section=frame-runtime` admits a disposable
+real-format copy of the repository's original ButtonGame example and
+exact native packs, with uniquely named owned test windows and an
+independent editor data fixture. Linux verification uses an
+authenticated local Xorg dummy display (no TCP), actual X11 drawing
+pixels and XTest pointer input. Windows test code addresses only the
+exact owned HWND/process using native messages and GDI pixel reads;
+it needs an interactive native desktop. A cross-build is not a
+Windows execution claim. Embedded RunSurface streaming, audio,
+native device/mobile targets, and general platform renderer editing
+remain separate milestones. This is a capability boundary for
+explicitly trusted local code, not a sandbox for untrusted code.

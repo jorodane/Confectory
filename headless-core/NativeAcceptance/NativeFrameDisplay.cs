@@ -32,6 +32,7 @@ sealed class NativeFrameDisplay : IAsyncDisposable
     [DllImport("libXtst.so.6")] static extern int XTestFakeButtonEvent(IntPtr d,uint button,int down,nuint delay);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowW(string? titleClass,string title);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr window,IntPtr dc);
@@ -113,10 +114,10 @@ sealed class NativeFrameDisplay : IAsyncDisposable
         }
         finally{if(children!=IntPtr.Zero)XFree(children);}
     }
-    public async Task<nint> Window(string title)
+    public async Task<nint> Window(string title,int pid)
     {
         var clock=Stopwatch.StartNew();
-        while(clock.Elapsed.TotalSeconds<20){var w=Find(title);if(w!=0){owned.Add(w);return w;}await Task.Delay(50);}
+        while(clock.Elapsed.TotalSeconds<20){var w=Find(title);if(w!=0){if(OperatingSystem.IsWindows()){That(GetWindowThreadProcessId(w,out uint actual)!=0&&actual==pid,"Native HWND is not the owned runtime process");}owned.Add(w);return w;}await Task.Delay(50);}
         throw new TimeoutException("Exact native test window unavailable: "+title);
     }
     public async Task Closed(string title)

@@ -19,6 +19,26 @@ internal sealed class OwnedFrameControl : IDisposable
     readonly string handle=Guid.NewGuid().ToString("N"),secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     readonly string pipe;
     readonly string? directory;
+    readonly FileIdentity? directoryIdentity;
+    [StructLayout(LayoutKind.Explicit,Size=256)]
+    struct FileIdentity
+    {
+        [FieldOffset(0)] public uint Mask;
+        [FieldOffset(16)] public uint Links;
+        [FieldOffset(20)] public uint Uid;
+        [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public ulong Inode;
+        [FieldOffset(136)] public uint DeviceMajor;
+        [FieldOffset(140)] public uint DeviceMinor;
+    }
+    [DllImport("libc",EntryPoint="statx")] static extern int Stat(int fd,string path,int flags,uint mask,out FileIdentity result);
+    [DllImport("libc",EntryPoint="geteuid")] static extern uint EffectiveUid();
+    static FileIdentity ObserveIdentity(string path)
+    {
+        if(Stat(-100,path,0x100,0x7ff,out var status)!=0||(status.Mask&0x10f)!=0x10f||status.Uid!=EffectiveUid())
+            throw new IOException("Unexpected frame IPC owner or identity");
+        return status;
+    }
     string runtime="",sentAction="";
     long frame,requestedFrame;
     int sent,ack;
@@ -41,7 +61,7 @@ internal sealed class OwnedFrameControl : IDisposable
                 throw new IOException("Private frame IPC directory unavailable");
             byte[] template=Encoding.UTF8.GetBytes(root+"/cf-frame-XXXXXX\0");
             if(CreatePrivateDirectory(template)==IntPtr.Zero)throw new IOException("Private frame IPC directory creation failed");
-            directory=Encoding.UTF8.GetString(template,0,template.Length-1);pipe=Path.Combine(directory,"control");
+            directory=Encoding.UTF8.GetString(template,0,template.Length-1);pipe=Path.Combine(directory,"control");directoryIdentity=ObserveIdentity(directory);
         }
         else if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Native desktop frame ownership required");
     }
@@ -53,8 +73,21 @@ internal sealed class OwnedFrameControl : IDisposable
     }
     public static void RemoveAmbient(ProcessStartInfo start)
     {
-        foreach(string key in start.Environment.Keys.Where(key=>key.StartsWith("CONFECTORY_FRAME_",StringComparison.Ordinal)).ToArray())
+        foreach(string key in start.Environment.Keys.Where(key=>key.StartsWith("CONFECTORY_FRAME_",OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)).ToArray())
             start.Environment.Remove(key);
+    }
+    // The approved builder never needs a runtime capability. Consume
+    // the three host-owned values in the isolated build child, remove
+    // ambient launch state, and pass them only to the actual executable.
+    public static Dictionary<string,string> TakeLaunchEnvironment()
+    {
+        var names=new[]{"CONFECTORY_FRAME_PIPE","CONFECTORY_FRAME_SECRET","CONFECTORY_FRAME_HANDLE"};
+        var result=names.ToDictionary(key=>key,key=>Environment.GetEnvironmentVariable(key)??"",StringComparer.Ordinal);
+        foreach(string key in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(key=>key.StartsWith("CONFECTORY_FRAME_",OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)).ToArray())
+            Environment.SetEnvironmentVariable(key,null);
+        if(result[names[0]].Length is <1 or >100||result[names[1]].Length!=64||!result[names[1]].All(Uri.IsHexDigit)||!Id(result[names[2]]))
+            throw new InvalidDataException("Explicit native frame launch capability required");
+        return result;
     }
     static bool Id(string value)=>value.Length==32&&value.All(Uri.IsHexDigit);
     object StatusLocked()=>new{available=latest is not null,connected=!disposed&&attached&&reason==""&&latest?["connected"]?.GetValue<bool>()==true,
@@ -103,7 +136,7 @@ internal sealed class OwnedFrameControl : IDisposable
             string completed=reply["frame"]?.GetValue<string>()??"";
             if(!long.TryParse(completed,NumberStyles.None,CultureInfo.InvariantCulture,out long nextFrame)||nextFrame.ToString(CultureInfo.InvariantCulture)!=completed||
                 reply["version"]?.GetValue<int>()!=1||reply["request"]?.ToString()!=nonce||reply["handle"]?.ToString()!=handle||
-                !Id(epoch)||runtime!=""&&runtime!=epoch||nextAck<ack||nextAck>sent||nextFrame<frame||pending!=0&&pending!=sent||
+                !Id(epoch)||runtime!=""&&runtime!=epoch||nextAck<ack||nextAck>sent||nextFrame<frame||pending!=0&&(pending!=sent||pending<=nextAck)||
                 reply["mode"]?.ToString() is not ("running" or "paused")||reply["connected"]?.GetValue<bool>()!=true||
                 pending!=0&&reply["action"]?.ToString()!=sentAction||
                 nextAck>ack&&(reply["action"]?.ToString()!=sentAction||reply["outcome"]?.ToString() is not ("applied" or "interrupted"))||
@@ -124,12 +157,20 @@ internal sealed class OwnedFrameControl : IDisposable
             {
                 // Only our exclusively created directory/socket. Do not
                 // broadly remove an unknown occupant or a changed link.
-                if(new DirectoryInfo(directory).LinkTarget is null&&Directory.Exists(directory))
+                if(!Directory.Exists(directory))return;
+                var observed=ObserveIdentity(directory);
+                if(directoryIdentity is not { } original||observed.Inode!=original.Inode||observed.DeviceMajor!=original.DeviceMajor||
+                    observed.DeviceMinor!=original.DeviceMinor||(observed.Mode&0xf000)!=0x4000||(observed.Mode&0x3f)!=0)
+                    throw new IOException("Private frame IPC directory identity changed");
+                var entries=Directory.GetFileSystemEntries(directory);
+                if(entries.Length>1||entries.Any(path=>path!=pipe))throw new IOException("Unexpected private frame IPC occupant");
+                if(entries.Length!=0)
                 {
-                    var entries=Directory.GetFileSystemEntries(directory);
-                    if(entries.All(path=>path==pipe)&&new FileInfo(pipe).LinkTarget is null)
-                    {if(entries.Length!=0)File.Delete(pipe);Directory.Delete(directory);}
+                    var socket=ObserveIdentity(pipe);
+                    if((socket.Mode&0xf000)!=0xc000||socket.Links!=1)throw new IOException("Unexpected frame IPC socket identity");
+                    File.Delete(pipe);
                 }
+                Directory.Delete(directory);
             }
         }
     }
