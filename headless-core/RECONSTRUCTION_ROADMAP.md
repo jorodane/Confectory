@@ -2166,3 +2166,36 @@ transaction or global group Undo is claimed.
   contracts, not a general code execution service. The unresolved
   mod-loader policy and Internet/live provider paths are not filled
   by this local milestone.
+
+Milestone verification for `bcc5f1832d1f259ed96961859123343478b8484d`:
+final focused Linux Chromium sections:
+- InstantTable 1 PASS, 32.2 s, `/tmp/confectory-native-approved-50fb42e2c10843b980b1bd92bd59518c`.
+- Semantic navigation/map actual pointer and Shift gesture 1 PASS,
+  73.0 s, `/tmp/confectory-native-approved-49b3244b00814e338dd32d35c02dca86`.
+- Compound paths 1 PASS, 43.8 s, `/tmp/confectory-native-approved-0cf9c4a596be4729ba022c3f0cb43b27`.
+- Reference lifetime 1 PASS, 26.4 s, `/tmp/confectory-native-approved-854b6d4e65f747ab8522364691965813`.
+
+Initial focus attempts exposed waits before cancellation/projection
+delivery and a stale compiled server binary built while the response
+contract was being edited. The latter's actual HTTP receipt still had
+the old cursor-only shape; exact current build and observable wait
+conditions resolved them. Final group test proves two native roots
+and two changed named members in one durable frame, rejecting peer
+member overlap, stale member revision and invalid second-root value
+without partial confirmation; independently confirmed member value
+retained in the reconstructed native catalog. Map tests verify separate
+classification/Variation and directly related objects, real drag,
+pan, wheel and Shift hover, local-only positions and same-tab restore.
+
+Final uninterrupted Linux NativeAcceptance **89 PASS, 3399.2 s**;
+`/tmp/confectory-native-approved-b0a7572a512149bfbaad4f92e9e77cba/status.json`
+and `integrated-performance.json` in that directory.
+Ordinary single-field Save syscall audit confirms no compiler process,
+project DLL or original-source opens after readiness. All four win-x64
+cross-builds passed without warnings/errors; native Windows is not
+claimed. Integrated 15/405-object median warm reopen 5.95/4.75 ms,
+durable ack 10.5/8.7 ms (p95 1419/1796.4 ms), six parallel editable
+97.8/107.3 ms, peer visible 143.45/156.8 ms and 226 B frames. This is
+the ordinary-edit regression, not a structured group/map performance
+benchmark; no additional throughput inference. Owned child residue
+zero. Remote `work/current` still `00ae4630`, verified read-only; no push.
