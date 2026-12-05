@@ -4618,3 +4618,72 @@ The other focused regressions passed:
   `/tmp/confectory-native-approved-695339561fbb486db539a08dd2bfadfb/status.json`.
 The final changed LocalWebProbe win-x64 cross-build again succeeded
 with zero warnings/errors (`/tmp/confectory-migration-final-winx64.log`).
+
+### Two approved compiled renderer packs: ElementView and BaseUI forms
+
+Extends (does not replace) the compiled ElementView lifecycle from
+`a093bdb5` and its non-blocking preload. The same explicitly approved
+client bundle now includes the repository's original native
+`Confectory.BaseUI::Grid` and `Stack` functions. Both are pure bounded
+logical geometry contracts. The native Builder plan proves those precise
+providers and refuses unexpected BaseUI/RuntimeBase implementation reach.
+No project source or renderer code from the browser is admitted.
+The new v2 approval fingerprint includes the original pack bytes,
+client adapter and dependencies; old v1 approval is not valid for it.
+
+The existing inert View declaration metadata can now select the bounded
+host adapters `base-ui-grid` and `base-ui-stack`, including an inherited
+direct dependency View template. These are explicit adapter identifiers,
+not a generic new pack ABI or permission to execute a function by name.
+The layout call receives width and visible canonical field count only.
+Native logical rectangles determine actual column widths and lane
+positions; the browser's ordinary controls supply text measurement and
+adaptive heights. Grid chooses one or two columns as width permits;
+Stack uses vertical order. The controls are the genuine canonical
+property fields (or their existing same-draft aliases), with exactly the
+existing typed validation, dirty tracking, proposal/rebuttal and Save.
+Each window has independent local layout state/observer. A layout
+change or close restores prior styles and preserves shared inputs.
+Binding, resize and window layout do not create a server subject;
+unavailable/unapproved/over-bound layouts retain Universal controls.
+
+Actual explicit BrowserWasm preparation produced a v2 matching bundle:
+192 resources, 29,092,491 bytes, digest
+`1e80d5bb94084f43792f4d3ebaddc1fa151b3d173f013d987ecf91d13f7139a2`.
+The first two-pack C# NativeAcceptance run (same optional
+`compiled-element-view` section) passed both scenarios in 84.6s
+with ten owned descendants reaped and zero remaining. It includes
+actual native ElementView handles and BaseUI rectangle-to-DOM
+placement, readonly and peer rights, inherited View template, View
+metadata switching, close/reopen sharing int/string/bool drafts with
+card/stack forms, same-layout geometry reuse on ordinary edit, exact
+journal frames, restart and explicit Build/Run. The Linux warm trace
+still asserts zero original source, compiler and project DLL access;
+source bytes are independently compared. Existing card preparation
+test observed 1.710s throttled preparation, 87.5ms ready first View and
+42.7ms warm second View (one run, not a timing guarantee).
+Evidence: `/tmp/confectory-native-approved-ef499ad1892242e883fd0670e11cfb1e/status.json`
+and `elementview-performance.json` in that directory.
+
+Not a general arbitrary compiled custom View: native composed
+module-owned control trees, declarative field selection/typed control
+slots, host permission and lifecycle interface for previously unknown
+pack renderers, IME/accessibility/actual native text metrics and
+pack-specific event adapters require explicit existing or extended
+contracts. No arbitrary source execution or invented renderer ABI is
+enabled. Next candidate is a known existing native View contract
+from a distinct pack (e.g. native InstantTable borrowed schema
+projection after exact adapter proof), not automatic execution of
+any `editorWindow` string. Native Windows runtime remains unverified.
+
+Final extended two-pack browser run also explicitly verifies primary
+canonical control identity across native/Universal switching and
+host approval withdrawal after restart, with all existing fields
+retained in restored forms. Result: 2 PASS / 88.8s, 11 descendants
+reaped, zero remaining; evidence
+`/tmp/confectory-native-approved-eac556678e614ff1b7c3d174b833e730/status.json`.
+The original ElementView timings from that run were 1.879s
+throttled preparation, 79.2ms first already-prepared View, 33.1ms
+warm second View; 27,050,368 transferred bytes. These timings are
+specific to the existing ElementView test, not a BaseUI benchmark
+or Windows claim.

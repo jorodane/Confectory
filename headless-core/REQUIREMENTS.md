@@ -219,3 +219,14 @@ browser path authority, implicit execution, server draft comparison,
 or ordinary Save source scans/compiler/DLL work. Native host picker,
 production authentication, runtime window/frame/graphics/live logs,
 artifact cleanup and native Windows execution remain separate.
+
+**Approved compiled pack View forms (partial):** the optional v2
+ElementView client bundle links two actual native pack providers:
+ElementView's reusable borrowed card/table and BaseUI's bounded pure
+Grid/Stack lane geometry. Explicit inert View settings or a registered
+template can select the permitted host layout adapter; actual typed
+property controls share one canonical client draft and ordinary
+confirmed Save. No per-window compilation, user-defined code loading,
+source access or model duplication; private placement and close/restore
+remain local. Arbitrary composed native control modules, generalized
+pack renderer ABI and native Windows/IME verification remain incomplete.

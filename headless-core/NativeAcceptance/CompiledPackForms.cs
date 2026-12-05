@@ -56,6 +56,14 @@ sealed partial class Scenarios
             That((await p.Eval("availableProjectViews().some(v=>v.id==="+J(grid)+"&&v.template==="+J(template)+")&&!availableProjectViews().some(v=>v.id==="+J(unsupported)+")"))!.GetValue<bool>(),"Native pack template or arbitrary renderer boundary differs");
             That((await limited.Eval("nativeFormViews.size===0&&!nativeElementViewRuntime&&projectViews.length===0"))!.GetValue<bool>(),"Scoped client admitted hidden View execution");
             await p.Open(obj);await q.Open(obj);await r.Open(obj);await p.Open(other);
+            string canonical="windows.get("+J(obj)+")",primary="nativeFormViews.get("+canonical+")";
+            await p.Eval("window.originalPackField="+Page.State(obj,"Count")+".input");
+            await p.Click("document.querySelector('#project-views')");
+            await p.Click("document.querySelector('[data-project-view="+J(grid)+"]')");
+            await p.Wait(primary+"?.result?.provider==='Confectory.BaseUI'");
+            That((await p.Eval(Page.State(obj,"Count")+".input===window.originalPackField"))!.GetValue<bool>(),"Primary pack form replaced canonical controls");
+            await p.Click(canonical+".viewToolbar.querySelector('[data-universal-view]')");
+            await p.Wait("!"+primary+"&&!"+canonical+".properties.dataset.nativeForm&&"+Page.State(obj,"Count")+".input===window.originalPackField");
             await Monitor(p);await Monitor(q);
             long offset=server.Trace is null?0:new FileInfo(server.Trace).Length;
             int before=(await p.Eval("recorded.length")).I();
@@ -106,6 +114,23 @@ sealed partial class Scenarios
             await p.Wait("viewInstances.size===4&&nativeFormViews.size===3&&nativeElementViews.size===1&&"+Form(g)+"?.result?.mode==='stack'",120);
             await p.Wait(Mirror(g,"Count")+".input.value==='42'&&"+Mirror(s,"Name")+".input.value==='Local name'&&"+Mirror(isolated,"Count")+".input.value==='4'");
             That((await p.Eval(Row(g)+".source==="+Row(s)+".source&&"+Row(s)+".source==="+Row(c)+".source"))!.GetValue<bool>(),"Restored pack views duplicated a canonical model");
+        }
+        // Withdrawal of the host's exact executable approval must clear
+        // the BaseUI placement as well as ElementView handles, preserving
+        // the confirmed canonical controls and restored window instances.
+        await p.Wait("!connected");
+        string bundle=Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE")!,
+            rendererDigest=Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE_DIGEST")!;
+        Environment.SetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE",null);
+        ProbeServer without;
+        try{without=await tools.Server(source,store,digest,resume:true,port:port,trace:true);}
+        finally{Environment.SetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE",bundle);}
+        await using(without)
+        {
+            await p.Login(without.Token("writerA"));
+            await p.Wait("viewInstances.size===4&&!nativeElementViewRuntime&&nativeFormViews.size===0&&nativeElementViews.size===0");
+            await p.Wait(Mirror(g,"Count")+".input.value==='42'&&!"+Row(g)+".properties.dataset.nativeForm&&!"+Mirror(g,"Count")+".input.disabled");
+            That((await p.Eval("(async()=>{const result=await fetch('/renderer/elementview/"+rendererDigest+"/app.js');return result.status})()")).I()==404,"Withdrawn native renderer was still served");
         }
         var receipt=await Build(store,4,digest,"portable");
         try{That(receipt["executed"]!.GetValue<bool>(),"Explicit confirmed project Build/Run did not consume native View metadata");}

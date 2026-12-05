@@ -1736,3 +1736,26 @@ restore both groups with a later independent data change preserved.
 
 These are focused Linux browser/real native Build tests, not a new
 full-suite or Windows native result.
+
+#### Approved BaseUI typed form renderer
+
+The existing optional `compiled-element-view` section now also
+runs `CompiledPackForms` against the same explicitly prepared v2
+artifact containing actual native ElementView and BaseUI Grid/Stack
+providers. The browser tests inspect the original native rectangle
+output and actual DOM field coordinates, use a dependency-provided
+View template and direct View selector, preserve primary canonical
+input identity on Universal fallback, synchronize int/string/bool
+edits across separate windows, preserve independent object and peer
+values, refuse hidden/readonly targets, switch renderer by real
+confirmed View settings, close/reopen/restore and withdraw approval
+without losing canonical fields. No local input is submitted before
+Save negotiation; Linux warm trace checks zero original-source,
+compiler and project DLL access. Exact native Build/Run is separate.
+Unknown arbitrary executable renderer values are not accepted.
+
+Final focused Linux run with the v2 bundle: **2 PASS / 88.8s**,
+11 owned descendants reaped, zero remaining. Evidence:
+`/tmp/confectory-native-approved-eac556678e614ff1b7c3d174b833e730/status.json`.
+Windows native runtime, general arbitrary custom pack widgets and
+complete cumulative regression are not verified by this run.
