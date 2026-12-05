@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/VerifiedWorkerContest.cs" Link="VerifiedWorkerContest.cs" />
     <Compile Include="../Shared/WindowsOwnedFile.cs" Link="WindowsOwnedFile.cs" />
     <Compile Include="../Shared/StageInteractiveAdapter.cs" Link="StageInteractiveAdapter.cs" />
   </ItemGroup>

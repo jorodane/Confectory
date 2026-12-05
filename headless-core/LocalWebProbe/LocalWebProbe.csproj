@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <Compile Include="../Shared/VerifiedWorkerContest.cs" Link="VerifiedWorkerContest.cs" />
     <ProjectReference Include="../LegacyFormat/LegacyFormat.csproj" />
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />

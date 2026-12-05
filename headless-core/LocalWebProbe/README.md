@@ -5589,3 +5589,40 @@ retain text/metadata/download behavior. Guest and uncatalogued
 resource access remains denied. Semantic Finder assets are not
 inferred from filenames, and no unsupported object-to-preview
 mapping or broader guest asset permission is introduced.
+
+#### Actual collaborative conflict cases and explicit human handoff
+
+An authorized writer's existing negative vote on an independent
+existing primitive scalar cancels that original proposal and
+opens a bounded current-session case in the battle/negotiation
+log. The original author/rebutter are participants; an outstanding
+original voter with a local overlap may join or explicitly pass.
+A late ordinary pass/negative vote only completes the invitation;
+two distinct participants are conflict, three or more clash.
+Parties can select the same next author including that person's
+explicit acceptance. This is no lock, no write privilege elevation
+and no automatic commit. The selected actor may choose the case's
+explicit fresh-proposal action; existing normal permission, exact
+base, dependency and current peer vote checks stay in force.
+A previously yielding client auto-passes only its unchanged local
+net-draft signature for that one exact selected handoff; later
+input changes present a normal fresh overlap decision. The local
+signature is never transmitted or saved on the host. Original and
+unrelated drafts are not discarded. A case is not the source of
+the confirmed value: the ordinary journal result supplies it.
+
+The current scope excludes structural/group/Worker review
+handoff, durable case restoration or arbitration policy. Revoked/
+disconnected participants and changed bases make the agreement
+unusable; the case view cannot grant power across sessions.
+Worker-only 10-turn/HP result rules are separately pure verified
+input logic, not connected to a live Worker scoring source.
+No health is generated for a human or a demonstration provider.
+
+The issue inbox additionally lists actual owner failed Build/Run
+jobs from Home. Its critical/high/normal/low filters and explicit
+acknowledge/ignore/reopen act on observed issue presentation; a
+disposition on a historical failed job is not source repair or
+a job retry. Existing Worker approval and overlap choices remain
+actual operations that cannot be dismissed by changing a filter.
+The failure's Logs action opens the existing exact host job record.

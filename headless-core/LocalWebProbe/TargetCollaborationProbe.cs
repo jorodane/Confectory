@@ -55,6 +55,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<string, Session> sessions = new(StringComparer.Ordinal);
     readonly Dictionary<string, Proposal> proposals = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, string> pending = [];
+    readonly Dictionary<string,HumanNegotiation> negotiations=new(StringComparer.Ordinal);
     readonly Dictionary<string,WorkerScalarReview> workerReviews=new(StringComparer.Ordinal);
     readonly ConfirmedPublicProjection? publicProjection;
     readonly object projectionMaintenanceGate=new();
@@ -97,7 +98,25 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public HashSet<string> YogiSeen { get; } = new(StringComparer.Ordinal);
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null,TargetBasis[]? saveGroup=null,long? undoRevision=null)
+    // Human conflict after a real veto. Only target identity, revision,
+    // participant identities and explicit choices; never a proposed value.
+    // The previous proposal has already been cancelled. This is not a lock
+    // and cannot supply a journal commit or grant new project permissions.
+    sealed class HumanNegotiation(Proposal p,Session responder)
+    {
+        public string Id{get;}=p.Id;
+        public RevisionTarget Target{get;}=p.Target;
+        public long Version{get;}=p.Version;
+        public long ObservedAt{get;}=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        public Dictionary<string,Session> Members{get;}=new(StringComparer.Ordinal){{p.Author.Role.Name,p.Author},{responder.Role.Name,responder}};
+        public Dictionary<string,Session> Invited{get;}=new(StringComparer.Ordinal);
+        public Dictionary<string,string> Choices{get;}=new(StringComparer.Ordinal);
+        public string State{get;set;}="open";
+        public string? Winner{get;set;}
+        public long? ConfirmedRevision{get;set;}
+        public bool Terminal=>State is "withdrawn" or "stale" or "cancelled" or "committed";
+    }
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null,TargetBasis[]? saveGroup=null,long? undoRevision=null,string? negotiationId=null)
     {
         public string Id { get; } = id;
         public RevisionTarget Target { get; } = target;
@@ -108,6 +127,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public WorkerScalarReview? WorkerReview{get;}=workerReview;
         public TargetBasis[]? SaveGroup{get;}=saveGroup;
         public long? UndoRevision{get;}=undoRevision;
+        public string? NegotiationId{get;}=negotiationId;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
@@ -117,10 +137,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ProposeRequest([property: JsonRequired] string Id, [property: JsonRequired] string Field,
-        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null,TargetBasis[]? SaveGroup=null,long? UndoRevision=null);
+        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null,TargetBasis[]? SaveGroup=null,long? UndoRevision=null,string? Negotiation=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record VoteRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] bool Approve);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record NegotiationRequest([property:JsonRequired]string Case,[property:JsonRequired]string Action,
+        [property:JsonRequired]string Id,[property:JsonRequired]string Field,[property:JsonRequired]long Version,string? Candidate=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record SubmitRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null);
@@ -640,6 +663,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(session.Role.Write)
             foreach(var proposal in proposals.Values.Where(p=>p.Author==session||NegotiationOverlap(session.Role,p)).ToArray())Cancel(proposal);
         sessions.Remove(session.Id);
+        foreach(var c in negotiations.Values.Where(c=>!c.Terminal&&(c.Invited.ContainsKey(session.Id)||c.Members.Values.Contains(session))).ToArray())
+        {c.State="stale";NotifyNegotiation(c);}
     }
     IResult Disconnect(Session session)
     {
@@ -725,6 +750,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     object Metadata(Proposal p,string kind,bool vote=false)
     {
+        if(p.NegotiationId is not null&&kind=="proposal")return new
+        {kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,participant=p.Author.Role.Name,vote,negotiation=p.NegotiationId};
         if (p.Basis.Length == 0 && p.Affected.Length==0) return new
         {
             kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
@@ -751,6 +778,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     void Cancel(Proposal p)
     {
         foreach(var session in Viewers(p))EmitProposal(session,p,Metadata(p,"cancelled"));
+        FinishNegotiation(p,null);
         Finish(p);
     }
     void Ready(Proposal p) => EmitProposal(p.Author,p,Metadata(p,"ready"));
@@ -1582,7 +1610,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult ProposeTableGroup(Session author,ProposeRequest input)
     {
         var group=input.SaveGroup!;
-        if(input.WorkerReview is not null||group.Length is <2 or >64||input.Basis?.Length>64||
+        if(input.Negotiation is not null||input.WorkerReview is not null||group.Length is <2 or >64||input.Basis?.Length>64||
             group.Any(item=>item is null)||group[0]!=new TargetBasis(input.Id,input.Field,input.Version)||
             group.Select(item=>new RevisionTarget(item.Id,item.Field)).Distinct().Count()!=group.Length)
             return Results.BadRequest(new{error="Exact independent group required"});
@@ -1654,9 +1682,19 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 (review?.Proposal.Group is not null||other.WorkerReview?.Proposal.Group is not null)&&
                 affected.Any(item=>other.Affected.Any(o=>item.Id==o.Id&&item.Field==o.Field))))
             return Results.Conflict(new {error="Choose approval or rebuttal on the open proposal",code="active_target_conflict"});
+        HumanNegotiation? handoff=null;
+        if(input.Negotiation is not null)
+        {
+            if(input.WorkerReview is not null||!negotiations.TryGetValue(input.Negotiation,out handoff)||
+                handoff.Target!=target||handoff.Version!=input.Version||handoff.State!="agreed"||
+                handoff.Winner!=author.Role.Name||handoff.Members.GetValueOrDefault(author.Role.Name)!=author||
+                !NegotiationCurrent(handoff))
+                return Results.Conflict(new{error="Exact current negotiated handoff unavailable",code="negotiation_stale"});
+        }
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
-            Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected,review);
+            Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected,review,negotiationId:handoff?.Id);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
+        if(handoff is not null){handoff.State="proposed";NotifyNegotiation(handoff);}
         foreach(var recipient in Viewers(p).Where(s=>s!=author))
             EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
         if(p.Awaiting.Count==0)Ready(p);
@@ -1667,6 +1705,101 @@ internal sealed class TargetCollaborationProbe : IDisposable
         blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
         (p.WorkerReview?.Proposal.Group is not null?workerReviews.ContainsKey(p.WorkerReview.Id)&&CurrentWorker(p.WorkerReview.Proposal,p.WorkerReview.Deltas):Affected(p.Target).SequenceEqual(p.Affected)) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null));
+    // The first implemented transfer is an existing, independent primitive
+    // scalar. Structural and Worker-review proposals retain their existing
+    // atomic rejection and review boundary; no invented authority.
+    bool NegotiableScalar(RevisionTarget target)=>integrated&&journal.Contains(target)&&
+        descriptors.TryGetValue(target,out var field)&&field.Writable&&field.Type is "int" or "string" or "bool"&&
+        field.EnumId is null&&field.ReferenceSchema is null&&field.ReferenceKind is null&&
+        Basis(target).Length==0&&Affected(target).Length==0;
+    bool NegotiationVisible(HumanNegotiation c,Session session)=>FullRole(session.Role)&&session.Role.Write&&CanReceive(session.Role,c.Target)&&
+        (c.Members.GetValueOrDefault(session.Role.Name)==session||c.Invited.GetValueOrDefault(session.Id)==session);
+    bool NegotiationCurrent(HumanNegotiation c)
+    {
+        if(c.Terminal||c.State=="proposed"||journal.IsUncertain||Version(c.Target)!=c.Version||!NegotiableScalar(c.Target)||
+           c.Members.Values.Concat(c.Invited.Values).Any(s=>sessions.GetValueOrDefault(s.Id)!=s||!MayWrite(s,c.Target)))
+            return false;
+        return true;
+    }
+    void ObserveNegotiation(HumanNegotiation c)
+    {
+        if(!c.Terminal&&c.State!="proposed"&&!NegotiationCurrent(c)){c.State="stale";NotifyNegotiation(c);}
+    }
+    void NotifyNegotiation(HumanNegotiation c)
+    {
+        foreach(var s in c.Members.Values.Concat(c.Invited.Values).Distinct())
+            if(sessions.ContainsKey(s.Id)&&NegotiationVisible(c,s))
+                Enqueue(s,c.Target,new{kind="negotiation",id=c.Target.ObjectId,field=c.Target.FieldId,version=c.Version,
+                    @case=c.Id,invited=c.Invited.ContainsKey(s.Id),state=c.State});
+    }
+    void OpenNegotiation(Proposal p,Session voter)
+    {
+        if(p.WorkerReview is not null||p.SaveGroup is not null||p.Basis.Length!=0||p.Affected.Length!=0||
+           !NegotiableScalar(p.Target)||p.Author.Role.Name==voter.Role.Name||
+           !FullRole(p.Author.Role)||!FullRole(voter.Role))return;
+        if(negotiations.Count>=64)
+        {
+            foreach(var old in negotiations.Values)ObserveNegotiation(old);
+            var oldCase=negotiations.Values.Where(c=>c.Terminal).OrderBy(c=>c.ObservedAt).FirstOrDefault();
+            if(oldCase is null)return; // Existing safe veto still succeeds.
+            negotiations.Remove(oldCase.Id);
+        }
+        var c=new HumanNegotiation(p,voter);
+        foreach(var s in sessions.Values.Where(s=>p.Awaiting.Contains(s.Id)&&FullRole(s.Role)&&MayWrite(s,c.Target)&&
+                    !c.Members.ContainsKey(s.Role.Name)))
+            c.Invited.Add(s.Id,s);
+        negotiations.Add(c.Id,c);
+        NotifyNegotiation(c);
+    }
+    bool JoinOrPass(HumanNegotiation c,Session member,bool join)
+    {
+        if(c.State!="open"||!NegotiationVisible(c,member)||!NegotiationCurrent(c)||!c.Invited.Remove(member.Id))return false;
+        if(join&&!c.Members.ContainsKey(member.Role.Name))
+        {
+            c.Members.Add(member.Role.Name,member);
+            // A second tab of an already participating person is not
+            // another contestant. Neither identity gains new authority.
+            foreach(var twin in c.Invited.Values.Where(s=>s.Role.Name==member.Role.Name).ToArray())c.Invited.Remove(twin.Id);
+        }
+        c.Choices.Clear(); // Membership first, then explicit common choice.
+        NotifyNegotiation(c);return true;
+    }
+    void FinishNegotiation(Proposal p,long? revision)
+    {
+        if(p.NegotiationId is not null&&negotiations.TryGetValue(p.NegotiationId,out var c)&&c.State=="proposed")
+        {c.State=revision.HasValue?"committed":"cancelled";c.ConfirmedRevision=revision;NotifyNegotiation(c);}
+    }
+    IResult NegotiationList(Session viewer)
+    {
+        var visible=negotiations.Values.Where(c=>NegotiationVisible(c,viewer)).OrderByDescending(c=>c.ObservedAt).ToArray();
+        foreach(var c in visible)ObserveNegotiation(c);
+        return Results.Json(new{participant=viewer.Role.Name,cases=visible.Select(c=>new{
+            id=c.Id,target=c.Target.ObjectId,field=c.Target.FieldId,version=c.Version,c.ObservedAt,c.State,
+            invited=c.Invited.ContainsKey(viewer.Id),waiting=c.Invited.Values.Select(s=>s.Role.Name).Distinct(StringComparer.Ordinal).Count(),
+            participants=c.Members.Keys.ToArray(),choices=new Dictionary<string,string>(c.Choices,StringComparer.Ordinal),c.Winner,c.ConfirmedRevision}).ToArray()});
+    }
+    IResult Negotiate(Session member,NegotiationRequest request)
+    {
+        if(request.Case is null||!negotiations.TryGetValue(request.Case,out var c)||!NegotiationVisible(c,member))
+            return Results.NotFound();
+        if(c.Target!=new RevisionTarget(request.Id,request.Field)||c.Version!=request.Version)
+            return Results.Conflict(new{error="Exact negotiated target and version required"});
+        ObserveNegotiation(c);
+        if(c.State!="open"&&c.State!="agreed")return Results.Conflict(new{error="Negotiation no longer current"});
+        if(request.Action is "join" or "pass")
+            return request.Candidate is null&&JoinOrPass(c,member,request.Action=="join")?Results.Ok():Results.Conflict(new{error="Invitation unavailable"});
+        if(c.Members.GetValueOrDefault(member.Role.Name)!=member)return Results.StatusCode(403);
+        if(request.Action=="withdraw"&&request.Candidate is null){c.State="withdrawn";NotifyNegotiation(c);return Results.Ok();}
+        if(request.Action!="choose"||c.State!="open"||c.Invited.Count!=0||request.Candidate is null||!c.Members.ContainsKey(request.Candidate))
+            return Results.Conflict(new{error="Current participant choice required after invitation responses"});
+        c.Choices[member.Role.Name]=request.Candidate;
+        // A human handoff is a fully explicit common choice, including
+        // the recipient's acceptance. No HP, majority, random tie break,
+        // coercion, implicit value adoption, or project commit.
+        if(c.Choices.Count==c.Members.Count&&c.Choices.Values.Distinct(StringComparer.Ordinal).Count()==1)
+        {c.State="agreed";c.Winner=request.Candidate;}
+        NotifyNegotiation(c);return Results.Ok();
+    }
     IResult Issues(Session session)
     {
         // Only existing voting authority and actual negative vote receipts.
@@ -1680,6 +1813,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     IResult Vote(Session voter,VoteRequest input)
     {
+        if(input.Proposal is not null&&!proposals.ContainsKey(input.Proposal)&&negotiations.TryGetValue(input.Proposal,out var c)&&
+           c.Target==new RevisionTarget(input.Id,input.Field)&&c.Version==input.Version&&JoinOrPass(c,voter,!input.Approve))return Results.Ok();
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||
             !Match(p,input.Id,input.Field,input.Version)||!voter.Role.Write||!Viewers(p).Contains(voter)||!p.Awaiting.Remove(voter.Id))
             return Results.Conflict(new {error="Vote unavailable"});
@@ -1691,6 +1826,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 participant.Rebuttals.Enqueue(receipt);
                 while(participant.Rebuttals.Count>64)participant.Rebuttals.Dequeue();
             }
+            OpenNegotiation(p,voter);
             Cancel(p);
         }
         else if(p.Awaiting.Count==0)Ready(p);
@@ -2500,6 +2636,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,graph=Graph(target,saved.Value),graphRevision=GraphRevision(target)};
             foreach(var recipient in Viewers(p)) EmitProposal(recipient,p,notice);
             if(!enumEdit&&blueprints.FindScope(target.ObjectId)?.Routes is { } sourceEditor&&sourceEditor.EnumForSource(target) is not null)PublishFlow(p,sourceEditor);
+            FinishNegotiation(p,journal.Revision);
             Finish(p);
             return Results.Json(SavedResponse(target,saved,commit.Revision,insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit||enumEdit?author.Cursor:null));
         }
@@ -2832,6 +2969,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
+        group.MapGet("/api/conflicts",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.NegotiationList)));
+        group.MapPost("/api/conflicts/action",(string id,HttpContext c,NegotiationRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Negotiate(s,request))));
         group.MapGet("/api/issues",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Issues)));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)))));
@@ -2864,6 +3003,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));
+        app.MapGet("/api/conflicts",(HttpContext c)=>state.WithSession(c,state.NegotiationList));
+        app.MapPost("/api/conflicts/action",(HttpContext c,NegotiationRequest request)=>state.WithSession(c,s=>state.Negotiate(s,request)));
         app.MapGet("/api/issues",(HttpContext c)=>state.WithSession(c,state.Issues));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!))));

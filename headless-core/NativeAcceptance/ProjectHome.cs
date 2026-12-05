@@ -271,6 +271,20 @@ sealed partial class Scenarios
             await p.Wait("editors.get(selected).info.revision===3");
             string invalid=await RequestJob(p);await Approve(host,invalid);await p.Wait(JobState(invalid,"failed"),120);
             That((await p.Eval("editors.get(selected).jobs.find(j=>j.id==="+J(invalid)+").message.includes('CS0103')"))!.GetValue<bool>()&&host.Results==1,"Invalid source silently ran or diagnostic missing");
+            string issueRow="document.querySelector("+J("[data-issue-job=\""+invalid+"\"]")+")",issueFilter="document.querySelector('#issue-filter')";
+            await p.Eval(Inside("existing","document.querySelector('#issue-inbox').open=true"));
+            await p.Wait(Inside("existing",issueRow+"!==null&&"+issueRow+".textContent.includes('긴급')"));
+            await p.Click(Inside("existing","[..."+issueRow+".querySelectorAll('button')].find(b=>b.textContent==='확인 처리')"));
+            await p.Wait(Inside("existing",issueRow+"===null"));
+            await p.Fill(Inside("existing",issueFilter),"resolved");await p.Wait(Inside("existing",issueRow+"?.textContent.includes('확인됨')"));
+            await p.Click(Inside("existing","[..."+issueRow+".querySelectorAll('button')].find(b=>b.textContent==='처리 취소')"));
+            await p.Fill(Inside("existing",issueFilter),"critical");await p.Wait(Inside("existing",issueRow+"!==null"));
+            await p.Click(Inside("existing","[..."+issueRow+".querySelectorAll('button')].find(b=>b.textContent==='무시')"));
+            await p.Fill(Inside("existing",issueFilter),"ignored");await p.Wait(Inside("existing",issueRow+"?.textContent.includes('무시됨')"));
+            await p.Click(Inside("existing","[..."+issueRow+".querySelectorAll('button')].find(b=>b.textContent==='실제 로그 열기')"));
+            await p.Wait("!document.querySelector('#logs').hidden&&"+JobState(invalid,"failed"));
+            That(host.Results==1&&(await p.Eval("editors.get(selected).info.revision===3"))!.GetValue<bool>(),"Issue disposition modified project or retried job");
+            await p.Fill(Inside("existing",issueFilter),"all");
             await Save(p,"existing",graph,"node:before","return 43;","return 43;");
             // Real approved job Stop uses the owned process tree.
             string body="System.Threading.Thread.Sleep(60000); Console.WriteLine(\"not completed\"); return 0;";

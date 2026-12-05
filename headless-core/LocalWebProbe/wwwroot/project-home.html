@@ -433,6 +433,13 @@ async function openProject(id){
   }catch(error){status(error.message)}
   finally{opening.delete(id);renderCatalog()}
 }
+function publishJobIssues(editor){
+  // Only observed owner-visible terminal failures, no command or logs
+  // sent through the issue projection; the existing Logs action reads.
+  const jobs=editor.jobs.filter(job=>job.state==='failed').map(job=>({id:job.id,revision:job.revision,target:job.target,execute:job.execute}));
+  const key=JSON.stringify(jobs);
+  if(editor.ready&&editor.jobIssueKey!==key){editor.jobIssueKey=key;editor.frame.contentWindow.postMessage({kind:'home-issue-jobs',id:editor.id,jobs},location.origin)}
+}
 function renderProject(editor){
   if(selected!==editor.id)return;
   $('revision').textContent='확정 r'+editor.info.revision+' · 초안 제외';
@@ -443,7 +450,7 @@ function renderProject(editor){
   editor.target=options.includes(editor.target)?editor.target:options.includes('portable')?'portable':options[0]||'';
   if($('run-target').value!==editor.target)$('run-target').value=editor.target;
   if(editor.settingsOpen&&editor.settings?.configurationVersion!==editor.info.configurationVersion){renderSettings(editor);loadSettings(editor)}
-  const active=activeJob(editor);updateTabJobs();scheduleBackgroundStatus();
+  const active=activeJob(editor);updateTabJobs();scheduleBackgroundStatus();publishJobIssues(editor);
   $('build').disabled=$('run').disabled=!!active||editor.requesting||!editor.ready||!!editor.info.uncertain||!options.length;
   $('runtime-export').hidden=!editor.runtimeExportAvailable;$('runtime-export').disabled=$('build').disabled||!!editor.resourceSending;
   $('stage-run').hidden=!editor.stageEnabled;$('stage-run').disabled=$('run').disabled;
@@ -1147,7 +1154,11 @@ $('project-checkpoint-close').onclick=()=>{const editor=editors.get(selected);if
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-chat-unread'){editor.chatUnread=Math.max(0,Number(event.data.count)||0);updateTabJobs()}
-  if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;notifyProjectVisibility();editor.assignmentKey=null;editor.officeObservationKey=null;editor.issueKey=null;publishHelperAssignments(editor);if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;notifyProjectVisibility();editor.assignmentKey=null;editor.officeObservationKey=null;editor.issueKey=null;editor.jobIssueKey=null;publishHelperAssignments(editor);publishJobIssues(editor);if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='home-issue-log'&&selected===editor.id&&editor.jobs.some(j=>j.id===event.data.job&&j.state==='failed')){
+    editor.logs=true;$('logs').hidden=false;renderProject(editor);
+    [...$('job-list').children].find(row=>row.dataset.job===event.data.job)?.scrollIntoView({block:'nearest'});
+  }
   if(event.data.kind==='home-issue-review'&&selected===editor.id&&editor.localSupervision&&
      editor.helperState?.runtime?.tasks.some(t=>t.task===event.data.task&&t.status==='awaiting-verification')){
     editor.helperOpen=true;editor.participantsOpen=false;editor.resourceOpen=false;renderLocalPanels(editor);renderResources(editor);

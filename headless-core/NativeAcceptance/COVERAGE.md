@@ -1429,3 +1429,24 @@ mixed/overlapping structural transactions remain unsupported.
 These are bounded local browser behaviors, not native Windows
 execution, generalized incident escalation, broad guest resource
 authorization, arbitrary asset renderers, or remote communication.
+
+### Actual human conflict/clash and bounded issue handling
+
+- `negotiation`: enrolled owner plus two independent editor
+  Chromium contexts and scoped observer; veto from closed local
+  draft, exact 2-person case and explicit 3-person join, independent
+  no-interest pass, explicit common target handoff and normal
+  current votes, changed input re-opens actual veto, original
+  proposer yields to rebutter, no case-only project commit,
+  exact current authorization and stale/permission fencing,
+  unrelated ordinary edit and no original source modification.
+  Pure shared C# Worker rules also test explicit starting/remaining
+  health input, one survivor, 10 shared turns, highest HP,
+  tie/all-zero requiring a choice, invalid/duplicate response.
+  These latter assertions do not represent actual Worker
+  provider/scoring execution.
+- `project-home`: actual invalid approved C# build failure appears
+  as an owner critical incident; existing Logs click, private
+  acknowledge, undo and ignore filters leave failed job and
+  confirmed project revision unchanged. Existing Build/Run,
+  stop, approval and independent project boundaries remain tested.

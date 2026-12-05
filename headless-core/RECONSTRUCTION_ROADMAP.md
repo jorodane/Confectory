@@ -2552,3 +2552,85 @@ existing C# harness; successful cases only):
   renderer, external model or public connection changed. Independent
   remote comparison verified work/current remains exactly
   00ae463030e3fe02cae2eb531e6a45b9614452f0; no push.
+
+### Native human conflict/clash continuation, Worker contest rule boundary, actual issue dispositions
+
+Reference audit: the archived original v536/v666 UI sources in
+reference/site-ui (v666 dist/app.js: conflictContestActors,
+initializeConflictContest, receiveConflictWorkerMessage,
+evaluateConflictContest, requestConflictWinner, newspaperIssues,
+issueUrgencies, setIssueDisposition) distinguish human participation
+(no HP/turn contest) from a Worker-only shared maximum of 10 completed
+turns, current-turn order, single survivor / highest remaining HP,
+and an explicit human choice for tied highest HP or all-zero. They
+also specify the critical/high/normal/low UI severity labels and
+resolved/ignored/reopen presentation actions. See
+docs/VALIDATION_V536_BATTLE_LOG.md: its old native read-only adapter
+does not supply the actual negotiation/HP authority. The archived
+example health numbers and invented dialogue are not source data.
+Personal-context retrieval was unavailable; additional original
+work-right/HP scoring policy is not inferred from demonstration data.
+
+Actual human negotiation now bridges a bounded existing independent
+primitive scalar veto. The old proposal is cancelled immediately as
+before. A scoped session-local case holds only exact target ID/path,
+base version, actual author/rebutter and unanswered original voting
+sessions. A late original vote is only a case join/pass, never a
+commit grant. Explicit overlap membership distinguishes 2 distinct
+participants (conflict) from 3+ (clash); duplicate tabs do not add
+persons. Unrelated clients continue their ordinary local automatic
+pass. A pending invited client may explicitly pass or join; no
+server dirty sets, proposed content or window state. Cases are
+bounded (64), voluntary and do not acquire a target/global lock.
+The existing scalar fresh negotiation is unchanged for ordinary
+Save; grouped structural/Worker review/source/nominal targets keep
+the existing veto and review path rather than assuming equivalence.
+
+Because human HP policy does not exist, a human-only handoff slice
+requires every actual participating person to individually select
+the same next author (including the recipient accepting); this is
+a voluntary fully explicit agreement, not a majority or forced
+resolution policy. Withdrawal, stale target/current membership or
+permission loss invalidates the offer. This is one exact
+target/version/session continuation, not additional permanent write
+authority. The selected author explicitly proposes its own local
+draft, with the case identity; fresh existing permission/dependency/
+revision and all current peer votes still apply. A yielding client
+may answer automatically only when its own exact local scalar
+draft/base is unchanged since its acknowledged explicit yield.
+A changed draft, unknown response, other recipient/path/base, case
+replay or reconnect cannot reuse that local proof. No draft is
+discarded; ordinary journal acceptance alone records a confirmed
+result. Case state and observations are session-local, not a durable
+case journal or restored permission. Generalized multi-target
+handoff, human moderation/ties, private negotiation dialogue and
+persistent case history remain open.
+
+A pure shared C# Worker contest rule reducer accepts explicit
+verified participant/HP and completed-response inputs, enforces
+the original shared limit, turn owner, distinct response ID,
+bounded text, finite health range, survivor/maximum/tie/all-zero
+rules. A tied choice must be an eligible leader and requires a
+separate authority upstream. It does not determine starting HP,
+score a message, calculate damage, authorize arbitrary input or
+publish a result. No existing native Worker provider supplies
+authenticated contest health/turn snapshots, so there is no live
+contest route, synthetic HP, provider call or automatic winning
+commit. Actual Worker-only contest admission and authority/score
+policy remain unimplemented, not represented as an active feature.
+
+Generic Newspaper now also observes actual terminal owner Build/
+Run job failures from the existing Home job projection. Error
+severity critical, overlap response high, Worker approval normal
+are the archived v666 distinctions; no fake request or low urgency
+issue is generated. Filter all/critical/high/normal/low/
+acknowledged/ignored; owner can acknowledge/ignore/reopen a failed
+job in the private current browser-session presentation, and open
+its actual Logs. This disposition never repairs a source file,
+executes or changes a job, dismisses a live Worker approval/vote,
+or writes a project revision. The job source itself is the
+existing bounded host-runtime job list, not a persistent incident
+ledger. No invented task status or local presentation restoration
+of nonexistent job records. Broad request/AI failure sources,
+durable owner-shared incident disposition and cross-device
+delivery remain separate authority contracts.
