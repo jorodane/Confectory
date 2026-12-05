@@ -710,6 +710,8 @@ function relatedFields(field){
   return field.related.map(name=>field.row.fields.get(name)).filter(Boolean);
 }
 function available(field){
+  if(field.row.relocationActive&&field.name!=='$cell-relocate'&&
+     (['insert-code','cell-presence','compound','local-create','local-presence','call-binding'].includes(field.type)))return false;
   if(field.reconnectBlocked||field.row.reconnectBlocked)return false;
   if(field.row.semanticRetired&&!['$semantic-presence','$view-presence'].includes(field.name))return false;
   if(field.type==='local-presence')return !field.removed;
@@ -724,6 +726,8 @@ function available(field){
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function flowChoiceLabel(name,value){
+  if(name==='$cell-relocate'){if(value==='$unconnected')return '이동/복사 선택';try{const cmd=JSON.parse(value);return cmd.op==='undo'?'마지막 구조 변경 Undo':(cmd.op==='move'?'이동':'복사')+' · '+cmd.source+' → '+cmd.from+' / '+cmd.to}catch{}}
+
   if(name.startsWith('$property-presence:'))return value==='$included'?'셀 포함 / Undo':'셀 삭제';
   if(name.startsWith('$property-insert:')){
     if(value==='$unconnected')return '셀 없음 / 삭제';
@@ -1405,7 +1409,8 @@ function addField(row,name,saved){
   }
   if(saved.type==='execution-enum-edit')label.textContent='실행 enum 정의 + C# 본문 명시 재적용 · '+name.slice('$execution-enum:'.length);
   if(saved.type==='route'){
-    label.textContent=name.startsWith('$property-binding:')?'속성 입력 연결 · '+name.slice('$property-binding:'.length):name.startsWith('$property-consumer:')?'속성 출력 연결 · '+name.slice('$property-consumer:'.length):name.startsWith('$property-insert:')?'속성 셀 생성 / 삭제 / Undo · '+name.slice('$property-insert:'.length):name.startsWith('$property-presence:')?'속성 셀 삭제 / Undo · '+name.slice('$property-presence:'.length):'실행 연결 · '+name.slice('$route:'.length);
+    if(name==='$cell-relocate')row.relocationActive=!!saved.active;
+    label.textContent=name==='$cell-relocate'?'셀 이동 / 복사 / 그룹 Undo':name.startsWith('$property-binding:')?'속성 입력 연결 · '+name.slice('$property-binding:'.length):name.startsWith('$property-consumer:')?'속성 출력 연결 · '+name.slice('$property-consumer:'.length):name.startsWith('$property-insert:')?'속성 셀 생성 / 삭제 / Undo · '+name.slice('$property-insert:'.length):name.startsWith('$property-presence:')?'속성 셀 삭제 / Undo · '+name.slice('$property-presence:'.length):'실행 연결 · '+name.slice('$route:'.length);
     for(const destination of saved.choices||[])input.append(new Option(flowChoiceLabel(name,destination),destination));
   }
   if(saved.type==='local-presence'){label.textContent='로컬 저장소 · '+name.slice('$local-presence:'.length);input.append(new Option('포함 / Undo','true'),new Option('삭제','false'))}
@@ -3795,6 +3800,17 @@ function handle(event){
     if(field.dirty){field.removed=true;field.state.textContent='계약 제거 · 초안 보존';renderAffected(field)}
     else {row.fields.delete(name);field.section.remove()}}
     renderRow(row);return;}
+  if(event.kind==='relocation-projected'){
+    row.relocationActive=event.active===true;
+    for(const item of event.fields){publishDynamic(row,item.field,item);const f=row.fields.get(item.field);if(f){f.canWrite=item.canWrite;if(!item.canWrite&&f.dirty)f.state.textContent='복사 셀 제거 · 초안 보존'}}
+    const item=event.relocation,field=row.fields.get(item.field);
+    if(field){const selected=field.input.value;field.input.replaceChildren(...item.choices.map(value=>new Option(flowChoiceLabel(item.field,value),value)));
+      if(field.dirty&&!item.choices.includes(selected)){const prior=new Option(flowChoiceLabel(item.field,selected)+' (사용 불가)',selected);prior.disabled=true;field.input.append(prior)}
+      if(field.dirty)field.input.value=selected;}
+    publishDynamic(row,item.field,item);const current=row.fields.get(item.field);current.related=item.related;current.canWrite=item.canWrite;
+    for(const f of row.fields.values())if(!f.dirty)f.baseBasis=currentBasis(f);
+    renderRow(row);return;
+  }
   if(event.kind==='flow-contract-projected'){
     const active=new Set(event.activeRoutes);
     for(const [name,field] of row.fields)if(field.type==='route'&&!active.has(name)){

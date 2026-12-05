@@ -118,6 +118,7 @@ internal sealed class BlueprintScopeIndex
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,RevisionJournal journal)
     {
         var scope=FindScope(target.ObjectId);
+        if(scope?.Insertion is { } insertion&&target==insertion.Relocation.Target)return insertion.RelocationDependencies(journal);
         return scope is null?[]:scope.Relations.Related(target).Concat(scope.Insertion?.Related(target,journal.Contains)??[]).Concat(scope.Routes?.Related(target)??[]).ToArray();
     }
     public bool CanReorder(RevisionTarget target)=>closure.Allows(target.ObjectId)&&functions?.IsReorder(target)==true&&
@@ -182,7 +183,7 @@ internal sealed class BlueprintScopeIndex
             callContracts[id]=source.Source;var plans=new Dictionary<string,BlueprintInsertion.CallMigration>(StringComparer.Ordinal);
             foreach(var group in commit.Changes.Skip(2).GroupBy(change=>change.Target.ObjectId))
             {
-                if(FindScope(group.Key)?.Insertion?.PrepareCallMigration(group,key=>state.GetValueOrDefault(key)) is not { } plan)return false;
+                if(FindScope(group.Key)?.Insertion is not {Relocation.Active:false} insertion||insertion.PrepareCallMigration(group,key=>state.GetValueOrDefault(key)) is not { } plan)return false;
                 plans.Add(group.Key,plan);
             }
             var old=new Parser(prior,"<previous-contract>").ParseElement().Signature!;
@@ -266,6 +267,9 @@ internal sealed class BlueprintScopeIndex
     public bool HasEnumEdits=>Scopes.Any(scope=>scope.Routes?.HasEnumEdits==true);
     public bool IsEnumEdit(RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.FindEnum(target) is not null;
     public bool AllowsEnumTouch(RevisionCommit commit,RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.AllowsEnumTouch(commit,target)==true;
+    public bool IsRelocation(RevisionTarget target)=>Insertion(target)?.Relocation.Target==target;
+    public bool RelocationConflict(RevisionTarget target,RevisionTarget other)=>target.ObjectId==other.ObjectId&&(IsRelocation(target)||IsRelocation(other));
+    public IEnumerable<BlueprintInsertion.SourceRecord> CopyRecords()=>Scopes.SelectMany(scope=>scope.Insertion?.Relocation.Copies??[]);
     public bool IsRoute(RevisionTarget target)=>FindScope(target.ObjectId)?.Routes?.Find(target) is not null;
     public bool IsLocalCreation(RevisionTarget target)=>Insertion(target)?.IsLocalCreation(target)==true;
     public bool IsLocalPresence(RevisionTarget target)=>Insertion(target)?.IsLocalPresence(target)==true;

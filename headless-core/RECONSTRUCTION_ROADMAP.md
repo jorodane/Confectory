@@ -64,7 +64,7 @@ the previous narrow scope's evidence and regression are known.
 | A07 element lifetime/structural transactions — V536 retirement, DEC2 | Partial: local primitive object creation, eligible imported delete/grouped Undo with closed proof, schema field tombstones. Isolated existing/new Category/Concept deletion/Undo with the existing literal-only closed proof, retired ID reserved, latest metadata retained and private reconstruction omitted/restored; newly confirmed parent edges block retirement until detached. | Linked categories/concepts, non-isolated group retirement, authored-code dependency proof, function/module/Kind/schema lifecycle; identity preserving relocation/display label, dependent references and owner registration, explicit destructive protection. Unknown usages remain rejected; define safe replacement with exact affected set. |
 | A08 functions, contracts, provider/module — CONTRACT01/02, MODULE01/02, V666 retained callers | Partial: primitive typed local function/common implementation, target variants, existing typed nominal enum/struct/interface, real module/provider in standalone core. New native Kind declarations with stable ID reservation and display-only reorder/rename preserve generated CLR enum source; additive member growth keeps all existing IDs/numbers/CLR identity and is materialized at explicit Build. | Incremental shared contract/provider editing, function contract change with existing caller/rebind, module include/require/default/explicit and inherited provider selection, reference/return/out/ref semantics; actual final/partial Compile tests. |
 | A09 compile/build/cache — TARGET01 TOOL01 GRAPH01 CACHE01 | Partial: explicit per-function compile incl supported Blueprint closure, target/fallback, last-good on failure, final legacy Builder on private confirmed tree. | General per-function selected-target dependency closure with incremental contract reuse; full final Pack artifact strategy/reuse; native dependency/target handling, source approval, runtime package boundaries. Do not claim final rebuild cost is ordinary Save cost. |
-| A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs and actual Build. | Existing complete graph profile: branch/switch/loop where supported, move/drag between eligible scopes and branch transfer, composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
+| A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs, bounded same-scope serial movement and grouped typed compound copy/Undo, actual Build. | Existing complete graph profile: branch/switch/loop where supported, mixed topology edits, move/drag between eligible scopes and branch transfer, wider composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
 | A11 Blueprint property and native ABI — V666 fields, nested property review | Partial: standalone and integrated actual native ObjectModel property read/set/ref graph execution for supported primitive single/array and native compound/compound-array read/set, original primitive single mutable ref; integrated native root/private/branch property lifecycle, typed output-consumer bindings including live reference receivers, and source edits, independent journal targets, descriptor dependency guard and source-offline explicit Build. Native switch enum member add/remove with exact body reapplication, dynamic case ports and grouped Undo verified. | Node-time property receivers/field identities, typed storage/multi/compound/list, native contract and special pins, retained C# boxes/copy/forwarding/all target contexts, async execution/branch parity. Reuse original Builder and exact type contracts. |
 | A12 definition source/text, local history — V2 text recovery, V536 mixed Save | Partial: actual C# body and node text edits, invalid text accepted, explicit build failure retains prior artifact; checksum/replay and passive history. | Complete raw declaration editing with exact semantic delta, mixed owner/header/body/field atomic commit, rename/rebind, durable Undo/redo, unsaved/session recovery. Own local Save never invokes Review. |
 | A13 runtime instances and mods — ObjectModel, runtime-base, MOD_EXTENSION_BOUNDARY | Partial: standalone precompiled behavior and separate data instances, real typed CLR contracts, explicit Build/Run; actual original Stage/RuntimeBase pack instance lifecycle in approved native Build/Run, bounded interactive native scalar Stage controls, exact two-epoch transition, explicit native fixed-step scheduling, non-owning model observation and read-only Stage composition metadata; metadata records no mod loader. | General runtime owner/instance APIs and interactive stage/View lifecycle, object reference binding, mod enable/opt-in boundary; extend only settled mod policies. Threading/async/ABI and lifetime require original semantics. |
@@ -3025,3 +3025,29 @@ Focused final-source Linux validation of
   final-source win-x64 builds all succeeded, zero warning/error:
   `/tmp/confectory-winx64-property-scope-T8lGt2HB.log`.
   Native Windows and live external AI were not executed.
+
+### Native serial relocation and grouped copy (bounded A10)
+
+The new `BlueprintRelocation` projection uses native graph JSON, exact
+qualified IDs, serial execution edges and native definition/source
+records, not a second executable graph grammar. A movement retains the
+IDs and current authored source records. Copy allocates deterministic
+new qualified IDs and paths, regenerates definition hashes and remaps
+the internal typed references in the private graph, including its entry,
+exits and execution edges; external original consumers stay connected to
+the original. The confirmed marker and all copied source values form
+one atomic receipt; one grouped Undo removes the whole clone or
+restores the previous move, preserving the surviving body revisions.
+Native lowering rejects incorrect ordering and types before acceptance.
+No source file rewrite, compiler invocation or project DLL access
+on ordinary Save; explicit confirmed Build uses the same native Builder.
+
+Boundaries: same-scope serial code and eligible simple compounds only;
+no drag movement, cross-scope/branch transfer, general multi-select or
+copy of special implementation contexts/helpers. The bounded stack
+freezes earlier topology controls while active (including dependent
+contract migration); a subsequent Undo to base unlocks them. Source
+editing and other graphs are separate. This is not yet a general
+mixed-topology transaction/Undo system. Dependencies are conservative
+within the bounded graph, so independent same-graph topology proposals
+are not claimed to merge. See LocalWebProbe README for exact bounds.

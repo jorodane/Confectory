@@ -114,6 +114,7 @@ internal sealed class BlueprintInsertion
     readonly RevisionTarget? serialGroup;
     readonly List<Slot> ordered;
     readonly ObservedBlueprint observed;
+    internal BlueprintRelocation Relocation{get;}
     readonly NominalTypeCatalog? nominal;
     JsonObject expanded;
     readonly HashSet<(string Parent,string From,string To)> edges=new();
@@ -144,6 +145,7 @@ internal sealed class BlueprintInsertion
         serialGroup=serial is null?null:new(serial.Implementation,SerialGroupField);
         observed=serial??compound!.Imported!;
         this.graphDir=graphDir;expanded=serial is null?compound!.View(true):ObservedBlueprint.ParseObject(serial.GraphBytes);
+        Relocation=new(observed,graphDir,get=>ProjectView(expanded,CompoundPresent(get),get),RelocationRecords,NativeDefinitions);
         nodeCount=BlueprintTree.Nodes(expanded).Count();
         foreach(var edge in expanded["edges"]!.AsArray().OfType<JsonObject>())
             edges.Add(("",edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>()));
@@ -398,6 +400,32 @@ internal sealed class BlueprintInsertion
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError)
         {return null;}
     }
+    Dictionary<string,byte[]> RelocationRecords(Func<RevisionTarget,RevisionValue?> get)
+    {
+        var result=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
+        foreach(var row in observed.Sources)
+            if(get(new(observed.Implementation,"node:"+row.Key)) is { } value)
+                result[row.Key]=DirectNodeSave.ReplaceSource(row.Value,value.Value.GetString()!);
+        foreach(var slot in active)foreach(var record in slot.Records)
+            result.Add(record.Key,record.Record(slot.KindConstant?.Body??get(record.Target)!.Value.GetString()!));
+        return result;
+    }
+    public bool RelocationStructural(RevisionTarget target)=>target==serialGroup||slots.ContainsKey(target)||cells.ContainsKey(target)||
+        bindings.ContainsKey(target)||IsLocalCreation(target)||IsLocalPresence(target)||
+        compound is not null&&target==new RevisionTarget(compound.ObjectId,compound.TargetCell);
+    public RevisionTarget[] RelocationDependencies(RevisionJournal journal)=>
+        observed.Sources.Keys.Select(key=>new RevisionTarget(observed.Implementation,"node:"+key))
+            .Concat(active.SelectMany(slot=>slot.Records).Select(record=>record.Target))
+            .Concat(Relocation.Copies.Select(record=>record.Target))
+            .Where(journal.Contains)
+            .Concat(ordered.Where(slot=>!journal.Contains(slot.Target)).Select(slot=>slot.Target))
+            .Concat(VisibleCells(observed.Implementation,journal).Select(cell=>cell.Presence))
+            .Concat(bindings.Keys).Concat(LocalPresenceTargets())
+            .Concat(serialGroup is null?[]:[serialGroup])
+            .Concat(compound is null?[]:[new RevisionTarget(compound.ObjectId,compound.TargetCell)]).Distinct().ToArray();
+    public bool RelocationAllowed(RevisionJournal journal)=>RelocationDependencies(journal).Length<=64;
+    public RevisionValue RelocationValue(RevisionJournal journal)=>journal.Contains(Relocation.Target)?journal.Get(Relocation.Target):new(0,JsonSerializer.SerializeToElement("$unconnected"));
+    public string[] RelocationChoices(RevisionJournal journal)=>RelocationAllowed(journal)?Relocation.Choices(key=>journal.Contains(key)?journal.Get(key):null):[RelocationValue(journal).Value.GetString()!];
     ObservedBlueprint Verifier(IEnumerable<Slot> inserted)
     {
         var records=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
@@ -527,7 +555,7 @@ internal sealed class BlueprintInsertion
         }
         nodes.Insert(nodes.IndexOf(source)+1,node);
     }
-    public long StructuralRevision(RevisionJournal journal)=>slots.Keys.Concat(cells.Keys).Concat(bindings.Keys).Concat(LocalPresenceTargets()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
+    public long StructuralRevision(RevisionJournal journal)=>new[]{Relocation.Target}.Concat(slots.Keys).Concat(cells.Keys).Concat(bindings.Keys).Concat(LocalPresenceTargets()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
         .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
     public IEnumerable<Slot> Slots(string objectId)=>ordered.Where(slot=>slot.Target.ObjectId==objectId);
     public IEnumerable<Slot> VisibleSlots(string objectId,RevisionJournal journal)=>Slots(objectId);
@@ -779,6 +807,9 @@ internal sealed class BlueprintInsertion
     bool Available(RevisionTarget target,Func<RevisionTarget,RevisionValue?> get,bool replay=false)
     {
         bool Has(RevisionTarget key)=>get(key) is not null;
+        if(target==Relocation.Target)return true;
+        if(Relocation.IsCopy(target))return Relocation.CopyVisible(target);
+        if(Relocation.Active&&RelocationStructural(target))return false;
         if(target==serialGroup)return HasPresentCell(get);
         if(IsLocalCreation(target))return LocalName(target) is { } name&&expanded["locals"]?.AsArray().Any(row=>row?["id"]?.ToString()==name)!=true&&!Has(target);
         if(IsLocalPresence(target))return true;
@@ -943,7 +974,7 @@ internal sealed class BlueprintInsertion
         if(children.Any(child=>child.ValueKind!=JsonValueKind.String||!AuthoredSourceTarget.Valid(child.GetString()!)))return null;
         return children.Select((child,index)=>child.GetString()!.Length==0?(BranchValue(value)&&index==0?"return false;":"return;"):child.GetString()!).ToArray();
     }
-    public bool Valid(RevisionTarget target,JsonElement value)=>
+    public bool Valid(RevisionTarget target,JsonElement value)=>target==Relocation.Target||Relocation.CopyCandidate(target)?Relocation.Valid(target,value):
         IsLocalCreation(target)?LocalDeclaration(target,value) is not null:
         IsLocalPresence(target)?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
@@ -954,6 +985,7 @@ internal sealed class BlueprintInsertion
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal,Func<string,bool> reserved)
     {
         if(!Valid(target,value)||!Available(target,journal))return null;
+        if(target==Relocation.Target)return RelocationAllowed(journal)?Relocation.Plan(value,key=>journal.Contains(key)?journal.Get(key):null,reserved):null;
         RevisionValue? Get(RevisionTarget key)=>journal.Contains(key)?journal.Get(key):null;
         if(IsLocalCreation(target))return LocalDeclaration(target,value) is { } declaration&&VerifyLocalCreation(declaration,Get)?[new(target,0,value)]:null;
         if(IsLocalPresence(target))
@@ -1051,6 +1083,9 @@ internal sealed class BlueprintInsertion
     {
         prepared=null;preparedLocal=null;
         RevisionValue? Get(RevisionTarget target)=>state.TryGetValue(target,out var value)?value:null;
+        if(commit.Changes.Any(change=>change.Target==Relocation.Target))return Relocation.ValidateCommit(commit,Get,reserved);
+        if(commit.Changes.Any(change=>Relocation.CopyCandidate(change.Target)&&!observed.Sources.ContainsKey(change.Target.FieldId[5..])&&!active.SelectMany(slot=>slot.Records).Any(record=>record.Target==change.Target)&&(!Relocation.IsCopy(change.Target)||!Relocation.CopyVisible(change.Target))))return false;
+        if(Relocation.Active&&commit.Changes.Any(change=>RelocationStructural(change.Target)))return false;
         if(commit.Changes.Any(change=>IsLocalCreation(change.Target)||IsLocalPresence(change.Target)))
         {
             if(commit.Changes is not [var change]||!Valid(change.Target,change.Value)||!Available(change.Target,Get))return false;
@@ -1131,6 +1166,7 @@ internal sealed class BlueprintInsertion
     }
     public string[] ObserveApplied(RevisionCommit commit)
     {
+        if(commit.Changes[0].Target==Relocation.Target)return Relocation.ObserveApplied(commit);
         if(preparedLocal is { } local&&local.Commit==commit.Id)
         {preparedLocal=null;AddLocal(expanded,local.Declaration);InstallLocal(local.Declaration);priorOutputIndex.Clear();dependentIndex.Clear();return [];}
         if(prepared is not { } accepted||accepted.Commit!=commit.Id)return [];
@@ -1159,7 +1195,8 @@ internal sealed class BlueprintInsertion
         return accepted.Next.Select(next=>next.Path).Concat(slot.IsCompound?slot.Records.Select(record=>record.Path):[]).ToArray();
     }
     public JsonObject View(bool present,RevisionJournal journal)=>
-        ProjectView(expanded,present,target=>journal.Contains(target)?journal.Get(target):null);
+        Relocation.Active?Relocation.View(target=>journal.Contains(target)?journal.Get(target):null):
+            ProjectView(expanded,present,target=>journal.Contains(target)?journal.Get(target):null);
     JsonObject ProjectView(JsonObject source,bool present,Func<RevisionTarget,RevisionValue?> get,IEnumerable<Slot>? inserted=null)
     {
         if(serial is not null&&!GroupPresent(get))return ApplyBindings(ObservedBlueprint.ParseObject(serial.GraphBytes),get);

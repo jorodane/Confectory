@@ -75,9 +75,9 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return files;
     }
 
-    static Dictionary<string, byte[]> ApprovedFiles(bool expanded=false)
+    static Dictionary<string, byte[]> ApprovedFiles(bool expanded=false,bool relocationTyped=false)
     {
-        var files = DeclaredBlueprintFixture.Files(expanded);
+        var files = DeclaredBlueprintFixture.Files(expanded,relocationTyped:relocationTyped);
         files.Add(ProjectFile, """
             project Sample.Warehouse version "1" {
               standalone true; entry Sample.Warehouse::Main;
@@ -192,6 +192,8 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})bytes.Add("target/"+name,Resource(name));
         Console.WriteLine(JsonSerializer.Serialize(bytes));
     }
+
+    public static void EmitRelocationFixture()=>Console.WriteLine(JsonSerializer.Serialize(ApprovedFiles(true,true)));
 
     public static void EmitFixture(bool expanded=false) =>
         Console.WriteLine(JsonSerializer.Serialize(ApprovedFiles(expanded)));

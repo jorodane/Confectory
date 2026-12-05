@@ -208,6 +208,7 @@ if(args is ["--emit-overlay-integrated-fixture"] or ["--emit-overlay-plain-io-fi
     ReconstructionInputs.EmitIntegratedFixture(args[0]=="--emit-overlay-plain-io-fixture",args[0]=="--emit-overlay-native-switch-fixture",args[0]=="--emit-overlay-native-async-fixture");
     return;
 }
+if(args is ["--emit-overlay-relocation-fixture"]){ReconstructionInputs.EmitRelocationFixture();return;}
 if (args is ["--emit-overlay-reconstruction-fixture"] or ["--emit-overlay-blueprint-lifecycle-fixture"])
 {
     ReconstructionInputs.EmitFixture(args[0]=="--emit-overlay-blueprint-lifecycle-fixture");

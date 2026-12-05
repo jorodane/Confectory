@@ -1527,3 +1527,10 @@ never controls the color. No fixture-injected production incident.
   property output selected from actual browser pin changes the
   property receiver and explicit native Run from health 10 to 70.
   No static declaration ID treated as a runtime handle.
+- `native-relocation`: real-format serial code/compound move/copy,
+  stable move identity, generated copy IDs/records and internal typed
+  binding remapping, dependency-order refusal, local peer body draft
+  rebuttal, independent copied-body edits, grouped restart Undo and
+  source-offline explicit native Build; checks original bytes and
+  target-only preflight plus Linux warm syscall audit. Bounded same-scope
+  relocation only, not arbitrary mixed or cross-scope graph editing.

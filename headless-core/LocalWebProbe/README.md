@@ -5827,3 +5827,43 @@ Arbitrary cross-scope output transfer, moving/copying authored
 cells between scopes, unrestricted branch topology, enum/function
 live value fields, and automatic schema/owner/pack migration
 remain outside this slice.
+
+### Bounded native serial-cell relocation
+
+For eligible authored serial graph scopes, the graph editor's **셀 이동 /
+복사 / 그룹 Undo** selector creates a local structural draft. The explicit
+Save submits a stable source key, exact destination `next` edge and relocation
+version; preflight carries target identities/versions only. Moves retain
+the original qualified node IDs and authored records. Copies of supported
+code/serial compound cells allocate new stable qualified IDs and native
+record paths, recompute native definition hashes, and remap internal node
+bindings, entry, exits and execution edges. The original surrounding
+bindings and consumers are not redirected to a clone. Copies use the
+latest confirmed body, not original baseline text or another user's draft.
+Unknown source metadata and non-empty helpers are refused for copying.
+
+The server uses the admitted in-memory graph and original native lowering
+to validate the exact candidate including ordering/dominance and types;
+it never runs Roslyn or rewrites source on Save. A command and all copied
+body fields are one confirmed journal receipt. A single Undo pops the
+last structural operation, restoring the prior graph while retaining
+source edits on the surviving IDs; copy records remain archived and
+unwritable when no longer visible. Explicit Build reconstructs the
+selected confirmed revision in its private directory. No original files
+are modified.
+
+This is deliberately limited to same-scope ordinary serial code/compound
+movement, with one incoming and outgoing `next` edge for move and simple
+serial private children for copy. No cross-scope/branch transfer,
+drag-to-reorder, arbitrary selection, special-context/helper copying,
+or automatic retargeting of dependent values is implemented. A
+non-empty relocation stack temporarily freezes this graph's older
+insertion/presence/binding/locals/contract-migration topology controls;
+source edits and other graphs remain separate. Undo to the base unlocks
+them. The selector has bounded graph/target/option/history budgets
+(48 current/64 resulting graph nodes, 64 related targets, 256 options,
+eight stacked operations). The exact native validation may reject a
+listed structural candidate at Save. Proposal dependencies conservatively
+cover the bounded graph; fine-grained disjoint relocation within one
+graph, unrestricted mixed topology operations and a general graph
+transaction/Undo stack are still outstanding.

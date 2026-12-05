@@ -129,7 +129,7 @@ internal static class DeclaredBlueprintFixture
         return files;
     }
 
-    internal static Dictionary<string, string> Files(bool expanded=false,string ns="Sample.Warehouse",string featureName="Pair",string implementationName="PairBody",string directory="",FunctionSignature? typed=null,string? typedBody=null)
+    internal static Dictionary<string, string> Files(bool expanded=false,string ns="Sample.Warehouse",string featureName="Pair",string implementationName="PairBody",string directory="",FunctionSignature? typed=null,string? typedBody=null,bool relocationTyped=false)
     {
         string featureId = ns+"::"+featureName;
         string implementationId = ns+"::"+implementationName;
@@ -164,6 +164,22 @@ internal static class DeclaredBlueprintFixture
             }
             edges.Add(new JsonObject{["from"]=prior,["to"]="exit:return",["port"]="next"});
         }
+        if(relocationTyped)
+        {
+            var extra=graph["nodes"]!.AsArray().OfType<JsonObject>().Single(n=>n["id"]?.ToString()=="group").DeepClone().AsObject();
+            extra["id"]="typed";
+            foreach(var leaf in extra["graph"]!["nodes"]!.AsArray())leaf!["implementation"]="typed-"+leaf["id"]!.ToString()+".node.json";
+            graph["nodes"]!.AsArray().Add(extra);
+            graph["edges"]!.AsArray().Last()!["to"]="typed";
+            graph["edges"]!.AsArray().Add(new JsonObject{["from"]="typed",["to"]="exit:return",["port"]="next"});
+            var entries=BlueprintTree.Nodes(graph).ToDictionary(row=>row.Key,row=>row.Node,StringComparer.Ordinal);
+            foreach(var (producer,consumer,local) in new[]{("middle","tailRoot","middle"),("typed/inner","typed/tail","inner")})
+            {
+                entries[producer]["signature"]!["return"]="int";
+                entries[consumer]["signature"]!["args"]=new JsonArray(new JsonObject{["name"]="x",["type"]="int"});
+                entries[consumer]["arguments"]=new JsonObject{["x"]=new JsonObject{["node"]=local}};
+            }
+        }
         foreach (var item in BlueprintTree.Nodes(graph)) item.Node["intent"] = "Fixture " + item.Key;
 
         var definitions = FeatureBlueprint.Execute(new JsonObject
@@ -189,7 +205,7 @@ internal static class DeclaredBlueprintFixture
             {
                 ["schema"] = 1, ["node"] = item.Node["id"]!.DeepClone(),
                 ["definitionHash"] = definition!["definitionHash"]!.DeepClone(),
-                ["source"] = item.Key == "before" ? typedBody??"return 11;" : "return;"
+                ["source"] = item.Key == "before" ? typedBody??"return 11;" : relocationTyped?item.Key switch{"middle"=>"return 42;","typed/inner"=>"return 17;","tailRoot"=>"Console.WriteLine(\"typed root=\"+x); return;","typed/tail"=>"Console.WriteLine(\"typed private=\"+x); return;",_=>"return;"}:"return;"
             }.ToJsonString());
         }
         return files;

@@ -117,6 +117,8 @@ internal static class OverlayBuild
             foreach(var slot in blueprints.Active(journal))
                 foreach(var record in slot.Records)
                     yield return new(new(record.Target,record.Path,record.Key,""),slot.KindConstant?.Body??journal.Get(record.Target).Value.GetString()!,record);
+            foreach(var record in blueprints.CopyRecords())
+                yield return new(new(record.Target,record.Path,record.Key,""),journal.Get(record.Target).Value.GetString()!,record);
         }
     }
 
