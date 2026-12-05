@@ -201,6 +201,7 @@ if(args is ["--emit-overlay-nominal-blueprint-fixture"])
     return;
 }
 if(args is ["--emit-overlay-native-property-value-fixture"]){ReconstructionInputs.EmitPropertyValueFixture();return;}
+if(args is ["--emit-overlay-native-property-reference-fixture"]){ReconstructionInputs.EmitPropertyReferenceFixture();return;}
 if(args is ["--emit-overlay-native-property-fixture"] or ["--emit-overlay-native-property-nested-fixture"]){ReconstructionInputs.EmitPropertyFixture(args[0]=="--emit-overlay-native-property-nested-fixture");return;}
 if(args is ["--emit-overlay-integrated-fixture"] or ["--emit-overlay-plain-io-fixture"] or ["--emit-overlay-native-switch-fixture"] or ["--emit-overlay-native-async-fixture"])
 {

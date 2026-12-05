@@ -63,7 +63,7 @@ internal sealed class BlueprintRouteEditor
         var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
         if(!observed.IsPropertyGraph&&graph["profile"]?.ToString() is not (FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile))return null;
         if(graph["nodes"]!.AsArray().Count>16||graph["edges"]!.AsArray().Count>32)return null;
-        if(observed.IsPropertyGraph&&BlueprintTree.Nodes(graph).Count()>32)return null;
+        if(observed.IsPropertyGraph&&(BlueprintTree.Nodes(graph).Count()>32||PropertyPortBudget(graph)>64))return null;
         var result=new BlueprintRouteEditor(observed,graph);
         if((observed.IsPropertyGraph?result.CreatePropertyInputs():result.CreateRoutes(graph,result.currentSources)) is not { } routes)return null;
         if(observed.IsPropertyGraph)
@@ -75,6 +75,9 @@ internal sealed class BlueprintRouteEditor
         return result.routes.Count==0&&result.enums.Count==0?null:result;
     }
 
+    static int PropertyPortBudget(JsonObject graph)=>BlueprintTree.Nodes(graph)
+        .Where(entry=>FeatureBlueprint.IsPropertyNode(entry.Node["kind"]?.ToString())||entry.Node["kind"]?.ToString() is "code" or "call" or "graph")
+        .Sum(entry=>entry.Node["signature"]?["args"]?.AsArray().Count??0);
     // Scope identities come from the original tree, not positions in JSON.
     IEnumerable<(string Path,JsonObject Graph,FunctionSignature Signature)> PropertyScopes(JsonObject root)
     {
@@ -113,7 +116,8 @@ internal sealed class BlueprintRouteEditor
                     // Never bind a declaration as an object handle, invent
                     // a conversion, or use a non-ref output for ref input.
                     candidates=candidates.Concat(sources.Where(source=>source["id"]?.ToString()!=id&&
-                        source["signature"]?["return"]?.ToString()==type&&(mode!="ref"||source["kind"]?.ToString()=="property-ref"))
+                        source["signature"]?["return"]?.ToString()==type&&(mode!="ref"||source["kind"]?.ToString()=="property-ref")&&
+                        observed.PropertySourceCompatible(source,node,port))
                         .Select(source=>new JsonObject{["node"]=source["id"]!.GetValue<string>()}.ToJsonString()));
                     propertyInputCache.TryGetValue(target,out var cached);
                     string[] choices=candidates.Append(initial).Concat(cached is null?[]:[cached.Initial]).Distinct(StringComparer.Ordinal)
@@ -186,7 +190,7 @@ internal sealed class BlueprintRouteEditor
             }
         }
         AddPropertyPresence();
-        if(propertyLife.Count+propertyInputCache.Count>64)propertyLife.Clear();
+        if(propertyLife.Count+PropertyPortBudget(current)>64)propertyLife.Clear();
     }
     void AddPropertyPresence()
     {
@@ -198,7 +202,7 @@ internal sealed class BlueprintRouteEditor
             var target=new RevisionTarget(observed.Implementation,"$property-presence:"+key);
             if(propertyLife.ContainsKey(target))continue;
             var route=new Route(target,id,"",Included,[Included,Unconnected],PropertyLife:"presence",PropertyNode:key,Scope:path);
-            if(propertyLife.Count+propertyInputCache.Count<64&&PropertyCandidate(route,Unconnected) is not null)propertyLife.Add(target,route);
+            if(propertyLife.Count+PropertyPortBudget(current)<64&&PropertyCandidate(route,Unconnected) is not null)propertyLife.Add(target,route);
         }
     }
     void RefreshPropertyRoutes()
@@ -270,7 +274,7 @@ internal sealed class BlueprintRouteEditor
                     nodes.Add(node);
                 }
             }
-            if(BlueprintTree.Nodes(root).Count()>32||propertyLife.Count+BlueprintTree.Nodes(root).Count(node=>FeatureBlueprint.IsPropertyNode(node.Node["kind"]?.ToString()))*2>64)return null;
+            if(BlueprintTree.Nodes(root).Count()>32||propertyLife.Count+PropertyPortBudget(root)>64)return null;
             _=observed.Lower(root);return root;
         }
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError or JsonException){return null;}

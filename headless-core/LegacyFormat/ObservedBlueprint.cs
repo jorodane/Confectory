@@ -24,7 +24,29 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         field["supported"]?.GetValue<bool>()==true&&field["clrType"] is JsonValue&&
         field["cardinality"]?.ToString() is "single" or "multiple"&&
         (field["kind"]?.ToString()=="general"&&field["type"]?.ToString() is "int" or "long" or "bool" or "string"||
-         field["kind"]?.ToString()=="compound"&&field["nativeStruct"] is JsonObject);
+         field["kind"]?.ToString()=="compound"&&field["nativeStruct"] is JsonObject||
+         field["kind"]?.ToString()=="reference"&&field["clrType"]?.ToString() is "object" or "object[]");
+    JsonObject? FieldContract(JsonObject node)
+    {
+        if(node["propertyOwner"]?.GetValue<string>() is not { } owner||NativePropertyContracts?[owner]?["fields"] is not JsonArray fields)return null;
+        return fields.OfType<JsonObject>().SingleOrDefault(field=>field["name"]?.ToString()==node["field"]?.ToString()&&field["hash"]?.ToString()==node["fieldContractHash"]?.ToString());
+    }
+    // The native CLR object handle still requires the actual runtime
+    // owner check. In the editor additionally reject definitely wrong
+    // schema identities on typed live-reference-to-property connections.
+    public bool PropertySourceCompatible(JsonObject source,JsonObject destination,string port)
+    {
+        var from=FieldContract(source);
+        if(from?["kind"]?.ToString()!="reference"||!FeatureBlueprint.IsPropertyNode(destination["kind"]?.ToString()))return true;
+        string schema=from["type"]!.GetValue<string>();
+        if(port=="target")
+            return from["cardinality"]?.ToString()=="single"&&
+                NativePropertyContracts?[destination["propertyOwner"]!.GetValue<string>()]?["schemas"] is JsonArray available&&
+                available.Any(id=>id?.ToString()==schema);
+        var to=FieldContract(destination);
+        return port=="value"&&to?["kind"]?.ToString()=="reference"&&to["type"]?.ToString()==schema&&
+            to["cardinality"]?.ToString()==from["cardinality"]?.ToString();
+    }
     public static bool PropertyProfile(string? profile)=>profile is FeatureBlueprint.PropertyProfile or FeatureBlueprint.PropertySetProfile or FeatureBlueprint.PropertyRefProfile;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsPropertyGraph=>NativePropertyContracts is not null;
@@ -171,6 +193,19 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             plain?entry.Node["kind"]?.ToString() is not ("code" or "export" or "set"):entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
             entries.Count(entry => entry.Node["kind"]?.ToString() == "code") != Sources.Count)
             throw new InvalidDataException("Only authored code leaves and serial compounds supported");
+        if(property)
+        {
+            foreach(var entry in entries.Where(entry=>FeatureBlueprint.IsPropertyNode(entry.Node["kind"]?.ToString())))
+            {
+                string path=entry.Key.Contains('/')?entry.Key[..entry.Key.LastIndexOf('/')]:string.Empty;
+                var local=BlueprintTree.Select(graph,path);
+                foreach(var (port,binding) in entry.Node["arguments"]!.AsObject())
+                    if(binding?["node"]?.GetValue<string>() is { } sourceId&&
+                        local["nodes"]!.AsArray().OfType<JsonObject>().SingleOrDefault(source=>source["id"]?.ToString()==sourceId) is { } source&&
+                        FeatureBlueprint.IsPropertyNode(source["kind"]?.ToString())&&!PropertySourceCompatible(source,entry.Node,port))
+                        throw new InvalidDataException("Native live property reference schema is incompatible");
+            }
+        }
         Check(graph);
         if(plain)_=Lower(graph);
         else Check(BlueprintCellRemoval.Remove(graph, Cell));
