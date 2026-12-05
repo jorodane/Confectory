@@ -130,7 +130,9 @@ internal sealed class BlueprintInsertion
     readonly Dictionary<RevisionTarget,Slot> initialChildren=new();
     readonly Dictionary<string,Slot> compounds=new(StringComparer.Ordinal);
     public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial,string? Mode=null,string? ValueNode=null,string? LocalId=null,bool Alias=false);
-    public sealed record BindingOption(string Key,string Label);
+    public sealed record BindingOption(string Key,string Label,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SourceCell=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SourcePort=null);
     readonly Dictionary<RevisionTarget,Binding> bindings=new();
     // These are pure topology indices for the current committed expanded
     // graph. Visibility and literal values are always read from the journal.
@@ -631,7 +633,8 @@ internal sealed class BlueprintInsertion
             .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
                 CallerInputs().Where(input=>input.Type==binding.ValueType).Select(input=>new BindingOption("input:"+input.Name,"함수 입력: "+input.Name)):[])
             .Concat(PriorOutputs(binding).Where(name=>ProducerVisible(binding,name,Get))
-                .Select(name=>new BindingOption("node:"+name,"셀 출력: "+Qualified(binding.Owner?.Parent??"",name)))).ToArray();
+                .Select(name=>new BindingOption("node:"+name,"셀 출력: "+Qualified(binding.Owner?.Parent??"",name),
+                    Qualified(binding.Owner?.Parent??"",OutputNode(name)),name.Contains(':')?name[(name.IndexOf(':')+1)..]:"return"))).ToArray();
     }
     public sealed record SlotOutput(string Name,string Type,string Label);
     // Native graph IDs and parameter identifiers cannot contain ':'.

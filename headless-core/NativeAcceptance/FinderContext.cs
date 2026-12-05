@@ -196,6 +196,12 @@ sealed partial class Scenarios
         // Actual native lowering uses only confirmed graph and source.
         string graph=Id("FirstBody");await Open(graph);
         await p.Fill(Inside(Page.State(graph,"node:before")+".input"),"return 123456;");
+        await p.Eval(Inside("window.documentDraft="+Page.State(graph,"node:before")+".input"));
+        string function=Id("First");await Open(function);
+        await p.Click(Inside("documents.get("+J(function)+").functionDocument.querySelector('[data-open-implementation=common]')"));
+        await p.Wait(Inside("activePanel==="+J(graph)));
+        That((await p.Eval(Inside(Page.State(graph,"node:before")+".input===documentDraft&&documentDraft.value==='return 123456;'")))!.GetValue<bool>(),
+            "Function contract document opened a separate implementation draft");
         long previewOffset=host.Trace is null?0:new FileInfo(host.Trace).Length;
         await p.Eval(Inside("window.previewPosts=[];window.oldPreviewFetch=window.fetch;window.fetch=(path,options)=>{if(path.includes('/api/preview'))previewPosts.push(JSON.parse(options.body));return oldPreviewFetch(path,options)}"));
         await p.Click(Inside("documents.get("+J(graph)+").card.querySelector('[data-generated-preview]')"));
@@ -214,6 +220,7 @@ sealed partial class Scenarios
         // new exact preview only after ordinary confirmed Save.
         await p.Click(Inside(Page.State(graph,"node:before")+".save"));
         await p.Wait(Inside(Page.State(graph,"node:before")+".saved.value==='return 123456;'"));
+        await p.Wait(Inside("documents.get("+J(graph)+").card.querySelector('.generated-preview pre').textContent===''&&documents.get("+J(graph)+").card.querySelector('.generated-preview p').textContent.includes('확정본 변경됨')"));
         await p.Click(Inside("documents.get("+J(graph)+").card.querySelector('[data-generated-preview]')"));
         await p.Click(Inside("documents.get("+J(graph)+").card.querySelector('[data-generated-preview]')"));
         await p.Wait(Inside("documents.get("+J(graph)+").card.querySelector('.generated-preview pre').textContent.includes('123456')"));

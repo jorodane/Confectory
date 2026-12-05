@@ -57,6 +57,19 @@ sealed partial class Scenarios
             await p.Fill("document.querySelector('#workspace-mode')","floating");
             That((await p.Eval("recorded.length===0&&"+Page.State(other,"Count")+".input===window.retainedOther&&window.retainedOther.value==='78'"))!.GetValue<bool>(),"Local window interaction sent request or lost draft");
             await p.PointerClick(Tab(graph));
+            string inner=Page.State(graph,"node:group/inner"),group=Cell("group");
+            int beforeCellUi=Frames(store).Count;
+            await p.Input(graph,"node:group/inner",LogBody("nested draft"));
+            await p.Eval("window.nestedDraft="+inner+".input");
+            await p.Click(group+".querySelector('[data-cell-select=group]')");
+            await p.Click(group+".querySelector('[data-cell-collapse=group]')");
+            await p.Wait(group+".dataset.collapsed==='true'&&"+group+".dataset.selected==='true'");
+            await p.Click(Tool("native"));await p.Wait(Row(graph)+".blueprintUI.documentView.hidden");
+            That((await p.Eval(inner+".input===nestedDraft&&nestedDraft.value==="+J(LogBody("nested draft"))))!.GetValue<bool>(),"Collapsed child draft was cloned by the existing view");
+            await p.Click(Tool("cells"));await p.Wait(group+".dataset.collapsed==='true'");
+            That((await p.Eval(inner+".input===nestedDraft&&"+inner+".dirty&&recorded.length===0"))!.GetValue<bool>()&&Frames(store).Count==beforeCellUi,
+                "Nested presentation changed confirmed data or lost draft");
+            await p.Click(group+".querySelector('[data-cell-collapse=group]')");await p.Button(graph,"node:group/inner","초안 취소");
             // Existing source editor is moved, not cloned, when the view switches.
             await p.Input(graph,"node:after",LogBody("visual after"));
             await p.Eval("window.retainedCell="+Page.State(graph,"node:after")+".input");
@@ -85,6 +98,7 @@ sealed partial class Scenarios
             await p.Wait(Cell(inserted)+"!==null");await r.Confirm(graph,"node:"+inserted,LogBody("visual final"));
             That((await p.Eval(Page.State(other,"Count")+".dirty&&window.retainedOther.value==='78'"))!.GetValue<bool>(),"Graph changes altered separate object draft");
             await p.Button(other,"Count","초안 취소");await TargetOnly(p);await TargetOnly(q);
+            await p.Click(group+".querySelector('[data-cell-select=group]')");await p.Click(group+".querySelector('[data-cell-collapse=group]')");
             await p.Eval(Row(graph)+".body.scrollTop=150");graphScroll=(await p.Eval(Row(graph)+".body.scrollTop")).D();
             await p.PointerClick(Tab(obj));await p.Click("document.querySelector('#disconnect')");await p.Wait("document.querySelector('#workspace').hidden");Same(source,original);
         }
@@ -95,6 +109,7 @@ sealed partial class Scenarios
             await p.Wait("openingIds.size===0&&"+Row(obj)+"&&"+Row(graph)+"&&activePanel==="+J(obj));
             That((await p.Eval("JSON.stringify("+Row(obj)+".geometry)")).S()==savedGeometry,"Floating coordinates did not restore");
             await p.Wait(Cell("after")+"!==null&&"+VisualField("node:after")+"?.dataset.cellId==='after'");
+            That((await p.Eval(Cell("group")+".dataset.collapsed==='true'&&"+Cell("group")+".dataset.selected==='true'"))!.GetValue<bool>(),"Nested collapse/selection did not restore");
             That(Math.Abs((await p.Eval(Row(graph)+".body.scrollTop")).D()-graphScroll)<=1,"Panel scroll did not restore");
             await p.Confirm(graph,"node:after",LogBody("visual after"));
         }
@@ -107,6 +122,6 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("floating workspace real pointer drag/resize/focus stack, topmost popup/escape, local geometry and draft DOM lifecycle, native vertical cell/edge editing plus view switch, delete/Undo/restart and real Build/Run");
+        pass("floating workspace real pointer drag/resize/focus stack, topmost popup/escape, local geometry and draft DOM lifecycle, native vertical cell/edge editing, grouped nested collapse/selection and shared view switch, delete/Undo/restart and real Build/Run");
     }
 }

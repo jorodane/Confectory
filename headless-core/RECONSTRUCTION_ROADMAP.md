@@ -1939,3 +1939,28 @@ cross-builds succeeded. Linux ordinary-save audits remain zero source
 opens/compiler execve/project DLL opens; 226 B frames, median ack
 6.85/8.75 ms (15/405), p95 834.7/852.9 ms. No native Windows
 execution, no attachment pixel comparison.
+
+#### v821 function document, nested presentation and typed pins
+
+Follow-up local UI parity on the same native declarations and existing
+client-owned draft model: function contract navigation focuses the
+actual cached implementation document; the native field/vertical-cell
+switch keeps the exact input DOM. Confirmed generated C# preview
+invalidates and clears when its confirmed basis changes. Local
+per-layout selected cell, nested collapse and condition port survive
+view switch; collapsed or inactive branch drafts remain and receive
+their normal target-only conflict handling. Explicit native bool
+and provably separate switch arms use named condition tabs with
+keyboard navigation; the switch's actually declared continuation
+remains outside the tabs. Ambiguous/shared or unsupported routes
+stay fully visible in the existing projection.
+
+Input pins focus the canonical binding field; return/named-out pins
+show only authoritative type/scope-compatible existing options with
+qualified source cell/output identity. Selection updates only that
+existing local draft, checks current option authority, and still needs
+normal human Save. No new graph grammar, freeform wire editor,
+project scan, source persist coupling, or compile. Unsettled locks
+disable menu choices until the existing confirmation resolves.
+Original reference source and documented v821 behavior guide this
+slice; exact attachment graphics and Windows native remain unverified.

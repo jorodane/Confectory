@@ -33,6 +33,9 @@ sealed partial class Scenarios
             await q.Input(graph,"node:"+node+"/yes",yesEdited);
             await q.Eval("window.heldBranchDraft="+Page.State(graph,"node:"+node+"/yes")+".input");
             await q.Click(Branch("false"));await q.Wait(BranchPane("true")+".hidden&&!"+BranchPane("false")+".hidden");
+            await q.Wait(Branch("true")+".dataset.dirty==='true'");
+            await q.Click("windows.get("+J(graph)+").blueprintUI.native");await q.Click("windows.get("+J(graph)+").blueprintUI.cells");
+            await q.Wait(BranchPane("true")+".hidden&&!"+BranchPane("false")+".hidden");
             That((await q.Eval(Branch("false")+".textContent==='거짓 (false)'&&"+Branch("true")+".textContent==='참 (true)'&&"+
                 Page.State(graph,"node:"+node+"/yes")+".input===heldBranchDraft&&heldBranchDraft.value==="+J(yesEdited)))!.GetValue<bool>()&&Frames(store).Count==beforeTabs,
                 "Branch tab changed authority or discarded hidden draft");

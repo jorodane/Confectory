@@ -5254,3 +5254,32 @@ owned jobs and release stores; closing launcher stdin also requests
 shutdown. Neither action submits an unsaved edit or approves a pending
 Build/Run/Export. A hard process kill, browser platform policy, and OS
 default browser association remain separate from this graceful path.
+
+### Unified local function document and native pin controls
+
+The function contract document opens the actual already-admitted
+implementation document at the selected target. If that implementation
+is already open (or its draft is parked), it focuses the same cached
+document, not another graph/source draft. The vertical-cell and
+existing native field views move the same input controls. The
+generated C# preview is read-only, contains confirmed source only,
+and clears/marks the result when its confirmed field basis changes;
+explicit reopen requests a new preview. It does not compile or save.
+
+Cell selection, nested compound collapse and condition-tab selection are
+browser-local presentation attached to the existing per-project/role
+window layout. Collapsing or switching tabs does not remove a child
+draft; hidden dirty arms show a local marker. Native bool and explicitly
+disjoint execution-enum switch branches get stable condition tabs,
+keyboard Left/Right/Home/End navigation, and the proven switch
+continuation stays outside the tabs. Shared, ambiguous or incomplete
+routes retain their complete existing native field/edge view.
+
+Typed input pins focus the existing binding control. A return or named
+out pin uses only the authoritative existing compatible binding options,
+now annotated with fully qualified source cell and exact output port.
+Its topmost local menu selects a compatible destination into the same
+existing unsaved binding field; Save and conflict handling remain
+explicit. Current locks are shown as disabled and refreshed; actions
+recheck current exact options. It does not infer a cross-scope wire,
+auto-confirm, invent a value type, or drop a retained input.

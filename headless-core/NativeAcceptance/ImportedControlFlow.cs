@@ -36,6 +36,27 @@ sealed partial class Scenarios
                 await p.Wait(Page.State(graph,"$graph")+".input.disabled&&!"+Page.State(graph,field)+".input.disabled");
                 That((await p.Eval("[...windows.get("+J(graph)+").fields.keys()].every(key=>!key.startsWith('insert:'))"))!.GetValue<bool>(),
                     "Nonserial graph unexpectedly exposes serial editing");
+                if(!async)
+                {
+                    string card="windows.get("+J(graph)+").card";
+                    string Selector(string css)=>card+".querySelector("+J(css)+")";
+                    string tab=Selector("[data-branch-port='case:no']"),yes=Selector("[data-branch-panel='case:yes']"),no=Selector("[data-branch-panel='case:no']");
+                    await p.Wait(tab+"!==null&&"+yes+"!==null&&"+no+"!==null");
+                    That((await p.Eval(Selector("[data-branch-port='case:yes']")+".textContent==='Yes'&&"+tab+".textContent==='No'&&"+
+                        Selector("[data-cell-id=after]")+".closest('.blueprint-branches')===null"))!.GetValue<bool>(),"Switch continuation or condition labels differ");
+                    await Monitor(p);int frames=Frames(store).Count;
+                    await p.Click(tab);await p.Wait(yes+".hidden&&!"+no+".hidden");
+                    await p.Eval(tab+".focus()");
+                    await p.KeyPress("ArrowLeft","ArrowLeft",37);await p.Wait("!"+yes+".hidden&&"+no+".hidden");
+                    await p.KeyPress("ArrowRight","ArrowRight",39);await p.Wait(yes+".hidden&&!"+no+".hidden");
+                    await p.Input(graph,"node:no",LogBody("switch draft"));
+                    await p.Eval("window.switchDraft="+Page.State(graph,"node:no")+".input");
+                    await p.Click("windows.get("+J(graph)+").blueprintUI.native");
+                    await p.Click("windows.get("+J(graph)+").blueprintUI.cells");
+                    await p.Wait("!"+no+".hidden");
+                    That((await p.Eval(Page.State(graph,"node:no")+".input===switchDraft&&"+Page.State(graph,"node:no")+".dirty&&recorded.length===0"))!.GetValue<bool>()&&Frames(store).Count==frames,"Switch tab/view lost draft or changed project");
+                    await p.Button(graph,"node:no","초안 취소");
+                }
             }
             await Run(false);
             await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
@@ -57,6 +78,6 @@ sealed partial class Scenarios
             }
             Same(source+"-offline",original);
         }
-        pass("native imported execution enum case/continuation and explicit async Task await, protected topology and source-only edits, target-only conflict, restart and actual exclusive/ordered Build/Run");
+        pass("native imported execution enum case/continuation and explicit async Task await, protected topology and source-only edits, target-only conflict, restart and actual exclusive/ordered Build/Run and explicit switch condition/continuation presentation");
     }
 }

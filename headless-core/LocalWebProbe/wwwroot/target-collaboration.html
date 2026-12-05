@@ -80,9 +80,18 @@ input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 .blueprint-branch-tabs{display:flex;gap:.3rem;border-bottom:1px solid #658293}
 .blueprint-branch-tabs button{border-bottom-left-radius:0;border-bottom-right-radius:0;margin:0}
 .blueprint-branch-tabs button[aria-selected=true]{border-color:#92ddc9;background:#20343e}
-.blueprint-branches:has([data-branch-panel=true] .field[data-dirty=true]) [data-branch-port=true]::after,
-.blueprint-branches:has([data-branch-panel=false] .field[data-dirty=true]) [data-branch-port=false]::after{content:" •";color:#ffd898}
+.blueprint-branch-tabs button[data-dirty=true]::after{content:" •";color:#ffd898}
 .blueprint-branch-panel{padding:.25rem 0 .25rem .4rem}
+.blueprint-cell[data-selected=true]{outline:2px solid #92ddc9;outline-offset:1px}
+.blueprint-cell-select{font-weight:600;text-align:left;background:transparent;border-color:transparent;padding:.18rem .3rem;min-width:0;overflow-wrap:anywhere}
+.blueprint-cell-select[aria-pressed=true]{border-color:#92ddc9}
+.blueprint-cell-actions{display:flex;align-items:center;gap:.25rem}
+.blueprint-cell-actions button{padding:.18rem .35rem;font-size:.75rem}
+.blueprint-cell[data-collapsed=true]:has(.blueprint-children .field[data-dirty=true]) .blueprint-collapse::after{content:" •";color:#ffd898}
+.blueprint-inputs,.blueprint-outputs{display:grid;gap:.2rem;align-content:start}
+.blueprint-pin{font-size:.76rem;padding:.2rem .3rem;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:inherit}
+.blueprint-outputs>.blueprint-pin{justify-self:end}
+.blueprint-inputs>.blueprint-pin{justify-self:start}
 .blueprint-children{margin-left:.55rem;padding-left:.5rem;border-left:2px solid #658293}
 .blueprint-edge{font-size:.8rem;color:#92ddc9;margin:.3rem 0}
 .blueprint-edge .field{color:#f1f6f8}
@@ -174,7 +183,7 @@ function showParticipantMode(mode,previous=null){
 }
 let chatAvailable=false,chatRequest=null,durableSession=false,chatHistoryBefore=null;const chatObserved=new Set();let chatUnread=0,chatParticipant="",homeActive=window.parent===window;const helperAssignments=new Map();
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
-let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,layoutScrollTimer=null;
+let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,popupAnchor=null,popupBinding=null,layoutScrollTimer=null;
 const catalogEntries=new Map(),finderSelection=new Set();
 let browserRoot='',browserPage=0,browserScheduled=false;
 let historyCursor=null,historyBusy=false,historyRequest=0;
@@ -373,12 +382,12 @@ function render(field){
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
-function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row)}
+function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row)}
 function renderAffected(field){
   trackDraft(field);renderPanelStatus(field.row);
   render(field);for(const other of relatedFields(field))render(other);
   for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
-  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);refreshViewInstances(field.row);
+  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);refreshBranchDraftMarkers(field.row);refreshOutputPopup(field.row);refreshViewInstances(field.row);
 }
 function schemaDraft(field){
   const {name,type,value}=field.schema;
@@ -1454,7 +1463,7 @@ function renderPanelStatus(row){
   const dirty=fields.filter(field=>field.dirty).length,pending=fields.some(field=>field.pending),conflict=fields.some(field=>field.incoming?.needsDecision);
   row.properties.hidden=!row.properties.querySelector('.field');
   row.panelState.textContent=source.reconnectBlocked?'최신 상태 확인 필요':conflict?'겹치는 초안 · 응답 필요':pending?'확정 대기':dirty?'미저장 변경 '+dirty+'개':source.deleted||source.semanticRetired?'삭제된 선언':'확정 상태';
-  row.card.dataset.dirty=String(dirty>0);
+  row.card.dataset.dirty=String(dirty>0);row.blueprintUI?.checkPreview?.();
   if(row.tab){row.tab.dataset.dirty=String(dirty>0);row.tab.textContent=(row.viewTitle||row.entry?.displayName||shortName(row.id))+(dirty?' · '+dirty:'');}
 }
 function orderedPanels(){return [...windows.values()].sort((a,b)=>a.order-b.order);}
@@ -1485,8 +1494,81 @@ function orderedNativeNodes(graph){
   visit(graph.entry);for(const node of graph.nodes)visit(node.id);
   return order;
 }
+function blueprintPresentation(row){
+  return row.blueprintPresentation??=( {selected:null,collapsed:new Set(),branches:new Map()} );
+}
+function restoreBlueprintPresentation(value){
+  const path=v=>typeof v==='string'&&v.length>0&&v.length<=512;
+  return {selected:path(value?.selected)?value.selected:null,
+    collapsed:new Set(Array.isArray(value?.collapsed)?value.collapsed.filter(path).slice(0,256):[]),
+    branches:new Map(Array.isArray(value?.branches)?value.branches.filter(item=>Array.isArray(item)&&path(item[0])&&typeof item[1]==='string'&&item[1].length<=128&&(['true','false','default'].includes(item[1])||item[1].startsWith('case:'))).slice(0,256):[])};
+}
+function saveBlueprintPresentation(row){
+  const value=blueprintPresentation(row);return {selected:value.selected,collapsed:[...value.collapsed].slice(0,256),branches:[...value.branches].slice(0,256)};
+}
+function selectBlueprintCell(row,key){
+  const value=blueprintPresentation(row);value.selected=key;
+  row.blueprintUI?.containers.forEach(container=>{if(container.box.dataset.cellId!==undefined){
+    const active=container.box.dataset.cellId===key;
+    container.box.dataset.selected=String(active);container.select?.setAttribute('aria-pressed',String(active));
+  }});rememberLayout();
+}
+function revealBlueprintField(field){
+  const row=field.row,ui=row.blueprintUI;if(!ui)return;
+  // Unhide only presentation ancestors; never mutate a graph or send an
+  // open/close/selection transition. Reuse the exact existing input.
+  for(let element=field.section.parentElement;element&&element!==row.card;element=element.parentElement){
+    if(element.classList.contains('blueprint-children')&&element.parentElement.dataset.cellId){
+      blueprintPresentation(row).collapsed.delete(element.parentElement.dataset.cellId);
+      const container=ui.containers.get('node:'+element.parentElement.dataset.cellId);container?.applyCollapse?.();
+    }
+    if(element.dataset.branchPanel!==undefined){
+      const group=element.closest('.blueprint-branches');
+      if(group){const path=group.dataset.branchScope==='$root'?'':group.dataset.branchScope;ui.containers.get('branches:'+path)?.choose?.(element.dataset.branchPanel,true)}
+    }
+  }
+  const cell=field.section.closest('[data-cell-id]');if(cell)selectBlueprintCell(row,cell.dataset.cellId);
+  field.section.scrollIntoView({block:'nearest',inline:'nearest'});
+  const control=field.bindingForm?.choice||field.input;if(!control.disabled)control.focus({preventScroll:true});
+  rememberLayout();
+}
+function refreshBranchDraftMarkers(row){row.blueprintUI?.containers.forEach(item=>item.refreshDirty?.())}
+function refreshOutputPopup(row){
+  const state=popupBinding;if(!state||popupOwner!==row)return;
+  const {sourceCell,sourcePort}=state,popup=$('window-popup'),choices=[];
+  for(const field of row.fields.values()){
+    if(!field.bindingForm||!field.canWrite||field.removed||field.reconnectBlocked)continue;
+    for(const option of field.bindingForm.options||[])if(option.sourceCell===sourceCell&&option.sourcePort===sourcePort)
+      choices.push({field,key:option.key,disabled:field.bindingForm.choice.disabled});
+  }
+  const signature=JSON.stringify(choices.map(({field,key,disabled})=>[field.name,key,disabled]));
+  if(state.signature===signature)return;state.signature=signature;
+  const active=document.activeElement?.dataset.bindingField,items=[];
+  for(const {field,key,disabled} of choices){
+    const label=field.section.querySelector('label')?.childNodes[0]?.textContent||field.name;
+    const item=button(label,()=>{
+      closeWindowPopup();
+      // Recheck exact current admitted option and existing field authority.
+      // A graph update can invalidate a choice while the popup is open.
+      if(!row.fields.has(field.name)||row.fields.get(field.name)!==field||field.bindingForm.choice.disabled||
+          !field.bindingForm.options.some(option=>option.key===key&&option.sourceCell===sourceCell&&option.sourcePort===sourcePort))return;
+      field.bindingForm.choice.value=key;field.bindingForm.choice.dispatchEvent(new Event('input',{bubbles:true}));
+      revealBlueprintField(field);
+    });item.setAttribute('role','menuitem');item.dataset.bindingField=field.name;item.disabled=disabled;
+    if(disabled)item.title='현재 확정 대기 또는 입력 잠금';items.push(item);
+  }
+  if(!choices.length){const item=button('현재 연결 가능한 입력 없음',()=>{});item.disabled=true;items.push(item)}
+  const cancel=button('닫기',()=>closeWindowPopup(true));cancel.setAttribute('role','menuitem');items.push(cancel);
+  popup.replaceChildren(...items);
+  if(active)items.find(item=>item.dataset.bindingField===active&&!item.disabled)?.focus({preventScroll:true});
+}
+function showOutputBindingChoices(row,anchor,sourceCell,sourcePort){
+  closeWindowPopup();focusPanel(row);selectBlueprintCell(row,sourceCell);
+  popupOwner=row;popupAnchor=anchor;popupBinding={sourceCell,sourcePort,signature:null};
+  refreshOutputPopup(row);positionWindowPopup(anchor);
+}
 function setBlueprintMode(row,mode){
-  row.blueprintMode=mode==='native'?'native':'cells';renderBlueprint(row,true);rememberLayout();
+  closeWindowPopup();row.blueprintMode=mode==='native'?'native':'cells';renderBlueprint(row,true);rememberLayout();
 }
 function createBlueprintUI(row){
   const toolbar=document.createElement('div');toolbar.className='blueprint-toolbar';
@@ -1497,18 +1579,22 @@ function createBlueprintUI(row){
   const nativeCaption=document.createElement('h4');nativeCaption.className='blueprint-fallback-caption';
   const previewBox=document.createElement('section');previewBox.className='function-document generated-preview';previewBox.hidden=true;
   const previewStatus=document.createElement('p'),previewSource=document.createElement('pre');previewSource.style.whiteSpace='pre-wrap';previewBox.append(previewStatus,previewSource);
-  let previewEpoch=0;
+  let previewEpoch=0,previewBasis=null;
+  const version=()=>[...row.fields.values()].map(field=>[field.name,field.saved.version,field.saved.graphRevision??null]).map(value=>JSON.stringify(value)).join('|');
+  const checkPreview=()=>{if(!previewBox.hidden&&previewBasis!==null&&previewBasis!==version()){
+    previewEpoch++;previewBasis=null;previewStatus.textContent='확정본 변경됨 · 미리보기 다시 열기 (미저장 초안 제외)';previewSource.textContent='';
+  }};
   const preview=button('생성 C# (확정본)',async()=>{
     const request=++previewEpoch;
-    if(!previewBox.hidden){previewBox.hidden=true;return}
-    previewBox.hidden=false;previewStatus.textContent='확정 그래프 lowering…';previewSource.textContent='';
-    try{const result=await call('/api/preview',{id:row.id});if(previewBox.hidden||request!==previewEpoch)return;
+    if(!previewBox.hidden){previewBox.hidden=true;previewBasis=null;return}
+    previewBasis=version();previewBox.hidden=false;previewStatus.textContent='확정 그래프 lowering…';previewSource.textContent='';
+    try{const result=await call('/api/preview',{id:row.id});if(previewBox.hidden||request!==previewEpoch||previewBasis!==version())return;
       previewStatus.textContent='확정 리비전 '+result.revision+' · 스냅샷 · 미저장 초안 제외 (컴파일 없음)';
       previewSource.textContent=result.body+'\n'+result.members;
     }catch(error){if(request===previewEpoch)previewStatus.textContent=error.message}
   });preview.dataset.generatedPreview='true';toolbar.append(preview);
   row.body.insertBefore(previewBox,row.nativeFields);
-  row.blueprintUI={toolbar,cells,native,revision,documentView,nativeCaption,containers:new Map(),graph:null,mode:null,fieldKeys:''};
+  row.blueprintUI={toolbar,cells,native,revision,documentView,nativeCaption,checkPreview,containers:new Map(),graph:null,mode:null,fieldKeys:''};
   row.body.insertBefore(toolbar,row.nativeFields);row.body.insertBefore(documentView,row.nativeFields);row.body.insertBefore(nativeCaption,row.nativeFields);
 }
 function renderBlueprint(row,force=false){
@@ -1559,29 +1645,48 @@ function renderBlueprint(row,force=false){
       if(!byTo.has(edge.to))byTo.set(edge.to,[]);byTo.get(edge.to).push(edge);}
 
     const byId=new Map(graph.nodes.map(node=>[node.id,node]));
-    // Only the exact disjoint linear bool branches can be tabbed. A
-    // shared continuation, cycle or non-next internal edge keeps the
-    // complete explicit native projection, never a guessed execution tree.
+    // Presentation proof: only complete explicitly disjoint linear arms.
+    // Native switch case ownership and its return boundary are explicit;
+    // continuation is shown outside the tabs. Shared/opaque/unreachable
+    // paths retain the complete existing flat projection.
     function branchChains(){
       const from=byId.get(graph.entry),routes=byFrom.get(graph.entry)||[];
-      if(!from||from.signature?.return!=='bool'||routes.length!==2||!['true','false'].every(port=>routes.some(edge=>edge.port===port)))return null;
-      const used=new Set([graph.entry]),chains={};
-      for(const port of ['true','false']){
-        const route=routes.find(edge=>edge.port===port);let edge=route;const chain=[];
+      if(!from)return null;
+      const used=new Set([graph.entry]);
+      function chain(route,owner,terminal){
+        let edge=route;const nodes=[];
         if(!byId.has(edge.to))return null;
         while(byId.has(edge.to)){
           if(used.has(edge.to))return null;
           const node=byId.get(edge.to),incoming=byTo.get(node.id)||[];
-          if(incoming.length!==1||incoming[0]!==edge)return null;
-          used.add(node.id);chain.push(node);
+          if(incoming.length!==1||incoming[0]!==edge||(owner!==undefined&&(node.branchOwner??null)!==owner))return null;
+          used.add(node.id);nodes.push(node);
           const outgoing=byFrom.get(node.id)||[];
-          if(outgoing.length===0)break;
+          if(outgoing.length===0)return terminal===undefined?nodes:null;
           if(outgoing.length!==1||outgoing[0].port!=='next')return null;
           edge=outgoing[0];
         }
-        chains[port]={route,chain};
+        return terminal===undefined||edge.to===terminal?nodes:null;
       }
-      return used.size===byId.size?chains:null;
+      if(from.signature?.return==='bool'&&routes.length===2&&['true','false'].every(port=>routes.some(edge=>edge.port===port))){
+        const tabs=[];
+        for(const [port,label] of [['true','참 (true)'],['false','거짓 (false)']]){
+          const route=routes.find(edge=>edge.port===port),nodes=chain(route,undefined,undefined);
+          if(!nodes)return null;tabs.push({port,label,route,chain:nodes});
+        }
+        return used.size===byId.size?{tabs,continuation:null}:null;
+      }
+      if(from.control!=='switch'||!Array.isArray(from.executionEnum?.members))return null;
+      const next=routes.find(edge=>edge.port==='next'),members=new Map(from.executionEnum.members.filter(member=>member.id!==from.executionEnum.primary).map(member=>['case:'+member.id,member.name]));
+      if(!next||routes.length<2||routes.some(edge=>edge.port!=='next'&&!members.has(edge.port)&&edge.port!=='default'))return null;
+      const tabs=[];
+      for(const port of [...members.keys(),'default']){
+        const route=routes.find(edge=>edge.port===port);if(!route)continue;
+        const nodes=chain(route,from.id,'return:'+from.id);if(!nodes)return null;
+        tabs.push({port:route.port,label:route.port==='default'?'기본':members.get(route.port),route,chain:nodes});
+      }
+      const continuation=chain(next,null,undefined);
+      return continuation&&used.size===byId.size?{tabs,continuation:{route:next,chain:continuation}}:null;
     }
     function edgeBox(key,edge,index){
       const edgeItem=container('edge:'+path+'|'+edge.from+'|'+edge.port+'|'+edge.to+'|'+index,'edge');
@@ -1590,26 +1695,70 @@ function renderBlueprint(row,force=false){
       arrangeChildren(edgeItem.controls,[take('insert:'+qualify(edge.from)+':'+qualify(edge.to)),take('$route:'+key+':'+edge.port)].filter(Boolean));
       arrangeChildren(edgeItem.children,[]);return edgeItem.box;
     }
-    function renderNode(node,omitPorts=false){
+    function renderNode(node,omittedPorts=new Set()){
       const key=qualify(node.id),item=container('node:'+key,'cell');
       item.box.dataset.cellId=key;item.box.dataset.kind=node.kind;
       const kind=({code:'C#',graph:'복합 셀',call:'함수 호출',set:'값 설정',export:'출력'})[node.kind]||node.kind;
-      item.text.textContent=node.intent||node.feature&&shortName(node.feature)||node.id;
-      item.kindLabel.textContent=kind===item.text.textContent?'':kind;
-      item.text.title=key;
+      const name=node.intent||node.feature&&shortName(node.feature)||node.id;
+      const presentation=blueprintPresentation(row);
+      if(!item.select){
+        item.select=button(name,()=>selectBlueprintCell(row,key));item.select.className='blueprint-cell-select';item.select.dataset.cellSelect=key;
+        item.text.replaceWith(item.select);item.text=item.select;
+        const actions=document.createElement('div');actions.className='blueprint-cell-actions';item.kindLabel.replaceWith(actions);actions.append(item.kindLabel);
+        item.collapse=button('접기',()=>{
+          const state=blueprintPresentation(row);if(state.collapsed.has(key))state.collapsed.delete(key);
+          else if(state.collapsed.size<256)state.collapsed.add(key);
+          item.applyCollapse();rememberLayout();
+        });item.collapse.className='blueprint-collapse';item.collapse.dataset.cellCollapse=key;actions.append(item.collapse);
+      }
+      item.select.textContent=name;item.select.title=key;
+      const selected=presentation.selected===key;item.box.dataset.selected=String(selected);item.select.setAttribute('aria-pressed',String(selected));
+      item.kindLabel.textContent=kind===name?'':kind;
+      item.collapse.hidden=!(node.kind==='graph'&&node.graph);
+      item.applyCollapse=()=>{
+        const collapsed=!item.collapse.hidden&&blueprintPresentation(row).collapsed.has(key);
+        item.children.hidden=collapsed;item.box.dataset.collapsed=String(collapsed);
+        item.collapse.textContent=collapsed?'펼치기':'접기';item.collapse.setAttribute('aria-expanded',String(!collapsed));
+      };
       const args=node.signature?.args||[],returns=node.signature?.return;
-      const inputs=document.createElement('span'),outputs=document.createElement('span');
-      inputs.className='blueprint-inputs';outputs.className='blueprint-outputs';
-      inputs.textContent=args.length?'입력 '+args.map(arg=>arg.name+' : '+arg.type).join(', '):'입력 없음';
-      outputs.textContent=returns&&returns!=='void'?'출력 '+returns:'실행';
-      item.pins.replaceChildren(inputs,outputs);
+      if(!item.inputs){
+        item.inputs=document.createElement('span');item.outputs=document.createElement('span');
+        item.inputs.className='blueprint-inputs';item.outputs.className='blueprint-outputs';
+        item.inputPins=new Map();item.outputPins=new Map();item.pins.replaceChildren(item.inputs,item.outputs);
+      }
+      const valueArgs=args.filter(arg=>arg.mode!=='out'),inputItems=[];
+      for(const arg of valueArgs){
+        const fieldName='arg:'+key+':'+arg.name,interactive=!!row.fields.get(fieldName)?.bindingForm;
+        let pin=item.inputPins.get(arg.name);
+        if(!pin||interactive!==(pin.tagName==='BUTTON')){
+          pin=interactive?button('',()=>{const field=row.fields.get(fieldName);if(field?.bindingForm){selectBlueprintCell(row,key);revealBlueprintField(field)}}):document.createElement('span');
+          if(interactive){pin.className='blueprint-pin';pin.dataset.inputPin=arg.name}
+          item.inputPins.set(arg.name,pin);
+        }
+        pin.textContent=arg.name+' : '+arg.type;inputItems.push(pin);
+      }
+      for(const name of item.inputPins.keys())if(!valueArgs.some(arg=>arg.name===name))item.inputPins.delete(name);
+      if(!inputItems.length){item.emptyInput??=document.createTextNode('입력 없음');inputItems.push(item.emptyInput)}
+      const pins=[...(returns&&returns!=='void'?[{name:'return',type:returns}]:[]),...args.filter(arg=>arg.mode==='out')],outputItems=[];
+      for(const output of pins){
+        let pin=item.outputPins.get(output.name);
+        if(!pin){const name=output.name;pin=button('',()=>showOutputBindingChoices(row,pin,key,name));
+          pin.className='blueprint-pin';pin.dataset.outputPin=name;pin.setAttribute('aria-haspopup','menu');item.outputPins.set(name,pin)}
+        pin.textContent=(output.name==='return'?'반환':output.name)+' : '+output.type;outputItems.push(pin);
+      }
+      for(const name of item.outputPins.keys())if(!pins.some(output=>output.name===name))item.outputPins.delete(name);
+      if(!outputItems.length){item.emptyOutput??=document.createTextNode('실행');outputItems.push(item.emptyOutput)}
+      // Element-only rearrangement: avoid replacing a live selected pin
+      // just because a peer confirmed a data binding in the same graph.
+      if(!valueArgs.length)item.inputs.textContent='입력 없음';else{if(item.inputs.firstChild?.nodeType===Node.TEXT_NODE)item.inputs.textContent='';arrangeChildren(item.inputs,inputItems)}
+      if(!pins.length)item.outputs.textContent='실행';else{if(item.outputs.firstChild?.nodeType===Node.TEXT_NODE)item.outputs.textContent='';arrangeChildren(item.outputs,outputItems)}
       const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name)];
       if(node.kind==='export'&&node.output)names.push('$output-binding:'+node.output);
       arrangeChildren(item.controls,names.map(take).filter(Boolean));
-      arrangeChildren(item.children,node.kind==='graph'&&node.graph?scope(node.graph,key,depth+1):[]);
+      arrangeChildren(item.children,node.kind==='graph'&&node.graph?scope(node.graph,key,depth+1):[]);item.applyCollapse();
       const result=[item.box];
-      if(!omitPorts)for(const [index,edge] of (byFrom.get(node.id)||[]).entries())result.push(edgeBox(key,edge,index));
-      for(const name of routesByNode.get(key)||[])if(!usedFields.has(name)&&(!omitPorts||!['true','false'].some(port=>name==='$route:'+key+':'+port))){
+      for(const [index,edge] of (byFrom.get(node.id)||[]).entries())if(!omittedPorts.has(edge.port))result.push(edgeBox(key,edge,index));
+      for(const name of routesByNode.get(key)||[])if(!usedFields.has(name)&&!omittedPorts.has(name.slice(('$route:'+key+':').length))){
         const optional=container('optional:'+name,'edge');optional.text.textContent='선택 연결 · '+name.slice(('$route:'+key+':').length);
         arrangeChildren(optional.controls,[take(name)].filter(Boolean));arrangeChildren(optional.children,[]);result.push(optional.box);
       }
@@ -1617,33 +1766,45 @@ function renderBlueprint(row,force=false){
     }
     const branches=branchChains();
     if(branches){
-      const condition=byId.get(graph.entry);items.push(...renderNode(condition,true));
+      const condition=byId.get(graph.entry),routes=byFrom.get(condition.id);
+      items.push(...renderNode(condition,new Set(routes.map(edge=>edge.port))));
       const group=container('branches:'+path,'branch');group.box.dataset.branchScope=path||'$root';group.title.hidden=true;
       if(!group.tabs){
         group.tabs=document.createElement('div');group.tabs.className='blueprint-branch-tabs';group.tabs.setAttribute('role','tablist');
-        group.tabs.setAttribute('aria-label','조건 분기');group.choices={};group.panels={};group.activePort='true';
-        const choose=port=>{
+        group.tabs.setAttribute('aria-label','조건 분기');group.choices=new Map();group.panels=new Map();group.ports=[];
+        group.choose=(port,persist=false)=>{
+          if(!group.ports.includes(port))port=group.ports[0];
           group.activePort=port;
-          for(const key of ['true','false']){
-            group.choices[key].setAttribute('aria-selected',String(key===port));
-            group.choices[key].tabIndex=key===port?0:-1;group.panels[key].hidden=key!==port;
+          if(persist){const state=blueprintPresentation(row),key=path||'$root';if(state.branches.has(key)||state.branches.size<256)state.branches.set(key,port);rememberLayout()}
+          for(const key of group.ports){
+            const tab=group.choices.get(key);tab.setAttribute('aria-selected',String(key===port));tab.tabIndex=key===port?0:-1;
+            group.panels.get(key).hidden=key!==port;
           }
         };
-        for(const [port,label] of [['true','참 (true)'],['false','거짓 (false)']]){
-          const tab=button(label,()=>choose(port)),pane=document.createElement('div'),id='branch-'+crypto.randomUUID();
+        group.refreshDirty=()=>{for(const port of group.ports)group.choices.get(port).dataset.dirty=String(!!group.panels.get(port).querySelector('.field[data-dirty=true]'))};
+        group.controls.append(group.tabs);
+      }
+      group.ports=branches.tabs.map(tab=>tab.port);
+      for(const key of group.choices.keys())if(!group.ports.includes(key)){group.choices.delete(key);group.panels.delete(key)}
+      for(const {port,label,route,chain} of branches.tabs){
+        if(!group.choices.has(port)){
+          const tab=button(label,()=>group.choose(port,true)),pane=document.createElement('div'),id='branch-'+crypto.randomUUID();
           tab.dataset.branchPort=port;tab.setAttribute('role','tab');tab.id=id+'-tab';tab.setAttribute('aria-controls',id);
-          tab.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'true':event.key==='End'?'false':port==='true'?'false':'true';choose(next);group.choices[next].focus()}});
+          tab.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
+            event.preventDefault();const index=group.ports.indexOf(port),count=group.ports.length,
+              next=group.ports[event.key==='Home'?0:event.key==='End'?count-1:(index+(event.key==='ArrowLeft'?-1:1)+count)%count];
+            group.choose(next,true);group.choices.get(next).focus()
+          }});
           pane.dataset.branchPanel=port;pane.className='blueprint-branch-panel';pane.setAttribute('role','tabpanel');pane.id=id;pane.setAttribute('aria-labelledby',tab.id);
-          group.tabs.append(tab);group.choices[port]=tab;group.panels[port]=pane;
+          group.choices.set(port,tab);group.panels.set(port,pane);
         }
-        group.choose=choose;group.controls.append(group.tabs);group.children.append(group.panels.true,group.panels.false);
+        const tab=group.choices.get(port);tab.textContent=label;tab.title=port;
+        arrangeChildren(group.panels.get(port),[edgeBox(qualify(condition.id),route,routes.indexOf(route)),...chain.flatMap(node=>renderNode(node))]);
       }
-      const routes=byFrom.get(condition.id);
-      for(const port of ['true','false']){
-        const {route,chain}=branches[port];
-        arrangeChildren(group.panels[port],[edgeBox(qualify(condition.id),route,routes.indexOf(route)),...chain.flatMap(node=>renderNode(node))]);
-      }
-      group.choose(group.activePort);items.push(group.box);
+      arrangeChildren(group.tabs,group.ports.map(port=>group.choices.get(port)));
+      arrangeChildren(group.children,group.ports.map(port=>group.panels.get(port)));
+      group.choose(blueprintPresentation(row).branches.get(path||'$root')||group.ports[0]);group.refreshDirty();items.push(group.box);
+      if(branches.continuation){const {route,chain}=branches.continuation;items.push(edgeBox(qualify(condition.id),route,routes.indexOf(route)),...chain.flatMap(node=>renderNode(node)))}
     }else for(const node of orderedNativeNodes(graph))items.push(...renderNode(node));
     items.push(endpoint('exit:'+path,'종료 / 출력'+(Object.keys(graph.exits||{}).length?' · '+Object.keys(graph.exits).join(', '):''),path?[]:[take('$return-binding')]));
     return items;
@@ -1661,6 +1822,7 @@ function renderBlueprint(row,force=false){
     arrangeChildren(row.nativeFields,[...row.fields.values()].filter(item=>!row.properties.contains(item.section)).map(item=>item.section));
     ui.documentView.hidden=true;
   }
+  if(popupOwner===row&&popupAnchor?.dataset.outputPin!==undefined&&(!popupAnchor.isConnected||popupAnchor.offsetParent===null))closeWindowPopup();
   if(retainFocus&&active.isConnected&&document.activeElement!==active&&!active.disabled){
     active.focus({preventScroll:true});if(selection)try{active.setSelectionRange(...selection)}catch{}
   }
@@ -1757,11 +1919,11 @@ function bindWindowGesture(handle,row,kind){
   handle.addEventListener('lostpointercapture',event=>{if(windowGesture?.pointer===event.pointerId)endWindowGesture(true)});
 }
 function closeWindowPopup(restore=false){
-  const owner=popupOwner;popupOwner=null;$('window-popup').hidden=true;$('window-popup').replaceChildren();
-  if(restore&&owner&&windows.has(owner.id))owner.menu.focus();
+  const owner=popupOwner,anchor=popupAnchor;popupOwner=null;popupAnchor=null;popupBinding=null;$('window-popup').hidden=true;$('window-popup').replaceChildren();
+  if(restore&&owner&&windows.has(owner.id)&&(anchor||owner.menu)?.isConnected)(anchor||owner.menu).focus();
 }
 function openWindowPopup(row){
-  closeWindowPopup();focusPanel(row);popupOwner=row;
+  closeWindowPopup();focusPanel(row);popupOwner=row;popupAnchor=row.menu;
   const popup=$('window-popup');
   for(const [label,action] of [[row.collapsed?'펼치기':'접기',()=>setCollapsed(row,!row.collapsed)],[row.wide?'기본 폭':'넓게',()=>setWide(row,!row.wide)],['창 위치 초기화',()=>{row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout()}],['닫기',()=>hideRow(row)]]){
     const item=button(label,()=>{closeWindowPopup();action()});item.setAttribute('role','menuitem');popup.append(item);
@@ -1772,12 +1934,15 @@ function openWindowPopup(row){
       const item=button(view.title,()=>{closeWindowPopup();applyProjectView(row,{id:view.id,opening:false});rememberLayout()});item.setAttribute('role','menuitem');popup.append(item);
     }
   }
-  popup.hidden=false;const anchor=row.menu.getBoundingClientRect();
+  positionWindowPopup(row.menu);
+}
+function positionWindowPopup(element){
+  const popup=$('window-popup');popup.hidden=false;const anchor=element.getBoundingClientRect();
   popup.style.left=Math.max(8,Math.min(anchor.left,innerWidth-popup.offsetWidth-8))+'px';
   popup.style.top=Math.max(8,Math.min(anchor.bottom+4,innerHeight-popup.offsetHeight-8))+'px';
   popup.firstElementChild?.focus();
 }
-document.addEventListener('pointerdown',event=>{if(popupOwner&&!$('window-popup').contains(event.target)&&event.target!==popupOwner.menu)closeWindowPopup()});
+document.addEventListener('pointerdown',event=>{if(popupOwner&&!$('window-popup').contains(event.target)&&!popupAnchor?.contains(event.target))closeWindowPopup()});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){if(windowGesture)endWindowGesture(true);else if(popupOwner)closeWindowPopup(true)}});
 window.addEventListener('resize',()=>{closeWindowPopup();for(const row of windows.values())applyGeometry(row);sizeCanvas()});
 document.addEventListener('scroll',()=>{if(popupOwner)closeWindowPopup()},true);
@@ -1835,7 +2000,7 @@ function unsettled(){return Boolean(workerGroup)||[...documents.values()].some(r
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
-    const panels=orderedPanels().map(row=>({id:row.id,collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',viewSelection:row.viewSelection||null,viewInstance:row.source?{view:row.instanceView,target:row.source.id}:null,scroll:row.collapsed?(row.collapsedScroll||0):row.body.scrollTop}));
+    const panels=orderedPanels().map(row=>({id:row.id,collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',blueprintPresentation:saveBlueprintPresentation(row),viewSelection:row.viewSelection||null,viewInstance:row.source?{view:row.instanceView,target:row.source.id}:null,scroll:row.collapsed?(row.collapsedScroll||0):row.body.scrollTop}));
     sessionStorage.setItem(layoutKey,JSON.stringify({panels:panels.slice(0,MaxLayoutPanels),active:activePanel,mode:workspaceMode,surfaceScroll:{x:$('workspace-surface').scrollLeft,y:$('workspace-surface').scrollTop}}));
     if(panels.length>MaxLayoutPanels)status('창 복원 목록은 처음 '+MaxLayoutPanels+'개까지 보관됩니다.');
   }catch(e){status('이 브라우저에서 창 복원 목록을 보관할 수 없습니다.')}
@@ -1862,7 +2027,7 @@ async function restoreLayout(){
     for(const entry of selected.filter(entry=>entry.viewInstance))await openViewInstance(entry.viewInstance.view,entry.id);
     for(const entry of previous.filter(entry=>entry.viewInstance&&!selected.includes(entry)&&catalogEntries.get(entry.viewInstance.target)?.kind==='object'))
       if(!windows.has(entry.viewInstance.target))await openObject(entry.viewInstance.target);
-    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';if(!row.source){renderBlueprint(row,true);applyProjectView(row,entry.viewSelection);}setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
+    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';row.blueprintPresentation=restoreBlueprintPresentation(entry.blueprintPresentation);if(!row.source){renderBlueprint(row,true);applyProjectView(row,entry.viewSelection);}setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
     nextPanelOrder=Math.max(nextPanelOrder,selected.length);
     renderWindowBar();focusPanel(windows.get(active)||orderedPanels()[0]);$('workspace-surface').scrollLeft=bounded(surfaceScroll?.x,0,CanvasLimit,0);$('workspace-surface').scrollTop=bounded(surfaceScroll?.y,0,CanvasLimit,0);
   }finally{
@@ -2550,6 +2715,15 @@ function renderFunctionDocument(row){
   const types=document.createElement('p');types.textContent='입력: '+(doc.inputs||[]).map(p=>[p.mode,p.type,p.name].filter(Boolean).join(' ')).join(', ')+' · 반환: '+doc.returnType;box.append(types);
   for(const id of new Set([doc.function,doc.provider,doc.implementation].filter(Boolean)))if(id!==row.id)box.append(button(shortName(id)+' 열기',()=>openObject(id)));
   const variants=document.createElement('p');variants.textContent=(doc.variants||[]).map(v=>v.target+' · '+v.sourceKind).join(' / ')||'표시할 구현 없음';box.append(variants);
+  const implementation=doc.implementation||doc.provider;
+  if(implementation)for(const variant of doc.variants||[])if(['blueprint','csharp'].includes(variant.sourceKind)){
+    const edit=button(variant.target+' · '+(variant.sourceKind==='blueprint'?'논리 코드 편집':'네이티브 코드 편집'),async()=>{
+      await openObject(implementation);const target=documents.get(implementation);if(!target)return;
+      focusPanel(target,true);
+      if(variant.sourceKind==='blueprint'&&graphField(target)){setBlueprintMode(target,'cells');target.blueprintUI?.toolbar.scrollIntoView({block:'nearest'});}
+      else{const field=target.fields.get('body:'+variant.target);if(field){field.section.scrollIntoView({block:'nearest'});if(!field.input.disabled)field.input.focus()}}
+    });edit.dataset.openImplementation=variant.target;box.append(edit);
+  }
   const projection=document.createElement('section');projection.className='public-projection';
   box.append(button('공개 함수 도움말',()=>readPublicProjection(row,{id:doc.function})));
   for(const variant of doc.variants||[])if(['csharp','blueprint'].includes(variant.sourceKind)&&(doc.implementation||doc.provider))

@@ -344,6 +344,11 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         var result=await browser.Send("Page.captureScreenshot",new{format="png",captureBeyondViewport=false},session);
         File.WriteAllBytes(path,Convert.FromBase64String(result["data"].S()));
     }
+    public async Task KeyPress(string key,string code,int virtualKey)
+    {
+        await browser.Send("Input.dispatchKeyEvent",new{type="keyDown",key,code,windowsVirtualKeyCode=virtualKey,nativeVirtualKeyCode=virtualKey},session);
+        await browser.Send("Input.dispatchKeyEvent",new{type="keyUp",key,code,windowsVirtualKeyCode=virtualKey,nativeVirtualKeyCode=virtualKey},session);
+    }
     public async Task Escape()
     {
         await browser.Send("Input.dispatchKeyEvent",new{type="keyDown",key="Escape",code="Escape",windowsVirtualKeyCode=27},session);

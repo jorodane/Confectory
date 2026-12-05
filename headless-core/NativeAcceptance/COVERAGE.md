@@ -1310,3 +1310,14 @@ actual condition-tab UI and left/right typed pins, branch-local draft
 DOM identity and no confirmed revision change on tab selection. It
 retains the original native graph, conflicting draft, grouped Undo,
 restart and exclusive actual Build/Run checks.
+
+The v821 follow-up extends existing real browser/Build scenarios:
+`typed-calls` selects typed pins using authoritative compatible choices
+and proves the draft-only transition before Save; `floating-blueprint`
+checks nested selection/collapse, same input DOM and local layout
+restoration; `finder-context` opens the existing implementation
+from the contract document and checks confirmed preview invalidation;
+`native-branch` and `imported-control-flow` exercise condition tabs,
+hidden draft preservation, explicit switch continuation outside tabs,
+keyboard navigation, and actual compiled branch execution. No separate
+wire or persistence model is used.
