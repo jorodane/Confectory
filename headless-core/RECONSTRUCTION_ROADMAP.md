@@ -4687,3 +4687,17 @@ throttled preparation, 79.2ms first already-prepared View, 33.1ms
 warm second View; 27,050,368 transferred bytes. These timings are
 specific to the existing ElementView test, not a BaseUI benchmark
 or Windows claim.
+
+Additional focused Linux regressions without the optional renderer
+bundle: `project-views` 1 PASS / 47.5s, 7 reaped, zero remaining
+(`/tmp/confectory-native-approved-ed1dc69137d0469c82571a270ebfa043/status.json`);
+`view-lifecycle` 1 PASS / 63.3s, 4 reaped, zero remaining
+(`/tmp/confectory-native-approved-badb5867678447c8a04e585a9d522e1e/status.json`).
+All five managed Release win-x64 builds (LocalWebProbe,
+NativeAcceptance, LegacyDemo, ConsoleDemo, AgentVersionFixture)
+succeeded with zero warnings/errors, without the wasm-tools workload
+on the ordinary host toolchain; `/tmp/confectory-pack-form-winx64.log`.
+The prepared v2 bundle remains in the isolated workspace at
+`/workspace/confectory-form-view-bundle-1796513547` with the digest
+above; it has not been deployed or published. Remote `work/current`
+was independently compared and is identical to `00ae4630`.
