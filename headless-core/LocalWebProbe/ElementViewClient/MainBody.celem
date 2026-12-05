@@ -7,5 +7,7 @@ import Confectory.ElementView::Labels as Labels (string,string) -> string[];
 import Confectory.ElementView::Input as Input (string,int,int,int,int,int) -> int;
 import Confectory.ElementView::Info as Info (string) -> string[];
 import Confectory.ElementView::Close as Close (string) -> void;
+import Confectory.BaseUI::Grid as Grid (int[],int,int,int,int,int) -> int[];
+import Confectory.BaseUI::Stack as Stack (int[],int,int,int[]) -> int[];
 body common "MainBody.csbody";
 }

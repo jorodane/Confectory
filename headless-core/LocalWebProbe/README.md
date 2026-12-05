@@ -6247,6 +6247,42 @@ SKIP when there is no prepared bundle; it must not be counted as
 verified native View parity. The regular Windows/Linux host build
 does not require the workload.
 
+**Approved native BaseUI form layouts (additional pack):** the same
+explicitly prepared v2 browser bundle now also links the original
+`Confectory.BaseUI::Grid` and `Confectory.BaseUI::Stack` pure layout
+functions. The fixed Builder plan verifies the precise providers and
+rejects all other BaseUI/RuntimeBase implementations. In a native View
+declaration, select `base-ui-grid` or `base-ui-stack` in
+**View declaration settings → Project menu / opening screen**. These
+are bounded host adapter selector names in the existing `editorWindow`
+and `editorMain` metadata, not function IDs, arbitrary scripts, a new pack
+compiler or a general widget ABI. A confirmed direct dependency View
+template can supply the same selector. The bundle's host approval is
+separate from project declarations.
+
+Grid/Stack return logical lanes and widths for the actual schema-derived
+editor controls. The DOM supplies variable-height text and compound
+controls, and uses the native lane order/widths rather than a separate
+data model. Grid chooses two columns when measured width permits, Stack
+one vertical lane. The layout call receives only a bounded width and
+control count; no object values or user source. Each window retains its
+own browser-local layout and observes size changes; dirty values, ordinary
+Save, conflicts and confirmed revisions are still the same canonical model
+and field controls. Closing or switching a renderer restores its previous
+DOM placement and never closes another view/draft. If the bundle is absent,
+withdrawn, unsupported or over the native bounds, all canonical controls
+remain available with Universal layout. The old v1 receipt does not approve
+the changed v2 pack closure: prepare/approve the matching bundle once,
+never per-window.
+
+The additional pack scenario runs within the existing
+`--section=compiled-element-view` acceptance. It exercises real native
+BaseUI placement and ElementView in one browser alongside normal typed
+editing and another session, without external calls. Arbitrary custom
+View functions, module-owned live controls, native text/IME rendering and
+custom domain-specific projections need future explicit renderer/host
+contracts. They are not admitted by these selectors.
+
 **Explicit Home Build cache:** Approved ordinary Build and finite Run
 reuse the legacy Builder's exact contract and eligible imported pack
 implementation artifacts within a host/project session. This does not

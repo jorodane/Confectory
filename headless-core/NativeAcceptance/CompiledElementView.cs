@@ -182,5 +182,6 @@ sealed partial class Scenarios
         File.WriteAllText(Path.Combine(tools.Evidence,"elementview-performance.json"),J(new{host=Environment.OSVersion.Platform.ToString(),throttledPreparationMs=coldMs,pendingOrdinaryEditMs=pendingEditMs,preparedFirstViewMs=preparedFirstMs,warmSecondViewMs=warmMs,rendererTransferBytes=rendererBytes,
             method="actual authorized preload at 4MB/s then throttle removed; edit while pending, native handle count zero before first View; same-context cached first/second View; warm resource reload zero",bundleBytes=verified["bytes"]!.GetValue<long>()}));
         pass("actual precompiled browser WASM ElementView native Create/Bind/Poll/Layout/Labels/Input/Close over local shared canonical drafts, independent resize/close/reopen, peer and read-only projection, target-only Save, restart/restore, explicit native project Build/Run; zero warm server compiler/project DLL/source access");
+        await CompiledPackForms();
     }
 }

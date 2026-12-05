@@ -5,7 +5,7 @@ string workspace=Guid.NewGuid().ToString("N");
 var rows=new System.Collections.Generic.Dictionary<string,string[]>(StringComparer.Ordinal);
 var views=new System.Collections.Generic.Dictionary<string,(string Id,string Mode)>(StringComparer.Ordinal);
 AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+workspace,rows);
-long revision=0,created=0,polled=0,bound=0,resized=0,closed=0;
+long revision=0,created=0,polled=0,bound=0,resized=0,closed=0,forms=0;
 void Retire(string view){if(views.Remove(view)){calls.Close.Invoke(view);closed++;}}
 void Reset(){foreach(string view in System.Linq.Enumerable.ToArray(views.Keys))Retire(view);rows.Clear();}
 string Display(string view,string status)
@@ -59,7 +59,24 @@ string Request(string operation,string payload)
             rows.Remove(id);return "{}";
         }
         case "reset":Reset();return "{}";
-        case "stats":return System.Text.Json.JsonSerializer.Serialize(new{browser=true,views=views.Count,rows=rows.Count,created,polled,bound,resized,closed});
+        // BaseUI is a pure, reusable layout provider. The browser supplies
+        // measured available width and the number of currently visible
+        // canonical controls, never values, a source path or code.
+        case "form-layout":
+        {
+            string mode=Text("mode",8);int width=Dim("width"),count=request["count"]!.GetValue<int>();
+            if(count is <1 or >128||mode is not ("grid" or "stack"))throw new ArgumentException("Bounded native form layout required");
+            // Logical lanes, not DOM text measurement. The consumer grows
+            // row heights for actual typed controls; BaseUI owns column
+            // widths and row placement including the remainder.
+            int columns=mode=="grid"&&width>=360&&count>1?2:1,gap=6;
+            int height=((count+columns-1)/columns)*(gap+1)-gap;
+            int[] bounds=[0,0,width,height];
+            int[] layout=mode=="grid"?calls.Grid.Invoke(bounds,columns,gap,1,count,0):
+                calls.Stack.Invoke(bounds,1,gap,System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(1,count)));
+            forms++;return System.Text.Json.JsonSerializer.Serialize(new{provider="Confectory.BaseUI",mode,width,count,gap,layout});
+        }
+        case "stats":return System.Text.Json.JsonSerializer.Serialize(new{browser=true,views=views.Count,rows=rows.Count,created,polled,bound,resized,closed,forms});
         default:throw new ArgumentException("Unknown local View operation");
     }
 }

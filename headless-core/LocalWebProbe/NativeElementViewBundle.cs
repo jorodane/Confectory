@@ -10,7 +10,7 @@ using Confectory.Headless.Legacy;
 // browser-provided executable can enter this boundary.
 internal static class NativeElementViewBundle
 {
-    const string Prefix="NativeElementView.",Receipt="element-view-bundle.json",Format="confectory-element-view-browser-v1";
+    const string Prefix="NativeElementView.",Receipt="element-view-bundle.json",Format="confectory-element-view-browser-v2";
     const int MaxFiles=1024,MaxFile=32*1024*1024,MaxTotal=128*1024*1024;
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     sealed record FileRow(string Path,int Size,string Sha256);
@@ -40,7 +40,8 @@ internal static class NativeElementViewBundle
             if(text.StartsWith('\uFEFF')||text.Contains('\r')||text.Contains('\0'))throw new InvalidDataException("Fixed View source encoding differs");
             result.Add(path,Encoding.UTF8.GetBytes(text));
         }
-        if(!result.ContainsKey("client/project.cpack")||!result.ContainsKey("packs/element-view/Create.csbody"))throw new InvalidDataException("Fixed ElementView inputs missing");
+        if(!result.ContainsKey("client/project.cpack")||!result.ContainsKey("packs/element-view/Create.csbody")||
+            !result.ContainsKey("packs/base-ui/Grid.csbody")||!result.ContainsKey("packs/base-ui/Stack.csbody"))throw new InvalidDataException("Fixed ElementView inputs missing");
         return result;
     }
     static string Fingerprint()=>Hash(Encoding.UTF8.GetBytes(string.Join("\n",Inputs().OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>pair.Key+":"+Hash(pair.Value)))));
@@ -173,8 +174,13 @@ internal static class NativeElementViewBundle
             foreach(string name in new[]{"Read","List","Poll","Subscribe","Unsubscribe"})
                 if(!plan.Bindings.TryGetValue(new(entry,"Confectory.EditWorkspace::"+name),out var binding)||binding.Implementation!="Local.ElementViewClient::"+name+"Body")
                     throw new InvalidDataException("Local borrowed workspace binding differs");
-            if(plan.Implementations.Values.Any(implementation=>PackPaths.Namespace(implementation.Id) is not ("Confectory.ElementView" or "Local.ElementViewClient")))
-                throw new InvalidDataException("Unexpected legacy source-writing implementation reached");
+            var layouts=new[]{"Grid","Stack"};
+            foreach(string name in layouts)
+                if(!plan.Bindings.TryGetValue(new(entry,"Confectory.BaseUI::"+name),out var layout)||layout.Implementation!="Confectory.BaseUI::"+name+"Body")
+                    throw new InvalidDataException("Original native BaseUI layout binding differs");
+            if(plan.Implementations.Values.Any(implementation=>PackPaths.Namespace(implementation.Id) is not ("Confectory.ElementView" or "Local.ElementViewClient")&&
+                !layouts.Any(name=>implementation.Id=="Confectory.BaseUI::"+name+"Body")))
+                throw new InvalidDataException("Unexpected non-layout/source-writing implementation reached");
             var report=builder.Build("");
             string site=Path.Combine(report["output"]!.GetValue<string>(),"site");
             var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);long total=0;

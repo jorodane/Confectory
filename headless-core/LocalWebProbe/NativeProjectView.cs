@@ -10,7 +10,7 @@ internal sealed record NativeProjectView(string Id,string Title,string Target,st
         public static Settings Read(Element e)=>new(Text(e,"editorName"),Text(e,"editorWindow"),Text(e,"editorMain"));
     }
     internal static string? Text(Element e,string key)=>e.Values.TryGetValue(key,out var value)&&value.Value.ValueKind==JsonValueKind.String?value.Value.GetString():null;
-    internal static string? Layout(string? value)=>value is "element-view-card" or "element-view-table"?value:null;
+    internal static string? Layout(string? value)=>value is "element-view-card" or "element-view-table" or "base-ui-grid" or "base-ui-stack"?value:null;
     internal static bool Inert(Element e)=>e.Kind=="view"&&e.Modules.Count==0&&e.Includes.Count==0&&e.Contains.Count==0&&
         e.Provides.Count==0&&e.Imports.Count==0&&e.Requires.Count==0&&e.Defaults.Count==0&&e.Bodies.Count==0&&
         e.Fields.Count==0&&e.Data.Count==0&&e.Tool is null&&e.Signature is null;

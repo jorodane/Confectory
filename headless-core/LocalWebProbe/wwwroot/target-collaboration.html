@@ -153,6 +153,11 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 .property-grid[data-view-layout="element-view-table"]>.field>.confirmed{grid-column:1;grid-row:2}
 .property-grid[data-view-layout="element-view-table"]>.field>button{justify-self:start}
 
+.property-grid[data-native-form]{display:grid;align-items:start;gap:6px}
+.property-grid[data-native-form]>.field{min-width:0;overflow-wrap:anywhere;border:1px solid var(--edge);border-radius:.35rem;background:#182a34}
+.property-grid[data-native-form]>.field>label{min-width:0;overflow-wrap:anywhere}
+.property-grid[data-native-form]>.native-form-label{padding:.3rem;color:var(--accent)}
+
 .instant-table{border:1px solid #658293;border-radius:.45rem;background:#182b35;padding:.55rem;margin:.5rem 0;min-width:0}
 .instant-table header{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:0}
 .instant-table .table-controls{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin:.4rem 0}
@@ -1781,7 +1786,7 @@ function addField(row,name,saved){
     const menu=document.createElement('select'),main=document.createElement('select');menu.dataset.part='view-menu';main.dataset.part='view-main';
     menu.append(new Option('상속 / 기본','@inherit'),new Option('표시하지 않음','@none'));
     main.append(new Option('Universal / 기본','@inherit'),new Option('명시적으로 사용 안 함','@none'));
-    for(const [caption,value] of [['카드','element-view-card'],['테이블','element-view-table']]){menu.append(new Option(caption,value));main.append(new Option(caption,value))}
+    for(const [caption,value] of [['카드','element-view-card'],['테이블','element-view-table'],['BaseUI 그리드','base-ui-grid'],['BaseUI 세로 배치','base-ui-stack']]){menu.append(new Option(caption,value));main.append(new Option(caption,value))}
     for(const [caption,control] of [['표시 이름',name],['프로젝트 메뉴',menu],['다음 프로젝트 시작 화면',main]]){
       const item=document.createElement('label');item.textContent=caption;item.append(control);input.append(item);
     }
@@ -3566,10 +3571,14 @@ $('browse-prev').onclick=()=>{browserPage--;scheduleBrowser()};$('browse-next').
 // The local canonical document remains the only draft. No View lifecycle,
 // snapshot, resize, selection or draft goes to the project server.
 let nativeElementViewAvailable=false,nativeElementViewRuntime=null,nativeElementViewLoading=null,nativeElementViewIdentity=null;
-const nativeElementViews=new Map(),nativeProjectionVersions=new Map();
+const nativeElementViews=new Map(),nativeFormViews=new Map(),nativeProjectionVersions=new Map();
 let nativeProjectionRevision=0,nativeViewPreparationTimer=null,nativeViewPreparation='idle';
 function nativeViewCall(operation,value={}){return nativeElementViewRuntime.call(operation,value)}
 function elementViewMode(renderer){return renderer==='element-view-table'?'table':renderer==='element-view-card'?'card':null}
+function nativeFormMode(renderer){return renderer==='base-ui-grid'?'grid':renderer==='base-ui-stack'?'stack':null}
+function approvedViewSelected(){return availableProjectViews().some(view=>[view.renderer,view.opening].some(mode=>elementViewMode(mode)||nativeFormMode(mode)))}
+function viewRendererLabel(renderer){return ({'element-view-card':'카드 View','element-view-table':'테이블 View','base-ui-grid':'BaseUI Grid','base-ui-stack':'BaseUI Stack'})[renderer]||'Universal'}
+
 function nativeViewSnapshot(source){
   const fields=[...source.fields.values()].filter(field=>isPropertyField(source,field));
   const order=[...fields].sort((a,b)=>Number(b.dirty)-Number(a.dirty));
@@ -3608,7 +3617,7 @@ function paintNativeView(state,result){
   }
   delete state.panel.dataset.nativePreparing;state.panel.dataset.nativeView=result.view;state.panel.dataset.nativeMode=state.mode;state.result=result;
 }
-function disposeNativeView(row){
+function disposeNativeElementView(row){
   const state=nativeElementViews.get(row);if(!state)return;
   nativeElementViews.delete(row);state.observer?.disconnect();state.panel.remove();
   if(nativeElementViewRuntime&&state.handle){
@@ -3619,8 +3628,18 @@ function disposeNativeView(row){
     nativeProjectionVersions.delete(state.source.id);
   }
 }
+function clearNativeForm(state){
+  const root=state.root;delete root.dataset.nativeForm;root.style.gridTemplateColumns=state.columns;
+  for(const [child,prior] of state.styles){child.style.gridColumn=prior.column;child.style.gridRow=prior.row}
+  state.styles.clear();state.label.remove();
+}
+function disposeNativeForm(row){
+  const state=nativeFormViews.get(row);if(!state)return;
+  nativeFormViews.delete(row);state.observer?.disconnect();clearNativeForm(state);
+}
+function disposeNativeView(row){disposeNativeElementView(row);disposeNativeForm(row)}
 function resetNativeViews(){
-  for(const row of [...nativeElementViews.keys()])disposeNativeView(row);
+  for(const row of new Set([...nativeElementViews.keys(),...nativeFormViews.keys()]))disposeNativeView(row);
   nativeProjectionVersions.clear();if(nativeElementViewRuntime)try{nativeViewCall('reset')}catch{}
 }
 function stopNativeViewPreparation(){clearTimeout(nativeViewPreparationTimer);nativeViewPreparationTimer=null;nativeViewPreparation='idle'}
@@ -3638,11 +3657,11 @@ function prepareNativeViews(){
   // Do not start a module for a role with no permitted compatible View,
   // and do not await it from the editor's connection/open workflow.
   if(!connected||!nativeElementViewAvailable||nativeElementViewRuntime||nativeViewPreparationTimer!==null||
-     (nativeViewPreparation==='failed'||nativeViewPreparation==='loading')||!availableProjectViews().some(view=>elementViewMode(view.renderer)))return;
+     (nativeViewPreparation==='failed'||nativeViewPreparation==='loading')||!approvedViewSelected())return;
   const identity=nativeElementViewIdentity,owner=session;
   nativeViewPreparationTimer=setTimeout(()=>{
     nativeViewPreparationTimer=null;
-    if(!connected||owner!==session||identity!==nativeElementViewIdentity||!nativeElementViewAvailable||!availableProjectViews().some(view=>elementViewMode(view.renderer)))return;
+    if(!connected||owner!==session||identity!==nativeElementViewIdentity||!nativeElementViewAvailable||!approvedViewSelected())return;
     void loadNativeElementView().catch(error=>{
       if(connected&&owner===session&&identity===nativeElementViewIdentity){
         nativeViewPreparation='failed';nativeElementViewAvailable=false;resetNativeViews();
@@ -3652,7 +3671,7 @@ function prepareNativeViews(){
   },0);
 }
 function loadNativeElementView(){
-  const compatible=()=>connected&&nativeElementViewAvailable&&!!nativeElementViewIdentity&&availableProjectViews().some(view=>elementViewMode(view.renderer));
+  const compatible=()=>connected&&nativeElementViewAvailable&&!!nativeElementViewIdentity&&approvedViewSelected();
   if(!compatible())return Promise.reject(Error('승인된 네이티브 View 없음'));
   if(nativeElementViewRuntime)return Promise.resolve(nativeElementViewRuntime);
   if(!nativeElementViewLoading){
@@ -3668,7 +3687,72 @@ function loadNativeElementView(){
   }
   return nativeElementViewLoading;
 }
+// BaseUI contributes actual native Grid/Stack logical rectangles. Those
+// determine CSS lanes and column widths of the real canonical controls,
+// not a second value store. Browser text/typed controls retain adaptive
+// heights, focus, validation, Save and conflict handling.
+function paintNativeForm(state,fields,headers,result,width){
+  const {layout,gap}=result;
+  if(result.provider!=='Confectory.BaseUI'||result.mode!==state.mode||result.width!==width||result.count!==fields.length||
+    !Number.isInteger(gap)||gap!==6||!Array.isArray(layout)||layout.length!==fields.length*4||
+    layout.some(n=>!Number.isInteger(n)))throw Error('BaseUI 배치 계약 불일치');
+  const rects=fields.map((_,i)=>layout.slice(i*4,i*4+4));
+  if(rects.some(([x,y,w,h])=>x<0||y<0||w<1||x+w>width||h!==1))throw Error('BaseUI 배치 범위 불일치');
+  const xs=[...new Set(rects.map(r=>r[0]))].sort((a,b)=>a-b),ys=[...new Set(rects.map(r=>r[1]))].sort((a,b)=>a-b);
+  const widths=xs.map(x=>rects.find(r=>r[0]===x)[2]);
+  if(xs.length>2||xs[0]!==0||ys[0]!==0||widths.reduce((a,b)=>a+b,0)+gap*(xs.length-1)!==width||
+    rects.some(r=>widths[xs.indexOf(r[0])]!==r[2])||new Set(rects.map(r=>r[0]+':'+r[1])).size!==fields.length)
+    throw Error('BaseUI 배치 중복 또는 폭 불일치');
+  // Clear previous inline placement so removed/reordered fields or a
+  // switch to Universal never retains an obsolete native layout.
+  for(const [child,prior] of state.styles){child.style.gridColumn=prior.column;child.style.gridRow=prior.row}
+  state.styles.clear();
+  const place=(child,column,row)=>{state.styles.set(child,{column:child.style.gridColumn,row:child.style.gridRow});child.style.gridColumn=column;child.style.gridRow=String(row)};
+  for(let i=0;i<headers.length;i++)place(headers[i],'1/-1',i+1);
+  for(let i=0;i<fields.length;i++)place(fields[i],String(xs.indexOf(rects[i][0])+1),headers.length+ys.indexOf(rects[i][1])+1);
+  state.root.style.gridTemplateColumns=widths.map(w=>w+'px').join(' ');
+  state.root.dataset.nativeForm=state.mode;state.label.textContent=viewRendererLabel('base-ui-'+state.mode)+' · '+fields.length+'개 스키마 컨트롤';
+  state.result=result;state.width=width;state.fields=fields;state.headers=headers;
+}
+function syncNativeForm(row,source,renderer){
+  const mode=nativeFormMode(renderer),root=row.properties;
+  if(!mode||!root||!nativeElementViewAvailable||!connected||!windows.has(row.id)||!catalogEntries.has(source.id)||source.deleted||source.reconnectBlocked){
+    disposeNativeForm(row);return;
+  }
+  let state=nativeFormViews.get(row);
+  if(state&&(state.mode!==mode||state.source!==source||state.root!==root)){disposeNativeForm(row);state=null}
+  if(!state){
+    const label=document.createElement('small');label.className='native-form-label';label.textContent='BaseUI 준비 중';
+    root.prepend(label);
+    state={root,source,mode,label,columns:root.style.gridTemplateColumns,styles:new Map(),fields:[],headers:[],width:0,result:null,queued:false};
+    nativeFormViews.set(row,state);
+    const observer=new ResizeObserver(()=>{if(nativeFormViews.get(row)===state)syncNativeForm(row,source,renderer)});observer.observe(root);state.observer=observer;
+  }
+  if(state.queued)return;state.queued=true;
+  const active=state;
+  loadNativeElementView().then(()=>{
+    active.queued=false;
+    if(!connected||!nativeElementViewAvailable||!windows.has(row.id)||nativeFormViews.get(row)!==active||source.deleted||source.reconnectBlocked)return;
+    const children=[...root.children].filter(child=>!child.hidden),fields=children.filter(child=>child.classList.contains('field')),headers=children.filter(child=>!child.classList.contains('field'));
+    // Unsupported or hidden layouts retain the ordinary editor. Do not
+    // clip or discard actual controls to force them into native capacity.
+    const width=root.clientWidth;if(width<1||width>4096||fields.length<1||fields.length>128){clearNativeForm(active);active.width=0;active.result=null;return}
+    if(!active.label.isConnected){root.prepend(active.label);syncNativeForm(row,source,renderer);return}
+    const same=(a,b)=>a.length===b.length&&a.every((item,i)=>item===b[i]);
+    if(active.width===width&&same(active.fields,fields)&&same(active.headers,headers))return;
+    const result=nativeViewCall('form-layout',{mode,width,count:fields.length});
+    paintNativeForm(active,fields,headers,result,width);
+  }).catch(error=>{
+    active.queued=false;if(nativeFormViews.get(row)!==active)return;
+    // Local layout failure is not a data Save failure. Fall back to
+    // Universal without retiring an independent native ElementView.
+    disposeNativeForm(row);row.card.dataset.nativeViewError='true';
+    console.warn('Precompiled BaseUI layout unavailable',error.message);
+  });
+}
 function syncNativeView(row,source,renderer){
+  if(nativeFormMode(renderer)){disposeNativeElementView(row);syncNativeForm(row,source,renderer);return}
+  disposeNativeForm(row);
   const mode=elementViewMode(renderer);
   if(!mode||!nativeElementViewAvailable||!connected||!windows.has(row.id)||!catalogEntries.has(source.id)||source.deleted||source.reconnectBlocked){disposeNativeView(row);return}
   let state=nativeElementViews.get(row);
@@ -3736,7 +3820,7 @@ function applyProjectView(row,selection){
   row.properties.dataset.viewLayout=renderer;row.card.dataset.projectView=view.id;
   const toolbar=document.createElement('div');toolbar.className='project-view-toolbar';
   const title=document.createElement('strong');title.textContent=view.title;
-  const identity=document.createElement('small');identity.textContent=renderer==='element-view-table'?'테이블 View':'카드 View';identity.title=view.id+(view.template?' · '+view.template:'');
+  const identity=document.createElement('small');identity.textContent=viewRendererLabel(renderer);identity.title=view.id+(view.template?' · '+view.template:'');
   const inspect=button('View 선언',()=>openObject(view.id));
   const fallback=button('Universal',()=>{applyProjectView(row,null);rememberLayout()});fallback.dataset.universalView='true';
   const separate=button('독립 View 창',()=>openViewInstance(view.id));separate.dataset.newViewInstance='true';separate.disabled=!view.renderer;toolbar.append(title,identity,inspect,fallback,separate);row.properties.prepend(toolbar);row.viewToolbar=toolbar;
