@@ -2437,3 +2437,39 @@ urgency and recipient policy is not supplied by the actual native
 record contracts: no fabricated grievance records/counts, no new
 external report transmission. Continue that workflow only when
 the established source/authority contract can be connected.
+
+Verification for `629f9c9787d1309d33c9d29047a46613dabf96cf`:
+- Focused Finder density/Save/rebuttal and scroll: **1 PASS, 33.9 s**,
+  `/tmp/confectory-native-approved-c3c164c805a44cc4b6f3e08d25738174/status.json`.
+- Focused native YogiBox capture/transient edit fencing, exact
+  designated delivery/recipient, acknowledgement loss and replay,
+  native-invalid text/hash rejection, original bytes and owner
+  archive replay: **1 PASS, 53.3 s**,
+  `/tmp/confectory-native-approved-6c7afffdfe8d4a819f4c4857f95722b9/status.json`.
+- Existing local chat transport: **1 PASS, 39.9 s**,
+  `/tmp/confectory-native-approved-7d2fd41ddfe84856a63d38fac0040f6c/status.json`.
+  Initial native-validator MSBuild item-line generation transformed
+  backslashes; direct build-time source read preserves the original
+  code exactly. Generated source contains the unchanged validator,
+  which actually rejects native-invalid text. Initial package as
+  an escaped nested JSON string exceeded the chosen bound. Store
+  the validated JSON object instead, retaining native package
+  semantics and unchanged 1 MiB durable frame limit. No safety check
+  or original source weakened. Initial Finder test reset the peer
+  while the prior vote was still settling; exact observable wait
+  retained the guard.
+- Final uninterrupted Linux NativeAcceptance **91 PASS, 3668.0 s**,
+  `/tmp/confectory-native-approved-0bedbade814d4bc08b04ebfc17a59ba1/status.json`
+  and `integrated-performance.json` in that directory.
+  230 owned processes reaped, zero remaining; all four win-x64
+  cross-builds passed (zero warning/error); native Windows untested.
+- Ordinary single-field Save syscall audit still confirms zero
+  compiler processes, project DLL or original source opens after
+  readiness. 15/405-object median warm reopen 4.3/11.1 ms,
+  six parallel editable 75.35/50.95 ms, durable ack 7.45/15.65 ms
+  (p95 2319.9/2204.3 ms), peer visible 166.45/137.05 ms, 226 B
+  journal frames. Tail latency varies; no improvement claim and
+  no direct density/capture throughput inference.
+- Remote `work/current` independently compared against
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`: identical. No push,
+  original packs/user projects/main unchanged; no external calls.
