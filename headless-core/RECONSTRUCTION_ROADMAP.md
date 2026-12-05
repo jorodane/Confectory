@@ -2021,3 +2021,26 @@ hidden selection, stale and invalid fill refusal, target-only peer
 rebuttal, independent explicit per-cell persistence, reader denial,
 reopen and current native Build public catalog (exact long values).
 Evidence `/tmp/confectory-native-approved-4e6215a00e8344fa9fe5eedbd8a94cac`.
+
+Milestone verification: implementation `11d34f5c1e01e7694d8c7120997123214475c030`.
+The first full run reached 29 PASS before exposing an existing delayed-scroll
+output-pin menu race; `6e95fbaafcf4f3eba5090d01f4b1fb9572902093` keeps
+that menu anchored to the live visible pin and tests actual pointer interaction
+only after current confirmation unlock. Three focused `typed-calls` passes
+(33.1/27.3/27.7 s) preceded the final full rerun. Final uninterrupted Linux
+NativeAcceptance: **89 PASS, 3386.5 s**, including InstantTable, typed calls,
+and the owned-process syscall audit (no compiler process, project DLL opens,
+or original source opens after readiness during ordinary Save). Evidence:
+`/tmp/confectory-native-approved-aab048c0d0c248ec8cf1d7a963e42431/status.json`
+and `integrated-performance.json` in the same evidence directory.
+NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture all built
+for win-x64 with zero warnings/errors; this is cross-compilation, not a native
+Windows execution result. No owned test/server/browser process remained.
+
+Integrated timing regression (15/405 local objects, Linux; not table-specific):
+median warm reopen 4.5/3.3 ms, six parallel editable 59.1/54.05 ms, durable
+ack 7.4/7.8 ms (p95 838/889.5 ms), peer visible 178.45/178.55 ms; both
+journal frames 226 B. Initial admission and catalog connection do scale with
+project size (951.542/1648.895 ms and 86.25/201.3 ms); no stronger latency
+claim is made. Published `work/current` remains pinned at `00ae4630` pending
+native Windows user results; this milestone is local only.
