@@ -2256,3 +2256,37 @@ Verification of implementation `bbd65212cf9d2e3f2f71cd842906cc50a223b652`:
 - No source pack or original project changes. Remote `work/current`
   independently compared with `00ae463030e3fe02cae2eb531e6a45b9614452f0`
   and confirmed identical (0 ahead/behind). No push.
+
+#### B09 private arrangement / Oct 23 source requirements
+
+The original V3 private arrangement contract is
+[`docs/V3_PRIVATE_ARRANGEMENT.md`](../docs/V3_PRIVATE_ARRANGEMENT.md).
+The user's October 23 semantic rule is category = room; concept =
+object. A person's actual currently observed work should be visible
+by semantic target; conversely selecting an element should show its
+actual workers. A viewing/open window is not work and is not a
+presence or task registration. Personal geometry changes never alter
+Category, underlying declaration or Task. Current projection uses
+actual authorized native WorkerTask identity/status/targets only;
+no inference from local open panels, and no fabricated human work
+record. If no actual observed target exists the renderer must not
+invent a target (including multi-target work where no single
+location is proven). Continue the worker-to-target / target-to-worker
+navigation using native Finder/display contracts, and mark human
+work observation incomplete until an established explicit work
+signal exists.
+
+The latest YogiBox clarification (do not revive superseded egg or
+direct Worker-chat design) preserves the semantic delivery contract:
+**EY** opens the exact authorized semantic target for the human
+recipient; **LaY** presents the captured image. See existing
+`packs/yogi-box/Exactly.celem`, `OpenBound.celem`, docs
+`EDITOR_V318_YOGI.md`, `EDITOR_V424_INTEGRATION.md` Y01/Y02:
+local box persistence and bounded capture are not the same as
+recipient delivery. Reuse Exact stable identities and immutable
+sealed receipt/capture, recheck current recipient authorization,
+do not allow a reference to grant access. Existing host/guest chat
+attachment transport does not by itself establish EY/LaY parity.
+Record this as outstanding C05/B02 integration; no external
+recipient or native desktop capture is authorized by the local
+milestone.

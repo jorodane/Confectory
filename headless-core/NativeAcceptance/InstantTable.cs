@@ -161,6 +161,31 @@ sealed partial class Scenarios
             await p.Fill(E("table-fill-column"),root);before=Frames(store).Count;
             await p.Click(E("table-save-selected"));await p.Wait(E("table-status")+".textContent.includes('복합/구조')");
             That(Frames(store).Count==before,"Unsupported compound group partially committed");
+            // Distinct selected owners may contribute different native
+            // plans. A captured scalar and a complete compound root are
+            // one confirmed journal frame, not two sequential saves.
+            await p.Fill(Input(one,"Count"),"22");await p.Wait(Page.State(one,"Count")+".dirty");
+            await q.Input(two,"$path:Payload/Flag","true");await q.Wait(Page.State(two,"$path:Payload/Flag")+".dirty");
+            int mixedBefore=Frames(store).Count;
+            await p.Click(E("table-save-across"));await q.Wait("!"+Page.State(two,"$path:Payload/Flag")+".deny.hidden");
+            await q.Button(two,"$path:Payload/Flag","반박");await p.Wait("tableGroup===null");
+            That(Frames(store).Count==mixedBefore&&(await p.Eval(Page.State(one,"Count")+".dirty&&documents.get("+J(two)+").fields.get('$data:Payload').dirty"))!.GetValue<bool>(),"Mixed group partially committed after rebuttal");
+            await q.Input(two,"$path:Payload/Flag","false");await q.Wait("!"+Page.State(two,"$path:Payload/Flag")+".dirty");
+            string mixedText=(await p.Eval(rootCell+".querySelector('textarea').value")).S();
+            await p.Fill(rootCell+".querySelector('textarea')","{invalid");
+            await p.Click(E("table-save-across"));await p.Wait("tableGroup===null&&"+E("table-status")+".textContent.includes('Invalid')");
+            That(Frames(store).Count==mixedBefore,"Mixed invalid root wrote scalar");
+            await p.Fill(rootCell+".querySelector('textarea')",mixedText);
+            await p.Click(E("table-save-across"));await p.Wait("tableGroup===null&&tableState.lastGroupRevision==="+(mixedBefore+1));
+            await r.Confirm(one,"Count",22);await r.Confirm(two,"$path:Payload/Label",Datum(true,J("edited-two")));
+            That(Frames(store).Count==mixedBefore+1&&Frames(store)[^1].Commit["Changes"]!.AsArray().Count==3,"Mixed native group not one frame");
+            await p.Wait("tableState.ids.every(id=>(documents.get(id).projectionWait??0)<=(documents.get(id).lastEventCursor??0))");
+            await p.Click(E("table-undo-group"));await p.Wait("tableGroup===null&&!tableState.undoLoading&&tableState.lastGroupRevision==="+(mixedBefore+2));
+            await r.Confirm(one,"Count",21);await r.Confirm(two,"$path:Payload/Label",Datum(true,J("initial-two")));
+            That(Frames(store).Count==mixedBefore+2,"Mixed inverse not one frame");
+            await p.Wait("tableState.ids.every(id=>(documents.get(id).projectionWait??0)<=(documents.get(id).lastEventCursor??0))");
+            await p.Fill(rootLabel,"edited-two");await p.Wait("documents.get("+J(two)+").fields.get('$data:Payload').dirty");
+            before=Frames(store).Count;
             // Both root values are now prepared, each with its own complete
             // native dependency basis. A peer member draft must rebut the
             // whole multi-root transaction.

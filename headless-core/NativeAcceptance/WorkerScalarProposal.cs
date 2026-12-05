@@ -6,6 +6,7 @@ sealed partial class Scenarios
 {
     public async Task WorkerScalarProposal()
     {
+        await tools.Probe("--prepare-workspace3d");
         string source=Path.Combine(tools.Root,"worker-scalar-source"),store=source+"-store",config=source+"-home.json";
         await tools.Emit(source);var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -74,7 +75,18 @@ sealed partial class Scenarios
             await peer.Wait("connected");await peer.Open(obj);
             await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
             int before=(await p.Eval(Inside(field+".saved.value"))).I();after=before+1;
-            await Complete(p,"scalar");await Review(p,"scalar");
+            await Complete(p,"scalar");
+            string actualWorker=(await p.Eval(Task("scalar")+".worker")).S();
+            await p.Wait(Inside("officeSource().helpers.some(h=>h.workers.some(w=>w.id==="+J(actualWorker)+"&&w.targets.includes("+J(obj)+")))"));
+            await p.Click(Inside("document.querySelector('#office-open')"));
+            await p.Wait(Inside("document.querySelector('#office-host').dataset.officeStatus==='ready'"),45);
+            await p.Fill(Inside("document.querySelector('#office-work-target')"),obj);
+            await p.Wait(Inside("document.querySelector("+J("[data-office-observed-worker=\""+actualWorker+"\"]")+")!==null"));
+            await p.Click(Inside("document.querySelector('[data-office-observed-worker="+J(actualWorker)+"]')"));
+            await p.Wait(Inside("document.querySelector('.office-radial-name')?.textContent.includes("+J("Worker "+actualWorker[..12])+")"));
+            await p.Click(Inside("document.querySelector('#office-work-open')"));
+            await p.Wait(Inside("document.querySelector('#office-host').hidden&&windows.has("+J(obj)+")"));
+            await Review(p,"scalar");
             That((await p.Eval("document.querySelector('#worker-review-title').textContent.includes('Anchorone / Count')&&"+
                 "document.querySelector('#worker-before').textContent.endsWith("+J(before.ToString())+")&&document.querySelector('#worker-after').textContent.endsWith("+J(after.ToString())+")"))!.GetValue<bool>(),"Worker review lacks actual friendly field and before/after");
             That(Frames(store).Count==0,"Worker result wrote project before review");

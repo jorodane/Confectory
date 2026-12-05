@@ -502,18 +502,41 @@ internal sealed class TypedDataCatalog
         }
         return changes.ToArray();
     }
+    // Fixed admitted native direct scalar targets may accompany complete
+    // compound-root plans. Capture this proof once from the same native
+    // registry and baseline used by both server and explicit Build replay.
+    readonly HashSet<RevisionTarget> mixedScalars=[];
+    public bool MixedScalar(RevisionTarget target)=>mixedScalars.Contains(target);
+    public void AdmitMixedScalars(IEnumerable<TargetProjectObject> objects)
+    {
+        foreach(var row in objects)
+        {
+            if(!capturedIds.Contains(row.Id)||PackPaths.Namespace(row.Id)!=registry.Project.Namespace||
+                registry.Get(row.Id) is not {Kind:"object"} owner)continue;
+            foreach(var field in row.Fields)
+                if(field.Writable&&!field.Name.StartsWith('$')&&field.Type is "int" or "long" or "float" or "double" or "string" or "bool" or "enum" or "reference"&&
+                    owner.Data.ContainsKey(field.Name)&&Find(new(row.Id,field.Name)) is null)
+                    mixedScalars.Add(new(row.Id,field.Name));
+        }
+    }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(!commit.Changes.Any(change=>IsGrouped(change.Target)))return true;
         // A single root or leaf retains the existing exact plan contract.
         // Several complete native root plans may share one frame only when
         // they address different objects and are independently valid on the
-        // same pre-state. No mixed structural/scalar or positional edits.
+        // same pre-state. Fixed native direct fields on other owners may
+        // participate; arbitrary structural/positional changes cannot.
         int offset=0;var owners=new HashSet<string>(StringComparer.Ordinal);
         while(offset<commit.Changes.Length)
         {
             var first=commit.Changes[offset];
-            if(!IsGrouped(first.Target)||!owners.Add(first.Target.ObjectId))return false;
+            if(!owners.Add(first.Target.ObjectId))return false;
+            if(!IsGrouped(first.Target))
+            {
+                if(commit.WorkerOrigin is not null||!MixedScalar(first.Target)||!state.ContainsKey(first.Target))return false;
+                offset++;continue;
+            }
             var plan=Plan(first.Target,first.Value,key=>state[key]);
             if(plan is null||offset+plan.Length>commit.Changes.Length)return false;
             if((offset!=0||plan.Length!=commit.Changes.Length)&&

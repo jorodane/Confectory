@@ -1428,15 +1428,25 @@ internal sealed class TargetCollaborationProbe : IDisposable
         field.Type==TypedDataCatalog.Type&&MayWrite(author,target)&&creation?.Available(target,journal)!=false&&
         catalog.Describe(target.ObjectId,objectFields.GetValueOrDefault(target.ObjectId,[]),false,false,false,false).Kind=="object"&&
         Basis(target).All(item=>CanReadField(author.Role,new(item.Id,item.Field))&&journal.Contains(new(item.Id,item.Field)));
-    bool TableGroupRoot(TargetBasis[] group)=>group.Length!=0&&typedData?.IsGroup(new(group[0].Id,group[0].Field))==true;
-    TargetBasis[] TableGroupBasis(TargetBasis[] group)=>TableGroupRoot(group)?group.SelectMany(item=>Basis(new(item.Id,item.Field))).ToArray():[];
+    bool TableGroupRoot(TargetBasis[] group)=>group.Any(item=>typedData?.IsGroup(new(item.Id,item.Field))==true);
+    TargetBasis[] TableGroupBasis(TargetBasis[] group)=>group.Where(item=>typedData?.IsGroup(new(item.Id,item.Field))==true)
+        .SelectMany(item=>Basis(new(item.Id,item.Field))).ToArray();
+    bool CurrentTableTarget(Session author,RevisionTarget target,bool containsRoot)=>typedData?.IsGroup(target)==true?
+        TableRootTarget(author,target):IndependentTableTarget(author,target)&&(!containsRoot||typedData?.MixedScalar(target)==true);
     bool CurrentTableGroup(Session author,TargetBasis[] group,TargetBasis[] basis)=>
         !journal.IsUncertain&&group.Length+basis.Length<=64&&
-        (TableGroupRoot(group)?group.Select(item=>item.Id).Distinct(StringComparer.Ordinal).Count()==group.Length:
-            basis.Length==0)&&
-        group.All(item=>(TableGroupRoot(group)?TableRootTarget(author,new(item.Id,item.Field)):IndependentTableTarget(author,new(item.Id,item.Field)))&&
-            Version(new(item.Id,item.Field))==item.Version)&&TableGroupBasis(group).SequenceEqual(basis)&&
+        (!TableGroupRoot(group)||group.Select(item=>item.Id).Distinct(StringComparer.Ordinal).Count()==group.Length)&&
+        group.All(item=>CurrentTableTarget(author,new(item.Id,item.Field),TableGroupRoot(group))&&Version(new(item.Id,item.Field))==item.Version)&&
+        TableGroupBasis(group).SequenceEqual(basis)&&
         group.Concat(basis).Select(item=>new RevisionTarget(item.Id,item.Field)).Distinct().Count()==group.Length+basis.Length;
+    // Exact journal plans contain root and its derived member changes.
+    // Exclude only those known derived members, retaining direct fields.
+    RevisionChange[] TablePrimaryChanges(RevisionChange[] changes)
+    {
+        var members=changes.Where(change=>typedData?.IsGroup(change.Target)==true)
+            .SelectMany(change=>typedData!.Related(change.Target)).ToHashSet();
+        return changes.Where(change=>!members.Contains(change.Target)).ToArray();
+    }
     sealed record GroupUndoPlan(TargetBasis[] Targets,TargetBasis[] Basis,RevisionChange[] Inverse);
     // Reconstruct an inverse from the journal's actual bounded retained
     // history, not from client-supplied prior values. Any intervening
@@ -1453,7 +1463,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             entry.Changes.Length is <2 or >64||entry.Changes.Any(change=>change.Before is null))return null;
         var old=entry.Changes.ToDictionary(change=>change.Target);
         bool roots=entry.Changes.Any(change=>typedData?.IsGroup(change.Target)==true);
-        var selected=roots?entry.Changes.Where(change=>typedData!.IsGroup(change.Target)).ToArray():entry.Changes;
+        var members=entry.Changes.Where(change=>typedData?.IsGroup(change.Target)==true)
+            .SelectMany(change=>typedData!.Related(change.Target)).ToHashSet();
+        var selected=entry.Changes.Where(change=>!members.Contains(change.Target)).ToArray();
         if(selected.Length<2)return null;
         var targets=selected.Select(change=>new TargetBasis(change.Target.ObjectId,change.Target.FieldId,change.After.Version)).ToArray();
         var basis=TableGroupBasis(targets);
@@ -1470,7 +1482,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             // deltas must be projected using the original pre-state.
             // Unchanged members are exactly unchanged by the history guard.
             var inverse=selected.Select(change=>new RevisionChange(change.Target,change.After.Version,
-                typedData!.ProjectTransport(change.Target,key=>old.TryGetValue(key,out var prior)?prior.Before!.Value:journal.Get(key).Value))).ToArray();
+                typedData!.IsGroup(change.Target)?typedData.ProjectTransport(change.Target,key=>old.TryGetValue(key,out var prior)?prior.Before!.Value:journal.Get(key).Value):change.Before!.Value)).ToArray();
             return new(targets,basis,inverse);
         }
         return new(targets,basis,selected.Select(change=>new RevisionChange(change.Target,change.After.Version,change.Before!.Value)).ToArray());
@@ -1685,13 +1697,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
             items[0].Id!=input.Id||items[0].Field!=input.Field||items[0].Version!=input.Version||
             !JsonElement.DeepEquals(items[0].Value,input.Value))return Results.BadRequest(new{error="Exact group required"});
         var requested=items.Select(item=>new RevisionChange(new(item.Id,item.Field),item.Version,item.Value)).ToArray();
-        bool roots=typedData?.IsGroup(requested[0].Target)==true;
+        bool roots=requested.Any(change=>typedData?.IsGroup(change.Target)==true);
         if(requested.Select(change=>change.Target).Distinct().Count()!=requested.Length||
-            requested.Any(change=>!(roots?TableRootTarget(author,change.Target):IndependentTableTarget(author,change.Target))))return Results.StatusCode(403);
+            requested.Any(change=>!CurrentTableTarget(author,change.Target,roots)))return Results.StatusCode(403);
         if(journal.IsUncertain)return Results.Conflict(new{error="Journal blocked; restart required",code="journal_uncertain"});
         if(journal.Find(id) is { } prior)
         {
-            var replay=roots?prior.Changes.Where(change=>typedData!.IsGroup(change.Target)).ToArray():prior.Changes;
+            var replay=TablePrimaryChanges(prior.Changes);
             return prior.WorkerOrigin is null&&prior.Author==author.Role.Name&&replay.Length==requested.Length&&
                 replay.Zip(requested).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value))?
                 Results.Json(new{revision=prior.Revision,changes=replay}):Results.Conflict(new{error="Group replay differs"});
@@ -1704,27 +1716,24 @@ internal sealed class TargetCollaborationProbe : IDisposable
             inverse.Inverse.Length!=requested.Length||!inverse.Inverse.Zip(requested).All(pair=>
                 pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value))))
         {Cancel(p);return Results.Conflict(new{error="Exact confirmed inverse required",code="undo_stale"});}
-        RevisionChange[] changes;
-        if(roots)
+        // All native plans are generated against the identical confirmed
+        // pre-state. A failed plan/typed value prevents the entire frame.
+        RevisionChange[]? PlanOne(RevisionChange change)
         {
-            var plans=requested.Select(change=>typedData!.Plan(change.Target,change.Value,journal.Get)).ToArray();
-            if(plans.Any(plan=>plan is null))
-            {Cancel(p);return Results.Conflict(new{error="Invalid or unchanged native structure; entire group retained"});}
-            changes=plans.SelectMany(plan=>plan!).ToArray();
-            // Every native plan member was reserved and consented to by
-            // exact version, including unchanged members needed as proof.
-            var authorized=group.Concat(p.Basis).ToDictionary(item=>new RevisionTarget(item.Id,item.Field),item=>item.Version);
-            if(changes.Select(change=>change.Target).Distinct().Count()!=changes.Length||
-                changes.Any(change=>!authorized.TryGetValue(change.Target,out long version)||version!=change.BaseVersion))
-            {Cancel(p);return Results.Conflict(new{error="Native plan differs from consented dependency set"});}
+            if(typedData?.IsGroup(change.Target)==true)return typedData.Plan(change.Target,change.Value,journal.Get);
+            if(!Valid(change.Target,change.Value)||JsonElement.DeepEquals(journal.Get(change.Target).Value,change.Value)||
+                descriptors[change.Target].ReferenceSchema is not null&&(!change.Value.TryGetProperty("$ref",out var reference)||
+                    reference.ValueKind!=JsonValueKind.String||!author.Role.Read.Contains(reference.GetString()!)))return null;
+            return [change];
         }
-        else
-        {
-            changes=requested;
-            if(changes.Any(change=>!Valid(change.Target,change.Value)||JsonElement.DeepEquals(journal.Get(change.Target).Value,change.Value)||
-                descriptors[change.Target].ReferenceSchema is not null&&(!change.Value.TryGetProperty("$ref",out var reference)||reference.ValueKind!=JsonValueKind.String||!author.Role.Read.Contains(reference.GetString()!))))
-            {Cancel(p);return Results.Conflict(new{error="Invalid or unchanged field; entire group retained"});}
-        }
+        var plans=requested.Select(PlanOne).ToArray();
+        if(plans.Any(plan=>plan is null))
+        {Cancel(p);return Results.Conflict(new{error="Invalid or unchanged native value; entire group retained"});}
+        var changes=plans.SelectMany(plan=>plan!).ToArray();
+        var authorized=group.Concat(p.Basis).ToDictionary(item=>new RevisionTarget(item.Id,item.Field),item=>item.Version);
+        if(changes.Select(change=>change.Target).Distinct().Count()!=changes.Length||
+            changes.Any(change=>!authorized.TryGetValue(change.Target,out long version)||version!=change.BaseVersion))
+        {Cancel(p);return Results.Conflict(new{error="Native plan differs from consented dependency set"});}
         if(creation?.Lifetime?.Valid(changes,creation)==false)
         {Cancel(p);return Results.Conflict(new{error="Reference lifetime conflict; entire group retained"});}
         try
@@ -1733,8 +1742,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var confirmations=new List<object>();
             foreach(var change in requested)
             {
-                var target=change.Target;var saved=roots?typedData!.Project(target,journal):journal.Get(target);
-                if(roots)
+                var target=change.Target;bool nativeRoot=typedData?.IsGroup(target)==true;var saved=nativeRoot?typedData!.Project(target,journal):journal.Get(target);
+                if(nativeRoot)
                 {
                     foreach(var member in typedData!.ProjectionTargets(target))
                     {
@@ -1755,8 +1764,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 }
                 foreach(var recipient in Viewers(target))
                     Emit(recipient,target,new{kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,saved.Version,saved.Value,
-                        canWrite=MayWrite(recipient,target),participant=author.Role.Name,revision=commit.Revision,previousValue=roots?typedData!.Previous(target):null});
-                confirmations.Add(new{saved.Version,saved.Value,previousValue=roots?typedData!.Previous(target):null,projectionCursor=author.Cursor});
+                        canWrite=MayWrite(recipient,target),participant=author.Role.Name,revision=commit.Revision,previousValue=nativeRoot?typedData!.Previous(target):null});
+                confirmations.Add(new{saved.Version,saved.Value,previousValue=nativeRoot?typedData!.Previous(target):null,projectionCursor=author.Cursor});
             }
             Finish(p);return Results.Json(new{revision=commit.Revision,changes=requested,confirmations=roots?confirmations.ToArray():null});
         }

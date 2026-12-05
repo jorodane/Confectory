@@ -208,7 +208,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <label>객체 검색 <input type="search" id="table-query" maxlength="128"></label></div>
 <div class="table-controls"><span id="table-selection">채우기 선택 0개</span><button id="table-clear-selection">채우기 선택 해제</button>
 <label>채우기 열 <select id="table-fill-column"></select></label><button id="table-fill-prepare">채우기 준비</button>
-<label>값 (정확한 텍스트) <input id="table-fill-input" maxlength="16384" disabled></label><button id="table-fill-apply" disabled>초안에 함께 적용</button><button id="table-fill-cancel" disabled>채우기 취소</button> <button id="table-save-selected" disabled>선택 행 · 선택 열 초안 함께 저장</button> <button id="table-undo-group" disabled>마지막 확정 묶음 되돌리기 저장</button></div>
+<label>값 (정확한 텍스트) <input id="table-fill-input" maxlength="16384" disabled></label><button id="table-fill-apply" disabled>초안에 함께 적용</button><button id="table-fill-cancel" disabled>채우기 취소</button> <button id="table-save-selected" disabled>선택 행 · 선택 열 초안 함께 저장</button> <button id="table-save-across" disabled>선택 행 · 변경 열 함께 저장</button> <button id="table-undo-group" disabled>마지막 확정 묶음 되돌리기 저장</button></div>
 <p id="table-status" role="status"></p><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
 </section>
 <section id="semantic-map" hidden aria-label="개념 맵 · 확정 선언 관계">
@@ -218,7 +218,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <div id="map-main"><div id="map-viewport" tabindex="0" aria-label="관계도 카메라: 끌기, 휠 확대, Shift 역참조"><div id="map-scene"></div></div><aside id="map-details" aria-label="선택 노드 연결"></aside></div>
 </section>
 <section id="office-host" hidden aria-label="3D Workspace">
-<header><button id="office-panels">패널 Workspace</button><button id="office-zoom">100%</button><button id="office-map" data-office-map aria-expanded="false"><svg class="office-map-preview" aria-hidden="true"></svg>전체 지도</button><button id="office-fit">맞춤</button><small id="office-status" role="status"></small></header>
+<header><button id="office-panels">패널 Workspace</button><button id="office-zoom">100%</button><button id="office-map" data-office-map aria-expanded="false"><svg class="office-map-preview" aria-hidden="true"></svg>전체 지도</button><button id="office-fit">맞춤</button><button id="office-arrange-bubble" aria-label="작업실 배치" aria-pressed="false">배치</button><button id="office-retry-private" hidden>개인 배치 저장 재시도</button><label>작업 대상 <select id="office-work-target"><option value="">요소 선택</option></select></label><button id="office-work-open" disabled>요소 열기</button><span id="office-work-actors" aria-live="polite"></span><small id="office-status" role="status"></small></header>
 </section>
 <div id="workspace-surface" data-mode="floating"><div id="grid"></div></div>
 </div></div></main>
@@ -2309,6 +2309,7 @@ $('connect').onclick=async()=>{
 };
 $('disconnect').onclick=async(keepDrafts=false)=>{
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
+  if(officeState.view&&!officeState.view.checkpoint()){status('개인 배치 저장 실패 · 3D 화면에서 재시도 후 종료하세요.');return}
   rememberLayout();saveTableLayout();resetTable();resetMap();resetOffice();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
@@ -2328,7 +2329,7 @@ if(homeProjectId&&window.parent!==window){
       $('token').value=event.data.token;await $('connect').onclick();
       window.parent.postMessage({kind:'home-editor-ready',id:homeProjectId,ready:connected},location.origin);
     }
-    if(event.data.kind==='home-visibility'){homeActive=event.data.active===true;markChatRead();officeState.view?.visible(homeActive)}
+    if(event.data.kind==='home-visibility'){homeActive=event.data.active===true;markChatRead();officeState.view?.visible(homeActive&&!$('office-host').hidden)}
     if(event.data.kind==='home-workspace-observation'){acceptOfficeObservation(event.data.observation)}
     if(event.data.kind==='home-helper-assignments'){
       helperAssignments.clear();for(const assignment of event.data.assignments||[]){if(typeof assignment.id!=='string'||typeof assignment.helper!=='string')continue;const list=helperAssignments.get(assignment.id)||[];list.push(assignment);helperAssignments.set(assignment.id,list)}
@@ -3372,7 +3373,7 @@ function officeSource(){
       // The current native WorkerTasks uses exact GUID-N IDs, not the
       // historical 64-hex observation IDs. Do not synthesize a translation.
       byId.get(worker.ownerHelper).workers.push({id:worker.id,label:'Worker '+worker.id.slice(0,12),projectId:officeState.identity,
-        ownerHelper:worker.ownerHelper,state,access:'idle',nativeStatus:worker.status,jobState,jobLabel,objectId:target});
+        ownerHelper:worker.ownerHelper,state,access:'idle',nativeStatus:worker.status,jobState,jobLabel,objectId:target,targets:targets.filter(id=>local.has(id))});
     }
     for(const helper of helpers)helper.status='확인된 작업 '+helper.workers.length+'건';
   }
@@ -3388,38 +3389,62 @@ function acceptOfficeObservation(observation){
   officeState.observation={helpers:observation.helpers.slice(0,256).filter(validHelper),workers:observation.workers.slice(0,32).filter(validWorker)};
   scheduleOfficeRefresh();
 }
-function officeLayout(){try{return layoutKey?JSON.parse(sessionStorage.getItem(layoutKey+':workspace3d-v1')||'null'):null}catch{return null}}
-function saveOfficeLayout(camera,enabled){
-  if(!layoutKey||!officeState.identity)return;
-  try{sessionStorage.setItem(layoutKey+':workspace3d-v1',JSON.stringify({camera:camera||officeLayout()?.camera,enabled}))}catch{}
+function readOfficeLayout(){
+  if(!layoutKey)return null;const raw=sessionStorage.getItem(layoutKey+':workspace3d-v1');
+  if(raw===null)return null;if(raw.length>300000)throw Error('개인 배치 크기 확인 필요');
+  const value=JSON.parse(raw);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('개인 배치 형식 확인 필요');return value
 }
+function officeLayout(){try{return readOfficeLayout()}catch{return null}}
+function saveOfficeLayout(geometry,enabled){
+  if(!layoutKey||!officeState.identity)return false;
+  try{
+    const prior=readOfficeLayout()||{},result={...prior,enabled};
+    if(geometry){result.geometry=geometry;result.camera=geometry.camera}
+    sessionStorage.setItem(layoutKey+':workspace3d-v1',JSON.stringify(result));$('office-retry-private').hidden=true;return true
+  }catch{$('office-retry-private').hidden=false;$('office-status').textContent='개인 배치 저장 실패 · 확정 메모리 보존 · 재시도';return false}
+}
+// Reverse lookup over the same actual authorized work observation. The
+// choice is not a server presence registration or task assignment.
+function renderOfficeWork(){
+  const source=officeSource(),select=$('office-work-target'),prior=select.value,host=$('office-work-actors');
+  select.replaceChildren(new Option('요소 선택',''),...source.objects.filter(row=>row.kind!=='Category').map(row=>new Option(row.name,row.id)));
+  if([...select.options].some(option=>option.value===prior))select.value=prior;
+  host.replaceChildren();$('office-work-open').disabled=!select.value;if(!select.value)return;
+  const workers=source.helpers.flatMap(helper=>helper.workers.filter(worker=>['dispatching','running','awaiting-verification'].includes(worker.nativeStatus)&&worker.targets.includes(select.value)).map(worker=>({helper,worker})));
+  if(!workers.length){host.textContent='확인된 작업 없음';return}
+  for(const {helper,worker} of workers){const action=button(helper.name+' · '+worker.label+' · '+worker.jobLabel,()=>officeState.view?.navigateWorker(helper.id,worker.id));action.dataset.officeObservedWorker=worker.id;host.append(action)}
+}
+$('office-work-target').onchange=()=>{renderOfficeWork();if($('office-work-target').value)officeState.view?.navigate('object',$('office-work-target').value)};
+$('office-work-open').onclick=()=>{const id=$('office-work-target').value;if(officeState.view&&!$('office-host').hidden&&officeSource().objects.some(row=>row.id===id)){showPanels();void openObject(id)}};
 function resetOffice(){
-  officeState.epoch++;officeState.loading=false;officeState.refresh=false;
+  officeState.view?.checkpoint();officeState.epoch++;officeState.loading=false;officeState.refresh=false;
   try{officeState.view?.dispose()}catch{}officeState.view=null;officeState.available=false;officeState.identity='';officeState.name='';officeState.observation=null;
-  $('office-host').hidden=true;$('office-host').dataset.officeStatus='off';$('workspace-surface').hidden=false;$('office-open').hidden=true;
+  $('office-host').hidden=true;$('office-host').dataset.officeStatus='off';$('workspace-surface').hidden=false;$('office-open').hidden=true;$('office-retry-private').hidden=true;$('office-work-target').replaceChildren(new Option('요소 선택',''));$('office-work-actors').replaceChildren();
 }
 function showPanels(){
-  const camera=officeState.view?.camera();officeState.epoch++;officeState.loading=false;
-  try{officeState.view?.dispose()}catch{}officeState.view=null;
-  saveOfficeLayout(camera,false);$('office-host').hidden=true;$('office-host').dataset.officeStatus='off';
+  officeState.view?.checkpoint();
+  if(officeState.loading){officeState.epoch++;officeState.loading=false;}
+  officeState.view?.visible(false);
+  saveOfficeLayout(null,false);$('office-host').hidden=true;$('office-host').dataset.officeStatus='off';
   $('workspace-surface').hidden=false;sizeCanvas();
 }
 function officeFailure(){
-  showPanels();$('office-host').dataset.officeStatus='unavailable';status('3D Workspace를 사용할 수 없습니다. 기존 패널 및 초안은 유지됩니다.');
+  showPanels();officeState.epoch++;try{officeState.view?.dispose()}catch{}officeState.view=null;$('office-host').dataset.officeStatus='unavailable';status('3D Workspace를 사용할 수 없습니다. 기존 패널 및 초안은 유지됩니다.');
 }
 function scheduleOfficeRefresh(){
   if(!officeState.view||officeState.refresh)return;officeState.refresh=true;
-  queueMicrotask(()=>{officeState.refresh=false;try{officeState.view?.refresh()}catch{officeFailure()}});
+  queueMicrotask(()=>{officeState.refresh=false;try{officeState.view?.refresh();renderOfficeWork()}catch{officeFailure()}});
 }
 async function showOffice(){
-  if(!connected||!officeState.available||officeState.loading||officeState.view)return;
+  if(!connected||!officeState.available||officeState.loading)return;
+  if(officeState.view){$('office-host').hidden=false;$('workspace-surface').hidden=true;officeState.view.visible(homeActive);$('office-host').dataset.officeStatus='ready';officeState.view.checkpoint();renderOfficeWork();return}
   const epoch=++officeState.epoch,identity=officeState.identity,active=()=>connected&&officeState.epoch===epoch&&officeState.identity===identity;
   officeState.loading=true;$('office-host').hidden=false;$('office-host').dataset.officeStatus='loading';$('office-status').textContent='검증된 표시 팩 읽는 중…';
   try{
     const {createWorkspace3DHost}=await import('/renderer/workspace3d-host.js');
     if(!active())return;
     const view=await createWorkspace3DHost({host:$('office-host'),identity,current:active,source:officeSource,
-      restore:()=>officeLayout()?.camera,persist:camera=>saveOfficeLayout(camera,true),
+      visible:()=>homeActive&&!$('office-host').hidden,restore:readOfficeLayout,persist:geometry=>saveOfficeLayout(geometry,!$('office-host').hidden),
       zoom:scale=>{$('office-zoom').textContent=Math.round(scale*100)+'%'},announce:message=>{$('office-status').textContent=String(message).slice(0,256)},
       openObject:id=>{if(catalogEntries.has(id)&&officeSource().objects.some(row=>row.id===id)){showPanels();void openObject(id)}},
       openCategory:(group,parent)=>{
@@ -3428,11 +3453,12 @@ async function showOffice(){
       },unavailable:officeFailure});
     if(!active()){view.dispose();return}
     officeState.view=view;officeState.loading=false;view.visible(homeActive);$('workspace-surface').hidden=true;
-    $('office-host').dataset.officeStatus='ready';$('office-status').textContent='읽기 전용 표시 · 카메라는 개인 배치';saveOfficeLayout(view.camera(),true);
+    $('office-host').dataset.officeStatus='ready';$('office-status').textContent='개인 작업실 배치 · 프로젝트 데이터와 별도';view.checkpoint();renderOfficeWork();
   }catch(error){if(active())officeFailure()}
 }
 function restoreOfficeChoice(){if(officeState.available&&officeLayout()?.enabled===true)void showOffice()}
 $('office-open').onclick=showOffice;$('office-panels').onclick=showPanels;
+$('office-retry-private').onclick=()=>officeState.view?.checkpoint();
 $('office-zoom').onclick=()=>officeState.view?.zoom($('office-zoom'));$('office-map').onclick=()=>officeState.view?.map();$('office-fit').onclick=()=>officeState.view?.fit();
 
 // Read-only confirmed relationships: explicit refresh, local filter and
@@ -3829,6 +3855,7 @@ function renderTableSelection(){
   $('table-fill-apply').disabled=!tableState.fill||!connected;$('table-fill-cancel').disabled=!tableState.fill;
   $('table-fill-input').disabled=!tableState.fill;
   $('table-save-selected').disabled=!connected||!canWrite||!tableGroupAllowed||!!tableState.fill||!!tableGroup||tableState.undoLoading||!!tableState.loading||tableState.selected.size<2;
+  $('table-save-across').disabled=$('table-save-selected').disabled;
   $('table-undo-group').disabled=!connected||!canWrite||!tableGroupAllowed||!!tableGroup||!!tableState.fill||tableState.undoLoading||!tableState.lastGroupRevision;
   $('table-close').disabled=!!tableGroup||tableState.undoLoading;
 }
@@ -3905,7 +3932,7 @@ async function submitTableGroup(group){
       if(change.target.objectId!==field.row.id||change.target.fieldId!==field.name||change.baseVersion!==group.targets[i].version||
         JSON.stringify(change.value)!==JSON.stringify(group.values[i]))throw Error('확정 묶음 결과 확인 필요');
     }
-    if(group.fields[0].typedForm&&(!Array.isArray(saved.confirmations)||saved.confirmations.length!==group.fields.length||
+    if(group.fields.some(field=>field.typedForm)&&(!Array.isArray(saved.confirmations)||saved.confirmations.length!==group.fields.length||
       saved.confirmations.some((item,i)=>item.version!==group.targets[i].version+1||!Number.isSafeInteger(item.projectionCursor))))
       throw Error('확정 구조 투영 다시 확인 필요');
     for(let i=0;i<group.fields.length;i++){
@@ -3921,7 +3948,7 @@ async function submitTableGroup(group){
   }catch(error){finishTableGroup(group,error.message+' · 기존 입력 보존')}
 }
 async function beginTableGroup(fields,undoRevision=null){
-  if(!connected||!canWrite||!tableGroupAllowed||tableGroup||tableState.fill||tableState.undoLoading||fields.length<2||fields.some(field=>!independentTableDraft(field))||fields.some(field=>!!field.typedForm!==!!fields[0].typedForm)){
+  if(!connected||!canWrite||!tableGroupAllowed||tableGroup||tableState.fill||tableState.undoLoading||fields.length<2||fields.some(field=>!independentTableDraft(field))||fields.some(field=>field.typedForm)&&new Set(fields.map(field=>field.row.id)).size!==fields.length){
     tableStatus('모든 선택 행에 독립적인 현재 변경 초안이 필요합니다. 복합/구조 변경의 하위 초안 또는 미변경 행은 묶음 저장하지 않습니다.');return
   }
   const basis=fields.flatMap(field=>field.baseBasis);
@@ -3954,6 +3981,14 @@ function undoTableField(field,value){
   if(field.input.disabled||!tableInputValid(field,raw))return null;
   return ()=>{field.input.value=raw;field.input.oninput()}
 }
+$('table-save-across').onclick=()=>{
+  // Explicit selected rows and visible columns only. Require every
+  // selected row to contribute a net draft, and do not silently omit a
+  // conflicting/unsupported one. Server still validates the exact plan.
+  const groups=[...tableState.selected].sort().map(id=>tableState.columns.map(col=>tableField(id,col.key)).filter(field=>field?.dirty));
+  if(groups.some(fields=>fields.length!==1)){tableStatus('선택한 모든 행에 독립된 변경 열 하나가 필요합니다 · 기존 초안 유지');return}
+  return beginTableGroup(groups.flat())
+};
 $('table-undo-group').onclick=async()=>{
   if(!connected||!tableGroupAllowed||tableGroup||tableState.fill||tableState.undoLoading||!tableState.lastGroupRevision)return;
   const revision=tableState.lastGroupRevision,activeSession=session;

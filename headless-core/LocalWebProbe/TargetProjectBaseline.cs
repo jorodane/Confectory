@@ -255,6 +255,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         var catalog=TypedDataProjection||NominalAuthoring?Reconstruction?.TypedData():null;
         if(SchemaDefaultsProjection)catalog?.EnableDefaults();
         if(CompoundPathProjection)catalog?.EnablePaths();
+        catalog?.AdmitMixedScalars(Objects);
         if(CompoundPathProjection&&catalog?.HasPaths!=true)throw new InvalidDataException("Approved compound paths required");
         if(SchemaDefaultsProjection&&catalog?.HasDefaults!=true)throw new InvalidDataException("Approved schema defaults required");
         return catalog;
