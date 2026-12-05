@@ -5626,3 +5626,12 @@ disposition on a historical failed job is not source repair or
 a job retry. Existing Worker approval and overlap choices remain
 actual operations that cannot be dismissed by changing a filter.
 The failure's Logs action opens the existing exact host job record.
+
+The circular Newspaper button shares the project action geometry
+with Battle Log and Confirmed History. It changes from the empty
+mailbox to a full mailbox on any current unresolved incident.
+The badge count and its highest-severity color are independent of
+the list filter; acknowledged/ignored failures and completed
+negative-vote receipts do not contribute. The colors are the
+archived v666 severity palette, not an independently chosen
+priority policy.

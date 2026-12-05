@@ -2634,3 +2634,76 @@ ledger. No invented task status or local presentation restoration
 of nonexistent job records. Broad request/AI failure sources,
 durable owner-shared incident disposition and cross-device
 delivery remain separate authority contracts.
+
+Verification of implementation checkpoint
+2bdd29a8812b384fa39ba07bad6f18395ee69506:
+- Focused actual three-browser negotiation + pure Worker rules:
+  2 PASS, 18.2 s,
+  /tmp/confectory-native-approved-924321ceb52b4bee91a3738d491e2a6f/status.json.
+- Focused actual Home issue/build lifecycle: 1 PASS, 89.8 s,
+  /tmp/confectory-native-approved-f43ccd7bdda642929e9c10f3fc3f46b1/status.json.
+- **Uninterrupted full Linux NativeAcceptance: 94 PASS, 2894.9 s**,
+  /tmp/confectory-native-approved-85c00aa859384716901c707df1c89498/status.json,
+  including the prior 2304e2bb YogiBox and resource/inbox work.
+  236 owned processes reaped, zero remaining. Actual native Linux,
+  no Windows runtime assertion.
+- Integrated 15/405-object performance report in the same evidence
+  directory (integrated-performance.json): median warm reopening
+  5.35/4.25 ms, six parallel editable 42.15/44.6 ms, durable ack
+  7.9/6.0 ms, peer visible 163.85/173.05 ms, 226 B journal frames.
+  Durable ack p95 934.9/891.0 ms; no improvement claim from timing
+  variability. Linux syscall audit: zero project DLL/source opens
+  after readiness and zero ordinary compiler processes.
+
+#### Newspaper action and highest unresolved priority follow-up
+
+The user's additional original criterion is implemented as a common
+circular project action bar (Newspaper, Battle Log and Confirmed
+History). Newspaper is the empty mailbox when there are no actual
+unresolved incidents and the full mailbox when there are any. A
+number badge shows only the current unresolved count, independent of
+filter selection or already acknowledged/ignored history. Its
+background is the highest current severity from the archived v666
+palette: critical #ff8b95, high #f5b96f, normal #ffdba3, low #a4c2d8.
+Resolved/ignored jobs and old negative-vote receipts do not count;
+a live Worker approval or local actual overlap needing a response
+still does. This is view state only; no new incident source or
+authority. No synthetic low severity item is seeded.
+
+Actual Linux browser badge test (same native Worker scalar
+scenario): terminal stale explicit Build request supplies a real
+critical failure; actual Worker awaiting-verification supplies normal;
+a separate real peer overlap supplies high. Acknowledged critical is
+retained in history, but the two unresolved high+normal produce
+exact count 2 and high color even when the resolved filter is shown.
+Rebuttal settles the high => 1 normal; actual Worker verification
+settles the last => no badge and empty mailbox. The three project
+action buttons have equal circular measured bounds. No case/job
+acknowledgment writes project; the existing explicit Worker commit
+and verification supply actual resolution.
+
+Final badge-source focused regressions, not another full suite:
+- Worker + exact severity/geometry/2→1→0 transitions: 1 PASS, 103.2 s,
+  /tmp/confectory-native-approved-5ff0204453ee4204bf3c5298c7d5207d/status.json.
+- local-workspace: 1 PASS, 19.8 s,
+  /tmp/confectory-native-approved-7efc8c50774a417c8f899d6cb794f498/status.json.
+- negotiation: 2 PASS, 18.0 s,
+  /tmp/confectory-native-approved-bd96bdeafe9b455b9e322961dffe7c28/status.json.
+- history-workspace: 1 PASS, 22.9 s,
+  /tmp/confectory-native-approved-786ae6dfdb9a4b9ea8c2dc901f749dea/status.json.
+- floating-blueprint: 1 PASS, 27.8 s,
+  /tmp/confectory-native-approved-9d81115f80cc4455a434579d7a4e063d/status.json.
+- project-home: 1 PASS, 91.5 s,
+  /tmp/confectory-native-approved-7ef27d0082b14e369f4b60e2389660bc/status.json.
+- yogi-box: 1 PASS, 24.8 s,
+  /tmp/confectory-native-approved-9ac2876cce9d49efad066f7fb76e3946/status.json.
+- 8 PASS in 7 focused sections, 308.0 s, 57 owned processes
+  reaped, zero remaining in every successful run.
+- Final-source win-x64 builds: NativeAcceptance, LocalWebProbe,
+  LegacyDemo and AgentVersionFixture all succeeded, zero
+  warning/error, /tmp/confectory-winx64-negotiation-mailbox-1796473698.log.
+  Native Windows execution is not verified here.
+- Independent remote comparison again returned identical
+  work/current and 00ae463030e3fe02cae2eb531e6a45b9614452f0.
+  No push or changes to main, actual user projects, external
+  accounts/models or deployment.

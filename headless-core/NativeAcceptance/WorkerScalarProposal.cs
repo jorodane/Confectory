@@ -76,6 +76,38 @@ sealed partial class Scenarios
             await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
             int before=(await p.Eval(Inside(field+".saved.value"))).I();after=before+1;
             await Complete(p,"scalar");
+            // Real badge sources, not injected mock issue records.
+            string badge="document.querySelector('#issue-count')",mailbox="document.querySelector('#issue-mailbox')";
+            async Task Badge(int count,string? level=null,string? rgb=null)
+            {
+                string condition=badge+".textContent==="+J(count==0?"":count.ToString())+"&&"+badge+".hidden==="+(count==0?"true":"false")+
+                    "&&"+mailbox+".dataset.mailbox==="+J(count==0?"empty":"filled")+
+                    "&&"+mailbox+".textContent==="+J(count==0?"📭":"📬")+
+                    (level is null?"&&!"+badge+".hasAttribute('data-severity')":"&&"+badge+".dataset.severity==="+J(level)+"&&getComputedStyle("+badge+").backgroundColor==="+J(rgb));
+                await p.Wait(Inside(condition));
+            }
+            await Badge(1,"normal","rgb(255, 219, 163)");
+            That((await p.Eval(Inside("(()=>{const buttons=[...document.querySelectorAll('#project-actions button:not([hidden])')],r=buttons[0].getBoundingClientRect();return buttons.length===3&&buttons.every(b=>{const rect=b.getBoundingClientRect();return rect.width===r.width&&rect.height===r.height&&rect.width===rect.height&&getComputedStyle(b).borderRadius==='50%'})})()")))!.GetValue<bool>(),"Mailbox not common circular project action");
+            var failed=await p.Eval("(async()=>{const r=await fetch('/home/run',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'shared',revision:9999,target:'portable',execute:false})});return await r.json()})()");
+            string failedId=failed!["id"].S(),failedRow="document.querySelector("+J("[data-issue-job=\""+failedId+"\"]")+")";
+            await Badge(2,"critical","rgb(255, 139, 149)");
+            await p.Click(Inside("document.querySelector('#issue-toggle')"));await p.Wait(Inside(failedRow+"!==null"));
+            await p.Click(Inside("[..."+failedRow+".querySelectorAll('button')].find(b=>b.textContent==='확인 처리')"));
+            await Badge(1,"normal","rgb(255, 219, 163)");
+            string badgeOther=Id("Anchortwo"),badgeField=Page.State(badgeOther,"Count");
+            await p.Eval(Inside(Page.OpenAction(badgeOther)));await p.Wait(Inside("windows.has("+J(badgeOther)+")"));
+            await peer.Open(badgeOther);await p.Fill(Inside(badgeField+".input"),"71");await peer.Input(badgeOther,"Count","72");await peer.Button(badgeOther,"Count");
+            await p.Wait(Inside(badgeField+".incoming?.needsDecision===true"));
+            // Resolved critical is retained in history but excluded from
+            // the two unresolved high+normal incidents and palette.
+            await Badge(2,"high","rgb(245, 185, 111)");
+            await p.Fill(Inside("document.querySelector('#issue-filter')"),"resolved");await p.Wait(Inside(failedRow+"?.textContent.includes('확인됨')"));
+            await Badge(2,"high","rgb(245, 185, 111)");
+            await p.Fill(Inside("document.querySelector('#issue-filter')"),"all");
+            await p.Click(Inside(badgeField+".deny"));await peer.Wait("!"+Page.State(badgeOther,"Count")+".pending");
+            await Badge(1,"normal","rgb(255, 219, 163)");
+            await p.Click(Inside(badgeField+".reset"));await peer.Button(badgeOther,"Count","초안 취소");
+            That(Frames(store).Count==0,"Badge test committed a cancelled overlap or failed job");
             string actualWorker=(await p.Eval(Task("scalar")+".worker")).S();
             await p.Wait(Inside("officeSource().helpers.some(h=>h.workers.some(w=>w.id==="+J(actualWorker)+"&&w.targets.includes("+J(obj)+")))"));
             await p.Click(Inside("document.querySelector('#office-open')"));
@@ -130,6 +162,7 @@ sealed partial class Scenarios
             That((await p.Eval("editors.get('shared').workerReview.confirmedRevision===1&&!editors.get('shared').workerReview.current"))!.GetValue<bool>(),"Review receipt differs");
             await Command(p,"verify-proposal","scalar");
             That((await p.Eval(Task("scalar")+".status==='completed'"))!.GetValue<bool>(),"Actual receipt did not verify native Worker");
+            await Badge(0);
             await Complete(p,"stale");await Review(p,"stale");
             // Normal human Save remains direct, no Worker review.
             await p.Fill(Inside(field+".input"),"42");await p.Click(Inside(field+".save"));await p.Wait(Inside(field+".saved.value===42"));
@@ -204,6 +237,6 @@ sealed partial class Scenarios
             That((await p.Eval(Runtime+".augmentation.selections===1&&"+Runtime+".tasks.filter(t=>t.task.startsWith('augment-')).length===1"))!.GetValue<bool>(),"Augment selection lineage lost on restart");
             await Command(p,"close");Same(source,original);
         }
-        pass("actual deterministic native Worker typed scalar proposal, friendly before/after, owner local draft protection, closed-peer target-only rebut/approval, exact confirmed provenance and receipt verification, stale review refusal, normal human Save, chief-only native Augment generation/re-roll/selection/skip/stale refusal, group atomic commit/partial selection, and restart");
+        pass("actual deterministic native Worker typed scalar proposal, friendly before/after, owner local draft protection, closed-peer target-only rebut/approval, exact confirmed provenance and receipt verification, stale review refusal, normal human Save, chief-only native Augment generation/re-roll/selection/skip/stale refusal, group atomic commit/partial selection, real unresolved severity badge and mailbox transitions, and restart");
     }
 }

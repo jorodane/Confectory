@@ -1450,3 +1450,12 @@ authorization, arbitrary asset renderers, or remote communication.
   acknowledge, undo and ignore filters leave failed job and
   confirmed project revision unchanged. Existing Build/Run,
   stop, approval and independent project boundaries remain tested.
+
+The `worker-scalar-proposal` follow-up checks the actual circular
+Newspaper action geometry and severity palette against real
+observable sources: actual terminal critical job acknowledged,
+actual normal Worker approval and high overlap unresolved together
+(2/high regardless of resolved filter), then 1/normal after rebuttal
+and finally 0 with the empty mailbox and no badge after real
+verification. Already acknowledged critical remains historical and
+never controls the color. No fixture-injected production incident.

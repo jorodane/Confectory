@@ -12,6 +12,13 @@ button,input,textarea,select{color:inherit;background:#162630;border:1px solid #
 button:enabled:hover,button:focus-visible{border-color:var(--accent)}
 button:disabled{opacity:.5}
 [hidden]{display:none!important}
+/* Common circular project action treatment; approved v666 severity
+   palette, not a color derived from history or the current filter. */
+#project-actions{display:flex;align-items:center;gap:.55rem;margin:.35rem 0}
+.project-action-bubble{position:relative;display:grid;place-items:center;width:42px;height:42px;padding:0;border-radius:50%;font-size:21px;line-height:1;background:var(--surface)}
+.project-action-bubble .action-badge{position:absolute;top:-5px;right:-5px;min-width:20px;height:20px;padding:0 3px;display:grid;place-items:center;border:1px solid #171717;border-radius:12px;background:#ffdbA3;color:#171717;font-size:12px;font-weight:900;line-height:1}
+#issue-count[data-severity=critical]{background:#ff8b95}#issue-count[data-severity=high]{background:#f5b96f}#issue-count[data-severity=normal]{background:#ffdbA3}#issue-count[data-severity=low]{background:#a4c2d8}
+#issue-inbox:not([open]),#conflict-log:not([open]){display:none}
 #shared-chat{position:fixed;z-index:2147482000;right:.8rem;bottom:.8rem;width:min(28rem,calc(100vw - 1.6rem));background:var(--surface);border:1px solid var(--edge);padding:.5rem;border-radius:.4rem;box-shadow:0 4px 15px #0006;max-height:60vh;overflow:auto}
 #shared-chat:not([open]){width:auto}#shared-chat summary{cursor:pointer}#chat-unread{color:#ffd898}
 #yogi-box{position:fixed;z-index:2147481999;bottom:.8rem;left:.8rem;width:min(25rem,calc(100vw - 1.6rem));max-height:49vh;overflow:auto;background:var(--surface);border:1px solid #658293;border-radius:.4rem;padding:.4rem;box-shadow:0 4px 15px #0006}
@@ -185,6 +192,11 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <label>접속 토큰 <input id="token" type="password" autocomplete="off"></label>
 <button id="connect">접속</button><button id="join" hidden>초대 수락</button><button id="disconnect" hidden>접속 종료</button><button id="checkpoint-close" hidden>초안 보관 후 종료</button>
 <p id="status" role="status"></p><small id="participant-self-role" role="status" hidden></small>
+<nav id="project-actions" hidden aria-label="프로젝트 작업">
+  <button id="issue-toggle" class="project-action-bubble" type="button" aria-label="신문고" title="신문고" aria-controls="issue-inbox" aria-expanded="false"><span id="issue-mailbox" aria-hidden="true" data-mailbox="empty">📭</span><span id="issue-count" class="action-badge" hidden></span></button>
+  <button id="conflict-toggle" class="project-action-bubble" type="button" hidden aria-label="전투 로그" title="전투 로그" aria-controls="conflict-log" aria-expanded="false"><span aria-hidden="true">⚖</span><span id="conflict-attention" class="action-badge" hidden>!</span></button>
+  <button id="history-toggle" class="project-action-bubble" type="button" hidden aria-label="확정 이력" title="확정 이력"><span aria-hidden="true">▤</span></button>
+</nav>
 <details id="shared-chat" hidden><summary>프로젝트 대화 <span id="chat-unread" hidden></span></summary>
   <div id="chat-messages" aria-live="polite" style="max-height:12rem;overflow:auto"></div>
   <textarea id="chat-input" maxlength="2048" aria-label="메시지"></textarea>
@@ -203,13 +215,13 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
   <p id="yogi-status" role="status"></p><small id="yogi-checkpoint" role="status"></small><button id="yogi-checkpoint-retry" hidden>개인 보관 재시도</button>
 </details>
 <div id="yogi-drag-ghost" hidden>봉인 상자</div>
-<details id="issue-inbox" hidden><summary>신문고 <span id="issue-count"></span></summary>
+<details id="issue-inbox" hidden><summary>신문고</summary>
   <p>실제 검토·실행 사건 · 충돌의 현재 응답은 따로 표시</p>
   <label>사건 <select id="issue-filter"><option value="all">전체 미확인</option><option value="critical">긴급</option><option value="high">높음</option><option value="normal">보통</option><option value="low">낮음</option><option value="resolved">확인됨</option><option value="ignored">무시됨</option></select></label>
   <div id="issue-active"></div><div id="issue-worker"></div><div id="issue-failures"></div>
   <button id="issue-refresh">현재 사건 확인</button><div id="issue-rebuttals"></div><small id="issue-status" role="status"></small>
 </details>
-<details id="conflict-log" hidden><summary>전투 로그 · 실제 협의 <span id="conflict-attention" hidden>새 사안</span></summary>
+<details id="conflict-log" hidden><summary>전투 로그 · 실제 협의</summary>
   <p>사람 간 충돌/격돌은 당사자의 명시적 작업 양보로 협의합니다. HP/턴은 Worker 전용 판정 공급자가 없는 상태입니다.</p>
   <button id="conflict-refresh">현재 협의 확인</button>
   <label>기록 <select id="conflict-filter"><option value="active">진행 중</option><option value="all">전체</option><option value="history">지난 기록</option></select></label>
@@ -235,7 +247,6 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 <div id="panel-workspace">
 <label>창 배치 <select id="workspace-mode"><option value="floating">자유 배치</option><option value="grid">격자</option></select></label>
 <nav id="window-bar" aria-label="열린 작업 창"></nav>
-<button id="history-toggle" hidden>확정 이력</button>
 <aside id="history" hidden aria-label="확정 이력">
   <h2>확정 이력 (읽기 전용)</h2>
   <button id="history-refresh">최근 새로고침</button><button id="history-older" disabled>이전 기록</button>
@@ -1804,11 +1815,16 @@ function trackDraft(field){
 }
 let issueWorker=[],issueFailures=[],issueDisposition=new Map(),issueObservation={awaiting:[],rebuttals:[]},issueEpoch=0;
 function issueLabel(id,field){return (catalogEntries.get(id)?.displayName||shortName(id))+' / '+field}
-function resetIssues(){issueEpoch++;issueWorker=[];issueFailures=[];issueDisposition.clear();issueObservation={awaiting:[],rebuttals:[]};$('issue-inbox').hidden=true;$('issue-status').textContent='';renderIssues()}
+function resetIssues(){issueEpoch++;issueWorker=[];issueFailures=[];issueDisposition.clear();issueObservation={awaiting:[],rebuttals:[]};$('project-actions').hidden=true;$('issue-inbox').hidden=true;$('issue-inbox').open=false;$('issue-status').textContent='';renderIssues()}
 function renderIssues(){
   const current=[...incomingProposals.values()].filter(f=>f.incoming?.needsDecision);
-  const count=current.length+issueWorker.length+issueFailures.filter(f=>!issueDisposition.has(f.id)).length;
-  $('issue-count').textContent=count?'('+count+')':'';
+  const unresolved={critical:issueFailures.filter(f=>!issueDisposition.has(f.id)).length,high:current.length,normal:issueWorker.length,low:0};
+  const count=Object.values(unresolved).reduce((sum,n)=>sum+n,0),highest=['critical','high','normal','low'].find(level=>unresolved[level]>0);
+  const badge=$('issue-count'),mail=$('issue-mailbox'),toggle=$('issue-toggle');
+  badge.textContent=count?String(count):'';badge.hidden=count===0;
+  if(highest)badge.dataset.severity=highest;else delete badge.dataset.severity;
+  mail.dataset.mailbox=count?'filled':'empty';mail.textContent=count?'📬':'📭';
+  toggle.setAttribute('aria-label','신문고'+(count?' · 미해결 '+count+'건':' · 미해결 없음'));
   const filter=$('issue-filter').value;
   const active=$('issue-active');active.replaceChildren();
   if($('issue-inbox').hidden){$('issue-worker').replaceChildren();$('issue-rebuttals').replaceChildren();$('issue-failures').replaceChildren();return;}
@@ -1869,7 +1885,8 @@ async function refreshIssues(){
     issueObservation=observed;$('issue-status').textContent='현재 세션 · 반박 기록 최근 최대 64개';renderIssues()
   }catch(error){if(epoch===issueEpoch)$('issue-status').textContent=error.message}
 }
-$('issue-inbox').ontoggle=()=>{if($('issue-inbox').open)void refreshIssues()};
+$('issue-toggle').onclick=()=>{$('issue-inbox').open=!$('issue-inbox').open};
+$('issue-inbox').ontoggle=()=>{$('issue-toggle').setAttribute('aria-expanded',String($('issue-inbox').open));if($('issue-inbox').open)void refreshIssues()};
 $('issue-refresh').onclick=refreshIssues;
 // Scoped case projections and local one-shot yield proof. Never send
 // the input signature, a draft list, or panel lifecycle to the host.
@@ -1877,7 +1894,7 @@ let negotiationObservation={participant:'',cases:[]},negotiationEpoch=0;
 const negotiationYield=new Map(),negotiationOffers=new Map();
 function resetNegotiations(){
   negotiationEpoch++;negotiationObservation={participant:'',cases:[]};negotiationYield.clear();negotiationOffers.clear();
-  $('conflict-log').hidden=true;$('conflict-attention').hidden=true;$('conflict-cases').replaceChildren();$('conflict-status').textContent='';
+  $('conflict-log').hidden=true;$('conflict-log').open=false;$('conflict-toggle').hidden=true;$('conflict-attention').hidden=true;$('conflict-cases').replaceChildren();$('conflict-status').textContent='';
 }
 function negotiationField(c){return documents.get(c.target)?.fields.get(c.field)}
 function negotiationSignature(f){
@@ -1953,7 +1970,8 @@ function handleNegotiation(event){
   if(!['open','agreed','proposed'].includes(event.state)){negotiationYield.delete(event.case);negotiationOffers.delete(event.case)}
   $('conflict-attention').hidden=false;if($('conflict-log').open)void refreshNegotiations();
 }
-$('conflict-log').ontoggle=()=>{if($('conflict-log').open)void refreshNegotiations()};
+$('conflict-toggle').onclick=()=>{$('conflict-log').open=!$('conflict-log').open};
+$('conflict-log').ontoggle=()=>{$('conflict-toggle').setAttribute('aria-expanded',String($('conflict-log').open));if($('conflict-log').open)void refreshNegotiations()};
 $('conflict-refresh').onclick=refreshNegotiations;$('conflict-filter').onchange=renderNegotiations;
 function updateClosedDrafts(){
   renderIssues();
@@ -2772,7 +2790,7 @@ $('connect').onclick=async()=>{
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     resetFinderData();finderScroll.clear();finderPosition=null;catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
-    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('issue-inbox').hidden=false;readIssueDisposition();renderIssues();$('conflict-log').hidden=!response.integrated||!canWrite;
+    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;readIssueDisposition();renderIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
     $('workspace').hidden=false;$('disconnect').hidden=false;status((response.recovered?'접속 복구 · ':'접속 완료 · ')+response.participant);
