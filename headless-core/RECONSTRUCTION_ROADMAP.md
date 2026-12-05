@@ -2757,3 +2757,44 @@ admitted project Build/Run before enabling native property cell
 insertion/binding. No blanket conversion of declaration data into
 a runtime object or inferred receiver. This is a core semantic gap,
 not cosmetic cell rendering work.
+
+Verification of implementation checkpoint
+`d44808c99be79bc50c7d8f454b5652e7ddadbd65`:
+- Focused native Linux actual browser sections, 10 PASS across nine
+  sections, 436.0 seconds total; 75 owned processes reaped, zero
+  remaining in every successful section. New group/archive:
+  `/tmp/confectory-native-approved-da3bbc536ab742c9978dfc6bb7ec3512/status.json`;
+  negotiation: 3ce9dd0c51a148b78e0f3c67c0dc8ced; local-participants:
+  fb2f4689abf34672a657410c87cdf00a; project-home:
+  509d4f7e615b40c183ccbbf9e7f09722; worker-scalar-proposal:
+  6e8be4e370d84fc19e5a1d175269a0ce; instant-table:
+  8a25e36a203a41bebe1d85993d4cab80; local-workspace:
+  bc18f16630b9407da51ae1f1732208de; local-chat-transport:
+  ca73c31d3f4846e889f142124193b0e4; yogi-box:
+  8b92a4796eb94cefb50e7193ce4ef661 (same native evidence naming).
+  Existing actual owner direct Save, Worker review, workspace local
+  dirty, original-byte and archive separation checks remain passing.
+  The previous full 94 PASS is at 2bdd29a8, not this later source.
+- NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+  final-source win-x64 builds each succeeded with zero warnings/errors.
+  Log `/tmp/confectory-winx64-group-incidents-Idvx9oXk.log`;
+  no native Windows execution or external AI.
+- A fresh standalone native property oracle ran successfully:
+  `/tmp/confectory-property-oracle-jPTveJLr.log`. Native branch result
+  -1 without runtime receiver access, 40 after Set(20) then Read/Step,
+  60 for a different supplied object; explicit final Build agrees.
+  Unchanged compile count 0, changed property graph count 2 and
+  unrelated implementation binaries unchanged, wrong owner and stale
+  contract hash refused, previous closure remains valid, restart
+  executes updated result 50. This confirms a genuine reusable
+  runtime implementation exists, not just a mock property display.
+- The same trusted fixture, copied with in-root target and ObjectModel
+  manifests, then passed through the actual integrated admission CLI.
+  The request refused before creating a store:
+  `Direct single-function common Blueprint required` at
+  ObservedBlueprint.Verify (canonical imports not admitted).
+  Evidence `/tmp/confectory-property-admission-2YXLNrfT/inspection.log`.
+  This is the concrete editor integration gap; no fallback or silent
+  profile/contract weakening was added.
+- Independent remote comparison returned identical work/current and
+  00ae463030e3fe02cae2eb531e6a45b9614452f0. No push.
