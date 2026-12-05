@@ -598,7 +598,16 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             error.Message.Contains("Interactive Stage native provider binding differs",StringComparison.Ordinal))
             ?"Interactive Stage exact trusted adapter or provider contract differs; see host console":
             "Build/Run or snapshot failed; see host console"+(diagnostics.Length>0?" ("+diagnostics+")":"");
-        Finish(job,"failed",reason);
+        // Publish the terminal failure only with the actual failure
+        // observation made under the same job lock. No source content,
+        // raw exception, path or token goes into the incident archive.
+        lock(job.Gate)
+        {
+            Finish(job,"failed",reason);
+            if(job.State=="failed"&&job.Slot.State is { } state)
+                state.RecordJobFailure(job.Id,job.Revision,job.Target,job.Export?"export":job.Stage?"stage":job.Context is not null?"context":job.Execute?"run":"build",
+                    diagnostics.Length==0?[]:diagnostics.Split(", ",StringSplitOptions.None));
+        }
     }
     static void Stop(Job job)
     {

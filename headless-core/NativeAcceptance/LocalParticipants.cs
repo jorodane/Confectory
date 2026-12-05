@@ -86,7 +86,10 @@ sealed partial class Scenarios
             await owner.Input(obj,"Name","owner value");await owner.Button(obj,"Name");
             await editor.Wait("documents.get("+J(obj)+").fields.get('Name').incoming?.needsDecision===true");
             await editor.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='반박')");
-            await owner.Wait("!"+Page.State(obj,"Name")+".pending");Same(store,before);
+            await owner.Wait("!"+Page.State(obj,"Name")+".pending");
+            var incidentAfter=Snapshot(store);
+            That(File.Exists(Path.Combine(store,"incidents.journal"))&&incidentAfter.Where(pair=>pair.Key!="incidents.journal").ToDictionary().Count==before.Where(pair=>pair.Key!="incidents.journal").Count()&&
+                before.Where(pair=>pair.Key!="incidents.journal").All(pair=>incidentAfter.GetValueOrDefault(pair.Key)==pair.Value),"Veto touched more than separate incident history");
             That((await owner.Eval("recorded.filter(r=>r.path.endsWith('/api/propose')).every(r=>Object.keys(r.body).every(k=>['id','field','version','basis'].includes(k)))"))!.GetValue<bool>(), "Proposal included draft contents");
             That((await scoped.Eval("notices.filter(n=>n.kind==='proposal').every(n=>!('value' in n)&&!('affected' in n))"))!.GetValue<bool>(), "Scoped proposal contained value");
             await owner.Button(obj,"Name");

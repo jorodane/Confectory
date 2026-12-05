@@ -1813,9 +1813,9 @@ function trackDraft(field){
   // This is purely client-local. No draft IDs or values travel.
   updateClosedDrafts();
 }
-let issueWorker=[],issueFailures=[],issueDisposition=new Map(),issueObservation={awaiting:[],rebuttals:[]},issueEpoch=0;
+let issueWorker=[],issueFailures=[],issueLiveFailures=[],issueArchiveJobs=[],issueDisposition=new Map(),issueObservation={awaiting:[],rebuttals:[]},issueEpoch=0,incidentEpochSeen=null;
 function issueLabel(id,field){return (catalogEntries.get(id)?.displayName||shortName(id))+' / '+field}
-function resetIssues(){issueEpoch++;issueWorker=[];issueFailures=[];issueDisposition.clear();issueObservation={awaiting:[],rebuttals:[]};$('project-actions').hidden=true;$('issue-inbox').hidden=true;$('issue-inbox').open=false;$('issue-status').textContent='';renderIssues()}
+function resetIssues(){issueEpoch++;incidentEpochSeen=null;issueWorker=[];issueFailures=[];issueLiveFailures=[];issueArchiveJobs=[];issueDisposition.clear();issueObservation={awaiting:[],rebuttals:[]};$('project-actions').hidden=true;$('issue-inbox').hidden=true;$('issue-inbox').open=false;$('issue-status').textContent='';renderIssues()}
 function renderIssues(){
   const current=[...incomingProposals.values()].filter(f=>f.incoming?.needsDecision);
   const unresolved={critical:issueFailures.filter(f=>!issueDisposition.has(f.id)).length,high:current.length,normal:issueWorker.length,low:0};
@@ -1847,11 +1847,16 @@ function renderIssues(){
   $('issue-failures').replaceChildren(...failures.map(job=>{
     const row=document.createElement('div');row.dataset.issueJob=job.id;
     const disposition=issueDisposition.get(job.id);
-    row.textContent='긴급 · '+(job.execute?'Run':'Build')+' 실패 · 확정 r'+job.revision+' · '+job.target+
+    row.textContent='긴급 · '+(job.kind==='run'||job.execute?'Run':job.kind==='export'?'Export':job.kind==='context'?'Call':job.kind==='stage'?'Stage':'Build')+' 실패 · 기준 r'+job.revision+' · '+job.target+
       (disposition==='resolved'?' · 확인됨':disposition==='ignored'?' · 무시됨':'')+' ';
-    const logs=button('실제 로그 열기',()=>window.parent.postMessage({kind:'home-issue-log',id:homeProjectId,job:job.id},location.origin));row.append(logs);
-    if(disposition)row.append(button('처리 취소',()=>setIssueDisposition(job.id,null)));
-    else row.append(button('확인 처리',()=>setIssueDisposition(job.id,'resolved')),button('무시',()=>setIssueDisposition(job.id,'ignored')));
+    if(job.diagnostics?.length){const codes=document.createElement('small');codes.textContent='진단 '+job.diagnostics.join(', ');row.append(codes)}
+    if(issueLiveFailures.some(live=>live.id===job.id)){
+      const logs=button('실제 로그 열기',()=>window.parent.postMessage({kind:'home-issue-log',id:homeProjectId,job:job.id},location.origin));row.append(logs)
+    }else{const label=document.createElement('small');label.textContent='과거 기록 · 실행 로그는 보관되지 않음';row.append(label)}
+    if(Number.isSafeInteger(job.version)&&issueObservation.archiveAvailable){
+      if(disposition)row.append(button('처리 취소',()=>setIssueDisposition(job.id,'open')));
+      else row.append(button('확인 처리',()=>setIssueDisposition(job.id,'resolved')),button('무시',()=>setIssueDisposition(job.id,'ignored')));
+    }else{const label=document.createElement('small');label.textContent='사건 원장 확인 필요';row.append(label)}
     return row
   }));
   $('issue-rebuttals').replaceChildren(...(['all','high'].includes(filter)?issueObservation.rebuttals:[]).filter(r=>catalogEntries.has(r.id)).map(r=>{
@@ -1859,30 +1864,31 @@ function renderIssues(){
     row.append(button('대상 열기',()=>openObject(r.id)));return row
   }));
 }
-function readIssueDisposition(){
-  issueDisposition.clear();const key='confectory-issue-view-v1:'+encodeURIComponent(sessionIdentity||'');
-  try{
-    const raw=sessionStorage.getItem(key);if(raw===null)return;
-    const records=JSON.parse(raw);if(!Array.isArray(records)||records.length>64)return;
-    for(const item of records)if(Array.isArray(item)&&item.length===2&&typeof item[0]==='string'&&
-        ['resolved','ignored'].includes(item[1]))issueDisposition.set(item[0],item[1]);
-  }catch{}
+function mergeIncidentJobs(){
+  const merged=new Map(issueLiveFailures.map(j=>[j.id,j]));
+  issueDisposition.clear();
+  for(const entry of issueArchiveJobs){
+    merged.set(entry.id,{...merged.get(entry.id),...entry});
+    if(entry.disposition!=='open')issueDisposition.set(entry.id,entry.disposition);
+  }
+  issueFailures=[...merged.values()];
 }
-function setIssueDisposition(id,kind){
-  if(!issueFailures.some(j=>j.id===id)||kind!==null&&!['resolved','ignored'].includes(kind))return;
-  const next=new Map(issueDisposition);if(kind===null)next.delete(id);else next.set(id,kind);
-  // Bounded private view only, not a journal operation. A missing job is
-  // never reconstructed as a current issue from local presentation.
-  while(next.size>64)next.delete(next.keys().next().value);
-  try{sessionStorage.setItem('confectory-issue-view-v1:'+encodeURIComponent(sessionIdentity),JSON.stringify([...next]));issueDisposition=next;renderIssues()}
-  catch{$('issue-status').textContent='개인 사건 표시 보관 실패 · 기존 표시 유지'}
+async function setIssueDisposition(id,kind){
+  const job=issueFailures.find(j=>j.id===id);
+  if(!job||!issueObservation.archiveAvailable||!Number.isSafeInteger(job.version)||!['open','resolved','ignored'].includes(kind))return;
+  const active=session;
+  try{
+    await call('/api/issues/disposition',{id,version:job.version,expected:job.disposition,disposition:kind});
+    if(active===session&&connected)await refreshIssues();
+  }catch(error){if(active===session){$('issue-status').textContent=error.message;await refreshIssues()}}
 }
 $('issue-filter').onchange=renderIssues;
 async function refreshIssues(){
   if(!connected||$('issue-inbox').hidden)return;
   const epoch=++issueEpoch,active=session;
   try{const observed=await call('/api/issues');if(epoch!==issueEpoch||session!==active||!connected)return;
-    issueObservation=observed;$('issue-status').textContent='현재 세션 · 반박 기록 최근 최대 64개';renderIssues()
+    issueObservation=observed;if(Number.isSafeInteger(observed.incidentEpoch))incidentEpochSeen=observed.incidentEpoch;issueArchiveJobs=observed.jobs||[];mergeIncidentJobs();
+    $('issue-status').textContent=observed.archiveAvailable?(observed.archiveIncomplete?'소유자 사건 이력 · 일부 신규 기록 미보관':'소유자 영속 사건 이력'):(participantMode==='owner'||homeProjectId&&window.parent!==window?'사건 원장 확인 불가 · 현재 관측만 표시':'현재 세션 · 반박 기록 최근 최대 64개');renderIssues()
   }catch(error){if(epoch===issueEpoch)$('issue-status').textContent=error.message}
 }
 $('issue-toggle').onclick=()=>{$('issue-inbox').open=!$('issue-inbox').open};
@@ -1898,24 +1904,37 @@ function resetNegotiations(){
 }
 function negotiationField(c){return documents.get(c.target)?.fields.get(c.field)}
 function negotiationSignature(f){
-  return f&&f.dirty&&['int','bool','string'].includes(f.type)&&!f.related.length
-    ?JSON.stringify([f.row.id,f.name,f.base,f.saved.version,f.input.value]):null
+  if(!f||!f.dirty)return null;
+  // Exact locally captured native control state and confirmed/base versions.
+  // This stays in the browser. An unrepresentable/changed draft is never
+  // automatically approved by a prior work-right yield.
+  try{return JSON.stringify([f.saved.version,draftEntry(f)])}catch{return null}
+}
+function negotiationScope(c){return [...(c.targets||[{id:c.target,field:c.field,version:c.version}]),...(c.basis||[])]}
+function negotiationProof(scope){
+  const unique=new Map();
+  for(const t of scope){
+    const f=documents.get(t.id)?.fields.get(t.field);
+    if(f?.dirty){const signature=negotiationSignature(f);if(signature===null)return null;unique.set(PrivateDraftSave.Unit(t.id,t.field),signature)}
+  }
+  return unique.size?JSON.stringify([...unique].sort((a,b)=>a[0].localeCompare(b[0]))):null;
 }
 function negotiationActive(c){return ['open','agreed','proposed'].includes(c.state)}
 const negotiationLabels={open:'당사자 협의 중',agreed:'명시적 양보 합의 · 미확정',proposed:'합의 후 새 제안 · 미확정',
-  committed:'확정 저장',withdrawn:'협의 취소 · 초안 보존',stale:'대상/참여 세션 변경 · 협의 중단',cancelled:'새 제안 취소 · 초안 보존'};
+  committed:'확정 저장',archived:'과거 반박 기록 · 새 협의 필요',withdrawn:'협의 취소 · 초안 보존',stale:'대상/참여 세션 변경 · 협의 중단',cancelled:'새 제안 취소 · 초안 보존'};
 function renderNegotiations(){
   if($('conflict-log').hidden)return;
   const filter=$('conflict-filter').value,root=$('conflict-cases');root.replaceChildren();
   for(const c of negotiationObservation.cases){
     if(filter==='active'&&!negotiationActive(c)||filter==='history'&&negotiationActive(c))continue;
     const row=document.createElement('article');row.dataset.negotiationId=c.id;row.dataset.negotiationState=c.state;
-    row.textContent=(c.participants.length>=3?'격돌':'충돌')+' · '+issueLabel(c.target,c.field)+' · '+(negotiationLabels[c.state]||c.state)+' · 기준 '+c.version;
+    row.textContent=(c.participants.length>=3?'격돌':'충돌')+' · '+(c.group?'묶음 '+c.targets.length+'개 · ':'')+issueLabel(c.target,c.field)+' · '+(negotiationLabels[c.state]||c.state)+' · 기준 '+c.version;
     const people=document.createElement('p');people.textContent='참여 '+c.participants.join(' / ')+(c.waiting?' · 응답 대기 '+c.waiting:'');row.append(people);
     const choice=document.createElement('small');choice.textContent=Object.entries(c.choices).map(([actor,target])=>actor+' → '+target).join(' · ');
     if(c.winner)choice.textContent+=(choice.textContent?' · ':'')+'합의 대상 '+c.winner;
     if(c.confirmedRevision!=null)choice.textContent+=' · 확정 r'+c.confirmedRevision;row.append(choice);
-    row.append(button('대상 열기',()=>openObject(c.target)));
+    if(c.group)for(const t of c.targets)row.append(button(issueLabel(t.id,t.field)+' · 기준 '+t.version,()=>openObject(t.id)));
+    else row.append(button('대상 열기',()=>openObject(c.target)));
     if(c.state==='open'&&c.invited){
       const local=negotiationOffers.get(c.id),join=button('협의 참가',()=>negotiationAction(c,'join'));join.dataset.action='join';
       join.disabled=!local?.dirty;const pass=button('상관없음',()=>negotiationAction(c,'pass'));pass.dataset.action='pass';row.append(join,pass);
@@ -1928,6 +1947,15 @@ function renderNegotiations(){
     if(['open','agreed'].includes(c.state)&&!c.invited){const cancel=button('협의 취소',()=>negotiationAction(c,'withdraw'));cancel.dataset.action='withdraw';row.append(cancel)}
     if(c.state==='agreed'&&c.winner===negotiationObservation.participant){
       const save=button('합의한 작업 제안',async()=>{
+        if(c.group){
+          for(const id of new Set([...c.targets,...c.basis].map(t=>t.id)))await openObject(id);
+          const fields=c.targets.map(t=>documents.get(t.id)?.fields.get(t.field));
+          if(fields.some((f,i)=>!f||!independentTableDraft(f)||f.base!==c.targets[i].version)||
+             JSON.stringify(fields.flatMap(f=>f.baseBasis))!==JSON.stringify(c.basis)){
+            $('conflict-status').textContent='묶음의 모든 현재 초안 및 하위 기준을 확인하세요.';return
+          }
+          await beginTableGroup(fields,null,c.id);return
+        }
         await openObject(c.target);const f=negotiationField(c);
         if(!f||!f.dirty||f.base!==c.version||f.saved.version!==c.version||f.save.disabled){$('conflict-status').textContent='현재 기준의 기존 초안을 확인하세요.';return}
         await propose(f,c.id);
@@ -1941,13 +1969,13 @@ async function refreshNegotiations(){
   const epoch=++negotiationEpoch,active=session;
   try{
     const observed=await call('/api/conflicts');if(epoch!==negotiationEpoch||session!==active||!connected)return;
-    negotiationObservation=observed;$('conflict-attention').hidden=true;renderNegotiations()
+    negotiationObservation=observed;$('conflict-attention').hidden=true;if(observed.archiveIncomplete)$('conflict-status').textContent='일부 신규 이력 미보관';renderNegotiations()
   }catch(error){if(epoch===negotiationEpoch)$('conflict-status').textContent=error.message}
 }
 async function negotiationAction(c,action,candidate){
   if(!connected)return;const active=session;
   const proof=action==='choose'&&candidate!==negotiationObservation.participant?{
-    target:c.target,field:c.field,version:c.version,candidate,signature:negotiationSignature(negotiationField(c))}:null;
+    target:c.target,field:c.field,version:c.version,candidate,scope:JSON.stringify(negotiationScope(c)),signature:negotiationProof(negotiationScope(c))}:null;
   // The local proof corresponds to this exact explicit choice; only an
   // accepted choice is installed. A failed/unknown reply never authorizes
   // a silent pass. The future proposal always asks the current sessions.
@@ -2790,7 +2818,7 @@ $('connect').onclick=async()=>{
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     resetFinderData();finderScroll.clear();finderPosition=null;catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
-    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;readIssueDisposition();renderIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
+    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;renderIssues();void refreshIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
     $('workspace').hidden=false;$('disconnect').hidden=false;status((response.recovered?'접속 복구 · ':'접속 완료 · ')+response.participant);
@@ -2827,7 +2855,7 @@ if(homeProjectId&&window.parent!==window){
     if(event.data.kind==='home-visibility'){homeActive=event.data.active===true;markChatRead();officeState.view?.visible(homeActive&&!$('office-host').hidden)}
     if(event.data.kind==='home-workspace-observation'){acceptOfficeObservation(event.data.observation)}
     if(event.data.kind==='home-issue-jobs'){
-      issueFailures=Array.isArray(event.data.jobs)?event.data.jobs:[];renderIssues();
+      issueLiveFailures=Array.isArray(event.data.jobs)?event.data.jobs:[];mergeIncidentJobs();renderIssues();void refreshIssues();
     }
     if(event.data.kind==='home-issue-worker'){
       issueWorker=Array.isArray(event.data.tasks)?event.data.tasks:[];renderIssues();
@@ -3526,7 +3554,7 @@ function handleProposal(event){
   if(event.negotiation){
     const proof=negotiationYield.get(event.negotiation);negotiationYield.delete(event.negotiation);
     if(proof&&proof.target===event.id&&proof.field===event.field&&proof.version===event.version&&proof.candidate===event.participant&&
-       proof.signature&&proof.signature===negotiationSignature(conflict)){autoVote(event);return}
+       proof.scope===JSON.stringify(affected)&&proof.signature&&proof.signature===negotiationProof(affected)){autoVote(event);return}
   }
   // Keep the established group/creation control where it exists, even
   // when a different member supplied the local conflict. A closed row is
@@ -3898,6 +3926,11 @@ async function poll(){
       const result=await call('/api/events?after='+cursor);
       if(!connected||session!==activeSession)return;
       cursor=result.cursor;
+      // Owner-only invalidation travels with the existing event poll;
+      // ordinary no-change Save/poll does not read the incident journal.
+      if(Number.isSafeInteger(result.incidentEpoch)&&result.incidentEpoch!==incidentEpochSeen){
+        incidentEpochSeen=result.incidentEpoch;void refreshIssues();if($('conflict-log').open)void refreshNegotiations()
+      }
       (result.chat||[]).forEach(message=>addChat(message,true));
       (result.yogi||[]).forEach(receipt=>addYogiReceipt(receipt,true));
       result.events.forEach((event,index)=>{Object.defineProperty(event,'_cursor',{value:result.eventCursors[index]});deferred.push(event)});
@@ -4531,7 +4564,7 @@ async function submitTableGroup(group){
     finishTableGroup(group,(group.undoRevision?'묶음 Undo 확정 저장 r':'묶음 확정 저장 r')+saved.revision+' · '+group.fields.length+'개');
   }catch(error){finishTableGroup(group,error.message+' · 기존 입력 보존')}
 }
-async function beginTableGroup(fields,undoRevision=null){
+async function beginTableGroup(fields,undoRevision=null,negotiation=null){
   if(!connected||!canWrite||!tableGroupAllowed||tableGroup||tableState.fill||tableState.undoLoading||fields.length<2||fields.some(field=>!independentTableDraft(field))||fields.some(field=>field.typedForm)&&new Set(fields.map(field=>field.row.id)).size!==fields.length){
     tableStatus('모든 선택 행에 독립적인 현재 변경 초안이 필요합니다. 복합/구조 변경의 하위 초안 또는 미변경 행은 묶음 저장하지 않습니다.');return
   }
@@ -4541,7 +4574,7 @@ async function beginTableGroup(fields,undoRevision=null){
   const group={fields,locked,basis,undoRevision,targets:fields.map(field=>target(field,field.base)),values:fields.map(field=>draftCandidate(field)),id:null,ready:new Set(),cancelled:new Set(),sent:false,session};
   tableGroup=group;for(const field of locked){field.workerGroupLock=true;renderAffected(field)}
   try{
-    const request={...group.targets[0],saveGroup:group.targets};if(basis.length)request.basis=basis;if(undoRevision!==null)request.undoRevision=undoRevision;
+    const request={...group.targets[0],saveGroup:group.targets};if(basis.length)request.basis=basis;if(undoRevision!==null)request.undoRevision=undoRevision;if(negotiation)request.negotiation=negotiation;
     const response=await call('/api/propose',request);
     if(tableGroup!==group)return;group.id=response.proposal;
     if(group.cancelled.has(group.id)){finishTableGroup(group,'묶음 제안 반박 · 모든 초안 보존');return}

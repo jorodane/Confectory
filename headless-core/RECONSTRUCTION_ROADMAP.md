@@ -92,10 +92,10 @@ the previous narrow scope's evidence and regression are known.
 | ID | Reconstructed status | Completion gate |
 |---|---|---|
 | C01 permission and project session | Partial actual creator-enrolled project home, immutable owner and durable participant permission/revocation journal, same-identity reconnect, fresh session fencing and host-opt-in TLS local participant listener. Independent one-time invited full editor/viewer and one-object scalar viewer. Legacy fixed roles and previous ephemeral enrollments remain separate. | Broader credential rotation/recovery, least privilege granular writer/object/schema scope, multi-project administration and physical two-device native LAN verification; never infer creator from arbitrary startup. |
-| C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
-| C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
+| C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success; actual exact independent scalar/native typed InstantTable group handoff with fresh all-peer votes. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
+| C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. Owner-private bounded incident observations/dispositions now persist independently of confirmed project authority. |
 | C04 Worker/Helper and review | Partial actual creator-only native Agent/Helper/WorkerTasks sidecar using the committed source packs and deterministic local mock: recruitment, own/team Worker tasks, explicit review of diagnostic result and one existing typed scalar delta through normal collaboration, confirmed provenance, temporary recovery/handoff and separate ChiefJournal; no live providers. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
-| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin; explicit local recipient native-format YogiBox sealed EY references and bounded LaY historical capture with current authorization and durable own host records. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/Worker-chat UI; the clarified EY/LaY contract remains valid. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction; browser-local private unsent YogiBox checkpoint and actual collision/Worker issue inbox implemented below; broader native private item/ticket continuity and general durable grievance authority/urgency policy remain outstanding. |
+| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin; explicit local recipient native-format YogiBox sealed EY references and bounded LaY historical capture with current authorization and durable own host records. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/Worker-chat UI; the clarified EY/LaY contract remains valid. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction; browser-local private unsent YogiBox checkpoint and actual collision/Worker issue inbox implemented below; bounded owner-private actual Build/Run failure and owner-involved rebuttal incident history/dispositions now durable; broader native private item/ticket continuity and general multi-recipient grievance authority/urgency policy remain outstanding. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -2707,3 +2707,53 @@ Final badge-source focused regressions, not another full suite:
   work/current and 00ae463030e3fe02cae2eb531e6a45b9614452f0.
   No push or changes to main, actual user projects, external
   accounts/models or deployment.
+
+### Exact grouped negotiation and owner-private durable incidents (C02/C03/C05)
+
+This supersedes the earlier single-scalar/no-persistent-history limits,
+but not the existing authority boundary. Human next-author agreement
+now applies to the complete existing independent InstantTable group
+with exact initial target versions and native typed dependency basis.
+The client retains all local drafts, including closed windows; fresh
+handoff cannot replace, reorder, partially commit or change the
+agreed target set. Every current eligible peer must vote again.
+An exact local signature covers the yielding peer's unchanged
+matching drafts and bases; new overlap still requires its decision.
+No values or dirty lists enter the proposal. The existing actual
+group commit receipt is the sole authority for a saved result.
+
+The separately bounded owner-private incident archive records observed
+owner-involved vetoes and failed explicit Home jobs with exact
+identities, metadata, and diagnostic codes. A historical negotiation
+does not restore live permission, and is marked committed only when
+the confirmed journal proves the exact continuation. Failed-job
+disposition is owner CAS and visible in another enrolled owner tab;
+guests receive neither archive nor disposition authority. The
+archive never serves Build, changes a confirmed revision, or causes
+ordinary Save reads/writes. Corruption is preserved and surfaced
+without treating a failed observation as a successful project commit.
+The archive has finite capacity (256 records/1024 frames/8 MiB),
+no automatic deletion and no cross-file atomicity. General structural
+or Worker negotiation and broader grievance routing/authority remain
+open. No Worker HP source or scoring policy was found in the native
+contract; pure input-driven rules are not a live HP service.
+
+Next substantial editor parity gap: A11 native runtime property cells.
+The original `FeatureBlueprint.Properties.cs` and
+`RuntimeObjectContracts.ForGraph` already define property-owner,
+field-origin and exact hash checks, receiver input at execution-node
+time, canonical ObjectModel Read/Set/Ref imports and pure lowering.
+The standalone `LegacyDemo/SharedPropertySmoke.cs` already executes
+a real selected branch with Set -> Read -> C# call (untaken branch
+has no receiver access). The integrated `ObservedBlueprint.Verify`
+currently admits only the listed serial/switch/async code/export/set
+profiles and rejects existing canonical imports. It cannot simply
+admit a property by name. A complete next slice should derive the
+native owner/field descriptor from exact admitted declarations (as
+the existing typed/reference catalogs do), preserve canonical imports
+and explicit runtime receiver binding, retain/revalidate those
+contracts across confirmed schema evolution, and demonstrate actual
+admitted project Build/Run before enabling native property cell
+insertion/binding. No blanket conversion of declaration data into
+a runtime object or inferred receiver. This is a core semantic gap,
+not cosmetic cell rendering work.

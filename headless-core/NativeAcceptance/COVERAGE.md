@@ -1459,3 +1459,19 @@ actual normal Worker approval and high overlap unresolved together
 and finally 0 with the empty mailbox and no badge after real
 verification. Already acknowledged critical remains historical and
 never controls the color. No fixture-injected production incident.
+
+- `group-negotiation-archive`: actual Home, independent enrolled
+  owner and two editor browsers, exact ordered InstantTable group
+  veto/three-party handoff; incomplete/reordered target plan rejection;
+  unchanged yielding drafts pass only for that group; atomic scalar
+  group and mixed native typed field/root group commits; no unrelated
+  draft loss. Owner terminal job failure and disposition CAS; a second
+  owner tab sees the changed disposition through existing poll; guest
+  archive refusal; cold process restart resolves continuation only
+  using actual confirmed project receipts and retains historical job
+  disposition. Partial archive tail refusal, original and failed
+  archive bytes unchanged, independent ordinary Save still succeeds.
+  Linux syscall observation checks that ordinary Save does not access
+  the incident archive, original sources or compiler/project DLLs.
+  This is not a persistent live negotiation, general Worker scoring,
+  or a Windows runtime test.

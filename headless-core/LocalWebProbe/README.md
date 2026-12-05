@@ -5611,8 +5611,10 @@ signature is never transmitted or saved on the host. Original and
 unrelated drafts are not discarded. A case is not the source of
 the confirmed value: the ordinary journal result supplies it.
 
-The current scope excludes structural/group/Worker review
-handoff, durable case restoration or arbitration policy. Revoked/
+The initial scalar-only scope excluded structural/group/Worker review
+handoff and durable case restoration. The exact group and passive history
+extension below supersedes the group/history limits; live voting grants
+are still not restored, nor is arbitration policy inferred. Revoked/
 disconnected participants and changed bases make the agreement
 unusable; the case view cannot grant power across sessions.
 Worker-only 10-turn/HP result rules are separately pure verified
@@ -5635,3 +5637,47 @@ the list filter; acknowledged/ignored failures and completed
 negative-vote receipts do not contribute. The colors are the
 archived v666 severity palette, not an independently chosen
 priority policy.
+
+#### Atomic multi-target human handoff and durable owner incident history
+
+The preceding single-scalar handoff also accepts the native independent
+InstantTable group plan, including typed values and their exact dependency
+basis. It is a handoff of the entire ordered target/version set, never
+a partial selection of another writer's group. Every selected writer
+must have the corresponding current local drafts; otherwise fresh
+submission is refused without changing the original drafts. All
+participants must agree upon the next author, and all presently
+eligible peers still vote through the ordinary Save protocol. The
+same local-only net-draft signature covers all overlapping paths and
+basis revisions before an unchanged yielding peer may auto-pass.
+A changed draft requires a new decision. Approval carries no values:
+only the final ordinary group submission can commit one atomic
+revision. Group Undo, arbitrary structural and Worker handoff remain
+outside this negotiated continuation.
+
+For an admitted Home project, an actual owner-involved rebuttal and
+actual terminal failed Build/Run (or other existing explicit Home job
+failure) are recorded in a separate owner-private `incidents.journal`.
+The existing native journal framing, single writer and exact observed
+file safeguards apply. Bounded at 256 incidents, 1024 frames and 8 MiB;
+no implicit truncation, cleanup, repair or export. The archive stores
+identities, target/version metadata, timestamps, and bounded compiler
+diagnostic codes, not drafts, values, paths, credentials or raw logs.
+Owner failure acknowledge/ignore/reopen is an exact current version
+disposition transaction separate from project history. Other owner
+tabs observe an epoch notification through the existing events poll;
+guests cannot receive the archive. The owner can reopen previous
+incidents after process restart without restoring any old vote or
+grant. A negotiated result appears confirmed only if its exact
+continuation receipt in the project journal proves author, target
+versions and allowed scope. Otherwise it remains a passive archived
+case. Old full execution logs are not synthesized.
+
+Corrupt, missing/uncertain or over-capacity archive evidence is not
+rewritten; the inbox indicates unavailable/incomplete observations.
+Ordinary project Save retains the existing validated commit path and
+does not read or write the archive. The archive and confirmed project
+journal are deliberately independent; loss of an incident observation
+does not undo an actual veto or manufacture a saved project value.
+There is no cross-file atomicity, Windows power-loss guarantee,
+general receipt replay or broader guest-shared grievance archive.

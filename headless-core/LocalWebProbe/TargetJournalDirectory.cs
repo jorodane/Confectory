@@ -21,7 +21,7 @@ internal abstract class TargetJournalDirectory : IDisposable
     public abstract FileStream OpenJournal(bool create,string name="confirmed.journal");
     public abstract (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial);
     public abstract void VerifyJournal(FileStream stream,string name="confirmed.journal");
-    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal" or "projection.journal" or "resources.journal"?name:throw new ArgumentException("Unknown private journal");
+    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal" or "projection.journal" or "resources.journal" or "incidents.journal"?name:throw new ArgumentException("Unknown private journal");
     public bool JournalExists(string name)
     {
         VerifyDirectory();

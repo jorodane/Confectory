@@ -56,6 +56,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly Dictionary<string, Proposal> proposals = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, string> pending = [];
     readonly Dictionary<string,HumanNegotiation> negotiations=new(StringComparer.Ordinal);
+    LocalIncidentLedger? incidents;
+    bool incidentUncertain,incidentIncomplete;
+    long incidentEpoch;
     readonly Dictionary<string,WorkerScalarReview> workerReviews=new(StringComparer.Ordinal);
     readonly ConfirmedPublicProjection? publicProjection;
     readonly object projectionMaintenanceGate=new();
@@ -102,12 +105,18 @@ internal sealed class TargetCollaborationProbe : IDisposable
     // participant identities and explicit choices; never a proposed value.
     // The previous proposal has already been cancelled. This is not a lock
     // and cannot supply a journal commit or grant new project permissions.
-    sealed class HumanNegotiation(Proposal p,Session responder)
+    sealed class HumanNegotiation(Proposal p,Session responder,long observedAt)
     {
         public string Id{get;}=p.Id;
         public RevisionTarget Target{get;}=p.Target;
         public long Version{get;}=p.Version;
-        public long ObservedAt{get;}=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        public string OriginAuthor{get;}=p.Author.Role.Name;
+        public string OriginResponder{get;}=responder.Role.Name;
+        public TargetBasis[] Targets{get;}=p.SaveGroup?.ToArray()??[new(p.Target.ObjectId,p.Target.FieldId,p.Version)];
+        public TargetBasis[] Basis{get;}=p.Basis.ToArray();
+        public bool Group=>Targets.Length>1;
+        public IEnumerable<TargetBasis> AllTargets=>Targets.Concat(Basis);
+        public long ObservedAt{get;}=observedAt;
         public Dictionary<string,Session> Members{get;}=new(StringComparer.Ordinal){{p.Author.Role.Name,p.Author},{responder.Role.Name,responder}};
         public Dictionary<string,Session> Invited{get;}=new(StringComparer.Ordinal);
         public Dictionary<string,string> Choices{get;}=new(StringComparer.Ordinal);
@@ -750,8 +759,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
 
     object Metadata(Proposal p,string kind,bool vote=false)
     {
-        if(p.NegotiationId is not null&&kind=="proposal")return new
-        {kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,participant=p.Author.Role.Name,vote,negotiation=p.NegotiationId};
+        if(p.NegotiationId is not null&&kind=="proposal")
+        {
+            if(p.SaveGroup is { } group)return new
+            {kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,participant=p.Author.Role.Name,vote,
+                negotiation=p.NegotiationId,group=true,affected=group.Concat(p.Basis).ToArray()};
+            return new{kind,proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,participant=p.Author.Role.Name,vote,negotiation=p.NegotiationId};
+        }
         if (p.Basis.Length == 0 && p.Affected.Length==0) return new
         {
             kind, proposal=p.Id, id=p.Target.ObjectId, field=p.Target.FieldId, version=p.Version,
@@ -1307,9 +1321,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if(local&&YogiAllowed(session))while(session.YogiPending.TryDequeue(out var id))
                 if(collaboration!.FindYogi(id) is { } record&&record.Recipient==session.Role.Name&&NativeYogiDelivery.Targets(record).All(target=>YogiTarget(session.Role,target)))
                 {session.YogiSeen.Add(id);yogi.Add(NativeYogiDelivery.Receipt(record));}
-            return Results.Json(new {cursor=session.Cursor,events,eventCursors,chat,yogi});
+            return Results.Json(new {cursor=session.Cursor,events,eventCursors,chat,yogi,incidentEpoch=OwnerIncidentRole(session.Role)?(long?)incidentEpoch:null});
         }
-        return Results.Json(new {cursor=session.Cursor,events,eventCursors});
+        return Results.Json(new {cursor=session.Cursor,events,eventCursors,incidentEpoch=OwnerIncidentRole(session.Role)?(long?)incidentEpoch:null});
     }
     // A call's confirmed graph and marker include its contract identity.
     // Do not admit a call that would disclose an unauthorized declaration
@@ -1610,7 +1624,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult ProposeTableGroup(Session author,ProposeRequest input)
     {
         var group=input.SaveGroup!;
-        if(input.Negotiation is not null||input.WorkerReview is not null||group.Length is <2 or >64||input.Basis?.Length>64||
+        if(input.WorkerReview is not null||group.Length is <2 or >64||input.Basis?.Length>64||
             group.Any(item=>item is null)||group[0]!=new TargetBasis(input.Id,input.Field,input.Version)||
             group.Select(item=>new RevisionTarget(item.Id,item.Field)).Distinct().Count()!=group.Length)
             return Results.BadRequest(new{error="Exact independent group required"});
@@ -1630,10 +1644,19 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 (!FullRole(s.Role)||!keys.All(key=>CanReceive(s.Role,key)))))
             return Results.Conflict(new{error="Group spans different authorizations"});
         var target=keys[0];
+        HumanNegotiation? handoff=null;
+        if(input.Negotiation is not null)
+        {
+            if(input.UndoRevision is not null||!negotiations.TryGetValue(input.Negotiation,out handoff)||
+                !handoff.Group||!handoff.Targets.SequenceEqual(group)||!handoff.Basis.SequenceEqual(basis)||
+                !HandoffAvailable(handoff,author))
+                return Results.Conflict(new{error="Exact current negotiated group unavailable",code="negotiation_stale"});
+        }
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
             sessions.Values.Where(s=>s!=author&&s.Role.Write&&FullRole(s.Role)&&keys.All(key=>CanReceive(s.Role,key))),
-            basis,group.Skip(1).ToArray(),saveGroup:group,undoRevision:input.UndoRevision);
+            basis,group.Skip(1).ToArray(),saveGroup:group,undoRevision:input.UndoRevision,negotiationId:handoff?.Id);
         proposals.Add(p.Id,p);foreach(var key in keys)pending.Add(key,p.Id);
+        if(handoff is not null){ArchiveNegotiation(handoff,p.Id);handoff.State="proposed";NotifyNegotiation(handoff);}
         foreach(var recipient in Viewers(p).Where(s=>s!=author))
             EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
         if(p.Awaiting.Count==0)Ready(p);
@@ -1686,15 +1709,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(input.Negotiation is not null)
         {
             if(input.WorkerReview is not null||!negotiations.TryGetValue(input.Negotiation,out handoff)||
-                handoff.Target!=target||handoff.Version!=input.Version||handoff.State!="agreed"||
-                handoff.Winner!=author.Role.Name||handoff.Members.GetValueOrDefault(author.Role.Name)!=author||
-                !NegotiationCurrent(handoff))
+                handoff.Group||handoff.Target!=target||handoff.Version!=input.Version||!HandoffAvailable(handoff,author))
                 return Results.Conflict(new{error="Exact current negotiated handoff unavailable",code="negotiation_stale"});
         }
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
             Viewers(target,affected).Where(s=>s!=author&&s.Role.Write),basis,affected,review,negotiationId:handoff?.Id);
         proposals.Add(p.Id,p);pending.Add(target,p.Id);
-        if(handoff is not null){handoff.State="proposed";NotifyNegotiation(handoff);}
+        if(handoff is not null){ArchiveNegotiation(handoff,p.Id);handoff.State="proposed";NotifyNegotiation(handoff);}
         foreach(var recipient in Viewers(p).Where(s=>s!=author))
             EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
         if(p.Awaiting.Count==0)Ready(p);
@@ -1712,15 +1733,20 @@ internal sealed class TargetCollaborationProbe : IDisposable
         descriptors.TryGetValue(target,out var field)&&field.Writable&&field.Type is "int" or "string" or "bool"&&
         field.EnumId is null&&field.ReferenceSchema is null&&field.ReferenceKind is null&&
         Basis(target).Length==0&&Affected(target).Length==0;
-    bool NegotiationVisible(HumanNegotiation c,Session session)=>FullRole(session.Role)&&session.Role.Write&&CanReceive(session.Role,c.Target)&&
+    bool NegotiationAuthorized(HumanNegotiation c,Session session)=>FullRole(session.Role)&&session.Role.Write&&
+        c.AllTargets.All(item=>CanReceive(session.Role,new(item.Id,item.Field)));
+    bool NegotiationVisible(HumanNegotiation c,Session session)=>NegotiationAuthorized(c,session)&&
         (c.Members.GetValueOrDefault(session.Role.Name)==session||c.Invited.GetValueOrDefault(session.Id)==session);
     bool NegotiationCurrent(HumanNegotiation c)
     {
-        if(c.Terminal||c.State=="proposed"||journal.IsUncertain||Version(c.Target)!=c.Version||!NegotiableScalar(c.Target)||
-           c.Members.Values.Concat(c.Invited.Values).Any(s=>sessions.GetValueOrDefault(s.Id)!=s||!MayWrite(s,c.Target)))
-            return false;
-        return true;
+        if(c.Terminal||c.State=="proposed"||journal.IsUncertain)return false;
+        var parties=c.Members.Values.Concat(c.Invited.Values);
+        return parties.All(s=>sessions.GetValueOrDefault(s.Id)==s&&NegotiationAuthorized(c,s)&&
+            (c.Group?CurrentTableGroup(s,c.Targets,c.Basis):
+                Version(c.Target)==c.Version&&NegotiableScalar(c.Target)&&MayWrite(s,c.Target)));
     }
+    bool HandoffAvailable(HumanNegotiation c,Session author)=>c.State=="agreed"&&c.Winner==author.Role.Name&&
+        c.Members.GetValueOrDefault(author.Role.Name)==author&&NegotiationCurrent(c);
     void ObserveNegotiation(HumanNegotiation c)
     {
         if(!c.Terminal&&c.State!="proposed"&&!NegotiationCurrent(c)){c.State="stale";NotifyNegotiation(c);}
@@ -1732,10 +1758,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 Enqueue(s,c.Target,new{kind="negotiation",id=c.Target.ObjectId,field=c.Target.FieldId,version=c.Version,
                     @case=c.Id,invited=c.Invited.ContainsKey(s.Id),state=c.State});
     }
-    void OpenNegotiation(Proposal p,Session voter)
+    void OpenNegotiation(Proposal p,Session voter,long observedAt)
     {
-        if(p.WorkerReview is not null||p.SaveGroup is not null||p.Basis.Length!=0||p.Affected.Length!=0||
-           !NegotiableScalar(p.Target)||p.Author.Role.Name==voter.Role.Name||
+        if(p.WorkerReview is not null||p.UndoRevision is not null||
+           (p.SaveGroup is { } group?!CurrentTableGroup(p.Author,group,p.Basis)||!CurrentTableGroup(voter,group,p.Basis):
+            p.Basis.Length!=0||p.Affected.Length!=0||!NegotiableScalar(p.Target))||
+           p.Author.Role.Name==voter.Role.Name||
            !FullRole(p.Author.Role)||!FullRole(voter.Role))return;
         if(negotiations.Count>=64)
         {
@@ -1744,8 +1772,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if(oldCase is null)return; // Existing safe veto still succeeds.
             negotiations.Remove(oldCase.Id);
         }
-        var c=new HumanNegotiation(p,voter);
-        foreach(var s in sessions.Values.Where(s=>p.Awaiting.Contains(s.Id)&&FullRole(s.Role)&&MayWrite(s,c.Target)&&
+        var c=new HumanNegotiation(p,voter,observedAt);
+        foreach(var s in sessions.Values.Where(s=>p.Awaiting.Contains(s.Id)&&NegotiationAuthorized(c,s)&&
                     !c.Members.ContainsKey(s.Role.Name)))
             c.Invited.Add(s.Id,s);
         negotiations.Add(c.Id,c);
@@ -1762,6 +1790,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             foreach(var twin in c.Invited.Values.Where(s=>s.Role.Name==member.Role.Name).ToArray())c.Invited.Remove(twin.Id);
         }
         c.Choices.Clear(); // Membership first, then explicit common choice.
+        if(join)ArchiveNegotiation(c,null);
         NotifyNegotiation(c);return true;
     }
     void FinishNegotiation(Proposal p,long? revision)
@@ -1769,14 +1798,104 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(p.NegotiationId is not null&&negotiations.TryGetValue(p.NegotiationId,out var c)&&c.State=="proposed")
         {c.State=revision.HasValue?"committed":"cancelled";c.ConfirmedRevision=revision;NotifyNegotiation(c);}
     }
+    bool OwnerIncidentRole(Role role)=>homeApproval is not null&&workspaceKey is not null&&
+        !role.Participant&&roles.GetValueOrDefault(Tokens["writerA"])==role;
+    LocalIncidentLedger? IncidentArchive(bool create)
+    {
+        if(homeApproval is null||workspaceKey is null||incidentUncertain)return null;
+        directory.VerifyDirectory();
+        if(incidents is null)
+        {
+            bool exists=directory.JournalExists(LocalIncidentLedger.Name);
+            if(!exists&&!create)return null;
+            incidents=new LocalIncidentLedger(directory,!exists,workspaceKey);
+        }
+        return incidents;
+    }
+    // A failure of this passive archive must not grant or reject a
+    // project write, suppress a veto, or replace the confirmed journal.
+    void ArchiveObservation(Action<LocalIncidentLedger> append)
+    {
+        if(homeApproval is null||incidentUncertain)return;
+        try{if(IncidentArchive(true) is { } ledger){append(ledger);incidentEpoch++;}}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {incidentUncertain=true;incidentEpoch++;}
+        catch(Exception e) when(e is InvalidOperationException or ArgumentException or RevisionFrameLimitException)
+        {incidentIncomplete=true;incidentEpoch++;}
+    }
+    internal void RecordJobFailure(string id,long revision,string target,string kind,string[] diagnostics)
+    {
+        lock(gate)ArchiveObservation(a=>a.RecordJob(new(id,revision,target,kind,diagnostics,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())));
+    }
+    void ArchiveVeto(Proposal p,Session voter,long observedAt)
+    {
+        if(p.Author.Role.Name==voter.Role.Name||(!OwnerIncidentRole(p.Author.Role)&&!OwnerIncidentRole(voter.Role)))return;
+        var targets=p.SaveGroup??[new(p.Target.ObjectId,p.Target.FieldId,p.Version)];
+        var basis=p.SaveGroup is not null?p.Basis:p.Basis.Concat(p.Affected)
+            .Where(t=>!targets.Contains(t)).Distinct().ToArray();
+        var row=new LocalIncidentLedger.Case(p.Id,p.Author.Role.Name,voter.Role.Name,targets,basis,[p.Author.Role.Name,voter.Role.Name],observedAt);
+        ArchiveObservation(a=>a.RecordCase(row));
+    }
+    void ArchiveNegotiation(HumanNegotiation c,string? continuation)
+    {
+        if(!c.Members.Values.Any(s=>OwnerIncidentRole(s.Role)))return;
+        ArchiveObservation(a=>{
+            var row=new LocalIncidentLedger.Case(c.Id,c.OriginAuthor,c.OriginResponder,c.Targets,c.Basis,c.Members.Keys.ToArray(),c.ObservedAt);
+            a.RecordCase(row);
+            if(continuation is not null)a.RecordCase(row with{Continuation=continuation,Winner=c.Winner});
+        });
+    }
+    (object[] Jobs,LocalIncidentLedger.Case[] Cases) ReadIncidents(Session viewer)
+    {
+        if(!OwnerIncidentRole(viewer.Role))return([],[]);
+        try{
+            if(IncidentArchive(false) is not { } archive)return([],[]);
+            return(archive.Jobs(),archive.Cases().Where(c=>c.Targets.Concat(c.Basis).All(t=>CanReceive(viewer.Role,new(t.Id,t.Field)))).ToArray());
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException)
+        {incidentUncertain=true;incidentEpoch++;return([],[]);}
+    }
+    long? ArchivedRevision(LocalIncidentLedger.Case c)
+    {
+        if(journal.IsUncertain||!Guid.TryParseExact(c.Continuation,"N",out var id)||journal.Find(id) is not { } commit||
+            commit.WorkerOrigin is not null||commit.Author!=c.Winner)return null;
+        var exact=c.Targets.Concat(c.Basis).ToDictionary(t=>new RevisionTarget(t.Id,t.Field),t=>t.Version);
+        return c.Targets.All(t=>commit.Changes.Any(ch=>ch.Target==new RevisionTarget(t.Id,t.Field)&&ch.BaseVersion==t.Version))&&
+            commit.Changes.All(ch=>exact.TryGetValue(ch.Target,out var version)&&version==ch.BaseVersion)?commit.Revision:null;
+    }
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record IncidentDispositionRequest([property:JsonRequired]string Id,[property:JsonRequired]long Version,
+        [property:JsonRequired]string Expected,[property:JsonRequired]string Disposition);
+    IResult DispositionIncident(Session viewer,IncidentDispositionRequest request)
+    {
+        if(!OwnerIncidentRole(viewer.Role))return Results.StatusCode(403);
+        try{
+            if(IncidentArchive(false) is not { } archive)return Results.Conflict(new{error="Incident archive unavailable"});
+            archive.Disposition(request.Id,request.Version,request.Expected,request.Disposition);incidentEpoch++;
+            return Results.Ok();
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {incidentUncertain=true;incidentEpoch++;return Results.Conflict(new{error="Incident archive uncertain"});}
+        catch(Exception e) when(e is InvalidOperationException or ArgumentException or RevisionFrameLimitException)
+        {return Results.Conflict(new{error="Exact current incident required"});}
+    }
     IResult NegotiationList(Session viewer)
     {
         var visible=negotiations.Values.Where(c=>NegotiationVisible(c,viewer)).OrderByDescending(c=>c.ObservedAt).ToArray();
         foreach(var c in visible)ObserveNegotiation(c);
-        return Results.Json(new{participant=viewer.Role.Name,cases=visible.Select(c=>new{
-            id=c.Id,target=c.Target.ObjectId,field=c.Target.FieldId,version=c.Version,c.ObservedAt,c.State,
+        var archived=ReadIncidents(viewer).Cases.Where(c=>!visible.Any(live=>live.Id==c.Id))
+            .Select(c=>{
+                var first=c.Targets[0];var confirmed=ArchivedRevision(c);
+                return (object)new{id=c.Id,target=first.Id,field=first.Field,version=first.Version,targets=c.Targets,basis=c.Basis,group=c.Targets.Length>1,
+                    c.ObservedAt,state=confirmed.HasValue?"committed":"archived",invited=false,waiting=0,participants=c.Participants,
+                    choices=new Dictionary<string,string>(),winner=c.Winner,confirmedRevision=confirmed};
+            });
+        var liveCases=visible.Select(c=>(object)new{
+            id=c.Id,target=c.Target.ObjectId,field=c.Target.FieldId,version=c.Version,targets=c.Targets,basis=c.Basis,group=c.Group,c.ObservedAt,c.State,
             invited=c.Invited.ContainsKey(viewer.Id),waiting=c.Invited.Values.Select(s=>s.Role.Name).Distinct(StringComparer.Ordinal).Count(),
-            participants=c.Members.Keys.ToArray(),choices=new Dictionary<string,string>(c.Choices,StringComparer.Ordinal),c.Winner,c.ConfirmedRevision}).ToArray()});
+            participants=c.Members.Keys.ToArray(),choices=new Dictionary<string,string>(c.Choices,StringComparer.Ordinal),c.Winner,c.ConfirmedRevision});
+        return Results.Json(new{participant=viewer.Role.Name,cases=liveCases.Concat(archived).ToArray(),
+            archiveAvailable=OwnerIncidentRole(viewer.Role)&&!incidentUncertain,archiveIncomplete=OwnerIncidentRole(viewer.Role)&&incidentIncomplete});
     }
     IResult Negotiate(Session member,NegotiationRequest request)
     {
@@ -1808,8 +1927,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var awaiting=proposals.Values.Where(p=>p.Awaiting.Contains(session.Id)&&Viewers(p).Contains(session))
             .Select(p=>new{proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,author=p.Author.Role.Name,
                 remainingMs=Math.Max(0,(long)((p.Expires-Now())*1000d/Stopwatch.Frequency))}).ToArray();
-        var rebuttals=session.Rebuttals.Where(r=>CanReceive(session.Role,new(r.Id,r.Field))).Reverse().ToArray();
-        return Results.Json(new{awaiting,rebuttals});
+        var archive=ReadIncidents(session);
+        var recent=session.Rebuttals.Where(r=>CanReceive(session.Role,new(r.Id,r.Field))).Reverse().ToArray();
+        var historical=archive.Cases.Select(c=>new RebuttalReceipt(c.Id,c.Targets[0].Id,c.Targets[0].Field,c.Targets[0].Version,c.Author,c.Responder,c.ObservedAt));
+        var rebuttals=recent.Concat(historical).DistinctBy(r=>r.Proposal).OrderByDescending(r=>r.ObservedAt).ToArray();
+        return Results.Json(new{awaiting,rebuttals,jobs=archive.Jobs,archiveAvailable=OwnerIncidentRole(session.Role)&&!incidentUncertain,
+            archiveIncomplete=OwnerIncidentRole(session.Role)&&incidentIncomplete,incidentEpoch=OwnerIncidentRole(session.Role)?(long?)incidentEpoch:null});
     }
     IResult Vote(Session voter,VoteRequest input)
     {
@@ -1826,7 +1949,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 participant.Rebuttals.Enqueue(receipt);
                 while(participant.Rebuttals.Count>64)participant.Rebuttals.Dequeue();
             }
-            OpenNegotiation(p,voter);
+            ArchiveVeto(p,voter,receipt.ObservedAt);
+            OpenNegotiation(p,voter,receipt.ObservedAt);
             Cancel(p);
         }
         else if(p.Awaiting.Count==0)Ready(p);
@@ -2008,6 +2132,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         canWrite=MayWrite(recipient,target),participant=author.Role.Name,revision=commit.Revision,previousValue=nativeRoot?typedData!.Previous(target):null});
                 confirmations.Add(new{saved.Version,saved.Value,previousValue=nativeRoot?typedData!.Previous(target):null,projectionCursor=author.Cursor});
             }
+            FinishNegotiation(p,commit.Revision);
             Finish(p);return Results.Json(new{revision=commit.Revision,changes=requested,confirmations=roots?confirmations.ToArray():null});
         }
         catch(RevisionFrameLimitException){Cancel(p);return Results.Json(new{error="Atomic transaction exceeds journal frame limit",code="transaction_limit"},statusCode:413);}
@@ -2971,6 +3096,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
         group.MapGet("/api/conflicts",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.NegotiationList)));
         group.MapPost("/api/conflicts/action",(string id,HttpContext c,NegotiationRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Negotiate(s,request))));
+        group.MapPost("/api/issues/disposition",(string id,HttpContext c,IncidentDispositionRequest request)=>Route(id,state=>state.WithSession(c,s=>state.DispositionIncident(s,request))));
         group.MapGet("/api/issues",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Issues)));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)))));
@@ -3005,6 +3131,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));
         app.MapGet("/api/conflicts",(HttpContext c)=>state.WithSession(c,state.NegotiationList));
         app.MapPost("/api/conflicts/action",(HttpContext c,NegotiationRequest request)=>state.WithSession(c,s=>state.Negotiate(s,request)));
+        app.MapPost("/api/issues/disposition",(HttpContext c,IncidentDispositionRequest request)=>state.WithSession(c,s=>state.DispositionIncident(s,request)));
         app.MapGet("/api/issues",(HttpContext c)=>state.WithSession(c,state.Issues));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!))));
@@ -3018,6 +3145,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         projectionStop?.Cancel();projectionLoop?.GetAwaiter().GetResult();projectionStop?.Dispose();projectionWake.Dispose();
         collaboration?.Dispose();
+        incidents?.Dispose();
         managedResources?.Dispose();
         publicProjection?.Dispose();
         journalFile.Dispose();
