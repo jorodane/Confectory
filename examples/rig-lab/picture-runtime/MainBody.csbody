@@ -1,0 +1,104 @@
+// Authored example only: the reusable native pack owns frame selection,
+// raster decoding and output; this consumer owns viewport placement.
+var catalog=System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"public-linkage.json")))!;
+string? Document(string id)=>System.Linq.Enumerable.SingleOrDefault(catalog["elements"]!.AsArray(),e=>e!["id"]!.ToString()==id)?["metadataValues"]?["document"]?["value"]?.GetValue<string>();
+string definition=Document("Example.RigAsset::Render")??throw new InvalidOperationException("Confirmed Render document required");
+string? rig=Document("Example.RigAsset::Rig");
+var visual=System.Text.Json.Nodes.JsonNode.Parse(calls.Render.Invoke("resolve",definition,"{}"))!;
+var tracks=visual["pictureTracks"]?.AsArray()??throw new InvalidOperationException("Prepare a confirmed picture track in the editor");
+var track=tracks[0]??throw new InvalidOperationException("Confirmed Action picture track required");
+string action=track["action"]!.ToString();
+var chosen=System.Linq.Enumerable.Single(visual["actions"]!.AsArray(),a=>a!["id"]!.ToString()==action)!;
+bool paired=track["mode"]!.ToString()=="poses";
+string? motion=chosen["motion"]?.ToString();
+if(paired&&(rig is null||motion is null))throw new InvalidOperationException("Native Rig required for pose track");
+var resources=System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"web-resources.json")))!.AsObject();
+var selected=new System.Text.Json.Nodes.JsonObject();
+var refs=new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal);
+void Add(System.Text.Json.Nodes.JsonNode? picture)
+{
+    if(picture is null)return;
+    string id=picture["id"]!.ToString(),hash=picture["hash"]!.ToString(),path="assets/"+id;
+    if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-f0-9]{32}\z")||
+        resources[path] is not System.Text.Json.Nodes.JsonObject item||item["file"]?.ToString()!=path||item["sha256"]?.ToString()!=hash||
+        item["mime"]?.ToString()!="application/octet-stream")
+        throw new InvalidOperationException("Exact packaged picture descriptor required");
+    if(refs.TryGetValue(id,out var prior)&&prior!=hash)throw new InvalidOperationException("Conflicting picture identity");
+    refs[id]=hash;selected[path]=item.DeepClone();
+}
+Add(visual["picture"]);foreach(var t in tracks)foreach(var frame in t!["frames"]!.AsArray())Add(frame!["picture"]);
+selected["index.html"]=new System.Text.Json.Nodes.JsonObject{["mime"]="text/html",["base64"]="PGh0bWw+PC9odG1sPg=="};
+string descriptor=new System.Text.Json.Nodes.JsonObject{["id"]="managed-pictures",["version"]="1",["entry"]="index.html",["endpoints"]=new System.Text.Json.Nodes.JsonArray(),
+    ["resourceDirectory"]=AppContext.BaseDirectory,["resources"]=selected}.ToJsonString();
+string assetOwner=calls.OpenAssets.Invoke("picture-runtime",descriptor);
+var rasters=new System.Collections.Generic.Dictionary<string,(int Width,int Height,byte[] Pixels)>(StringComparer.Ordinal);
+try
+{
+    long decodedBytes=0;
+    foreach(var item in refs)
+    {
+        var asset=calls.Resource.Invoke(assetOwner,"assets/"+item.Key);
+        if(asset[0]!="application/octet-stream"||asset[2].ToLowerInvariant()!=item.Value)throw new InvalidOperationException("Pack resource identity differs");
+        var raster=System.Text.Json.Nodes.JsonNode.Parse(calls.Render.Invoke("raster",asset[1],System.Text.Json.JsonSerializer.Serialize(new{hash=item.Value})))!;
+        byte[] pixels=Convert.FromBase64String(raster["rgba"]!.ToString());
+        if((decodedBytes+=pixels.Length)>32*1024*1024)throw new InvalidOperationException("Bounded decoded picture cache exceeded");
+        rasters[item.Key]=(raster["width"]!.GetValue<int>(),raster["height"]!.GetValue<int>(),pixels);
+    }
+}
+finally{if(!calls.CloseAssets.Invoke(assetOwner))throw new InvalidOperationException("Resource owner not closed");}
+string loop=calls.Open.Invoke(),surface="";
+try
+{
+    surface=calls.OpenSurface.Invoke(loop);
+    const int width=160,height=80;double time=0;long tick=0;
+    while(true)
+    {
+        System.Threading.Thread.Sleep(100);
+        if(calls.Begin.Invoke(loop)==0)continue;
+        var args=new System.Text.Json.Nodes.JsonObject{["action"]=action,["time"]=time,["loop"]=true};
+        System.Text.Json.Nodes.JsonNode? projected=null;
+        if(paired)
+        {
+            var sample=System.Text.Json.Nodes.JsonNode.Parse(calls.SamplePose.Invoke(rig!,motion!,time))!;
+            args["time"]=sample["time"]!.DeepClone();args["keyPose"]=sample["keyPose"]!.DeepClone();
+            projected=sample["projected"];
+        }
+        var frame=System.Text.Json.Nodes.JsonNode.Parse(calls.Render.Invoke("picture",definition,args.ToJsonString()))!;
+        var raster=rasters[frame["picture"]!["id"]!.ToString()];
+        byte[] pixels=new byte[width*height*4];
+        void Point(int x,int y,int rgb){if(x<0||y<0||x>=width||y>=height)return;int off=(y*width+x)*4;pixels[off]=(byte)(rgb>>16);pixels[off+1]=(byte)(rgb>>8);pixels[off+2]=(byte)rgb;pixels[off+3]=255;}
+        for(int y=0;y<height;y++)for(int x=0;x<width;x++)Point(x,y,0x17212b);
+        int pane=paired?width/2:width;
+        double scale=Math.Min((double)pane/raster.Width,(double)height/raster.Height);
+        int w=Math.Max(1,(int)(raster.Width*scale)),h=Math.Max(1,(int)(raster.Height*scale));
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+        {
+            int src=(y*raster.Height/h*raster.Width+x*raster.Width/w)*4;
+            int dst=((y+(height-h)/2)*width+x+(pane-w)/2)*4,a=raster.Pixels[src+3];
+            for(int c=0;c<3;c++)pixels[dst+c]=(byte)((raster.Pixels[src+c]*a+pixels[dst+c]*(255-a)+127)/255);
+        }
+        if(projected is not null)
+        {
+            var points=System.Linq.Enumerable.ToDictionary(projected["joints"]!.AsArray(),p=>p!["id"]!.ToString(),p=>p!);
+            int X(System.Text.Json.Nodes.JsonNode p)=>120+(int)Math.Round(p["x"]!.GetValue<double>()*10);
+            int Y(System.Text.Json.Nodes.JsonNode p)=>49-(int)Math.Round(p["y"]!.GetValue<double>()*10);
+            foreach(var layer in visual["layers"]!.AsArray())
+            {
+                if(!layer!["visible"]!.GetValue<bool>())continue;int rgb=layer["color"]!.GetValue<int>();
+                foreach(var member in layer["bones"]!.AsArray())
+                {
+                    var p=points[member!.ToString()];int x=X(p),y=Y(p);
+                    if(p["parent"] is { } parent)
+                    {
+                        var q=points[parent.ToString()];int px=X(q),py=Y(q),steps=Math.Max(1,Math.Max(Math.Abs(px-x),Math.Abs(py-y)));
+                        for(int n=0;n<=Math.Min(steps,160);n++){int xx=px+(x-px)*n/steps,yy=py+(y-py)*n/steps;if(xx>=80)Point(xx,yy,rgb);}
+                    }
+                    for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++)if(x+dx>=80)Point(x+dx,y+dy,rgb);
+                }
+            }
+        }
+        calls.Present.Invoke(surface,width,height,Convert.ToBase64String(pixels));
+        calls.Complete.Invoke(loop);time=++tick/10d;
+    }
+}
+finally{if(surface.Length>0)calls.CloseSurface.Invoke(surface);calls.Close.Invoke(loop);}

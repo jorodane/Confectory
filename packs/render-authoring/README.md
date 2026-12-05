@@ -31,3 +31,18 @@ resource/hash validation and actual presentation. Older documents
 without these optional fields retain their existing resolve shape.
 No URL fetch, texture atlas, generated artwork or mandatory Rig is
 introduced by this contract.
+
+### Native raster conversion
+
+`Command("raster", canonicalBase64Png, "{\"hash\":\"<sha256>\"}")`
+returns `{width,height,rgba}` (canonical base64 top-down straight-alpha
+RGBA8). It is a pure, bounded PNG-to-sample conversion, not a file
+loader, renderer owner or image generator. Exact bytes and hash, PNG
+chunk CRC, static noninterlaced format, row filters and decompressed
+size are checked. 512 KiB compressed, 2048 maximum axis and 1,048,576
+maximum pixels. Palette, grayscale and RGB(A) samples are expanded
+to RGBA8; this is not an ICC/color-management or APNG implementation.
+The native consumer uses the returned samples with the existing
+RunSurface output contract. Earlier exact picture-capable pack
+captures retain their own earlier Command implementation; the
+new command is not silently installed in an old project.

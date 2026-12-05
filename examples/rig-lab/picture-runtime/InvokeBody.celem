@@ -1,0 +1,1 @@
+implementation Example.RigAsset::InvokeBody for Confectory.WebUI::Invoke (string context,string endpoint,string input,string cancellation) -> string { body common "InvokeBody.csbody"; }

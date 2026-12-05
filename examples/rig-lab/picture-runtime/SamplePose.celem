@@ -1,0 +1,3 @@
+function Example.RigAsset::SamplePose (string rig,string motion,double time) -> string {
+provide Example.RigAsset::SamplePose with Example.RigAsset::SamplePoseBody;
+}

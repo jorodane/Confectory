@@ -58,8 +58,11 @@ internal sealed class RigAssetCatalog
                 // Exact previous 0.1 Command implementation (LF / CRLF),
                 // retained for opening pre-picture captured project stores.
                 string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
-                if(folder!="render-authoring"||name[prefix.Length..]!="Command.csbody"||
-                    hash is not ("d0a5028ce8754d74d8fa2d913a1f4019b8a218bd78f717842ef03dcd49feac81" or "d3b3d376915a0224b0c6c728bd2d4c740e907ce882cdd95176efd9174cf6b6d9"))
+                if(folder!="render-authoring"||name[prefix.Length..]!="Command.csbody")return false;
+                // Prior picture-capable Command (before standalone raster conversion).
+                if(hash is "6486e310576c555189b29ed822243c0694721eb3f6e272b78c61c32da77cc09c" or
+                    "08f87637cb1b3b89b47e42293388b83e94968840108f1ba25b7cd8e35da4fa24")continue;
+                if(hash is not ("d0a5028ce8754d74d8fa2d913a1f4019b8a218bd78f717842ef03dcd49feac81" or "d3b3d376915a0224b0c6c728bd2d4c740e907ce882cdd95176efd9174cf6b6d9"))
                     return false;
                 legacy=true;
             }

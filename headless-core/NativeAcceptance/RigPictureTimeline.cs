@@ -5,7 +5,7 @@ using static Check;
 
 sealed partial class Scenarios
 {
-    static byte[] PicturePng(byte r,byte g,byte b)
+    static byte[] PicturePng(byte r,byte g,byte b,int format=2)
     {
         using var output=new MemoryStream();output.Write(new byte[]{137,80,78,71,13,10,26,10});
         void Chunk(string kind,byte[] data)
@@ -16,11 +16,20 @@ sealed partial class Scenarios
             foreach(byte value in name.Concat(data)){crc^=value;for(int i=0;i<8;i++)crc=(crc>>1)^((crc&1)!=0?0xedb88320u:0);}
             BinaryPrimitives.WriteUInt32BigEndian(size,~crc);output.Write(size);
         }
-        var header=new byte[13];BinaryPrimitives.WriteInt32BigEndian(header,2);BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4),2);header[8]=8;header[9]=2;
+        var header=new byte[13];BinaryPrimitives.WriteInt32BigEndian(header,2);BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4),2);header[8]=(byte)(format==3?1:8);header[9]=(byte)format;
         Chunk("IHDR",header);
+        if(format==3){Chunk("PLTE",[0,0,0,r,g,b]);Chunk("tRNS",[0,255]);}
         using var compressed=new MemoryStream();
         using(var z=new ZLibStream(compressed,CompressionLevel.Fastest,true))
-            z.Write(new byte[]{0,r,g,b,r,g,b,0,r,g,b,r,g,b});
+            z.Write(format switch
+            {
+                2=>new byte[]{0,r,g,b,r,g,b,0,r,g,b,r,g,b},
+                3=>new byte[]{0,0xc0,0,0xc0},
+                // First pixel is half-alpha; second is opaque. Actual
+                // Sub/Up filtered scanlines (not unfiltered samples).
+                6=>new byte[]{1,r,g,b,128,0,0,0,127,2,0,0,0,127,0,0,0,0},
+                _=>throw new ArgumentException("Fixture PNG format")
+            });
         Chunk("IDAT",compressed.ToArray());Chunk("IEND",[]);return output.ToArray();
     }
     public async Task RigPictureTimeline()

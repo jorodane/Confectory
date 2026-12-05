@@ -521,7 +521,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         try
         {
             job.Cancel.Token.ThrowIfCancellationRequested();
-            var snapshot=state.CaptureHomeSnapshot(job.Revision,job.Target,job.ResourceRevision);
+            var snapshot=state.CaptureHomeSnapshot(job.Revision,job.Target,job.ResourceRevision,capturePictures:job.Context is null&&!job.Stage);
             job.Cancel.Token.ThrowIfCancellationRequested();
             var inspection=await Child(job,["--inspect-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,snapshot.Digest]);
             if(inspection.Code!=0||inspection.Truncated)throw new InvalidOperationException("Confirmed source inspection failed: "+inspection.Err);
@@ -531,13 +531,13 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             if(source is not null&&!Hex(source))throw new InvalidDataException("Invalid source approval receipt");
             string? resourceDigest=snapshot.Resources is null?null:JsonData.Digest(snapshot.Resources);
             if(job.ExportPath is { } destination)LocalEditorPackage.RequireFresh(destination,job.Slot.Project.Store);
-            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,snapshot.Approval,snapshot.Digest,source,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,job.ResourceRevision,resourceDigest,exportPath=job.ExportPath});
+            string digest=JsonData.Digest(new{job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,snapshot.Approval,snapshot.Digest,source,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,resourceRevision=snapshot.Resources?.Revision??job.ResourceRevision,resourceDigest,exportPath=job.ExportPath});
             lock(job.Gate)
             {
                 job.Cancel.Token.ThrowIfCancellationRequested();
                 job.Snapshot=snapshot;job.SourceApproval=source;job.Approval=digest;
                 job.State="awaiting-approval";job.Message="Waiting for exact host console approval";
-                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,job.ResourceRevision,resourceDigest,exportPath=job.ExportPath},Web));
+                Console.WriteLine("HOME_REVIEW "+JsonSerializer.Serialize(new{job=job.Id,project=job.Slot.Project.Id,job.Revision,job.Target,job.Execute,approval=digest,baseline=snapshot.Approval,snapshot=snapshot.Digest,authored=reviewed,context=job.Context,interactiveStage=job.Stage,frameRuntime=job.Frame,resourceRevision=snapshot.Resources?.Revision??job.ResourceRevision,resourceDigest,exportPath=job.ExportPath},Web));
                 Console.WriteLine("HOME_APPROVE_COMMAND approve "+job.Id+" "+digest);
             }
         }
@@ -569,6 +569,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 :job.Context is { } context
                 ?await Child(job,["--execute-home-context-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     snapshot.Approval,job.Target,snapshot.Digest,job.SourceApproval??"-",JsonData.Digest(context)],JsonSerializer.Serialize(context,Web))
+                :snapshot.Resources is { } pictures
+                ?await Child(job,["--execute-home-run-snapshot-resources",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
+                    job.Target,job.Frame?"frame":job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-",pictures.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),JsonData.Digest(pictures)],
+                    JsonSerializer.Serialize(pictures,Web))
                 :await Child(job,["--execute-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
                     job.Target,job.Stage?"stage":job.Frame?"frame":job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-"]);
             job.Cancel.Token.ThrowIfCancellationRequested();
@@ -581,6 +585,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             if(job.Export&&(receipt["resourceRevision"]?.GetValue<long>()!=job.ResourceRevision||
                 receipt["package"]?.GetValue<string>()!=job.ExportPath||receipt["compiled"]?.GetValue<bool>()!=true||!Hex(receipt["digest"]?.GetValue<string>())))
                 throw new InvalidDataException("Runtime export receipt differs from approved job");
+            if(!job.Export&&snapshot.Resources is { } bound&&(receipt["resourceRevision"]?.GetValue<long>()!=bound.Revision||
+                receipt["resourceDigest"]?.GetValue<string>()!=JsonData.Digest(bound)))
+                throw new InvalidDataException("Native resource receipt differs from approved job");
             string output=job.Export?"Runtime package exported. See host console for path and exact receipt.":receipt["stdout"]?.GetValue<string>()??"";
             if(job.Context is not null)
             {
@@ -602,7 +609,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         {
             job.State=job.Cancel.IsCancellationRequested?"cancelled":state;
             job.Message=job.State=="cancelled"?"Cancelled":message;job.Output=job.State=="cancelled"?(job.Frame?job.Output:""):output;job.LogVersion++;
-            if(job.Export&&job.Snapshot is { } snapshot)job.Snapshot=snapshot with{Resources=null};
+            if(job.Snapshot is { Resources:not null } snapshot)job.Snapshot=snapshot with{Resources=null};
         }
     }
     static void Failure(Job job,Exception error)
@@ -630,7 +637,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         {
             if(job.Terminal)return;
             job.Cancel.Cancel();
-            if(job.State=="awaiting-approval"){job.State="cancelled";job.Message="Cancelled";}
+            if(job.State=="awaiting-approval"){job.State="cancelled";job.Message="Cancelled";if(job.Snapshot is { Resources:not null } snapshot)job.Snapshot=snapshot with{Resources=null};}
             else{job.State="stopping";job.Message="Stopping owned job";}
         }
     }
@@ -834,7 +841,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         foreach(string key in new[]{"TMPDIR","TEMP","TMP"})info.Environment[key]=args[1];
         info.Environment["DOTNET_CLI_USE_MSBUILD_SERVER"]="0";info.Environment["MSBUILDDISABLENODEREUSE"]="1";
         OwnedFrameControl.RemoveAmbient(info);
-        bool frame=job.Frame&&args[0]=="--execute-home-run-snapshot";
+        bool frame=job.Frame&&args[0] is "--execute-home-run-snapshot" or "--execute-home-run-snapshot-resources";
         if(frame)(job.FrameOwner??throw new InvalidOperationException("Frame owner missing")).Apply(info);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token);timeout.CancelAfter(TimeSpan.FromMinutes(4));
         using var process=Process.Start(info)??throw new IOException("Unable to start owned native build");

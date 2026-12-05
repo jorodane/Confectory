@@ -6132,8 +6132,52 @@ the skeleton uses native Bezier interpolation. Preview duration,
 looping and playback are local; unconfirmed drafts are not sent for
 preview. Explicit Build reconstructs the confirmed native Render
 metadata; the pack returns selected frame/resource identities.
-Managed package export/restore carries actual resource bytes, but a
-plain executable does not automatically render or bundle pictures.
+Managed package export/restore carries actual resource bytes.
+The next native runtime slice below attaches the referenced bytes to
+explicit local Home Build/Run; a compiled consumer still must select
+and present them through the native pack contracts.
 No animation pixel synthesis, skinning, texture atlas, automatic
 registration/alignment, arbitrary multi-document pairing or granular
 per-frame journal merge is claimed.
+
+### Native picture runtime attachment
+
+For local Home explicit Build and ordinary/FrameControl Run of an
+admitted picture document, the owner preparation captures **only** its
+current active picture resource IDs, exact bytes and ledger revision
+under the same gate as the confirmed project snapshot. The existing
+host-console approval binds project revision, source approval, resource
+revision and digest. The detached approved child receives the resource
+copy on its private bounded stdin, not an HTTP upload. The child
+independently matches the exact reference set and hashes against the
+captured journal. In the fresh native final output directory it writes
+only the existing inert `assets/<id>` and `web-resources.json` resource
+descriptor format, with no-overwrite and readback checks. It does not
+attach unrelated resources, live library paths, tokens or original files.
+The existing explicit full runtime export still exports its approved
+resource set; ordinary human Save remains a journal change alone.
+
+The separate checked-in `examples/rig-lab/picture-runtime` native
+consumer opens the exact declared resources through existing WebUI
+Open/Resource/Close, calls RenderAuthoring's bounded pure raster
+conversion and native picture selection, samples native RigMotion if
+needed and presents actual RGBA through FrameControl/RunSurface. It
+does not serve an additional browser host, read live editor state,
+or install an authored renderer in core. The sample viewport is
+not a production sprite skinning engine. A matching old captured
+picture Command retains its exact historical native body; no silent
+pack update.
+
+A later direct Save, unlink or resource retirement cannot change an
+already approved execution snapshot. New explicit Run uses the new
+confirmed project/resource revision; restart reads the two durable
+journals. Context invocation and special interactive Stage resource
+attachment are outside this slice. For a detached independently
+distributed package use the existing explicit runtime export; the
+native consumer still needs its rendering/output adapter. Direct
+legacy Build commands without an owner resource snapshot are not
+an editor resource attachment mechanism.
+
+`NativeAcceptance --section=rig-picture-runtime` uses a real native
+child executable, its approved actual RGBA output, and the original
+Home browser observer; no browser-side synthetic image renderer.

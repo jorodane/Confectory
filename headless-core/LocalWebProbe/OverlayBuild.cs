@@ -226,6 +226,9 @@ internal static class OverlayBuild
                 legacyResources is not null&&(packageDirectory is null||resourceRevision!=0))throw new InvalidOperationException("Explicit non-executing export required");
             LocalEditorPackage.RequireFresh(exportDirectory,store);
         }
+        bool attachedPictures=approvedResources is not null&&exportDirectory is null;
+        if(attachedPictures&&(snapshotApproval is null||resourceRevision!=approvedResources!.Revision||context is not null||interactiveStage))
+            throw new InvalidDataException("Exact approved native picture snapshot required");
         var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice,pictureRefs) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
@@ -281,25 +284,28 @@ internal static class OverlayBuild
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
                 creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
                 targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice,captured.RigAssets()?.References(journal)??[]);
-        },snapshotApproval,exportDirectory is null?null:(directory,baseline,scope)=>{
-            if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires a separate explicit authority protocol");
+        },snapshotApproval,exportDirectory is null&&!attachedPictures?null:(directory,baseline,scope)=>{
+            if(!attachedPictures&&(baseline.CreatorHash is not null||baseline.DurableCollaboration))throw new InvalidOperationException("Creator-enrolled export requires a separate explicit authority protocol");
             if(approvedResources is not null)
             {
-                if(snapshotApproval is null||runtimeDirectory is null||resourceRevision!=approvedResources.Revision||directory.JournalExists(ManagedResourceLedger.Name))
+                if(snapshotApproval is null||runtimeDirectory is null&&!attachedPictures||resourceRevision!=approvedResources.Revision||directory.JournalExists(ManagedResourceLedger.Name))
                     throw new InvalidOperationException("Exact detached resource snapshot required");
                 resourceCopy=approvedResources;return;
             }
             if(legacyResources is not null)
             {
                 if(directory.JournalExists(ManagedResourceLedger.Name))throw new InvalidOperationException("Legacy migration requires an unused resource ledger");
-                resourceCopy=LegacyResourceSnapshot.Read(legacyResources,baseline.Reconstruction!,exportDirectory);return;
+                resourceCopy=LegacyResourceSnapshot.Read(legacyResources,baseline.Reconstruction!,exportDirectory??throw new InvalidOperationException("Legacy export destination required"));return;
             }
             if(!directory.JournalExists(ManagedResourceLedger.Name))
             {if(resourceRevision!=0)throw new InvalidOperationException("Exact current resource revision required");resourceCopy=new(0,[],[]);return;}
             string key=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.TrimEndingDirectorySeparator(Path.GetFullPath(store))+"\n"+scope)));
             using var resources=new ManagedResourceLedger(directory,false,key);resourceCopy=resources.Export(resourceRevision!.Value);
         });
-        if(exportDirectory is not null&&pictureRefs.Length!=0&&(resourceCopy is null||!ManagedResourceLedger.VerifyExportPictures(resourceCopy,pictureRefs)))
+        if(attachedPictures&&(pictureRefs.Length==0||resourceCopy is null||resourceCopy.Folders.Length!=0||
+            !resourceCopy.Files.Select(file=>file.Item.Id).Order(StringComparer.Ordinal).SequenceEqual(pictureRefs.Select(reference=>reference.Id).Distinct().Order(StringComparer.Ordinal))))
+            throw new InvalidDataException("Exact referenced picture copy required");
+        if((exportDirectory is not null||attachedPictures)&&pictureRefs.Length!=0&&(resourceCopy is null||!ManagedResourceLedger.VerifyExportPictures(resourceCopy,pictureRefs)))
             throw new InvalidDataException("Export requires exact confirmed managed picture references");
         // Only this explicit command reconstructs files. The original source
         // is never opened. The target comes from exact embedded bytes admitted
@@ -645,6 +651,7 @@ internal static class OverlayBuild
                 LocalRuntimePackage.Write(runtimeDirectory,root,report,revision,target,resourceCopy??throw new InvalidDataException("Exact resource snapshot required"),inputs.Approval,sourceApproval);
                 return;
             }
+            if(attachedPictures)LocalRuntimePackage.Attach(root,report,resourceCopy!);
             string? stdout = null;
             if (execute)
             {
@@ -672,7 +679,7 @@ internal static class OverlayBuild
                 VerifyFiles();
             }
             var receipt = new { identity, revision, count, approval = inputs.Approval, sourceApproval, target, executed = execute, stdout, output = root,
-                report = report.DeepClone(), reconstructedSourceRevision = snapshot.Snapshot.Revision };
+                report = report.DeepClone(), reconstructedSourceRevision = snapshot.Snapshot.Revision, resourceRevision=attachedPictures?resourceCopy!.Revision:(long?)null,resourceDigest=attachedPictures?JsonData.Digest(resourceCopy):null };
             string json = JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);
             Console.WriteLine(json);

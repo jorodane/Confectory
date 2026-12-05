@@ -1589,3 +1589,16 @@ never controls the color. No fixture-injected production incident.
   frame identity, editor package export/restore and original bytes
   preserved. Warm Save trace of original source/compiler/project DLL
   absence on Linux; no native Windows or physical rendering claim.
+
+- `rig-picture-runtime`: actual checked-in native picture consumer
+  using approved resource subset attachment in explicit Home Build/Run,
+  existing WebUI exact resource owner, native RenderAuthoring raster,
+  RigMotion projection and RunSurface RGBA output. Two real-format
+  managed projects (optional Rig), actual RGB, indexed and filtered
+  RGBA PNGs, native pixels changing across KeyPoses/Action times,
+  old artifact tamper refusal, ordinary confirmed Save and unlinked
+  resource retirement while old runtime remains on its approved
+  revision/bytes, restart and new Run. Exact resource approval/digest,
+  unrelated resource exclusion, original source/compiler/project DLL
+  access zero during traced Save, journal and actual output isolation.
+  Native Windows execution and physical screen/device not asserted.

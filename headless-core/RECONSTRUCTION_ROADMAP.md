@@ -3592,3 +3592,83 @@ Exact implementation checkpoint `f8e8f2d953ea8aab3c232976c317a7baffaf5e55`:
   `/tmp/confectory-native-approved-7d46f7257bbe4f0d913e9cda90c343cd/integrated-performance.json`.
 - Remote `work/current` remains pinned at
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local checkpoint only.
+
+#### Native runtime picture consumer and detached resource attachment
+
+The current exact native RenderAuthoring Command adds pure bounded
+PNG raster conversion. Existing historical exact command captures
+(no-picture or prior picture-capable) preserve their behavior. Host
+explicit Build/Run captures the confirmed project's referenced
+active assets and ledger revision under the same gate; exact console
+approval binds the resource digest. The detached native child
+verifies the journal's exact picture reference set and copies
+the approved bytes to the private output via the existing runtime
+resource descriptor, not a new engine asset format. No unrelated
+resources, source paths, new HTTP/remote interface or implicit
+compiler work on Save. Runtime export continues its separate explicit
+capture contract. Context/interactive Stage attachment is not
+implemented by this slice.
+
+The actual independent native example
+`examples/rig-lab/picture-runtime` uses WebUI Resource for exact
+declared bytes, RenderAuthoring for picture selection and RGBA
+conversion, RigMotion for native sampled projection, and
+FrameControl/RunSurface for output. Only the authored consumer owns
+its illustrative geometry and layout. Ordinary Save and asset
+retirement affect the current journal, not an already approved
+running child. Native Windows and standalone physical display
+adapters are separate tests. The example is a bounded native software
+surface rather than a general skinning/texture/production renderer.
+
+#### Next independent restoration candidates (after picture runtime)
+
+1. **B04/B10 native reusable View lifecycle:** the actual original
+   `packs/element-view` contracts borrow EditWorkspace (`Create`,
+   `Bind`, `Poll`, `Layout`, `Labels`, `Input`, `Close`).
+   The reconstructed template/view projection is not this compiled
+   lifecycle. First verify a native provider can use an explicit
+   scoped confirmed snapshot and typed local intent adapter without
+   the old source-writing workspace, then two independent View
+   handles over one shared canonical draft, focus/resize/input,
+   disposal, permission and explicit Save. Compile only at explicit
+   approved build or reusable provider initialization. If the
+   legacy ABI is insufficient, document the exact missing binding
+   rather than invent an unrestricted arbitrary renderer bridge.
+2. **A09/A01 native final pack artifact reuse**: use actual target
+   compiler inputs and declared dependency closure for explicit
+   per-pack rebuild/reuse across confirmed revisions, including data
+   only versus source/contract changes, exact target identity,
+   invalid specialized body and old verified artifact. Current final
+   Build reconstructs a private tree; previous per-function tests
+   do not establish cross-revision final pack reuse. Keep ordinary
+   Save at zero compiler/DLL and no original source access.
+3. **A02/C03 durable snapshot/checkpoint/compaction**: the confirmed
+   revision journal still accumulates history. Implement a bounded
+   explicit checkpoint with atomic publication, retained undo/replay
+   semantics and process-crash testing before any compaction; never
+   silently drop unresolved evidence or mutate original project.
+   This is separate from individual Save latency.
+
+Existing generic physics native runtime scope, real device rendering
+and native Windows verification, and broader imported declaration
+graphs remain open. Internet/provider authorization and mod-loader
+policy are explicit decision gates, not inferred by the above work.
+
+Focused actual Linux .NET/Chromium evidence (current exact code):
+`rig-picture-runtime` **1 PASS, 173.2s**,
+`/tmp/confectory-native-approved-95a1d46f8fb545709e3e2009fecb3d59/status.json`.
+The real independent native child produced red/blue KeyPose frames
+and a separate actual native skeleton viewport; the image-only test
+had neither the Rig declaration nor the RigMotion pack/registry and
+produced changing image pixels through the same native consumer
+with an unused optional pose binding. Actual imported RGB, indexed
+palette and Sub/Up-filtered RGBA images including half-alpha blend
+were observed in the real native output. Explicit Build copied only
+the two referenced PNGs (third unrelated PNG not exposed); digest
+and byte checks passed, tampered standalone copy failed. Live
+revision-1 Run kept original picture bytes even after direct revision-2
+Save and retirement of the no-longer-referenced asset in the live
+resource journal; after server restart the new explicit Run displayed
+the newly confirmed green frame. Source bytes and journal counts
+matched, ordinary Save trace showed zero original source/compiler/
+project DLL access. All owned test processes reaped.

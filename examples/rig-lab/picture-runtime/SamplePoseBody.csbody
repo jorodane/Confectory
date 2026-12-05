@@ -1,0 +1,13 @@
+// A native optional consumer binding, not a second motion interpolator.
+// RigMotion reports the exact sampled time and segment; the held authored
+// KeyPose changes at its actual boundary, never at an eased fraction.
+var motionData=System.Linq.Enumerable.Single(System.Text.Json.Nodes.JsonNode.Parse(rig)!["actions"]!.AsArray(),a=>a!["id"]!.ToString()==motion)!;
+string pose=calls.Rig.Invoke("evaluate",rig,System.Text.Json.JsonSerializer.Serialize(new{action=motion,time,loop=true}));
+var sample=System.Text.Json.Nodes.JsonNode.Parse(pose)!;
+var keys=motionData["keyPoses"]!.AsArray();var deltas=motionData["deltas"]!.AsArray();
+int segment=sample["segment"]!.GetValue<int>();double at=sample["time"]!.GetValue<double>(),boundary=0;
+for(int i=0;i<=segment;i++)boundary+=deltas[i]!["duration"]!.GetValue<double>();
+int index=at==sample["duration"]!.GetValue<double>()?keys.Count-1:segment;
+if(index<keys.Count-1&&at>=boundary)index++;
+var projected=System.Text.Json.Nodes.JsonNode.Parse(calls.Rig.Invoke("project",pose,"{\"plane\":\"front\"}"));
+return new System.Text.Json.Nodes.JsonObject{["time"]=at,["keyPose"]=keys[index]!["id"]!.ToString(),["projected"]=projected}.ToJsonString();

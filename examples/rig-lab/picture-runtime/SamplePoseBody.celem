@@ -1,0 +1,4 @@
+implementation Example.RigAsset::SamplePoseBody for Example.RigAsset::SamplePose (string rig,string motion,double time) -> string {
+import Confectory.RigMotion::Command as Rig (string,string,string) -> string;
+body common "SamplePoseBody.csbody";
+}

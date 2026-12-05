@@ -1,0 +1,14 @@
+implementation Example.RigAsset::MainBody for Example.RigAsset::Main () -> int {
+import Confectory.RenderAuthoring::Command as Render (string,string,string) -> string;
+import Example.RigAsset::SamplePose as SamplePose (string,string,double) -> string;
+import Confectory.WebUI::Open as OpenAssets (string,string) -> string;
+import Confectory.WebUI::Resource as Resource (string,string) -> string[];
+import Confectory.WebUI::Close as CloseAssets (string) -> bool;
+import Confectory.FrameControl::Open as Open () -> string;
+import Confectory.FrameControl::Begin as Begin (string) -> int;
+import Confectory.FrameControl::Complete as Complete (string) -> void;
+import Confectory.FrameControl::Close as Close (string) -> void;
+import Confectory.RunSurface::Open as OpenSurface (string) -> string;
+import Confectory.RunSurface::Present as Present (string,int,int,string) -> long;
+import Confectory.RunSurface::Close as CloseSurface (string) -> void;
+body common "MainBody.csbody"; }

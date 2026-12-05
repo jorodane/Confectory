@@ -48,6 +48,20 @@ if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,v
     OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode!="build",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot,interactiveStage:executeMode=="stage",interactiveFrame:executeMode=="frame");
     return;
 }
+if(args is ["--execute-home-run-snapshot-resources",var pictureStore,var pictureRevision,var pictureApproval,var pictureTarget,var pictureMode,var pictureSnapshot,var pictureSource,var pictureResourceRevision,var pictureDigest]&&
+    long.TryParse(pictureRevision,out long pictureRev)&&pictureRev>=0&&long.TryParse(pictureResourceRevision,out long pictureResources)&&pictureResources>=0&&pictureMode is "build" or "run" or "frame")
+{
+    // Exact detached owner snapshot; never an HTTP asset upload.
+    var buffer=new char[6*1024*1024+1];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    if(length>=buffer.Length)throw new InvalidDataException("Resource snapshot exceeds limit");
+    var resources=JsonSerializer.Deserialize<ManagedResourceLedger.ExportCopy>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        ??throw new InvalidDataException("Resource snapshot required");
+    if(resources.Revision!=pictureResources||Confectory.Core.JsonData.Digest(resources)!=pictureDigest)
+        throw new InvalidDataException("Exact approved resource snapshot required");
+    OverlayBuild.Reconstruct(pictureStore,pictureRev,pictureApproval,pictureMode!="build",pictureTarget,pictureSource=="-"?null:pictureSource,pictureSnapshot,
+        resourceRevision:pictureResources,approvedResources:resources,interactiveFrame:pictureMode=="frame");
+    return;
+}
 if(args is ["--execute-home-runtime-export",var exportSnapshot,var exportRevision,var exportApproval,var exportTarget,var exportSnapshotDigest,var exportSource,var exportResourceRevision,var exportResourceDigest,var exportDestination]&&
     long.TryParse(exportRevision,out long exportRev)&&exportRev>=0&&long.TryParse(exportResourceRevision,out long exportResources)&&exportResources>=0)
 {

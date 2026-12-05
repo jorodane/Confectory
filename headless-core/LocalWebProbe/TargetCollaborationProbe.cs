@@ -3049,7 +3049,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return normalized;
         }
     }
-    internal HomeSnapshot CaptureHomeSnapshot(long revision,string target,long? resourceRevision=null)
+    internal HomeSnapshot CaptureHomeSnapshot(long revision,string target,long? resourceRevision=null,bool capturePictures=false)
     {
         lock(gate)
         {
@@ -3070,6 +3070,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 if(baseline.CreatorHash is not null||baseline.DurableCollaboration)throw new InvalidOperationException("Creator-enrolled export requires separate authority");
                 resources=Resources(false)?.Export(resourceRevision.Value)??(resourceRevision==0?new(0,[],[]):throw new InvalidOperationException("Exact resource revision required"));
             }
+            else if(capturePictures&&rigAssets?.References(journal) is {Length:>0} pictures)
+                resources=(Resources(false)??throw new InvalidDataException("Confirmed managed pictures unavailable")).CapturePictures(pictures);
             string path=Path.Combine(Path.GetTempPath(),"confectory-home-snapshot-"+Guid.NewGuid().ToString("N"));
             using var snapshot=TargetJournalDirectory.Open(path,true);
             var (bytes,verify)=snapshot.OpenBaseline(homeBaseline);

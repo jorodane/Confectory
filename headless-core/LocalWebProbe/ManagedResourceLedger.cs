@@ -310,5 +310,13 @@ internal sealed class ManagedResourceLedger : IDisposable
             items.Values.Where(row=>nodes[row.Item.Id].Present).OrderBy(row=>row.Item.Id,StringComparer.Ordinal)
                 .Select(row=>new FileCopy(row.Item,nodes[row.Item.Id].Name,nodes[row.Item.Id].Parent)).ToArray());
     }
+    internal ExportCopy CapturePictures(RigAssetCatalog.PictureRef[] references)
+    {
+        Verify();
+        if(!VerifyPictures(references))throw new InvalidDataException("Confirmed picture resource snapshot differs");
+        var ids=references.Select(reference=>reference.Id).ToHashSet(StringComparer.Ordinal);
+        return new(journal.Revision,[],items.Values.Where(row=>ids.Contains(row.Item.Id)&&nodes[row.Item.Id].Present)
+            .OrderBy(row=>row.Item.Id,StringComparer.Ordinal).Select(row=>new FileCopy(row.Item,nodes[row.Item.Id].Name,null)).ToArray());
+    }
     public void Dispose()=>stream.Dispose();
 }
