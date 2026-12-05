@@ -3672,3 +3672,29 @@ resource journal; after server restart the new explicit Run displayed
 the newly confirmed green frame. Source bytes and journal counts
 matched, ordinary Save trace showed zero original source/compiler/
 project DLL access. All owned test processes reaped.
+
+Exact implementation checkpoint `1db8467e084313b68a7d5c2d0065bdd873998f04`:
+- Final seven focused native Linux sections: **8 PASS / 516.8s**,
+  62 owned processes reaped, zero remaining. New runtime and all
+  the immediately affected actual acceptance paths:
+  - `rig-picture-runtime`: 1 PASS, 173.2s, evidence above.
+  - `rig-picture-timeline`: 1 PASS, 50.0s,
+    `/tmp/confectory-native-approved-d93d84eaa7924e65b72a5e9b5b54311d`.
+  - `rig-workbench`: 1 PASS, 36.5s,
+    `/tmp/confectory-native-approved-8cc27e6b93db45bd90439db2c9464339`.
+  - `runtime-package`: 2 PASS, 67.9s,
+    `/tmp/confectory-native-approved-ddb68d7ae0f44825aeb38a0a7617f0c9`.
+  - `home-runtime-export`: 1 PASS, 27.8s,
+    `/tmp/confectory-native-approved-539dad8f868e4a52959f2e50976e6672`.
+  - `run-output`: 1 PASS, 75.9s,
+    `/tmp/confectory-native-approved-a87438fbb0964e71814ba7f90e982493`.
+  - `project-home`: 1 PASS, 85.6s,
+    `/tmp/confectory-native-approved-fc0db81030db4cde9a9f94ea83c4ffce`.
+- All four NativeAcceptance/LocalWebProbe/LegacyDemo/
+  AgentVersionFixture win-x64 cross-builds succeeded, zero
+  warnings/errors (`/tmp/cf-picture-runtime-winx64.log`).
+- The preceding uninterrupted 113 PASS is on the earlier
+  `f8e8f2d9` checkpoint; no new complete suite is claimed.
+  Windows native execution and physical devices not tested.
+- Remote work/current confirmed identical to
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`; local only.
