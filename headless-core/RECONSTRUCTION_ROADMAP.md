@@ -4603,3 +4603,18 @@ with zero warnings/errors; `/tmp/confectory-migration-winx64.log`.
 Native Windows and fresh full-suite verification are still outstanding.
 Remote `work/current` was independently verified identical to
 `00ae463030e3fe02cae2eb531e6a45b9614452f0`; local-only changes.
+
+Follow-up: reject opaque source at the existing cheap captured-byte
+classification before invoking any added signature-admission work.
+The permission blocker now accurately describes an unproved dependency
+closure when a captured qualified ID occurs outside tracked call sites;
+the conservative ID occurrence guard is not a C# reference analysis.
+On the final code, connected migration reran successfully (2 PASS,
+75.7s, `/tmp/confectory-native-approved-14c1ff6431f547a0b1aed7491dc1b8d3/status.json`).
+The other focused regressions passed:
+- `schema-inheritance`: 1 PASS, 59.5s, 5 reaped, zero remaining,
+  `/tmp/confectory-native-approved-186da31f36a8481bbc5d91fda1c57ac2/status.json`.
+- `view-lifecycle`: 1 PASS, 69.8s, 6 reaped, zero remaining,
+  `/tmp/confectory-native-approved-695339561fbb486db539a08dd2bfadfb/status.json`.
+The final changed LocalWebProbe win-x64 cross-build again succeeded
+with zero warnings/errors (`/tmp/confectory-migration-final-winx64.log`).

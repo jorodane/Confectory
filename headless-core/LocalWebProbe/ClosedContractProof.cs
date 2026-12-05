@@ -29,7 +29,7 @@ internal sealed class ClosedContractProof
     public bool Enabled{get;private set;}
     public string Failure {get;private set;}="Project does not have an admitted closed source inventory";
     public string? Blocker(string id)=>!Enabled?Failure:
-        originalNames.ContainsKey(id)||originalNames.ContainsKey(id+"_Body")?"The captured project already contains references outside the tracked call sites":null;
+        originalNames.ContainsKey(id)||originalNames.ContainsKey(id+"_Body")?"A captured qualified ID occurs outside the tracked call sites; complete dependency coverage is unproved":null;
     public bool Allows(string id)=>Enabled&&!originalNames.ContainsKey(id)&&!originalNames.ContainsKey(id+"_Body");
     // The imported declaration itself accounts for exactly one qualified occurrence.
     public bool AllowsOwned(string id)=>Enabled&&originalNames.GetValueOrDefault(id)==1&&!originalNames.ContainsKey(id+"_Body");
@@ -38,9 +38,28 @@ internal sealed class ClosedContractProof
         if(inputs?.Selection is not {ObjectSchema:ObjectCreationSpec.MultiScope})return;
         try
         {
-            // Fail quickly on an opaque body before indexing declaration
-            // names. The complete captured byte inventory is read only
-            // during admitted project construction, never during Save.
+            // Fail quickly on opaque source before doing additional
+            // native signature/graph admission work. All inputs here are
+            // already captured bytes, never filesystem reads or Save work.
+            Failure="An authored implementation or node is outside the supported closed-source proof";
+            var pending=new List<(string Path,string Text)>();
+            foreach(var row in inputs.Files)
+            {
+                if(row.Key.EndsWith(".csbody",StringComparison.OrdinalIgnoreCase))
+                {
+                    string text=LegacyRead.Decode(row.Value).Trim();
+                    if(!Safe(text,true,null))
+                    {
+                        if(text.Length>1024||!ParameterExpression.IsMatch(text))return;
+                        pending.Add((row.Key,text));
+                    }
+                }
+                if(row.Key.EndsWith(".node.json",StringComparison.OrdinalIgnoreCase))
+                {
+                    using var doc=JsonDocument.Parse(row.Value);
+                    if(!doc.RootElement.TryGetProperty("source",out var value)||value.ValueKind!=JsonValueKind.String||!Safe(value.GetString()!,false,null))return;
+                }
+            }
             // Use only signatures of uniquely captured, registered local authored
             // bodies. No source lookup or speculative inference from text. The
             // admission path already rejects shared editable body paths.
@@ -57,16 +76,7 @@ internal sealed class ClosedContractProof
                 capturedSignatures.Add(source.Target,signature);
                 approvedSignatures.Add(group.Key,signature);
             }
-            Failure="An authored implementation or node is outside the supported closed-source proof";
-            foreach(var row in inputs.Files)
-            {
-                if(row.Key.EndsWith(".csbody",StringComparison.OrdinalIgnoreCase)&&!Safe(LegacyRead.Decode(row.Value),true,approvedSignatures.GetValueOrDefault(row.Key)))return;
-                if(row.Key.EndsWith(".node.json",StringComparison.OrdinalIgnoreCase))
-                {
-                    using var doc=JsonDocument.Parse(row.Value);
-                    if(!doc.RootElement.TryGetProperty("source",out var value)||value.ValueKind!=JsonValueKind.String||!Safe(value.GetString()!,false,null))return;
-                }
-            }
+            if(pending.Any(row=>!Safe(row.Text,true,approvedSignatures.GetValueOrDefault(row.Path))))return;
             foreach(var row in inputs.Files)
             {
                 if(row.Key.EndsWith(".celem",StringComparison.OrdinalIgnoreCase)||row.Key.EndsWith(".cproj",StringComparison.OrdinalIgnoreCase)||row.Key.EndsWith(".cpack",StringComparison.OrdinalIgnoreCase))
