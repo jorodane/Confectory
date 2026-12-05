@@ -82,8 +82,11 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <aside id="stage-controls" hidden aria-label="실행 중 Stage"><strong>Stage · 승인된 런타임 인스턴스</strong>
 <p>실행 중 스칼라 값은 프로젝트 데이터나 편집 초안이 아닙니다.</p><span id="stage-status"></span><div id="stage-slots"></div><button id="stage-finish">모든 Stage 닫기 / 종료</button></aside>
 <aside id="frame-controls" hidden aria-label="실행 중 네이티브 프레임"><strong>Run · 네이티브 런타임</strong>
-<p>화면과 입력은 실행물의 실제 플랫폼 창에서 동작합니다. 프레임은 실제 완료 응답만 표시합니다.</p>
-<span id="frame-status"></span><button id="frame-pause">Pause</button><button id="frame-step">Step</button><button id="frame-resume">Resume</button><button id="frame-disconnect">Disconnect</button><button id="frame-reconnect">Reconnect</button></aside>
+<p>실행 팩이 제공한 소프트웨어 영상과 오디오만 표시합니다. 플랫폼 창의 입력은 해당 창에서 처리하며 RunSurface는 읽기 전용입니다.</p>
+<span id="frame-status"></span><button id="frame-pause">Pause</button><button id="frame-step">Step</button><button id="frame-resume">Resume</button><button id="frame-disconnect">Disconnect</button><button id="frame-reconnect">Reconnect</button>
+<button id="run-output-toggle">Hide output</button><div id="run-output-content"><div id="run-surface-status"></div>
+<canvas id="run-surface" hidden style="max-width:100%;max-height:24rem;object-fit:contain;image-rendering:pixelated" aria-label="실제 RunSurface 픽셀"></canvas>
+<button id="run-audio-toggle" disabled>Audio Off</button><span id="run-audio-status"></span></div></aside>
 <aside id="resource-panel" hidden aria-label="프로젝트 자료">
 <strong>프로젝트 자료 · 관리 저장소</strong> <button id="resource-close">닫기</button>
 <p>선택한 파일의 사본만 보관합니다. 원본 경로 및 실행은 사용하지 않습니다. 파일 512 KiB · 전체 4 MiB · 64개.</p>
@@ -410,11 +413,13 @@ $('global-prepare').onclick=()=>globalCommand('prepare',{text:$('global-message'
 $('global-approve').onclick=()=>globalCommand('approve',{other:globalState.runtime.prepared.id});
 $('global-cancel').onclick=()=>globalCommand('cancel',{other:globalState.runtime.prepared.id});
 function showHome(){
+  clearRunOutput();
   clearResourceImage();
   closeHelperHover();if(selected&&helperFormEditor===selected&&editors.has(selected))editors.get(selected).helperDiagnosticsOpen=$('helper-diagnostics').open;clearAgentConsent();selected=null;notifyProjectVisibility();renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
 }
 function showProject(id){
   const editor=editors.get(id);if(!editor)return;
+  if(selected!==id)clearRunOutput();
   closeHelperHover();if(selected&&helperFormEditor===selected&&editors.has(selected))editors.get(selected).helperDiagnosticsOpen=$('helper-diagnostics').open;clearAgentConsent();selected=id;notifyProjectVisibility();renderAgentStatus();editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
   for(const row of editors.values())row.frame.hidden=row.id!==id;
   $('project-title').textContent=editor.label;$('logs').hidden=!editor.logs;renderSettings(editor);
@@ -1077,6 +1082,7 @@ $('worker-reject').onclick=async()=>{
 };
 function renderFrame(editor,job){
   const panel=$('frame-controls'),active=job?.kind==='frame';panel.hidden=!active;
+  syncRunOutput(editor,job);
   if(!active)return;
   const receipt=job.frame,ready=job.state==='running'&&!editor.frameSending,connected=ready&&receipt?.connected&&!receipt.pending;
   $('frame-status').textContent='r'+job.revision+' · '+job.state+' · '+(receipt?.available?(receipt.mode+' · 완료 프레임 '+receipt.frame+' · ack '+receipt.ack):'실제 프레임 응답 대기')+
@@ -1180,9 +1186,9 @@ $('run-target').onchange=()=>{const editor=editors.get(selected);if(editor){edit
 $('build').onclick=()=>requestRun(false);$('run').onclick=()=>requestRun(true);$('stage-run').onclick=()=>requestRun(true,null,true);$('runtime-export').onclick=()=>requestRun(false,null,false,true);
 $('logs-toggle').onclick=()=>{const editor=editors.get(selected);if(editor){editor.logs=!editor.logs;$('logs').hidden=!editor.logs;renderProject(editor)}};
 $('stop').onclick=async()=>{const editor=editors.get(selected),active=editor?.jobs.find(j=>!['completed','failed','cancelled'].includes(j.state));if(!active)return;
-  try{await request('/home/stop',{job:active.id});status('실행 중지 요청')}catch(error){status(error.message)}};
-$('project-close').onclick=()=>{const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft){status('자료 선택을 보관하거나 취소한 후 닫으세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
-$('project-checkpoint-close').onclick=()=>{const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft){status('자료 선택은 초안 저널 대상이 아닙니다. 보관하거나 취소하세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id,keepDrafts:true},location.origin)};
+  stoppingOutput=active.id;clearRunOutput();try{await request('/home/stop',{job:active.id});status('실행 중지 요청')}catch(error){stoppingOutput=null;status(error.message)}};
+$('project-close').onclick=()=>{clearRunOutput();const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft){status('자료 선택을 보관하거나 취소한 후 닫으세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
+$('project-checkpoint-close').onclick=()=>{clearRunOutput();const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft){status('자료 선택은 초안 저널 대상이 아닙니다. 보관하거나 취소하세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id,keepDrafts:true},location.origin)};
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-chat-unread'){editor.chatUnread=Math.max(0,Number(event.data.count)||0);updateTabJobs()}
@@ -1209,6 +1215,7 @@ window.addEventListener('beforeunload',event=>{
   if([...editors.values()].some(editor=>{if(editor.resourceDraft||editor.resourceLayoutDraft||editor.resourceSending)return true;try{return editor.frame.contentWindow.closeNeedsWarning()}catch{return true}})){event.preventDefault();event.returnValue=''}
 });
 
-void redeemLaunch();
 </script>
+<script src="run-output.js"></script>
+<script>void redeemLaunch();</script>
 </html>

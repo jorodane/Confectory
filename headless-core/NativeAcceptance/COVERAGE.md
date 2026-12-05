@@ -1552,5 +1552,11 @@ never controls the color. No fixture-injected production incident.
   Resume, two-second disconnect/reconnect pause, late/stale/unauthorized
   commands, independent native Views, confirmed editor Save independent
   of the runtime revision and no warm compiler/DLL/source accesses,
-  graceful native close and owned Stop. No simulated/pixel-mock runtime
-  or claim of embedded browser rendering.
+  graceful native close and owned Stop. Unattached output must be
+  unavailable; no simulated/pixel-mock runtime.
+- `run-output`: actual original audio-output native pack executable,
+  verified RGBA canvas pixel values, actual WebAudio PCM buffers and
+  scheduling with explicit On and baseline, pause/step/resume/no replay,
+  host/epoch/lifetime refusal, clear on hide/navigation/stop, new exact
+  revision Run, and independent journal Save/original bytes. No physical
+  device audibility or large/multipart/resize control claim.

@@ -5970,7 +5970,55 @@ authenticated local Xorg dummy display (no TCP), actual X11 drawing
 pixels and XTest pointer input. Windows test code addresses only the
 exact owned HWND/process using native messages and GDI pixel reads;
 it needs an interactive native desktop. A cross-build is not a
-Windows execution claim. Embedded RunSurface streaming, audio,
-native device/mobile targets, and general platform renderer editing
+Windows execution claim. Embedded software output is described below;
+native device/mobile targets and general platform renderer editing
 remain separate milestones. This is a capability boundary for
 explicitly trusted local code, not a sandbox for untrusted code.
+
+
+### Actual embedded RunSurface / RunAudio observation
+
+The existing opt-in native Run slot also supports the optional
+`Confectory.RunSurface` and `Confectory.RunAudio` pack attachments.
+The runtime must create and publish them itself. No renderer, PCM
+generator, game simulation or native input forwarding was added to the
+core. The browser shows the actual verified RGBA pixels in a canvas;
+platform-native input remains attached to its actual native View.
+The embedded surface is a read-only projection, not a new input ABI.
+
+Read-only host-authorized `/home/surface` and `/home/audio` bind
+the exact current live job and frame epoch to the same private authenticated
+FrameControl channel. They use its original v1 output messages, not
+frame heartbeat or acknowledgement. The adapter ports the native
+ProjectExecution validators: exact envelopes, publisher and monotonic
+revision/cursor/sample ranges, canonical base64url and SHA-256, bounded
+shape/PCM retention, discontinuity and retired publisher rules. The
+owner lock and 300ms pipe deadline are shared with native frame commands;
+output observations may return busy instead of queuing another read.
+The host does not expose the pipe capability, retain pixels/PCM in
+project state, or change the confirmed revision. An absent producer does
+not produce simulated media. Unsupported larger/multipart surface
+profiles are explicitly unavailable; this slice renders the native
+default bound (640 per axis, 262144 pixels). Valid optional size/rate/bounds
+receipts are checked but the editor does not yet issue native resize
+commands or expose all those overlays.
+
+Sound starts Off. A visible editor must observe the producer and receive
+an explicit user click before creating/resuming its own AudioContext.
+The initial cursor is a baseline, never old audio. Verified PCM16LE mono
+16 kHz samples are converted to Float32 AudioBuffers and scheduled
+locally with at most 12000 samples (0.75s) in the queue. Reset/gap or
+excess backlog stops prior queued playback without generating substitute
+samples. Off, Hide output, document hiding, project switch/close attempt,
+owned Stop, lost epoch or failed observation dispose the graph and clear
+the output. Late fetches/digests are ignored. Opening again starts with
+sound Off; no audio buffers, cursor or pixels survive the browser
+projection. The actual runtime continues to own its clock and outputs.
+
+NativeAcceptance `--section=run-output` uses a disposable exact
+copy of the existing `examples/audio-output` program and original
+FrameControl/RunSurface/RunAudio contracts plus an independent editor
+scalar fixture. It verifies real native output through the browser,
+not a separate test tone or a synthesized UI. Physical audio audibility,
+Windows native playback, large/profile multipart transport, native
+resize and cross-device output remain explicit acceptance gaps.

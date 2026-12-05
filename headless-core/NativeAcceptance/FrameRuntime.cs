@@ -80,6 +80,8 @@ sealed partial class Scenarios
             await p.Wait("!document.querySelector('#frame-controls').hidden");
         }
         await Ready();
+        await p.Wait("runOutput&&document.querySelector('#run-surface-status').textContent==='no-frame'&&document.querySelector('#run-audio-status').textContent==='no-audio'");
+        That((await p.Eval("document.querySelector('#run-surface').hidden&&runOutput.context===null&&document.querySelector('#run-audio-toggle').disabled"))!.GetValue<bool>(),"Unattached output was simulated");
         int pid=await host.FrameProcess(id);nint wa=await native.Window(a,pid),wb=await native.Window(b,pid);
         await native.Paint(wa,0x28465D);await native.Paint(wb,0x28465D);
         async Task<string> Log()=> (await p.Eval("(async()=>{const r=await request('/home/log?job='+encodeURIComponent("+J(id)+"));return r.output||''})()")).S();

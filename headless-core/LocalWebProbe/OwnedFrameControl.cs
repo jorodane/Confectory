@@ -11,7 +11,7 @@ using System.Text.Json.Nodes;
 // Adapter for the existing FrameControl v1 named-pipe contract. This is
 // not a renderer, scheduler, game model, or device-specific pack. The
 // explicit approved runtime decides whether it participates at all.
-internal sealed class OwnedFrameControl : IDisposable
+internal sealed partial class OwnedFrameControl : IDisposable
 {
     [DllImport("libc",EntryPoint="mkdtemp",SetLastError=true)]
     static extern IntPtr CreatePrivateDirectory([In,Out] byte[] template);

@@ -644,6 +644,19 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         catch(ArgumentException){return Results.BadRequest(new{error="Unknown frame operation"});}
         catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
     }
+    IResult RunOutput(string id,string epoch,string cursor,string operation)
+    {
+        if(!jobs.TryGetValue(id,out var job))return Results.NotFound();
+        OwnedFrameControl owner;CancellationToken cancellation;
+        lock(job.Gate)
+        {
+            if(!job.Frame||job.State!="running"||job.FrameOwner is null||job.Cancel.IsCancellationRequested)
+                return Results.Conflict(new{error="Current owned runtime unavailable"});
+            owner=job.FrameOwner;cancellation=job.Cancel.Token;
+        }
+        var result=owner.Output(operation,epoch,cursor,cancellation);
+        return cancellation.IsCancellationRequested?Results.Conflict(new{error="Owned runtime ended"}):Results.Json(result);
+    }
     IResult ProjectStatus(string id)
     {
         if(!slots.TryGetValue(id,out var slot)||slot.State is not { } state)return Results.NotFound();
@@ -996,6 +1009,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         NativeWorkspaceBundle.Map(app);
         app.MapPost("/home/launch",(HttpContext c,LaunchRequest request)=>home.RedeemLaunch(c,request));
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
+        app.MapGet("/run-output.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","run-output.js"),"text/javascript"));
         app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,globalHelpersAvailable=home.globalHelperRoot is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
             template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
         app.MapGet("/home/global-helper/status",(HttpContext c)=>home.AgentAccess(c,_=>home.GlobalHelperStatus()));
@@ -1032,6 +1046,8 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
         app.MapPost("/home/stage",(HttpContext c,StageRequest request)=>home.Access(c,()=>home.StageControl(request)));
+        app.MapGet("/home/surface",(HttpContext c,string job,string epoch,string? cursor)=>home.Access(c,()=>home.RunOutput(job,epoch,cursor??"","surface")));
+        app.MapGet("/home/audio",(HttpContext c,string job,string epoch,string? cursor)=>home.Access(c,()=>home.RunOutput(job,epoch,cursor??"","audio")));
         app.MapPost("/home/frame",(HttpContext c,FrameRequest request)=>home.Access(c,()=>home.FrameControl(request)));
         app.MapPost("/home/stop",(HttpContext c,StopRequest request)=>home.Access(c,()=>{if(request.Job is null||!home.jobs.TryGetValue(request.Job,out var job))return Results.NotFound();Stop(job);return Results.Ok();}));
         TargetCollaborationProbe.MapHomeRoutes(app,id=>home.slots.GetValueOrDefault(id)?.State);
