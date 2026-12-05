@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Confectory.Core;
 using Confectory.Headless.Legacy;
 using System.Text.Json.Serialization;
@@ -184,6 +185,17 @@ internal sealed partial record ReconstructionInputs
         // may reuse an identical unsupported alternate locator (as in the
         // original ProjectExecution pack), never a local or common body.
         var inactiveBodyOwners=new Dictionary<string,string>(StringComparer.Ordinal);
+        Registry? propertyRegistry=null;
+        Registry PropertyRegistry()
+        {
+            if(propertyRegistry is not null)return propertyRegistry;
+            // Exact captured declaration bytes only, no source IO or execution.
+            string root=Path.Combine(PackPaths.Resolve(Path.GetTempPath()),"confectory-property-catalog-"+Guid.NewGuid().ToString("N"));
+            var statistics=new BuildStatistics();
+            return propertyRegistry=new Registry(Path.Combine(root,projectFile),new Documents("",statistics,path=>
+                files.TryGetValue(Canonical(Path.GetRelativePath(root,path)),out var bytes)?bytes:
+                    throw new InvalidDataException("Unapproved property contract input")),statistics);
+        }
         foreach (var (id, row) in (auto?declarations.OrderBy(pair=>pair.Key,StringComparer.Ordinal):declarations.AsEnumerable()))
         {
             var element = row.Element;
@@ -235,7 +247,10 @@ internal sealed partial record ReconstructionInputs
                     byte[] bytes = Read(recordPath);
                     records.Add(node.Key, bytes);nodePaths.Add(node.Key,recordPath);
                 }
-                string? candidateCell=auto?BlueprintCellRemoval.Options(graph)
+                bool property=ObservedBlueprint.PropertyProfile(graph["profile"]?.ToString());
+                if(property&&(!multiple||PackPaths.Namespace(id)!=project.Namespace))
+                    throw new InvalidDataException("Native property graph requires locally owned integrated scope");
+                string? candidateCell=property?"":auto?BlueprintCellRemoval.Options(graph)
                     .Where(key=>graph["nodes"]!.AsArray().Any(node=>node?["id"]?.ToString()==key&&node?["kind"]?.ToString()=="graph"))
                     .Order(StringComparer.Ordinal).FirstOrDefault():cell;
                 // Multi-scope admission may also capture a native serial root
@@ -245,6 +260,32 @@ internal sealed partial record ReconstructionInputs
                 if(candidateCell==""&&!multiple)throw new InvalidDataException("Explicit compound scope requires a removable cell");
                 if(candidateCell is null)throw new InvalidDataException("Integrated admission supports proven serial compound Blueprints only");
                 var candidate=new ObservedBlueprint(id,candidateCell,feature.Text,row.Text,graphBytes,records);
+                if(property)
+                {
+                    var registry=PropertyRegistry();
+                    var native=new Dictionary<string,string>(StringComparer.Ordinal);
+                    foreach(var (alias,import) in element.Imports)
+                    {
+                        var contract=registry.Get(import.Id,"function",id,import.Loc);
+                        if(alias!=FeatureBlueprint.ImportAlias(import.Id)||import.Scope is not null||
+                            !import.Signature.Matches(contract.Signature)||!declarations.TryGetValue(import.Id,out var declaration)||
+                            contract.Parent is not null||!native.TryAdd(import.Id,declaration.Text))
+                            throw new InvalidDataException("Native property imports require exact canonical declared contracts");
+                    }
+                    var properties=RuntimeObjectContracts.ForGraph(registry,id,graph);
+                    if(properties.Count==0)throw new InvalidDataException("Native property graph has no property receiver contract");
+                    // Support the original primitive live storage profile first.
+                    // Never manufacture a reference or treat declaration data as an instance.
+                    foreach(var node in BlueprintTree.Nodes(graph).Where(entry=>FeatureBlueprint.IsPropertyNode(entry.Node["kind"]?.ToString())))
+                    {
+                        var owner=properties[node.Node["propertyOwner"]!.GetValue<string>()]!;
+                        var field=owner["fields"]!.AsArray().SingleOrDefault(f=>f?["name"]?.ToString()==node.Node["field"]?.ToString());
+                        if(field is null||field["kind"]?.ToString()!="general"||field["cardinality"]?.ToString()!="single"||
+                            field["type"]?.ToString() is not ("int" or "long" or "bool" or "string"))
+                            throw new InvalidDataException("Native property graph uses unsupported nonprimitive live field");
+                    }
+                    candidate=candidate with{NativePropertyImports=native,NativePropertyContracts=properties};
+                }
                 candidate.Verify();
                 // Capture every admissible graph for the real Builder.
                 // The new scope admits each owned implementation; the old

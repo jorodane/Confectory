@@ -846,7 +846,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 }
                 observed=source with{Sources=sources,CallContracts=source.CallContracts?.ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal)};
                 // Do not reveal imported contracts outside the recipient's scope.
-                if(observed.Contracts(graph).Any(pair=>!session.Role.Read.Contains(pair.Key)))return Results.StatusCode(403);
+                if(observed.Contracts(graph).Any(pair=>!session.Role.Read.Contains(pair.Key))||
+                    observed.NativePropertyContracts is { } property&&property.Any(pair=>!session.Role.Read.Contains(pair.Key)||
+                        pair.Value!["dependencies"]!.AsArray().Any(id=>!session.Role.Read.Contains(id!.GetValue<string>()))))
+                    return Results.StatusCode(403);
             }
             var lowered=observed.Assemble(graph);
             var body=lowered["body"]!.GetValue<string>();var members=lowered["members"]?.GetValue<string>()??"";
@@ -1368,7 +1371,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool CallVisible(string graph,string feature)=>roles.Values.Where(role=>role.Read.Contains(graph))
         .All(role=>role.Read.Contains(feature));
 
-    bool MayWrite(Session s,RevisionTarget t)=>(!catalog.ViewSettings.Target(t)||catalog.ViewSettings.CanEdit(t))&&s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
+    bool MayWrite(Session s,RevisionTarget t)=>blueprints.PropertyChangeAllowed(t)&&(!catalog.ViewSettings.Target(t)||catalog.ViewSettings.CanEdit(t))&&s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (contracts?.IsAttachment(t)!=true||contracts.CanAttach(t))&&
         (contracts?.CanEdit(t)!=false)&&
         (functions?.IsContractEdit(t)!=true||functions.CanEvolve(t))&&

@@ -26,6 +26,16 @@ internal sealed class BlueprintScopeIndex
     readonly Dictionary<string,string> callContracts;
     readonly NominalTypeCatalog? nominal;
     readonly ClosedContractProof closure;
+    // Native property descriptors are admitted at exact declaration revision.
+    // Until graph+descriptor migration is implemented, reject changes to
+    // their contract dependency identities; plain declaration values and
+    // presentation metadata do not participate in RuntimeObjectContracts.
+    readonly HashSet<string> propertyDependencies=new(StringComparer.Ordinal);
+    readonly HashSet<RevisionTarget> propertyData=[];
+    public bool PropertyChangeAllowed(RevisionTarget target)=>propertyDependencies.Count==0||
+        (target.FieldId is not (ProjectConfiguration.Field or ProjectConfiguration.ImportField)&&
+        (!propertyDependencies.Contains(target.ObjectId)||propertyData.Contains(target)||
+            target.FieldId is SemanticDeclarationCreation.Description or SemanticDeclarationCreation.Group or SemanticDeclarationCreation.Folder));
     readonly Dictionary<string,HashSet<RevisionTarget>> callSites=new(StringComparer.Ordinal);
     (Guid Commit,string Function,JsonElement Previous,Dictionary<string,BlueprintInsertion.CallMigration> Plans)? preparedMigration;
     readonly Dictionary<string,JsonElement> previousReorders=new(StringComparer.Ordinal);
@@ -50,6 +60,21 @@ internal sealed class BlueprintScopeIndex
                     BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path),Routes:compound.Plain?BlueprintRouteEditor.Admit(compound.Imported!):null);
         })
             .ToDictionary(row=>row.Id,StringComparer.Ordinal);
+        foreach(var scope in scopes.Values)
+        {
+            if(scope.Observed?.NativePropertyContracts is not { } property)continue;
+            foreach(var imported in scope.Observed.NativePropertyImports!.Keys)propertyDependencies.Add(imported);
+            foreach(var (_,contract) in property)
+            {
+                foreach(var dependency in contract!["dependencies"]!.AsArray())propertyDependencies.Add(dependency!.GetValue<string>());
+                foreach(var owner in contract["lineage"]!.AsArray())
+                {
+                    string id=owner!.GetValue<string>();propertyDependencies.Add(id);
+                    foreach(var field in contract["fields"]!.AsArray().Where(row=>row?["kind"]?.ToString()=="general"&&row?["cardinality"]?.ToString()=="single"))
+                        propertyData.Add(new(id,field!["name"]!.GetValue<string>()));
+                }
+            }
+        }
         foreach(var scope in scopes.Values)
             foreach(var slot in scope.Insertion?.Slots(scope.Id)??[])
             {
@@ -162,6 +187,7 @@ internal sealed class BlueprintScopeIndex
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         pending=null;preparedMigration=null;
+        if(commit.Changes.Any(change=>!PropertyChangeAllowed(change.Target)))return false;
         if(functions?.IsReorder(commit.Changes[0].Target)==true)return PrepareReorder(commit,state);
         if(commit.Changes.Any(change=>Find(change.Target) is not null&&!CallSignatureAllowed(change.Value)))return false;
         var affected=commit.Changes.Select(change=>change.Target.ObjectId).Distinct(StringComparer.Ordinal)

@@ -14,10 +14,24 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     // function creation receipts. It never changes the stored baseline format.
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyDictionary<string,string>? CallContracts { get; init; }
+    // Derived anew from the exact captured native declarations at admission
+    // and restart. These describe types, never runtime instances or values.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string,string>? NativePropertyImports { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public JsonObject? NativePropertyContracts { get; init; }
+    public static bool PropertyProfile(string? profile)=>profile is FeatureBlueprint.PropertyProfile or FeatureBlueprint.PropertySetProfile or FeatureBlueprint.PropertyRefProfile;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsPropertyGraph=>NativePropertyContracts is not null;
 
     public JsonObject Contracts(JsonObject graph)
     {
         var contracts=new JsonObject();
+        if(NativePropertyImports is { } native)
+        {
+            foreach(var (id,source) in native.OrderBy(pair=>pair.Key,StringComparer.Ordinal))contracts[id]=source;
+            return contracts;
+        }
         foreach(string id in BlueprintTree.Nodes(graph).Where(entry=>entry.Node["kind"]?.ToString()=="call")
             .Select(entry=>entry.Node["feature"]!.GetValue<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
@@ -44,6 +58,7 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
                     throw new InvalidDataException("Conflicting canonical Blueprint import");
                 continue;
             }
+            if(IsPropertyGraph)throw new InvalidDataException("Native property import must already be declared");
             source=LegacyDirectDataEdit.InsertStatement(source,$"import {id} as {alias} {feature.Signature!.Format(false)};");
         }
         return source;
@@ -87,6 +102,7 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         {
             ["operation"] = "featureBlueprintAssemble", ["featureSource"] = FeatureSource,
             ["graph"] = graph.DeepClone(), ["featureContracts"] = Contracts(graph),
+            ["propertyContracts"]=NativePropertyContracts?.DeepClone(),
             ["implementationContext"] = FeatureBlueprint.ImplementationContext(implementation),
             ["bodyTarget"] = "common", ["implementations"] = records
         });
@@ -126,7 +142,7 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             feature.Parent is not null || implementation.Parent is not null ||
             feature.Signature is null || !feature.Signature.Matches(implementation.Signature) ||
             feature.Provides.Count != 1 || !feature.Provides.TryGetValue(feature.Id, out var provided) ||
-            provided.Id != Implementation || implementation.Imports.Count != 0 ||
+            provided.Id != Implementation || (!IsPropertyGraph&&implementation.Imports.Count != 0) ||
             implementation.Tool is not null || implementation.Bodies.Count != 1 ||
             !implementation.Bodies.TryGetValue("common", out var body) || body.SourceKind != "blueprint")
             throw new InvalidDataException("Direct single-function common Blueprint required");
@@ -134,7 +150,10 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         var graph = ParseObject(GraphBytes);
         bool plain=Cell.Length==0;
         string? profile=graph["profile"]?.ToString();
-        bool nativeRoot=SerialProfile(profile)||profile is FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile;
+        bool property=PropertyProfile(profile);
+        bool nativeRoot=SerialProfile(profile)||profile is FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile||property;
+        if(property!=IsPropertyGraph||property&&(!plain||NativePropertyImports is null))
+            throw new InvalidDataException("Exact native property declaration proof required");
         if ((!plain&&profile!=FeatureBlueprint.NestedProfile||plain&&!nativeRoot) ||
             graph["feature"]?.ToString() != feature.Id ||
             graph["contractHash"]?.ToString() != FeatureBlueprint.ContractHash(feature) ||
@@ -143,7 +162,8 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             throw new InvalidDataException("Selected owned Blueprint profile/contract or removable compound is unsupported");
 
         var entries = BlueprintTree.Nodes(graph).ToArray();
-        if (entries.Any(entry => plain?entry.Node["kind"]?.ToString() is not ("code" or "export" or "set"):entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
+        if (entries.Any(entry => property?entry.Node["kind"]?.ToString() is not ("code" or "graph" or "call" or "property" or "property-set" or "property-ref" or "set" or "export"):
+            plain?entry.Node["kind"]?.ToString() is not ("code" or "export" or "set"):entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
             entries.Count(entry => entry.Node["kind"]?.ToString() == "code") != Sources.Count)
             throw new InvalidDataException("Only authored code leaves and serial compounds supported");
         Check(graph);
@@ -155,7 +175,8 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             var definitions = FeatureBlueprint.Execute(new JsonObject
             {
                 ["operation"] = "featureBlueprintNodes", ["featureSource"] = FeatureSource,
-                ["graph"] = view.DeepClone(), ["featureContracts"] = new JsonObject(),
+                ["graph"] = view.DeepClone(), ["featureContracts"] = property?Contracts(view):new JsonObject(),
+                ["propertyContracts"]=NativePropertyContracts?.DeepClone(),
                 ["implementationContext"] = FeatureBlueprint.ImplementationContext(implementation),
                 ["bodyTarget"] = "common"
             });

@@ -1394,7 +1394,7 @@ function addField(row,name,saved){
   }
   if(saved.type==='execution-enum-edit')label.textContent='실행 enum 정의 + C# 본문 명시 재적용 · '+name.slice('$execution-enum:'.length);
   if(saved.type==='route'){
-    label.textContent='실행 연결 · '+name.slice('$route:'.length);
+    label.textContent=name.startsWith('$property-binding:')?'속성 입력 연결 · '+name.slice('$property-binding:'.length):'실행 연결 · '+name.slice('$route:'.length);
     for(const destination of saved.choices||[])input.append(new Option(destination==='$unconnected'?'연결 없음':destination,destination));
   }
   if(saved.type==='local-presence'){label.textContent='로컬 저장소 · '+name.slice('$local-presence:'.length);input.append(new Option('포함 / Undo','true'),new Option('삭제','false'))}
@@ -2273,7 +2273,7 @@ function renderBlueprint(row,force=false){
     function renderNode(node,omittedPorts=new Set()){
       const key=qualify(node.id),item=container('node:'+key,'cell');
       item.box.dataset.cellId=key;item.box.dataset.kind=node.kind;
-      const kind=({code:'C#',graph:'복합 셀',call:'함수 호출',set:'값 설정',export:'출력'})[node.kind]||node.kind;
+      const kind=({code:'C#',graph:'복합 셀',call:'함수 호출',set:'값 설정',export:'출력',property:'속성 읽기','property-set':'속성 쓰기','property-ref':'속성 참조'})[node.kind]||node.kind;
       const name=node.intent||node.feature&&shortName(node.feature)||node.id;
       const presentation=blueprintPresentation(row);
       if(!item.select){
@@ -2287,6 +2287,12 @@ function renderBlueprint(row,force=false){
         });item.collapse.className='blueprint-collapse';item.collapse.dataset.cellCollapse=key;actions.append(item.collapse);
       }
       item.select.textContent=name;item.select.title=key;
+      if(['property','property-set','property-ref'].includes(node.kind)){
+        const receiver=node.arguments?.target;
+        item.select.title=key+' · '+String(node.propertyOwner)+' / '+String(node.field)+' · 런타임 수신자: '+(receiver?.input?'입력 '+receiver.input:receiver?.node?'셀 '+receiver.node:receiver?.local?'지역 '+receiver.local:'명시적 연결');
+        item.box.dataset.propertyOwner=node.propertyOwner;item.box.dataset.propertyField=node.field;
+      }
+      else{delete item.box.dataset.propertyOwner;delete item.box.dataset.propertyField;}
       const selected=presentation.selected===key;item.box.dataset.selected=String(selected);item.select.setAttribute('aria-pressed',String(selected));
       item.kindLabel.textContent=kind===name?'':kind;
       item.collapse.hidden=!(node.kind==='graph'&&node.graph);
@@ -2311,6 +2317,11 @@ function renderBlueprint(row,force=false){
           item.inputPins.set(arg.name,pin);
         }
         pin.textContent=arg.name+' : '+arg.type;inputItems.push(pin);
+        if(['property','property-set','property-ref'].includes(node.kind)){
+          const binding=node.arguments?.[arg.name];
+          pin.title=binding?'확정 연결: '+JSON.stringify(binding):'연결 없음';
+          if(arg.name==='target')pin.textContent+=' · 런타임 인스턴스';
+        }
       }
       for(const name of item.inputPins.keys())if(!valueArgs.some(arg=>arg.name===name))item.inputPins.delete(name);
       if(!inputItems.length){item.emptyInput??=document.createTextNode('입력 없음');inputItems.push(item.emptyInput)}
@@ -2327,7 +2338,7 @@ function renderBlueprint(row,force=false){
       // just because a peer confirmed a data binding in the same graph.
       if(!valueArgs.length)item.inputs.textContent='입력 없음';else{if(item.inputs.firstChild?.nodeType===Node.TEXT_NODE)item.inputs.textContent='';arrangeChildren(item.inputs,inputItems)}
       if(!pins.length)item.outputs.textContent='실행';else{if(item.outputs.firstChild?.nodeType===Node.TEXT_NODE)item.outputs.textContent='';arrangeChildren(item.outputs,outputItems)}
-      const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name)];
+      const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name),...args.map(arg=>'$property-binding:'+key+':'+arg.name)];
       if(node.kind==='export'&&node.output)names.push('$output-binding:'+node.output);
       arrangeChildren(item.controls,names.map(take).filter(Boolean));
       arrangeChildren(item.children,node.kind==='graph'&&node.graph?scope(node.graph,key,depth+1):[]);item.applyCollapse();

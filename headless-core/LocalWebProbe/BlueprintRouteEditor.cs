@@ -10,7 +10,7 @@ using Confectory.Headless.Legacy;
 internal sealed class BlueprintRouteEditor
 {
     public const string Type="route",Unconnected="$unconnected",EnumType="execution-enum-edit";
-    public sealed record Route(RevisionTarget Target,string From,string Port,string Initial,string[] Choices);
+    public sealed record Route(RevisionTarget Target,string From,string Port,string Initial,string[] Choices,bool PropertyInput=false);
     public sealed record EnumEdit(RevisionTarget Target,string Node,RevisionTarget Source);
     public sealed record RecordRebind(string Node,string OriginalHash,string Hash,string Source);
     sealed record EnumPlan(JsonObject Graph,Dictionary<string,byte[]> Sources,JsonObject Prior,string Body,long SourceVersion,EnumEdit Edit,Dictionary<RevisionTarget,Route> Routes);
@@ -49,12 +49,39 @@ internal sealed class BlueprintRouteEditor
     {
         if(observed.Cell.Length!=0)return null;
         var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
-        if(graph["profile"]?.ToString() is not (FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile))return null;
+        if(!observed.IsPropertyGraph&&graph["profile"]?.ToString() is not (FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile))return null;
         if(graph["nodes"]!.AsArray().Count>16||graph["edges"]!.AsArray().Count>32)return null;
         var result=new BlueprintRouteEditor(observed,graph);
-        if(result.CreateRoutes(graph,result.currentSources) is not { } routes)return null;
+        if((observed.IsPropertyGraph?result.CreatePropertyInputs():result.CreateRoutes(graph,result.currentSources)) is not { } routes)return null;
         result.InstallRoutes(routes);
         return result.routes.Count==0&&result.enums.Count==0?null:result;
+    }
+
+    // The existing graph transaction/lowering path also serves exact
+    // property argument binding changes. Only existing feature inputs
+    // of the exact native type, or the original binding, are offered.
+    // In particular an object receiver is never a declaration ID.
+    Dictionary<RevisionTarget,Route> CreatePropertyInputs()
+    {
+        var signature=new Parser(observed.FeatureSource,"<property-feature>").ParseElement().Signature!;
+        var result=new Dictionary<RevisionTarget,Route>();
+        foreach(var node in current["nodes"]!.AsArray().OfType<JsonObject>().Where(node=>FeatureBlueprint.IsPropertyNode(node["kind"]?.ToString())))
+        {
+            string id=node["id"]!.GetValue<string>();
+            foreach(var arg in node["signature"]!["args"]!.AsArray())
+            {
+                string port=arg!["name"]!.GetValue<string>(),type=arg["type"]!.GetValue<string>();
+                var binding=node["arguments"]![port]!;
+                string initial=binding.ToJsonString();
+                var target=new RevisionTarget(observed.Implementation,"$property-binding:"+id+":"+port);
+                var route=new Route(target,id,port,initial,[],true);
+                string[] choices=signature.Args.Where(p=>!p.IsOut&&p.Type==type&&p.Mode is null)
+                    .Select(p=>new JsonObject{["input"]=p.Name}.ToJsonString()).Append(initial).Distinct(StringComparer.Ordinal)
+                    .Where(value=>value==initial||Candidate(route,value) is not null).ToArray();
+                if(choices.Length>1)result.Add(target,route with{Choices=choices});
+            }
+        }
+        return result;
     }
     static JsonObject[] Members(JsonObject contract)=>contract["members"]!.AsArray().OfType<JsonObject>().ToArray();
     JsonObject Node(string id)=>current["nodes"]!.AsArray().OfType<JsonObject>().Single(node=>node["id"]?.ToString()==id);
@@ -106,6 +133,13 @@ internal sealed class BlueprintRouteEditor
         try
         {
             var graph=(basis??current).DeepClone().AsObject();
+            if(route.PropertyInput)
+            {
+                var node=graph["nodes"]!.AsArray().OfType<JsonObject>().Single(item=>item["id"]?.ToString()==route.From);
+                node["arguments"]![route.Port]=JsonNode.Parse(destination);
+                _=(observed with {Sources=sources??currentSources}).Lower(graph);
+                return graph;
+            }
             var edges=graph["edges"]!.AsArray();
             var edge=edges.OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port);
             if(destination==Unconnected)
@@ -140,7 +174,7 @@ internal sealed class BlueprintRouteEditor
     public long Revision(RevisionJournal journal)=>allRoutes.Concat(enums.Keys).Where(journal.Contains).Sum(key=>journal.Get(key).Version);
     public string? Previous(RevisionTarget target)=>previous.GetValueOrDefault(target);
     public RevisionValue Value(Route route,RevisionJournal journal)=>journal.Contains(route.Target)?journal.Get(route.Target):new(0,JsonSerializer.SerializeToElement(route.Initial));
-    string Destination(Route route)=>current["edges"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)?["to"]?.GetValue<string>()??Unconnected;
+    string Destination(Route route)=>route.PropertyInput?Node(route.From)["arguments"]![route.Port]!.ToJsonString():current["edges"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)?["to"]?.GetValue<string>()??Unconnected;
     string Hash(string node)=>ObservedBlueprint.ParseObject(currentSources[node])["definitionHash"]!.GetValue<string>();
     static string SourceHash(string source)=>JsonData.HashBytes(Encoding.UTF8.GetBytes(source)).ToLowerInvariant();
     JsonElement Payload(EnumEdit edit,JsonObject contract,string body,string currentBody)=>JsonSerializer.SerializeToElement(new JsonObject

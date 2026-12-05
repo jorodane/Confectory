@@ -1,0 +1,98 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Confectory.Core;
+
+internal sealed partial record ReconstructionInputs
+{
+    // Disposable acceptance fixture only. Original ObjectModel source is
+    // embedded byte-for-byte; the graph uses its actual CLR storage ABI.
+    public static void EmitPropertyFixture()
+    {
+        const string n="Integrated.Property::",model="Confectory.ObjectModel::";
+        var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        void Add(string path,string source)=>files.Add(path,Encoding.UTF8.GetBytes(source));
+        foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})files.Add("target/"+name,Resource(name));
+        var assembly=typeof(ReconstructionInputs).Assembly;
+        foreach(string name in assembly.GetManifestResourceNames().Where(name=>name.StartsWith("PropertyFixture.",StringComparison.Ordinal)))
+        {
+            using var stream=assembly.GetManifestResourceStream(name)!;using var copy=new MemoryStream();stream.CopyTo(copy);
+            files.Add("model/"+name["PropertyFixture.".Length..],copy.ToArray());
+        }
+        string Q(string value)=>JsonSerializer.Serialize(value);
+        var signature="(object target, object alternate, bool enabled, int replacement) -> int";
+        string feature=$"function {n}Evaluate {signature} {{ provide {n}Evaluate with {n}EvaluateBody; }}";
+        string Import(string id,string sig,string? alias=null)=>$"import {id} as {alias??FeatureBlueprint.ImportAlias(id)} {sig};";
+        string implementation=$"implementation {n}EvaluateBody for {n}Evaluate {signature} {{ "
+            +Import(model+"Read","(object,string,string,string) -> object")+Import(model+"Set","(object,string,string,string,object) -> void")
+            +Import(model+"RefCell","(object,string,string,string) -> object")+"blueprint common \"graph.json\"; }";
+        Add("project.cproj",$$"""
+            project Integrated.Property version "1" {
+              standalone true; entry {{n}}Main;
+              registry Confectory.Build.DotNet "target/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+              registry Confectory.ObjectModel "model/pack.cpack"; dependency Confectory.ObjectModel version "0.1.0";
+              target portable Confectory.Build.DotNet::Portable;
+              element Vitals schema "vitals.celem"; element Monster object "monster.celem"; element Other object "other.celem";
+              element Evaluate function "evaluate.celem"; element EvaluateBody implementation "evaluate-body.celem";
+              element Main function "main.celem"; element MainBody implementation "main-body.celem";
+            }
+            """);
+        Add("vitals.celem",$"schema {n}Vitals {{ field health single general int; }}");
+        Add("monster.celem",$"object {n}Monster {{ use schema {n}Vitals; data health = 999; }}");
+        Add("other.celem",$"object {n}Other {{ use schema {n}Vitals; data health = 777; }}");
+        Add("evaluate.celem",feature);Add("evaluate-body.celem",implementation);
+        Add("main.celem",$"function {n}Main () -> int {{ provide {n}Main with {n}MainBody; }}");
+        Add("main-body.celem",$"implementation {n}MainBody for {n}Main () -> int {{ "+
+            Import(n+"Evaluate","(object,object,bool,int) -> int","Evaluate")+Import(model+"Create","(string,string[],object[]) -> object","Create")+
+            Import(model+"Read","(object,string,string,string) -> object","Read")+"body common \"main.csbody\"; }");
+        string root=Path.Combine(PackPaths.Resolve(Path.GetTempPath()),"confectory-property-fixture-"+Guid.NewGuid().ToString("N"));
+        var stats=new BuildStatistics();var registry=new Registry(Path.Combine(root,"project.cproj"),new Documents("",stats,path=>
+            files[Path.GetRelativePath(root,path).Replace(Path.DirectorySeparatorChar,'/')]),stats);
+        var contract=RuntimeObjectContracts.Describe(registry,n+"Monster");
+        var other=RuntimeObjectContracts.Describe(registry,n+"Other");
+        var field=contract["fields"]!.AsArray().Single()!;
+        string fieldId=Q(field["id"]!.ToString()),hash=Q(field["hash"]!.ToString()),owner=Q(n+"Monster");
+        Add("main.csbody",$$"""
+            object first=calls.Create.Invoke({{Q(contract.ToJsonString())}},new[]{ {{fieldId}} },new object[]{10});
+            object second=calls.Create.Invoke({{Q(contract.ToJsonString())}},new[]{ {{fieldId}} },new object[]{70});
+            object wrong=calls.Create.Invoke({{Q(other.ToJsonString())}},new[]{ {{fieldId}} },new object[]{90});
+            Console.WriteLine("skip="+calls.Evaluate.Invoke(null!,null!,false,30));
+            Console.WriteLine("first="+calls.Evaluate.Invoke(first,second,true,30));
+            Console.WriteLine("first-live="+calls.Read.Invoke(first,{{owner}},{{fieldId}},{{hash}}));
+            Console.WriteLine("second-live="+calls.Read.Invoke(second,{{owner}},{{fieldId}},{{hash}}));
+            try {calls.Evaluate.Invoke(wrong,second,true,30);throw new Exception("wrong owner accepted");}catch(InvalidOperationException){Console.WriteLine("wrong-owner-refused");}
+            return 0;
+            """);
+        JsonObject Bind(string key,string value)=>new(){[key]=value};
+        JsonObject Sig(string result,params Parameter[] parameters)=>JsonSerializer.SerializeToNode(new FunctionSignature(parameters.ToList(),result),JsonData.Options)!.AsObject();
+        JsonObject Code(string id,string intent,JsonObject signature,JsonObject args,string control="next")=>
+            new(){["id"]=id,["kind"]="code",["intent"]=intent,["control"]=control,["implementation"]=id+".node.json",["signature"]=signature,["arguments"]=args};
+        JsonObject Property(string id,string kind)=>new(){["id"]=id,["kind"]=kind,["control"]="next",["intent"]=kind+" health",
+            ["propertyOwner"]=n+"Monster",["field"]="health",["fieldContractHash"]=field["hash"]!.DeepClone(),
+            ["signature"]=kind=="property-set"?Sig("void",new("object","target"),new("int","value")):Sig("int",new Parameter("object","target")),
+            ["arguments"]=kind=="property-set"?new JsonObject{["target"]=Bind("input","target"),["value"]=new JsonObject{["constant"]=20}}:new JsonObject{["target"]=Bind("input","target")}};
+        JsonObject Edge(string from,string to,string port="next")=>new(){["from"]=from,["to"]=to,["port"]=port};
+        var graph=new JsonObject{
+            ["schema"]=1,["profile"]=FeatureBlueprint.PropertyRefProfile,["feature"]=n+"Evaluate",
+            ["contractHash"]=FeatureBlueprint.ContractHash(new Parser(feature,"<fixture>").ParseElement()),["entry"]="guard",
+            ["nodes"]=new JsonArray(Code("guard","Check receiver branch",Sig("bool",new Parameter("bool","enabled")),new(){["enabled"]=Bind("input","enabled")},"branch"),
+                Property("read","property"),Property("cell","property-ref"),Property("write","property-set"),
+                Code("consume","Use actual ref storage",Sig("int",new("int","snapshot"),new("int","a","ref")),new(){["snapshot"]=Bind("node","read"),["a"]=Bind("node","cell")})),
+            ["edges"]=new JsonArray(Edge("guard","read","true"),Edge("guard","exit:skip","false"),Edge("read","cell"),Edge("cell","write"),Edge("write","consume"),Edge("consume","exit:done")),
+            ["exits"]=new JsonObject{["skip"]=new JsonObject{["constant"]=-1},["done"]=Bind("node","consume")}};
+        var imports=new JsonObject();
+        foreach(var (alias,import) in new Parser(implementation,"<fixture>").ParseElement().Imports)
+            imports[import.Id]=Encoding.UTF8.GetString(files["model/"+import.Id.Split("::")[1]+".celem"]);
+        var definitions=FeatureBlueprint.Execute(new JsonObject{["operation"]="featureBlueprintNodes",["featureSource"]=feature,
+            ["graph"]=graph.DeepClone(),["featureContracts"]=imports,["propertyContracts"]=new JsonObject{[n+"Monster"]=contract.DeepClone()},
+            ["implementationContext"]=FeatureBlueprint.ImplementationContext(new Parser(implementation,"<fixture>").ParseElement()),["bodyTarget"]="common"});
+        if(definitions["state"]?.ToString()!="node-definitions")throw new InvalidDataException(definitions.ToJsonString());
+        foreach(var row in new Dictionary<string,string>{{"guard","return enabled;"},{"consume","a += 1; return snapshot * 100 + a;"}})
+        {
+            string hashValue=definitions["nodes"]!.AsArray().Single(node=>node?["id"]?.ToString()==row.Key)!["definitionHash"]!.GetValue<string>();
+            Add(row.Key+".node.json",JsonSerializer.Serialize(new{schema=1,node=row.Key,definitionHash=hashValue,source=row.Value}));
+        }
+        Add("graph.json",graph.ToJsonString());
+        Console.WriteLine(JsonSerializer.Serialize(files));
+    }
+}

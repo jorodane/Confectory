@@ -244,7 +244,7 @@ internal static class OverlayBuild
                     throw new InvalidDataException("Reconstruction graph is not bound to the approved source");
                 var graph=scope.View(journal);
                 string implementation=observed.ImplementationWithCalls(graph);
-                return (Path:path,Graph:graph,Implementation:scope.Id,Before:observed.ImplementationSource,After:implementation,Rebinds:scope.Routes?.Rebindings(journal)??[]);
+                return (Path:path,Graph:graph,Implementation:scope.Id,Before:observed.ImplementationSource,After:implementation,Rebinds:scope.Routes?.Rebindings(journal)??[],PropertyContracts:observed.NativePropertyContracts);
             }).ToArray();
             int importedCount=blueprints.Scopes.Count(scope=>!scope.Created);
             if(captured.Selection is null&&importedCount!=1||
@@ -582,6 +582,13 @@ internal static class OverlayBuild
                         field.Type!=pair.Value.Type||field.Kind!=pair.Value.Kind||field.Cardinality!=pair.Value.Cardinality||field.Origin!=pair.Value.Origin))
                     throw new InvalidDataException("Confirmed effective schema inheritance differs");
             }
+            // The independent final reconstruction must still describe
+            // exactly the same live property contracts, not just compatible
+            // CLR primitives or a saved declaration's default value.
+            foreach(var confirmed in graphs.Where(graph=>graph.PropertyContracts is not null))
+                if(!System.Text.Json.Nodes.JsonNode.DeepEquals(confirmed.PropertyContracts,
+                    RuntimeObjectContracts.ForGraph(snapshot.Registry!,confirmed.Implementation,confirmed.Graph)))
+                    throw new InvalidDataException("Reconstructed native property contract differs");
             RegistryValidation.Validate(snapshot.Registry!, target);
             if(packageDirectory is not null)
             {
