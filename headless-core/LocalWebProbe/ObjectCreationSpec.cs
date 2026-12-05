@@ -196,6 +196,11 @@ internal sealed class ObjectCreationSpec
     bool ImportedPresence(string key)=>IsPresence(key)&&importedDeletable.Contains(Id(key))&&
         importedConsumers[Id(key)].Id==SchemaFor(key);
     public bool ImportedObject(string id)=>importedConsumers.ContainsKey(id);
+    // Only already captured, primitive, direct native consumers are
+    // candidates. The separate closed declaration proof checks the
+    // complete incoming declaration graph and manifest roots.
+    public IEnumerable<(string Schema,string[] Members)> NativeGroupCandidates()=>
+        importedSchemas.Values.Select(schema=>(schema.Id,schema.Members.ToArray()));
     public string[] ImportedDeleted(RevisionJournal journal)=>importedSchemas.Values.SelectMany(schema=>
         SchemaViewFor("field:"+schema.Name+":_",journal)!.Deleted??[]).Order(StringComparer.Ordinal).ToArray();
     // Bind the parsed proof to the actual published writable scalar projection.

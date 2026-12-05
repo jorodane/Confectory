@@ -31,6 +31,38 @@ internal sealed class SemanticDeclarationCreation
     sealed record RetiredBundle(string Root,RevisionTarget[] Targets,long Revision,string Author);
     readonly Dictionary<string,RetiredBundle> bundles=new(StringComparer.Ordinal);
     readonly Dictionary<long,RetiredBundle> bundlesByRevision=[];
+    // Closed, captured ownership groups use the same presence targets
+    // and accepted-frame inverse index as native semantic subtrees.
+    readonly Dictionary<string,string[]> nativeGroups=new(StringComparer.Ordinal);
+    readonly Dictionary<string,(string Code,string[] Ids)> nativeBlockers=new(StringComparer.Ordinal);
+    public bool NativeCandidate(string id)=>nativeGroups.ContainsKey(id)||nativeBlockers.ContainsKey(id);
+    public (string Code,string[] Ids)? NativeBlocker(string root)
+    {
+        if(nativeBlockers.TryGetValue(root,out var blocked))return blocked;
+        if(!nativeGroups.TryGetValue(root,out var members)||!Present(root))return null;
+        var retired=members.Where(individuallyRetired.Contains).ToArray();
+        if(retired.Length!=0)return ("native_member_retired",retired);
+        var references=members.Where(id=>objectCreation?.Lifetime?.HasIncoming(id)==true).ToArray();
+        if(references.Length!=0)return ("native_reference_in_use",references);
+        var views=members.SelectMany(id=>nativeViews?.ActiveBindingsFor(id)??[]).Distinct(StringComparer.Ordinal).ToArray();
+        if(views.Length!=0)return ("native_active_view",views);
+        return null;
+    }
+    readonly HashSet<string> nativeMembers=new(StringComparer.Ordinal),individuallyRetired=new(StringComparer.Ordinal);
+    ObjectCreationSpec? objectCreation;
+    NativeViewSettings? nativeViews;
+    public void AttachViews(NativeViewSettings views)=>nativeViews=views;
+    public bool HasNativeGroups=>nativeGroups.Count!=0;
+    public bool NativeMember(string id)=>nativeMembers.Contains(id);
+    public bool NativeRoot(string id)=>nativeGroups.ContainsKey(id);
+    public string[] NativeDeleted(RevisionJournal journal)=>nativeMembers.Where(id=>Absent(id,journal)).Order(StringComparer.Ordinal).ToArray();
+    public bool BlocksNativeEdit(RevisionTarget target)
+    {
+        if(NativeMember(target.ObjectId)&&Retired(target.ObjectId))return true;
+        if(objectCreation?.MarkerName(target) is { } key&&
+            nativeGroups.ContainsKey(objectCreation.SchemaFor(key))&&Retired(objectCreation.SchemaFor(key)))return true;
+        return false;
+    }
     public string? UndoRoot(long revision)=>bundlesByRevision.GetValueOrDefault(revision)?.Root;
     readonly HashSet<string> blockedRemoval=new(StringComparer.Ordinal),retired=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> relationCounts=new(StringComparer.Ordinal),folderChildren=new(StringComparer.Ordinal);
@@ -38,7 +70,7 @@ internal sealed class SemanticDeclarationCreation
     bool Present(string id)=>!retired.Contains(id);
     public bool Retired(string id)=>retired.Contains(id);
     public bool GroupedRetired(string id)=>bundles.ContainsKey(id);
-    public bool CanRetirePotential(string id)=>closedRemovalProof&&nodes.ContainsKey(id)&&!blockedRemoval.Contains(id);
+    public bool CanRetirePotential(string id)=>closedRemovalProof&&(nodes.ContainsKey(id)&&!blockedRemoval.Contains(id)||NativeMember(id));
     public bool CanRetireNow(string id)=>CanRetirePotential(id)&&FolderOf(id)==""&&
         relationCounts.GetValueOrDefault(id)==0&&folderChildren.GetValueOrDefault(id)==0&&
         ParentOf(id)==""&&parentChildren.GetValueOrDefault(id)==0;
@@ -56,15 +88,24 @@ internal sealed class SemanticDeclarationCreation
     public static bool GroupShape(IEnumerable<RevisionTarget> targets)
     {
         var items=targets.ToArray();
-        return items.Length>=3&&items[0].FieldId==Presence&&items.Count(t=>t.FieldId==Presence)>=2&&items.Any(IsRelation);
+        return items.Length>=2&&items[0].FieldId==Presence&&items.Count(t=>t.FieldId==Presence)>=2&&
+            (items.All(t=>t.FieldId==Presence)||items.Length>=3&&items.Any(IsRelation));
     }
     public (RevisionTarget[] Targets,bool Restore,long? UndoRevision,string? Author)? BundlePlan(string root)
     {
-        if(!closedRemovalProof||!nodes.TryGetValue(root,out var node)||node.Kind!="category")return null;
+        if(!closedRemovalProof||!NativeRoot(root)&&(!nodes.TryGetValue(root,out var node)||node.Kind!="category"))return null;
         if(bundles.TryGetValue(root,out var bundle))
             return bundle.Root==root&&bundle.Targets.Where(t=>t.FieldId==Presence).All(t=>!Present(t.ObjectId)&&CanRetirePotential(t.ObjectId))?
                 (bundle.Targets,true,bundle.Revision,bundle.Author):null;
         if(!Present(root))return null;
+        if(nativeGroups.TryGetValue(root,out var native))
+        {
+            if(native.Any(id=>!Present(id)||individuallyRetired.Contains(id)||objectCreation?.Lifetime?.HasIncoming(id)==true||nativeViews?.HasActiveBinding(id)==true))return null;
+            // Group members are exact admitted declarations, not arbitrary
+            // dependency traversal during Save. Values stay in the same
+            // journal targets, inaccessible to mutation until restoration.
+            return (native.Select(id=>new RevisionTarget(id,Presence)).ToArray(),false,null,null);
+        }
         var members=new HashSet<string>(StringComparer.Ordinal);var stack=new Stack<string>();stack.Push(root);
         while(stack.TryPop(out var id))
         {
@@ -93,10 +134,19 @@ internal sealed class SemanticDeclarationCreation
             !plan.Targets.SequenceEqual(commit.Changes.Select(change=>change.Target)))return false;
         return commit.Changes.All(change=>change.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&change.Value.GetBoolean()==plan.Restore&&
             (state.TryGetValue(change.Target,out var prior)?prior.Version==change.BaseVersion&&prior.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&prior.Value.GetBoolean()!=plan.Restore:
-                !plan.Restore&&change.Target.FieldId==Presence&&change.BaseVersion==0&&!nodes[change.Target.ObjectId].Existing));
+                !plan.Restore&&change.Target.FieldId==Presence&&change.BaseVersion==0&&
+                    (NativeMember(change.Target.ObjectId)||nodes.TryGetValue(change.Target.ObjectId,out var virtualNode)&&!virtualNode.Existing)));
     }
     public bool Overlaps(RevisionTarget left,RevisionTarget right)
     {
+        if(left.FieldId==Presence&&NativeMember(left.ObjectId))
+        {
+            if(left.ObjectId==right.ObjectId)return true;
+            if(objectCreation?.MarkerName(right) is { } key&&
+                (objectCreation.SchemaFor(key)==left.ObjectId||objectCreation.Id(key)==left.ObjectId))return true;
+        }
+        if(right.FieldId==Presence&&NativeMember(right.ObjectId)&&left.FieldId!=Presence)
+            return Overlaps(right,left);
         if(left.FieldId==Presence)return IsMetadata(right)&&
             (left.ObjectId==right.ObjectId||IsRelation(right)&&RelationDestination(right)==left.ObjectId);
         return right.FieldId==Presence&&Overlaps(right,left);
@@ -149,7 +199,7 @@ internal sealed class SemanticDeclarationCreation
         // adjacency starts empty and is indexed by confirmed creation;
         // no edge to an old nonsemantic declaration can be authored here.
         // Avoid walking unrelated declarations in this common project.
-        if(result.nodes.Count==0)return result;
+        if(result.nodes.Count==0&&selection.ObjectSchema!=ObjectCreationSpec.DataScope)return result;
         var admitted=new List<Element>();
         foreach(var (manifest,path) in inputs.CatalogManifests())
         foreach(var locator in manifest.Elements.Values)
@@ -201,7 +251,53 @@ internal sealed class SemanticDeclarationCreation
                     admitted.Any(element=>element.Values.TryGetValue("editorFolder",out var value)&&value.Value.ValueKind==JsonValueKind.String&&value.Value.GetString()==id))
                     result.blockedRemoval.Add(id);
             }
+        if(result.closedRemovalProof&&selection is {Authored:false,ObjectSchema:ObjectCreationSpec.DataScope}&&objects is not null)
+            result.AdmitNativeGroups(project,admitted,objects);
         return result;
+    }
+    void AdmitNativeGroups(Manifest project,List<Element> declarations,ObjectCreationSpec objects)
+    {
+        objectCreation=objects;
+        var inventory=declarations.ToDictionary(e=>e.Id,StringComparer.Ordinal);
+        bool Local(Element e)=>PackPaths.Namespace(e.Id)==project.Namespace;
+        bool NoExtraEdges(Element e)=>e.Parent is null&&e.Modules.Count==0&&e.Includes.Count==0&&e.Requires.Count==0&&e.Defaults.Count==0&&
+            e.Contains.Count==0&&e.Values.Count==0&&e.Options.Count==0&&e.Imports.Count==0;
+        void Add(string root,IEnumerable<string> children)
+        {
+            var ids=children.Order(StringComparer.Ordinal).Prepend(root).ToArray();
+            var set=ids.ToHashSet(StringComparer.Ordinal);
+            if(ids.Length is <2 or >32||ids.Length!=set.Count||ids.Any(id=>!inventory.TryGetValue(id,out var e)||!Local(e)||nativeMembers.Contains(id)))return;
+            var roots=ids.Where(id=>id==objects.Anchor||project.Entry==id||project.Always.Any(edge=>edge.Id==id)||project.Targets.Values.Any(edge=>edge.Id==id)).ToArray();
+            if(roots.Length!=0){nativeBlockers[root]=("native_manifest_root",roots);return;}
+            // All native declaration references are evaluated once at
+            // admission: includes/provides/requires, signatures/imports,
+            // data, fields, ancestry, and manifest roots. No Save scan.
+            var blockers=declarations.Where(e=>!set.Contains(e.Id)&&ids.Any(id=>ObjectCreationSpec.References(e,id)))
+                .Select(e=>e.Id).Order(StringComparer.Ordinal).ToArray();
+            if(blockers.Length!=0){nativeBlockers[root]=("native_dependency",blockers);return;}
+            nativeGroups.Add(root,ids);nativeMembers.UnionWith(ids);
+        }
+        foreach(var (schema,consumers) in objects.NativeGroupCandidates())
+        {
+            var root=inventory[schema];
+            // Primitive data objects and their exact direct schema use
+            // only. Any reference/contract elsewhere vetoes the bundle.
+            if(!NoExtraEdges(root)||root.Uses.Count!=0||root.Provides.Count!=0||
+                consumers.Any(id=>!NoExtraEdges(inventory[id])||inventory[id].Provides.Count!=0))continue;
+            Add(schema,consumers);
+        }
+        foreach(var function in declarations.Where(e=>e.Kind=="function"&&Local(e)&&NoExtraEdges(e)&&e.Uses.Count==0&&e.Provides.Count==1))
+        {
+            if(!function.Provides.TryGetValue(function.Id,out var provide)||!inventory.TryGetValue(provide.Id,out var implementation)||
+                implementation.Kind!="implementation"||implementation.Function!=function.Id||!NoExtraEdges(implementation)||
+                implementation.Uses.Count!=0||implementation.Provides.Count!=0||implementation.Bodies.Count==0||
+                implementation.Bodies.Values.Any(body=>body.SourceKind!="csharp")||function.Signature is null||implementation.Signature is null||
+                function.Signature.Format()!=implementation.Signature.Format())continue;
+            // The established closed-data admission has already proven
+            // every body is a literal return (no arbitrary C# references).
+            // Native function/provider edges are the only internal edges.
+            Add(function.Id,[implementation.Id]);
+        }
     }
     public bool IsKnown(string id)=>nodes.ContainsKey(id);
     // Initial fields are derived solely from approved declaration bytes. Old
@@ -296,7 +392,7 @@ internal sealed class SemanticDeclarationCreation
         originalRelations.GetValueOrDefault(target)==0&&value.ValueKind==JsonValueKind.True&&ValidRelation(target,value);
     public bool ValidMetadata(RevisionTarget target,JsonElement value)
     {
-        if(target.FieldId==Presence)return CanRetirePotential(target.ObjectId)&&!bundles.ContainsKey(target.ObjectId)&&
+        if(target.FieldId==Presence)return CanRetirePotential(target.ObjectId)&&!NativeMember(target.ObjectId)&&!bundles.ContainsKey(target.ObjectId)&&
             value.ValueKind is JsonValueKind.True or JsonValueKind.False&&
             value.GetBoolean()!=Present(target.ObjectId)&&(value.GetBoolean()||CanRetireNow(target.ObjectId));
         if(!Present(target.ObjectId))return false;
@@ -315,7 +411,9 @@ internal sealed class SemanticDeclarationCreation
     public void ObserveApplied(RevisionCommit commit)
     {
         bool creating=Marker(commit.Changes[0].Target) is not null;
-        if(commit.Changes.Length>=3&&commit.Changes[0].Target.FieldId==Presence&&GroupShape(commit.Changes.Select(change=>change.Target)))
+        if(objectCreation?.IsRetirement(commit.Changes[0].Target,commit.Changes[0].Value,out var singleId,out bool singlePresent)==true)
+        {if(singlePresent)individuallyRetired.Remove(singleId);else individuallyRetired.Add(singleId);}
+        if(commit.Changes.Length>=2&&commit.Changes[0].Target.FieldId==Presence&&GroupShape(commit.Changes.Select(change=>change.Target)))
         {
             var presence=commit.Changes.Where(change=>change.Target.FieldId==Presence).ToArray();
             if(commit.Changes[0].Value.GetBoolean())

@@ -36,6 +36,7 @@ internal static class OverlayBuild
             var targetBodies=TargetBodySpec.Admit(baseline.Reconstruction,functions);
             var semantic=SemanticDeclarationCreation.Admit(baseline.Reconstruction,creation,functions);
             var viewSettings=NativeViewSettings.Admit(baseline.Reconstruction);
+            semantic?.AttachViews(viewSettings);
             var projectConfig=ProjectConfiguration.Admit(baseline.Reconstruction);
             var typedData=baseline.TypedData();
             var kinds=KindAuthoring.Admit(baseline,creation,typedData);
@@ -177,7 +178,7 @@ internal static class OverlayBuild
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 
-    internal static void RemoveImportedObjects(string path,Dictionary<string,byte[]> files,string[] deleted,bool semantic=false,bool view=false)
+    internal static void RemoveImportedObjects(string path,Dictionary<string,byte[]> files,string[] deleted,bool semantic=false,bool view=false,bool nativeGroup=false)
     {
         // Private Build tree only. Reconstruct the entire known manifest
         // grammar from the admitted parser model, not a regex or text diff.
@@ -188,8 +189,9 @@ internal static class OverlayBuild
             string prefix=project.Namespace+"::";
             if(!id.StartsWith(prefix,StringComparison.Ordinal)||project.Entry==id||
                 project.Targets.Values.Any(target=>target.Id==id)||
-                !project.Elements.Remove(id[prefix.Length..],out var locator)||(view?locator.Kind!="view":semantic?locator.Kind is not ("category" or "concept"):locator.Kind!="object")||
-                (semantic||view)&&project.Always.Any(reference=>reference.Id==id))
+                !project.Elements.Remove(id[prefix.Length..],out var locator)||(nativeGroup?locator.Kind is not ("object" or "schema" or "function" or "implementation"):
+                    view?locator.Kind!="view":semantic?locator.Kind is not ("category" or "concept"):locator.Kind!="object")||
+                (semantic||view||nativeGroup)&&project.Always.Any(reference=>reference.Id==id))
                 throw new InvalidDataException("Imported object removal registration mismatch");
             string objectPath=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!,locator.Path));
             if(!files.Remove(objectPath,out var bytes)||new Parser(LegacyRead.Decode(bytes),objectPath).ParseElement().Id!=id)
@@ -247,7 +249,7 @@ internal static class OverlayBuild
         bool attachedPictures=approvedResources is not null&&exportDirectory is null;
         if(attachedPictures&&(snapshotApproval is null||resourceRevision!=approvedResources!.Revision||context is not null||interactiveStage))
             throw new InvalidDataException("Exact approved native picture snapshot required");
-        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice,pictureRefs) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
+        var (identity, inputs, values, graphs, count, authoredChanges, additions, creationSpec, createdObjects, importedAdditions, importedDeleted, functionSpec, createdFunctions, targetSpec, specializedBodies, semanticSpec, semanticDeclarations,semanticEdits,semanticDeleted,nativeDeleted,typedEdits,schemaParentEdits,optionalValues,kindDeclarations,contractDeclarations,contractAttachments,contractOverrides,viewEdits,projectConfiguration,configChoice,pictureRefs) = ReadExact(store, revision, (baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation) =>
         {
             var captured = baseline.Reconstruction ?? throw new InvalidOperationException("Approved reconstruction baseline required");
             if (captured.Selection is null ? approval is not null : approval is null || approval != captured.Approval)
@@ -278,7 +280,9 @@ internal static class OverlayBuild
                captured.Selection is { } selection&&((selection.Implementation is null)!=(importedCount==0)))
                 throw new InvalidDataException("Unexpected reconstruction graph");
             var deleted = creation?.ImportedDeleted(journal) ?? [];
-            var deletedIds=deleted.ToHashSet(StringComparer.Ordinal);
+            var semantic=SemanticDeclarationCreation.Admit(captured,creation,functions);
+            var nativeDeleted=semantic?.NativeDeleted(journal)??[];
+            var deletedIds=deleted.Concat(nativeDeleted).ToHashSet(StringComparer.Ordinal);
             var edits = descriptors.Where(pair => !deletedIds.Contains(pair.Key.ObjectId) && pair.Value.Writable && !SemanticDeclarationCreation.IsMetadata(pair.Key) && pair.Key.FieldId!=SchemaParentCatalog.Field && pair.Value.Type is not (TypedDataCatalog.Type or OverlayCompound.Type or AuthoredSourceTarget.Type or SchemaAddTarget.Type or SchemaAddTarget.CreateType or ObjectCreationSpec.Type))
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone(), pair.Value.EnumId,pair.Value.ReferenceSchema,pair.Value.ReferenceKind,pair.Value.Type))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After))
@@ -289,7 +293,7 @@ internal static class OverlayBuild
                 .Where(pair=>!JsonElement.DeepEquals(pair.Before,pair.After))
                 .Select(pair=>(pair.Key.ObjectId,Parent:pair.After.GetString()!,Fields:schemaParents!.Fields(pair.Key.ObjectId))).ToArray();
             var typed=baseline.TypedData();
-            var typedEdits=descriptors.Where(pair=>pair.Value.Type==TypedDataCatalog.Type&&pair.Value.Writable&&typed?.IsPath(pair.Key)!=true)
+            var typedEdits=descriptors.Where(pair=>!nativeDeleted.Contains(pair.Key.ObjectId,StringComparer.Ordinal)&&pair.Value.Type==TypedDataCatalog.Type&&pair.Value.Writable&&typed?.IsPath(pair.Key)!=true)
                 .Select(pair=>(pair.Key,Before:pair.Value.Value,After:(typed?.Project(pair.Key,journal)??journal.Get(pair.Key)).Value.Clone()))
                 .Where(pair=>!JsonElement.DeepEquals(pair.Before,pair.After)).ToArray();
             JsonElement? fixtureCount = captured.Selection is null ? journal.Get(new(ReconstructionInputs.ObjectId, "Count")).Value.Clone() : null;
@@ -298,10 +302,9 @@ internal static class OverlayBuild
             var objects = creation is null ? [] : creation.Created(journal).Select(name => (Name:name, Present:creation.Present(journal,name), Definition:creation.ConfirmedDefinition(journal,name),
                 Values:creation.Present(journal,name)?creation.ObjectFields(journal,name).ToDictionary(field=>field.Name,field=>field.Value.Clone(),StringComparer.Ordinal):new Dictionary<string,JsonElement>(StringComparer.Ordinal))).ToArray();
             var targetBodies=TargetBodySpec.Admit(captured,functions);
-            var semantic=SemanticDeclarationCreation.Admit(captured,creation,functions);
             return (scope, captured, edits, confirmedGraphs, fixtureCount, authored, schemas, creation, objects,
-                creation?.ImportedAdditions(journal).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
-                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice,captured.RigAssets()?.References(journal)??[]);
+                creation?.ImportedAdditions(journal).Where(row=>!deletedIds.Contains(row.Schema)).ToArray() ?? [], deleted, functions, functions?.Created(journal).ToArray()??[],
+                targetBodies,targetBodies?.Created(journal).ToArray()??[],semantic,semantic?.Created(journal).Where(item=>!semantic.Absent(semantic.DeclarationId(item),journal)).ToArray()??[],semantic?.Edits(journal)??[],semantic?.DeletedExisting(journal)??[],nativeDeleted,typedEdits,schemaParentEdits,schemaParents?.ConfirmedValues()??[],kinds?.Created()??[],contracts?.Created()??[],contracts?.Attachments??new Dictionary<string,string>(),contracts?.Overrides??new Dictionary<RevisionTarget,string>(),NativeViewSettings.Admit(captured).Edits(journal),projectConfiguration,configChoice,captured.RigAssets()?.References(journal)??[]);
         },snapshotApproval,exportDirectory is null&&!attachedPictures?null:(directory,baseline,scope)=>{
             if(!attachedPictures&&(baseline.CreatorHash is not null||baseline.DurableCollaboration))throw new InvalidOperationException("Creator-enrolled export requires a separate explicit authority protocol");
             if(approvedResources is not null)
@@ -348,6 +351,7 @@ internal static class OverlayBuild
             bool dataLifetime=inputs.Selection?.ObjectSchema==ObjectCreationSpec.DataScope;
             if(importedDeleted.Length!=0&&!dataLifetime)RemoveImportedObjects(manifest,files,importedDeleted);
             if(semanticDeleted.Length!=0)RemoveImportedObjects(manifest,files,semanticDeleted,semantic:true);
+            if(nativeDeleted.Length!=0)RemoveImportedObjects(manifest,files,nativeDeleted,nativeGroup:true);
             foreach (var edit in values)
             {
                 var read = new LegacyRead(manifest, rawReader: ReadCaptured);
@@ -542,7 +546,7 @@ internal static class OverlayBuild
                         !LegacyTypedDataEdit.Same(actual,SchemaContracts.FromTransport(native.Value,edit.Key.ObjectId))))
                     throw new InvalidDataException("Reconstructed typed value or local override differs");
             }
-            foreach(string id in importedDeleted)
+            foreach(string id in importedDeleted.Concat(nativeDeleted))
                 if(snapshot.Snapshot.Elements.Any(row=>row.Declaration.Id==id))
                     throw new InvalidDataException("Removed imported object was reconstructed");
             foreach(var item in importedAdditions)

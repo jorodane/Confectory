@@ -25,6 +25,9 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
     public bool Overlaps(RevisionTarget left,RevisionTarget right)=>Claims(left).Intersect(Claims(right)).Any();
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
+        if(semantic?.HasNativeGroups==true&&
+            !(commit.Changes[0].Target.FieldId==SemanticDeclarationCreation.Presence&&SemanticDeclarationCreation.GroupShape(commit.Changes.Select(change=>change.Target)))&&
+            commit.Changes.Any(change=>semantic.BlocksNativeEdit(change.Target)))return false;
         if(views?.IsCreation(commit)==true||views is not null&&commit.Changes.Any(change=>views.Target(change.Target)))return views.ValidateCommit(commit,state,objects);
         if(contracts?.Handles(commit)==true)return contracts.ValidateCommit(commit,state);
         if(functions?.IsReorder(commit.Changes[0].Target)==true)return blueprints?.ValidReorderReceipt(commit,state)==true;

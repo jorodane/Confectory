@@ -229,6 +229,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             kinds=KindAuthoring.Admit(baseline,creation,typedData);
             contracts=ContractAuthoring.Admit(baseline,creation,typedData,semantic);
             if(contracts is not null)functions?.AttachNominalTypes(contracts.FunctionType);
+            semantic?.AttachViews(catalog.ViewSettings);
             reservations=new(creation,functions,semantic,kinds,contracts,blueprints,catalog.ViewSettings);
             var ids = objectFields.Keys.ToArray();
             if(semantic is not null)
@@ -387,9 +388,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(document is not null&&journal.Contains(new(document.Function,"$contract"))&&
             FunctionCreation.ParseSignature(document.Function,journal.Get(new(document.Function,"$contract")).Value.GetString()!) is { } current)
             document=document with {Signature=current.Format(),Inputs=current.Args.ToArray(),ReturnType=current.Return};
-        string[] extra=FullRole(role)&&role.Write?(new[]{contracts?.Anchor==id?"create-contract":null,kinds?.Anchor==id?"create-kind":null,catalog.ViewSettings.Anchor==id?"create-view":null}).OfType<string>().ToArray():[];
+        string[] extra=FullRole(role)&&role.Write?(new[]{contracts?.Anchor==id?"create-contract":null,kinds?.Anchor==id?"create-kind":null,catalog.ViewSettings.Anchor==id?"create-view":null,
+            semantic?.NativeCandidate(id)==true?"inspect-native-group":null}).OfType<string>().ToArray():[];
         if(FullRole(role)&&journal.LatestWorker(id) is { } last)entry=entry with{ResponsibleHelper=last.Origin.Helper,WorkerRevision=last.Revision};
-        entry=entry with {Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Length>0,Document=document,DisplayName=catalog.ViewSettings.Title(id),ViewTarget=catalog.ViewSettings.Eligible(id)};
+        entry=entry with {Operations=[..entry.Operations,..extra],CanWrite=entry.CanWrite||extra.Any(operation=>operation!="inspect-native-group")||role.Write&&semantic?.NativeRoot(id)==true,Document=document,DisplayName=catalog.ViewSettings.Title(id),ViewTarget=catalog.ViewSettings.Eligible(id)};
         entry=entry with {Folder=catalog.VisibleRelation(id,"editor-folder",role.Read.Contains),
             Parent=catalog.VisibleRelation(id,"extends",role.Read.Contains),
             Schema=schema is not null&&role.Read.Contains(schema)?schema:null};
@@ -694,7 +696,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
-                contextActions=homeApproval is not null&&FullRole(role)&&role.Write&&!role.Participant?catalog.ContextActions(role.Read.Contains):[],
+                contextActions=homeApproval is not null&&FullRole(role)&&role.Write&&!role.Participant?catalog.ContextActions(id=>role.Read.Contains(id)&&semantic?.Retired(id)!=true):[],
                 projectViews=integrated&&!role.Scoped?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
                 functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }
@@ -780,6 +782,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             .Concat((creation?.AffectedFields(target,journal)??[]).Select(item=>new TargetBasis(item.ObjectId,item.FieldId,creation!.AffectedVersion(target,item,journal))));
         if(target.FieldId==SemanticDeclarationCreation.Presence&&semantic?.HasPresence(target.ObjectId)==true)
             ordinary=ordinary.Concat(journal.Targets(target.ObjectId).Where(SemanticDeclarationCreation.IsMetadata).Where(item=>item!=target)
+                .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Get(item).Version)));
+        if(target.FieldId==SemanticDeclarationCreation.Presence&&semantic?.NativeMember(target.ObjectId)==true)
+            ordinary=ordinary.Concat(journal.Targets(target.ObjectId).Where(item=>item!=target)
                 .Select(item=>new TargetBasis(item.ObjectId,item.FieldId,journal.Get(item).Version)));
         if(typedData?.IsGrouped(target)==true)
             ordinary=ordinary.Concat(typedData.Related(target).Append(target)
@@ -950,14 +955,18 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Json(new{id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation=Array.Empty<object>(),fields=authorized});
         }
         if(journal.IsUncertain)return Results.Conflict(new {error="Stored state uncertain"});
-        if(!CatalogContains(input.Id))return Results.Conflict(new {error="Object removed",code="object_removed"});
+        if(!CatalogContains(input.Id)||session.Role.Scoped&&semantic?.NativeMember(input.Id)==true&&semantic.Retired(input.Id))
+            return Results.Conflict(new {error="Object removed",code="object_removed"});
         var navigation=catalog.Navigation(input.Id,session.Role.Read.Contains);
         if(catalog.ReadDefinition(input.Id) is { } definition&&!objectFields.ContainsKey(input.Id))
         {
-            if(integrated && input.SchemaVersion==definition.Version && catalog.IsSchema(input.Id))
+            if(integrated && input.SchemaVersion==definition.Version && catalog.IsSchema(input.Id)&&semantic?.NativeMember(input.Id)!=true)
                 return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,schemaVersion=definition.Version});
-            return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields=new Dictionary<string,object>{
-                ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}}});
+            var projected=new Dictionary<string,object>{
+                ["$definition"]=new {definition.Version,definition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null}};
+            if(FullRole(session.Role)&&semantic?.NativeMember(input.Id)==true)
+                projected.Add(SemanticDeclarationCreation.Presence,NativeGroupPresence(session,input.Id));
+            return Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields=projected});
         }
         var fields=objectFields[input.Id].Where(field=>CanReadField(session.Role,new(input.Id,field.Name))&&
             (functions?.ImportName(new(input.Id,field.Name)) is null||FullRole(session.Role))).ToDictionary(field=>field.Name, field=>
@@ -1042,6 +1051,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var saved=journal.Get(target);
                 fields.Add(target.FieldId,new {saved.Version,saved.Value,type="bool",canWrite=session.Role.Write&&semantic.CanEditRelation(target),graph=(object?)null});
             }
+        if(FullRole(session.Role)&&semantic?.NativeMember(input.Id)==true)
+            fields.Add(SemanticDeclarationCreation.Presence,NativeGroupPresence(session,input.Id));
         if(semantic?.IsKnown(input.Id)==true)
         {
             if(catalog.ReadDefinition(input.Id) is { } semanticDefinition)
@@ -1462,7 +1473,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     bool CallVisible(string graph,string feature)=>roles.Values.Where(role=>role.Read.Contains(graph))
         .All(role=>role.Read.Contains(feature));
 
-    bool MayWrite(Session s,RevisionTarget t)=>blueprints.PropertyChangeAllowed(t)&&(!catalog.ViewSettings.Target(t)||catalog.ViewSettings.CanEdit(t))&&s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
+    bool MayWrite(Session s,RevisionTarget t)=>(semantic?.BlocksNativeEdit(t)!=true||t.FieldId==SemanticDeclarationCreation.Presence)&&
+        (t.FieldId!=SemanticDeclarationCreation.Presence||semantic?.NativeMember(t.ObjectId)!=true||semantic.NativeRoot(t.ObjectId))&&blueprints.PropertyChangeAllowed(t)&&(!catalog.ViewSettings.Target(t)||catalog.ViewSettings.CanEdit(t))&&s.Role.Write&&s.Role.Read.Contains(t.ObjectId)&&CanReadField(s.Role,t)&&
         (contracts?.IsAttachment(t)!=true||contracts.CanAttach(t))&&
         (contracts?.CanEdit(t)!=false)&&
         (functions?.IsContractEdit(t)!=true||functions.CanEvolve(t))&&
@@ -1654,6 +1666,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
         .SelectMany(item=>Basis(new(item.Id,item.Field))).ToArray();
     bool CurrentTableTarget(Session author,RevisionTarget target,bool containsRoot)=>typedData?.IsGroup(target)==true?
         TableRootTarget(author,target):IndependentTableTarget(author,target)&&(!containsRoot||typedData?.MixedScalar(target)==true);
+    object NativeGroupPresence(Session session,string id)
+    {
+        var target=new RevisionTarget(id,SemanticDeclarationCreation.Presence);
+        var saved=journal.Contains(target)?journal.Get(target):new RevisionValue(0,JsonSerializer.SerializeToElement(true));
+        return new{saved.Version,saved.Value,type="bool",canWrite=session.Role.Write&&semantic!.NativeRoot(id),graph=(object?)null};
+    }
     bool StructuralTargets(TargetBasis[] group)=>SemanticDeclarationCreation.GroupShape(group.Select(item=>new RevisionTarget(item.Id,item.Field)));
     GroupUndoPlan? StructuralPlan(Session author,string root)
     {
@@ -1670,7 +1688,25 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult SemanticGroupPlan(Session author,string id)
     {
         if(!FullRole(author.Role)||!author.Role.Write||!author.Role.Read.Contains(id))return Results.StatusCode(403);
-        if(StructuralPlan(author,id) is not { } plan)return Results.Conflict(new{error="No exact eligible contained declaration group",code="semantic_dependency"});
+        if(StructuralPlan(author,id) is not { } plan)
+        {
+            if(semantic?.NativeBlocker(id) is { } blocked)
+            {
+                var visible=blocked.Ids.Where(author.Role.Read.Contains).ToArray();
+                string names=string.Join(", ",visible.Take(16).Select(subject=>Describe(author.Role,subject).DisplayName??subject.Split("::")[^1]));
+                string reason=blocked.Code switch
+                {
+                    "native_active_view"=>"Confirmed View still uses a member",
+                    "native_member_retired"=>"Restore independently retired consumers first",
+                    "native_manifest_root"=>"Project entry, always, target or command anchor cannot be removed",
+                    "native_reference_in_use"=>"Confirmed native reference still uses a member",
+                    _=>"Native contract or declaration is referenced outside the group"
+                };
+                return Results.Conflict(new{error=reason+(names.Length>0?": "+names:"")+(visible.Length>16?" …":""),code=blocked.Code,
+                    blockers=visible.Take(64).ToArray(),blockerCount=visible.Length});
+            }
+            return Results.Conflict(new{error="No exact eligible contained declaration group",code="semantic_dependency"});
+        }
         return Results.Json(new{targets=plan.Targets,basis=plan.Basis,undoRevision=semantic!.BundlePlan(id)!.Value.UndoRevision,
             values=plan.Inverse.Select(c=>c.Value).ToArray()});
     }
@@ -1790,8 +1826,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(input.SaveGroup is not null)return ProposeTableGroup(author,input);
         if(input.UndoRevision is not null)return Results.BadRequest(new{error="Undo requires a native group"});
         var target=new RevisionTarget(input.Id,input.Field);
-        if(author.Role.Write&&CanReceive(author.Role,target)&&target.FieldId==SemanticDeclarationCreation.Presence&&semantic?.GroupedRetired(target.ObjectId)==true)
-            return Results.Conflict(new{error="Restore the exact confirmed declaration group from its root",code="semantic_group_restore"});
+        if(author.Role.Write&&CanReceive(author.Role,target)&&target.FieldId==SemanticDeclarationCreation.Presence&&(semantic?.GroupedRetired(target.ObjectId)==true||semantic?.NativeMember(target.ObjectId)==true))
+            return Results.Conflict(new{error="Use the exact native declaration group command from its root",code="semantic_group_restore"});
+        if(author.Role.Write&&CanReceive(author.Role,target)&&semantic?.BlocksNativeEdit(target)==true)
+            return Results.Conflict(new{error="Restore the complete native declaration group before editing",code="semantic_group_restore"});
         if(author.Role.Write&&CanReceive(author.Role,target)&&!blueprints.PropertyChangeAllowed(target))
             return Results.Conflict(new{error="Native property contract requires explicit dependency migration; current inputs retained",code="property_contract_migration_required"});
         if(!MayWrite(author,target))return Results.StatusCode(403);
@@ -1851,7 +1889,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&(p.SaveGroup is { } group?CurrentTableGroup(p.Author,group,p.Basis)&&(p.UndoRevision is not { } undo||UndoPlan(p.Author,undo) is { } inverse&&inverse.Targets.SequenceEqual(group)&&inverse.Basis.SequenceEqual(p.Basis)):Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&(p.SaveGroup is { } group?CurrentTableGroup(p.Author,group,p.Basis)&&(p.UndoRevision is not { } undo||UndoPlan(p.Author,undo) is { } inverse&&inverse.Targets.SequenceEqual(group)&&inverse.Basis.SequenceEqual(p.Basis)):Version(p.Target)==version && semantic?.BlocksNativeEdit(p.Target)!=true && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
         blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
         (p.WorkerReview?.Proposal.Group is not null?workerReviews.ContainsKey(p.WorkerReview.Id)&&CurrentWorker(p.WorkerReview.Proposal,p.WorkerReview.Deltas):Affected(p.Target).SequenceEqual(p.Affected)) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null));
@@ -2252,6 +2290,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         Emit(recipient,member.Target,new{kind="semantic-presence",id=who,present=member.Value.GetBoolean()});
                         Emit(recipient,member.Target,new{kind="navigation-updated",id=who,entry=Describe(recipient.Role,who),navigation=catalog.Navigation(who,recipient.Role.Read.Contains)});
                     }
+                // A restricted observer that already knows a member
+                // receives only its own scoped refresh, never the bundle.
+                foreach(var member in requested.Where(c=>c.Target.FieldId==SemanticDeclarationCreation.Presence&&semantic?.NativeMember(c.Target.ObjectId)==true))
+                    foreach(var recipient in sessions.Values.Where(s=>s.Role.Scoped&&s.Role.Read.Contains(member.Target.ObjectId)&&!CanReceive(s.Role,member.Target)))
+                        Emit(recipient,member.Target,new{kind="scope-refresh",id=member.Target.ObjectId});
             }
             var confirmations=new List<object>();
             foreach(var change in requested)
@@ -3155,7 +3198,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var role=roles[Tokens["writerA"]];
             if(request.Selection.Length>32||request.Selection.Any(id=>id is null||!role.Read.Contains(id)||!CatalogContains(id)||Describe(role,id).Kind!="object"))
                 throw new InvalidOperationException("Context selection is unavailable");
-            var action=catalog.ContextActions(role.Read.Contains).SingleOrDefault(item=>item.Owner==request.Owner&&item.Function==request.Function&&item.Provider==request.Provider)
+            var action=catalog.ContextActions(id=>role.Read.Contains(id)&&semantic?.Retired(id)!=true).SingleOrDefault(item=>item.Owner==request.Owner&&item.Function==request.Function&&item.Provider==request.Provider)
                 ??throw new InvalidDataException("Registered context action required");
             var normalized=action.Normalize(request);
             for(int i=0;i<action.Inputs.Length;i++)

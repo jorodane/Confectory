@@ -6,7 +6,7 @@ internal static class AcceptanceGroups
     {
         ["workflow"]=["new-project","local-authoring-journey","project-home","editor-example","local-launch"],
         ["workspace"]=["local-workspace","history-workspace","functional-workspace","instant-table","floating-blueprint","workspace-3d","finder-context","project-views","compiled-element-view","view-lifecycle","private-draft-recovery"],
-        ["data"]=["integrated","schema-scopes","object-scopes","closed-lifecycle","imported-lifecycle","reference-lifetime","pair-reuse","semantic-navigation","semantic-creation","semantic-metadata","semantic-relationships","semantic-lifecycle","semantic-group","semantic-inheritance"],
+        ["data"]=["integrated","schema-scopes","object-scopes","closed-lifecycle","imported-lifecycle","reference-lifetime","pair-reuse","semantic-navigation","semantic-creation","semantic-metadata","semantic-relationships","semantic-lifecycle","semantic-group","native-declaration-groups","semantic-inheritance"],
         ["types"]=["nominal","wide-data","typed-relationships","structured-data","compound-paths","fixed-typed-creation","nominal-authoring","contract-authoring","schema-inheritance","active-schema-inheritance"],
         ["functions"]=["approved-base","legacy-authored","target-dependencies","function-variants","typed-calls","function-evolution","connected-contract-migration","incremental-pack-build","development-function-build","development-function-invalidation"],
         ["blueprints"]=["nested-compound","serial-lifecycle","native-relocation","branch-transfer","cross-private-copy","created-blueprints","native-branch","native-io","imported-storage","imported-control-flow","local-lifecycle","flow-routes","execution-enum-lifecycle","set-cells"],

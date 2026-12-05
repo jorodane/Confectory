@@ -84,6 +84,8 @@ internal sealed class NativeViewSettings
     public bool Target(RevisionTarget target)=>initial.ContainsKey(target.ObjectId)&&
         (target.FieldId is Field or TargetField||target.FieldId==Presence&&HasPresence(target.ObjectId));
     public bool Present(string id)=>!retired.Contains(id);
+    public string[] ActiveBindingsFor(string id)=>bindings.Values.Where(binding=>Present(binding.View.Id)&&binding.Target==id).Select(binding=>binding.View.Id).ToArray();
+    public bool HasActiveBinding(string id)=>bindings.Values.Any(binding=>Present(binding.View.Id)&&binding.Target==id);
     public string? TemplateId(string id)=>bindings.GetValueOrDefault(id)?.Template?.Id;
     public string? BoundTarget(string id)=>bindings.GetValueOrDefault(id)?.Target;
     public bool Created(string id)=>created.Contains(id);
@@ -151,6 +153,8 @@ internal sealed class NativeViewSettings
     }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state,ObjectCreationSpec? objects=null)
     {
+        if(commit.Changes.Any(change=>change.Target.FieldId==SemanticDeclarationCreation.Presence&&
+            change.Value.ValueKind==JsonValueKind.False&&HasActiveBinding(change.Target.ObjectId)))return false;
         if(objects is not null&&commit.Changes.Any(change=>objects.IsRetirement(change.Target,change.Value,out var id,out bool present)&&!present&&bindings.Values.Any(binding=>Present(binding.View.Id)&&binding.Target==id)))return false;
         if(IsCreation(commit))return Plan(commit.Changes[0].Target,commit.Changes[0].Value,state.ContainsKey) is { } expected&&expected.Length==commit.Changes.Length&&
             expected.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
@@ -174,6 +178,9 @@ internal sealed class NativeViewSettings
                 else if(change.Target.FieldId==TargetField)bindings[change.Target.ObjectId]=bindings[change.Target.ObjectId] with{Target=change.Value.GetString()!};
                 else if(change.Value.GetBoolean())retired.Remove(change.Target.ObjectId);else retired.Add(change.Target.ObjectId);
             }
+            if(change.Target.FieldId==SemanticDeclarationCreation.Presence&&knownObjects.Contains(change.Target.ObjectId)&&
+                change.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {if(change.Value.GetBoolean())activeObjects.Add(change.Target.ObjectId);else activeObjects.Remove(change.Target.ObjectId);}
             if(objects?.IsRetirement(change.Target,change.Value,out var id,out bool present)==true&&knownObjects.Contains(id))
             {if(present)activeObjects.Add(id);else activeObjects.Remove(id);}
         }
