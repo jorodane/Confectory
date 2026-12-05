@@ -76,7 +76,7 @@ sealed partial class Scenarios
             await Rebut(q,p,graph,receiver,graph,receiver,store);
             await p.Button(graph,receiver,"초안 취소");await q.Button(graph,receiver);
             await r.Confirm(graph,receiver,alternate);await q.Confirm(graph,receiver,alternate);
-            await ProposeRefusal(p,owner,"schema:field:Vitals:Unsafe",0,403);
+            await ProposeRefusal(p,owner,"schema:field:Vitals:Unsafe",0,409,"property_contract_migration_required");
             await p.Save(owner,"health","1234",1234);await r.Confirm(owner,"health",1234);
             await TargetOnly(p);await TargetOnly(q);That(Frames(store).Count==4,"Expected exactly four independent durable edits");Same(source,original);
             if(server.Trace is { } trace)

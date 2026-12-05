@@ -65,7 +65,7 @@ the previous narrow scope's evidence and regression are known.
 | A08 functions, contracts, provider/module — CONTRACT01/02, MODULE01/02, V666 retained callers | Partial: primitive typed local function/common implementation, target variants, existing typed nominal enum/struct/interface, real module/provider in standalone core. New native Kind declarations with stable ID reservation and display-only reorder/rename preserve generated CLR enum source; additive member growth keeps all existing IDs/numbers/CLR identity and is materialized at explicit Build. | Incremental shared contract/provider editing, function contract change with existing caller/rebind, module include/require/default/explicit and inherited provider selection, reference/return/out/ref semantics; actual final/partial Compile tests. |
 | A09 compile/build/cache — TARGET01 TOOL01 GRAPH01 CACHE01 | Partial: explicit per-function compile incl supported Blueprint closure, target/fallback, last-good on failure, final legacy Builder on private confirmed tree. | General per-function selected-target dependency closure with incremental contract reuse; full final Pack artifact strategy/reuse; native dependency/target handling, source approval, runtime package boundaries. Do not claim final rebuild cost is ordinary Save cost. |
 | A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs and actual Build. | Existing complete graph profile: branch/switch/loop where supported, move/drag between eligible scopes and branch transfer, composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
-| A11 Blueprint property and native ABI — V666 fields, nested property review | Partial: standalone and integrated actual native ObjectModel property read/set/ref graph execution for supported primitive single fields; integrated exact typed root property input rebinding and source edits, independent journal targets, descriptor dependency guard and source-offline explicit Build. Native switch enum member add/remove with exact body reapplication, dynamic case ports and grouped Undo verified. | Node-time property receivers/field identities, typed storage/multi/compound/list, native contract and special pins, retained C# boxes/copy/forwarding/all target contexts, async execution/branch parity. Reuse original Builder and exact type contracts. |
+| A11 Blueprint property and native ABI — V666 fields, nested property review | Partial: standalone and integrated actual native ObjectModel property read/set/ref graph execution for supported primitive single/array and native compound/compound-array read/set, original primitive single mutable ref; integrated native root property lifecycle and exact typed property input rebinding and source edits, independent journal targets, descriptor dependency guard and source-offline explicit Build. Native switch enum member add/remove with exact body reapplication, dynamic case ports and grouped Undo verified. | Node-time property receivers/field identities, typed storage/multi/compound/list, native contract and special pins, retained C# boxes/copy/forwarding/all target contexts, async execution/branch parity. Reuse original Builder and exact type contracts. |
 | A12 definition source/text, local history — V2 text recovery, V536 mixed Save | Partial: actual C# body and node text edits, invalid text accepted, explicit build failure retains prior artifact; checksum/replay and passive history. | Complete raw declaration editing with exact semantic delta, mixed owner/header/body/field atomic commit, rename/rebind, durable Undo/redo, unsaved/session recovery. Own local Save never invokes Review. |
 | A13 runtime instances and mods — ObjectModel, runtime-base, MOD_EXTENSION_BOUNDARY | Partial: standalone precompiled behavior and separate data instances, real typed CLR contracts, explicit Build/Run; actual original Stage/RuntimeBase pack instance lifecycle in approved native Build/Run, bounded interactive native scalar Stage controls, exact two-epoch transition, explicit native fixed-step scheduling, non-owning model observation and read-only Stage composition metadata; metadata records no mod loader. | General runtime owner/instance APIs and interactive stage/View lifecycle, object reference binding, mod enable/opt-in boundary; extend only settled mod policies. Threading/async/ABI and lifetime require original semantics. |
 | A14 runtime/build target packs and actual device execution — project-execution, frame-control, render-input, BaseUI, window, physics, audio | Open reconstructed integration; legacy pack/example evidence exists, not automatically ported. | Generic engine authoring and real target run with inputs/outputs, frame control, owner cleanup, 2D physics, rig/motion, audio/render surface, platform-specific targets and native display. Build artifacts separate from edit. |
@@ -2881,3 +2881,42 @@ Focused final-source Linux verification (implementation
   win-x64 cross-builds all succeeded, zero warning/error; exact final
   build log `/tmp/confectory-winx64-native-property-T33Jiqkq.log`.
   Native Windows execution and external AI were not performed.
+
+### Native property lifecycle and native value coverage (A11)
+
+The admitted property graphs now support exact native read, set and
+ref creation at eligible original root next-edges. Each slot reserves
+one stable property cell ID, derives owner/field/hash and type from
+the captured canonical RuntimeObjectContracts, uses an existing
+declared ObjectModel accessor and explicit compatible runtime
+feature-input bindings. No source files or new runtime ABI are
+created. Existing and inserted cells may be deleted only with
+one exact next-in/next-out pair and no existing graph consumer.
+Undo restores the actual latest confirmed property node and edges,
+including subsequent receiver binding changes; no ID reuse for a
+different contract. Structural changes use a single confirmed
+journal operation and conservative property graph dependency basis;
+peer drafts receive only target/version metadata before submission.
+Individual property input edits remain independent where safe.
+Dynamic active property arguments project only after confirmed Save.
+
+A separate actual native fixture uses a primitive int array, a
+distinct native Information struct, and an array of that struct.
+Read/Set use the native exact CLR and ObjectModel type checks.
+Runtime results 30 -> 26 -> 30 on compound setter removal and Undo,
+with both arrays preserving identity; wrong array element type and
+same-shaped distinct struct are refused. Array-ref and wrong
+nominal binding are rejected at admission. Actual declaration
+array and named compound member edits remain separate from runtime
+values. General bool/int/long/string arrays and native supported
+struct/struct arrays are admitted; mutable RefCell remains the
+original single bool/int/long subset.
+
+No automatic owner/schema/pack migration is inferred; unsupported
+structural dependency changes produce an explicit migration-required
+diagnostic and leave confirmed state unchanged. Original native
+lowering and independent explicit Build checks remain authoritative.
+Remaining property authoring: nested and branch edge positions,
+new output-consumer binding, broader native reference/function/
+enum field kinds, arbitrary new owner/accessor selection, explicit
+verified contract migration, and unrestricted graph structural forms.

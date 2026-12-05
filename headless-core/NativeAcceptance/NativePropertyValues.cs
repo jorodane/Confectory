@@ -4,7 +4,7 @@ sealed partial class Scenarios
 {
     public async Task NativePropertyValues()
     {
-        const string graph="Integrated.Values::EvaluateBody",presence="$property-presence:set_detail";
+        const string graph="Integrated.Values::EvaluateBody",owner="Integrated.Values::Monster",presence="$property-presence:set_detail";
         string source=Path.Combine(tools.Root,"native-property-values"),store=source+"-store";
         await tools.Emit(source,"--emit-overlay-native-property-value-fixture");var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         foreach(bool arrayRef in new[]{true,false})
@@ -30,6 +30,10 @@ sealed partial class Scenarios
             await p.Wait(Page.State(graph,"$graph")+".saved.graph.nodes.some(n=>n.id==='read_samples'&&n.signature.return==='int[]')");
             That((await p.Eval("windows.get("+J(graph)+").card.querySelector('[data-cell-id=read_detail]').textContent.includes('Confectory.Information.')"))!.GetValue<bool>(),"Nominal property signature not displayed");
             await p.Wait(Page.State(graph,presence)+"?.input.options.length===2");
+            await p.Open(owner);
+            await p.Confirm(owner,"$path:detail/n",Datum(true,"5"));
+            await p.Save(owner,"$path:detail/n","123",Datum(true,"123"));
+            await p.Save(owner,"$data:samples","[88,89]",Datum(true,"[88,89]"));
         }
         await Run(30,7);
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
@@ -45,6 +49,6 @@ sealed partial class Scenarios
         }
         Same(source,original);Directory.Move(source,source+"-offline");await Run(30,7);
         Same(source+"-offline",original);
-        pass("native primitive array and compound struct/struct-array property read/set, actual exact CLR nominal identity and reference-preserving arrays, unsupported array ref and same-shape wrong struct refusal, integrated deletion/Undo and source-offline Build");
+        pass("native primitive array and compound struct/struct-array property read/set, actual exact CLR nominal identity and reference-preserving arrays, unsupported array ref and same-shape wrong struct refusal, integrated declaration data isolation, deletion/Undo and source-offline Build");
     }
 }

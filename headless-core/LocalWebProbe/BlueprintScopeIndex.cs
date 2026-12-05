@@ -70,8 +70,17 @@ internal sealed class BlueprintScopeIndex
                 foreach(var owner in contract["lineage"]!.AsArray())
                 {
                     string id=owner!.GetValue<string>();propertyDependencies.Add(id);
-                    foreach(var field in contract["fields"]!.AsArray().Where(row=>row?["kind"]?.ToString()=="general"&&row?["cardinality"]?.ToString()=="single"))
-                        propertyData.Add(new(id,field!["name"]!.GetValue<string>()));
+                    foreach(var field in contract["fields"]!.AsArray().Where(row=>row is not null&&ObservedBlueprint.SupportedPropertyField(row)))
+                    {
+                        string name=field!["name"]!.GetValue<string>();
+                        propertyData.Add(new(id,name));
+                        // Exact admitted declaration-data targets only.
+                        // Native typed root/member validators still own
+                        // individual values and grouped path consistency.
+                        foreach(var key in byObject[id].Where(key=>key.FieldId==TypedDataCatalog.Prefix+name||
+                            key.FieldId.StartsWith(TypedDataCatalog.PathPrefix+name+"/",StringComparison.Ordinal)))
+                            propertyData.Add(key);
+                    }
                 }
             }
         }

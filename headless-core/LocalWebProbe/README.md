@@ -5727,3 +5727,51 @@ edit nested argument bindings, or migrate dependent schemas and
 objects. Existing nested property topology can be imported/lowered
 but is not structural-editable. No generic live handle exposure,
 instance persistence, automatic execution or new runtime ABI.
+
+#### Native property cell lifecycle and compound/array values
+
+The subsequent bounded property editor extends the above root scope
+without changing graph grammar or the ObjectModel ABI. An original
+eligible `next` edge has one stable generated property cell identity.
+An explicit selection uses an already admitted owner/field/hash,
+an already declared canonical accessor, and existing compatible
+feature inputs for the receiver and (for Set) value. It inserts the
+actual native cell and splits the original execution connection.
+No new implicit import, unknown owner, declaration-to-instance
+conversion or authored source file is introduced. Existing property
+cells can be removed when a single exact next-in/next-out pair
+can be bridged and no graph binding, local, exit or nested consumer
+still refers to that cell. Inserted cells use the same exact deletion
+proof. A removal retains the latest confirmed native node and
+execution edges; Undo restores that exact identity, including a
+subsequently edited receiver, if its bypass edge still exists.
+An insertion slot cannot later reuse its stable ID for a different
+contract. Repeated delete/Undo is allowed.
+
+Each structural action is one confirmed journal operation. Its
+conservative property-graph dependency basis is target-only in
+preflight, including property input bindings. Client-local overlapping
+drafts can rebut; an invalid or stale operation cannot partially
+change the graph. Individual live property inputs still merge
+independently where safe, with their own cell-lifecycle version as
+applicable. Only after the durable receipt are the graph and active
+binding descriptors projected. Pure native lowering validates the
+candidate against captured declarations, without original access,
+compilation or project DLL opens. No arbitrary branch/scope migration,
+multiple insertion slots within a newly introduced edge, or new
+read/ref consumer wiring is claimed; existing output consumers
+are protected rather than silently disconnected.
+
+The original ObjectModel live value contract now also admits
+general int/long/bool/string arrays, supported native compound
+Information structs and their arrays for property Read/Set.
+Mutable RefCell retains the native single bool/int/long restriction.
+The native Information CLR identity and shape are checked by the
+existing ObjectModel pack; same-shaped distinct Information types or
+wrong primitive array element types are not interchangeable.
+Existing exact admitted declaration root/member data targets remain
+editable; their stored values are not runtime instances. Contract
+or topology changes that require schema/owner/pack migration are
+diagnosed as `property_contract_migration_required`; no automatic
+contract migration is inferred. Existing native final Build performs
+independent descriptor validation on the reconstructed current graph.

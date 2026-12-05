@@ -39,7 +39,7 @@ internal sealed partial record ReconstructionInputs
         Add("info.celem",$"schema {n}Info {{ field n single general int; }}");
         Add("twin.celem",$"schema {n}Twin {{ field n single general int; }}");
         Add("vitals.celem",$"schema {n}Vitals {{ field health single general int; field samples multiple general int; field detail single compound {n}Info; field details multiple compound {n}Info; }}");
-        Add("monster.celem",$"object {n}Monster {{ use schema {n}Vitals; data health = 999; }}");
+        Add("monster.celem",$"object {n}Monster {{ use schema {n}Vitals; data health = 999; data samples = [99]; data detail = {{ n = 5; }}; data details = [{{ n = 8; }}]; }}");
         Add("evaluate.celem",feature);Add("evaluate-body.celem",implementation);
         Add("main.celem",$"function {n}Main () -> int {{ provide {n}Main with {n}MainBody; }}");
         Add("main-body.celem",$"implementation {n}MainBody for {n}Main () -> int {{ "+

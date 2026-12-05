@@ -1492,3 +1492,20 @@ never controls the color. No fixture-injected production incident.
   updated runtime behavior independently of edited declaration
   data. Linux ordinary Save syscall audit; not a native Windows
   execution or generic property structural editor.
+
+- `native-property-lifecycle`: actual original-native property graph,
+  existing write-cell delete and exact Undo, existing consumed
+  read/ref deletion refusal, new read/write/ref insertion at distinct
+  original native edges, actual new write output, overlapping local
+  property input draft rebuttal, subsequent receiver binding change
+  retained across deletion/Undo, repeated restoration of exact graph,
+  confirmed source-offline restart and Build/Run. Linux ordinary
+  lifecycle Save syscall audit; no compiler/project DLL/source reads.
+- `native-property-values`: actual original ObjectModel and native
+  Information contracts, int[] and distinct compound struct and
+  struct[] reads/sets, array reference identity retained, wrong
+  array element and same-shaped distinct struct rejected by native
+  runtime, illegal array ref and incompatible nominal binding refused
+  at admission. Declaration compound/array data edits remain separate
+  from runtime values. Integrated compound Set deletion/Undo restores
+  actual runtime output and source-offline Build consumes the receipt.

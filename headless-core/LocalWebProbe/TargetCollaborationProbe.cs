@@ -1670,6 +1670,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(input.SaveGroup is not null)return ProposeTableGroup(author,input);
         if(input.UndoRevision is not null)return Results.BadRequest(new{error="Undo requires a native group"});
         var target=new RevisionTarget(input.Id,input.Field);
+        if(author.Role.Write&&CanReceive(author.Role,target)&&!blueprints.PropertyChangeAllowed(target))
+            return Results.Conflict(new{error="Native property contract requires explicit dependency migration; current inputs retained",code="property_contract_migration_required"});
         if(!MayWrite(author,target))return Results.StatusCode(403);
         if(journal.IsUncertain)
             return Results.Conflict(new {error="Journal blocked; restart required",code="journal_uncertain"});
