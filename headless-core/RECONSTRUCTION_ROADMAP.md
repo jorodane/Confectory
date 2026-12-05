@@ -2227,3 +2227,32 @@ dependency-coupled atomic changes/Undo and history checkpoints;
 approved pack-specific renderer/runtime lifecycle and physical target
 execution. Mod policy and external model/Internet integration still
 require separate authorization and design.
+
+Verification of implementation `bbd65212cf9d2e3f2f71cd842906cc50a223b652`:
+- Actual native Bundle preparation verified 11 resources, fingerprint
+  `6ff8af532e93a888b7606f1e` (content-addressed output name).
+- Linux focused Workspace3D 1 PASS, 29.1 s, evidence
+  `/tmp/confectory-native-approved-6da3e3d7e3974d798aad139f307f0142/status.json`.
+  Actual Worker renderer projection 1 PASS, 109.7 s, evidence
+  `/tmp/confectory-native-approved-f26a80ef0c874fbdb19b0fd809530589/status.json`.
+- Linux focused InstantTable 1 PASS, 28.7 s, evidence
+  `/tmp/confectory-native-approved-4405c13d56a74828b3e666bdeae26c6f/status.json`.
+  Initial test waited on the previous success label before the second
+  asynchronous inverse read finished. Waiting on current inverse completion
+  resolved the observation race; no storage protection changed. Wide
+  scalar and complete native compound group inverse/redo verified.
+- Final uninterrupted NativeAcceptance **90 PASS / 3442.9 s**,
+  Linux-owned process residue zero (221 reaped, 0 remaining).
+  Evidence `/tmp/confectory-native-approved-b48fc7db0bbc4213b0c65b08c3176934/status.json`
+  and `integrated-performance.json` in that directory. All four
+  win-x64 cross-builds passed, zero warnings/errors. Native Windows
+  execution remains unverified for this local revision.
+- Ordinary single-field Save syscall audit: no compiler, project DLL or
+  original-source opens after readiness. Integrated 15/405-object
+  median warm reopen 4.8/3.45 ms, six parallel editable 43.95/59.65 ms,
+  durable ack 8.6/7.25 ms (p95 810.5/894.3 ms), peer visible
+  164.4/168.1 ms, unchanged 226 B frames. This is the ordinary Save
+  regression, not a 3D throughput benchmark.
+- No source pack or original project changes. Remote `work/current`
+  independently compared with `00ae463030e3fe02cae2eb531e6a45b9614452f0`
+  and confirmed identical (0 ahead/behind). No push.
