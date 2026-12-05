@@ -7,7 +7,7 @@ internal sealed partial record ReconstructionInputs
 {
     // Disposable acceptance fixture only. Original ObjectModel source is
     // embedded byte-for-byte; the graph uses its actual CLR storage ABI.
-    public static void EmitPropertyFixture()
+    public static void EmitPropertyFixture(bool nested=false)
     {
         const string n="Integrated.Property::",model="Confectory.ObjectModel::";
         var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
@@ -80,6 +80,18 @@ internal sealed partial record ReconstructionInputs
                 Code("consume","Use actual ref storage",Sig("int",new("int","snapshot"),new("int","a","ref")),new(){["snapshot"]=Bind("node","read"),["a"]=Bind("node","cell")})),
             ["edges"]=new JsonArray(Edge("guard","read","true"),Edge("guard","exit:skip","false"),Edge("read","cell"),Edge("cell","write"),Edge("write","consume"),Edge("consume","exit:done")),
             ["exits"]=new JsonObject{["skip"]=new JsonObject{["constant"]=-1},["done"]=Bind("node","consume")}};
+        if(nested)
+        {
+            var child=graph;child.Remove("feature");child.Remove("contractHash");
+            var sig=new Parser(feature,"<fixture>").ParseElement().Signature!;
+            var args=new JsonObject();
+            foreach(var arg in sig.Args)args[arg.Name]=Bind("input",arg.Name);
+            graph=new JsonObject{["schema"]=1,["profile"]=FeatureBlueprint.PropertyRefProfile,["feature"]=n+"Evaluate",
+                ["contractHash"]=FeatureBlueprint.ContractHash(new Parser(feature,"<fixture>").ParseElement()),["entry"]="box",
+                ["nodes"]=new JsonArray(new JsonObject{["id"]="box",["kind"]="graph",["control"]="next",["intent"]="Native private property scope",
+                    ["signature"]=JsonSerializer.SerializeToNode(sig,JsonData.Options),["arguments"]=args,["graph"]=child}),
+                ["edges"]=new JsonArray(Edge("box","exit:done")),["exits"]=new JsonObject{["done"]=Bind("node","box")}};
+        }
         var imports=new JsonObject();
         foreach(var (alias,import) in new Parser(implementation,"<fixture>").ParseElement().Imports)
             imports[import.Id]=Encoding.UTF8.GetString(files["model/"+import.Id.Split("::")[1]+".celem"]);
@@ -89,7 +101,8 @@ internal sealed partial record ReconstructionInputs
         if(definitions["state"]?.ToString()!="node-definitions")throw new InvalidDataException(definitions.ToJsonString());
         foreach(var row in new Dictionary<string,string>{{"guard","return enabled;"},{"consume","a += 1; return snapshot * 100 + a;"}})
         {
-            string hashValue=definitions["nodes"]!.AsArray().Single(node=>node?["id"]?.ToString()==row.Key)!["definitionHash"]!.GetValue<string>();
+            string hashValue=(nested?definitions["nestedNodes"]:definitions["nodes"])!.AsArray()
+                .Single(node=>node?["id"]?.ToString()==(nested?"box/"+row.Key:row.Key))!["definitionHash"]!.GetValue<string>();
             Add(row.Key+".node.json",JsonSerializer.Serialize(new{schema=1,node=row.Key,definitionHash=hashValue,source=row.Value}));
         }
         Add("graph.json",graph.ToJsonString());

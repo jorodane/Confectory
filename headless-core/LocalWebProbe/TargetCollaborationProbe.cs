@@ -2232,6 +2232,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             Cancel(p);
             if((lifecycleCell is not null||grouped||localPresence)&&stored.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 return Results.Conflict(new {error="Native graph or dependent value prevents cell removal/restore",code="graph_dependency"});
+            if(routeEdit&&blueprints.FindScope(target.ObjectId)?.Routes is { } propertyEditor&&propertyEditor.PropertyProjection(target))
+                return Results.Conflict(new {error=propertyEditor.PropertyLifecycle(target)?"Native property cell is connected or its exact execution edge/identity changed; draft retained":"Native property input/output contract or execution order is incompatible; draft retained",code="graph_dependency"});
             return Results.BadRequest(new {error="Invalid field value"});
         }
         if(creation?.Lifetime?.Valid(planned,creation)==false)
@@ -2575,7 +2577,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var view=scope.ViewTarget;var viewValue=journal.Get(view);
                 foreach(var recipient in Viewers(p))
                     EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph=scope.View(journal),graphRevision=scope.Revision(journal)});
-                if(scope.Routes!.PropertyLifecycle(target))PublishFlow(p,scope.Routes);
+                if(scope.Routes!.PropertyProjection(target))PublishFlow(p,scope.Routes);
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=scope.Routes!.Previous(target)};
             }

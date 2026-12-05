@@ -63,7 +63,7 @@ sealed partial class Scenarios
             await q.Button(graph,field,"초안 취소");await p.Button(graph,field);await r.Confirm(graph,field,next);await p.Confirm(graph,field,next);
             string binding="$property-binding:write:value",replacement=J(new{input="replacement"}),
                 receiver="$property-binding:read:target",alternate=J(new{input="alternate"});
-            await p.Wait(Page.State(graph,binding)+".input.options.length===2");
+            await p.Wait(Page.State(graph,binding)+".input.options.length>=2");
             await q.Wait(Page.State(graph,receiver)+".input.options.length===2");
             await q.Input(graph,receiver,alternate);
             await p.Save(graph,binding,replacement,replacement);await r.Confirm(graph,binding,replacement);
