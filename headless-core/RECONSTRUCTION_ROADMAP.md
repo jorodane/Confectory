@@ -3110,7 +3110,11 @@ explicit identity/rebind transaction, including old/new semantic
 target alias and dependent pin validation and rollback, not a guessed
 field rename or a copy/delete. It remains unsupported. So do mixed
 active relocation/route/contract changes, unconstrained branch topology
-and cross-scope data/storage/wrapper transfer.
+and cross-scope data/storage/wrapper transfer. The native private child
+switch transfer, direct release onto a case tab for end placement, and
+full mouse/keyboard/mobile original visual parity are also still open.
+The implemented pointer hover selects the destination tab locally,
+then an exact edge in the expanded lane.
 
 ### Remaining major legacy feature groups: independent next milestones
 
@@ -3123,6 +3127,7 @@ reference; focused Linux evidence is not native-device parity.
 | Major feature | Existing verified local slice | Largest remaining independent work and acceptance gate |
 |---|---|---|
 | Runtime/execution surfaces (A13–A14/B08) | Explicit native confirmed snapshot Build/Run/Stop, Stage lifecycle and scalar interactive Stage, Run logs and packaging | **Next independent feature:** reuse native `packs/frame-control`, `render-input`, `base-ui`, `run-surface` and actual `examples/base-ui` / `frame-loop`. One host-approved real compiled runtime with independent View, Pause/Step/Resume, input and acknowledged actual frame plus Stop/close cleanup; exact persisted revision and separate explicit Build. No simulated preview or arbitrary code service. Native desktop platform evidence separate. Follow with actual audio/surface/physics/rig examples only through their registered pack contracts. |
+| Build, pack composition and platform integrity (A01/A09/A15) | Host-approved exact local pack DAG/target selection, incremental supported per-function compile and explicit native final Build, journal restart and file identity checks | Full native dependency/target contract closure and incremental final pack reuse, separately verified Windows/Linux actual target and failure semantics, not merely cross-build. Preserve explicit source approval and no whole-tree read/compiler on routine Save. |
 | General structural transaction and identity lifetime (A02/A07/A10/A12) | Exact per-target and bounded typed/group changes, grouped field/object/cell and copied-subtree Undo, confirmed journal/recovery | Reusable mixed dependency-coupled structural plans, stable private-node identity migration and combined move/insert/rebind/Undo, compaction/checkpoint/history and verified fault rollback. Native declaration/graph validators must prove closure; no original-file mutation or weakened Save. |
 | Type contracts, semantic catalog and source authoring (A03–A08/B04) | Existing local/schema/nominal/context-defined relationships, reference lifecycle, broad typed values, actual function/Module/Information contracts and explicit Build | Active ABI/schema member evolution, provider/inheritance/reference dependents, dynamic typed selectors and defaults, generalized authored-source contract rebind; exact source and transaction proof for opaque authored use. Do not infer references from equal shape/strings. |
 | Functional document and workspace/editor (B01–B06/B09–B10) | Actual local entry, Finder density, relation map, floating windows, local drafts, typed function/graph document, InstantTable, Workspace3D and private arrangement | General graph command/identity transaction first; then v821 native document and input/output/branch/wrapper behaviors, original asset/visual and native IME/accessibility evidence. Pack-provided arbitrary approved renderer lifecycle remains the largest separate View boundary; read-only templates are not that ABI. |
@@ -3134,3 +3139,35 @@ Priority after this slice: actual FrameControl / RenderInput runtime
 milestone, independent of expanding Blueprint's private relocation
 identity model. Exact local storage/ownership, current approved code,
 native runtime ABI and no ordinary-save compilation remain gates.
+
+Final exact-code evidence at `37115616d55f7fc6c20f7245b314c62a03c3ef6a`
+(Linux Chromium/.NET 10):
+- branch-transfer, 1 PASS, 86.1 s,
+  `/tmp/confectory-native-approved-20070b49dce446b0a76b8a48b0032aef/status.json`.
+  Actual root/case pointer drag and cross-case hover-tab/edge pointer
+  drag, no proposal or durable change before explicit Save. Stable
+  original source IDs, native hash rebind, forged selector/stale and
+  mixed-topology refusal, peer draft rebuttal, latest body, grouped
+  Undo, explicit lower and actual source-offline native Build/Run.
+- cross-private-copy, 1 PASS, 36.2 s,
+  `/tmp/confectory-native-approved-e328007f956a4e7ab73dacbc5b49483a/status.json`.
+  Actual drag from root into private scope, copy from private into
+  root, compound copy into another private group, all descendants'
+  distinct identities, typed boundary refusal, mixed topology
+  diagnostic, latest body and actual runtime output, grouped restart
+  Undo. Both new sections assert no compiler process, original-source
+  opens or project DLL access during ordinary editing.
+- native-relocation 1 PASS 37.9 s (50298bc2ab124beca970b740ef24e305),
+  created-blueprints 1 PASS 31.8 s (4c16ded9b4824290b6de1646b8759df7),
+  flow-routes 1 PASS 155.8 s (40788e7caa1b4a59bcc3621b69ba109d),
+  execution-enum-lifecycle 1 PASS 71.3 s (12c4ea7d354f422e8b6836900a3702ed),
+  floating-blueprint 1 PASS 26.1 s (85709ffb57d749d0994c9c9d6b0da8f4),
+  native-property-scope 1 PASS 60.3 s (e8384934354c454496b3ec4a13740eb6).
+- Total 8 focused PASS, 505.6 seconds, 78 owned processes reaped,
+  zero remaining. Not a new uninterrupted full acceptance run.
+- NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+  win-x64 cross-build all passed, zero warnings/errors
+  (`/tmp/confectory-winx64-scope-transfer.log`). Native Windows
+  execution and any external service unverified.
+- Remote work/current independently compared identical to pinned
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local commits only.
