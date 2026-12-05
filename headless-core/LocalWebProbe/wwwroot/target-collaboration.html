@@ -122,6 +122,18 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 .property-grid[data-view-layout="element-view-table"]>.field>.confirmed{grid-column:1;grid-row:2}
 .property-grid[data-view-layout="element-view-table"]>.field>button{justify-self:start}
 
+.instant-table{border:1px solid #658293;border-radius:.45rem;background:#182b35;padding:.55rem;margin:.5rem 0;min-width:0}
+.instant-table header{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:0}
+.instant-table .table-controls{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;margin:.4rem 0}
+.instant-table .table-scroll{overflow:auto;max-height:40vh;max-width:100%}
+.instant-table table{border-collapse:collapse;table-layout:fixed;min-width:max-content}
+.instant-table td,.instant-table th{border:1px solid #658293;padding:.35rem;vertical-align:top;min-width:100px;overflow-wrap:anywhere}
+.instant-table thead{position:sticky;top:0;background:#20343e;z-index:1}
+.instant-table td input:not([type=checkbox]),.instant-table td select{display:block;width:100%;margin:.25rem 0}
+.instant-table td button{padding:.2rem .35rem;font-size:.75rem;margin:.1rem}
+.instant-table td[data-dirty=true]{border-color:#ffd898;background:#2c3436}
+.instant-table .table-confirmed,.instant-table .table-cell-state{white-space:pre-wrap;max-height:5rem;overflow:auto}
+#table-fill-input{min-width:12rem;max-width:100%;font-family:monospace}
 </style>
 <header><h1>Confectory · 로컬 작업공간</h1></header>
 <p id="scope">폐기용 합성 프로젝트 · 초안은 현재 브라우저에만 있습니다.</p>
@@ -147,7 +159,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
     <label>탐색 기준 <select id="browse-mode"><option value="all">전체 선언</option><option value="folder">분류 / Category</option><option value="parent">상속</option><option value="namespace">네임스페이스</option></select></label>
     <label>표시 <select id="browse-density"><option value="compact">Compact</option><option value="preview">Preview</option><option value="data">Data (계약 요약)</option></select></label>
   </div>
-  <button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button></div><p id="browse-path"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
+  <button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="table-open" disabled>선택 객체 표</button> <button id="table-reopen" disabled>표 다시 열기</button></div><p id="browse-path"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
   <div id="browse-list" class="browse-results" aria-label="선언 목록"></div>
   <div><button id="browse-prev" disabled>이전</button><span id="browse-count" role="status"></span><button id="browse-next" disabled>다음</button></div>
   <details open><summary>직접 ID 선택 / 일괄 열기</summary><label>선언 <select id="objects"></select></label><button id="open">창 열기</button><button id="open-six">전체 창 열기</button></details>
@@ -167,6 +179,17 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
   <div id="checkpoint-list"></div><div id="checkpoint-parked"></div>
 </aside>
 <aside id="closed-drafts" hidden aria-label="닫힌 창 초안 및 충돌"></aside>
+<section id="instant-table" class="instant-table" hidden aria-label="즉석 데이터 표">
+<header><strong>즉석 데이터 표 · 같은 작업공간 초안</strong><button id="table-close">표 닫기</button></header>
+<div class="table-controls"><label>필드 <select id="table-column"></select></label><button id="table-add-column">열 추가</button><button id="table-refresh">현재 열 후보 갱신</button>
+<label>열 설정 <select id="table-config-column"></select></label><button id="table-column-left">←</button><button id="table-column-right">→</button><button id="table-remove-column">열 제거</button>
+<label>폭 <input type="number" id="table-column-width" min="100" max="420" value="170"></label>
+<label>객체 검색 <input type="search" id="table-query" maxlength="128"></label></div>
+<div class="table-controls"><span id="table-selection">채우기 선택 0개</span><button id="table-clear-selection">채우기 선택 해제</button>
+<label>채우기 열 <select id="table-fill-column"></select></label><button id="table-fill-prepare">채우기 준비</button>
+<label>값 (정확한 텍스트) <input id="table-fill-input" maxlength="16384" disabled></label><button id="table-fill-apply" disabled>초안에 함께 적용</button><button id="table-fill-cancel" disabled>채우기 취소</button></div>
+<p id="table-status" role="status"></p><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div>
+</section>
 <div id="workspace-surface" data-mode="floating"><div id="grid"></div></div>
 </div></div></main>
 <div id="context-menu" hidden aria-label="등록 기능"></div><div id="context-arguments" hidden aria-label="함수 입력"></div><div id="window-popup" role="menu" hidden></div>
@@ -382,12 +405,12 @@ function render(field){
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
-function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row)}
+function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row);refreshInstantTableRow(row)}
 function renderAffected(field){
   trackDraft(field);renderPanelStatus(field.row);
   render(field);for(const other of relatedFields(field))render(other);
   for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
-  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);refreshBranchDraftMarkers(field.row);refreshOutputPopup(field.row);refreshViewInstances(field.row);
+  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);refreshBranchDraftMarkers(field.row);refreshOutputPopup(field.row);refreshViewInstances(field.row);refreshInstantTableRow(field.row);
 }
 function schemaDraft(field){
   const {name,type,value}=field.schema;
@@ -1400,7 +1423,7 @@ async function startPrivateSave(response){
 }
 $('checkpoint-refresh').onclick=()=>{checkpointProblem='';readCheckpointCandidates();updateCheckpointStatus()};
 $('checkpoint-retry').onclick=()=>{checkpointProblem='';if(privateSave)privateSave.Write();updateCheckpointStatus()};
-function closeNeedsWarning(){return checkpointStarting||restoringDrafts||openingIds.size>0||[...documents.values()].some(row=>row.reloading||[...row.fields.values()].some(f=>f.pending||f.incoming))||
+function closeNeedsWarning(){return Boolean(tableState.fill)||checkpointStarting||restoringDrafts||openingIds.size>0||[...documents.values()].some(row=>row.reloading||[...row.fields.values()].some(f=>f.pending||f.incoming))||
   Boolean(workerGroup)||dirtyObjects.size>0&&(!privateSave?.Safe()||[...dirtyObjects.values()].some(fields=>[...fields].some(f=>!privateSave.entries.has(PrivateDraftSave.Unit(f.row.id,f.name)))))}
 // Layout is deliberately tab-local metadata. Private drafts use a separate
 // origin-local Save record and never enter layout or the server.
@@ -1442,7 +1465,7 @@ function updateClosedDrafts(){
 function pruneCache(){
   for(const [id,row] of documents){
     if(documents.size<=MaxCleanCache)break;
-    if(!windows.has(id)&&![...viewInstances.values()].some(instance=>instance.source===row)&&!busy(row)&&!row.reloading)documents.delete(id);
+    if(!windows.has(id)&&!(tableState.open&&tableState.ids.includes(id))&&![...viewInstances.values()].some(instance=>instance.source===row)&&!busy(row)&&!row.reloading)documents.delete(id);
   }
 }
 function helperBadge(id,entry){
@@ -1996,7 +2019,7 @@ function snapshotRow(id,event){
 }
 
 function busy(row){return [...row.fields.values()].some(f=>f.dirty||f.pending||f.incoming)}
-function unsettled(){return Boolean(workerGroup)||[...documents.values()].some(row=>busy(row)||row.reloading)}
+function unsettled(){return Boolean(tableState.fill)||Boolean(workerGroup)||[...documents.values()].some(row=>busy(row)||row.reloading)}
 function rememberLayout(){
   if(!layoutKey||restoring)return;
   try{
@@ -2237,15 +2260,15 @@ $('connect').onclick=async()=>{
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
     $('workspace').hidden=false;$('disconnect').hidden=false;status((response.recovered?'접속 복구 · ':'접속 완료 · ')+response.participant);
     if(resuming){
-      const retained=[...documents.values()].filter(row=>windows.has(row.id)||busy(row)||[...viewInstances.values()].some(instance=>instance.source===row));
+      const retained=[...documents.values()].filter(row=>windows.has(row.id)||tableState.open&&tableState.ids.includes(row.id)||busy(row)||[...viewInstances.values()].some(instance=>instance.source===row));
       for(const [id,row] of documents)if(!retained.includes(row))documents.delete(id);
-      await Promise.all(retained.map(row=>refreshDocument(row)));for(const row of retained)if(row.viewSelection)applyProjectView(row,row.viewSelection);refreshViewInstances();updateClosedDrafts();updateCheckpointStatus();poll();
-    }else {await startPrivateSave(response);poll();await restoreLayout()}
+      await Promise.all(retained.map(row=>refreshDocument(row)));for(const row of retained)if(row.viewSelection)applyProjectView(row,row.viewSelection);refreshViewInstances();if(tableState.open)renderInstantTable();updateClosedDrafts();updateCheckpointStatus();poll();
+    }else {await startPrivateSave(response);poll();await restoreLayout();await restoreTableLayout()}
   }catch(error){connected=false;showParticipantMode(null);status(error.message);$('connect').disabled=false}
 };
 $('disconnect').onclick=async(keepDrafts=false)=>{
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
-  rememberLayout();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  rememberLayout();saveTableLayout();resetTable();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
@@ -2675,6 +2698,8 @@ function refreshViewInstances(source=null){for(const row of viewInstances.values
 function renderSelection(){
   $('selection-count').textContent='선택 '+finderSelection.size+'개';
   $('selection-open').disabled=$('selection-clear').disabled=!finderSelection.size;
+  $('table-open').disabled=!finderSelection.size||finderSelection.size>64||[...finderSelection].some(id=>catalogEntries.get(id)?.kind!=='object');
+  $('table-reopen').disabled=!tableState.ids.length;
 }
 $('selection-open').onclick=()=>Promise.all([...finderSelection].map(id=>openObject(id)));
 $('selection-clear').onclick=()=>{finderSelection.clear();renderSelection();scheduleBrowser()};
@@ -2821,7 +2846,7 @@ function addCatalogObject(id,entry){
   const row=documents.get(id);if(row){if(entry?.kind){row.entry=entry;const badge=row.card.querySelector('.declaration-kind');if(badge)badge.textContent=' · '+kindName(entry.kind)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'')+(entry.inherited?' · 상속':'');if(row.titleElement?.firstChild?.nodeType===Node.TEXT_NODE)row.titleElement.firstChild.nodeValue=entry.displayName||shortName(id);renderFunctionDocument(row);if(row.tab)renderPanelStatus(row)}row.deleted=false;row.card.dataset.deleted='false';row.card.querySelector('.object-deleted')?.remove()}
 }
 function removeCatalogObject(id){
-  const wasViewTarget=catalogEntries.get(id)?.viewTarget;catalogEntries.delete(id);if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
+  const wasViewTarget=catalogEntries.get(id)?.viewTarget;catalogEntries.delete(id);if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();if(tableState.open&&tableState.ids.includes(id))renderInstantTable();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
   for(const option of [...$('objects').options])if(option.value===id)option.remove();
   scheduleBrowser();
   const row=documents.get(id);
@@ -3273,5 +3298,246 @@ async function poll(){
     await new Promise(resolve=>setTimeout(resolve,200));
   }
 }
+// A borrowed, browser-local InstantTable projection. It has no mutable
+// project values of its own: all editable cells mirror existing documents.
+const MaxTableRows=64,MaxTableColumns=16;
+const tableState={open:false,ids:[],columns:[],selected:new Set(),sort:null,query:'',fill:null,mirrors:new Map(),rows:new Map(),epoch:0,loading:false};
+function tableKey(field){return JSON.stringify([field.name,field.type,field.saved.enumId||null,field.saved.referenceSchema||null,field.saved.referenceKind||null])}
+function tableEligible(row,field){
+  return row&&isPropertyField(row,field)&&!field.typedForm&&!field.bindingForm&&!field.compoundForm&&
+    ['int','long','float','double','string','bool','enum','reference'].includes(field.type);
+}
+function tableField(id,key){
+  const row=documents.get(id);
+  if(!connected||!catalogEntries.has(id)||!row||row.deleted||row.reconnectBlocked||row.semanticRetired)return null;
+  return [...row.fields.values()].find(field=>tableEligible(row,field)&&tableKey(field)===key&&!field.removed)||null;
+}
+function tableStatus(text){$('table-status').textContent=text}
+function tableOptions(){
+  const choices=new Map();
+  for(const id of tableState.ids){const row=documents.get(id);if(!row||!catalogEntries.has(id)||row.deleted||row.reconnectBlocked)continue;
+    for(const field of row.fields.values())if(tableEligible(row,field)&&!field.removed){
+      const key=tableKey(field);
+      if(!choices.has(key))choices.set(key,{key,label:field.name+' · '+propertyType(field.saved),name:field.name,type:field.type});
+    }
+  }
+  return [...choices.values()].sort((a,b)=>a.label.localeCompare(b.label));
+}
+function saveTableLayout(){
+  if(!layoutKey)return;
+  try{sessionStorage.setItem(layoutKey+':instant-table',JSON.stringify({open:tableState.open,ids:tableState.ids,columns:tableState.columns,
+    selected:[...tableState.selected],sort:tableState.sort,query:tableState.query,fill:tableState.fill}));}
+  catch{tableStatus('표의 개인 설정을 보관할 수 없습니다. 현재 입력은 유지됩니다.')}
+}
+function resetTable(){
+  tableState.epoch++;tableState.open=false;tableState.loading=false;tableState.ids=[];tableState.columns=[];tableState.selected.clear();
+  tableState.sort=null;tableState.query='';tableState.fill=null;tableState.mirrors.clear();tableState.rows.clear();
+  $('instant-table').hidden=true;$('table-reopen').disabled=true;$('table-body').replaceChildren();$('table-head').replaceChildren();
+}
+function validTableKey(key){return typeof key==='string'&&key.length<=1024}
+async function restoreTableLayout(){
+  if(!layoutKey)return;
+  try{
+    const prior=JSON.parse(sessionStorage.getItem(layoutKey+':instant-table')||'null');
+    if(!prior||!Array.isArray(prior.ids))return;
+    const ids=[...new Set(prior.ids.filter(id=>typeof id==='string'&&catalogEntries.get(id)?.kind==='object'))].slice(0,MaxTableRows);
+    tableState.ids=ids;
+    tableState.columns=Array.isArray(prior.columns)?prior.columns.filter(col=>validTableKey(col?.key)&&typeof col.label==='string').slice(0,MaxTableColumns).map(col=>({key:col.key,label:col.label.slice(0,256),width:bounded(col.width,100,420,170)})):[];
+    tableState.selected=new Set(Array.isArray(prior.selected)?prior.selected.filter(id=>ids.includes(id)):[]);
+    tableState.sort=prior.sort?.key&&tableState.columns.some(col=>col.key===prior.sort.key)?{key:prior.sort.key,descending:!!prior.sort.descending}:null;
+    tableState.query=typeof prior.query==='string'?prior.query.slice(0,128):'';
+    // Raw fill is local presentation only; its former exact basis remains
+    // unchanged and will be refused if it does not match after reconnect.
+    if(prior.fill&&validTableKey(prior.fill.key)&&typeof prior.fill.raw==='string'&&prior.fill.raw.length<=16384&&Array.isArray(prior.fill.bases)&&prior.fill.bases.length>0&&prior.fill.bases.length<=MaxTableRows&&prior.fill.bases.every(b=>b&&typeof b.id==='string'&&typeof b.field==='string'&&Number.isSafeInteger(b.version)&&Array.isArray(b.basis)))
+      tableState.fill=prior.fill;
+    $('table-reopen').disabled=!ids.length;if(prior.open&&ids.length)await openInstantTable(ids,true);
+  }catch{tableStatus('이전 표 설정을 복원하지 못했습니다.')}
+}
+async function openInstantTable(ids,restore=false){
+  if(!connected||tableState.loading)return;
+  if(!ids.length||ids.length>MaxTableRows||ids.some(id=>catalogEntries.get(id)?.kind!=='object')){status('객체 1~64개를 명시적으로 선택하세요.');return}
+  if(!restore&&tableState.fill){await openInstantTable(tableState.ids,true);tableStatus('보관된 채우기를 취소하거나 적용한 뒤 행을 변경하세요.');return}
+  const epoch=++tableState.epoch,activeSession=session;
+  tableState.open=true;tableState.loading=true;$('instant-table').hidden=false;tableStatus('선택된 객체 데이터 확인 중…');
+  if(!restore){
+    tableState.ids=[...new Set(ids)];tableState.selected.clear();tableState.rows.clear();tableState.mirrors.clear();
+    $('table-body').replaceChildren();
+  }
+  try{
+    // Only explicitly selected rows are requested, clean cached documents
+    // are reused, and no object editor window is opened on the server.
+    await Promise.all(tableState.ids.map(id=>openObject(id,true)));
+    if(epoch!==tableState.epoch||session!==activeSession||!connected)return;
+    tableState.loading=false;$('table-reopen').disabled=!tableState.ids.length;renderInstantTable();saveTableLayout();tableStatus('선택한 객체의 기존 공유 초안 · 셀 저장은 명시적');
+  }finally{if(epoch===tableState.epoch)tableState.loading=false}
+}
+function closeInstantTable(){
+  tableState.open=false;tableState.loading=false;tableState.epoch++;$('instant-table').hidden=true;
+  tableState.mirrors.clear();tableState.rows.clear();$('table-body').replaceChildren();$('table-head').replaceChildren();
+  saveTableLayout();pruneCache();
+}
+function compareTableRows(left,right,key){
+  const a=tableField(left,key),b=tableField(right,key);
+  if(!a||!b)return a? -1:b?1:left.localeCompare(right);
+  const x=a.saved.value,y=b.saved.value;let cmp=0;
+  if(a.type==='long')try{const i=BigInt(x),j=BigInt(y);cmp=i<j?-1:i>j?1:0}catch{cmp=String(x).localeCompare(String(y))}
+  else if(['int','float','double'].includes(a.type)){const i=Number(x),j=Number(y);cmp=i<j?-1:i>j?1:0}
+  else if(a.type==='bool')cmp=Number(x)-Number(y);
+  else if(a.type==='reference')cmp=String(x?.$ref??'').localeCompare(String(y?.$ref??''));
+  else cmp=String(x??'').localeCompare(String(y??''));
+  return cmp||left.localeCompare(right);
+}
+function tableVisibleRows(){
+  const query=tableState.query.trim().toLocaleLowerCase();
+  const ids=tableState.ids.filter(id=>!query||((catalogEntries.get(id)?.displayName||'')+' '+id).toLocaleLowerCase().includes(query));
+  if(tableState.sort)ids.sort((a,b)=>compareTableRows(a,b,tableState.sort.key)*(tableState.sort.descending?-1:1));
+  return ids;
+}
+function tableMirror(id,column){
+  const key=id+'\n'+column.key,field=tableField(id,column.key);
+  let mirror=tableState.mirrors.get(key);
+  if(mirror&&mirror.field===field)return mirror;
+  const td=document.createElement('td');td.dataset.tableColumn=column.key;td.style.width=column.width+'px';
+  if(!field){td.textContent='—';mirror={field:null,td};tableState.mirrors.set(key,mirror);return mirror}
+  td.dataset.tableField=field.name;
+  const confirmed=document.createElement('small');confirmed.className='table-confirmed';td.append(confirmed);
+  const input=field.input.cloneNode(true);input.removeAttribute('id');input.removeAttribute('name');input.setAttribute('aria-label',shortName(id)+' '+field.name);
+  input.oninput=()=>{
+    if(tableField(id,column.key)!==field||field.input.disabled)return;
+    field.input.value=input.value;field.input.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  td.append(input);
+  const actions=new Map();
+  for(const name of ['save','reset','rebase','approve','deny']){
+    const original=field[name];if(!original)continue;
+    const control=button(original.textContent,()=>{if(tableField(id,column.key)===field&&!original.disabled&&!original.hidden)original.click()});
+    control.dataset.tableAction=name;td.append(control);actions.set(name,control);
+  }
+  const state=document.createElement('small');state.className='table-cell-state';td.append(state);
+  mirror={field,td,input,confirmed,state,actions};tableState.mirrors.set(key,mirror);return mirror;
+}
+function renderTableMirror(mirror){
+  if(!mirror.field)return;
+  const {field,td,input,confirmed,state,actions}=mirror;
+  td.dataset.dirty=String(field.dirty);confirmed.textContent=field.confirmed.textContent;state.textContent=field.state.textContent;
+  if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
+  if(input.value!==field.input.value)input.value=field.input.value;
+  input.disabled=field.input.disabled;
+  for(const [name,control] of actions){const original=field[name];control.disabled=original.disabled;control.hidden=original.hidden;control.textContent=original.textContent}
+}
+function renderTableRow(id){
+  let row=tableState.rows.get(id);
+  if(!row){
+    const tr=document.createElement('tr');tr.dataset.tableRow=id;
+    const heading=document.createElement('th'),selection=document.createElement('input');selection.type='checkbox';selection.setAttribute('aria-label','채우기 선택 '+shortName(id));
+    selection.onchange=()=>{if(tableState.fill)return;if(selection.checked)tableState.selected.add(id);else tableState.selected.delete(id);renderTableSelection();saveTableLayout()};
+    const open=button(shortName(id),()=>openObject(id));heading.append(selection,open);tr.append(heading);
+    row={tr,heading,selection,open};tableState.rows.set(id,row);
+  }
+  const authorized=catalogEntries.get(id)?.kind==='object'&&documents.has(id)&&!documents.get(id).reconnectBlocked&&!documents.get(id).deleted;
+  row.open.disabled=!authorized;row.open.textContent=authorized?(catalogEntries.get(id).displayName||shortName(id)):'현재 조회 불가';
+  row.selection.disabled=!!tableState.fill||!authorized||!canWrite;row.selection.checked=tableState.selected.has(id);
+  const cells=tableState.columns.map(col=>{const mirror=tableMirror(id,col);mirror.td.style.width=col.width+'px';renderTableMirror(mirror);return mirror.td});
+  arrangeChildren(row.tr,[row.heading,...cells]);return row.tr;
+}
+function renderTableSelection(){
+  const visible=new Set(tableVisibleRows()),hidden=[...tableState.selected].filter(id=>!visible.has(id)).length;
+  $('table-selection').textContent='채우기 선택 '+tableState.selected.size+'개'+(hidden?' · 숨은 선택 '+hidden+'개':'');
+  $('table-fill-prepare').disabled=!connected||!canWrite||!tableState.selected.size||!tableState.columns.length||!!tableState.fill;
+  $('table-clear-selection').disabled=!!tableState.fill||!tableState.selected.size;
+  $('table-fill-apply').disabled=!tableState.fill||!connected;$('table-fill-cancel').disabled=!tableState.fill;
+  $('table-fill-input').disabled=!tableState.fill;
+}
+function renderInstantTable(){
+  if(!tableState.open||tableState.loading)return;
+  const prior=$('table-column').value,options=tableOptions().filter(item=>!tableState.columns.some(col=>col.key===item.key));
+  $('table-column').replaceChildren(new Option('필드 선택',''),...options.map(item=>new Option(item.label,item.key)));if(options.some(item=>item.key===prior))$('table-column').value=prior;
+  $('table-add-column').disabled=!!tableState.fill||tableState.columns.length>=MaxTableColumns;
+  const control=$('table-config-column'),chosen=control.value;
+  control.replaceChildren(...tableState.columns.map(col=>new Option(col.label,col.key)));if(tableState.columns.some(col=>col.key===chosen))control.value=chosen;
+  const column=tableState.columns.find(col=>col.key===control.value);
+  $('table-column-width').value=String(column?.width||170);
+  for(const id of ['table-remove-column','table-column-left','table-column-right','table-column-width','table-fill-column','table-column'])$(id).disabled=!!tableState.fill||(['table-remove-column','table-column-left','table-column-right','table-column-width','table-fill-column'].includes(id)&&!column);
+  const fillColumn=$('table-fill-column'),selectedFill=tableState.fill?.key||fillColumn.value;
+  fillColumn.replaceChildren(...tableState.columns.map(col=>new Option(col.label,col.key)));if(tableState.columns.some(col=>col.key===selectedFill))fillColumn.value=selectedFill;
+  const header=document.createElement('tr'),first=document.createElement('th');first.textContent='객체 / 채우기 선택';header.append(first);
+  for(const col of tableState.columns){
+    const th=document.createElement('th');th.style.width=col.width+'px';
+    const sort=button(col.label+(tableState.sort?.key===col.key?(tableState.sort.descending?' ↓':' ↑'):''),()=>{
+      tableState.sort={key:col.key,descending:tableState.sort?.key===col.key?!tableState.sort.descending:false};renderInstantTable();saveTableLayout()
+    });sort.dataset.tableSort=col.key;sort.title='확정값 정렬';th.append(sort);header.append(th);
+  }
+  $('table-head').replaceChildren(header);arrangeChildren($('table-body'),tableVisibleRows().map(renderTableRow));
+  $('table-query').value=tableState.query;
+  $('table-fill-input').value=tableState.fill?.raw??'';
+  renderTableSelection();
+}
+function refreshInstantTableRow(row){
+  if(!tableState.open||tableState.loading||!tableState.ids.includes(row.id))return;
+  if(tableState.rows.has(row.id))renderTableRow(row.id);
+  // Re-sort only when the displayed confirmed sort value changes. The
+  // stable existing row/cell DOM moves rather than replacing a draft.
+  if(tableState.sort)arrangeChildren($('table-body'),tableVisibleRows().map(renderTableRow));
+  renderTableSelection();
+}
+function tableInputValid(field,raw){
+  if(typeof raw!=='string'||raw.length>16384)return false;
+  if(field.type==='int')return /^-?(?:0|[1-9][0-9]*)$/.test(raw)&&Number.isInteger(Number(raw))&&Number(raw)>=-2147483648&&Number(raw)<=2147483647;
+  if(field.type==='long')try{return raw.length<=64&&/^-?(?:0|[1-9][0-9]*)$/.test(raw)&&BigInt(raw)>=-9223372036854775808n&&BigInt(raw)<=9223372036854775807n}catch{return false}
+  if(field.type==='float'||field.type==='double')return raw.length<=64&&/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(raw)&&Number.isFinite(Number(raw))&&(field.type!=='float'||Number.isFinite(Math.fround(Number(raw))));
+  if(['bool','enum','reference'].includes(field.type))return [...field.input.options].some(option=>option.value===raw&&!option.disabled);
+  return field.type==='string';
+}
+function fillBasis(id,key){
+  const field=tableField(id,key);
+  if(!field||field.input.disabled||field.dirty||field.pending||field.incoming||field.row.reloading)return null;
+  return {id,field:field.name,version:field.saved.version,basis:currentBasis(field)};
+}
+$('table-fill-prepare').onclick=()=>{
+  const key=$('table-fill-column').value,ids=[...tableState.selected].sort(),bases=ids.map(id=>fillBasis(id,key));
+  if(!ids.length||!key||bases.some(b=>!b)){tableStatus('모든 선택 행에 같은 편집 가능 필드 및 깨끗한 현재 기준이 필요합니다.');return}
+  tableState.fill={key,raw:'',bases};renderInstantTable();saveTableLayout();$('table-fill-input').focus();tableStatus('확정 기준을 보관했습니다. 값 입력 후 초안에 함께 적용하세요.');
+};
+$('table-fill-input').oninput=()=>{if(tableState.fill){tableState.fill.raw=$('table-fill-input').value;saveTableLayout()}};
+$('table-fill-cancel').onclick=()=>{tableState.fill=null;renderInstantTable();saveTableLayout();tableStatus('채우기 입력 취소 · 기존 초안 유지')};
+$('table-fill-apply').onclick=()=>{
+  const fill=tableState.fill;if(!fill||!connected)return;
+  const selected=[...tableState.selected].sort(),expected=fill.bases.map(b=>b.id).sort();
+  const fields=fill.bases.map(b=>tableField(b.id,fill.key));
+  if(JSON.stringify(selected)!==JSON.stringify(expected)||!fill.bases.length||fill.bases.some((b,index)=>{
+    const now=fillBasis(b.id,fill.key);return !now||JSON.stringify(now)!==JSON.stringify(b)||!tableInputValid(fields[index],fill.raw)
+  })){tableStatus('채우기 거부 · 값/권한/이전 기준 확인 필요 · 모든 기존 초안과 입력 유지');return}
+  // All selected exact current targets pass before changing any local
+  // control. No async call or server write in the staging loop.
+  for(const field of fields){field.input.value=fill.raw;field.input.dispatchEvent(new Event('input',{bubbles:true}))}
+  tableState.fill=null;renderInstantTable();saveTableLayout();
+  tableStatus(fields.length+'개 초안 함께 적용 · 각 셀 저장은 명시적 (확정 저장 그룹 아님)');
+};
+$('table-open').onclick=()=>openInstantTable([...finderSelection]);
+$('table-reopen').onclick=()=>openInstantTable(tableState.ids,true);
+$('table-close').onclick=closeInstantTable;
+$('table-refresh').onclick=()=>{renderInstantTable();tableStatus('현재 조회된 객체의 정확한 필드 후보를 갱신했습니다. 채우기 기준은 유지됩니다.')};
+$('table-add-column').onclick=()=>{
+  const option=tableOptions().find(item=>item.key===$('table-column').value);
+  if(!option||tableState.fill||tableState.columns.length>=MaxTableColumns||tableState.columns.some(col=>col.key===option.key))return;
+  tableState.columns.push({key:option.key,label:option.label,width:170});renderInstantTable();saveTableLayout();
+};
+$('table-remove-column').onclick=()=>{
+  if(tableState.fill)return;const key=$('table-config-column').value;
+  tableState.columns=tableState.columns.filter(col=>col.key!==key);if(tableState.sort?.key===key)tableState.sort=null;
+  for(const [keyId,mirror] of tableState.mirrors)if(mirror.td.dataset.tableColumn===key)tableState.mirrors.delete(keyId);
+  renderInstantTable();saveTableLayout();
+};
+function shiftTableColumn(delta){
+  if(tableState.fill)return;const key=$('table-config-column').value,index=tableState.columns.findIndex(col=>col.key===key),other=index+delta;
+  if(index<0||other<0||other>=tableState.columns.length)return;
+  [tableState.columns[index],tableState.columns[other]]=[tableState.columns[other],tableState.columns[index]];renderInstantTable();saveTableLayout()
+}
+$('table-column-left').onclick=()=>shiftTableColumn(-1);$('table-column-right').onclick=()=>shiftTableColumn(1);
+$('table-config-column').onchange=()=>{const column=tableState.columns.find(col=>col.key===$('table-config-column').value);$('table-column-width').value=String(column?.width||170)};
+$('table-column-width').onchange=()=>{if(tableState.fill)return;const column=tableState.columns.find(col=>col.key===$('table-config-column').value);if(column){column.width=bounded(Number($('table-column-width').value),100,420,170);renderInstantTable();saveTableLayout()}};
+$('table-query').oninput=()=>{tableState.query=$('table-query').value;arrangeChildren($('table-body'),tableVisibleRows().map(renderTableRow));renderTableSelection();saveTableLayout()};
+$('table-clear-selection').onclick=()=>{if(tableState.fill)return;tableState.selected.clear();for(const row of tableState.rows.values())row.selection.checked=false;renderTableSelection();saveTableLayout()};
+
 </script>
 </html>

@@ -80,7 +80,7 @@ the previous narrow scope's evidence and regression are known.
 | B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent floating local browser documents with actual drag/resize/snap, activation/stacking/order/collapse/wide, topmost popup, scroll/geometry restoration and exact input DOM retention, zero server open/close transitions. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
-| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home with exact host approval and nominal information value binding/manual compound inputs; legacy instant-table/context command evidence in V480 docs. | Authorized data projections and typed calculated columns (overflow decision), atomic selection fill and semantic context actions using core commands; no arbitrary execution on browsing. |
+| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart. | Structured native path tables, multiple independent table definitions, calculated columns only after defined contract, and generic atomic multi-target final publication (not claimed by local Fill). No arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
@@ -1976,3 +1976,48 @@ audit reports 0 original source opens/compiler execve/project DLL
 opens; 226 B frames, median durable acknowledgement 7.50/11.45 ms
 (15/405), p95 1579.8/823 ms. This is not a Windows run or pixel match.
 Remote `work/current` read-back remains `00ae4630`.
+
+
+#### B06 actual borrowed InstantTable
+
+The native original `packs/instant-table/README.md` and
+`docs/V480_BROWSER_ATOMIC_FILL.md` describe a borrowed workspace
+projection, explicit object/field selection, exact text, independent
+row-selection state and atomic versioned **draft** fill. No concrete
+sprite/timeline authoring contract was found in the original pack
+catalog (the image animation documents are preview/codec work);
+the proven table was prioritized over an invented animation model.
+
+The reconstructed Finder now opens an actual docked InstantTable from
+explicit authorized object selection. The current Finder selects up to
+32 objects (table contract cap 64), with 16 explicitly chosen columns;
+columns preserve exact name, scalar type and nominal reference/enum
+identity. Only the chosen object read requests are needed and cached
+canonical documents are reused without server panel state. Table and
+object editors share one local draft; integer, bool, string, exact
+long/float/double and existing scalar enum/reference controls mirror
+the existing inputs, including Save, Cancel, rebase and target-only
+approval/rebuttal. Structured typed paths remain in Universal editing
+rather than guessing a table path model. Column order/width, confirmed
+sort, query, explicit fill row IDs and original fill basis are tab-local
+presentation; wide integer sorting uses BigInt. Closing releases
+presentation controls without closing or discarding source documents.
+
+Fill captures the exact selected currently clean, editable fields and
+their displayed target/dependency versions before value entry. A changed
+target, unavailable field, existing draft, invalid value or authority
+loss refuses the whole **local staging** operation and retains its
+raw input/selection. Hidden selected rows remain selected. All current
+candidates must pass before the synchronous shared-draft staging loop.
+No draft values/dirty list are transmitted, no compiler or file writes.
+Final confirmation remains explicit per-cell ordinary Save; there is
+no claim of atomic cross-object final commit. A pending unapplied fill
+blocks ordinary close until Apply/Cancel; browser-tab layout storage
+is not a new durable project or full-browser recovery contract.
+
+Focused `instant-table` passed 1 group in 30.0 s on Linux Chromium:
+exact long sort/max value, bidirectional shared table/object input,
+hidden selection, stale and invalid fill refusal, target-only peer
+rebuttal, independent explicit per-cell persistence, reader denial,
+reopen and current native Build public catalog (exact long values).
+Evidence `/tmp/confectory-native-approved-4e6215a00e8344fa9fe5eedbd8a94cac`.

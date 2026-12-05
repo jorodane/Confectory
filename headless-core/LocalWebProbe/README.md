@@ -5283,3 +5283,34 @@ existing unsaved binding field; Save and conflict handling remain
 explicit. Current locks are shown as disabled and refreshed; actions
 recheck current exact options. It does not infer a cross-scope wire,
 auto-confirm, invent a value type, or drop a retained input.
+
+
+### Instant data table
+
+Select only desired objects in Finder and click **선택 객체 표**. The
+existing Finder limit is 32 selected objects; the borrowed table has a
+64-row internal bound and at most 16 explicit columns. Add columns
+from the selected objects' actual scalar/nominal field definitions.
+Order/width, confirmed-value sorting, query, and the separate fill
+checkbox selection are local presentation. Missing or unavailable
+fields show no value. Wide integers remain exact text and sort with
+BigInt, never a rounded JavaScript number.
+
+Editing a table cell updates the same local canonical field draft as
+its object window. Cell Save, Cancel, rebase and peer approval/rebuttal
+are the existing controls; opening or closing the table does not
+create a server-side window or table model. The independent table can
+be reopened and its definition restored in the same browser tab.
+No arbitrary computed columns or structured path editing is introduced.
+
+For multi-row fill, explicitly check the rows, select a column,
+click **채우기 준비**, enter the exact value, then **초안에 함께 적용**.
+The original displayed target/dependency versions and selection are
+retained, including hidden selections. All chosen fields must be clean,
+writable and valid at application time. One stale or invalid candidate
+refuses the entire local draft operation. No Save is performed by
+Fill: each staged field still needs an explicit ordinary Save through
+the established confirmed revision protocol. An unresolved fill must
+be applied or cancelled before the normal close flow; it is not a
+server draft or new durable project data. This borrows existing data
+and is not a general atomic multi-target final publication API.

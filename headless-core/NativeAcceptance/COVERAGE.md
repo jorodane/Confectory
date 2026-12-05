@@ -1321,3 +1321,13 @@ from the contract document and checks confirmed preview invalidation;
 hidden draft preservation, explicit switch continuation outside tabs,
 keyboard navigation, and actual compiled branch execution. No separate
 wire or persistence model is used.
+
+
+`instant-table` exercises actual authorized Finder row selection and
+explicit typed columns, exact long values/sort, width/order, same
+canonical table/object drafts, hidden fill selection, stale/invalid
+all-or-nothing local staging, peer rebuttal, explicit ordinary per-cell
+Save, reader denial, local close/reopen/server restart, original bytes
+and actual native Build typed public catalog. Final multi-object
+atomic publication and arbitrary calculated/structured path columns
+are not claimed.
