@@ -13,6 +13,24 @@ sealed partial class Scenarios
         // An actual closed positive source proof, not an exception for
         // fixture IDs. Other project fixtures intentionally remain opaque.
         Write(source,"start.csbody","return 0;");
+        // Existing registered implementations with exact primitive arguments
+        // used to close the proof even when their bodies could not reference
+        // any other ABI. Capture two representative forms, not fixture IDs.
+        string project=File.ReadAllText(Path.Combine(source,"project.cproj"));
+        int end=project.LastIndexOf('}');
+        Write(source,"project.cproj",project[..end]+"""
+            element Captured function "captured.celem";
+            element CapturedBody implementation "captured-body.celem";
+            element Echo function "echo.celem";
+            element EchoBody implementation "echo-body.celem";
+            }
+            """);
+        Write(source,"captured.celem",$"function {Id("Captured")} (int n) -> int {{ provide {Id("Captured")} with {Id("CapturedBody")}; }}");
+        Write(source,"captured-body.celem",$"implementation {Id("CapturedBody")} for {Id("Captured")} (int n) -> int {{ body common \"captured.csbody\"; }}");
+        Write(source,"captured.csbody","return n + 1;");
+        Write(source,"echo.celem",$"function {Id("Echo")} (string text) -> string {{ provide {Id("Echo")} with {Id("EchoBody")}; }}");
+        Write(source,"echo-body.celem",$"implementation {Id("EchoBody")} for {Id("Echo")} (string text) -> string {{ body common \"echo.csbody\"; }}");
+        Write(source,"echo.csbody","return text;");
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         string node="",otherNode="";
         await using(var server=await tools.Server(source,store,digest,trace:true))
@@ -42,6 +60,9 @@ sealed partial class Scenarios
             await Toggle(p,other,"cell:presence:"+otherNode,false,compound:false);await r.Confirm(other,"cell:presence:"+otherNode,false);
             await p.Save(caller,"body:common","global::System.Console.WriteLine(calls.Calc.Invoke(0)); return 0;","global::System.Console.WriteLine(calls.Calc.Invoke(0)); return 0;");
             await p.Wait("!"+Page.State(feature,reorder)+".input.disabled");
+            await p.Open(Id("CapturedBody"));
+            await p.Save(Id("CapturedBody"),"body:common","return n + 2;","return n + 2;");
+            await p.Wait("!"+Page.State(feature,reorder)+".input.disabled");
             Same(source,original);
         }
         int revision=Frames(store).Count;
@@ -63,7 +84,7 @@ sealed partial class Scenarios
             await p.Input(feature,reorder,next);
             await Rebut(p,q,feature,reorder,feature,reorder,store);await q.Button(graph,argument,"초안 취소");
             string wrong=J(new{parameters=new[]{new{name="bonus",type="int"},new{name="renamed",type="int"}},returns="int"});
-            await RejectSubmit(p,feature,reorder,wrong,store,"Invalid field value");
+            await RejectSubmit(p,feature,reorder,wrong,store,"Invalid field value: migration must preserve every parameter name, exact type and return contract, and all tracked native call sites must remain valid");
             await BindingDraft(q,graph,argument,new{constant=6});
             int before=Frames(store).Count;
             await Consent(p,q,feature,reorder,feature,reorder);await r.Confirm(feature,reorder,next);await r.Confirm(feature,"$contract",swapped);
@@ -92,6 +113,7 @@ sealed partial class Scenarios
             // valid but unrecognized body permanently closes migration.
             await p.Save(caller,"body:common","Console.WriteLine(calls.Calc.Invoke(0)); return 0;","Console.WriteLine(calls.Calc.Invoke(0)); return 0;");
             await p.Wait(Page.State(feature,reorder)+".input.disabled");
+            await p.Wait(Page.State(feature,reorder)+".availability.textContent.includes('outside the supported closed-source proof')");
             await ProposeRefusal(p,feature,reorder,2,403);
         }
         revision=Frames(store).Count;await CheckRun(revision);
@@ -103,6 +125,60 @@ sealed partial class Scenarios
         }
         Same(source+"-offline",original);
         pass("closed-source connected function parameter reorder/Undo across active and archived native call sites, exact named binding identity, target-only conflicts, stale/opaque proof refusal, restart and unchanged actual execution");
+        await ConnectedIdentityMigration();
+    }
+    async Task ConnectedIdentityMigration()
+    {
+        string source=Path.Combine(tools.Root,"connected-identity"),store=source+"-store",caller=Id("StartBody"),
+            feature=Id("Decision"),graph=Id("Decidegraph_Body"),slot="insert:result:exit:return",reorder="$contract-reorder";
+        string initial="(bool flag, int number) -> bool",swapped="(int number, bool flag) -> bool",
+            next=J(new{parameters=new[]{new{name="number",type="int"},new{name="flag",type="bool"}},returns="bool"});
+        await tools.Emit(source);Write(source,"start.csbody","return 0;");
+        var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
+        await using(var server=await tools.Server(source,store,digest,trace:true))
+        {
+            await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");
+            await p.Open(caller);
+            string form=Page.Field(caller,"function:new");
+            await TypedFunction(p,caller,"Decision",[("flag","bool"),("number","int")],"bool","return flag;");
+            await p.Fill(form+".querySelector('[data-part=\"function-kind\"]')","unbound");
+            await p.Button(caller,"function:new");await q.Wait(Listed(feature));await FormFunctionReady(p,caller);
+            await TypedFunction(p,caller,"Decidegraph",[("value","int")],"bool","return false;",blueprint:true);
+            // Clear the prior function's second parameter slot if the
+            // form retained it rather than resetting after confirmation.
+            await p.Fill(form+".querySelector('[data-parameter-name=\"1\"]')","");
+            await p.Button(caller,"function:new");await q.Wait(Listed(graph));
+            foreach(var page in new[]{p,q}){await page.Open(feature);await page.Open(graph);}
+            var call=await CallDraft(p,graph,slot,feature,new(){{"flag",new{constant=true}},{"number",new{constant=7}}});
+            call["signature"]=initial;
+            await p.Button(graph,slot);await q.Confirm(graph,slot,call);
+            string node=(await q.Eval(Page.State(graph,"$graph")+".saved.graph.nodes.find(n=>n.feature==="+J(feature)+").id")).S();
+            await BindingSave(p,graph,"$return-binding",new{node});
+            await p.Save(caller,"body:common","global::System.Console.WriteLine(calls.Decidegraph.Invoke(0)); return 0;","global::System.Console.WriteLine(calls.Decidegraph.Invoke(0)); return 0;");
+            await p.Wait("!"+Page.State(feature,reorder)+".input.disabled");
+            await p.Input(feature,reorder,next);
+            string wrong=J(new{parameters=new[]{new{name="number",type="bool"},new{name="flag",type="int"}},returns="bool"});
+            await RejectSubmit(p,feature,reorder,wrong,store,"Invalid field value: migration must preserve every parameter name, exact type and return contract, and all tracked native call sites must remain valid");
+            await p.Button(feature,reorder);await q.Confirm(feature,"$contract",swapped);
+            await q.Confirm(graph,"arg:"+node+":flag",new{constant=true});
+            await q.Confirm(graph,"arg:"+node+":number",new{constant=7});
+        }
+        int revision=Frames(store).Count;
+        Directory.Move(source,source+"-offline");
+        var receipt=await Build(store,revision,digest,"portable");
+        try{That(receipt["stdout"].S().Trim()=="True","Mixed exact-type return changed after migration: "+receipt["stdout"].S());}
+        finally{DeleteBuild(receipt,tools.BuildTemp);}
+        await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+        {
+            await using var p=await Login(server,"writerA");await p.Open(feature);
+            await p.Confirm(feature,"$contract",swapped);await p.Wait("!"+Page.State(feature,reorder)+".input.disabled");
+            await p.Button(feature,reorder,"값 그룹 Undo 저장");await p.Confirm(feature,"$contract",initial);
+        }
+        receipt=await Build(store,Frames(store).Count,digest,"portable");
+        try{That(receipt["stdout"].S().Trim()=="True","Mixed exact-type inverse changed return");}
+        finally{DeleteBuild(receipt,tools.BuildTemp);}
+        Same(source+"-offline",original);
+        pass("exact primitive identity-return connected migration preserves mixed bool/int argument types, rejects type substitution, replays and compiles native call/Undo with unchanged true result");
     }
     static async Task FormFunctionReady(Page page,string caller)=>await page.Wait("!"+Page.State(caller,"function:new")+".pending&&!"+Page.State(caller,"function:new")+".dirty");
 }

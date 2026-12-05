@@ -438,7 +438,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var target=new RevisionTarget(id,FunctionCreation.ContractReorder);
         var value=functions!.ReorderValue(target,journal);
         foreach(var recipient in sessions.Values.Where(session=>FullRole(session.Role)&&session.Role.Read.Contains(id)))
-            Emit(recipient,target,new {kind="contract-reorder-state",id,field=target.FieldId,value.Version,value.Value,canWrite=recipient.Role.Write&&blueprints.CanReorder(target),previousValue=blueprints.PreviousReorder(id)});
+            Emit(recipient,target,new {kind="contract-reorder-state",id,field=target.FieldId,value.Version,value.Value,canWrite=recipient.Role.Write&&blueprints.CanReorder(target),previousValue=blueprints.PreviousReorder(id),migrationBlocker=blueprints.ReorderBlocker(target)});
     }
     void PublishUnboundCall(RevisionCommit commit)
     {
@@ -981,7 +981,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if(target.FieldId==FunctionCreation.ContractReorder&&functions?.IsUnbound(target.ObjectId)==true)
             {
                 var reorder=functions.ReorderValue(target,journal);
-                return (object)new{reorder.Version,reorder.Value,field.Type,canWrite=session.Role.Write&&blueprints.CanReorder(target),previousValue=blueprints.PreviousReorder(target.ObjectId),graph=(object?)null};
+                return (object)new{reorder.Version,reorder.Value,field.Type,canWrite=session.Role.Write&&blueprints.CanReorder(target),previousValue=blueprints.PreviousReorder(target.ObjectId),migrationBlocker=blueprints.ReorderBlocker(target),graph=(object?)null};
             }
             if(functions?.IsContractEdit(target)==true)
             {
@@ -2423,8 +2423,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {Cancel(p);return Results.Conflict(new {error="Invalid local metadata-only inheritance or structural cycle",code="inheritance_invalid"});}
         if(catalog.ViewSettings.Target(target)&&!catalog.ViewSettings.Valid(target,stored))
         {Cancel(p);return Results.Conflict(new {error="Invalid View settings or another confirmed project opening View; clear that assignment first",code="view_settings_invalid"});}
-        if(target.FieldId==SchemaParentCatalog.Field&&schemaParents?.Valid(target,stored)!=true)
-        {Cancel(p);return Results.Conflict(new {error="Schema parent requires an admitted leaf and exact compatible native field contracts",code="schema_inheritance_invalid"});}
+        if(target.FieldId==SchemaParentCatalog.Field&&(schemaParents is null?"Schema is not admitted for local contract migration":schemaParents.MigrationBlocker(target,stored)) is { } schemaBlocker)
+        {Cancel(p);return Results.Conflict(new {error=schemaBlocker,code="schema_inheritance_invalid"});}
         if(SchemaParentCatalog.IsValue(target)&&input.Version==0&&(!TypedDataCatalog.Shape(stored)||!TypedDataCatalog.Local(stored)))
         {Cancel(p);return Results.Conflict(new {error="No net change",code="no_change"});}
         var planned=viewMarker is not null?catalog.ViewSettings.Plan(target,stored,journal.Contains):functions?.IsReorder(target)==true?blueprints.PlanReorder(target,stored,key=>journal.Contains(key)?journal.Get(key):null):functions?.IsContractEdit(target)==true?functions.PlanEdit(target,stored,key=>journal.Contains(key)?journal.Get(key):null):contractMarker is not null||contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?
@@ -2441,6 +2441,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return Results.Conflict(new {error="Native scope transfer is incompatible; draft retained",code="graph_dependency"});
             if(routeEdit&&blueprints.FindScope(target.ObjectId)?.Routes is { } propertyEditor&&propertyEditor.PropertyProjection(target))
                 return Results.Conflict(new {error=propertyEditor.PropertyLifecycle(target)?"Native property cell is connected or its exact execution edge/identity changed; draft retained":"Native property input/output contract or execution order is incompatible; draft retained",code="graph_dependency"});
+            if(target.FieldId==FunctionCreation.ContractReorder)
+                return Results.BadRequest(new {error="Invalid field value: migration must preserve every parameter name, exact type and return contract, and all tracked native call sites must remain valid"});
             return Results.BadRequest(new {error="Invalid field value"});
         }
         if(creation?.Lifetime?.Valid(planned,creation)==false)

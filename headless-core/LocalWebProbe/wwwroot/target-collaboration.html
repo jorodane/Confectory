@@ -999,6 +999,7 @@ function render(field){
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite||!active;
   field.availability.textContent=field.saved.blockedByTransfer||!active&&field.row.relocationActive?'이동/복사 이력 활성 · 혼합 구조 편집 전 그룹 Undo 필요 · 초안 보존':active?'':field.row.semanticRetired?'삭제된 선언 · 확정 내용 및 초안 보존':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
+  if(field.name==='$contract-reorder'&&field.saved.migrationBlocker)field.availability.textContent=field.saved.migrationBlocker;
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.approve.disabled=field.deny.disabled=!connected||field.row.reloading;
   field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
@@ -4116,7 +4117,7 @@ function handle(event){
     if(event.kind==='cancelled'&&$('issue-inbox').open)void refreshIssues();
   }
 
-  if(event.kind==='contract-reorder-state'){const field=snapshotRow(event.id,event)?.fields.get(event.field);if(field)setSaved(field,{version:event.version,value:event.value,canWrite:event.canWrite,previousValue:event.previousValue,graph:null});return;}
+  if(event.kind==='contract-reorder-state'){const field=snapshotRow(event.id,event)?.fields.get(event.field);if(field)setSaved(field,{version:event.version,value:event.value,canWrite:event.canWrite,previousValue:event.previousValue,migrationBlocker:event.migrationBlocker,graph:null});return;}
   if(event.kind==='contract-fields-projected'){const field=snapshotRow(event.id,event)?.fields.get(event.field);if(field)setSaved(field,{version:event.version,value:event.value,canWrite:false,graph:null});return;}
   if(event.kind==='contract-lock'){
     const field=snapshotRow(event.id,event)?.fields.get(event.field);

@@ -1712,3 +1712,27 @@ explicit Build omits and restores the exact registered declarations,
 source and latest values; the unused literal function is not claimed
 invoked. Reopen/repeated inverse and actual closed Home checkpoint
 restore both groups with a later independent data change preserved.
+
+#### Captured source proof extension and migration diagnostics
+
+- `--section=connected-contract-migration`: the original named int
+  parameter permutation scenario now includes actual captured registered
+  int arithmetic and string identity-return implementations, plus a
+  confirmed arithmetic body edit that must retain the closed proof.
+  The second scenario creates a used mixed bool/int typed function
+  returning its bool parameter, links a native Blueprint result, rejects
+  same-name type substitution, commits the exact permutation, reopens and
+  performs grouped Undo. Explicit portable Build/Run returns `True`
+  after both permutation and inverse. The first scenario retains its
+  original `58`, peer review/target-only checks, archived calls, refusal,
+  independently changed bindings and original-byte assertions. This is not
+  migration of a captured function declaration or arbitrary type coercion.
+  Linux: 2 PASS / 103.2s, 9 descendants reaped, zero remaining.
+- `--section=active-schema-inheritance`: verifies the actual explanatory
+  incompatible-field and unproven mixed-consumer errors, plus existing
+  direct/inherited exact and optional field behavior, target-only local
+  drafts, restart and explicit Build/Undo. Linux: 1 PASS / 68.1s,
+  7 descendants reaped, zero remaining.
+
+These are focused Linux browser/real native Build tests, not a new
+full-suite or Windows native result.

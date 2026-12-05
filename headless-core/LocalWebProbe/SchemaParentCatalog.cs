@@ -177,21 +177,31 @@ internal sealed class SchemaParentCatalog
     public string? Previous(string id)=>previous.GetValueOrDefault(id);
     public string[] Choices(string id,Func<string,bool> visible)=>targets.Where(parent=>parent!=id&&!active.Contains(parent)&&visible(parent))
         .Order(StringComparer.Ordinal).Prepend("").ToArray();
-    public bool Valid(RevisionTarget target,JsonElement value)
+    public string? MigrationBlocker(RevisionTarget target,JsonElement value)
     {
-        if(!IsTarget(target)||!CanEdit(target.ObjectId)||HasPopulated(target.ObjectId)||value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=256} parent||
-            parent.Length!=0&&(!targets.Contains(parent)||active.Contains(parent))||Effective(target.ObjectId,parent) is not { } next)return false;
-        if(!active.Contains(target.ObjectId))return true;
-        // Every effective field, including its declaring origin, must be
-        // identical. No inherited metadata, reference ancestry or ABI type
-        // consumer was admitted. This preserves the captured data contract
-        // and leaves existing owner values/overrides independently writable.
+        if(!IsTarget(target))return "Schema is not admitted for local contract migration";
+        if(!CanEdit(target.ObjectId))return "Schema has dependent child declarations; their contracts are not covered by this migration";
+        if(HasPopulated(target.ObjectId))return "Clear confirmed optional inherited values before changing their declaring contract";
+        if(value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=256} parent)
+            return "Choose a valid local schema parent";
+        if(parent.Length!=0&&(!targets.Contains(parent)||active.Contains(parent)))
+            return "The selected parent is not an admitted reusable schema contract";
+        if(Effective(target.ObjectId,parent) is not { } next)
+            return "The selected parent creates a cycle or incompatible field cardinality, kind or exact type";
+        if(!active.Contains(target.ObjectId))return null;
+        // Every existing effective field, including its declaring origin,
+        // must be identical. Optional expansion is permitted only for the
+        // complete, exclusively-bound consumer set admitted above.
         bool optional=optionalConsumers.ContainsKey(target.ObjectId);
         var before=optional?schemas[target.ObjectId].Fields:Fields(target.ObjectId);
-        return (optional?next.Where(row=>!before.ContainsKey(row.Key)).All(row=>row.Value.Kind=="general"&&row.Value.Cardinality=="single"):before.Count==next.Count)&&
-            before.All(row=>next.TryGetValue(row.Key,out var field)&&field.Cardinality==row.Value.Cardinality&&
-            field.Kind==row.Value.Kind&&field.Type==row.Value.Type&&field.Origin==row.Value.Origin);
+        if(optional?next.Where(row=>!before.ContainsKey(row.Key)).Any(row=>row.Value.Kind!="general"||row.Value.Cardinality!="single"):before.Count!=next.Count)
+            return "The parent changes the field set outside the proven optional primitive consumer scope";
+        if(before.Any(row=>!next.TryGetValue(row.Key,out var field)||field.Cardinality!=row.Value.Cardinality||
+            field.Kind!=row.Value.Kind||field.Type!=row.Value.Type||field.Origin!=row.Value.Origin))
+            return "An active field would change its exact type, cardinality, kind or declaring identity";
+        return null;
     }
+    public bool Valid(RevisionTarget target,JsonElement value)=>MigrationBlocker(target,value) is null;
     public bool ValidateCommit(RevisionCommit commit)
     {
         if(commit.Changes.Any(change=>IsValue(change.Target)))

@@ -123,8 +123,17 @@ unbound-origin primitive function contracts in positively proven closed
 source scopes may reorder unchanged named typed parameters; every
 confirmed call marker, including archived cells, migrates in the same
 grouped revision and native affected-graph lowering validates it.
-Undo restores order without overwriting separate bindings. Opaque source
-confirmation closes the scope; no arbitrary C# dependency guesses.
+Undo restores order without overwriting separate bindings. The positive
+source inventory now admits uniquely captured registered local parameter
+arithmetic with exact int result and exact primitive identity returns,
+and retains the same narrow proof after confirmed body edits. Migration
+also covers a linked mixed bool/int identity-return function; no arbitrary
+C# dependency guesses. Opaque source confirmation closes the scope and
+the UI explains the blocker. Existing imported function contracts and
+original call-site mutation, parameter rename/type/arity and schema field
+type migration remain refused. Active schema parent validation explains
+incompatible identity/type and unproven consumer shape without changing
+the exact field preservation rules.
 Native private bool branch insertion, individual condition/true/false
 source edits and grouped removal/Undo preserve the original serial
 profile and actual exclusive execution. General connected ABI migration,

@@ -4540,3 +4540,66 @@ UseAppHost=false flags; log `/tmp/confectory-native-bundle-winx64.log`.
 Native Windows and a new complete cumulative suite remain untested.
 Remote `work/current` is still pinned to `00ae4630`; no push, no user
 project or main change.
+
+### Closed native contract migration — positive source inventory extension
+
+The already linked, unbound-origin C# contract permutation is now
+admissible in a broader existing-format project: exact captured registered
+local implementation targets with a uniquely captured body path may have
+pure by-value int parameter arithmetic or an identity return of an
+exact-type primitive parameter. A confirmed edit to such a captured
+body remains eligible only under the same positive proof. It is not
+general source analysis: the registered native signature and admitted
+bytes supply the parameter identities; new non-int identity returns
+require exact bool/string/int parameter and result type. Other authored
+source still closes the capability for the whole store and replay.
+No new source read, parser-wide semantic validation or compilation is
+added to ordinary Save; the captured inventory is inspected at session
+construction.
+
+This extends the actual used-function migration to mixed bool/int
+identity-return functions and projects already containing safe authored
+parameter bodies. The transaction still uses the existing contract and
+every tracked active/archived native call marker, exact parameter name,
+mode, type and result equality, and native graph lowering validation;
+no call body translation, guessed references, numeric conversion or
+value rewrite. Only target IDs/versions are sent during negotiation.
+The editor now explains when a connected migration is unavailable
+(opaque captured/confirmed source, captured references outside the
+tracked call sites, no eligible call sites, too few parameters), and
+rejects incompatible submitted contracts with the preserved-identity
+rule. Active schema inheritance validation gives distinct reasons for
+non-admitted or dependent declarations, invalid/cyclic/incompatible
+parent, populated inherited values, unproven consumer field set or
+changed field identity/type rather than a generic error. This does not
+relax schema migration rules.
+
+The general migration boundary is still **partial**. Existing imported
+function declarations and their original native call sites, multiple
+providers and module/interface/reference users require a complete
+semantic declaration/ABI dependency inventory and atomic reconstruction
+of each compatible contract edge before enabling signature mutation.
+Parameter rename, arity/type changes, field rename/type conversion and
+arbitrary C# updates remain refused rather than inferring compatibility.
+Active schema changes continue to use exact native field identities and
+the existing bounded optional-field proof. The largest remaining
+independent local restoration gates are the general pack-provided View
+renderer lifecycle beyond the fixed precompiled bundle, complete
+native Blueprint scopes/ports and native project package/asset editor
+shell fidelity. Actual Windows fault/runtime tests and physical LAN
+participation remain independent acceptance gates; external AI and
+public deployment/mod security remain deferred by authorization and
+design.
+
+Focused Linux evidence:
+- `connected-contract-migration`: 2 PASS, 103.2s, 9 descendants reaped,
+  zero remaining; `/tmp/confectory-native-approved-18b92ef0e4de427f9e12008b5d62cf24/status.json`.
+- `active-schema-inheritance`: 1 PASS, 68.1s, 7 descendants reaped,
+  zero remaining; `/tmp/confectory-native-approved-3a13df617ab442d188ed38ff59e8e3a4/status.json`.
+Existing ordinary Save syscall checks remain enabled in both scenarios.
+All five managed Release win-x64 cross-builds (LocalWebProbe,
+NativeAcceptance, LegacyDemo, ConsoleDemo, AgentVersionFixture) passed
+with zero warnings/errors; `/tmp/confectory-migration-winx64.log`.
+Native Windows and fresh full-suite verification are still outstanding.
+Remote `work/current` was independently verified identical to
+`00ae463030e3fe02cae2eb531e6a45b9614452f0`; local-only changes.

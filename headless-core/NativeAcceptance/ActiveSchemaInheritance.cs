@@ -46,7 +46,7 @@ sealed partial class Scenarios
             foreach(var page in new[]{p,q,r})foreach(var id in new[]{schema,parent,bad,first,second,child,optional,mixed})await page.Open(id);
             await Monitor(p);await Monitor(q);
             await p.Confirm(schema,field,"");
-            await p.Input(schema,field,bad);var before=Snapshot(store);await p.Button(schema,field);await p.Wait(Page.State(schema,field)+".state.textContent.includes('schema_inheritance_invalid')");Same(store,before);
+            await p.Input(schema,field,bad);var before=Snapshot(store);await p.Button(schema,field);await p.Wait(Page.State(schema,field)+".state.textContent.includes('schema_inheritance_invalid')&&"+Page.State(schema,field)+".state.textContent.includes('incompatible field')");Same(store,before);
             await p.Button(schema,field,"초안 취소");
             await p.Input(schema,field,parent);await q.Input(second,"Score","8");
             await p.Button(schema,field);await q.Button(second,"Score");
@@ -61,7 +61,7 @@ sealed partial class Scenarios
             // Mixed applied schemas cannot acquire optional fields because
             // the inherited object already consumes another field contract.
             await p.Input(mixed,field,optional);before=Snapshot(store);await p.Button(mixed,field);
-            await p.Wait(Page.State(mixed,field)+".state.textContent.includes('schema_inheritance_invalid')");Same(store,before);
+            await p.Wait(Page.State(mixed,field)+".state.textContent.includes('schema_inheritance_invalid')&&"+Page.State(mixed,field)+".state.textContent.includes('outside the proven optional primitive consumer scope')");Same(store,before);
             await p.Button(mixed,field,"초안 취소");
             // Exact active parent proof can now expand only absent optional
             // primitive fields across all exclusively bound consumers.

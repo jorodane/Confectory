@@ -124,8 +124,15 @@ internal sealed class BlueprintScopeIndex
         if(scope?.Insertion is { } insertion&&target==insertion.Relocation.Target)return insertion.RelocationDependencies(journal);
         return scope is null?[]:scope.Relations.Related(target).Concat(scope.Insertion?.Related(target,journal.Contains)??[]).Concat(scope.Routes?.Related(target)??[]).ToArray();
     }
-    public bool CanReorder(RevisionTarget target)=>closure.Allows(target.ObjectId)&&functions?.IsReorder(target)==true&&
-        callSites.TryGetValue(target.ObjectId,out var sites)&&sites.Count>0&&Signature(target.ObjectId)?.Args.Count>1;
+    public string? ReorderBlocker(RevisionTarget target)
+    {
+        if(closure.Blocker(target.ObjectId) is { } proof)return proof;
+        if(functions?.IsReorder(target)!=true||!callSites.TryGetValue(target.ObjectId,out var sites)||sites.Count==0)
+            return "No eligible tracked native call sites; edit the unconnected contract instead";
+        if(Signature(target.ObjectId) is not {Args.Count:>1})return "At least two declared parameters are required";
+        return null;
+    }
+    public bool CanReorder(RevisionTarget target)=>ReorderBlocker(target) is null;
     public RevisionTarget[] ReorderAffected(RevisionTarget target)
     {
         if(!CanReorder(target))return [];
