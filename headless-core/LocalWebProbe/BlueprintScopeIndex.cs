@@ -114,7 +114,7 @@ internal sealed class BlueprintScopeIndex
     public BlueprintInsertion? Insertion(RevisionTarget target)=>FindScope(target.ObjectId)?.Insertion;
     public bool CompoundAvailable(RevisionTarget target,Func<RevisionTarget,RevisionValue> get)=>
         FindScope(target.ObjectId)?.Relations.Available(target,get)??true;
-    public bool Available(RevisionTarget target,RevisionJournal journal)=>Insertion(target)?.Available(target,journal)??true;
+    public bool Available(RevisionTarget target,RevisionJournal journal)=>(Insertion(target)?.Available(target,journal)??true)&&(FindScope(target.ObjectId)?.Routes?.Available(target)??true);
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,RevisionJournal journal)
     {
         var scope=FindScope(target.ObjectId);
