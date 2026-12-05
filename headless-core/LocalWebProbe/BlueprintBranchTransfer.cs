@@ -111,7 +111,7 @@ internal sealed class BlueprintBranchTransfer
                 // The native planner permits only one independent void
                 // node to change branch ownership. All other ABI identities
                 // and exact source records must remain intact.
-                if(key!=command.Source)return null;
+                if(key!=command.Source||record.Count!=4||record["node"]?.ToString()!=key)return null;
                 record["definitionHash"]=hash;records[key]=Encoding.UTF8.GetBytes(record.ToJsonString());
             }
             _=(observed with{Sources=records}).Lower(candidate);

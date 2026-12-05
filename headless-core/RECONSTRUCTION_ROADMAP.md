@@ -64,7 +64,7 @@ the previous narrow scope's evidence and regression are known.
 | A07 element lifetime/structural transactions — V536 retirement, DEC2 | Partial: local primitive object creation, eligible imported delete/grouped Undo with closed proof, schema field tombstones. Isolated existing/new Category/Concept deletion/Undo with the existing literal-only closed proof, retired ID reserved, latest metadata retained and private reconstruction omitted/restored; newly confirmed parent edges block retirement until detached. | Linked categories/concepts, non-isolated group retirement, authored-code dependency proof, function/module/Kind/schema lifecycle; identity preserving relocation/display label, dependent references and owner registration, explicit destructive protection. Unknown usages remain rejected; define safe replacement with exact affected set. |
 | A08 functions, contracts, provider/module — CONTRACT01/02, MODULE01/02, V666 retained callers | Partial: primitive typed local function/common implementation, target variants, existing typed nominal enum/struct/interface, real module/provider in standalone core. New native Kind declarations with stable ID reservation and display-only reorder/rename preserve generated CLR enum source; additive member growth keeps all existing IDs/numbers/CLR identity and is materialized at explicit Build. | Incremental shared contract/provider editing, function contract change with existing caller/rebind, module include/require/default/explicit and inherited provider selection, reference/return/out/ref semantics; actual final/partial Compile tests. |
 | A09 compile/build/cache — TARGET01 TOOL01 GRAPH01 CACHE01 | Partial: explicit per-function compile incl supported Blueprint closure, target/fallback, last-good on failure, final legacy Builder on private confirmed tree. | General per-function selected-target dependency closure with incremental contract reuse; full final Pack artifact strategy/reuse; native dependency/target handling, source approval, runtime package boundaries. Do not claim final rebuild cost is ordinary Save cost. |
-| A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs, bounded same-scope serial movement and grouped typed compound copy/Undo, actual Build. | Existing complete graph profile: branch/switch/loop where supported, mixed topology edits, move/drag between eligible scopes and branch transfer, wider composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
+| A10 Blueprint graph editing — V821 removal, V536 remainder | Verified slices: multiple admitted serial graphs and created functions, typed int/bool/string/void entry/return, dynamic positions/code/call, ordered/nested compound, grouped delete/Undo, argument/output binding, stable IDs, bounded same-scope serial movement and grouped typed compound copy/Undo, native switch root/case and case/case transfer, local drag and independent cross-private copy, actual Build. | Existing complete graph profile: branch/switch/loop where supported, mixed topology edits, stable qualified private-frame move and cross-scope data remap, wider composite copy, multiple selection, exec/data port rebind, invalid topology checks, return/out/ref/native mode, proper closure. No new graph grammar. |
 | A11 Blueprint property and native ABI — V666 fields, nested property review | Partial: standalone and integrated actual native ObjectModel property read/set/ref graph execution for supported primitive single/array and native compound/compound-array read/set, original primitive single mutable ref; integrated native root/private/branch property lifecycle, typed output-consumer bindings including live reference receivers, and source edits, independent journal targets, descriptor dependency guard and source-offline explicit Build. Native switch enum member add/remove with exact body reapplication, dynamic case ports and grouped Undo verified. | Node-time property receivers/field identities, typed storage/multi/compound/list, native contract and special pins, retained C# boxes/copy/forwarding/all target contexts, async execution/branch parity. Reuse original Builder and exact type contracts. |
 | A12 definition source/text, local history — V2 text recovery, V536 mixed Save | Partial: actual C# body and node text edits, invalid text accepted, explicit build failure retains prior artifact; checksum/replay and passive history. | Complete raw declaration editing with exact semantic delta, mixed owner/header/body/field atomic commit, rename/rebind, durable Undo/redo, unsaved/session recovery. Own local Save never invokes Review. |
 | A13 runtime instances and mods — ObjectModel, runtime-base, MOD_EXTENSION_BOUNDARY | Partial: standalone precompiled behavior and separate data instances, real typed CLR contracts, explicit Build/Run; actual original Stage/RuntimeBase pack instance lifecycle in approved native Build/Run, bounded interactive native scalar Stage controls, exact two-epoch transition, explicit native fixed-step scheduling, non-owning model observation and read-only Stage composition metadata; metadata records no mod loader. | General runtime owner/instance APIs and interactive stage/View lifecycle, object reference binding, mod enable/opt-in boundary; extend only settled mod policies. Threading/async/ABI and lifetime require original semantics. |
@@ -3084,3 +3084,53 @@ Relocation validation (Linux Chromium, .NET 10):
   warnings/errors. Native Windows and live external AI not executed.
 - GitHub work/current compared identical to pinned 00ae4630; local
   commits only. No user project or main changes.
+
+### Native scope transfer and pointer editing (A10/B05)
+
+Original `BlueprintCellRegion.Query` scope-transfer and transfer
+authoring planners now back the bounded switch root/case and case/case
+movement path. Only independent ordinary void actions on the original
+explicit exclusive lanes qualify. Native lowering verifies data/route
+compatibility, stable code IDs and unchanged unrelated definition
+identities; for a moved action whose native branchOwner hash changes,
+the exact source record hash is re-applied in explicit private Build
+without rewriting source at Save. One semantic marker per move/Undo,
+latest body values retained. The vertical editor pointer handle selects
+a local draft from the same exact command choices, not an implicit
+server operation. The same native serial copy path now supports an
+independent void wrapper copy across eligible private scopes, recursively
+remapping all descendants and preserving internal native bindings with a
+new qualified identity for each cloned leaf.
+
+A private-frame move is not the same operation: its native qualified
+node/source keys and owner-path-dependent definition hashes change,
+and existing journal fields and source-file/record references are
+qualified by that path. A general private reparent requires an
+explicit identity/rebind transaction, including old/new semantic
+target alias and dependent pin validation and rollback, not a guessed
+field rename or a copy/delete. It remains unsupported. So do mixed
+active relocation/route/contract changes, unconstrained branch topology
+and cross-scope data/storage/wrapper transfer.
+
+### Remaining major legacy feature groups: independent next milestones
+
+This inventory consolidates the current A–D rows and the later
+verified additions above; it does not reset previously implemented
+features or mark speculative designs complete. The original
+`docs/V821_UI_BASELINE.md`, pack READMEs and examples remain the
+reference; focused Linux evidence is not native-device parity.
+
+| Major feature | Existing verified local slice | Largest remaining independent work and acceptance gate |
+|---|---|---|
+| Runtime/execution surfaces (A13–A14/B08) | Explicit native confirmed snapshot Build/Run/Stop, Stage lifecycle and scalar interactive Stage, Run logs and packaging | **Next independent feature:** reuse native `packs/frame-control`, `render-input`, `base-ui`, `run-surface` and actual `examples/base-ui` / `frame-loop`. One host-approved real compiled runtime with independent View, Pause/Step/Resume, input and acknowledged actual frame plus Stop/close cleanup; exact persisted revision and separate explicit Build. No simulated preview or arbitrary code service. Native desktop platform evidence separate. Follow with actual audio/surface/physics/rig examples only through their registered pack contracts. |
+| General structural transaction and identity lifetime (A02/A07/A10/A12) | Exact per-target and bounded typed/group changes, grouped field/object/cell and copied-subtree Undo, confirmed journal/recovery | Reusable mixed dependency-coupled structural plans, stable private-node identity migration and combined move/insert/rebind/Undo, compaction/checkpoint/history and verified fault rollback. Native declaration/graph validators must prove closure; no original-file mutation or weakened Save. |
+| Type contracts, semantic catalog and source authoring (A03–A08/B04) | Existing local/schema/nominal/context-defined relationships, reference lifecycle, broad typed values, actual function/Module/Information contracts and explicit Build | Active ABI/schema member evolution, provider/inheritance/reference dependents, dynamic typed selectors and defaults, generalized authored-source contract rebind; exact source and transaction proof for opaque authored use. Do not infer references from equal shape/strings. |
+| Functional document and workspace/editor (B01–B06/B09–B10) | Actual local entry, Finder density, relation map, floating windows, local drafts, typed function/graph document, InstantTable, Workspace3D and private arrangement | General graph command/identity transaction first; then v821 native document and input/output/branch/wrapper behaviors, original asset/visual and native IME/accessibility evidence. Pack-provided arbitrary approved renderer lifecycle remains the largest separate View boundary; read-only templates are not that ABI. |
+| Assets/resources and target packaging (B07/A14/D04) | Managed File items/folders/preview/migration, native resource reference and explicit package export | Real native OS import/drop/download and general asset consumer/renderer lifecycle, source pack/version compatibility, portable run package and device target verification. RigMotion and Physics2D are actual separate original packs, not new hardcoded editor/game content. |
+| Local collaboration and Helper coordination (C01–C05) | Local target-only negotiation, durable revision/incident history, creator/participant permission, chat/YogiBox and deterministic Helper/Worker workflows | Broader permission granularity and physical independent native LAN clients; general grouped negotiation/replay/reconnect, owner-private incident authority and original Helper/Worker/Task replacement states. No invented Worker HP or remote authorization. |
+| External integrations/mods/distribution (D01–D04/A13) | Offline fixture Agent and approved local pack graph, no actual live provider or public deployment | Explicit consent and real environment tests only for defined services/security; unsettled mod loader and policy remain user decision gates, not implementation assumptions. |
+
+Priority after this slice: actual FrameControl / RenderInput runtime
+milestone, independent of expanding Blueprint's private relocation
+identity model. Exact local storage/ownership, current approved code,
+native runtime ABI and no ordinary-save compilation remain gates.

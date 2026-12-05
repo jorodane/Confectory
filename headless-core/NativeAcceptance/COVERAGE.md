@@ -1534,3 +1534,14 @@ never controls the color. No fixture-injected production incident.
   source-offline explicit native Build; checks original bytes and
   target-only preflight plus Linux warm syscall audit. Bounded same-scope
   relocation only, not arbitrary mixed or cross-scope graph editing.
+- `branch-transfer`: official native root/case and case/case lane
+  change, stable code ID/source, original owning definition hash
+  reapplication in private explicit Build, actual pointer draft,
+  exact target-only conflict/rebuttal, stale/invalid refusal, retained
+  source edit, grouped Undo and source-offline restart; no ordinary
+  compiler, original source or project DLL access.
+- `cross-private-copy`: independent void root-to-private and private-to-root
+  code copy, actual pointer draft, typed wrapper refusal, compound copy
+  into another private scope with complete new descendant identities
+  and latest confirmed source values, grouped Undo/restart and native
+  Build output. This is copy, not qualified-identity-crossing move.

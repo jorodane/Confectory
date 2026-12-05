@@ -115,6 +115,9 @@ internal sealed class BlueprintScopeIndex
     public bool CompoundAvailable(RevisionTarget target,Func<RevisionTarget,RevisionValue> get)=>
         FindScope(target.ObjectId)?.Relations.Available(target,get)??true;
     public bool Available(RevisionTarget target,RevisionJournal journal)=>(Insertion(target)?.Available(target,journal)??true)&&(FindScope(target.ObjectId)?.Routes?.Available(target)??true);
+    public bool MixedTopologyBlocked(RevisionTarget target)=>
+        Insertion(target) is {Relocation.Active:true} insertion&&insertion.RelocationStructural(target)||
+        FindScope(target.ObjectId)?.Routes is {TransferActive:true} editor&&!editor.Available(target);
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,RevisionJournal journal)
     {
         var scope=FindScope(target.ObjectId);

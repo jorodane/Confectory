@@ -5867,3 +5867,46 @@ listed structural candidate at Save. Proposal dependencies conservatively
 cover the bounded graph; fine-grained disjoint relocation within one
 graph, unrestricted mixed topology operations and a general graph
 transaction/Undo stack are still outstanding.
+
+### Native execution-scope transfer and local drag
+
+The original `BlueprintCellRegion` scope-transfer and transfer planners
+define the supported movement of an independent ordinary void action
+between the root and either of two explicit case lanes, and between the
+two case lanes of one native synchronous switch. The node ID, original
+authored source target and source file identity are unchanged. Root/case
+transfer changes native `branchOwner` and may change the native
+definition hash. Only the exact original source record's hash may be
+rebound; the original lowering validates the before/after graph and
+the explicit Build uses the new hash in its private reconstruction.
+The existing body remains independently editable, and Undo keeps the
+latest confirmed body. Unknown extra source record metadata cannot be
+silently reduced to an incompatible record.
+
+The vertical graph exposes pointer move/copy handles on eligible cells.
+Drop onto a matching native next/case edge (or an admitted root entry
+gap) to select the same local command as the existing selector. The
+gesture does not send a proposal/value or commit; explicit Save is still
+required. An unrelated or incompatible drop makes no change. The server
+validates that exact candidate at the pinned revision; graph-dependent
+mixed operations are blocked while the bounded transfer stack is active,
+with explicit grouped Undo returning to the original route state.
+
+The serial relocation selector also supports cross-private-scope
+**copy** of an independent void code cell or simple compound. The
+source's qualified identity stays unchanged; the complete clone obtains
+new local/qualified IDs, native record paths and hashes. Internal typed
+bindings and child execution order still use the original graph grammar.
+There is no guessed remap of a wrapper's actual inputs/outputs/locals,
+and the new subtree cannot be inserted into its own original descendant.
+Explicit Save confirms the copy and all source records in one receipt.
+
+Private-frame **movement**, unlike branch-lane movement, would change a
+qualified source target (including every descendant's key) and private
+owner-path definition identity. The existing journal/source-record
+mapping cannot prove stable target identity through that transformation;
+it is deliberately not offered, rather than silently copying/deleting
+or renaming source. General mixed graph mutations and cross-scope
+data/return/reference remaps remain unsupported. Existing route/enum
+edit controls remain separate, and do not quietly bypass an active
+transfer.

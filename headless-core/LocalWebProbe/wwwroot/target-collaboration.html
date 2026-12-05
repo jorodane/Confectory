@@ -727,7 +727,7 @@ function available(field){
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
 function flowChoiceLabel(name,value){
-  if(name==='$cell-relocate'||name==='$scope-transfer'){if(value==='$unconnected')return name==='$scope-transfer'?'실행 범위 이동 선택':'이동/복사 선택';try{const cmd=JSON.parse(value);return cmd.op==='undo'?'마지막 구조 변경 Undo':(cmd.op==='move'?'이동':'복사')+' · '+cmd.source+' → '+cmd.from+' / '+cmd.to}catch{}}
+  if(name==='$cell-relocate'||name==='$scope-transfer'){if(value==='$unconnected')return name==='$scope-transfer'?'실행 범위 이동 선택':'이동/복사 선택';try{const cmd=JSON.parse(value);return cmd.op==='undo'?'마지막 구조 변경 Undo':(cmd.op==='move'?'이동':'복사')+' · '+cmd.source+' → '+(cmd.scope===undefined?'':(cmd.scope||'루트')+' / ')+cmd.from+' / '+cmd.to}catch{}}
 
   if(name.startsWith('$property-presence:'))return value==='$included'?'셀 포함 / Undo':'셀 삭제';
   if(name.startsWith('$property-insert:')){
@@ -768,7 +768,7 @@ function render(field){
   field.reset.disabled=!field.dirty||locked||!connected;
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite||!active;
-  field.availability.textContent=active?'':field.row.semanticRetired?'삭제된 선언 · 확정 내용 및 초안 보존':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
+  field.availability.textContent=field.saved.blockedByTransfer||!active&&field.row.relocationActive?'이동/복사 이력 활성 · 혼합 구조 편집 전 그룹 Undo 필요 · 초안 보존':active?'':field.row.semanticRetired?'삭제된 선언 · 확정 내용 및 초안 보존':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
   field.approve.hidden=field.deny.hidden=!(field.incoming?.needsDecision);
   field.approve.disabled=field.deny.disabled=!connected||field.row.reloading;
   field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
@@ -784,12 +784,12 @@ function render(field){
   if(field.type==='cell-presence')field.save.textContent=field.input.value==='true'?'셀 Undo 저장':'셀 삭제 저장';
   if(field.type==='compound')field.save.textContent=field.input.value==='true'?'그룹 Undo 저장':field.name==='$serial-group'?'부수 효과 셀 그룹 삭제 저장':'복합 셀 삭제 저장';
 }
-function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row);refreshInstantTableRow(row)}
+function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBlueprintDragHandles(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row);refreshInstantTableRow(row)}
 function renderAffected(field){
   field.row.yogiCaptureEpoch=(field.row.yogiCaptureEpoch||0)+1;trackDraft(field);renderPanelStatus(field.row);
   render(field);for(const other of relatedFields(field))render(other);
   for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
-  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);refreshBranchDraftMarkers(field.row);refreshOutputPopup(field.row);refreshViewInstances(field.row);refreshInstantTableRow(field.row);
+  if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);if(field.name==='$cell-relocate'||field.name==='$scope-transfer')refreshBlueprintDragHandles(field.row);refreshBranchDraftMarkers(field.row);refreshOutputPopup(field.row);refreshViewInstances(field.row);refreshInstantTableRow(field.row);
 }
 function schemaDraft(field){
   const {name,type,value}=field.schema;
@@ -2197,23 +2197,33 @@ function createBlueprintUI(row){
 }
 // Drag is a local draft selection from exact server-admitted command
 // descriptors. Neither a pointer gesture nor an invalid drop is a Save.
-function blueprintDragCommands(row,key,op){
+function blueprintDragCommands(row,key,op,presentation=false){
   const field=row.fields.get('$scope-transfer')||row.fields.get('$cell-relocate');
-  if(!field||field.input.disabled||field.pending||field.incoming||field.reconnectBlocked)return null;
+  if(!field||!field.canWrite||!presentation&&(field.input.disabled||field.pending||field.incoming||field.reconnectBlocked))return null;
   const candidates=[...field.input.options].flatMap(option=>{
     if(option.disabled)return [];
     try{const cmd=JSON.parse(option.value);return cmd.op===op&&cmd.source===key&&cmd.version===field.saved.version?[{cmd,value:option.value}]:[]}catch{return []}
   });
   return {field,candidates};
 }
+function refreshBlueprintDragHandles(row){
+  for(const element of row.card.querySelectorAll('[data-cell-drag]')){
+    const key=element.closest('[data-cell-id]')?.dataset.cellId,op=element.dataset.cellDrag;
+    if(!key)continue;
+    const candidate=blueprintDragCommands(row,key,op,true);
+    element.hidden=!candidate?.candidates.length;
+    element.disabled=!!candidate&&candidate.field.input.disabled;
+  }
+}
 function blueprintCellDrag(event,row,key,op,handle){
   if(event.button!==0||event.isPrimary===false)return;
   const start=blueprintDragCommands(row,key,op);
   if(!start?.candidates.length)return;
   event.preventDefault();event.stopPropagation();handle.setPointerCapture(event.pointerId);
-  let hovered=null,moved=false;
+  let hovered=null,moved=false,hoverTab=null,tabTimer=null;
+  function clearTab(){if(tabTimer!==null)clearTimeout(tabTimer);tabTimer=null;hoverTab=null}
   function destination(pointer){
-    const edge=document.elementFromPoint(pointer.clientX,pointer.clientY)?.closest('.blueprint-edge');
+    const edge=document.elementFromPoint(pointer.clientX,pointer.clientY)?.closest('[data-edge-scope]');
     if(!edge||!row.card.contains(edge))return null;
     const scope=key.includes('/')?key.slice(0,key.lastIndexOf('/')):'';
     const matches=start.candidates.filter(({cmd})=>edge.dataset.edgeScope===(cmd.scope??scope)&&
@@ -2223,13 +2233,21 @@ function blueprintCellDrag(event,row,key,op,handle){
   function show(pointer){
     if(pointer.pointerId!==event.pointerId)return;
     moved=moved||Math.hypot(pointer.clientX-event.clientX,pointer.clientY-event.clientY)>5;
+    const tab=moved?document.elementFromPoint(pointer.clientX,pointer.clientY)?.closest('[data-branch-port]'):null;
+    if(tab!==hoverTab){
+      clearTab();
+      if(tab&&row.card.contains(tab)&&tab.getAttribute('aria-selected')!=='true'&&
+         start.candidates.some(({cmd})=>cmd.lane===tab.dataset.branchPort)){
+        hoverTab=tab;tabTimer=setTimeout(()=>{if(hoverTab===tab&&tab.isConnected&&handle.hasPointerCapture(event.pointerId))tab.click()},300);
+      }
+    }
     const next=moved?destination(pointer):null;
     if(hovered!==next?.edge){if(hovered)delete hovered.dataset.relocationDrop;hovered=next?.edge??null;if(hovered)hovered.dataset.relocationDrop='true'}
   }
   function finish(pointer){
     if(pointer.pointerId!==event.pointerId)return;
     const result=moved&&pointer.type==='pointerup'?destination(pointer):null;
-    if(hovered)delete hovered.dataset.relocationDrop;
+    clearTab();if(hovered)delete hovered.dataset.relocationDrop;
     handle.removeEventListener('pointermove',show);handle.removeEventListener('pointerup',finish);handle.removeEventListener('pointercancel',finish);handle.removeEventListener('lostpointercapture',finish);
     if(handle.hasPointerCapture(event.pointerId))handle.releasePointerCapture(event.pointerId);
     const fresh=blueprintDragCommands(row,key,op);
@@ -2282,7 +2300,9 @@ function renderBlueprint(row,force=false){
   function scope(graph,path,depth){
     if(depth>8||!Array.isArray(graph.nodes)||!Array.isArray(graph.edges))return [];
     const qualify=id=>path?path+'/'+id:id;
-    const items=[endpoint('entry:'+path,'시작 · '+graph.entry,path?[]:[take('$local-new'),...([...row.fields.keys()].filter(name=>name.startsWith('$local-binding:')||name.startsWith('$local-presence:')).map(take))])];
+    const entry=endpoint('entry:'+path,'시작 · '+graph.entry,path?[]:[take('$local-new'),...([...row.fields.keys()].filter(name=>name.startsWith('$local-binding:')||name.startsWith('$local-presence:')).map(take))]);
+    entry.dataset.edgeScope=path;entry.dataset.edgeFrom='$entry';entry.dataset.edgeTo=graph.entry;entry.dataset.port='next';
+    const items=[entry];
     const byFrom=new Map(),byTo=new Map();
     for(const edge of graph.edges){if(!byFrom.has(edge.from))byFrom.set(edge.from,[]);byFrom.get(edge.from).push(edge);
       if(!byTo.has(edge.to))byTo.set(edge.to,[]);byTo.get(edge.to).push(edge);}
@@ -2360,8 +2380,8 @@ function renderBlueprint(row,force=false){
         }
       }
       item.select.textContent=name;item.select.title=key;
-      item.moveHandle.hidden=!(blueprintDragCommands(row,key,'move')?.candidates.length);
-      item.copyHandle.hidden=!(blueprintDragCommands(row,key,'copy')?.candidates.length);
+      item.moveHandle.hidden=!(blueprintDragCommands(row,key,'move',true)?.candidates.length);
+      item.copyHandle.hidden=!(blueprintDragCommands(row,key,'copy',true)?.candidates.length);
       if(['property','property-set','property-ref'].includes(node.kind)){
         const receiver=node.arguments?.target;
         item.select.title=key+' · '+String(node.propertyOwner)+' / '+String(node.field)+' · 런타임 수신자: '+(receiver?.input?'입력 '+receiver.input:receiver?.node?'셀 '+receiver.node:receiver?.local?'지역 '+receiver.local:'명시적 연결');

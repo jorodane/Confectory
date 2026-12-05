@@ -20,7 +20,8 @@ internal sealed class BlueprintRelocation
     readonly List<JsonObject> prior=[];
     readonly Dictionary<RevisionTarget,BlueprintInsertion.SourceRecord> copied=[];
     JsonObject? current;
-    sealed record Command(string Op,string Source,string From,string To,long Version);
+    sealed record Command(string Op,string Source,string From,string To,long Version,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Scope=null);
     sealed record Prepared(Guid Id,JsonObject Graph,bool Undo,BlueprintInsertion.SourceRecord[] Records);
     Prepared? prepared;
     public RevisionTarget Target=>new(observed.Implementation,Field);
@@ -45,11 +46,13 @@ internal sealed class BlueprintRelocation
         try
         {
             using var document=JsonDocument.Parse(text);var element=document.RootElement;
-            if(element.ValueKind!=JsonValueKind.Object||!element.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal)
-                .SequenceEqual(new[]{"from","op","source","to","version"}))return null;
+            if(element.ValueKind!=JsonValueKind.Object)return null;
+            var names=element.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal).ToArray();
+            bool cross=names.SequenceEqual(new[]{"from","op","scope","source","to","version"});
+            if(!cross&&!names.SequenceEqual(new[]{"from","op","source","to","version"}))return null;
             var command=new Command(element.GetProperty("op").GetString()!,element.GetProperty("source").GetString()!,element.GetProperty("from").GetString()!,
-                element.GetProperty("to").GetString()!,element.GetProperty("version").GetInt64());
-            return command.Op is "move" or "copy" or "undo"&&command.Version>=0&&command.Source is not null&&command.From is not null&&command.To is not null?command:null;
+                element.GetProperty("to").GetString()!,element.GetProperty("version").GetInt64(),cross?element.GetProperty("scope").GetString():null);
+            return command.Op is "move" or "copy" or "undo"&&command.Version>=0&&command.Source is not null&&command.From is not null&&command.To is not null&&(!cross||command.Scope is not null&&command.Op=="copy")?command:null;
         }
         catch(Exception error) when(error is JsonException or InvalidOperationException or FormatException){return null;}
     }
@@ -76,6 +79,14 @@ internal sealed class BlueprintRelocation
         var outgoing=graph["edges"]!.AsArray().OfType<JsonObject>().Where(e=>e["from"]?.ToString()==id).ToArray();
         return incoming is [var a]&&outgoing is [var b]&&a["port"]?.ToString()=="next"&&b["port"]?.ToString()=="next"?(a,b):null;
     }
+    // A cross-private copy creates new identities, not a relocation of an
+    // existing qualified source target. Only an independent void wrapper
+    // may cross the native boundary; private descendants keep their own
+    // typed graph bindings. Never infer input/return remapping.
+    static bool CrossCopyable(JsonObject node)=>Copyable(node)&&node["signature"]?["return"]?.ToString()=="void"&&
+        node["signature"]?["args"] is JsonArray{Count:0}&&node["arguments"] is null or JsonObject{Count:0};
+    static bool DestinationScope(JsonObject root,string scope)=>scope.Length==0||BlueprintTree.Nodes(root).Any(row=>row.Key==scope&&
+        row.Node["kind"]?.ToString()=="graph"&&Copyable(row.Node));
     public string[] Choices(Func<RevisionTarget,RevisionValue?> get)
     {
         var graph=Graph(get);long version=get(Target)?.Version??0;
@@ -95,6 +106,20 @@ internal sealed class BlueprintRelocation
                 if(values.Count>=256)return values.ToArray();
             }
         }
+        // Keep the existing same-scope commands and seeds unchanged for
+        // old journal replay. Cross-scope copies use an explicit new scope.
+        var scopes=BlueprintTree.Nodes(graph).Where(row=>row.Node["kind"]?.ToString()=="graph"&&Copyable(row.Node))
+            .Select(row=>row.Key).Prepend("").ToArray();
+        foreach(var entry in BlueprintTree.Nodes(graph).Where(row=>CrossCopyable(row.Node)))
+            foreach(string destination in scopes.Where(path=>path!=Scope(entry.Key)&&path!=entry.Key&&!path.StartsWith(entry.Key+"/",StringComparison.Ordinal)))
+            {
+                var local=BlueprintTree.Select(graph,destination);
+                foreach(var edge in local["edges"]!.AsArray().OfType<JsonObject>().Where(e=>e["port"]?.ToString()=="next"))
+                {
+                    values.Add(Text(new("copy",entry.Key,edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>(),version,destination)));
+                    if(values.Count>=256)return values.Distinct(StringComparer.Ordinal).ToArray();
+                }
+            }
         return values.Distinct(StringComparer.Ordinal).ToArray();
     }
     Dictionary<string,byte[]> Records(Func<RevisionTarget,RevisionValue?> get)
@@ -159,25 +184,29 @@ internal sealed class BlueprintRelocation
             {
                 if(prior.Count>=8||BlueprintTree.Nodes(root).Count()>48)return null;
                 string scope=Scope(cmd.Source),id=Local(cmd.Source);var graph=BlueprintTree.Select(root,scope);
-                var nodes=graph["nodes"]!.AsArray();var edges=graph["edges"]!.AsArray();
-                var source=nodes.OfType<JsonObject>().SingleOrDefault(n=>n["id"]?.ToString()==id);
-                if(source is null||!Eligible(source)||cmd.From==id||cmd.To==id||Edge(graph,cmd.From,cmd.To) is null)return null;
+                string destinationScope=cmd.Scope??scope;bool cross=destinationScope!=scope;
+                if(cmd.Scope is not null&&(!cross||cmd.Op!="copy"||destinationScope==cmd.Source||destinationScope.StartsWith(cmd.Source+"/",StringComparison.Ordinal)||!DestinationScope(root,destinationScope)))return null;
+                var sourceNodes=graph["nodes"]!.AsArray();var sourceEdges=graph["edges"]!.AsArray();
+                var source=sourceNodes.OfType<JsonObject>().SingleOrDefault(n=>n["id"]?.ToString()==id);
+                var destinationGraph=BlueprintTree.Select(root,destinationScope);
+                var nodes=destinationGraph["nodes"]!.AsArray();var edges=destinationGraph["edges"]!.AsArray();
+                if(source is null||!Eligible(source)||cross&&!CrossCopyable(source)||!cross&&(cmd.From==id||cmd.To==id)||Edge(destinationGraph,cmd.From,cmd.To) is null)return null;
                 JsonObject node;
                 Dictionary<string,(string Prior,string Local,string Path)> newRecords=new(StringComparer.Ordinal);
                 if(cmd.Op=="move")
                 {
                     if(Incident(graph,id) is not { } incident)return null;
                     node=source.DeepClone().AsObject();incident.Incoming["to"]=incident.Outgoing["to"]!.DeepClone();
-                    edges.Remove(incident.Outgoing);nodes.Remove(source);
+                    sourceEdges.Remove(incident.Outgoing);sourceNodes.Remove(source);
                 }
                 else
                 {
                     if(!Copyable(source))return null;
-                    (node,newRecords)=Copy(source,cmd.Source,scope,observed.Implementation+"/"+cmd.Source+"/"+cmd.Version+"/"+cmd.From+"/"+cmd.To);
+                    (node,newRecords)=Copy(source,cmd.Source,destinationScope,observed.Implementation+"/"+cmd.Source+"/"+cmd.Version+"/"+cmd.From+"/"+cmd.To+(cross?"/scope/"+destinationScope:""));
                     if(newRecords.Count==0||newRecords.Values.Any(record=>reserved(record.Path))||
                         newRecords.Values.Select(record=>record.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=newRecords.Count)return null;
                 }
-                var destination=Edge(graph,cmd.From,cmd.To);if(destination is null)return null;
+                var destination=Edge(destinationGraph,cmd.From,cmd.To);if(destination is null)return null;
                 string next=node["id"]!.GetValue<string>();
                 if(nodes.Any(n=>n?["id"]?.ToString()==next))return null;
                 destination["to"]=next;edges.Insert(edges.IndexOf(destination)+1,new JsonObject{["from"]=next,["to"]=cmd.To,["port"]="next"});

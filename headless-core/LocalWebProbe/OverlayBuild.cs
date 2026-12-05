@@ -695,6 +695,13 @@ internal static class OverlayBuild
             foreach (var edit in AuthoredChanges(baseline, journal,blueprints,functions).Where(edit => edit.Source.Target.ObjectId == implementation && edit.Source.Node is not null))
                 sources[edit.Source.Node!] = edit.Inserted is { } inserted?inserted.Record(edit.Text):
                     edit.CreatedFunction?DirectNodeSave.ReplaceSource(sources[edit.Source.Node!],edit.Text):edit.Source.Replace(sources[edit.Source.Node!], edit.Text);
+            foreach(var rebind in selected.Routes?.Rebindings(journal)??[])
+            {
+                var record=ObservedBlueprint.ParseObject(sources[rebind.Node]);
+                if(record.Count!=4||record["node"]?.ToString()!=rebind.Node||record["definitionHash"]?.ToString()!=rebind.OriginalHash||
+                    record["source"]?.ToString()!=rebind.Source)throw new InvalidDataException("Confirmed native rebind differs");
+                record["definitionHash"]=rebind.Hash;sources[rebind.Node]=Encoding.UTF8.GetBytes(record.ToJsonString());
+            }
             return (scope,(imported with { Sources = sources }).Lower(selected.View(journal)));
         });
         Console.WriteLine(JsonSerializer.Serialize(new { identity, revision, implementation, receipt.BodyHash, receipt.Nodes },

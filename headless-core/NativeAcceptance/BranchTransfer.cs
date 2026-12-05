@@ -43,11 +43,14 @@ sealed partial class Scenarios
             That(Frames(store).Count==before&&(await p.Eval("recorded.length===0"))!.GetValue<bool>(),"Drag sent data or committed");
             await q.Input(graph,"node:yes",LogBody("private peer"));
             await Rebut(p,q,graph,marker,graph,marker,store);await q.Button(graph,"node:yes","초안 취소");
+            var invalid=Parse(move).AsObject();invalid["source"]="choose";
+            await RejectSubmit(p,graph,marker,invalid.ToJsonString(),store,"Native scope transfer is incompatible; draft retained",409);
             await p.Button(graph,marker);await r.Confirm(graph,marker,move);
             var native=await Graph(r,graph,"$graph",2);
             That(Node(native,"yes")["branchOwner"] is null&&native["edges"]!.AsArray().Any(e=>e?["from"].S()=="after"&&e["to"].S()=="yes"),"Root transfer lost original identity or exact execution edge");
             await ProposeRefusal(p,graph,marker,0,409);
             await p.Wait(Page.State(graph,"$route:choose:case:yes")+".input.disabled");
+            await ProposeRefusal(p,graph,"$route:choose:case:yes",0,409,"mixed_topology_active");
             await p.Save(graph,"node:yes",LogBody("switch-yes")+" // latest",LogBody("switch-yes")+" // latest");
             await TargetOnly(p);Same(source,original);
             if(server.Trace is { } trace)
@@ -58,6 +61,8 @@ sealed partial class Scenarios
             }
         }
         Directory.Move(source,source+"-offline");await Run(false,true);
+        var lowered=await tools.Probe("--lower-overlay-blueprint-test",store,Frames(store).Count.ToString(),graph);
+        That(lowered["nodes"]!.AsArray().Any(node=>node.S()=="yes"),"Native lowered transfer omitted original identity");
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
             await using var p=await Login(server,"writerA");await p.Open(graph);
@@ -69,7 +74,14 @@ sealed partial class Scenarios
             undo=await TransferChoice(p,graph,"undo");await p.Save(graph,marker,undo,undo);
             await p.Wait(Page.State(graph,"$route:choose:case:yes")+".input.disabled===false");
             string other=await TransferChoice(p,graph,"move","yes","case:no","choose");
-            await p.Save(graph,marker,other,other);
+            await p.Viewport(1900,1800);await p.Fill("document.querySelector('#workspace-mode')","grid");
+            string row="windows.get("+J(graph)+").card";
+            string tab=row+".querySelector('[data-branch-port=\"case:no\"]')";
+            string otherDest=row+".querySelector('[data-edge-from=choose][data-edge-to=no][data-port=\"case:no\"]')";
+            await p.Wait(cell+"?.hidden===false&&"+tab+"!==null");
+            await p.PointerDragViaTab(cell,tab,otherDest);
+            await p.Wait(Page.State(graph,marker)+".dirty&&"+Page.State(graph,marker)+".input.value==="+J(other));
+            await p.Button(graph,marker);await p.Confirm(graph,marker,other);
             That(Node(await Graph(p,graph,"$graph",6),"yes")["branchOwner"].S()=="choose","Case transfer lost ownership");
         }
         await Run(false,false);

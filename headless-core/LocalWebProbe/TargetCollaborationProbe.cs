@@ -1367,13 +1367,13 @@ internal sealed class TargetCollaborationProbe : IDisposable
     object RouteField(BlueprintRouteEditor editor,BlueprintRouteEditor.Route route,bool canWrite)
     {
         var value=editor.Value(route,journal);
-        return new {field=route.Target.FieldId,value.Version,value.Value,type=BlueprintRouteEditor.Type,canWrite=canWrite&&editor.Available(route.Target),
+        return new {field=route.Target.FieldId,value.Version,value.Value,type=BlueprintRouteEditor.Type,canWrite=canWrite&&editor.Available(route.Target),blockedByTransfer=editor.TransferActive&&!editor.Available(route.Target),
             choices=route.Choices,lifecycleNode=route.PropertyNode,previousValue=editor.Previous(route.Target),related=Related(route.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null};
     }
     object EnumField(BlueprintRouteEditor editor,BlueprintRouteEditor.EnumEdit edit,bool canWrite)
     {
         var value=editor.EnumValue(edit,journal);
-        return new {field=edit.Target.FieldId,value.Version,value.Value,type=BlueprintRouteEditor.EnumType,canWrite=canWrite&&editor.Available(edit.Target),
+        return new {field=edit.Target.FieldId,value.Version,value.Value,type=BlueprintRouteEditor.EnumType,canWrite=canWrite&&editor.Available(edit.Target),blockedByTransfer=editor.TransferActive&&!editor.Available(edit.Target),
             previousValue=editor.EnumPrevious(edit,journal),related=Related(edit.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null};
     }
     void PublishFlow(Proposal p,BlueprintRouteEditor editor)
@@ -1698,6 +1698,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new {error=blocked=="unverified_consumers"?"Schema consumer set cannot be verified":blocked=="reference_in_use"?"Confirmed references must be removed or retargeted first":blocked=="reference_unverified"?"Cannot prove field has no authored or external references":blocked=="pending_field_undo"?"Restore removed fields before changing consumers":blocked=="pending_object_undo"?"Restore deleted objects before changing schema fields":"Unavailable declaration",code=blocked});
         if(!reservations.Available(target,journal.Contains))return Results.Conflict(new {error="Declaration name already claimed",code="stale_revision"});
         if(functions?.Available(target,journal)==false)return Results.Conflict(new {error="Function declaration or import already exists",code="stale_revision"});
+        if(blueprints.MixedTopologyBlocked(target))
+            return Results.Conflict(new {error="Active relocation requires grouped Undo before this mixed structural edit; draft retained",code="mixed_topology_active"});
         if(blueprints.Available(target,journal)==false)
             return Results.Conflict(new {error="Cell or adjacent execution position unavailable",
                 code=blueprints.Find(target) is not null&&journal.Contains(target)?"stale_revision":"cell_unavailable"});

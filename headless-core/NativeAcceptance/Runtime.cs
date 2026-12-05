@@ -364,6 +364,19 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx*i/8.0,y=y+dy*i/8.0,button="left",buttons=1},session);
         await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=x+dx,y=y+dy,button="left",buttons=0,clickCount=1},session);
     }
+    public async Task PointerDragViaTab(string source,string tab,string destination)
+    {
+        var(x,y)=await PointerPosition(source);
+        var(tx,ty)=await PointerPosition(tab);
+        // Keep the actual source and tab visible together before pressing.
+        var(sx,sy)=await PointerPosition(source);x=sx;y=sy;
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1},session);
+        for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+(tx-x)*i/8.0,y=y+(ty-y)*i/8.0,button="left",buttons=1},session);
+        await Wait(tab+".getAttribute('aria-selected')==='true'");
+        var(dx,dy)=await PointerPosition(destination);
+        for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=tx+(dx-tx)*i/8.0,y=ty+(dy-ty)*i/8.0,button="left",buttons=1},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=dx,y=dy,button="left",buttons=0,clickCount=1},session);
+    }
     public async Task Wheel(string selector,int delta)
     {
         var(x,y)=await PointerPosition(selector);
