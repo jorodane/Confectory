@@ -278,6 +278,11 @@ sealed class Page(Browser browser,string session,string? context,string? persist
             expected=launch.GetLeftPart(UriPartial.Query); // launch fragment is deliberately removed
         if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(expected)+"&&document.readyState!=='loading'&&typeof (document.querySelector('#connect')||document.querySelector('#home-connect'))?.onclick==='function'");
     }
+    public async Task ThrottleNetwork(int bytesPerSecond)
+    {
+        await browser.Send("Network.enable",session:session);
+        await browser.Send("Network.emulateNetworkConditions",new{offline=false,latency=0,downloadThroughput=bytesPerSecond,uploadThroughput=bytesPerSecond},session);
+    }
     public async Task Wait(string condition,int seconds=25)
     {
         var sw=Stopwatch.StartNew();

@@ -61,17 +61,30 @@ sealed partial class Scenarios
             await page.Wait(Native(id)+"?.result&&"+Content(id)+".includes("+J(value)+")&&"+Content(id)+".includes("+J(state)+")");
         }
         await using var p=await browser.NewPage("about:blank");
-        int port;string first,secondInstance,third;double coldMs=0,warmMs=0;int rendererBytes=0;
+        int port;string first,secondInstance,third;double coldMs=0,warmMs=0,preparedFirstMs=0,pendingEditMs=0;int rendererBytes=0;
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
-            port=server.Port;await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
+            port=server.Port;await p.Navigate(server.Url);
+            // Real throttled static WASM transfer keeps the native module
+            // pending while the ordinary authorized editor remains usable.
+            await p.ThrottleNetwork(4_000_000);
+            var preparing=Stopwatch.StartNew();await p.Login(server.Token("writerA"));
+            await p.Wait("nativeViewPreparation==='loading'&&nativeElementViewRuntime===null");
+            var pending=Stopwatch.StartNew();
+            await p.Open(obj);await p.Input(obj,"Count","19");
+            That((await p.Eval("nativeViewPreparation==='loading'&&nativeElementViewRuntime===null&&"+Page.State(obj,"Count")+".dirty&&!"+Page.State(obj,"Count")+".input.disabled"))!.GetValue<bool>(),
+                "Ordinary editor waited on pending native renderer");
+            pendingEditMs=pending.Elapsed.TotalMilliseconds;
+            await p.Button(obj,"Count","초안 취소");await p.Confirm(obj,"Count",3);
+            await p.ThrottleNetwork(-1);await p.Wait("nativeViewPreparation==='ready'&&nativeElementViewRuntime&&nativeViewCall('stats').views===0",120);
+            coldMs=preparing.Elapsed.TotalMilliseconds;
             await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
             That((await p.Eval("nativeElementViewAvailable"))!.GetValue<bool>(),"Approved native renderer not admitted");
             That((await p.Eval("(async()=>{const r=await fetch('/renderer/elementview/"+new string('0',64)+"/app.js');return r.status})()")).I()==404,"Stale renderer identity served");
-            That((await limited.Eval("projectViews.length===0&&nativeElementViews.size===0&&nativeElementViewRuntime===null"))!.GetValue<bool>(),"Limited role received unauthorized native projection");
+            That((await limited.Eval("projectViews.length===0&&nativeElementViews.size===0&&nativeElementViewRuntime===null&&nativeViewPreparation==='idle'"))!.GetValue<bool>(),"Limited role received unauthorized native projection");
             // Warm loading is explicit local static module startup; no
             // project source / compilation or renderer instance endpoint.
-            var timing=Stopwatch.StartNew();first=await OpenView(p,card);coldMs=timing.Elapsed.TotalMilliseconds;
+            var timing=Stopwatch.StartNew();first=await OpenView(p,card);preparedFirstMs=timing.Elapsed.TotalMilliseconds;
             rendererBytes=(await p.Eval("performance.getEntriesByType('resource').filter(e=>e.name.includes('/renderer/elementview/'+nativeElementViewIdentity+'/')).reduce((n,e)=>n+e.transferSize,0)")).I();
             string qv=await OpenView(q,card);string rv=await OpenView(r,card);
             That((await p.Eval("nativeViewCall('stats').browser===true&&nativeViewCall('stats').views===1"))!.GetValue<bool>(),"Actual WASM managed ElementView runtime missing");
@@ -166,8 +179,8 @@ sealed partial class Scenarios
         try{That(receipt["executed"]!.GetValue<bool>(),"Explicit confirmed native Build/Run unavailable");}
         finally{DeleteBuild(receipt,tools.BuildTemp);}
         Same(source,original);
-        File.WriteAllText(Path.Combine(tools.Evidence,"elementview-performance.json"),J(new{host=Environment.OSVersion.Platform.ToString(),coldFirstViewMs=coldMs,warmSecondViewMs=warmMs,rendererTransferBytes=rendererBytes,
-            method="single cold first native browser View incl authorized read/module boot; same-context cached second View; warm resource reload zero",bundleBytes=verified["bytes"]!.GetValue<long>()}));
+        File.WriteAllText(Path.Combine(tools.Evidence,"elementview-performance.json"),J(new{host=Environment.OSVersion.Platform.ToString(),throttledPreparationMs=coldMs,pendingOrdinaryEditMs=pendingEditMs,preparedFirstViewMs=preparedFirstMs,warmSecondViewMs=warmMs,rendererTransferBytes=rendererBytes,
+            method="actual authorized preload at 4MB/s then throttle removed; edit while pending, native handle count zero before first View; same-context cached first/second View; warm resource reload zero",bundleBytes=verified["bytes"]!.GetValue<long>()}));
         pass("actual precompiled browser WASM ElementView native Create/Bind/Poll/Layout/Labels/Input/Close over local shared canonical drafts, independent resize/close/reopen, peer and read-only projection, target-only Save, restart/restore, explicit native project Build/Run; zero warm server compiler/project DLL/source access");
     }
 }
