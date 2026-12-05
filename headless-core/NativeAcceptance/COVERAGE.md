@@ -1618,7 +1618,7 @@ never controls the color. No fixture-injected production incident.
   prebuilt approved bundle the cumulative harness labels this
   section SKIP; Windows native execution not established.
 
-## Focused native Windows handoff (101 sections)
+## Focused native Windows handoff (102 sections)
 
 The full entry remains unchanged and the same C# runner now also supports
 a named focused group. No Python, WSL, new dependency or additional
@@ -1648,7 +1648,7 @@ may emit multiple PASS records.
 |---|---:|---|
 | workflow | 5 | New project, integrated authoring-to-export/reopen journey, Home, example and local launch |
 | workspace | 11 | Local panels/drafts, history, Finder/table, floating Blueprint, views and office |
-| data | 14 | Native catalog, schema/object creation/retirement and semantic relationships |
+| data | 15 | Native catalog, schema/object creation/retirement and semantic relationships |
 | types | 10 | Nominal/wide/compound/reference types, inheritance and contract declarations |
 | functions | 10 | Target/dependency builds, source edits and contracts, pack and function DLL reuse |
 | blueprints | 14 | Nested/serial cells, movement/copy, native I/O/storage/control flow |
@@ -1697,3 +1697,18 @@ private Build and repeated Undo. It also exercises explicit closed-only
 Project Home admission, refusal of the default authored profile with a
 closed receipt, actual nested editor route, Home checkpoint/restart
 and exact operator-approved native Run after restore.
+
+`native-declaration-groups` (data group) exercises the same confirmed
+group protocol with an actual captured schema and two direct primitive
+objects, and a distinct function/implementation pair. Native function
+imports and typed/data reference sources report blockers; an active
+created View blocks group retirement and an independently retired
+object must first be restored. The test adds an actual imported
+schema field, edits individual values, verifies closed consumer,
+anchor-schema and external View drafts rebut the proposal before
+values are transmitted, consent preserves a local draft, stale/subset
+refusal, independent Save and exact atomic group frames. Private
+explicit Build omits and restores the exact registered declarations,
+source and latest values; the unused literal function is not claimed
+invoked. Reopen/repeated inverse and actual closed Home checkpoint
+restore both groups with a later independent data change preserved.

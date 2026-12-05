@@ -6343,3 +6343,57 @@ not save a subset. Unrelated Save remains independent. The initial
 closed proof remains intentionally restricted; arbitrary mixed
 object/schema/function/View/Blueprint changes or migrations in
 authored projects are not accepted by this command.
+
+**Native schema/consumer and function/provider declaration bundles:**
+the same closed-data-only group command can now inspect and retire a
+captured, locally declared primitive schema plus all of its proven
+direct object consumers, or a locally declared function plus its
+exact direct implementation provider. The existing native use/provide
+and implementation-for declarations define membership; the editor
+does not invent an ownership graph. Schema groups require the already
+supported imported primitive consumer proof (at least two complete
+direct consumers, no group member independently retired), no manifest
+entry/always/target/anchor dependency or incoming declaration/contract/
+data reference, and no active View binding. Function groups require
+a single exact direct provider, matching signature, eligible literal
+C# bodies and no outside native references/imports, entry/always,
+or opaque source. For an admitted candidate with known blockers,
+preview reports a reason code and the permitted referring declarations
+(up to 64 IDs and total count); a blocked group has no Confirm action.
+This does not analyze arbitrary C#; the closed-data admission refuses
+that entire uncertain scope.
+
+The root schema/function document exposes the same two-step preview
+and explicit group command. All group members' semantic presence
+targets are committed atomically. Primitive values and existing
+schema evolution targets remain dormant, not copied, nulled or
+rewritten: no member or schema modification is permitted until
+the exact group is restored. The inverse is bound to original author
+and accepted revision. Latest confirmed fields/values and original
+use/provide edges reappear after restoration, including fields added
+before deletion. Independently retired objects must first use their
+existing single-object inverse. The private explicit Build tree
+omits all retired declarations/registrations; original source and
+detached unregistered implementation body bytes are retained. No
+active invocation of an unused function or hot reload is inferred.
+
+Other editors compare group targets with their closed object drafts,
+anchor-owned schema drafts and unconfirmed View destinations using
+local indices only. A confirmed group never carries client draft
+values before peer approval. A consented local draft remains local
+and is not saved; membership versions advance while unchanged dormant
+data versions are preserved. Independent post-delete edits remain
+intact. Retired schema names are excluded from new choices, the
+server refuses old marker writes, and retired objects cannot become
+new View targets. The existing read-only scoped observer receives
+only its own refresh rather than the full bundle. Default authored
+Home does not acquire this capability; use the existing explicit
+`closedDataOnly` admission and exact approval.
+
+This is a bounded next group shape using the existing structural
+receipt, not unrestricted mixed schema/function/Blueprint migration.
+New journal-created schema groups, externally used contracts, wider
+nonprimitive consumer/contract shapes, provider dispatch changes,
+and groups involving arbitrary authored references remain outside
+this proof. No physical original deletion or separate persistence
+format.

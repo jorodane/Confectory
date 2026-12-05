@@ -4442,3 +4442,101 @@ execution is not asserted. The prior uninterrupted 120-PASS full
 suite was before this addition; no new cumulative pass claimed.
 Remote `work/current` remains pinned at `00ae4630`; local checkpoint
 only. No actual user files were touched.
+
+### A07/A08 native schema-consumer and function-provider group lifetime
+
+Extend the preceding closed declaration group, not a new persistence
+or graph model. Within the existing explicit literal-only local
+`--integrated-data-only` proof, admit two additional native ownership
+shapes:
+
+- Captured project-owned primitive schema + every proven direct
+  imported consuming object. The existing imported schema admission
+  establishes complete primitive fields and direct consumers;
+  a closed group cannot include the command anchor, manifest roots,
+  inherited/dependent consumers, incoming schema/type/data references,
+  live View bindings or a separately retired member.
+- Captured local function contract + its exact direct implementation
+  provider, matching typed signature, direct literal C# bodies and
+  no outside references/imports, manifest roots or unknown authored
+  source. Native use/provide/for and contract edges are read from
+  the actual grammar, not inferred from naming conventions. Unused
+  literal function registration and source restoration are verified;
+  invocation of that unused function is not asserted.
+
+Closed source inventory and exact incoming blockers are computed
+at admission. For known candidates the group preview diagnoses
+native declared dependency IDs (including typed and datum references,
+function imports, manifest roots), a confirmed View or an independently
+retired consumer. Other opaque/unknown source cases still fail the
+original data-only admission or exact capability proof. The diagnosis
+does not infer C# references by text search or permit external
+contract migration. Consent is permission scoped and preview is
+read-only; a blocked candidate cannot confirm.
+
+Use the same per-declaration stable presence targets, group proposal
+and durable revision/inverse index from the preceding semantic
+subtree slice. Native schema/consumer and function/provider membership
+is a bounded captured set rather than a new editable edge model.
+Data and schema field evolution stay dormant on their existing journal
+targets while the whole declaration bundle is retired; they are
+not rewritten or copied into a second value archive. All ordinary
+field/schema and single-object lifecycle operations affecting a retired
+group are blocked; the existing consumer index remains intact for
+exact restoration. A group's membership versions advance; unchanged
+dormant data versions remain unchanged. Methods, body bytes and
+schema/object relationships are restored by the exact native original
+declarations plus existing confirmed value/field changes. The private
+explicit reconstruction omits retired declaration registrations and
+their declaration files, keeping detached body bytes unregistered.
+Original source unchanged. Repeated groups and accepted inverse are
+author/revision-bound and restored by original journal replay or
+checkpoint, not by a new persisted authority.
+
+Dynamic View bindings are checked against the existing bounded View
+registry, and native group retire/restore changes object eligibility
+in that registry. Group preflight and subsequent native mutation
+validators independently recheck active bindings and references.
+Local dirty-object broad phase indexes both anchor-owned schema form
+drafts and incoming View target drafts, even in closed panels, so
+no proposed values/draft sets travel before approval. A read-only
+scoped peer receives only a refresh of an already known relevant
+member. During absence, old schema selection is not offered and
+direct scalar/field/group-subset requests are refused. An approved
+peer's draft remains local, never auto-saved; unrelated committed
+data and its versions survive group deletion and restoration.
+
+Actual C# NativeAcceptance `native-declaration-groups` extends the
+existing focused **data** group (102 sections across all groups).
+It covers captured schema/objects and function/provider, exact
+declared blockers, dynamic View and independent-object lifecycle
+interoperability, closed member/anchor/View drafts, stale or partial
+group refusal, single durable revision, source-offline native Build,
+restart and exact repeated inverse. It also checks the normal Home
+closed-data profile and explicit checkpoint/cold restore of both
+groups with independent later Save preserved.
+
+Remaining boundary: arbitrary mixed declaration operations, newly
+created schema groups, active referenced nonprimitive/nominal
+contracts, authored-source dependency migration, multiple provider
+selection and general object/function/Blueprint groups still need
+positive proof. This is not arbitrary removal of a referenced
+contract or source file, and no native Windows execution claim.
+
+Verification checkpoint `9dea7062`: native C# focused regression
+finished **11 PASS / 0 failures**, 522.3s, 84 owned descendants
+reaped, zero remaining. The new native-declaration-groups section
+passed in 78.0s, evidence
+`/tmp/confectory-native-approved-96c5398c496a43a6bac8a55da6f752d7/status.json`.
+Semantic-group, reference-lifetime, imported-lifecycle,
+closed-lifecycle, view-lifecycle, InstantTable, local-workspace,
+confirmed-checkpoint, local-authoring-journey and general ProjectHome
+also passed. Actual ordinary group Save trace asserts zero original
+source, compiler and project DLL access. Evidence index:
+`/tmp/confectory-native-bundle-regression.log`.
+All five managed win-x64 Release cross-builds succeeded with zero
+warnings/errors using the previously documented AnyCPU and
+UseAppHost=false flags; log `/tmp/confectory-native-bundle-winx64.log`.
+Native Windows and a new complete cumulative suite remain untested.
+Remote `work/current` is still pinned to `00ae4630`; no push, no user
+project or main change.
