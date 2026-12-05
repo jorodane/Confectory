@@ -3571,3 +3571,24 @@ pixels. Limitations: one local pair or Render-only leaf, bounded
 static PNG, one document-level journal target, local owner only,
 no generated tween art/texture atlas/skinning/alignment or multiple
 ambiguous native pairs. Windows native validation remains distinct.
+
+Exact implementation checkpoint `f8e8f2d953ea8aab3c232976c317a7baffaf5e55`:
+- **Uninterrupted cumulative Linux NativeAcceptance: 113 PASS,
+  3651.9s (60m52s)**; 281 owned processes reaped, zero remaining.
+  `/tmp/confectory-native-approved-7d46f7257bbe4f0d913e9cda90c343cd/status.json`.
+  Includes all accumulated collaboration, graph, native renderer and
+  resource work, all six RunSurface profiles, original Rig workbench,
+  both real picture modes, package restore, and explicit Build/Run.
+- NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture:
+  all win-x64 cross-builds succeeded with zero warnings/errors
+  (`/tmp/cf-picture-winx64.log`). Native Windows execution not performed.
+- Same run's small/large (15/405 objects) medians: first editable
+  22/23.25ms, six parallel 35.95/43.95ms, warm reopen 3.7/3.75ms,
+  durable ack 7.8/8.8ms (p95 845.1/916.7ms), peer visible
+  171.95/173ms, 226B journal frames, warm read response zero bytes.
+  Linux syscall audit reports zero original source open, compiler
+  exec and project DLL open for both sizes. No performance improvement
+  or native Windows timing claim. Exact evidence:
+  `/tmp/confectory-native-approved-7d46f7257bbe4f0d913e9cda90c343cd/integrated-performance.json`.
+- Remote `work/current` remains pinned at
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local checkpoint only.
