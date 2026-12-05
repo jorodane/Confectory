@@ -3856,3 +3856,71 @@ information/module-flow pack reuse still needs targeted evidence.
 No original project access, cache observation, DLL access or
 compiler work is added to ordinary Save. Cache receipts and paths
 remain host-only, not browser path parameters or trust grants.
+
+Measured at local implementation `a74593cd90135676b567351f9d177eb35724097c`
+(Linux Chromium; not a Windows runtime benchmark):
+
+- The approved actual WASM module transfer was throttled at 4 MB/s,
+  then the throttle removed. While the module was still pending, the
+  ordinary Count field opened, accepted an actual dirty input, and
+  remained enabled; CDP-driven open/edit took 177.5 ms under the
+  throttle. Preparation completed in 1696.6 ms with native View count
+  zero. With the object cached, prepared first View took **73.6 ms**,
+  second View **36.0 ms**; no warm renderer resource reload. Same
+  authorized bundle, limited role did not start module, canonical
+  drafts and real native lifecycle remained functional. The old cold
+  first View was 1053.8 ms in a previous separate test; these are not
+  controlled end-to-end speedup ratios.
+  Evidence: `/tmp/confectory-native-approved-aabf5d148b124101ab09bf3ad2aeec80/elementview-performance.json`.
+- Actual selected two-pack native Build/Run cold: **2 implementation
+  pack compiler calls, 2 contract pack compiler calls**. After a
+  confirmed data edit: **1 and 0**. After a confirmed root C# body
+  edit and again on explicit Build-only: **1 and 0**. The unchanged
+  imported pack and both contract packs were actually reused; the
+  executed output changed to the new root body result. Cold vs warm
+  native implementation compiler buckets 3529.1 vs 2098.5/2121.9 ms;
+  contract compiler bucket 2720.8 vs 0 ms. Final link still invoked.
+  Different native target: 2 and 2, no incompatible hit. Actual
+  CallerFilePath returned the real unchanged captured source path.
+  Deliberately altered cache source refused without overwriting it,
+  separately approved cold retry produced the proper output, invalid
+  authored source refused, independently linked prior artifact still
+  executed, corrected source ran. Ordinary Save syscall trace
+  excluded compiler process, project DLL, original and cache paths;
+  original native source bytes identical. Evidence:
+  `/tmp/confectory-native-approved-fb20e1e163b84ee59252c4df22fdc2db/incremental-pack-build.json`.
+- Actual approved three-pack transitive graph: first version compiled
+  all three, exact new version compiled all three, identical current
+  graph repeated **0 pack compiler invocations** with all three named
+  in reusedPacks. Both version outputs, offline restart from captured
+  inputs, independent source/version checks and original bytes passed.
+  Initially the warm assertion exposed nested registered dependency
+  roots excluded by the disjoint-only proof; retaining the exact
+  nested physical subtree as one capsule fixed it. Evidence:
+  `/tmp/confectory-native-approved-c405814187e34b289d6e1aeaab53dbe3/status.json`.
+- Final six focused native sections at the implementation checkpoint:
+  **7 PASS / 464.3s**, 44 owned processes reaped, zero remaining.
+  `local-pack-graph` 92.4s, `incremental-pack-build` 156.9s,
+  `compiled-element-view` 31.6s (above);
+  `project-home` 86.8s
+  (`/tmp/confectory-native-approved-a46c5f6214344fc9b3ba91f7513364bc`),
+  `view-lifecycle` 31.7s
+  (`/tmp/confectory-native-approved-5ab4c5012e38491b8e8b17179df5f671`),
+  `performance` 2 PASS, 64.8s
+  (`/tmp/confectory-native-approved-97b5d486efa445f69f8b84e60fe17a51`).
+  The 15/405 object warm reopen median was 3.7/5.1ms, six parallel
+  editable 41.7/43.3ms, durable ack 8.25/7ms, journal 226B.
+  The ack p95 was 1032.6/897.4ms in these samples; no tail-latency
+  improvement claim. Actual Linux syscall counts were 0/0/0 for
+  original source/compiler/project DLL accesses after readiness.
+- Four native project win-x64 cross-builds (NativeAcceptance,
+  LocalWebProbe, LegacyDemo, AgentVersionFixture): 0 warnings/errors.
+  Native Windows execution has not been done. The previous complete
+  113-PASS Linux suite remains the earlier checkpoint; no new
+  hour-long cumulative suite claimed here.
+- Next A09 boundary: reuse unchanged root-owned authored compilation
+  without changing meaningful source locations or mixing distinct
+  accepted revisions; preserve independent executable artifacts and
+  prove compiler inputs before implementation. Runtime-bound,
+  resource/export/context and broader imported graph/nominal-contract
+  cache cases must be separately verified.
