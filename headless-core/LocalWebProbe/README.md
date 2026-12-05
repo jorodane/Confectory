@@ -5997,11 +5997,28 @@ owner lock and 300ms pipe deadline are shared with native frame commands;
 output observations may return busy instead of queuing another read.
 The host does not expose the pipe capability, retain pixels/PCM in
 project state, or change the confirmed revision. An absent producer does
-not produce simulated media. Unsupported larger/multipart surface
-profiles are explicitly unavailable; this slice renders the native
-default bound (640 per axis, 262144 pixels). Valid optional size/rate/bounds
-receipts are checked but the editor does not yet issue native resize
-commands or expose all those overlays.
+not produce simulated media. The native profile is determined only
+from its validated immutable size capability: default 640/262144,
+HD 1280/921600, FHD 1920/2073600, QHD 2560/3686400,
+4K 4096/8847360, Custom 8192/8847360. Full 8192-square is not
+permitted. Native multipart output (up to 45 parts of 786432 raw
+bytes) must have matching metadata, canonical encoding and whole SHA.
+The original shared 300ms small-profile deadline and cumulative 300ms
+large-profile native pipe-I/O budget are retained. A single transient
+verified transfer per owner is served in bounded HTTP slices with a
+random transfer identity; replaced, expired or ended transfers are
+unavailable. The browser validates full bytes/hash again before any
+canvas replacement. No intermediate partial canvas is presented.
+
+The size controls use the native publisher/sequence/command CAS and
+only appear after the runtime opts into ConfigureSize. They reject
+dimensions outside its advertised cap or a second pending request.
+Acceptance is not a presented pixel ACK. Acknowledgement and canvas
+size update only from actual native Present, never from the request.
+No auto-replay after uncertainty. Pause/Step/Resume remain independent.
+The label shows actual software Present rate when ready; it is not
+GPU/display FPS. Bounds are validated but the developer bounds overlay,
+personal preset registry and automatic fit UI remain separate.
 
 Sound starts Off. A visible editor must observe the producer and receive
 an explicit user click before creating/resuming its own AudioContext.
@@ -6019,6 +6036,12 @@ NativeAcceptance `--section=run-output` uses a disposable exact
 copy of the existing `examples/audio-output` program and original
 FrameControl/RunSurface/RunAudio contracts plus an independent editor
 scalar fixture. It verifies real native output through the browser,
-not a separate test tone or a synthesized UI. Physical audio audibility,
-Windows native playback, large/profile multipart transport, native
-resize and cross-device output remain explicit acceptance gaps.
+not a separate test tone or a synthesized UI. NativeAcceptance `--section=surface-profiles` and
+`--section=surface-profiles-large` exercise actual existing resizable,
+HD, FHD, QHD, 4K and custom-axis examples with initial small frames,
+size cap and authority refusal, a pending resize while paused, exact
+one-frame Step, far-corner RGBA verification and hide/re-observation.
+Large profiles are tested without syscall tracing (the 300ms native
+budget is not enlarged). Physical audibility, Windows native playback,
+native/GPU capture, physical display resolution and cross-device
+output remain separate gates.

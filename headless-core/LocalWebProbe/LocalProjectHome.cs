@@ -41,6 +41,10 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record FrameRequest([property:JsonRequired]string Job,[property:JsonRequired]string Operation,
         string? Epoch,[property:JsonRequired]int Sequence,[property:JsonRequired]int Ack);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record ResizeRequest([property:JsonRequired]string Job,[property:JsonRequired]string Epoch,
+        [property:JsonRequired]string Publisher,[property:JsonRequired]string Command,[property:JsonRequired]int Sequence,
+        [property:JsonRequired]int Width,[property:JsonRequired]int Height);
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     static string RandomId()=>Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
     static bool Hex(string? value)=>value is {Length:64}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -644,6 +648,21 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         catch(ArgumentException){return Results.BadRequest(new{error="Unknown frame operation"});}
         catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
     }
+    IResult ResizeSurface(ResizeRequest request)
+    {
+        if(request.Job is null||request.Epoch is null||request.Publisher is null||request.Command is null||
+            !jobs.TryGetValue(request.Job,out var job))return Results.NotFound();
+        OwnedFrameControl owner;CancellationToken cancellation;
+        lock(job.Gate)
+        {
+            if(!job.Frame||job.State!="running"||job.FrameOwner is null||job.Cancel.IsCancellationRequested)
+                return Results.Conflict(new{error="Current owned runtime unavailable"});
+            owner=job.FrameOwner;cancellation=job.Cancel.Token;
+        }
+        try{return Results.Json(owner.ResizeOutput(request.Epoch,request.Publisher,request.Command,request.Sequence,request.Width,request.Height,cancellation));}
+        catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
+        catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
+    }
     IResult RunOutput(string id,string epoch,string cursor,string operation)
     {
         if(!jobs.TryGetValue(id,out var job))return Results.NotFound();
@@ -1046,6 +1065,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         app.MapPost("/home/run",(HttpContext c,RunRequest request)=>home.Access(c,()=>home.RequestRun(request)));
         app.MapGet("/home/log",(HttpContext c,string job)=>home.Access(c,()=>home.jobs.TryGetValue(job,out var found)?Results.Json(found.Info(true)):Results.NotFound()));
         app.MapPost("/home/stage",(HttpContext c,StageRequest request)=>home.Access(c,()=>home.StageControl(request)));
+        app.MapPost("/home/surface/resize",(HttpContext c,ResizeRequest request)=>home.Access(c,()=>home.ResizeSurface(request)));
         app.MapGet("/home/surface",(HttpContext c,string job,string epoch,string? cursor)=>home.Access(c,()=>home.RunOutput(job,epoch,cursor??"","surface")));
         app.MapGet("/home/audio",(HttpContext c,string job,string epoch,string? cursor)=>home.Access(c,()=>home.RunOutput(job,epoch,cursor??"","audio")));
         app.MapPost("/home/frame",(HttpContext c,FrameRequest request)=>home.Access(c,()=>home.FrameControl(request)));

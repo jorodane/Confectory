@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
@@ -26,43 +27,159 @@ internal sealed partial class OwnedFrameControl
         public int Width, Height;
         public readonly HashSet<string> Retired = new(StringComparer.Ordinal);
         public JsonObject? Resize, Rate, Bounds;
+        public SurfaceTransfer? Transfer;
+        public bool ResizeUnobserved;
     }
+    sealed record SurfaceTransfer(string Token, JsonObject Metadata, byte[] Pixels, long Started);
+    const int PartBytes = 786432;
     readonly AudioObservation audio = new();
     readonly SurfaceObservation surface = new();
     static JsonObject Unavailable(string reason) => new() { ["available"] = false, ["reason"] = reason };
     public JsonObject Output(string operation, string epoch, string cursor, CancellationToken cancel)
     {
-        if (operation is not ("surface" or "audio") || cursor.Length > 52 ||
-            cursor.Length > 0 && !Regex.IsMatch(cursor, @"\A[a-f0-9]{32}:(0|[1-9][0-9]{0,18})\z")) return Unavailable("invalid-cursor");
+        bool slice = operation == "surface" && cursor.StartsWith("slice:", StringComparison.Ordinal);
+        if (operation is not ("surface" or "audio") || cursor.Length > 64 ||
+            cursor.Length > 0 && !(slice ? Regex.IsMatch(cursor, @"\Aslice:[a-f0-9]{32}:(?:[1-9]|[1-3][0-9]|4[0-4])\z") :
+                Regex.IsMatch(cursor, operation == "surface" ? @"\A[a-f0-9]{32}:[1-9][0-9]{0,18}\z" : @"\A[a-f0-9]{32}:(0|[1-9][0-9]{0,18})\z"))) return Unavailable("invalid-cursor");
         if (!Monitor.TryEnter(gate)) return Unavailable("busy");
         try
         {
-            if (disposed || !attached || cancel.IsCancellationRequested || runtime == "" || epoch != runtime || reason != "") return Unavailable("frame-owner-unavailable");
-            var packet = ReadOutput(operation, cursor, cancel);
+            if (disposed || !attached || cancel.IsCancellationRequested || runtime == "" || epoch != runtime || reason != "")
+            { surface.Transfer = null; return Unavailable("frame-owner-unavailable"); }
+            if (slice) return SurfaceSlice(cursor);
+            if (operation == "surface") surface.Transfer = null;
+            long ioSpent = 0, firstStarted = Stopwatch.GetTimestamp();
+            var packet = ReadOutput(operation, cursor, cancel, ref ioSpent);
             cancel.ThrowIfCancellationRequested();
-            return operation == "audio" ? ValidateAudio(packet, cursor, cancel) : ValidateSurface(packet, cursor, cancel);
+            return operation == "audio" ? ValidateAudio(packet, cursor, cancel) : ValidateSurface(packet, cursor, cancel, ref ioSpent, firstStarted);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or JsonException or InvalidOperationException or ArgumentException or FormatException or OverflowException)
-        { return Unavailable(operation + "-unavailable"); }
+        { if (operation == "surface") surface.Transfer = null; return Unavailable(operation + (error is OperationCanceledException ? "-io-unavailable" : "-unavailable")); }
         finally { Monitor.Exit(gate); }
     }
-    JsonObject ReadOutput(string operation, string cursor, CancellationToken cancel)
+    // Native parts use a cumulative pipe-I/O deadline, not a fresh grant for
+    // every slice. CPU validation is bounded by the declared profile.
+    JsonObject ReadOutput(string operation, string cursor, CancellationToken cancel, ref long ioSpent, JsonObject? action = null)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel); deadline.CancelAfter(300);
-        using var connect = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token); connect.CancelAfter(25);
-        using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        client.ConnectAsync(connect.Token).GetAwaiter().GetResult();
+        long budgetTicks = Stopwatch.Frequency * 300L / 1000;
+        long remaining = budgetTicks - ioSpent;
+        if (remaining <= 0) throw new OperationCanceledException("Output pipe I/O budget exhausted");
         string nonce = Guid.NewGuid().ToString("N");
-        var request = new JsonObject { ["version"] = 1, ["handle"] = handle, ["secret"] = secret, ["runtime"] = runtime, ["request"] = nonce, ["sequence"] = 0, ["operation"] = operation, ["cursor"] = cursor };
+        var request = new JsonObject { ["version"] = 1, ["handle"] = handle, ["secret"] = secret, ["runtime"] = runtime, ["request"] = nonce, ["sequence"] = 0, ["operation"] = operation };
+        if (action is null) request["cursor"] = cursor; else request["command"] = action;
         byte[] header = new byte[4], bytes = Encoding.UTF8.GetBytes(request.ToJsonString()); BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
-        client.WriteAsync(header, deadline.Token).AsTask().GetAwaiter().GetResult(); client.WriteAsync(bytes, deadline.Token).AsTask().GetAwaiter().GetResult(); client.FlushAsync(deadline.Token).GetAwaiter().GetResult();
-        client.ReadExactlyAsync(header, deadline.Token).AsTask().GetAwaiter().GetResult(); int length = BinaryPrimitives.ReadInt32LittleEndian(header);
-        if (length < 1 || length > (operation == "audio" ? 196608 : 1400000)) throw new InvalidDataException("Output packet budget");
-        bytes = new byte[length]; client.ReadExactlyAsync(bytes, deadline.Token).AsTask().GetAwaiter().GetResult();
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            deadline.CancelAfter(TimeSpan.FromSeconds((double)remaining / Stopwatch.Frequency));
+            using var connect = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token); connect.CancelAfter(25);
+            using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            client.ConnectAsync(connect.Token).GetAwaiter().GetResult();
+            client.WriteAsync(header, deadline.Token).AsTask().GetAwaiter().GetResult(); client.WriteAsync(bytes, deadline.Token).AsTask().GetAwaiter().GetResult(); client.FlushAsync(deadline.Token).GetAwaiter().GetResult();
+            client.ReadExactlyAsync(header, deadline.Token).AsTask().GetAwaiter().GetResult(); int length = BinaryPrimitives.ReadInt32LittleEndian(header);
+            if (length < 1 || length > (operation == "audio" ? 196608 : operation == "surface-command" ? 4096 : 1400000)) throw new InvalidDataException("Output packet budget");
+            bytes = new byte[length]; client.ReadExactlyAsync(bytes, deadline.Token).AsTask().GetAwaiter().GetResult();
+        }
+        finally { ioSpent = checked(ioSpent + watch.ElapsedTicks); }
+        if (ioSpent > budgetTicks) throw new OperationCanceledException("Output pipe I/O budget exhausted");
         var packet = JsonNode.Parse(new UTF8Encoding(false, true).GetString(bytes)) as JsonObject ?? throw new InvalidDataException("Output object required");
         if (packet["version"]?.GetValue<int>() != 1 || packet["handle"]?.ToString() != handle || packet["request"]?.ToString() != nonce || packet["frameRuntime"]?.ToString() != runtime)
             throw new InvalidDataException("Output owner envelope differs");
         return packet;
+    }
+    static (int Axis, int Pixels) SurfaceProfile(JsonObject packet)
+    {
+        if (packet["resize"] is null) return (640, 262144);
+        var resize = packet["resize"]!.AsObject();
+        int axis = resize["max"]?.GetValue<int>() ?? 0, pixels = resize["maxPixels"]?.GetValue<int>() ?? 262144;
+        return (axis, pixels) switch
+        {
+            (512, 262144) => (512, 262144),
+            (640, 262144) => (640, 262144),
+            (1280, 921600) => (1280, 921600),
+            (1920, 2073600) => (1920, 2073600),
+            (2560, 3686400) => (2560, 3686400),
+            (4096, 8847360) => (4096, 8847360),
+            (8192, 8847360) => (8192, 8847360),
+            _ => throw new InvalidDataException("Unknown native surface profile")
+        };
+    }
+    // Exact canonical alphabet, length and zero tail bits, decoding directly
+    // into one bounded allocation rather than joining a 45-part UTF16 string.
+    static void DecodePixels(string encoded, Span<byte> target, char[]? scratch = null)
+    {
+        if (encoded.Length != (target.Length * 8 + 5) / 6) throw new InvalidDataException("Surface part length");
+        int padded = (encoded.Length + 3) & ~3;
+        char[] chars = scratch ?? new char[padded];
+        int tail = 0;
+        for (int i = 0; i < encoded.Length; i++)
+        {
+            char c = encoded[i]; int value = c is >= 'A' and <= 'Z' ? c - 'A' : c is >= 'a' and <= 'z' ? c - 'a' + 26 : c is >= '0' and <= '9' ? c - '0' + 52 : c == '-' ? 62 : c == '_' ? 63 : -1;
+            if (value < 0) throw new InvalidDataException("Surface part alphabet");
+            chars[i] = value == 62 ? '+' : value == 63 ? '/' : c; tail = value;
+        }
+        if (target.Length % 3 == 1 && (tail & 15) != 0 || target.Length % 3 == 2 && (tail & 3) != 0) throw new InvalidDataException("Surface part tail");
+        chars.AsSpan(encoded.Length, padded - encoded.Length).Fill('=');
+        if (!Convert.TryFromBase64Chars(chars.AsSpan(0, padded), target, out int written) || written != target.Length) throw new InvalidDataException("Surface part decode");
+    }
+    static JsonObject PartMetadata(JsonObject packet)
+    {
+        var result = new JsonObject();
+        foreach (var item in packet) if (item.Key is not ("request" or "pixels" or "part")) result[item.Key] = item.Value?.DeepClone();
+        return result;
+    }
+    JsonObject SurfaceSlice(string cursor)
+    {
+        var saved = surface.Transfer;
+        if (saved is null || Stopwatch.GetElapsedTime(saved.Started) > TimeSpan.FromSeconds(5))
+        { surface.Transfer = null; return Unavailable("surface-transfer-expired"); }
+        int part = int.Parse(cursor[(cursor.LastIndexOf(':') + 1)..], CultureInfo.InvariantCulture);
+        if (cursor != "slice:" + saved.Token + ":" + part.ToString(CultureInfo.InvariantCulture) || part * PartBytes >= saved.Pixels.Length)
+            return Unavailable("surface-transfer-changed");
+        return TransferPart(saved, part);
+    }
+    JsonObject TransferPart(SurfaceTransfer saved, int part)
+    {
+        int offset = part * PartBytes, size = Math.Min(PartBytes, saved.Pixels.Length - offset);
+        var packet = saved.Metadata.DeepClone().AsObject();
+        packet["transfer"] = saved.Token; packet["encoding"] = "base64url-parts-v1";
+        packet["part"] = part; packet["parts"] = (saved.Pixels.Length + PartBytes - 1) / PartBytes;
+        packet["pixels"] = Convert.ToBase64String(saved.Pixels, offset, size).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        if (offset + size == saved.Pixels.Length) surface.Transfer = null;
+        return packet;
+    }
+    internal JsonObject ResizeOutput(string epoch, string publisher, string command, int sequence, int width, int height, CancellationToken cancel)
+    {
+        lock (gate)
+        {
+            if (disposed || !attached || cancel.IsCancellationRequested || runtime == "" || epoch != runtime || reason != "")
+                throw new InvalidOperationException("Current frame owner required");
+            if (!Regex.IsMatch(publisher, @"\A[a-f0-9]{32}\z") || !Regex.IsMatch(command, @"\A[a-f0-9]{32}\z") || sequence is < 0 or >= 64 || width < 240 || height < 240)
+                throw new ArgumentException("Explicit bounded size request required");
+            var observed = surface.Resize;
+            if (publisher != surface.Publisher || observed is null || surface.ResizeUnobserved || observed["sequence"]!.GetValue<int>() != sequence || observed["ack"]!.GetValue<int>() != sequence)
+                throw new InvalidOperationException("Observe the exact acknowledged size before changing it");
+            if (width > observed["max"]!.GetValue<int>() || height > observed["max"]!.GetValue<int>() || (long)width * height > (observed["maxPixels"]?.GetValue<int>() ?? 262144))
+                throw new ArgumentException("Observed size capability exceeded");
+            surface.ResizeUnobserved = true;
+            surface.Transfer = null;
+            try
+            {
+                long io = 0;
+                var reply = ReadOutput("surface-command", "", cancel, ref io, new JsonObject { ["runtime"] = publisher, ["command"] = command, ["sequence"] = sequence, ["width"] = width, ["height"] = height });
+                var size = reply["resize"]?.AsObject() ?? throw new InvalidDataException("No accepted size receipt");
+                if (reply["runtime"]?.ToString() != publisher || reply["available"]?.GetValue<bool>() != true || size["command"]?.ToString() != command ||
+                    size["sequence"]?.GetValue<int>() != sequence + 1 || size["ack"]?.GetValue<int>() is not int ack || ack < sequence || ack > sequence + 1 ||
+                    size["width"]?.GetValue<int>() != width || size["height"]?.GetValue<int>() != height || size["min"]?.GetValue<int>() != 240 ||
+                    size["max"]?.GetValue<int>() != observed["max"]!.GetValue<int>() || size["maxPixels"]?.ToString() != observed["maxPixels"]?.ToString())
+                    throw new InvalidDataException("Size receipt differs from request");
+                cancel.ThrowIfCancellationRequested();
+                return new JsonObject { ["accepted"] = true, ["publisher"] = publisher, ["command"] = command, ["sequence"] = sequence + 1, ["width"] = width, ["height"] = height };
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or JsonException or InvalidOperationException or ArgumentException or FormatException or OverflowException)
+            { throw new InvalidOperationException("Size outcome unconfirmed; observe actual output without replay"); }
+        }
     }
     JsonObject ValidateAudio(JsonObject packet, string cursor, CancellationToken cancel)
     {
@@ -81,23 +198,57 @@ internal sealed partial class OwnedFrameControl
         var result = new JsonObject { ["chunks"] = safeChunks }; foreach (string field in new[] { "available", "runtime", "sequence", "samples", "oldest", "oldestSample", "cursor", "format", "rate", "channels", "reset", "reason", "fromSample" }) result[field] = packet[field]!.DeepClone(); return result;
 
     }
-    JsonObject ValidateSurface(JsonObject frame, string cursor, CancellationToken cancel)
+    JsonObject ValidateSurface(JsonObject frame, string cursor, CancellationToken cancel, ref long ioSpent, long firstStarted)
     {
         var state = surface;
-        const int maxAxis = 640, maxPixels = 262144;
-        if (frame["encoding"]?.ToString() == "base64url-parts-v1" || frame["resize"]?["max"]?.GetValue<int>() > 640)
-            return Unavailable("large-surface-profile-not-supported");
         if (frame["available"]?.GetValue<bool>() != true) return Unavailable("no-frame");
+        var (maxAxis, maxPixels) = SurfaceProfile(frame);
+        bool multipart = frame["encoding"]?.ToString() == "base64url-parts-v1";
         string publisher = frame["runtime"]?.GetValue<string>() ?? "", revision = frame["revision"]?.GetValue<string>() ?? "", identity = frame["cursor"]?.GetValue<string>() ?? "", sha = frame["sha256"]?.GetValue<string>() ?? ""; int width = frame["width"]?.GetValue<int>() ?? 0, height = frame["height"]?.GetValue<int>() ?? 0; long number = long.Parse(revision, CultureInfo.InvariantCulture); bool same = frame["unchanged"]?.GetValue<bool>() ?? throw new InvalidDataException("Surface change marker required"); string prior = state.Publisher; var retired = state.Retired;
 
-        if (!Regex.IsMatch(publisher, @"\A[a-f0-9]{32}\z") || number <= 0 || number.ToString(CultureInfo.InvariantCulture) != revision || identity != publisher + ":" + revision || frame["format"]?.ToString() != "rgba8" || frame["encoding"]?.ToString() != "base64url" || width < 1 || width > maxAxis || height < 1 || height > maxAxis || (long)width * height > maxPixels || !Regex.IsMatch(sha, "^[a-f0-9]{64}$") || retired.Contains(publisher) || publisher == prior && number < state.Revision) throw new InvalidDataException("Surface identity/order/shape differs");
-        if (same) { if (cursor != identity || publisher != prior || number != state.Revision || sha != state.Hash || width != state.Width || height != state.Height || frame["pixels"] is not null) throw new InvalidDataException("Unobserved unchanged surface"); }
+        if (!Regex.IsMatch(publisher, @"\A[a-f0-9]{32}\z") || number <= 0 || number.ToString(CultureInfo.InvariantCulture) != revision || identity != publisher + ":" + revision || frame["format"]?.ToString() != "rgba8" || !multipart && frame["encoding"]?.ToString() != "base64url" || width < 1 || width > maxAxis || height < 1 || height > maxAxis || (long)width * height > maxPixels || !Regex.IsMatch(sha, "^[a-f0-9]{64}$") || retired.Contains(publisher) || publisher == prior && number < state.Revision) throw new InvalidDataException("Surface identity/order/shape differs");
+        byte[]? pixels = null;
+        if (same)
+        {
+            if (multipart || cursor != identity || publisher != prior || number != state.Revision || sha != state.Hash || width != state.Width || height != state.Height || frame["pixels"] is not null)
+                throw new InvalidDataException("Unobserved unchanged surface");
+        }
         else
         {
-            string encoded = frame["pixels"]?.GetValue<string>() ?? ""; if (encoded.Length > 1398102) throw new InvalidDataException("Surface pixels budget"); string padded = encoded.Replace('-', '+').Replace('_', '/'); padded += new string('=', (4 - padded.Length % 4) % 4); byte[] pixels = Convert.FromBase64String(padded); if (pixels.Length != width * height * 4 || Convert.ToBase64String(pixels).TrimEnd('=').Replace('+', '-').Replace('/', '_') != encoded || Convert.ToHexString(SHA256.HashData(pixels)).ToLowerInvariant() != sha || publisher == prior && number == state.Revision && (sha != state.Hash || width != state.Width || height != state.Height)) throw new InvalidDataException("Surface pixels/hash differs");
+            int total = checked(width * height * 4);
+            if (multipart)
+            {
+                int parts = frame["parts"]?.GetValue<int>() ?? 0;
+                if (maxAxis <= 640 || total <= 1048576 || parts != (total + PartBytes - 1) / PartBytes || parts > 45 || frame["part"]?.GetValue<int>() != 0)
+                    throw new InvalidDataException("Native multipart manifest differs");
+                // Existing native profile0–3 use a shared wall deadline.
+                // For 4K/custom only, the complete first observation is
+                // charged, then the remaining native pipe I/O is accumulated.
+                ioSpent = Stopwatch.GetTimestamp() - firstStarted;
+                var expected = PartMetadata(frame); pixels = new byte[total]; var scratch = new char[1048576];
+                for (int part = 0; part < parts; part++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (part > 0 && maxAxis < 4096) ioSpent = Stopwatch.GetTimestamp() - firstStarted;
+                    var piece = part == 0 ? frame : ReadOutput("surface", "part:" + identity + ":" + part.ToString(CultureInfo.InvariantCulture), cancel, ref ioSpent);
+                    if (piece["part"]?.GetValue<int>() != part || !JsonNode.DeepEquals(PartMetadata(piece), expected))
+                        throw new InvalidDataException("Mixed native surface parts");
+                    int offset = part * PartBytes;
+                    DecodePixels(piece["pixels"]?.GetValue<string>() ?? "", pixels.AsSpan(offset, Math.Min(PartBytes, total - offset)), scratch);
+                }
+            }
+            else
+            {
+                if (total > 1048576) throw new InvalidDataException("Multipart surface required");
+                pixels = new byte[total];
+                DecodePixels(frame["pixels"]?.GetValue<string>() ?? "", pixels);
+            }
+            if (Convert.ToHexString(SHA256.HashData(pixels)).ToLowerInvariant() != sha ||
+                publisher == prior && number == state.Revision && (sha != state.Hash || width != state.Width || height != state.Height))
+                throw new InvalidDataException("Surface pixels/hash differs");
         }
         JsonObject? resize = null;
-        if (frame["resize"] is not null) { resize = frame["resize"]!.AsObject(); int sequence = resize["sequence"]?.GetValue<int>() ?? -1, ack = resize["ack"]?.GetValue<int>() ?? -1, rw = resize["width"]?.GetValue<int>() ?? -1, rh = resize["height"]?.GetValue<int>() ?? -1; string command = resize["command"]?.GetValue<string>() ?? throw new InvalidDataException("Size command identity required"); if (sequence is < 0 or > 64 || ack < 0 || ack > sequence || sequence - ack > 1 || rw < 1 || rw > maxAxis || rh < 1 || rh > maxAxis || (long)rw * rh > maxPixels || resize["min"]?.GetValue<int>() != 240 || resize["max"]?.GetValue<int>() is not (512 or 640) || resize["max"]!.GetValue<int>() == 640 && resize["maxPixels"]?.GetValue<int>() != 262144 || resize["maxPixels"] is not null && resize["maxPixels"]!.GetValue<int>() != maxPixels || rw > resize["max"]!.GetValue<int>() || rh > resize["max"]!.GetValue<int>() || width > resize["max"]!.GetValue<int>() || height > resize["max"]!.GetValue<int>() || (sequence == 0 ? command != "" : !Regex.IsMatch(command, @"\A[a-f0-9]{32}\z")) || sequence > 0 && (rw < 240 || rh < 240) || ack == sequence && (width != rw || height != rh)) throw new InvalidDataException("Size receipt shape/actual pixels differ"); if (publisher == prior && state.Resize is JsonObject previous) { int ps = previous["sequence"]!.GetValue<int>(), pa = previous["ack"]!.GetValue<int>(); if (resize["max"]!.GetValue<int>() != previous["max"]!.GetValue<int>() || resize["maxPixels"]?.ToString() != previous["maxPixels"]?.ToString() || sequence < ps || ack < pa || sequence == ps && (command != previous["command"]!.ToString() || rw != previous["width"]!.GetValue<int>() || rh != previous["height"]!.GetValue<int>())) throw new InvalidDataException("Stale size receipt"); } var safe = new JsonObject(); foreach (string field in new[] { "sequence", "ack", "command", "width", "height", "min", "max" }) safe[field] = resize[field]!.DeepClone(); if (resize["maxPixels"] is not null) safe["maxPixels"] = resize["maxPixels"]!.DeepClone(); resize = safe; }
+        if (frame["resize"] is not null) { resize = frame["resize"]!.AsObject(); int sequence = resize["sequence"]?.GetValue<int>() ?? -1, ack = resize["ack"]?.GetValue<int>() ?? -1, rw = resize["width"]?.GetValue<int>() ?? -1, rh = resize["height"]?.GetValue<int>() ?? -1; string command = resize["command"]?.GetValue<string>() ?? throw new InvalidDataException("Size command identity required"); if (sequence is < 0 or > 64 || ack < 0 || ack > sequence || sequence - ack > 1 || rw < 1 || rw > maxAxis || rh < 1 || rh > maxAxis || (long)rw * rh > maxPixels || resize["min"]?.GetValue<int>() != 240 || resize["max"]?.GetValue<int>() != maxAxis || maxAxis != 512 && resize["maxPixels"]?.GetValue<int>() != maxPixels || resize["maxPixels"] is not null && resize["maxPixels"]!.GetValue<int>() != maxPixels || rw > resize["max"]!.GetValue<int>() || rh > resize["max"]!.GetValue<int>() || width > resize["max"]!.GetValue<int>() || height > resize["max"]!.GetValue<int>() || (sequence == 0 ? command != "" : !Regex.IsMatch(command, @"\A[a-f0-9]{32}\z")) || sequence > 0 && (rw < 240 || rh < 240) || ack == sequence && (width != rw || height != rh)) throw new InvalidDataException("Size receipt shape/actual pixels differ"); if (publisher == prior && state.Resize is JsonObject previous) { int ps = previous["sequence"]!.GetValue<int>(), pa = previous["ack"]!.GetValue<int>(); if (resize["max"]!.GetValue<int>() != previous["max"]!.GetValue<int>() || resize["maxPixels"]?.ToString() != previous["maxPixels"]?.ToString() || sequence < ps || ack < pa || sequence == ps && (command != previous["command"]!.ToString() || rw != previous["width"]!.GetValue<int>() || rh != previous["height"]!.GetValue<int>())) throw new InvalidDataException("Stale size receipt"); } var safe = new JsonObject(); foreach (string field in new[] { "sequence", "ack", "command", "width", "height", "min", "max" }) safe[field] = resize[field]!.DeepClone(); if (resize["maxPixels"] is not null) safe["maxPixels"] = resize["maxPixels"]!.DeepClone(); resize = safe; }
         else if (publisher == prior && state.Resize is not null) throw new InvalidDataException("Size capability disappeared");
         JsonObject? rate = null; var previousRate = publisher == prior ? state.Rate : null;
         if (frame["renderRate"] is not null)
@@ -119,10 +270,16 @@ internal sealed partial class OwnedFrameControl
 
         cancel.ThrowIfCancellationRequested();
         if (prior.Length > 0 && prior != publisher) { if (retired.Count >= 16) throw new InvalidDataException("Surface owner replacement budget"); retired.Add(prior); }
-        state.Publisher = publisher; state.Revision = number; state.Hash = sha; state.Width = width; state.Height = height; state.Resize = resize?.DeepClone().AsObject(); state.Rate = rate?.DeepClone().AsObject(); state.Bounds = bounds?.DeepClone().AsObject();
+        state.ResizeUnobserved = false; state.Publisher = publisher; state.Revision = number; state.Hash = sha; state.Width = width; state.Height = height; state.Resize = resize?.DeepClone().AsObject(); state.Rate = rate?.DeepClone().AsObject(); state.Bounds = bounds?.DeepClone().AsObject();
         var result = new JsonObject();
         if (bounds is not null) result["bounds"] = bounds.DeepClone(); if (rate is not null) result["renderRate"] = rate.DeepClone(); if (resize is not null) result["resize"] = resize.DeepClone();
-        foreach (string field in new[] { "available", "runtime", "revision", "cursor", "format", "encoding", "width", "height", "sha256", "unchanged", "pixels" }) if (frame[field] is not null) result[field] = frame[field]!.DeepClone();
+        foreach (string field in new[] { "available", "runtime", "revision", "cursor", "format", "encoding", "width", "height", "sha256", "unchanged", "pixels" }) if (frame[field] is not null && (!multipart || field != "pixels")) result[field] = frame[field]!.DeepClone();
+        if (multipart && pixels is not null)
+        {
+            var transfer = new SurfaceTransfer(Guid.NewGuid().ToString("N"), result, pixels, Stopwatch.GetTimestamp());
+            surface.Transfer = transfer;
+            return TransferPart(transfer, 0);
+        }
         return result;
     }
 }

@@ -1559,4 +1559,11 @@ never controls the color. No fixture-injected production incident.
   scheduling with explicit On and baseline, pause/step/resume/no replay,
   host/epoch/lifetime refusal, clear on hide/navigation/stop, new exact
   revision Run, and independent journal Save/original bytes. No physical
-  device audibility or large/multipart/resize control claim.
+  device audibility claim.
+- `surface-profiles`: actual native default/HD/FHD/QHD examples,
+  pending size CAS while paused, one Step yields exact ack and complete
+  canvas with far-corner pixel, profile cap/authority/stale/foreign
+  transfer refusal, hide/reobserved actual frame, no project mutations.
+- `surface-profiles-large`: same actual 4K/custom-axis profile checks
+  with native maximum 45 parts, no syscall tracer perturbing the
+  original 300ms I/O budget; no physical 4K monitor or Windows claim.

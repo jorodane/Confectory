@@ -68,7 +68,7 @@ the previous narrow scope's evidence and regression are known.
 | A11 Blueprint property and native ABI — V666 fields, nested property review | Partial: standalone and integrated actual native ObjectModel property read/set/ref graph execution for supported primitive single/array and native compound/compound-array read/set, original primitive single mutable ref; integrated native root/private/branch property lifecycle, typed output-consumer bindings including live reference receivers, and source edits, independent journal targets, descriptor dependency guard and source-offline explicit Build. Native switch enum member add/remove with exact body reapplication, dynamic case ports and grouped Undo verified. | Node-time property receivers/field identities, typed storage/multi/compound/list, native contract and special pins, retained C# boxes/copy/forwarding/all target contexts, async execution/branch parity. Reuse original Builder and exact type contracts. |
 | A12 definition source/text, local history — V2 text recovery, V536 mixed Save | Partial: actual C# body and node text edits, invalid text accepted, explicit build failure retains prior artifact; checksum/replay and passive history. | Complete raw declaration editing with exact semantic delta, mixed owner/header/body/field atomic commit, rename/rebind, durable Undo/redo, unsaved/session recovery. Own local Save never invokes Review. |
 | A13 runtime instances and mods — ObjectModel, runtime-base, MOD_EXTENSION_BOUNDARY | Partial: standalone precompiled behavior and separate data instances, real typed CLR contracts, explicit Build/Run; actual original Stage/RuntimeBase pack instance lifecycle in approved native Build/Run, bounded interactive native scalar Stage controls, exact two-epoch transition, explicit native fixed-step scheduling, non-owning model observation and read-only Stage composition metadata; metadata records no mod loader. | General runtime owner/instance APIs and interactive stage/View lifecycle, object reference binding, mod enable/opt-in boundary; extend only settled mod policies. Threading/async/ABI and lifetime require original semantics. |
-| A14 runtime/build target packs and actual device execution — project-execution, frame-control, render-input, BaseUI, window, physics, audio | Partial actual native desktop approved Build/Run using original FrameControl, RenderInput, BaseUI and Window providers, real Linux X11 draw/input, independent Views, Pause/Step/Resume, lease and graceful close/owned Stop. Windows-target native pack compile and managed cross-build, not Windows execution. Actual default-bounded RunSurface pixels and RunAudio PCM in editor via native pack output. | Larger multipart/resizable output and device verification, broader generic engine/runtime authoring, 2D physics, rig/motion, audio/render surface, native Windows/device/mobile verification. Build artifacts separate from edit. |
+| A14 runtime/build target packs and actual device execution — project-execution, frame-control, render-input, BaseUI, window, physics, audio | Partial actual native desktop approved Build/Run using original FrameControl, RenderInput, BaseUI and Window providers, real Linux X11 draw/input, independent Views, Pause/Step/Resume, lease and graceful close/owned Stop. Windows-target native pack compile and managed cross-build, not Windows execution. Actual native RunSurface pixels and optional profile-dependent resize/multipart transfer, RunAudio PCM in editor via native pack output. | Preset/auto UI, bounds overlay and device verification, broader generic engine/runtime authoring, 2D physics, rig/motion, audio/render surface, native Windows/device/mobile verification. Build artifacts separate from edit. |
 | A15 persistence/platform integrity | Partial: Linux trusted fixture validation and reported Windows overlay native run; explicit new file ownership, path/link rejection, journal partial tail recovery. | Same contract Windows/Linux across fresh+restart+faults, permission/file identity, child cleanup; optional Android/browser target actual execution separately. No power-loss claim without evidence. |
 
 ## B. Functional editor / product composition (after local commands)
@@ -82,7 +82,7 @@ the previous narrow scope's evidence and regression are known.
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart; shared native typed root/member and reference controls, explicit bounded atomic independent-scalar and complete multi-object native root/member-plan group Save. | Shared-object dependency groups, mixed structural/scalar transactions, independent typed-leaf groups, multiple independent table definitions and calculated columns only after defined contract. No arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 and bounded decoded PNG preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
-| B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects; real native desktop frame control and native window input/close, bounded live logs, verified default RunSurface and PCM RunAudio. | Original project shell/menus, logs independent of chat, full surface profiles/resize controls and developer settings, broader platform process lifecycle; no fictional runtime output. |
+| B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects; real native desktop frame control and native window input/close, bounded live logs, verified RunSurface profile/resize and PCM RunAudio. | Original project shell/menus, logs independent of chat, preset/auto and developer settings, broader platform process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Partial: original native Workspace3D pack Bundle explicitly built and verified, fixed local renderer, actual WebGL rooms and authorized declaration/Helper/Worker projection, private camera and native private furniture arrangement with cold browser restore, exact worker/element navigation and panel fallback. | Private child subworkspace lifecycle, remaining original renderer interactions and actual human explicitly observed work state, native Windows visual evidence; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
@@ -3314,3 +3314,53 @@ Code checkpoint `1f043eed5d91737a2a84b8d4d29384384328d12a`:
   run here.
 - Remote `work/current` independently verified identical to
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local checkpoint only.
+
+### Next asset/animation restoration selection (source audit)
+
+The prior "no Sprite/timeline authoring contract" observation refers only
+to literal sprite-sheet/timeline functionality. No Sprite pack or
+sprite-sheet/frame-atlas authoring implementation was found in the
+tracked pack catalog or original editor-home UI. Image/GIF/WebP
+resource preview documents describe bounded decoding/presentation,
+not authoring AnimationDeltas. Do not infer a sprite-editor ABI.
+
+There **is** substantial native animation/asset authoring to restore:
+`packs/rig-motion` and `packs/render-authoring`, with the complete
+`examples/rig-lab` Preview/Workbench/Scene contracts and explicitly
+owned `asset-project` (Rig and Render documents), original
+`docs/CHECKPOINT_12.md`, and `tests/Confectory.Tests/RigMotionTests.cs`.
+RigMotion defines bounded acyclic 3D joint hierarchy, complete
+KeyPoses (translation/unit quaternion/positive scale), meaningful
+Actions and consecutive duration/Bezier AnimationDeltas. Evaluate and
+Project provide one coherent pose and front/side/top orthographic
+projections; RenderAuthoring supplies category inheritance, Action
+meaning, layer grouping/order/visibility and explicit cross-document
+composition checks. The existing Workbench actually had independently
+owned front/side Views, playback/scrub, hierarchy/pose/duration/layer
+edits and shared draft ownership; original Linux native test evidence
+was recorded in CP12. This is a larger proven feature than adding
+another resource file codec.
+
+**Selected next restoration unit:** restore a real editable Rig/Render
+document workflow and reusable pack-driven geometric preview/independent
+View lifecycle through the reconstructed integrated editor. Start with
+the actual native Rig/Render schemas and declared policy functions,
+not a hardcoded sprite model or game. Admit the owned sample, preserve
+original bytes, use the current client-local canonical draft and
+confirmed journal (not the old Workbench source-writing/Confirm
+workflow), explicitly validate compatible native policy and
+cross-document references, and make actual explicit Build/Run consume
+the confirmed revision and native preview functions. Add hierarchy,
+KeyPose/AnimationDelta and layer authoring in proven native operations;
+do not silently serialize an unsupported ambiguous compound or
+invent stable subfield/array identity inside the native JSON string.
+Demonstrate independent Views/time/projection, edits/restart, actual
+geometry and locally scoped input, invalid/cyclic/meaning/reference
+refusal, and ordinary Save without compiler/DLL/source access.
+Keep native current-owner lifetime boundary and no unapproved code.
+This is not yet implemented in the reconstructed editor. No skinning,
+IK, mesh/sprite generation, remote asset fetch or new asset format
+is implied. Resource browser's actual subsequent gaps remain bounded
+large-file transfer, broader verified image codecs and resource
+descriptions/editing per original V6/V7 contracts; keep them separate
+from animation semantics.

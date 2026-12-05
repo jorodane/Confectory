@@ -86,6 +86,9 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <span id="frame-status"></span><button id="frame-pause">Pause</button><button id="frame-step">Step</button><button id="frame-resume">Resume</button><button id="frame-disconnect">Disconnect</button><button id="frame-reconnect">Reconnect</button>
 <button id="run-output-toggle">Hide output</button><div id="run-output-content"><div id="run-surface-status"></div>
 <canvas id="run-surface" hidden style="max-width:100%;max-height:24rem;object-fit:contain;image-rendering:pixelated" aria-label="실제 RunSurface 픽셀"></canvas>
+<div id="run-size-controls" hidden><label>Width <input id="run-width" type="number" min="240" step="1" style="width:6rem"></label>
+<label>Height <input id="run-height" type="number" min="240" step="1" style="width:6rem"></label>
+<button id="run-resize">Apply size</button> <span id="run-size-status"></span></div>
 <button id="run-audio-toggle" disabled>Audio Off</button><span id="run-audio-status"></span></div></aside>
 <aside id="resource-panel" hidden aria-label="프로젝트 자료">
 <strong>프로젝트 자료 · 관리 저장소</strong> <button id="resource-close">닫기</button>

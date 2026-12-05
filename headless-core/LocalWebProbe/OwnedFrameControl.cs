@@ -94,7 +94,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
         epoch=runtime==""?null:runtime,frame=frame.ToString(CultureInfo.InvariantCulture),sequence=sent,ack,pending=sent!=ack,
         mode=latest?["mode"]?.ToString()??"unavailable",outcome=latest?["outcome"]?.ToString()??"",reason};
     public object Status(){lock(gate)return StatusLocked();}
-    public void Observe(CancellationToken cancel){lock(gate){if(!disposed&&attached&&!cancel.IsCancellationRequested)Exchange("observe",cancel);}}
+    public void Observe(CancellationToken cancel){lock(gate){if(surface.Transfer is { } transfer&&Stopwatch.GetElapsedTime(transfer.Started)>TimeSpan.FromSeconds(5))surface.Transfer=null;if(!disposed&&attached&&!cancel.IsCancellationRequested)Exchange("observe",cancel);}}
     public object Control(string operation,string? epoch,int sequence,int expectedAck,CancellationToken cancel)
     {
         lock(gate)
@@ -102,7 +102,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
             if(disposed||cancel.IsCancellationRequested)throw new InvalidOperationException("Frame job is no longer active");
             if(operation is not ("pause" or "resume" or "step" or "disconnect" or "reconnect"))throw new ArgumentException("Unknown frame operation");
             if(epoch!=(runtime==""?null:runtime)||sequence!=sent||expectedAck!=ack)throw new InvalidOperationException("Stale frame observation");
-            if(operation=="disconnect"){attached=false;reason="Control detached; runtime lease pauses at its next cooperative boundary";return StatusLocked();}
+            if(operation=="disconnect"){surface.Transfer=null;attached=false;reason="Control detached; runtime lease pauses at its next cooperative boundary";return StatusLocked();}
             if(operation=="reconnect"){attached=true;Exchange("observe",cancel);return StatusLocked();}
             if(!attached||runtime==""||reason!=""||latest?["connected"]?.GetValue<bool>()!=true||sent!=ack)
                 throw new InvalidOperationException("Observe the current frame owner before another command");
@@ -152,7 +152,7 @@ internal sealed partial class OwnedFrameControl : IDisposable
     {
         lock(gate)
         {
-            if(disposed)return;disposed=true;attached=false;reason="Owned runtime ended";
+            if(disposed)return;surface.Transfer=null;disposed=true;attached=false;reason="Owned runtime ended";
             if(directory is not null)
             {
                 // Only our exclusively created directory/socket. Do not
