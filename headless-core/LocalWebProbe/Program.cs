@@ -6,6 +6,14 @@ using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
+if(args is ["--prepare-workspace3d"])
+{
+    Console.WriteLine(JsonSerializer.Serialize(await NativeWorkspaceBundle.Prepare()));return;
+}
+if(args is ["--verify-workspace3d-bundle",var fixedBundle])
+{
+    Console.WriteLine(JsonSerializer.Serialize(NativeWorkspaceBundle.Inspect(fixedBundle)));return;
+}
 if(args is ["--agent-offline-fixture",var offlineMode,var offlineAction])
 {
     await AgentOfflineProbe.Fixture(offlineMode,offlineAction);return;

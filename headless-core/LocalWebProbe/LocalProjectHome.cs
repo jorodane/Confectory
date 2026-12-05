@@ -909,6 +909,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             }
             await next();
         });
+        NativeWorkspaceBundle.Map(app);
         app.MapPost("/home/launch",(HttpContext c,LaunchRequest request)=>home.RedeemLaunch(c,request));
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));
         app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,globalHelpersAvailable=home.globalHelperRoot is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,

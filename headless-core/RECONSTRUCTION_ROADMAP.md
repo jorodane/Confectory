@@ -83,7 +83,7 @@ the previous narrow scope's evidence and regression are known.
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart; shared native typed root/member and reference controls, explicit bounded atomic independent-scalar and complete multi-object native root/member-plan group Save. | Shared-object dependency groups, mixed structural/scalar transactions, independent typed-leaf groups, multiple independent table definitions and calculated columns only after defined contract. No arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
-| B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
+| B09 workspace office/3D and private arrangement — V3 | Partial: original native Workspace3D pack Bundle explicitly built and verified, fixed local renderer, actual WebGL rooms and authorized declaration/Helper/Worker projection, private camera and panel fallback. | Private room/furniture arrangement and subworkspace lifecycle, remaining original renderer interactions, native Windows visual evidence; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
 | B10 visual assets, original UI fidelity and accessibility | Open; approved v821 behavior docs, v666 archive present. | Verify actual available original assets/layout, responsive rendering, text/pointer/accessibility, real native/Android/browser device environments; no mock screenshot equivalence claim. |
 
@@ -2199,3 +2199,31 @@ durable ack 10.5/8.7 ms (p95 1419/1796.4 ms), six parallel editable
 the ordinary-edit regression, not a structured group/map performance
 benchmark; no additional throughput inference. Owned child residue
 zero. Remote `work/current` still `00ae4630`, verified read-only; no push.
+
+#### B09 original compiled Workspace3D bundle and A02/B06 bounded inverse
+
+The original native display pack is reused unchanged: explicit host
+preparation calls its existing C# `Bundle` via the real Builder,
+verifies its 11 manifest resources and stages the result separately
+from the project. The optional loopback browser view mounts the
+pack's own WebGL renderer with a read-only projection of authorized
+local declaration/category and real Helper/Worker records. Only
+private camera/view state is persisted in the browser; no server
+window state, implicit compilation, artificial actors or new 3D core.
+Unavailability falls back to the existing panels. Native Windows
+execution and private room/arrangement/subworkspace authoring remain open.
+
+The existing complete native grouped table Save now has a bounded
+confirmed-history inverse (and inverse-of-inverse), exact author,
+retained-history and affected-revision proof, using ordinary
+target-only negotiation and one atomic confirmed frame. It does not
+accept client asserted old values or reset unrelated commits. No
+general mixed structural transaction, arbitrary dependency-coupled
+Undo, or checkpoint compaction is implied.
+
+Remaining larger boundaries: complete original private office
+arrangement and nested workspace lifecycle; general proven native
+dependency-coupled atomic changes/Undo and history checkpoints;
+approved pack-specific renderer/runtime lifecycle and physical target
+execution. Mod policy and external model/Internet integration still
+require separate authorization and design.

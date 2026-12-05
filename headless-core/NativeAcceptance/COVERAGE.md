@@ -1337,3 +1337,21 @@ rebuttal and invalid/stale group refusal, scoped reader boundaries,
 local close/reopen/server restart, original bytes and actual native Build
 typed public catalog. Arbitrary calculated columns and multi-object
 mixed/overlapping structural transactions remain unsupported.
+
+### Native Workspace3D and last confirmed table-group inverse
+
+- `workspace-3d`: explicit actual existing pack Builder preparation,
+  fixed-resource byte equality, missing/tampered refusal, original
+  WebGL room/map and keyboard camera, private camera on same-tab
+  reopen, peer confirmed data and dirty-draft retention, scoped
+  observer denial, actual renderer fallback when WebGL is unavailable,
+  original bytes and ordinary Save journal unchanged except intended
+  edits. No Windows runtime, physical device or general renderer claim.
+- `local-supervision`: actual admitted native Worker task GUID and
+  status projected into the original display pack; no invented activity
+  or private helper memory transmitted.
+- `instant-table`: original atomic group cases plus explicit
+  history-derived inverse/reversal of complete native compound roots,
+  unrelated committed change retained, same-author authority, restart
+  with source offline, stale related member refusal, actual reconstructed
+  catalog. Exact target-only preflight and one frame per inverse verified.

@@ -5364,3 +5364,59 @@ authored-code dependencies are excluded. The bounded explicit projection
 (1500 nodes / 12000 edges) is offered to full-view readers and editors;
 scoped readers cannot request it. No claim of live graph authoring,
 arbitrary code-dependency discovery or pixel-level v821 parity.
+
+### Optional native Workspace3D and confirmed table-group inverse
+
+The local launcher accepts an explicit `-Workspace3D` option, for example:
+
+```powershell
+.\headless-core\Start-LocalEditor.ps1 -NewWorkspace "C:\Work\MyWorkspace" -Name "MyProject" -Workspace3D
+```
+
+On an existing catalog it can also accompany `-Catalog` and `-NoBuild`.
+The equivalent host preparation command is
+`dotnet $probe --prepare-workspace3d`. This is an explicit **native
+Builder** preparation of the trusted existing
+`Confectory.Workspace3D::Bundle` pack function, not a compile on
+opening a workspace or on Save. The pack's own manifest verifies and
+returns the original 11 renderer resources; the host independently
+validates exact embedded manifest bytes and MIME types before serving
+only the fixed loopback bundle. A verified content-addressed bundle
+is reused; a damaged or ambiguous bundle is refused, never overwritten.
+`--verify-workspace3d-bundle` verifies a selected bundle without
+compiling. Use a fresh built output for recovering damaged preparation.
+No arbitrary project code, path, external fetch, or new renderer ABI.
+
+The optional 3D Workspace view uses the pack's actual WebGL room/actor
+renderer rather than a core 3D implementation. It projects authorized
+locally owned declaration IDs, category folders, actual Helper
+membership, and actual Worker task IDs/status/targets from the enrolled
+local owner session. The bridge has no write or arrangement authority.
+Camera and view selection are private browser presentation; returning
+to panels preserves shared local drafts. Failed preparation, missing
+bundle or unavailable WebGL leaves ordinary panels usable. No simulated
+worker activity, private Helper memory, guest hidden data, or server
+panel open/close state. This is a **local read-only renderer slice**:
+private furniture/room/subworkspace authoring, general pack renderer
+hosting, runtime/device execution, and native Windows visual evidence
+remain separate and unverified.
+
+InstantTable's **last confirmed group Undo** is an explicit new
+confirmed Save. It supports the existing bounded independent scalar /
+reference group and complete native compound-root groups, not arbitrary
+mixed structural changes. The browser retains only its most recent
+acknowledged group revision in scoped session layout. The server
+derives the exact inverse from retained confirmed history (up to 256
+records), current target and member versions and original effective
+native compound values; it requires the same authorized author and
+all affected targets still unchanged. Disjoint later edits survive.
+Evicted history, missing targets, stale or overlapping revisions and
+unavailable permissions refuse the operation. Plans read only
+authorized already-confirmed values; preflight still sends only target
+IDs, versions and the original confirmed revision, and values are
+submitted only after normal collaborative approval. The same durable
+journal appends one atomic inverse frame; its inverse is an explicit
+redo. Existing local drafts must be clean for these targets before
+staging; rejection preserves inputs, never rewrites old history. This
+does not supply a global structural Undo stack, history compaction, or
+general mixed-transaction inverse.

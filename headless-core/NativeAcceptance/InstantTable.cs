@@ -126,6 +126,11 @@ sealed partial class Scenarios
             await p.Click(E("table-save-selected"));await p.Wait("tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 확정 저장')");
             await r.Confirm(one,"Wide","9223372036854775807");await r.Confirm(two,"Wide","9223372036854775807");
             That(Frames(store).Count==before+1,"Wide group was not atomic");
+            await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&tableState.lastGroupRevision==="+(before+2));
+            await r.Confirm(one,"Wide","9007199254740993");await r.Confirm(two,"Wide","9007199254740994");
+            That(Frames(store).Count==before+2,"Wide inverse was not atomic");
+            await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&tableState.lastGroupRevision==="+(before+3));
+            await r.Confirm(one,"Wide","9223372036854775807");await r.Confirm(two,"Wide","9223372036854775807");
             var link=await Column(p,"Link");
             await p.Fill(Input(one,"Link"),Id("Child"));await SaveCell(p,r,one,"Link",Ref(Id("Child")));
             await p.Wait(Input(one,"Link")+".value==="+J(Id("Child")));
@@ -191,12 +196,26 @@ sealed partial class Scenarios
             var rootFrames=Frames(store);
             That(rootFrames.Count==before+1&&rootFrames[^1].Commit["Changes"]!.AsArray().Count==4,"Native root/member plans did not form one revision");
             await p.Wait("!documents.get("+J(one)+").fields.get('$data:Payload').dirty&&!documents.get("+J(two)+").fields.get('$data:Payload').dirty&&"+Action(two,"$data:Payload","dataUndo")+".disabled===false");
+            int rootRevision=Frames(store).Count;
+            That(await Api(r,"/api/table-undo?revision="+rootRevision,null)==403&&await Api(q,"/api/table-undo?revision="+rootRevision,null)==409,"Undo history authority widened");
+            // A disjoint confirmed field must survive the bounded native
+            // history-derived inverse, even with a newer journal revision.
+            await q.Save(one,"Count","24",24);await r.Confirm(one,"Count",24);await p.Confirm(one,"Count",24);
+            int undoBefore=Frames(store).Count;
+            await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 Undo 확정 저장')");
+            await r.Confirm(one,"$path:Payload/Label",Datum(true,J("edited-one")));await r.Confirm(two,"$path:Payload/Label",Datum(true,J("initial-two")));
+            await r.Confirm(two,"$path:Payload/Flag",Datum(true,"true"));await r.Confirm(one,"Count",24);
+            That(Frames(store).Count==undoBefore+1&&Frames(store)[^1].Commit["Changes"]!.AsArray().Count==4,"Group inverse not one exact native revision");
+            await p.Wait("tableState.ids.every(id=>!documents.get(id).fields.get('$data:Payload').dirty&&(documents.get(id).projectionWait??0)<=(documents.get(id).lastEventCursor??0))");
+            await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 Undo 확정 저장')");
+            await r.Confirm(one,"$path:Payload/Label",Datum(true,J("grouped-one")));await r.Confirm(two,"$path:Payload/Label",Datum(true,J("edited-two")));
+            That(Frames(store).Count==undoBefore+2,"Group inverse-of-inverse lost atomicity");
             await p.Click(E("map-open"));await p.Wait("mapState.snapshot!==null&&!mapState.loading");
             That((await p.Eval("mapState.snapshot.edges.some(e=>e.source==="+J(one)+"&&e.target==="+J(Id("Base"))+"&&e.relation==='data'&&e.field==='Payload')"))!.GetValue<bool>(),"Map missed compound reference");
             await p.Click(E("map-close"));
             await OpenTable(r);await Column(r,"Count");
-            That((await r.Eval(Input(one,"Count")+".disabled&&"+E("table-fill-prepare")+".disabled&&"+E("table-save-selected")+".disabled"))!.GetValue<bool>(),"Reader could edit table");
-            That((await p.Eval("recorded.filter(r=>r.path==='/api/propose').every(r=>Object.keys(r.body).every(k=>['id','field','version','basis','saveGroup'].includes(k))&&(r.body.saveGroup??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version')&&(r.body.basis??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group proposal contained values");
+            That((await r.Eval(Input(one,"Count")+".disabled&&"+E("table-fill-prepare")+".disabled&&"+E("table-save-selected")+".disabled&&"+E("table-undo-group")+".disabled"))!.GetValue<bool>(),"Reader could edit table");
+            That((await p.Eval("recorded.filter(r=>r.path==='/api/propose').every(r=>Object.keys(r.body).every(k=>['id','field','version','basis','saveGroup','undoRevision'].includes(k))&&(r.body.saveGroup??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version')&&(r.body.basis??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group proposal contained values");
             await q.Wait("notices.some(n=>n.kind==='proposal'&&n.group)");
             That((await q.Eval("notices.filter(n=>n.kind==='proposal'&&n.group).every(n=>Object.keys(n).every(k=>['kind','proposal','id','field','version','participant','vote','group','affected'].includes(k))&&n.affected.every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group peer notification contained values");
             Same(source,original);
@@ -208,7 +227,22 @@ sealed partial class Scenarios
             await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
             await p.Wait("tableState.open&&!tableState.loading&&"+Input(one,"Wide")+".value==='9223372036854775807'&&"+Input(two,"Count")+".value==='21'");
             That((await p.Eval("tableState.columns.length===5&&tableState.columns[0].key==="+J(keyWide)+"&&tableState.columns[0].width===240&&tableState.selected.size===2"))!.GetValue<bool>(),"Table personal definition/selection not restored");
+            // The browser restores only a revision number. Past values
+            // are re-derived by the actual source-offline journal.
+            await p.Wait("tableState.lastGroupRevision==="+revision+"&&!"+E("table-undo-group")+".disabled");
+            await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 Undo 확정 저장')");
+            await p.Wait("documents.get("+J(one)+").fields.get('$path:Payload/Label').saved.value.text==="+J(J("edited-one"))+"&&documents.get("+J(two)+").fields.get('$path:Payload/Label').saved.value.text==="+J(J("initial-two")));
+            await p.Wait("tableState.ids.every(id=>(documents.get(id).projectionWait??0)<=(documents.get(id).lastEventCursor??0))");
+            await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 Undo 확정 저장')");
+            await p.Wait("tableState.ids.every(id=>(documents.get(id).projectionWait??0)<=(documents.get(id).lastEventCursor??0))");
+            That(Frames(store).Count==revision+2,"Source-offline inverse replay not atomic");
+            await p.Open(one);await p.Save(one,"$path:Payload/Flag","false",Datum(true,"false"));
+            int staleBefore=Frames(store).Count;
+            await p.Click(E("table-undo-group"));await p.Wait(E("table-status")+".textContent.includes('undo_stale')");
+            That(Frames(store).Count==staleBefore&&(await p.Eval("tableState.ids.every(id=>!documents.get(id).fields.get('$data:Payload').dirty)"))!.GetValue<bool>(),"Stale member history generated partial inverse drafts");
+            await p.Save(one,"$path:Payload/Flag","true",Datum(true,"true"));
         }
+        revision=Frames(store).Count;
         var receipt=await Build(store,revision,digest,"portable");
         try
         {
@@ -216,7 +250,7 @@ sealed partial class Scenarios
             foreach(var id in new[]{one,two})
             {
                 var element=catalog["elements"]!.AsArray().Single(e=>e?["id"].S()==id)!;
-                That(element["typedData"]?["Count"]?["scalar"]?.GetValue<int>()==21&&element["typedData"]?["Wide"]?["scalar"]?.GetValue<long>()==long.MaxValue,"Native build data differs");
+                That(element["typedData"]?["Count"]?["scalar"]?.GetValue<int>()==(id==one?24:21)&&element["typedData"]?["Wide"]?["scalar"]?.GetValue<long>()==long.MaxValue,"Native build data differs");
                 That(element["typedData"]?["Link"]?["reference"].S()==Id("Base"),"Native reference group build differs");
                 That(element["typedData"]?["Payload"]?["members"]?["Label"]?["scalar"].S()==(id==one?"grouped-one":"edited-two"),"Native compound value build differs");
                 That(element["typedData"]?["Payload"]?["members"]?["Flag"]?["scalar"]?.GetValue<bool>()==true,"Approved independent flag edit was overwritten");
@@ -224,6 +258,6 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("native borrowed InstantTable explicit rows and typed columns, exact long sorting, same object drafts, stale/invalid atomic local fill and target-only rebuttal, hidden selection, atomic multi-row scalar/reference and complete native root/member plans, dependency rebuttal/invalid group refusal, typed reference and independent compound leaf edits, reader denial, local reopen/restart and native Build");
+        pass("native borrowed InstantTable explicit rows and typed columns, exact long sorting, same object drafts, stale/invalid atomic local fill and target-only rebuttal, hidden selection, atomic multi-row scalar/reference and complete native root/member plans, dependency rebuttal/invalid group refusal, authoritative atomic group inverse with disjoint edit and source-offline replay/stale rejection, typed reference and independent compound leaf edits, reader denial, local reopen/restart and native Build");
     }
 }

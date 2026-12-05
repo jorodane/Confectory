@@ -6,6 +6,7 @@ sealed partial class Scenarios
 {
     public async Task LocalSupervision()
     {
+        await tools.Probe("--prepare-workspace3d");
         string source=Path.Combine(tools.Root,"native-supervision-source"),store=source+"-store",config=source+"-home.json";
         await tools.Emit(source);var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -77,6 +78,14 @@ sealed partial class Scenarios
             await Command(p,"remember-project",actor:"foreman",other:"note",text:"conflicting note",accept:false);
             await Command(p,"start",actor:"foreman",team:"foreman",task:"work",epoch:1);
             string worker=(await p.Eval(Task("work")+".worker")).S(),run=(await p.Eval(Task("work")+".run")).S();
+            // The pack renderer uses the actual native WorkerTasks GUID-N
+            // and its currently observed status, not a generated demo actor.
+            await p.Wait(Inside("officeSource().helpers.some(h=>h.id==='foreman'&&h.workers.some(w=>w.id==="+J(worker)+"))"));
+            await p.Eval(Inside("document.querySelector('#office-open').click()"));
+            await p.Wait(Inside("document.querySelector('#office-host').dataset.officeStatus==='ready'&&[...document.querySelectorAll('.office-worker-label')].some(label=>label.dataset.officeId.includes("+J(worker)+"))"),45);
+            That((await p.Eval(Inside("!JSON.stringify(officeSource().helpers).includes('personality')&&!JSON.stringify(officeSource().helpers).includes('Only this Helper')")))!.GetValue<bool>(),"Office projection exposed private Helper fields");
+            await p.Eval(Inside("document.querySelector('#office-panels').click()"));
+            await p.Wait(Inside("document.querySelector('#office-host').hidden"));
             await Command(p,"detach",actor:"foreman",team:"foreman",epoch:1,text:"unreachable");
             await Command(p,"recover",team:"foreman",other:"temporary",accept:false);
             await Command(p,"detach",actor:"foreman",team:"foreman",epoch:1,text:"failed");
@@ -130,6 +139,6 @@ sealed partial class Scenarios
             await Command(p,"talk",actor:worker,text:"No direct Worker chat",accept:false);
             await Command(p,"close");Same(source,original);
         }
-        pass("owner-visible participant audit and actual native local Helper/Agent/WorkerTasks mock sidecar, chief own Worker and exclusive Augment authority, ordinary supervision, unreachable refusal and explicit temporary epoch recovery retaining live lineage, review/reject/verify, original handoff, Helper-only scoped durable conversation and memory, project Save isolation and no restart replay");
+        pass("owner-visible participant audit and actual native Workspace3D Worker identity projection, native local Helper/Agent/WorkerTasks mock sidecar, chief own Worker and exclusive Augment authority, ordinary supervision, unreachable refusal and explicit temporary epoch recovery retaining live lineage, review/reject/verify, original handoff, Helper-only scoped durable conversation and memory, project Save isolation and no restart replay");
     }
 }

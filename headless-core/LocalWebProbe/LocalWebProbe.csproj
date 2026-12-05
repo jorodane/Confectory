@@ -4,6 +4,12 @@
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="TrustedSample/**/*;BlueprintSample/**/*" />
+    <EmbeddedResource Include="../../packs/workspace-3d/*.cpack;../../packs/workspace-3d/*.celem;../../packs/workspace-3d/*.csbody">
+      <LogicalName>Workspace3D.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/workspace-3d/ui/**/*">
+      <LogicalName>Workspace3D.ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/ai-connection/Configuration.celem;../../packs/ai-connection/Connection.celem">
       <LogicalName>AgentDeclarations.ai-connection.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

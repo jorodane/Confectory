@@ -91,7 +91,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public HashSet<string> ChatSeen { get; } = new(StringComparer.Ordinal);
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
-    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null,TargetBasis[]? saveGroup=null)
+    sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null,TargetBasis[]? saveGroup=null,long? undoRevision=null)
     {
         public string Id { get; } = id;
         public RevisionTarget Target { get; } = target;
@@ -101,6 +101,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         public TargetBasis[] Affected { get; } = affected;
         public WorkerScalarReview? WorkerReview{get;}=workerReview;
         public TargetBasis[]? SaveGroup{get;}=saveGroup;
+        public long? UndoRevision{get;}=undoRevision;
         public HashSet<string> Awaiting { get; } = voters.Select(v=>v.Id).ToHashSet(StringComparer.Ordinal);
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
@@ -110,7 +111,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ProposeRequest([property: JsonRequired] string Id, [property: JsonRequired] string Field,
-        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null,TargetBasis[]? SaveGroup=null);
+        [property: JsonRequired] long Version, TargetBasis[]? Basis = null,string? WorkerReview=null,TargetBasis[]? SaveGroup=null,long? UndoRevision=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record VoteRequest([property: JsonRequired] string Proposal, [property: JsonRequired] string Id,
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] bool Approve);
@@ -598,7 +599,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 participantMode=collaboration is null?null:!role.Participant?"owner":role.Scoped?"scoped-viewer":role.Write?"editor":"viewer",
                 recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
-                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),
+                catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),workspace3dAvailable=integrated&&FullRole(role)&&IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)&&NativeWorkspaceBundle.Available,
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
                 schemaEdits=integrated&&FullRole(role)&&creation is {Pair:true}?creation.Schemas(journal).ToArray():[],
                 nominalChoices=integrated&&FullRole(role)?creation?.TypeChoices()??[]:[],
@@ -1436,6 +1437,51 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.All(item=>(TableGroupRoot(group)?TableRootTarget(author,new(item.Id,item.Field)):IndependentTableTarget(author,new(item.Id,item.Field)))&&
             Version(new(item.Id,item.Field))==item.Version)&&TableGroupBasis(group).SequenceEqual(basis)&&
         group.Concat(basis).Select(item=>new RevisionTarget(item.Id,item.Field)).Distinct().Count()==group.Length+basis.Length;
+    sealed record GroupUndoPlan(TargetBasis[] Targets,TargetBasis[] Basis,RevisionChange[] Inverse);
+    // Reconstruct an inverse from the journal's actual bounded retained
+    // history, not from client-supplied prior values. Any intervening
+    // affected-target revision invalidates it; unrelated commits do not.
+    // This supports only the same proven scalar or complete native root
+    // group shapes, not arbitrary structural plans or Worker review.
+    GroupUndoPlan? UndoPlan(Session author,long revision)
+    {
+        if(!integrated||!FullRole(author.Role)||!author.Role.Write||journal.IsUncertain||revision<1)return null;
+        var history=journal.RetainedHistorySince(revision);
+        if(history is null||history.Length==0||history[0].Revision!=revision||history[^1].Revision!=journal.Revision)return null;
+        var entry=history[0];
+        if(entry is null||entry.Author!=author.Role.Name||entry.WorkerOrigin is not null||
+            entry.Changes.Length is <2 or >64||entry.Changes.Any(change=>change.Before is null))return null;
+        var old=entry.Changes.ToDictionary(change=>change.Target);
+        bool roots=entry.Changes.Any(change=>typedData?.IsGroup(change.Target)==true);
+        var selected=roots?entry.Changes.Where(change=>typedData!.IsGroup(change.Target)).ToArray():entry.Changes;
+        if(selected.Length<2)return null;
+        var targets=selected.Select(change=>new TargetBasis(change.Target.ObjectId,change.Target.FieldId,change.After.Version)).ToArray();
+        var basis=TableGroupBasis(targets);
+        if(!CurrentTableGroup(author,targets,basis))return null;
+        var scope=targets.Concat(basis).Select(item=>new RevisionTarget(item.Id,item.Field)).ToHashSet();
+        if(entry.Changes.Any(change=>!scope.Contains(change.Target)||!CanReceive(author.Role,change.Target)||
+            journal.Get(change.Target).Version!=change.After.Version||
+            !JsonElement.DeepEquals(journal.Get(change.Target).Value,change.After.Value)))return null;
+        if(history.Where(item=>item.Revision>revision).Any(item=>item.Changes.Any(change=>scope.Contains(change.Target))))return null;
+        if(roots)
+        {
+            // For a complete native root plan, original raw root bytes
+            // alone are not the previous effective value: earlier member
+            // deltas must be projected using the original pre-state.
+            // Unchanged members are exactly unchanged by the history guard.
+            var inverse=selected.Select(change=>new RevisionChange(change.Target,change.After.Version,
+                typedData!.ProjectTransport(change.Target,key=>old.TryGetValue(key,out var prior)?prior.Before!.Value:journal.Get(key).Value))).ToArray();
+            return new(targets,basis,inverse);
+        }
+        return new(targets,basis,selected.Select(change=>new RevisionChange(change.Target,change.After.Version,change.Before!.Value)).ToArray());
+    }
+    IResult TableUndo(Session author,long revision)
+    {
+        if(!FullRole(author.Role)||!author.Role.Write)return Results.StatusCode(403);
+        if(UndoPlan(author,revision) is not { } plan)return Results.Conflict(new{error="Confirmed group or exact inverse basis unavailable",code="undo_stale"});
+        return Results.Json(new{revision,targets=plan.Targets,basis=plan.Basis,
+            values=plan.Inverse.Select(change=>change.Value).ToArray()});
+    }
     IResult ProposeTableGroup(Session author,ProposeRequest input)
     {
         var group=input.SaveGroup!;
@@ -1444,6 +1490,9 @@ internal sealed class TargetCollaborationProbe : IDisposable
             group.Select(item=>new RevisionTarget(item.Id,item.Field)).Distinct().Count()!=group.Length)
             return Results.BadRequest(new{error="Exact independent group required"});
         var basis=input.Basis??[];
+        if(input.UndoRevision is { } undo&&(UndoPlan(author,undo) is not { } inverse||
+            !inverse.Targets.SequenceEqual(group)||!inverse.Basis.SequenceEqual(basis)))
+            return Results.Conflict(new{error="Confirmed group or exact inverse basis unavailable",code="undo_stale"});
         if(!CurrentTableGroup(author,group,basis))return Results.Conflict(new{error="Unavailable/stale group dependency; all drafts retained",code="stale_revision"});
         var keys=group.Concat(basis).Select(item=>new RevisionTarget(item.Id,item.Field)).ToArray();
         if(keys.Any(key=>pending.ContainsKey(key)||pending.Keys.Any(other=>Related(other).Contains(key)||
@@ -1458,7 +1507,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         var target=keys[0];
         var p=new Proposal(Guid.NewGuid().ToString("N"),target,input.Version,author,
             sessions.Values.Where(s=>s!=author&&s.Role.Write&&FullRole(s.Role)&&keys.All(key=>CanReceive(s.Role,key))),
-            basis,group.Skip(1).ToArray(),saveGroup:group);
+            basis,group.Skip(1).ToArray(),saveGroup:group,undoRevision:input.UndoRevision);
         proposals.Add(p.Id,p);foreach(var key in keys)pending.Add(key,p.Id);
         foreach(var recipient in Viewers(p).Where(s=>s!=author))
             EmitProposal(recipient,p,Metadata(p,"proposal",p.Awaiting.Contains(recipient.Id)));
@@ -1468,6 +1517,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     IResult Propose(Session author,ProposeRequest input)
     {
         if(input.SaveGroup is not null)return ProposeTableGroup(author,input);
+        if(input.UndoRevision is not null)return Results.BadRequest(new{error="Undo requires a native group"});
         var target=new RevisionTarget(input.Id,input.Field);
         if(!MayWrite(author,target))return Results.StatusCode(403);
         if(journal.IsUncertain)
@@ -1516,7 +1566,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return Results.Json(new {proposal=p.Id,ready=p.Awaiting.Count==0});
     }
     bool Match(Proposal p,string id,string field,long version)=>
-        p.Target==new RevisionTarget(id,field)&&p.Version==version&&(p.SaveGroup is { } group?CurrentTableGroup(p.Author,group,p.Basis):Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
+        p.Target==new RevisionTarget(id,field)&&p.Version==version&&(p.SaveGroup is { } group?CurrentTableGroup(p.Author,group,p.Basis)&&(p.UndoRevision is not { } undo||UndoPlan(p.Author,undo) is { } inverse&&inverse.Targets.SequenceEqual(group)&&inverse.Basis.SequenceEqual(p.Basis)):Version(p.Target)==version && reservations.Available(p.Target,journal.Contains) && functions?.Available(p.Target,journal)!=false && blueprints.Available(p.Target,journal)!=false && creation?.Available(p.Target,journal)!=false &&
         blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
         (p.WorkerReview?.Proposal.Group is not null?workerReviews.ContainsKey(p.WorkerReview.Id)&&CurrentWorker(p.WorkerReview.Proposal,p.WorkerReview.Deltas):Affected(p.Target).SequenceEqual(p.Affected)) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null));
@@ -1650,6 +1700,10 @@ internal sealed class TargetCollaborationProbe : IDisposable
             p.SaveGroup is not { } group||!Match(p,input.Id,input.Field,input.Version)||
             !group.SequenceEqual(items.Select(item=>new TargetBasis(item.Id,item.Field,item.Version))))
             return Results.Conflict(new{error="Group submission unavailable; inputs retained"});
+        if(p.UndoRevision is { } undo&&(UndoPlan(author,undo) is not { } inverse||
+            inverse.Inverse.Length!=requested.Length||!inverse.Inverse.Zip(requested).All(pair=>
+                pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value))))
+        {Cancel(p);return Results.Conflict(new{error="Exact confirmed inverse required",code="undo_stale"});}
         RevisionChange[] changes;
         if(roots)
         {
@@ -2658,6 +2712,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/public-projection",(string id,HttpContext c,ConfirmedPublicProjection.Request request)=>Route(id,state=>state.WithSession(c,session=>state.ReadPublicProjection(session,request))));
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
+        group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after))));
         group.MapPost("/api/propose",(string id,HttpContext c,ProposeRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Propose(s,request))));
@@ -2672,6 +2727,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o=>o.Listen(IPAddress.Loopback,port));
         var app=builder.Build();
+        NativeWorkspaceBundle.Map(app);
         app.Use(async (c,next)=>
         {
             if(!IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)||c.Request.Host.Host is not ("localhost" or "127.0.0.1"))
@@ -2687,6 +2743,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/public-projection",(HttpContext c,ConfirmedPublicProjection.Request request)=>state.WithSession(c,s=>state.ReadPublicProjection(s,request)));
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
+        app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));
         app.MapPost("/api/propose",(HttpContext c,ProposeRequest request)=>state.WithSession(c,s=>state.Propose(s,request)));

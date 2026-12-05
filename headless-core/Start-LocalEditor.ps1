@@ -10,6 +10,7 @@ param(
     [Parameter(ParameterSetName='Existing')][string]$Approval,
     [ValidateRange(1024,65535)][int]$Port = 8765,
     [switch]$NoBuild,
+    [switch]$Workspace3D,
     [switch]$NoBrowser
 )
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,10 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Local editor build failed.' }
     }
     if (-not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw 'Local editor assembly not built.' }
+    if ($Workspace3D) {
+        & dotnet $probe --prepare-workspace3d
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Workspace3D preparation failed; panel editing remains available.' }
+    }
     if ($PSCmdlet.ParameterSetName -eq 'New') {
         $json = & dotnet $probe --prepare-local-editor-new $NewWorkspace $Name
         if ($LASTEXITCODE -ne 0) { throw 'New workspace preparation failed.' }

@@ -176,6 +176,16 @@ public sealed class RevisionJournal
         history?.Reverse().Where(entry => before is null || entry.Revision < before.Value).Take(Math.Clamp(limit, 1, 20))
             .Select(entry => entry with { Changes = (RevisionHistoryChange[])entry.Changes.Clone() }).ToArray() ?? [];
 
+    // Internal consumers of an exact inverse need the complete retained
+    // interval, not the public paged history projection. If its first
+    // revision was evicted, there is no proof of intervening changes.
+    public RevisionHistoryEntry[]? RetainedHistorySince(long from)
+    {
+        if(history is not {Count:>0}||from<history.Peek().Revision||from>revision)return null;
+        return history.Where(entry=>entry.Revision>=from)
+            .Select(entry=>entry with {Changes=(RevisionHistoryChange[])entry.Changes.Clone()}).ToArray();
+    }
+
     static bool Identity(string? id)=>id is {Length:>0 and <=64}&&id.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_');
     bool Valid(RevisionCommit commit)
     {
