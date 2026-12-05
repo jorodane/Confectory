@@ -3364,3 +3364,79 @@ is implied. Resource browser's actual subsequent gaps remain bounded
 large-file transfer, broader verified image codecs and resource
 descriptions/editing per original V6/V7 contracts; keep them separate
 from animation semantics.
+
+The concrete admission caveat for that next slice is that
+`asset-project/Rig.celem` and `Render.celem` extend the pack's native
+RigDocument/RenderDefinitionDocument objects and contain the legacy
+`value document = "..."` JSON string; the owning pack schemas use
+`value dataFormat`, not an invented typed sprite schema. First prove
+that existing-format inherited string editing can be admitted with
+its proper declaration and ownership semantics. Within a string the
+native policy has domain-local joint/Action/KeyPose/layer IDs, but
+the journal's current scalar target is the entire Document unless an
+exact semantic subtransaction adapter is proved. The old asset
+project's Main only prints a compilation receipt; actual preview
+requires the original `SceneCreate/SceneFrame/SceneInput/SceneClose`
+consumer and composition contracts, not that log line.
+
+### Native RunSurface profile and size completion
+
+Local code checkpoint `04fe5f0ddf4ac5e2ced7a19d903ff58bbfd5af50`
+removes the default-only observation cap by recognizing the original
+native explicit profile receipts (not by raising an arbitrary global
+limit). The native publisher, sequence/CAS and one-pending size
+semantics remain. Browser sizes and ACKs come only from complete actual
+Present pixels; no implied Step/Resume/heartbeat. Each native part is
+bounded and matched with its immutable metadata; one decoded image
+and full SHA are validated before bounded per-owner HTTP slices, with
+whole-image browser SHA before canvas replacement. The 300ms native
+I/O limits remain, plus one scratch allocation per transfer and a
+bounded expiring transfer per owner. No output history or project
+state is written.
+
+Final-code native Linux + actual Chromium evidence:
+- `surface-profiles`: **4 PASS, 187.1s**,
+  `/tmp/confectory-native-approved-821366c02e73480380ab276b3f807bc0/status.json`.
+  Original resizable, HD, FHD, QHD examples actually produced 640×400
+  (1 part), 1280×720 (5), 1920×1080 (11), 2560×1440 (19).
+- `surface-profiles-large`: **2 PASS, 93.0s**,
+  `/tmp/confectory-native-approved-e3b2ca21e8cd4cbd9f6bd5e151f4fb10/status.json`.
+  Original explicit DCI4K and Custom produced 4096×2160 and 8192×1080
+  (45 parts each, 35,389,440 RGBA bytes each). This is not 8192-square,
+  continuous FPS or physical 4K monitor acceptance. Prior traced
+  candidate timed out at the 4K canvas after four earlier passes
+  (`00abe55c9162473abc7fbaf010e69676`); the exact reason was not
+  established. Final large-profile case runs actual native owner and
+  browser without the syscall tracer, keeps the original cumulative
+  size/I/O limits, and includes refusal/actual resize and re-observation.
+- All six examples showed an accepted/pending resize while paused,
+  exact one Step and real size ACK, far-corner pixel, unchanged paused
+  image, new complete image on returning from Hide, authority/cap/stale
+  refusal, foreign transfer refusal where multipart, zero project
+  journal changes and unchanged original bytes. Actual Stop completed.
+- `run-output`: **1 PASS, 73.3s**,
+  `/tmp/confectory-native-approved-308c0a33849543f2b70c50f27da52e06/status.json`.
+  Real PCM WebAudio, explicit gesture, no replay, actual canvas and
+  new owner isolation remain valid; traced ordinary Save no
+  compiler/project DLL/original source access.
+- `frame-runtime`: **1 PASS, 187.3s**,
+  `/tmp/confectory-native-approved-45088f766ac34481b1d12aa95448b609/status.json`.
+  Native two-window draw/input and Pause/Step/Resume, lease, close/Stop,
+  media non-producer behavior and ordinary Save isolation passed.
+- Final four focused sections **8 PASS, 540.7s**, 33 owned descendants
+  reaped, zero remaining; one dead private socket from failed disposable
+  candidate removed after same-user/type/empty-live-socket checks.
+  No new uninterrupted full suite claim.
+- All four managed win-x64 builds (NativeAcceptance, LocalWebProbe,
+  LegacyDemo, AgentVersionFixture) passed, warnings/errors zero,
+  `/tmp/cf-surface-final-winx64.log`. Native Windows and external
+  physical devices not tested.
+- RunSurface itself is a read-only software output attachment: it
+  neither exposes native Window tokens nor defines browser input.
+  Original RenderInput::Pump/Draw are actual native View-local
+  contracts using opaque platform tokens; existing native input
+  accepted separately. No guessed browser pointer injection or
+  GPU/window capture was added. Preset/auto-size UX and bounds overlay
+  remain distinct from the now-working manual native size CAS.
+- Remote `work/current` independently identical to
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local-only.
