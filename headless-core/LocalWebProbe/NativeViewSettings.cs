@@ -32,7 +32,14 @@ internal sealed class NativeViewSettings
             string dir=DeclarationInventory.DirectoryPart(selection.Project).Replace('\\','/');string prefix=dir.Length==0?"":dir+"/";
             paths.UnionWith(inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)).Select(path=>path[prefix.Length..].Split('/')[0]));
             activeObjects.UnionWith(declarations.Values.Where(item=>item.Kind=="object"&&PackPaths.Namespace(item.Id)==ns).Select(item=>item.Id));
-            knownObjects.UnionWith(activeObjects);Anchor=declarations.Values.Count(item=>item.Kind=="view")<=32?activeObjects.Order(StringComparer.Ordinal).FirstOrDefault():null;
+            knownObjects.UnionWith(activeObjects);
+            // A freshly initialized project has an entry implementation but
+            // no baseline objects. Keep a stable admitted command anchor
+            // instead of selecting a newly created object (which can later
+            // be retired). Existing projects retain their original anchor,
+            // preserving the identity of their accepted creation records.
+            Anchor=declarations.Values.Count(item=>item.Kind=="view")<=32
+                ?activeObjects.Order(StringComparer.Ordinal).FirstOrDefault()??FunctionCreation.Admit(inputs)?.Anchor:null;
             foreach(var template in declarations.Values.Where(item=>NativeProjectView.Inert(item)&&item.Parent is null&&item.Uses.Count==0&&
                 project.Dependencies.ContainsKey(PackPaths.Namespace(item.Id))))templates.Add(template.Id,template);
         }
