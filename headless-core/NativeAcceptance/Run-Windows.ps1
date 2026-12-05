@@ -1,6 +1,6 @@
 # Native .NET acceptance: no WSL, Python, installs, or real project access.
 # Use from any directory in the checked-out repository.
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Group')]
 param(
     [Parameter(ParameterSetName='Group')]
     [ValidateSet('workflow','workspace','data','types','functions','blueprints','properties','resources','runtime','collaboration','helpers')]

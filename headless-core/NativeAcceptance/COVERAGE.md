@@ -1617,3 +1617,69 @@ never controls the color. No fixture-injected production incident.
   original source/compiler/project DLL access. Without a matching
   prebuilt approved bundle the cumulative harness labels this
   section SKIP; Windows native execution not established.
+
+## Focused native Windows handoff (100 sections)
+
+The full entry remains unchanged and the same C# runner now also supports
+a named focused group. No Python, WSL, new dependency or additional
+browser download is introduced. Run from the repository using:
+
+```powershell
+.\headless-core\NativeAcceptance\Run-Windows.ps1 -Group workflow
+```
+
+If execution policy prevents a checked-in script, the same test can be
+invoked directly (no policy change):
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --group=workflow
+```
+
+Start with **workflow**, then **collaboration** and **workspace** to
+assess the ordinary user entry, persistence and editor UI. The remaining
+groups are independent; they all use new disposable evidence roots.
+The source of the exact membership is
+[AcceptanceGroups.cs](AcceptanceGroups.cs), checked as an exhaustive
+disjoint partition on each run. Groups retain the original cumulative
+execution order. Pass counts can exceed section counts because a section
+may emit multiple PASS records.
+
+| Group | Sections | Main verification |
+|---|---:|---|
+| workflow | 5 | New project, integrated authoring-to-export/reopen journey, Home, example and local launch |
+| workspace | 11 | Local panels/drafts, history, Finder/table, floating Blueprint, views and office |
+| data | 13 | Native catalog, schema/object creation/retirement and semantic relationships |
+| types | 10 | Nominal/wide/compound/reference types, inheritance and contract declarations |
+| functions | 10 | Target/dependency builds, source edits and contracts, pack and function DLL reuse |
+| blueprints | 14 | Nested/serial cells, movement/copy, native I/O/storage/control flow |
+| properties | 5 | Native property cell lifecycle, scope, values and references |
+| resources | 7 | Managed resources, source/runtime packages, rig and actual picture frames |
+| runtime | 9 | Local pack selection/dependencies, Stage/Frame/RunSurface/RunAudio and logs |
+| collaboration | 7 | Negotiation/archive, participants/chat/YogiBox, checkpoints and 15/405-object performance |
+| helpers | 9 | Local deterministic Helper/Worker/provider lifecycle, authorization and semantic projection |
+
+For a single failed section, use `-Section local-authoring-journey`
+(or the exact printed failure section). Do not add other arguments to the
+same run. Retain the evidence directory printed by the test. A group
+result's `status.json` explicitly identifies its scope and optional skips.
+The approved compiled ElementView browser bundle is optional in cumulative
+and workspace-group runs; the separate direct `compiled-element-view`
+section requires the existing exact bundle and digest variables. A skipped
+optional section is not a pass. Native Windows and Linux evidence must
+remain separate; the Windows runner does not perform the Linux syscall
+audit.
+
+The new `local-authoring-journey` section starts from the actual host
+new-project launcher and uses the ordinary Project Home browser.
+It creates native category/concept containment, new schema/object with
+two fields, two typed functions (C# and native Blueprint), updates each
+body, creates/renames a View and saves through its shared object control.
+It imports the real managed asset and stores the selected stable ID in
+the object; the authored fixture reads the exported asset file by that
+ID. Normal Build and Run consume only confirmed source/data and leave an
+unsaved local draft intact. An explicit runtime export executes independently
+and reads the correct asset bytes. The original managed project reopens
+with its existing history; the separate explicit native source package
+restores the current declarations and managed assets to a new editable
+project, with a new history (not a history migration). No external calls,
+no real user data, no AI, no implicit compile/Run on ordinary Save.

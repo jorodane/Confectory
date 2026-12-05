@@ -4210,3 +4210,87 @@ win-x64 Release cross-builds of LocalWebProbe, NativeAcceptance,
 LegacyDemo, ConsoleDemo and AgentVersionFixture passed without warnings
 or errors. No native Windows execution or new full cumulative regression
 is claimed for this checkpoint milestone.
+
+### Integrated local authoring journey and remaining parity gate (2026-12-05)
+
+Re-audited the preceding A–D inventory against the original
+[editor specification mapping](../docs/EDITOR_SPEC_IMPLEMENTATION_MAP.md),
+[v821 document/cell interaction contract](../docs/V821_UI_BASELINE.md),
+[v821 removal boundary](../docs/V821_CELL_REMOVAL_CONTRACT.md) and
+the actual current native acceptance scenarios. This is an integration
+gate, not a second editor or a replacement grammar. The exact v821
+archive is not in this checkout; no pixel comparison is claimed.
+
+**Defect corrected:** the existing View creation command chose only
+an object from the original admitted declarations as its immutable
+anchor. Actual new-project authoring succeeded through category,
+concept, schema, object, native function and Blueprint creation, but
+the Finder could not offer View creation even after confirming the
+first object. Retain the existing anchor where one was admitted; for
+the empty original object set, reuse the already-proven stable local
+entry implementation from native function admission. The existing
+View command checks active eligible object, namespace reservation,
+exact typed metadata and confirmation; the anchor never follows
+later object creation/retirement. Its marker remains replayable by
+the same journal and private build reconstruction. No new authority,
+source writes or compiler path on Save.
+
+Actual focused Linux Chromium/.NET test
+`local-authoring-journey`, evidence
+`/tmp/confectory-native-approved-25701b9c8d4440fc9aa3ab0daf63610b`,
+66.6s, 1 PASS, no remaining managed children. One empty native
+project from the real launcher, AI unconfigured:
+- create a category and concept and confirm native containment;
+- explicitly import a small managed text asset, create a new schema
+  and an object with Count and the actual stable managed asset ID;
+- create a typed C# function and typed Blueprint function and edit
+  the two implementations separately;
+- create and rename a native View and confirm an object change through
+  its shared draft, then compose the functions in the existing Main;
+- ordinary edits originate in the actual local Home browser; the
+  Linux trace checks zero source-tree IO, compiler execution, or
+  project DLL access in that segment;
+- a local Count draft of 99 is not included in independently approved
+  Build/Run; confirmed Count 10 produces `journey=32`, and the draft
+  remains intact. The explicitly approved runtime export contains
+  the selected exact asset bytes and its independently executed
+  Confectory.App prints the confirmed output and asset text;
+- reopen the old managed journal and recover the data/functions/View;
+  export a separate native source package at exact confirmed data
+  and resource revisions (host CLI, without compilation); restore it
+  to a fresh separate local project, verify declaration identities,
+  asset preview, function source, View binding/title and actual
+  approved Run, then make an independent further edit. Original
+  source, package bytes and existing journal history are unchanged.
+  Restored project starts a new history, as specified for the source
+  package. This is not a migration of the old private history.
+
+Asset linkage in this fixture uses a stable ID string in native data
+and explicit trusted runtime code reading the matching exported asset;
+it is **not** a generalized native typed asset reference contract.
+The separate RigPictureRuntime and RuntimePackage scenarios exercise
+the actual RenderAuthoring/WebUI pack contracts. The browser runtime
+export and host-only source-package export/restore remain distinct;
+restored catalogs do not automatically offer a new browser runtime
+export destination. Explicit operator-selected CLI export remains
+available. These are current limits, not silently simulated controls.
+
+#### Revised remaining major groups
+
+| Priority / legacy requirement | Current integrated evidence | Remaining completion gate |
+| --- | --- | --- |
+| 1. Core semantic structural transaction and lifetime (A02, A04–A08, A10–A12; v821 deletion, retained child C#) | Proven scoped grouped scalar, field/object/cell and compound move/copy/Undo; current journal prefix checkpoint and dependency-aware guards | Unify currently bounded structural edits into one general affected-target plan with arbitrary mixed operation Undo and exact reference/ABI dependency validation. Unknown authored references must stay blocked; inherited/default compound leaf patches and array stable identity remain distinct. No whole-field overwrite of disjoint edits. |
+| 2. Native function/Blueprint authoring and View contract completeness (A08–A11, B04–B05/B10) | Real separate typed C# and graph authoring and entry calls; imported conditional/async/native I/O/property scopes; fixed native reusable compiled ElementView bundle and same draft | Full legacy graph/slot/copy/private receiver cases and mixed-scope execution proof; broader explicit native contract migration and source dependencies. Generic approved pack-renderer lifecycle for arbitrary host-approved projects beyond the fixed ElementView bundle, without per-window compilation. |
+| 3. Usable local editor and packages (B01–B10, A13–A15) | New blank-to-build/export/reopen journey plus native Finder/Concept map, independent local windows, InstantTable, resource layouts and previews, project menu, Runtime/Stage and actual frame/audio/rig/picture scenarios | Restore complete production shell and v821 visual fidelity from exact approved reference, native IME/accessibility/input across Windows/Linux; native project chooser and operator-controlled source package UI and restored export destination, general resource reference/runtime lifecycle, remaining actual legacy platform/device and physics/asset examples. |
+| 4. Build/cache and persistence (A01/A02/A09/A15/C03) | Native approved target/dependency DAG, pack and development-function cache, exact confirmed source reconstruction and bounded checkpoint | General contract-aware closure and artifact layout for unsupported pack structures, checkpoint memory/large-history/full compaction design with historical receipts retained, verified Windows fault boundaries. No history deleting policy inferred. |
+| 5. Local collaboration and roles (C01–C05) | Target-only proposals, local dirty broad/narrow phase, durable commit/delta, private drafts and local participant, Worker review, YogiBox and incident flows | Multi-object/project permission granularity and physical independent local LAN client tests, multi-party negotiation/reconnect replay under stress, broader native Helper lifecycle; no server draft comparison or panel registration. |
+| 6. Internet, external AI, mod and distribution (D01–D04) | Deterministic local providers and exact approved local pack operations only | Real service/device/account/host approvals and explicit security contracts, user-settled mod semantics. Do not activate public service, live AI, distribution/deployment or arbitrary code loading as a parity shortcut. |
+
+The older major-feature inventory's next FrameControl/RenderInput
+step was implemented in subsequent sections; the above ordering
+supersedes that historical next-step statement. The named focused
+native Windows groups in [NativeAcceptance/COVERAGE.md](NativeAcceptance/COVERAGE.md)
+partition all 100 current sections exactly and retain the same C#
+runner and disposable evidence boundaries. Run the workflow group
+first, then targeted groups rather than requiring an hour-long
+uninterrupted user session. Full cumulative mode remains available.
