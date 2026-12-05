@@ -309,7 +309,7 @@ const parkedDrafts=new Map();
 const schemaBootstrap=new Map(),schemaEditBootstrap=new Map();
 let contextActions=[],projectViews=[];
 let nominalAuthoringChoices=[],functionTypeChoices=[],moduleChoices=[],moduleIds=[];
-const dirtySchemaUses=new Map();
+const dirtySchemaUses=new Map(),dirtySemanticRefs=new Map();
 async function call(path,body){
   const headers={Authorization:'Bearer '+token,'X-Target-Session':session};
   const options={headers,cache:'no-store'};
@@ -2049,9 +2049,15 @@ function trackDraft(field){
   remove(dirtyObjects,field.row.id);
   for(const key of field.indexedClaims||[])remove(dirtyClaims,key);
   if(field.indexedSchema)remove(dirtySchemaUses,field.indexedSchema);field.indexedSchema=null;
+  for(const key of field.indexedSemanticRefs||[])remove(dirtySemanticRefs,key);field.indexedSemanticRefs=[];
   field.indexedClaims=[];
   if(field.dirty){
     add(dirtyObjects,field.row.id);field.indexedClaims=declarationDraftClaims(field);for(const key of field.indexedClaims)add(dirtyClaims,key);
+    let semanticRef=null;
+    if(field.name.startsWith('$use:')||field.name.startsWith('$contain:'))semanticRef=field.name.slice(field.name.indexOf(':')+1);
+    else if(['$editor-folder','$extends'].includes(field.name))semanticRef=field.input.value;
+    else if(field.semanticForm)semanticRef=field.semanticForm.parent?.value;
+    if(semanticRef){field.indexedSemanticRefs=[semanticRef];add(dirtySemanticRefs,semanticRef)}
     if(field.objectForm?.pair&&field.objectForm.mode.value!=='pair'&&field.objectForm.definition?.id){field.indexedSchema=field.objectForm.definition.id;add(dirtySchemaUses,field.indexedSchema)}
   }
   if(privateSave&&!restoringDrafts){
@@ -3108,6 +3114,13 @@ async function loadObject(id,presentationOnly=false){
     renderSchemaPreview(row);
     row.functionDocument=document.createElement("section");row.functionDocument.className="function-document";row.body.prepend(row.functionDocument);renderFunctionDocument(row);
     renderNavigation(row,response.navigation);
+    if(tableGroupAllowed&&canWrite&&response.fields?.['$semantic-presence']?.canWrite&&['category','retired-category'].includes(response.entry?.kind)){
+      const box=document.createElement('section');box.className='semantic-group';const status=document.createElement('div');status.dataset.semanticGroupStatus='';
+      const preview=document.createElement('pre');preview.hidden=true;const confirm=button('확정 구조 변경',()=>beginSemanticGroup(row));confirm.disabled=true;
+      const plan=button('포함된 선언 묶음 확인',()=>previewSemanticGroup(row));
+      plan.dataset.semanticGroupPreview='';confirm.dataset.semanticGroupConfirm='';preview.dataset.semanticGroupPlan='';
+      row.semanticGroup={status,preview,confirm,plan,receipt:null};box.append(plan,preview,confirm,status);row.body.append(box);
+    }
     if(response.relationChoices&&canWrite){
       const picker=document.createElement('section');picker.className='relation-picker';
       const kind=document.createElement('select');kind.dataset.part='relation-kind';kind.append(new Option('사용','use'),new Option('포함','contain'));
@@ -3183,7 +3196,7 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
   privateSave?.Close();privateSave=null;parkedDrafts.clear();checkpointCandidates=[];checkpointProblem='';updateCheckpointStatus();
-  session='';token='';layoutKey=null;resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();
+  session='';token='';layoutKey=null;resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();
   schemaBootstrap.clear();schemaEditBootstrap.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();$('objects').replaceChildren();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;status(message);
 };
@@ -4028,13 +4041,15 @@ function handleProposal(event){
     for(const field of dirtyObjects.get(item.id)||[])candidates.add(field);
     if(item.field==='$declaration')for(const field of dirtyClaims.get(item.id)||[])candidates.add(field);
     if(item.field==='$schema-state')for(const field of dirtySchemaUses.get(item.id)||[])candidates.add(field);
+    if(item.field==='$semantic-presence')for(const field of dirtySemanticRefs.get(item.id)||[])candidates.add(field);
   }
   if(!candidates.size){autoVote(event);return}
   const claims=new Set(affected.filter(item=>item.field==='$declaration').map(item=>item.id));
   const conflict=[...candidates].find(field=>
-    affected.some(item=>item.id===field.row.id&&item.field===field.name)||
+    affected.some(item=>item.id===field.row.id&&(item.field===field.name||item.field==='$semantic-presence'))||
     (field.indexedClaims||[]).some(id=>claims.has(id))||
     affected.some(item=>item.field==='$schema-state'&&item.id===field.indexedSchema)||
+    affected.some(item=>item.field==='$semantic-presence'&&(field.indexedSemanticRefs||[]).includes(item.id))||
     field.row.id===event.id&&(event.field==='$semantic-presence'||
       field.type==='object-create'&&objectOverlap(field,event.field)||
       field.type==='schema-create'&&field.schema.name.value===event.field||
@@ -5026,10 +5041,48 @@ function independentTableDraft(field){
     field.related.length>0&&relatedFields(field).length===field.related.length&&relatedFields(field).every(member=>!member.dirty&&!member.pending&&!member.incoming&&!member.workerGroupLock);
   return !field.related.length&&!field.name.startsWith('$')&&tableInputValid(field,field.input.value);
 }
+function semanticGroupDirty(targets){
+  return targets.some(t=>dirtyObjects.get(t.id)?.size>0||t.field==='$semantic-presence'&&dirtySemanticRefs.get(t.id)?.size>0);
+}
+async function previewSemanticGroup(row){
+  const controls=row.semanticGroup,currentSession=session;if(!controls||tableGroup||!connected)return;
+  controls.receipt=null;controls.confirm.disabled=true;controls.preview.hidden=true;controls.status.textContent='현재 확정 구조 확인 중';
+  try{
+    const plan=await call('/api/semantic-group?subject='+encodeURIComponent(row.id));
+    if(!connected||session!==currentSession||documents.get(row.id)!==row||!plan.targets?.length||plan.targets.length!==plan.values?.length)throw Error('구조 기준 확인 필요');
+    controls.receipt=plan;controls.preview.hidden=false;
+    const name=id=>catalogEntries.get(id)?.displayName||shortName(id);
+    controls.preview.textContent=(plan.undoRevision?'이전에 제거한 전체 그룹 복원':'포함된 선언과 내부 연결 전체 제거')+'\n'+plan.targets.map(t=>
+      t.field==='$semantic-presence'?name(t.id):name(t.id)+' · '+(t.field.startsWith('$contain:')?'포함':'사용')+' → '+name(t.field.slice(t.field.indexOf(':')+1))).join('\n');
+    controls.confirm.textContent=plan.undoRevision?'그룹 Undo 확정':'그룹 삭제 확정';controls.confirm.disabled=false;
+    controls.status.textContent='위 선언·연결을 하나의 확정 리비전으로 처리합니다. 원본 파일은 보존됩니다.';
+  }catch(error){controls.status.textContent=error.message+' · 변경 없음'}
+}
+async function beginSemanticGroup(row){
+  const controls=row.semanticGroup,plan=controls?.receipt;
+  if(!plan||!connected||!canWrite||tableGroup||tableState.fill||tableState.undoLoading)return;
+  if(semanticGroupDirty(plan.targets)){controls.status.textContent='그룹에 자신의 미저장 초안이 있습니다. 초안 보존 · 먼저 처리하세요.';return}
+  const locked=[...new Set(plan.targets.flatMap(t=>[...(documents.get(t.id)?.fields.values()||[])]))];
+  if(locked.some(field=>field.pending||field.incoming||field.workerGroupLock||field.row.reloading)){controls.status.textContent='기존 제안/편집 결과 확인 필요';return}
+  const group={structural:row,fields:[],locked,basis:plan.basis,undoRevision:plan.undoRevision??null,targets:plan.targets,values:plan.values,
+    id:null,ready:new Set(),cancelled:new Set(),sent:false,session};
+  tableGroup=group;controls.confirm.disabled=true;controls.plan.disabled=true;
+  for(const field of locked){field.workerGroupLock=true;renderAffected(field)}
+  try{
+    const request={...group.targets[0],saveGroup:group.targets,basis:group.basis};
+    if(group.undoRevision!==null)request.undoRevision=group.undoRevision;
+    const response=await call('/api/propose',request);
+    if(tableGroup!==group)return;group.id=response.proposal;
+    if(group.cancelled.has(group.id)){finishTableGroup(group,'묶음 제안 반박 · 기존 초안 보존');return}
+    if(response.ready||group.ready.has(group.id))void submitTableGroup(group);
+    else controls.status.textContent='묶음 대상 협업 응답 대기 · 값 전송 전';
+  }catch(error){finishTableGroup(group,error.message+' · 변경 없음')}
+}
 function finishTableGroup(group,message){
   if(tableGroup!==group)return;
   tableGroup=null;
   for(const field of group.locked){field.workerGroupLock=false;renderAffected(field)}
+  if(group.structural){const c=group.structural.semanticGroup;c.status.textContent=message;c.confirm.disabled=true;c.plan.disabled=false;return}
   tableStatus(message);if(tableState.open)renderInstantTable();
 }
 async function submitTableGroup(group){
@@ -5042,9 +5095,19 @@ async function submitTableGroup(group){
     if(!connected||session!==group.session||group.fields.some((field,index)=>
       field.row.fields.get(field.name)!==field||!field.dirty||!available(field)||field.saved.version!==group.targets[index].version||staleBasis(field)||
       JSON.stringify(draftCandidate(field))!==JSON.stringify(group.values[index])))throw Error('현재 초안/대상 변경 · 모두 유지');
+    if(group.structural&&semanticGroupDirty(group.targets))throw Error('그룹 내 새 미저장 초안 · 모두 보존');
     const first=group.targets[0];
     const saved=await call('/api/submit',{proposal:group.id,...first,value:group.values[0],
       saveGroup:group.targets.map((target,index)=>({...target,value:group.values[index]}))});
+    if(group.structural){
+      if(tableGroup!==group)return;
+      if(!Array.isArray(saved.changes)||saved.changes.length!==group.targets.length||saved.changes.some((c,i)=>
+        c.target.objectId!==group.targets[i].id||c.target.fieldId!==group.targets[i].field||c.baseVersion!==group.targets[i].version||c.value!==group.values[i]))
+        throw Error('확정 구조 결과 다시 확인 필요');
+      group.structural.semanticGroup.receipt=null;
+      finishTableGroup(group,(group.undoRevision?'그룹 Undo 확정 r':'그룹 삭제 확정 r')+saved.revision);
+      return;
+    }
     if(tableGroup!==group)return;
     if(!Array.isArray(saved.changes)||saved.changes.length!==group.fields.length)throw Error('확정 묶음 결과 확인 필요');
     for(let i=0;i<group.fields.length;i++){

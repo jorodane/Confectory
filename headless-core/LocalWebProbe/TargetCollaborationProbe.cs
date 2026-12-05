@@ -161,7 +161,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent")
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -178,8 +178,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     throw new InvalidDataException("Immutable creator enrollment differs; no retroactive claim");
                 if(expectedHomeApproval is not null)
                 {
-                    if(baseline.Reconstruction?.Selection is not {Authored:true} selection||
-                        !ObjectCreationSpec.Integrated(selection.ObjectSchema)||baseline.Reconstruction.Approval!=expectedHomeApproval)
+                    // Preserve the old authored-integrated gate by default.
+                    // A host may explicitly select the existing stricter
+                    // closed data-only admission, never infer it from a
+                    // store or relax its literal/opaque-usage proof.
+                    if(baseline.Reconstruction?.Selection is not { } selection||
+                        (closedDataOnly?selection.Authored||selection.ObjectSchema!=ObjectCreationSpec.DataScope:
+                            !selection.Authored||!ObjectCreationSpec.Integrated(selection.ObjectSchema))||
+                        baseline.Reconstruction.Approval!=expectedHomeApproval)
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
                     homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=expectedHomeApproval;
                     checkpointStore=new ConfirmedJournalCheckpoint(path,directory,scope);
@@ -283,12 +289,12 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 try
                 {
                 journal = new RevisionJournal(journalFile, create, scope, initial,
-                    (target,value)=>Valid(target,value)||creation?.JournalSpecialValue(target,value)==true, () =>
+                    (target,value)=>Valid(target,value)||creation?.JournalSpecialValue(target,value)==true||semantic?.JournalGroupShape(target,value)==true, () =>
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => (rigAssets?.ValidateCommit(commit,state)??true) && (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target),
+                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true||semantic?.JournalGroupShape(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target),
                     checkpoint:checkpoint?.Input,fastCheckpointReceipt:FastReceipt,fastCheckpointApplied:blueprints.ObserveApplied,checkpointStatus:checkpoint?.Status??checkpointStatus);
                 }
                 finally{if(checkpoint?.Input is { } input)CryptographicOperations.ZeroMemory(input.Key);}
@@ -1648,7 +1654,28 @@ internal sealed class TargetCollaborationProbe : IDisposable
         .SelectMany(item=>Basis(new(item.Id,item.Field))).ToArray();
     bool CurrentTableTarget(Session author,RevisionTarget target,bool containsRoot)=>typedData?.IsGroup(target)==true?
         TableRootTarget(author,target):IndependentTableTarget(author,target)&&(!containsRoot||typedData?.MixedScalar(target)==true);
+    bool StructuralTargets(TargetBasis[] group)=>SemanticDeclarationCreation.GroupShape(group.Select(item=>new RevisionTarget(item.Id,item.Field)));
+    GroupUndoPlan? StructuralPlan(Session author,string root)
+    {
+        if(journal.IsUncertain||!integrated||!FullRole(author.Role)||!author.Role.Write||semantic?.BundlePlan(root) is not { } plan||
+            plan.Restore&&plan.Author!=author.Role.Name)return null;
+        var scope=plan.Targets.ToHashSet();
+        var targets=plan.Targets.Select(t=>new TargetBasis(t.ObjectId,t.FieldId,Version(t))).ToArray();
+        var basis=plan.Targets.Where(t=>t.FieldId==SemanticDeclarationCreation.Presence)
+            .SelectMany(t=>Affected(t)).Where(item=>!scope.Contains(new(item.Id,item.Field))).Distinct()
+            .OrderBy(item=>item.Id,StringComparer.Ordinal).ThenBy(item=>item.Field,StringComparer.Ordinal).ToArray();
+        if(targets.Length+basis.Length>64||targets.Concat(basis).Any(t=>!CanReceive(author.Role,new(t.Id,t.Field))))return null;
+        return new(targets,basis,plan.Targets.Select(t=>new RevisionChange(t,Version(t),JsonSerializer.SerializeToElement(plan.Restore))).ToArray());
+    }
+    IResult SemanticGroupPlan(Session author,string id)
+    {
+        if(!FullRole(author.Role)||!author.Role.Write||!author.Role.Read.Contains(id))return Results.StatusCode(403);
+        if(StructuralPlan(author,id) is not { } plan)return Results.Conflict(new{error="No exact eligible contained declaration group",code="semantic_dependency"});
+        return Results.Json(new{targets=plan.Targets,basis=plan.Basis,undoRevision=semantic!.BundlePlan(id)!.Value.UndoRevision,
+            values=plan.Inverse.Select(c=>c.Value).ToArray()});
+    }
     bool CurrentTableGroup(Session author,TargetBasis[] group,TargetBasis[] basis)=>
+        StructuralTargets(group)?StructuralPlan(author,group[0].Id) is { } structural&&structural.Targets.SequenceEqual(group)&&structural.Basis.SequenceEqual(basis):
         !journal.IsUncertain&&group.Length+basis.Length<=64&&
         (!TableGroupRoot(group)||group.Select(item=>item.Id).Distinct(StringComparer.Ordinal).Count()==group.Length)&&
         group.All(item=>CurrentTableTarget(author,new(item.Id,item.Field),TableGroupRoot(group))&&Version(new(item.Id,item.Field))==item.Version)&&
@@ -1671,6 +1698,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
     GroupUndoPlan? UndoPlan(Session author,long revision)
     {
         if(!integrated||!FullRole(author.Role)||!author.Role.Write||journal.IsUncertain||revision<1)return null;
+        // Unlike a table inverse, a retired structural subtree has an
+        // exact live archive index reconstructed from its accepted frame.
+        // Its members cannot be independently restored or edited.
+        if(semantic?.UndoRoot(revision) is { } root)
+            return StructuralPlan(author,root);
         var history=journal.RetainedHistorySince(revision);
         if(history is null||history.Length==0||history[0].Revision!=revision||history[^1].Revision!=journal.Revision)return null;
         var entry=history[0];
@@ -1721,6 +1753,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
             !inverse.Targets.SequenceEqual(group)||!inverse.Basis.SequenceEqual(basis)))
             return Results.Conflict(new{error="Confirmed group or exact inverse basis unavailable",code="undo_stale"});
         if(!CurrentTableGroup(author,group,basis))return Results.Conflict(new{error="Unavailable/stale group dependency; all drafts retained",code="stale_revision"});
+        if(StructuralTargets(group)&&semantic?.BundlePlan(group[0].Id)?.UndoRevision!=input.UndoRevision)
+            return Results.Conflict(new{error="Exact structural inverse required",code="undo_stale"});
         var keys=group.Concat(basis).Select(item=>new RevisionTarget(item.Id,item.Field)).ToArray();
         if(keys.Any(key=>pending.ContainsKey(key)||pending.Keys.Any(other=>Related(other).Contains(key)||
                 creation?.Overlaps(key,other)==true||reservations.Overlaps(key,other)||functions?.Overlaps(key,other)==true||semantic?.Overlaps(key,other)==true)||
@@ -1755,6 +1789,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
         if(input.SaveGroup is not null)return ProposeTableGroup(author,input);
         if(input.UndoRevision is not null)return Results.BadRequest(new{error="Undo requires a native group"});
         var target=new RevisionTarget(input.Id,input.Field);
+        if(author.Role.Write&&CanReceive(author.Role,target)&&target.FieldId==SemanticDeclarationCreation.Presence&&semantic?.GroupedRetired(target.ObjectId)==true)
+            return Results.Conflict(new{error="Restore the exact confirmed declaration group from its root",code="semantic_group_restore"});
         if(author.Role.Write&&CanReceive(author.Role,target)&&!blueprints.PropertyChangeAllowed(target))
             return Results.Conflict(new{error="Native property contract requires explicit dependency migration; current inputs retained",code="property_contract_migration_required"});
         if(!MayWrite(author,target))return Results.StatusCode(403);
@@ -2154,9 +2190,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
             items[0].Id!=input.Id||items[0].Field!=input.Field||items[0].Version!=input.Version||
             !JsonElement.DeepEquals(items[0].Value,input.Value))return Results.BadRequest(new{error="Exact group required"});
         var requested=items.Select(item=>new RevisionChange(new(item.Id,item.Field),item.Version,item.Value)).ToArray();
+        bool structural=SemanticDeclarationCreation.GroupShape(requested.Select(change=>change.Target));
         bool roots=requested.Any(change=>typedData?.IsGroup(change.Target)==true);
         if(requested.Select(change=>change.Target).Distinct().Count()!=requested.Length||
-            requested.Any(change=>!CurrentTableTarget(author,change.Target,roots)))return Results.StatusCode(403);
+            (structural?(!FullRole(author.Role)||!author.Role.Write||requested.Any(change=>!CanReceive(author.Role,change.Target))):
+            requested.Any(change=>!CurrentTableTarget(author,change.Target,roots))))return Results.StatusCode(403);
         if(journal.IsUncertain)return Results.Conflict(new{error="Journal blocked; restart required",code="journal_uncertain"});
         if(journal.Find(id) is { } prior)
         {
@@ -2183,7 +2221,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     reference.ValueKind!=JsonValueKind.String||!author.Role.Read.Contains(reference.GetString()!)))return null;
             return [change];
         }
-        var plans=requested.Select(PlanOne).ToArray();
+        if(structural&&(StructuralPlan(author,requested[0].Target.ObjectId) is not { } structuralPlan||
+            structuralPlan.Inverse.Length!=requested.Length||!structuralPlan.Inverse.Zip(requested).All(pair=>
+                pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value))))
+        {Cancel(p);return Results.Conflict(new{error="Exact structural plan changed; entire group retained",code="stale_revision"});}
+        var plans=structural?requested.Select(change=>new[]{change}).ToArray():requested.Select(PlanOne).ToArray();
         if(plans.Any(plan=>plan is null))
         {Cancel(p);return Results.Conflict(new{error="Invalid or unchanged native value; entire group retained"});}
         var changes=plans.SelectMany(plan=>plan!).ToArray();
@@ -2196,6 +2238,20 @@ internal sealed class TargetCollaborationProbe : IDisposable
         try
         {
             var commit=journal.Commit(id,author.Role.Name,changes);
+            if(structural)
+            {
+                foreach(var change in requested.Where(c=>SemanticDeclarationCreation.IsRelation(c.Target)))
+                    catalog.SetRelationship(change.Target.ObjectId,SemanticDeclarationCreation.RelationKind(change.Target),
+                        SemanticDeclarationCreation.RelationDestination(change.Target),change.Value.GetBoolean());
+                foreach(var member in requested.Where(c=>c.Target.FieldId==SemanticDeclarationCreation.Presence))
+                    foreach(var recipient in sessions.Values.Where(s=>CanReceive(s.Role,member.Target)))
+                    {
+                        string who=member.Target.ObjectId;
+                        Emit(recipient,member.Target,new CatalogEntryNotice("catalog-entry",who,Describe(recipient.Role,who)));
+                        Emit(recipient,member.Target,new{kind="semantic-presence",id=who,present=member.Value.GetBoolean()});
+                        Emit(recipient,member.Target,new{kind="navigation-updated",id=who,entry=Describe(recipient.Role,who),navigation=catalog.Navigation(who,recipient.Role.Read.Contains)});
+                    }
+            }
             var confirmations=new List<object>();
             foreach(var change in requested)
             {
@@ -2957,15 +3013,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
             throw new InvalidDataException("Confirmed picture references require their exact active managed resource copies");
     }
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest,ManagedResourceLedger.ExportCopy? Resources=null);
-    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false)
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false)
     {
-        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources);}
+        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources,closedDataOnly:closedDataOnly);}
         catch(RevisionCheckpointRestoreException) when(!create)
         {
             // A partially applied semantic index is never reused. Fresh
             // admission acquires the original writer lease and validates
             // every authoritative frame with the original replay path.
-            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback");
+            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback",closedDataOnly:closedDataOnly);
         }
     }
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;
@@ -3270,6 +3326,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
+        group.MapGet("/api/semantic-group",(string id,HttpContext c,string subject)=>Route(id,state=>state.WithSession(c,s=>state.SemanticGroupPlan(s,subject))));
         group.MapGet("/api/conflicts",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.NegotiationList)));
         group.MapPost("/api/conflicts/action",(string id,HttpContext c,NegotiationRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Negotiate(s,request))));
         group.MapPost("/api/issues/disposition",(string id,HttpContext c,IncidentDispositionRequest request)=>Route(id,state=>state.WithSession(c,s=>state.DispositionIncident(s,request))));
@@ -3307,6 +3364,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));
+        app.MapGet("/api/semantic-group",(HttpContext c,string subject)=>state.WithSession(c,s=>state.SemanticGroupPlan(s,subject)));
         app.MapGet("/api/conflicts",(HttpContext c)=>state.WithSession(c,state.NegotiationList));
         app.MapPost("/api/conflicts/action",(HttpContext c,NegotiationRequest request)=>state.WithSession(c,s=>state.Negotiate(s,request)));
         app.MapPost("/api/issues/disposition",(HttpContext c,IncidentDispositionRequest request)=>state.WithSession(c,s=>state.DispositionIncident(s,request)));

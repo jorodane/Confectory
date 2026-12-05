@@ -43,7 +43,7 @@ internal sealed class DeclarationReservations(ObjectCreationSpec? objects,Functi
             if(commit.Changes.Any(change=>semantic.Marker(change.Target) is not null))
                 return semantic.ValidateCreation(commit,state);
             if(commit.Changes.Any(change=>SemanticDeclarationCreation.IsMetadata(change.Target)))
-                return commit.Changes is [var edit]&&semantic.ValidMetadata(edit.Target,edit.Value)&&
+                return SemanticDeclarationCreation.GroupShape(commit.Changes.Select(change=>change.Target))?semantic.ValidateGroup(commit,state):commit.Changes is [var edit]&&semantic.ValidMetadata(edit.Target,edit.Value)&&
                     (state.ContainsKey(edit.Target)||semantic.CanCreateFolder(edit.Target,edit.Value)||semantic.CanCreateRelation(edit.Target,edit.Value)||semantic.CanCreatePresence(edit.Target,edit.Value)||semantic.CanCreateParent(edit.Target,edit.Value));
             if(commit.Changes.Any(change=>change.Target.FieldId.StartsWith("semantic:create:",StringComparison.Ordinal)||
                 change.Target.FieldId is SemanticDeclarationCreation.Description or SemanticDeclarationCreation.Group||

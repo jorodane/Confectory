@@ -17,7 +17,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
     internal sealed record Catalog([property:JsonRequired] Project[] Projects,LocalLanTransport.Settings? Lan=null,AgentConnectionRegistry.Settings? AgentConnections=null,string? GlobalHelpers=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Project([property:JsonRequired]string Id,[property:JsonRequired]string Label,
-        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false,string? RuntimeExportRoot=null,bool FrameRuntime=false,bool DevelopmentFunctionBuild=false);
+        [property:JsonRequired]string Root,[property:JsonRequired]string Store,string? ProjectFile=null,string? Approval=null,string? TemplateName=null,string? ConfigurationPack=null,LocalPack[]? LocalPacks=null,bool InteractiveStage=false,string? CollaborationOwnerHash=null,bool LanEnabled=false,bool LocalSupervision=false,bool ProjectionMaintenance=false,string? RuntimeExportRoot=null,bool FrameRuntime=false,bool DevelopmentFunctionBuild=false,bool ClosedDataOnly=false);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LocalPack([property:JsonRequired]string Id,[property:JsonRequired]string Root,[property:JsonRequired]string PackFile,
         string? Entry=null,LocalDependency[]? Dependencies=null);
@@ -95,10 +95,11 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 {
                     if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name);
                     string file=project.ProjectFile??Path.Combine(project.Root,ReconstructionInputs.ProjectFile);
-                    baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:approval,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+                    baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:approval,authored:!project.ClosedDataOnly,
+                        objectSchema:project.ClosedDataOnly?ObjectCreationSpec.DataScope:ObjectCreationSpec.MultiScope);
                     if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator);
                 }
-                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash);
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly);
                 if(project.ProjectionMaintenance)state.EnableLocalProjectionMaintenance();
                 return state;
         }
@@ -195,6 +196,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     locations.Any(other=>Within(exportRoot,other)||Within(other,exportRoot)))throw new InvalidDataException("Runtime export root must be existing and disjoint");
                 locations.Add(exportRoot);
             }
+            if(entry.ClosedDataOnly&&(entry.TemplateName is not null||entry.ConfigurationPack is not null||entry.LocalPacks is {Length:>0}||
+                entry.InteractiveStage||entry.FrameRuntime||entry.DevelopmentFunctionBuild||entry.ProjectionMaintenance||entry.LocalSupervision))
+                throw new InvalidDataException("Closed data-only Home requires an explicitly approved existing literal-only project without source or pack mutation capabilities");
             string approval;string? projectFile=null;
             if(entry.TemplateName is { } name)
             {
@@ -530,7 +534,7 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             var snapshot=state.CaptureHomeSnapshot(job.Revision,job.Target,job.ResourceRevision,capturePictures:job.Context is null&&!job.Stage);
             if(job.FunctionBuild&&snapshot.Resources is not null)throw new InvalidOperationException("Development function DLL Build does not support resource-bound runtime; select final pack Build");
             job.Cancel.Token.ThrowIfCancellationRequested();
-            var inspection=await Child(job,["--inspect-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,snapshot.Digest]);
+            var inspection=await Child(job,[job.Slot.Project.ClosedDataOnly?"--inspect-home-data-snapshot":"--inspect-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,snapshot.Digest]);
             if(inspection.Code!=0||inspection.Truncated)throw new InvalidOperationException("Confirmed source inspection failed: "+inspection.Err);
             var reviewed=JsonNode.Parse(inspection.Out)??throw new InvalidDataException("Missing source inspection");
             if(reviewed["revision"]?.GetValue<long>()!=job.Revision)throw new InvalidDataException("Source inspection revision differs");

@@ -45,6 +45,10 @@ if(args is ["--local-project-home",var homeConfig,var homePort]&&int.TryParse(ho
     await LocalProjectHome.Run(homeConfig,localHomePort);
     return;
 }
+if(args is ["--inspect-home-data-snapshot",var dataStore,var dataRevision,var dataApproval,var dataSnapshot]&&long.TryParse(dataRevision,out long dataConfirmed)&&dataConfirmed>=0)
+{
+    OverlayBuild.InspectClosedHome(dataStore,dataConfirmed,dataApproval,dataSnapshot);return;
+}
 if(args is ["--inspect-home-run-snapshot",var inspectStore,var inspectRevision,var inspectApproval,var inspectSnapshot]&&long.TryParse(inspectRevision,out long inspected)&&inspected>=0)
 {
     OverlayBuild.InspectAuthored(inspectStore,inspected,inspectApproval,inspectSnapshot);

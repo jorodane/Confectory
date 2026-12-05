@@ -26,11 +26,18 @@ internal sealed class SemanticDeclarationCreation
     readonly HashSet<string> plainInheritance=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> parentChildren=new(StringComparer.Ordinal),outgoingRelations=new(StringComparer.Ordinal);
     readonly HashSet<RevisionTarget> activeRelations=[];
+    // Per-declaration incident edges; a group never scans the project.
+    readonly Dictionary<string,HashSet<RevisionTarget>> incident=[];
+    sealed record RetiredBundle(string Root,RevisionTarget[] Targets,long Revision,string Author);
+    readonly Dictionary<string,RetiredBundle> bundles=new(StringComparer.Ordinal);
+    readonly Dictionary<long,RetiredBundle> bundlesByRevision=[];
+    public string? UndoRoot(long revision)=>bundlesByRevision.GetValueOrDefault(revision)?.Root;
     readonly HashSet<string> blockedRemoval=new(StringComparer.Ordinal),retired=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> relationCounts=new(StringComparer.Ordinal),folderChildren=new(StringComparer.Ordinal);
     bool closedRemovalProof;
     bool Present(string id)=>!retired.Contains(id);
     public bool Retired(string id)=>retired.Contains(id);
+    public bool GroupedRetired(string id)=>bundles.ContainsKey(id);
     public bool CanRetirePotential(string id)=>closedRemovalProof&&nodes.ContainsKey(id)&&!blockedRemoval.Contains(id);
     public bool CanRetireNow(string id)=>CanRetirePotential(id)&&FolderOf(id)==""&&
         relationCounts.GetValueOrDefault(id)==0&&folderChildren.GetValueOrDefault(id)==0&&
@@ -38,7 +45,56 @@ internal sealed class SemanticDeclarationCreation
     static void ChangeCount(Dictionary<string,int> counts,string id,int delta)
     {if(id.Length>0)counts[id]=checked(counts.GetValueOrDefault(id)+delta);}
     void CountRelation(RevisionTarget target,int delta)
-    {ChangeCount(relationCounts,target.ObjectId,delta);ChangeCount(relationCounts,RelationDestination(target),delta);ChangeCount(outgoingRelations,target.ObjectId,delta);}
+    {
+        ChangeCount(relationCounts,target.ObjectId,delta);ChangeCount(relationCounts,RelationDestination(target),delta);ChangeCount(outgoingRelations,target.ObjectId,delta);
+        foreach(string id in new[]{target.ObjectId,RelationDestination(target)}.Distinct(StringComparer.Ordinal))
+        {
+            if(!incident.TryGetValue(id,out var edges))incident.Add(id,edges=[]);
+            if(delta>0)edges.Add(target);else edges.Remove(target);
+        }
+    }
+    public static bool GroupShape(IEnumerable<RevisionTarget> targets)
+    {
+        var items=targets.ToArray();
+        return items.Length>=3&&items[0].FieldId==Presence&&items.Count(t=>t.FieldId==Presence)>=2&&items.Any(IsRelation);
+    }
+    public (RevisionTarget[] Targets,bool Restore,long? UndoRevision,string? Author)? BundlePlan(string root)
+    {
+        if(!closedRemovalProof||!nodes.TryGetValue(root,out var node)||node.Kind!="category")return null;
+        if(bundles.TryGetValue(root,out var bundle))
+            return bundle.Root==root&&bundle.Targets.Where(t=>t.FieldId==Presence).All(t=>!Present(t.ObjectId)&&CanRetirePotential(t.ObjectId))?
+                (bundle.Targets,true,bundle.Revision,bundle.Author):null;
+        if(!Present(root))return null;
+        var members=new HashSet<string>(StringComparer.Ordinal);var stack=new Stack<string>();stack.Push(root);
+        while(stack.TryPop(out var id))
+        {
+            if(!members.Add(id))continue;
+            if(members.Count>32||!Present(id)||!CanRetirePotential(id)||FolderOf(id)!=""||folderChildren.GetValueOrDefault(id)!=0||
+                ParentOf(id)!=""||parentChildren.GetValueOrDefault(id)!=0||!containments.TryGetValue(id,out var children))return null;
+            foreach(string child in children)stack.Push(child);
+        }
+        if(members.Count<2)return null;
+        var edges=members.SelectMany(id=>incident.GetValueOrDefault(id)??[]).Distinct().ToArray();
+        if(edges.Length+members.Count>64||edges.Any(edge=>!members.Contains(edge.ObjectId)||!members.Contains(RelationDestination(edge))||!CanEditRelation(edge)))return null;
+        var targets=members.Where(id=>id!=root).Order(StringComparer.Ordinal).Prepend(root).Select(id=>new RevisionTarget(id,Presence))
+            .Concat(edges.OrderBy(t=>t.ObjectId,StringComparer.Ordinal).ThenBy(t=>t.FieldId,StringComparer.Ordinal)).ToArray();
+        return (targets,false,null,null);
+    }
+    // Shape allowance for journal's per-target check only. The exact
+    // aggregate validator below remains mandatory for single and group
+    // frames; normal interactive ValidMetadata is never weakened.
+    public bool JournalGroupShape(RevisionTarget target,JsonElement value)=>
+        value.ValueKind is JsonValueKind.True or JsonValueKind.False&&
+        (target.FieldId==Presence&&CanRetirePotential(target.ObjectId)||IsRelation(target)&&closedRemovalProof&&nodes.ContainsKey(target.ObjectId)&&nodes.ContainsKey(RelationDestination(target)));
+    public bool ValidateGroup(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+    {
+        if(commit.WorkerOrigin is not null||!GroupShape(commit.Changes.Select(change=>change.Target))||
+            BundlePlan(commit.Changes[0].Target.ObjectId) is not { } plan||plan.Restore&&commit.Author!=plan.Author||
+            !plan.Targets.SequenceEqual(commit.Changes.Select(change=>change.Target)))return false;
+        return commit.Changes.All(change=>change.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&change.Value.GetBoolean()==plan.Restore&&
+            (state.TryGetValue(change.Target,out var prior)?prior.Version==change.BaseVersion&&prior.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&prior.Value.GetBoolean()!=plan.Restore:
+                !plan.Restore&&change.Target.FieldId==Presence&&change.BaseVersion==0&&!nodes[change.Target.ObjectId].Existing));
+    }
     public bool Overlaps(RevisionTarget left,RevisionTarget right)
     {
         if(left.FieldId==Presence)return IsMetadata(right)&&
@@ -240,7 +296,7 @@ internal sealed class SemanticDeclarationCreation
         originalRelations.GetValueOrDefault(target)==0&&value.ValueKind==JsonValueKind.True&&ValidRelation(target,value);
     public bool ValidMetadata(RevisionTarget target,JsonElement value)
     {
-        if(target.FieldId==Presence)return CanRetirePotential(target.ObjectId)&&
+        if(target.FieldId==Presence)return CanRetirePotential(target.ObjectId)&&!bundles.ContainsKey(target.ObjectId)&&
             value.ValueKind is JsonValueKind.True or JsonValueKind.False&&
             value.GetBoolean()!=Present(target.ObjectId)&&(value.GetBoolean()||CanRetireNow(target.ObjectId));
         if(!Present(target.ObjectId))return false;
@@ -259,6 +315,21 @@ internal sealed class SemanticDeclarationCreation
     public void ObserveApplied(RevisionCommit commit)
     {
         bool creating=Marker(commit.Changes[0].Target) is not null;
+        if(commit.Changes.Length>=3&&commit.Changes[0].Target.FieldId==Presence&&GroupShape(commit.Changes.Select(change=>change.Target)))
+        {
+            var presence=commit.Changes.Where(change=>change.Target.FieldId==Presence).ToArray();
+            if(commit.Changes[0].Value.GetBoolean())
+            {
+                bundlesByRevision.Remove(bundles[presence[0].Target.ObjectId].Revision);
+                foreach(var member in presence)bundles.Remove(member.Target.ObjectId);
+            }
+            else
+            {
+                var bundle=new RetiredBundle(commit.Changes[0].Target.ObjectId,commit.Changes.Select(change=>change.Target).ToArray(),commit.Revision,commit.Author);
+                bundlesByRevision.Add(bundle.Revision,bundle);
+                foreach(var member in presence)bundles.Add(member.Target.ObjectId,bundle);
+            }
+        }
         foreach(var change in commit.Changes)
         {
             if(Marker(change.Target) is { } marker)
