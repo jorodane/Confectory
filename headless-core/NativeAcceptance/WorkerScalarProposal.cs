@@ -226,10 +226,14 @@ sealed partial class Scenarios
             var partialVerify=await p.Eval("(async()=>String((await fetch('/home/supervision/command',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'shared',action:'verify-proposal',expectedSequence:"+State+".sequence,actor:'chief',task:'partial',epoch:1})})).status))()");
             That(partialVerify.S()=="409","Partial verified full Worker completion");
             await Command(p,"close");Same(source,original);
+            var checkpoint=await host.Checkpoint("checkpoint shared 5",true);
+            That(checkpoint["revision"].I()==5&&Frames(store).Count==5,"Worker checkpoint altered original journal");
         }
         await using(var host=await StartHome(config))
         {
             await using var p=await Owner(host);
+            await p.Wait("editors.get('shared').info.checkpointReplay?.status==='restored'");
+            That((await p.Eval("editors.get('shared').info.checkpointReplay.prefixRevision===5&&editors.get('shared').info.checkpointReplay.validatedFrames>=3"))!.GetValue<bool>(),"Worker commits skipped original validation or prefix lost");
             That((await p.Eval(Task("scalar")+".status==='completed'&&"+Task("stale")+".status==='awaiting-verification'&&"+Task("group")+".status==='completed'&&"+Task("partial")+".status==='awaiting-verification'"))!.GetValue<bool>(),"Worker review lineage lost on restart");
             await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
             That((await p.Eval(Inside("catalogEntries.get("+J(obj)+").responsibleHelper==='chief'&&"+field+".saved.value===45")) )!.GetValue<bool>(),"Worker origin or later human value lost on replay");

@@ -16,6 +16,24 @@ sealed partial class Scenarios
         public string? Trace=>trace;
         public int Results=>lines.Count(line=>line.StartsWith("HOME_RESULT ",StringComparison.Ordinal));
         public int ConfigurationReplies=>lines.Count(line=>line.StartsWith("HOME_CONFIGURATION",StringComparison.Ordinal));
+        public async Task<JsonNode> Checkpoint(string command,bool accept)
+        {
+            string[] Replies()=>lines.Where(line=>line.StartsWith("HOME_CHECKPOINT ",StringComparison.Ordinal)||line.StartsWith("HOME_CHECKPOINT_REFUSED ",StringComparison.Ordinal)).ToArray();
+            int before=Replies().Length;await Command(command);
+            for(int i=0;i<1500;i++)
+            {
+                var replies=Replies();
+                if(replies.Length>before)
+                {
+                    string prefix=accept?"HOME_CHECKPOINT ":"HOME_CHECKPOINT_REFUSED ";
+                    That(replies[before].StartsWith(prefix,StringComparison.Ordinal),"Unexpected checkpoint receipt: "+replies[before]);
+                    return Parse(replies[before][prefix.Length..]);
+                }
+                if(process.HasExited)throw new IOException("Home exited before checkpoint receipt");
+                await Task.Delay(20);
+            }
+            throw new TimeoutException("Checkpoint receipt unavailable");
+        }
         public async Task<JsonNode> Configuration(string command,bool accept)
         {
             int before=ConfigurationReplies;await Command(command);

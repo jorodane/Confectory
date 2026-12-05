@@ -16,6 +16,11 @@ public sealed record RevisionCommit(Guid Id, string Author, long Revision, Revis
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerOrigin? WorkerOrigin=null);
 public sealed record RevisionHistoryChange(RevisionTarget Target, RevisionValue? Before, RevisionValue After);
 public sealed record RevisionHistoryEntry(long Revision, string Author, RevisionHistoryChange[] Changes,RevisionWorkerOrigin? WorkerOrigin=null);
+// A caller supplying a checkpoint is the trusted local writer/authority.
+// The authentication key must remain outside client/project-source access.
+public sealed record RevisionCheckpointInput(byte[] Envelope, byte[] Key, string ValidationIdentity,long ExpectedRevision);
+public sealed record RevisionReplayInfo(string Status,long PrefixRevision,long ValidatedFrames,long FastFrames,double Milliseconds);
+public sealed class RevisionCheckpointRestoreException(Exception inner):IOException("Checkpoint replay refused; replay original journal in a fresh context",inner);
 public sealed class RevisionFrameLimitException() : InvalidOperationException("Commit exceeds journal frame limit");
 
 /// <summary>Single-writer confirmed-delta journal. The host owns path admission and the writer lease.</summary>
@@ -23,6 +28,10 @@ public sealed class RevisionJournal
 {
     const int FrameHeader = 8;
     const int MaxFrame = 1024 * 1024;
+    public const int MaxCheckpointBytes=64*1024*1024;
+    const int MaxObservedPrefix=32*1024*1024;
+    static readonly byte[] CheckpointMagic=Encoding.ASCII.GetBytes("CFCT-CHECKPOINT-1\n");
+    sealed record CheckpointPayload(string Header,string ValidationIdentity,long PrefixLength,string PrefixHash,long Revision,string StateDigest,RevisionCommit[] Commits);
     readonly FileStream stream;
     readonly byte[] header;
     readonly Action verifyFile;
@@ -39,13 +48,16 @@ public sealed class RevisionJournal
     readonly Queue<RevisionHistoryEntry>? history;
     long end, revision;
     bool uncertain;
+    public RevisionReplayInfo Replay {get;private set;}=new("absent",0,0,0,0);
 
     public RevisionJournal(FileStream stream, bool create, string schemaIdentity,
         IReadOnlyDictionary<RevisionTarget, RevisionValue> initial,
         Func<RevisionTarget, JsonElement, bool> validate, Action verifyFile, bool recoverIncompleteTail = true,
         Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit = null,
         Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null, bool retainHistory = false,
-        Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch = null)
+        Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch = null,
+        RevisionCheckpointInput? checkpoint=null,Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? fastCheckpointReceipt=null,
+        string checkpointStatus="absent")
     {
         this.stream = stream;
         this.validate = validate;
@@ -72,25 +84,125 @@ public sealed class RevisionJournal
         if (!actual.AsSpan().SequenceEqual(header)) throw new InvalidDataException("Journal schema or format mismatch");
 
         long length = stream.Length;
-        while (stream.Position < length)
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        long validated=0,fast=0,prefixRevision=0;
+        CheckpointPayload? accepted=null;
+        if(!create&&checkpoint is not null)
         {
-            long start = stream.Position;
-            if (length - start < FrameHeader) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
-            byte[] frameHeader = Read(FrameHeader);
-            int size = BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
-            if (size is <= 0 or > MaxFrame || BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4)) != ~size)
-                throw new InvalidDataException("Invalid journal frame header");
-            if (length - stream.Position < size + 32L) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
-            byte[] payload = Read(size);
-            if (!Read(32).AsSpan().SequenceEqual(SHA256.HashData(payload)))
-                throw new InvalidDataException("Journal checksum mismatch");
-            var commit = JsonSerializer.Deserialize<RevisionCommit>(payload) ??
-                throw new InvalidDataException("Missing journal commit");
-            if (!Valid(commit)) throw new InvalidDataException("Invalid journal revision or change");
-            Apply(commit);
+            accepted=ReadCheckpoint(checkpoint,length);
+            checkpointStatus=accepted is null?"invalid":"restored";
         }
-        end = stream.Position;
+        try
+        {
+            if(accepted is not null)
+            {
+                // Rebuild all existing semantic indexes in the original
+                // order. Structural and Worker validation is never skipped:
+                // several validators prepare state consumed by onApplied.
+                foreach(var commit in accepted.Commits)
+                {
+                    bool shortcut=fastCheckpointReceipt?.Invoke(commit,state)==true;
+                    if(!Valid(commit,shortcut))throw new InvalidDataException("Checkpoint commit differs from current replay");
+                    if(shortcut)fast++;else validated++;
+                    Apply(commit);
+                }
+                if(revision!=accepted.Revision||StateDigest()!=accepted.StateDigest)
+                    throw new InvalidDataException("Checkpoint restored state differs");
+                prefixRevision=revision;stream.Position=accepted.PrefixLength;
+            }
+            else stream.Position=header.Length;
+            while (stream.Position < length)
+            {
+                long start = stream.Position;
+                if (length - start < FrameHeader) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
+                byte[] frameHeader = Read(FrameHeader);
+                int size = BinaryPrimitives.ReadInt32LittleEndian(frameHeader);
+                if (size is <= 0 or > MaxFrame || BinaryPrimitives.ReadInt32LittleEndian(frameHeader.AsSpan(4)) != ~size)
+                    throw new InvalidDataException("Invalid journal frame header");
+                if (length - stream.Position < size + 32L) { if (!recoverIncompleteTail) throw new InvalidDataException("Incomplete journal; resume required"); RecoverTail(start); break; }
+                byte[] payload = Read(size);
+                if (!Read(32).AsSpan().SequenceEqual(SHA256.HashData(payload)))
+                    throw new InvalidDataException("Journal checksum mismatch");
+                var commit = JsonSerializer.Deserialize<RevisionCommit>(payload) ??
+                    throw new InvalidDataException("Missing journal commit");
+                if (!Valid(commit)) throw new InvalidDataException("Invalid journal revision or change");
+                validated++;Apply(commit);
+            }
+            end = stream.Position;
+            verifyFile();
+        }
+        catch(Exception error) when(accepted is not null&&error is IOException or InvalidDataException or InvalidOperationException or ArgumentException or JsonException or OverflowException or KeyNotFoundException or NullReferenceException or IndexOutOfRangeException or FormatException or InvalidCastException)
+        {
+            // Never retry with partially applied dynamic indexes. The host
+            // disposes this context and reconstructs the original baseline.
+            throw new RevisionCheckpointRestoreException(error);
+        }
+        Replay=new(checkpointStatus,prefixRevision,validated,fast,watch.Elapsed.TotalMilliseconds);
+    }
+
+    static string Hex(byte[] bytes)=>Convert.ToHexString(bytes).ToLowerInvariant();
+    static bool Digest(string? value)=>value is {Length:64}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    CheckpointPayload? ReadCheckpoint(RevisionCheckpointInput candidate,long length)
+    {
+        byte[] bytes=candidate.Envelope;
+        if(candidate.Key.Length!=32||bytes.Length<=CheckpointMagic.Length+32||bytes.Length>MaxCheckpointBytes||
+            !bytes.AsSpan(0,CheckpointMagic.Length).SequenceEqual(CheckpointMagic)||
+            !CryptographicOperations.FixedTimeEquals(bytes.AsSpan(bytes.Length-32),HMACSHA256.HashData(candidate.Key,bytes.AsSpan(0,bytes.Length-32))))
+            return null;
+        CheckpointPayload? decoded;
+        try
+        {
+            decoded=JsonSerializer.Deserialize<CheckpointPayload>(bytes.AsSpan(CheckpointMagic.Length,bytes.Length-CheckpointMagic.Length-32));
+            if(decoded is null||decoded.Header!=Hex(SHA256.HashData(header))||
+                decoded.ValidationIdentity!=candidate.ValidationIdentity||decoded.PrefixLength<header.Length||
+                decoded.PrefixLength>length||decoded.PrefixLength>MaxObservedPrefix||!Digest(decoded.PrefixHash)||!Digest(decoded.StateDigest)||
+                decoded.Revision<=0||decoded.Revision!=candidate.ExpectedRevision||decoded.Commits is null||decoded.Revision!=decoded.Commits.LongLength||
+                decoded.Commits.Where((commit,i)=>commit is null||commit.Revision!=i+1L||commit.Changes is not {Length:>0}||commit.Changes.Any(change=>change is null||change.Target is null)).Any())
+                return null;
+        }
+        catch(Exception error) when(error is JsonException or InvalidOperationException or ArgumentException or OverflowException){return null;}
+        // Authenticate exact physical prefix bytes, not mtime, a filename
+        // or only the reconstructed values. Journal remains authoritative.
         verifyFile();
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        stream.Position=0;
+        byte[] buffer=new byte[65536];long remaining=decoded.PrefixLength;
+        while(remaining>0)
+        {
+            int count=(int)Math.Min(buffer.Length,remaining);
+            stream.ReadExactly(buffer.AsSpan(0,count));hash.AppendData(buffer.AsSpan(0,count));remaining-=count;
+        }
+        verifyFile();
+        if(stream.Length!=length||Hex(hash.GetHashAndReset())!=decoded.PrefixHash)return null;
+        return decoded;
+    }
+
+    string StateDigest()=>Hex(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        revision,
+        values=state.OrderBy(p=>p.Key.ObjectId,StringComparer.Ordinal).ThenBy(p=>p.Key.FieldId,StringComparer.Ordinal).Select(p=>new{target=p.Key,value=p.Value}),
+        index=targetsByObject.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>new{owner=p.Key,targets=p.Value}),
+        ids=commits.Values.OrderBy(c=>c.Revision).Select(c=>new{c.Id,c.Revision}),
+        workers=workerCommits.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>new{worker=p.Key,id=p.Value.Id}),
+        latest=latestWorker.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>new{owner=p.Key,id=p.Value.Id}),
+        history=history?.ToArray()
+    })));
+
+    public byte[] CaptureCheckpoint(byte[] key,string validationIdentity)
+    {
+        if(key.Length!=32||string.IsNullOrWhiteSpace(validationIdentity)||revision<=0)
+            throw new InvalidOperationException("Exact local checkpoint authority and confirmed revision required");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        ObserveConfirmed(bytes=>hash.AppendData(bytes));
+        var payload=new CheckpointPayload(Hex(SHA256.HashData(header)),validationIdentity,end,Hex(hash.GetHashAndReset()),
+            revision,StateDigest(),commits.Values.OrderBy(c=>c.Revision).ToArray());
+        byte[] json=JsonSerializer.SerializeToUtf8Bytes(payload);
+        if(json.Length>MaxCheckpointBytes-CheckpointMagic.Length-32)throw new IOException("Checkpoint byte budget exceeded");
+        var envelope=new byte[CheckpointMagic.Length+json.Length+32];
+        CheckpointMagic.CopyTo(envelope,0);json.CopyTo(envelope,CheckpointMagic.Length);
+        HMACSHA256.HashData(key,envelope.AsSpan(0,envelope.Length-32)).CopyTo(envelope,envelope.Length-32);
+        return envelope;
     }
 
     byte[] Read(int length)
@@ -114,7 +226,13 @@ public sealed class RevisionJournal
     public void CopyConfirmedTo(FileStream destination)
     {
         if(uncertain||stream.Length!=end){uncertain=true;throw new IOException("Journal requires restart before snapshot");}
-        if(end>32L*1024*1024||destination.Length!=0)throw new IOException("Explicit snapshot byte limit or destination conflict");
+        if(destination.Length!=0)throw new IOException("Explicit snapshot destination conflict");
+        ObserveConfirmed(bytes=>destination.Write(bytes));destination.Flush(true);
+    }
+    void ObserveConfirmed(Action<byte[]> output)
+    {
+        if(uncertain||stream.Length!=end){uncertain=true;throw new IOException("Journal requires restart before snapshot");}
+        if(end>MaxObservedPrefix)throw new IOException("Explicit snapshot byte limit");
         void VerifySource()
         {
             try{verifyFile();}
@@ -133,7 +251,7 @@ public sealed class RevisionJournal
             stream.Position=0;
             byte[] physicalHeader=ReadSource(header.Length);
             RequireSource(physicalHeader.AsSpan().SequenceEqual(header),"Physical journal header differs");
-            destination.Write(physicalHeader);
+            output(physicalHeader);
             foreach(var accepted in commits.Values.OrderBy(commit=>commit.Revision))
             {
                 byte[] frameHeader=ReadSource(FrameHeader);
@@ -142,10 +260,10 @@ public sealed class RevisionJournal
                 byte[] payload=ReadSource(size),hash=ReadSource(32);
                 RequireSource(hash.AsSpan().SequenceEqual(SHA256.HashData(payload))&&
                     payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(accepted)),"Physical journal differs from the confirmed live revision");
-                destination.Write(frameHeader);destination.Write(payload);destination.Write(hash);
+                output(frameHeader);output(payload);output(hash);
             }
             RequireSource(stream.Position==end&&stream.Length==end,"Journal changed during explicit snapshot");
-            VerifySource();destination.Flush(true);
+            VerifySource();
         }
         finally{stream.Position=end;}
     }
@@ -187,7 +305,7 @@ public sealed class RevisionJournal
     }
 
     static bool Identity(string? id)=>id is {Length:>0 and <=64}&&id.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_');
-    bool Valid(RevisionCommit commit)
+    bool Valid(RevisionCommit commit,bool skipGroupValidation=false)
     {
         if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
             revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
@@ -213,7 +331,7 @@ public sealed class RevisionJournal
                 !validate(change.Target, change.Value) || JsonElement.DeepEquals(prior.Value, change.Value)&&
                 !(commit.Changes.Length>1&&validateCommit is not null&&allowGroupedTouch?.Invoke(commit,change.Target)==true)) return false;
         }
-        return validateCommit?.Invoke(commit, state) ?? true;
+        return skipGroupValidation||(validateCommit?.Invoke(commit, state) ?? true);
     }
 
     void Apply(RevisionCommit commit)

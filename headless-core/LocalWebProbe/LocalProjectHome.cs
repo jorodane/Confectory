@@ -994,6 +994,18 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                     catch(Exception error) when(error is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or BuildError or PlatformNotSupportedException)
                     {Console.WriteLine("HOME_PACK_REFUSED "+JsonSerializer.Serialize(new{reason=error.Message},Web));}
                 }
+                else if(args is ["checkpoint",var checkpointSlot,var checkpointRevision])
+                {
+                    try
+                    {
+                        if(!slots.TryGetValue(checkpointSlot,out var slot)||!slot.Unlocked||slot.State is not { } state||
+                            !long.TryParse(checkpointRevision,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long expected))
+                            throw new InvalidOperationException("Opened project and expected confirmed revision required");
+                        Console.WriteLine("HOME_CHECKPOINT "+JsonSerializer.Serialize(state.CheckpointHome(expected),Web));
+                    }
+                    catch(Exception error) when(error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Security.SecurityException or PlatformNotSupportedException)
+                    {Console.WriteLine("HOME_CHECKPOINT_REFUSED "+JsonSerializer.Serialize(new{reason="Confirmed checkpoint refused; original journal retained"},Web));}
+                }
                 else if(args is ["configure",var slotId,var revision,var mode,var targets])
                 {
                     try

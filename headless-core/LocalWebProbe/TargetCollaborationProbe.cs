@@ -46,6 +46,8 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly byte[]? homeBaseline;
     readonly Action? homeVerify;
     readonly string? homeApproval;
+    readonly ConfirmedJournalCheckpoint? checkpointStore;
+    readonly double journalOpenMilliseconds;
     readonly string[] homeTargets=[];
     readonly HomeProjectSettings? homeSettings;
     readonly ProjectConfiguration? projectConfig;
@@ -159,7 +161,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent")
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -180,6 +182,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                         !ObjectCreationSpec.Integrated(selection.ObjectSchema)||baseline.Reconstruction.Approval!=expectedHomeApproval)
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
                     homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=expectedHomeApproval;
+                    checkpointStore=new ConfirmedJournalCheckpoint(path,directory,scope);
                     homeSettings=HomeProjectSettings.Capture(baseline.Reconstruction);
                     homeTargets=homeSettings.Targets.Select(target=>target.Name).ToArray();
                 }
@@ -249,13 +252,39 @@ internal sealed class TargetCollaborationProbe : IDisposable
             journalFile = directory.OpenJournal(create);
             try
             {
+                var journalWatch=Stopwatch.StartNew();
+                var checkpoint=!create&&allowCheckpoint?checkpointStore?.TryLoad():null;
+                // Only a previously accepted direct primitive scalar on a
+                // real captured object is eligible. Keep full validation
+                // for groups, dynamic declarations, Worker provenance,
+                // graph/contract edits and all other targets.
+                bool FastReceipt(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
+                {
+                    if(commit.WorkerOrigin is not null||commit.Changes is not [var change]||
+                        !initial.ContainsKey(change.Target)||!state.ContainsKey(change.Target)||
+                        typedData?.MixedScalar(change.Target)!=true||
+                        !descriptors.TryGetValue(change.Target,out var field)||!field.Writable||
+                        field.Type is not ("int" or "long" or "float" or "double" or "string" or "bool")||
+                        field.EnumId is not null||field.ReferenceSchema is not null||schemaAdds.ContainsKey(change.Target)||
+                        blueprints.FindScope(change.Target.ObjectId) is not null)
+                        return false;
+                    // Preserve any native Blueprint validation preparation,
+                    // even though an admitted direct scalar cannot own a scope.
+                    return blueprints.ValidateCommit(commit,state);
+                }
+                try
+                {
                 journal = new RevisionJournal(journalFile, create, scope, initial,
                     (target,value)=>Valid(target,value)||creation?.JournalSpecialValue(target,value)==true, () =>
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
                     }, validateCommit: (commit, state) => (rigAssets?.ValidateCommit(commit,state)??true) && (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
-                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                    createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target),
+                    checkpoint:checkpoint?.Input,fastCheckpointReceipt:FastReceipt,checkpointStatus:checkpoint?.Status??checkpointStatus);
+                }
+                finally{if(checkpoint?.Input is { } input)CryptographicOperations.ZeroMemory(input.Key);}
+                journalOpenMilliseconds=journalWatch.Elapsed.TotalMilliseconds;
                 if(!restoringResources)VerifyPictureReferences();
                 PublishImportedPack(false);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
@@ -327,7 +356,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 }
                 if (create) directory.CompleteInitialization();
             }
-            catch { managedResources?.Dispose();collaboration?.Dispose();journalFile.Dispose(); throw; }
+            catch { managedResources?.Dispose();collaboration?.Dispose();publicProjection?.Dispose();journalFile.Dispose(); throw; }
         }
         catch { directory.Dispose(); throw; }
     }
@@ -2921,7 +2950,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
     }
     internal sealed record HomeSnapshot(string Path,long Revision,string Approval,string Digest,ManagedResourceLedger.ExportCopy? Resources=null);
     internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false)
-        =>new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources);
+    {
+        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources);}
+        catch(RevisionCheckpointRestoreException) when(!create)
+        {
+            // A partially applied semantic index is never reused. Fresh
+            // admission acquires the original writer lease and validates
+            // every authoritative frame with the original replay path.
+            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback");
+        }
+    }
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;
     internal object HomeInfo()
     {
@@ -2929,7 +2967,25 @@ internal sealed class TargetCollaborationProbe : IDisposable
         {
             var targets=CurrentHomeTargets();
             return new {name=projectName,revision=journal.Revision,targets,runnableTargets=targets.Where(target=>target!="linux"||OperatingSystem.IsLinux()).ToArray(),
-                configurationVersion=projectConfig?.SettingsVersion(journal)??0,uncertain=journal.IsUncertain};
+                configurationVersion=projectConfig?.SettingsVersion(journal)??0,uncertain=journal.IsUncertain,checkpointReplay=journal.Replay,journalOpenMilliseconds};
+        }
+    }
+    internal object CheckpointHome(long expected)
+    {
+        lock(gate)
+        {
+            if(checkpointStore is null||homeBaseline is null||homeVerify is null||homeApproval is null||
+                journal.IsUncertain||journal.Revision!=expected||expected<=0)
+                throw new InvalidOperationException("Exact current confirmed Home revision required");
+            void VerifyLive()
+            {
+                try{homeVerify();directory.VerifyBaselineContents(homeBaseline);directory.VerifyJournal(journalFile);}
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException){journal.BlockForExternalChange();throw;}
+            }
+            VerifyLive();
+            var result=checkpointStore.Publish(journal);
+            VerifyLive();
+            return result;
         }
     }
     internal HomeProjectSettings? HomeSettings(string? selectedPack)

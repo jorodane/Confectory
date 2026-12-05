@@ -140,6 +140,8 @@ sealed partial class Scenarios
                 That(!activity.Contains("execve(",StringComparison.Ordinal)&&!activity.Contains("csc.dll",StringComparison.Ordinal)&&!activity.Contains(source+"/",StringComparison.Ordinal),"Worker approval or graph projection compiled/reopened original source");
             }
             await Command(p,"close");Same(source,original);
+            await host.Checkpoint("checkpoint shared 4",true);
+            That(Frames(store).Count==4,"Worker source checkpoint altered authoritative journal");
         }
         var built=await Build(store,4,approval,"portable");
         try{That(built["stdout"].S().Contains("bonus=3")&&!built["stdout"].S().Contains("GROUP_CONFIRMED"),"Explicit Build did not consume confirmed Worker graph/source");}
@@ -147,6 +149,8 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config))
         {
             await using var p=await Owner(host);
+            await p.Wait("editors.get('shared').info.checkpointReplay?.status==='restored'");
+            That((await p.Eval("editors.get('shared').info.checkpointReplay.prefixRevision===4&&editors.get('shared').info.checkpointReplay.validatedFrames===4&&editors.get('shared').info.checkpointReplay.fastFrames===0"))!.GetValue<bool>(),"Source/graph Worker proof bypassed full validation");
             await Open(p,graph);await Open(p,body);
             var sourceProjection=await Projection(p,SourceQuery);
             That(sourceProjection["status"].S()=="current"&&sourceProjection["sourceRevision"].I()==1&&

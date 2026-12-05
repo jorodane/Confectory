@@ -6275,3 +6275,21 @@ are observable, so code depending on same-assembly or same-folder
 assumptions should use the separately approved final pack mode.
 The selected layout does not permit resource-bound, Stage/Frame,
 context or export jobs. Save remains a data/source delta only.
+
+**Optional confirmed journal checkpoint:** while the owner has an
+opened Home project, the host console accepts
+`checkpoint PROJECT_ID EXPECTED_CONFIRMED_REVISION`. This explicitly
+creates a private, immutable validated-prefix receipt alongside the
+unchanged journal; never run it for an unknown project or speculative
+revision. Ordinary Save does not create/read checkpoints. On the next
+Home open a valid authenticated exact prefix can accelerate captured
+scalar replay; structural and Worker commits still run their original
+validators and observer order. Missing, altered, incompatible or
+incomplete receipts fall back to the authoritative full replay; an
+inconsistent applied context is discarded and rebuilt. No accepted
+journal history or old generation is automatically removed. Repeating
+a generation at the same revision is refused. This is not a complete
+state snapshot/compaction or same-account tamper-proof security
+boundary. Keep the private store/key under the established trusted
+owner's control. Current Build/Run always observes the original
+confirmed journal, not a checkpoint-only revision.

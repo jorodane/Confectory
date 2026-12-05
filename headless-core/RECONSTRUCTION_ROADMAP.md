@@ -4091,3 +4091,74 @@ Final focused native acceptance (Linux, exact code checkpoint above):
   cumulative run of this milestone. Both new sections are included
   in the existing C# NativeAcceptance cumulative runner. Remote
   work/current remains pinned at 00ae4630; local checkpoints only.
+
+#### A02 confirmed prefix checkpoint (first acceleration, not compaction)
+
+An explicit local owner console command `checkpoint <project-id>
+<expected-confirmed-revision>` publishes a new immutable checkpoint
+generation alongside the original private project journal. Exact current
+revision, opened authorized Home project, baseline bytes, existing
+cooperative writer lease and physical accepted journal bytes are checked.
+The current values are still derived from the authoritative baseline
+and ordered accepted commits. A new checkpoint does not modify any
+accepted frame or original project source. No automatic checkpoint,
+compaction, history deletion or GC. Duplicate revision generation is
+refused; bounded generation/size limits fail closed, leaving evidence.
+
+The checkpoint is an authenticated validated-prefix receipt, not an
+independent authority for project edits. The private per-store random
+key is created only by the explicit trusted host operation, with the
+existing native private-directory/file ACL/ownership and no-overwrite
+publication helpers. It is not a browser credential and is never
+returned or logged. The envelope binds exact original prefix bytes,
+baseline/schema/store identity, revision, actual loaded validation
+module MVIDs, runtime/host identity, ordered accepted commits and a
+digest of restored target values/versions, target indexes, historical
+commit IDs, Worker indexes and retained Undo/history. The host follows
+its existing private cooperative-owner trust model: a malicious
+noncooperating program running as the same account with access to both
+the key and store is not excluded by file ACLs. This is not a new
+cross-user authorization mechanism or cryptographic attestation of
+untrusted host code.
+
+Startup independently authenticates the envelope and streams the
+exact authoritative journal prefix hash under the owned file checks.
+It never relies on file timestamps or generation names as prefix
+proof. Missing authority, incomplete chunks, altered envelope,
+incompatible code/runtime/schema/store, or prefix mismatch causes
+full original replay. It rebuilds the original semantic indexes by
+applying commits **in their original sequence**, and retains original
+structural/Worker validation, including the existing stateful Blueprint
+preparation steps (creation, relocation and contract migration). Only
+a single already-accepted direct writable primitive scalar on a
+captured native object can use the accelerated receipt; ordinary
+per-target shape/type/version checks and native Blueprint preparation
+still run, and all onApplied observers run. Authored source,
+reference/nominal/grouped/structural/dynamic/Worker changes and all
+post-checkpoint tail frames use full original validation. The restored
+state/index/provenance/history digest is compared before tail replay.
+If an authenticated receipt fails after partially applying indexes,
+the entire opening context is discarded and a freshly admitted
+context replays the original journal. Corrupt complete original
+frames remain fatal; the only truncation is the prior existing
+incomplete-tail recovery policy, not deletion of accepted history.
+
+This is a bounded first acceleration of startup replay (bulk prefix
+hash/decoding and exact validated scalar receipts), **still O(prefix)**
+for commit identity/history and dynamic index rebuilding. It is not
+a zero-replay full semantic snapshot. Ordinary Save uses the unchanged
+full proposal/validation/append/flush/readback/observer path and never
+consults checkpoint evidence. Explicit Build still copies and verifies
+the actual current authoritative journal; checkpoint data never
+replaces Build inputs. The independent collaboration, resources and
+projection ledgers keep their established replay paths. Native Windows
+NTFS code paths reuse existing ownership helpers, cross-build and
+native execution evidence remain distinct.
+
+NativeAcceptance `confirmed-checkpoint` exercises a real Home project
+with thousands of accepted scalar changes through the ordinary
+authorized proposal/submit API, dynamic Blueprint/object creation,
+group Undo, duplicate replay, tail, peer conflict, Build/Run, and
+invalid/incomplete/authenticated-inconsistent receipt recovery.
+Worker scalar/group and source/projection/coupled graph restart
+scenarios exercise checkpoints at their actual provenance boundary.
