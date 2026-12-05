@@ -586,8 +586,8 @@ internal static class OverlayBuild
             // exactly the same live property contracts, not just compatible
             // CLR primitives or a saved declaration's default value.
             foreach(var confirmed in graphs.Where(graph=>graph.PropertyContracts is not null))
-                if(!System.Text.Json.Nodes.JsonNode.DeepEquals(confirmed.PropertyContracts,
-                    RuntimeObjectContracts.ForGraph(snapshot.Registry!,confirmed.Implementation,confirmed.Graph)))
+                if(RuntimeObjectContracts.ForGraph(snapshot.Registry!,confirmed.Implementation,confirmed.Graph).Any(pair=>
+                    !System.Text.Json.Nodes.JsonNode.DeepEquals(confirmed.PropertyContracts![pair.Key],pair.Value)))
                     throw new InvalidDataException("Reconstructed native property contract differs");
             RegistryValidation.Validate(snapshot.Registry!, target);
             if(packageDirectory is not null)

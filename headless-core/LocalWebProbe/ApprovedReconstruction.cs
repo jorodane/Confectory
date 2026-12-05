@@ -280,9 +280,8 @@ internal sealed partial record ReconstructionInputs
                     {
                         var owner=properties[node.Node["propertyOwner"]!.GetValue<string>()]!;
                         var field=owner["fields"]!.AsArray().SingleOrDefault(f=>f?["name"]?.ToString()==node.Node["field"]?.ToString());
-                        if(field is null||field["kind"]?.ToString()!="general"||field["cardinality"]?.ToString()!="single"||
-                            field["type"]?.ToString() is not ("int" or "long" or "bool" or "string"))
-                            throw new InvalidDataException("Native property graph uses unsupported nonprimitive live field");
+                        if(field is null||!ObservedBlueprint.SupportedPropertyField(field))
+                            throw new InvalidDataException("Native property graph uses unsupported live field");
                     }
                     candidate=candidate with{NativePropertyImports=native,NativePropertyContracts=properties};
                 }

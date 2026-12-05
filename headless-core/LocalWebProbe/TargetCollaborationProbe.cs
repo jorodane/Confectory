@@ -1351,7 +1351,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         var value=editor.Value(route,journal);
         return new {field=route.Target.FieldId,value.Version,value.Value,type=BlueprintRouteEditor.Type,canWrite,
-            choices=route.Choices,previousValue=editor.Previous(route.Target),related=Related(route.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null};
+            choices=route.Choices,lifecycleNode=route.PropertyNode,previousValue=editor.Previous(route.Target),related=Related(route.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null};
     }
     object EnumField(BlueprintRouteEditor editor,BlueprintRouteEditor.EnumEdit edit,bool canWrite)
     {
@@ -2573,6 +2573,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 var view=scope.ViewTarget;var viewValue=journal.Get(view);
                 foreach(var recipient in Viewers(p))
                     EmitProposal(recipient,p,new {kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,graph=scope.View(journal),graphRevision=scope.Revision(journal)});
+                if(scope.Routes!.PropertyLifecycle(target))PublishFlow(p,scope.Routes);
                 notice=new {kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,
                     version=saved.Version,value=saved.Value,participant=author.Role.Name,revision=commit.Revision,previousValue=scope.Routes!.Previous(target)};
             }

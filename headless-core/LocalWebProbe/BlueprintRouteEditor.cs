@@ -10,7 +10,7 @@ using Confectory.Headless.Legacy;
 internal sealed class BlueprintRouteEditor
 {
     public const string Type="route",Unconnected="$unconnected",EnumType="execution-enum-edit";
-    public sealed record Route(RevisionTarget Target,string From,string Port,string Initial,string[] Choices,bool PropertyInput=false);
+    public sealed record Route(RevisionTarget Target,string From,string Port,string Initial,string[] Choices,bool PropertyInput=false,string? PropertyLife=null,string? PropertyNode=null,string? To=null);
     public sealed record EnumEdit(RevisionTarget Target,string Node,RevisionTarget Source);
     public sealed record RecordRebind(string Node,string OriginalHash,string Hash,string Source);
     sealed record EnumPlan(JsonObject Graph,Dictionary<string,byte[]> Sources,JsonObject Prior,string Body,long SourceVersion,EnumEdit Edit,Dictionary<RevisionTarget,Route> Routes);
@@ -19,6 +19,11 @@ internal sealed class BlueprintRouteEditor
     JsonObject current;
     readonly Dictionary<RevisionTarget,Route> routes=new();
     readonly HashSet<RevisionTarget> allRoutes=new();
+    readonly Dictionary<RevisionTarget,Route> propertyLife=new(),propertyInputCache=new();
+    sealed record RemovedProperty(JsonObject Node,JsonObject Incoming,JsonObject Outgoing,int NodeIndex,int IncomingIndex,int OutgoingIndex,string Selection);
+    readonly Dictionary<RevisionTarget,RemovedProperty> propertyArchives=new();
+    const string Included="$included";
+    static string PropertyId(string from,string to)=>"p_"+JsonData.HashBytes(Encoding.UTF8.GetBytes(from+"\n"+to)).ToLowerInvariant()[..16];
     readonly Dictionary<RevisionTarget,EnumEdit> enums=new();
     readonly Dictionary<string,Dictionary<string,JsonObject>> knownMembers=new(StringComparer.Ordinal);
     readonly Dictionary<(string From,string Port),int> originalEdgeOrder;
@@ -53,7 +58,12 @@ internal sealed class BlueprintRouteEditor
         if(graph["nodes"]!.AsArray().Count>16||graph["edges"]!.AsArray().Count>32)return null;
         var result=new BlueprintRouteEditor(observed,graph);
         if((observed.IsPropertyGraph?result.CreatePropertyInputs():result.CreateRoutes(graph,result.currentSources)) is not { } routes)return null;
-        result.InstallRoutes(routes);
+        if(observed.IsPropertyGraph)
+        {
+            result.CreatePropertyLifecycle();
+            result.RefreshPropertyRoutes();
+        }
+        else result.InstallRoutes(routes);
         return result.routes.Count==0&&result.enums.Count==0?null:result;
     }
 
@@ -78,11 +88,150 @@ internal sealed class BlueprintRouteEditor
                 string[] choices=signature.Args.Where(p=>!p.IsOut&&p.Type==type&&p.Mode is null)
                     .Select(p=>new JsonObject{["input"]=p.Name}.ToJsonString()).Append(initial).Distinct(StringComparer.Ordinal)
                     .Where(value=>value==initial||Candidate(route,value) is not null).ToArray();
-                if(choices.Length>1)result.Add(target,route with{Choices=choices});
+                if(propertyInputCache.TryGetValue(target,out var cached))
+                    result.Add(target,cached);
+                else if(choices.Length>1)
+                {
+                    route=route with{Choices=choices};propertyInputCache.Add(target,route);result.Add(target,route);
+                }
             }
         }
         return result;
     }
+    // Native lifecycle has no authored file to synthesize. Every offered
+    // cell is a native property definition with exact admitted owner/field
+    // and typed feature-input bindings. One fixed identity per original
+    // edge; a removed cell's latest confirmed node and edge pair is retained.
+    void CreatePropertyLifecycle()
+    {
+        var signature=new Parser(observed.FeatureSource,"<property-feature>").ParseElement().Signature!;
+        var inputs=signature.Args.Where(p=>!p.IsOut&&p.Mode is null).ToArray();
+        var receivers=inputs.Where(p=>p.Type=="object").ToArray();
+        if(inputs.Length>16||receivers.Length>4)return;
+        var template=new List<JsonObject>();
+        var profile=current["profile"]!.GetValue<string>();
+        foreach(var (owner,contract) in observed.NativePropertyContracts!)
+        foreach(var field in contract!["fields"]!.AsArray().OfType<JsonObject>())
+        {
+            if(!ObservedBlueprint.SupportedPropertyField(field))continue;
+            string type=field["clrType"]!.GetValue<string>();
+            foreach(string kind in new[]{"property","property-set","property-ref"})
+            {
+                string accessor=kind=="property"?FeatureBlueprint.PropertyReader:kind=="property-set"?FeatureBlueprint.PropertySetter:FeatureBlueprint.PropertyRefAccessor;
+                if(!observed.NativePropertyImports!.ContainsKey(accessor)||
+                    kind=="property-set"&&!FeatureBlueprint.SupportsPropertySets(profile)||
+                    kind=="property-ref"&&(profile!=FeatureBlueprint.PropertyRefProfile||!FeatureBlueprint.SafeFieldRef(field)))continue;
+                bool write=kind=="property-set";
+                var values=write?inputs.Where(p=>p.Type==type).Select(p=>p.Name).ToArray():new[]{""};
+                foreach(var receiver in receivers)
+                foreach(string value in values)
+                {
+                    var args=new List<Parameter>{new("object","target")};
+                    if(write)args.Add(new(type,"value"));
+                    var bindings=new JsonObject{["target"]=new JsonObject{["input"]=receiver.Name}};
+                    if(write)bindings["value"]=new JsonObject{["input"]=value};
+                    template.Add(new JsonObject{["kind"]=kind,["control"]="next",["intent"]=kind+" "+field["name"]!.ToString(),
+                        ["propertyOwner"]=owner,["field"]=field["name"]!.DeepClone(),["fieldContractHash"]=field["hash"]!.DeepClone(),
+                        ["signature"]=JsonSerializer.SerializeToNode(new FunctionSignature(args,write?"void":type),JsonData.Options),
+                        ["arguments"]=bindings});
+                    if(template.Count>32)return; // bounded, no guessed truncation
+                }
+            }
+        }
+        var edges=current["edges"]!.AsArray().OfType<JsonObject>().Where(e=>e["port"]?.ToString()=="next").ToArray();
+        if(template.Count*edges.Length>256)return;
+        foreach(var node in current["nodes"]!.AsArray().OfType<JsonObject>().Where(node=>FeatureBlueprint.IsPropertyNode(node["kind"]?.ToString())))
+        {
+            string id=node["id"]!.GetValue<string>();
+            var target=new RevisionTarget(observed.Implementation,"$property-presence:"+id);
+            var route=new Route(target,id,"",Included,[Included,Unconnected],PropertyLife:"presence",PropertyNode:id);
+            if(PropertyCandidate(route,Unconnected) is not null)propertyLife.Add(target,route);
+        }
+        foreach(var edge in edges)
+        {
+            string from=edge["from"]!.GetValue<string>(),to=edge["to"]!.GetValue<string>(),id=PropertyId(from,to);
+            if(current["nodes"]!.AsArray().Any(node=>node?["id"]?.ToString()==id))continue;
+            var target=new RevisionTarget(observed.Implementation,"$property-insert:"+from+":"+to);
+            var route=new Route(target,from,"next",Unconnected,[],PropertyLife:"insert",PropertyNode:id,To:to);
+            string[] choices=template.Select(item=>{var clone=item.DeepClone().AsObject();clone["id"]=id;return clone.ToJsonString();})
+                .Where(value=>PropertyCandidate(route,value) is not null).Prepend(Unconnected).ToArray();
+            if(choices.Length>1)propertyLife.Add(target,route with{Choices=choices});
+        }
+        if(propertyLife.Count+propertyInputCache.Count>64)propertyLife.Clear();
+    }
+    void RefreshPropertyRoutes()
+    {
+        var next=CreatePropertyInputs();
+        foreach(var pair in propertyLife)next.Add(pair.Key,pair.Value);
+        InstallRoutes(next);
+    }
+    static bool Refers(JsonNode? value,string id)=>value switch
+    {
+        JsonObject obj=>obj["node"]?.ToString()==id||obj["branchOwner"]?.ToString()==id||obj.Any(pair=>Refers(pair.Value,id)),
+        JsonArray array=>array.Any(item=>Refers(item,id)),_=>false
+    };
+    RemovedProperty? Removal(JsonObject graph,Route route,string selection)
+    {
+        string id=route.PropertyNode!;
+        var nodes=graph["nodes"]!.AsArray();var edges=graph["edges"]!.AsArray();
+        var node=nodes.OfType<JsonObject>().SingleOrDefault(item=>item["id"]?.ToString()==id);
+        if(node is null||!FeatureBlueprint.IsPropertyNode(node["kind"]?.ToString())||node["control"]?.ToString()!="next"||
+            node["branchOwner"] is not null||graph["entry"]?.ToString()==id||
+            nodes.Where(item=>item!=node).Any(item=>Refers(item,id))||
+            graph.Where(pair=>pair.Key is not ("nodes" or "edges")).Any(pair=>Refers(pair.Value,id)))return null;
+        var incoming=edges.OfType<JsonObject>().Where(item=>item["to"]?.ToString()==id).ToArray();
+        var outgoing=edges.OfType<JsonObject>().Where(item=>item["from"]?.ToString()==id).ToArray();
+        if(incoming.Length!=1||outgoing.Length!=1||incoming[0]["port"]?.ToString()!="next"||outgoing[0]["port"]?.ToString()!="next")return null;
+        return new(node.DeepClone().AsObject(),incoming[0].DeepClone().AsObject(),outgoing[0].DeepClone().AsObject(),
+            nodes.IndexOf(node),edges.IndexOf(incoming[0]),edges.IndexOf(outgoing[0]),selection);
+    }
+    static JsonObject? ExactEdge(JsonArray edges,string from,string to,string port)=>edges.OfType<JsonObject>().SingleOrDefault(
+        item=>item["from"]?.ToString()==from&&item["to"]?.ToString()==to&&item["port"]?.ToString()==port);
+    JsonObject? PropertyCandidate(Route route,string selection)
+    {
+        try
+        {
+            var graph=current.DeepClone().AsObject();var nodes=graph["nodes"]!.AsArray();var edges=graph["edges"]!.AsArray();
+            string id=route.PropertyNode!;
+            bool present=nodes.OfType<JsonObject>().Any(item=>item["id"]?.ToString()==id);
+            if(selection==Unconnected)
+            {
+                if(!present||Removal(graph,route,Destination(route)) is not { } removed)return null;
+                var incoming=ExactEdge(edges,removed.Incoming["from"]!.GetValue<string>(),id,"next")!;
+                var outgoing=ExactEdge(edges,id,removed.Outgoing["to"]!.GetValue<string>(),"next")!;
+                edges.Remove(outgoing);incoming["to"]=removed.Outgoing["to"]!.DeepClone();nodes.RemoveAt(removed.NodeIndex);
+            }
+            else
+            {
+                if(present||nodes.Count>=16||edges.Count>=32)return null;
+                if(propertyArchives.TryGetValue(route.Target,out var saved))
+                {
+                    if(selection!=saved.Selection)return null;
+                    string from=saved.Incoming["from"]!.GetValue<string>(),to=saved.Outgoing["to"]!.GetValue<string>();
+                    var bypass=ExactEdge(edges,from,to,"next");if(bypass is null)return null;
+                    bypass["to"]=id;
+                    edges.Insert(Math.Min(saved.OutgoingIndex,edges.Count),saved.Outgoing.DeepClone());
+                    nodes.Insert(Math.Min(saved.NodeIndex,nodes.Count),saved.Node.DeepClone());
+                }
+                else
+                {
+                    if(route.PropertyLife!="insert")return null;
+                    var edge=ExactEdge(edges,route.From,route.To!,"next");if(edge is null)return null;
+                    var node=JsonNode.Parse(selection)!.AsObject();if(node["id"]?.ToString()!=id)return null;
+                    edge["to"]=id;edges.Insert(edges.IndexOf(edge)+1,new JsonObject{["from"]=id,["to"]=route.To,["port"]="next"});
+                    nodes.Add(node);
+                }
+            }
+            if(propertyLife.Count+nodes.OfType<JsonObject>().Count(node=>FeatureBlueprint.IsPropertyNode(node["kind"]?.ToString()))*2>64)return null;
+            _=observed.Lower(graph);return graph;
+        }
+        catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError or JsonException){return null;}
+    }
+    // The durable journal determines the selected insertion record. The
+    // exact prior node is retained across subsequent deletion and replay.
+    readonly Dictionary<RevisionTarget,string> propertySelections=new();
+    string PropertySelection(Route route)=>propertySelections.GetValueOrDefault(route.Target,route.Initial);
+    public bool PropertyLifecycle(RevisionTarget target)=>propertyLife.ContainsKey(target);
     static JsonObject[] Members(JsonObject contract)=>contract["members"]!.AsArray().OfType<JsonObject>().ToArray();
     JsonObject Node(string id)=>current["nodes"]!.AsArray().OfType<JsonObject>().Single(node=>node["id"]?.ToString()==id);
     JsonObject Contract(string id)=>Node(id)["executionEnum"]!.AsObject();
@@ -133,6 +282,7 @@ internal sealed class BlueprintRouteEditor
         try
         {
             var graph=(basis??current).DeepClone().AsObject();
+            if(route.PropertyLife is not null)return PropertyCandidate(route,destination);
             if(route.PropertyInput)
             {
                 var node=graph["nodes"]!.AsArray().OfType<JsonObject>().Single(item=>item["id"]?.ToString()==route.From);
@@ -171,14 +321,16 @@ internal sealed class BlueprintRouteEditor
         // Property inputs change one typed binding, never topology or
         // contract. The native lowerer revalidates the current entire
         // graph before each separate commit; disjoint bindings can merge.
-        route.PropertyInput?[]:routes.Keys.Concat(enums.Keys).Where(key=>key!=target).ToArray():
+        route.PropertyLife is not null?routes.Keys.Where(key=>key!=target).ToArray():
+        route.PropertyInput?propertyLife.Values.Where(life=>life.PropertyNode==route.From).Select(life=>life.Target).ToArray():
+        routes.Keys.Concat(enums.Keys).Where(key=>key!=target).ToArray():
         FindEnum(target) is { } edit?[edit.Source,..routes.Keys,..enums.Keys.Where(key=>key!=target)]:
         EnumForSource(target) is { } owner?[owner.Target]:[];
     public JsonObject View()=>current.DeepClone().AsObject();
     public long Revision(RevisionJournal journal)=>allRoutes.Concat(enums.Keys).Where(journal.Contains).Sum(key=>journal.Get(key).Version);
     public string? Previous(RevisionTarget target)=>previous.GetValueOrDefault(target);
     public RevisionValue Value(Route route,RevisionJournal journal)=>journal.Contains(route.Target)?journal.Get(route.Target):new(0,JsonSerializer.SerializeToElement(route.Initial));
-    string Destination(Route route)=>route.PropertyInput?Node(route.From)["arguments"]![route.Port]!.ToJsonString():current["edges"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)?["to"]?.GetValue<string>()??Unconnected;
+    string Destination(Route route)=>route.PropertyLife is not null?PropertySelection(route):route.PropertyInput?Node(route.From)["arguments"]![route.Port]!.ToJsonString():current["edges"]!.AsArray().OfType<JsonObject>().SingleOrDefault(item=>item["from"]?.ToString()==route.From&&item["port"]?.ToString()==route.Port)?["to"]?.GetValue<string>()??Unconnected;
     string Hash(string node)=>ObservedBlueprint.ParseObject(currentSources[node])["definitionHash"]!.GetValue<string>();
     static string SourceHash(string source)=>JsonData.HashBytes(Encoding.UTF8.GetBytes(source)).ToLowerInvariant();
     JsonElement Payload(EnumEdit edit,JsonObject contract,string body,string currentBody)=>JsonSerializer.SerializeToElement(new JsonObject
@@ -308,6 +460,20 @@ internal sealed class BlueprintRouteEditor
             preparedEnum=null;return;
         }
         if(prepared is not { } routePlan||routePlan.Commit!=commit.Id)return;
-        previous[routePlan.Target]=routePlan.Before;current=routePlan.Graph;prepared=null;
+        previous[routePlan.Target]=routePlan.Before;
+        if(propertyLife.TryGetValue(routePlan.Target,out var life))
+        {
+            string selected=commit.Changes.Single().Value.GetString()!;
+            if(selected==Unconnected)
+            {
+                propertyArchives[life.Target]=Removal(current,life,routePlan.Before)??throw new InvalidDataException("Confirmed property removal proof lost");
+            }
+            propertySelections[life.Target]=selected;
+            if(life.PropertyLife=="insert"&&selected!=Unconnected)
+                propertyLife[life.Target]=life with{Choices=[Unconnected,selected]};
+            current=routePlan.Graph;RefreshPropertyRoutes();
+        }
+        else current=routePlan.Graph;
+        prepared=null;
     }
 }

@@ -200,6 +200,7 @@ if(args is ["--emit-overlay-nominal-blueprint-fixture"])
     DeclaredBlueprintFixture.WriteNominal();
     return;
 }
+if(args is ["--emit-overlay-native-property-value-fixture"]){ReconstructionInputs.EmitPropertyValueFixture();return;}
 if(args is ["--emit-overlay-native-property-fixture"]){ReconstructionInputs.EmitPropertyFixture();return;}
 if(args is ["--emit-overlay-integrated-fixture"] or ["--emit-overlay-plain-io-fixture"] or ["--emit-overlay-native-switch-fixture"] or ["--emit-overlay-native-async-fixture"])
 {

@@ -723,6 +723,17 @@ function available(field){
     return !field.removed&&relatedFields(field).every(other=>(other.name!=='$serial-group'&&!(other.name.startsWith('cell:presence:')&&field.name.startsWith(other.name+'/')))||other.saved.value===true);
   return !field.removed&&(!['schema-add','insert-code'].includes(field.type)||field.saved.value===null)&&relatedFields(field).every(other=>!['compound','cell-presence'].includes(other.type)||other.saved.value===true)&&!(field.type==='cell-presence'&&relatedFields(field).some(other=>other.type==='insert-code'&&other.saved.value!==null));
 }
+function flowChoiceLabel(name,value){
+  if(name.startsWith('$property-presence:'))return value==='$included'?'셀 포함 / Undo':'셀 삭제';
+  if(name.startsWith('$property-insert:')){
+    if(value==='$unconnected')return '셀 없음 / 삭제';
+    try{const n=JSON.parse(value),label={property:'읽기','property-set':'쓰기','property-ref':'참조'}[n.kind]||n.kind;
+      return label+' · '+shortName(n.propertyOwner)+'.'+n.field+' · '+n.signature.return+' · '+n.arguments.target.input+(n.arguments.value?' ← '+n.arguments.value.input:'');
+    }catch{}
+  }
+  if(name.startsWith('$property-binding:')){try{const n=JSON.parse(value);return n.input?'함수 입력 · '+n.input:value}catch{}}
+  return value==='$unconnected'?'연결 없음':value;
+}
 function currentBasis(field){
   return relatedFields(field).map(other=>({id:field.row.id,field:other.name,version:other.saved.version}));
 }
@@ -1394,8 +1405,8 @@ function addField(row,name,saved){
   }
   if(saved.type==='execution-enum-edit')label.textContent='실행 enum 정의 + C# 본문 명시 재적용 · '+name.slice('$execution-enum:'.length);
   if(saved.type==='route'){
-    label.textContent=name.startsWith('$property-binding:')?'속성 입력 연결 · '+name.slice('$property-binding:'.length):'실행 연결 · '+name.slice('$route:'.length);
-    for(const destination of saved.choices||[])input.append(new Option(destination==='$unconnected'?'연결 없음':destination,destination));
+    label.textContent=name.startsWith('$property-binding:')?'속성 입력 연결 · '+name.slice('$property-binding:'.length):name.startsWith('$property-insert:')?'속성 셀 생성 / 삭제 / Undo · '+name.slice('$property-insert:'.length):name.startsWith('$property-presence:')?'속성 셀 삭제 / Undo · '+name.slice('$property-presence:'.length):'실행 연결 · '+name.slice('$route:'.length);
+    for(const destination of saved.choices||[])input.append(new Option(flowChoiceLabel(name,destination),destination));
   }
   if(saved.type==='local-presence'){label.textContent='로컬 저장소 · '+name.slice('$local-presence:'.length);input.append(new Option('포함 / Undo','true'),new Option('삭제','false'))}
   else if(saved.type==='cell-presence'){label.textContent='셀 존재 · '+name.slice('cell:presence:'.length);input.append(new Option('셀 포함 / Undo','true'),new Option('셀 삭제','false'))}
@@ -2267,7 +2278,7 @@ function renderBlueprint(row,force=false){
       const edgeItem=container('edge:'+path+'|'+edge.from+'|'+edge.port+'|'+edge.to+'|'+index,'edge');
       edgeItem.box.dataset.from=qualify(edge.from);edgeItem.box.dataset.to=qualify(edge.to);edgeItem.box.dataset.port=edge.port;
       edgeItem.text.textContent=String(edge.port)+' → '+String(edge.to);edgeItem.pins.textContent='';
-      arrangeChildren(edgeItem.controls,[take('insert:'+qualify(edge.from)+':'+qualify(edge.to)),take('$route:'+key+':'+edge.port)].filter(Boolean));
+      arrangeChildren(edgeItem.controls,[take('insert:'+qualify(edge.from)+':'+qualify(edge.to)),take('$route:'+key+':'+edge.port),take('$property-insert:'+qualify(edge.from)+':'+qualify(edge.to))].filter(Boolean));
       arrangeChildren(edgeItem.children,[]);return edgeItem.box;
     }
     function renderNode(node,omittedPorts=new Set()){
@@ -2338,7 +2349,7 @@ function renderBlueprint(row,force=false){
       // just because a peer confirmed a data binding in the same graph.
       if(!valueArgs.length)item.inputs.textContent='입력 없음';else{if(item.inputs.firstChild?.nodeType===Node.TEXT_NODE)item.inputs.textContent='';arrangeChildren(item.inputs,inputItems)}
       if(!pins.length)item.outputs.textContent='실행';else{if(item.outputs.firstChild?.nodeType===Node.TEXT_NODE)item.outputs.textContent='';arrangeChildren(item.outputs,outputItems)}
-      const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name),...args.map(arg=>'$property-binding:'+key+':'+arg.name)];
+      const names=['node:'+key,'cell:presence:'+key,'$execution-enum:'+key,'$set-binding:'+key,...args.map(arg=>'arg:'+key+':'+arg.name),...args.map(arg=>'$property-binding:'+key+':'+arg.name),'$property-presence:'+key,...[...row.fields].filter(([name,field])=>name.startsWith('$property-insert:')&&field.saved.lifecycleNode===key).map(([name])=>name)];
       if(node.kind==='export'&&node.output)names.push('$output-binding:'+node.output);
       arrangeChildren(item.controls,names.map(take).filter(Boolean));
       arrangeChildren(item.children,node.kind==='graph'&&node.graph?scope(node.graph,key,depth+1):[]);item.applyCollapse();
@@ -3787,7 +3798,7 @@ function handle(event){
       const field=row.fields.get(item.field);
       if(field?.type==='route'){
         const selected=field.input.value;
-        field.input.replaceChildren(...item.choices.map(value=>new Option(value==='$unconnected'?'연결 없음':value,value)));
+        field.input.replaceChildren(...item.choices.map(value=>new Option(flowChoiceLabel(item.field,value),value)));
         if(field.dirty&&!item.choices.includes(selected)){const old=new Option(selected+' (사용 불가)',selected);old.disabled=true;field.input.append(old)}
         if(field.dirty)field.input.value=selected;
       }

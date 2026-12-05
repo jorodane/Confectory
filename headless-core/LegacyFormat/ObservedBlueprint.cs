@@ -20,6 +20,11 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     public IReadOnlyDictionary<string,string>? NativePropertyImports { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public JsonObject? NativePropertyContracts { get; init; }
+    public static bool SupportedPropertyField(JsonNode field)=>
+        field["supported"]?.GetValue<bool>()==true&&field["clrType"] is JsonValue&&
+        field["cardinality"]?.ToString() is "single" or "multiple"&&
+        (field["kind"]?.ToString()=="general"&&field["type"]?.ToString() is "int" or "long" or "bool" or "string"||
+         field["kind"]?.ToString()=="compound"&&field["nativeStruct"] is JsonObject);
     public static bool PropertyProfile(string? profile)=>profile is FeatureBlueprint.PropertyProfile or FeatureBlueprint.PropertySetProfile or FeatureBlueprint.PropertyRefProfile;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsPropertyGraph=>NativePropertyContracts is not null;
