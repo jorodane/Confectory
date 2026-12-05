@@ -1509,3 +1509,21 @@ never controls the color. No fixture-injected production incident.
   at admission. Declaration compound/array data edits remain separate
   from runtime values. Integrated compound Set deletion/Undo restores
   actual runtime output and source-offline Build consumes the receipt.
+
+- `native-property-scope`: actual native private graph beneath a
+  composite with nested bool branch; new property Set at the
+  branch's true edge retains native port, deletion and exact
+  restored graph; new read and ref cells in private edges; typed
+  output-pin selection to the actual consuming value/ref arguments,
+  unrelated scope not offered, value read not offered for ref;
+  local peer same-target rebuttal and consumed-cell deletion
+  rejection; explicit Run 3021/7071 demonstrating alternate
+  instance identity and the untaken branch; grouped cell/edge
+  restoration with latest input binding and source-offline replay.
+- `native-property-references`: original native ObjectModel single
+  and multiple live reference fields, exact instance/array identity,
+  wrong schema rejected at admission and wrong runtime values
+  rejected without replacing storage. A known compatible reference
+  property output selected from actual browser pin changes the
+  property receiver and explicit native Run from health 10 to 70.
+  No static declaration ID treated as a runtime handle.

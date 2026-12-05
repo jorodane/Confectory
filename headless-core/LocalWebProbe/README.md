@@ -5775,3 +5775,55 @@ or topology changes that require schema/owner/pack migration are
 diagnosed as `property_contract_migration_required`; no automatic
 contract migration is inferred. Existing native final Build performs
 independent descriptor validation on the reconstructed current graph.
+
+#### Private property scopes, branching and native output connections
+
+The subsequent property editor uses the existing BlueprintTree
+qualified node scope, not bare local IDs or source/JSON positions.
+An eligible original next/boolean branch/case/default edge reserves
+one deterministic property cell identity in its owning scope.
+The candidate retains the exact incoming execution port and native
+branch ownership, and uses only that private graph's signature for
+available input bindings. Removal and Undo restore that same scoped
+node, branch port, ordered edges and latest confirmed bindings.
+Pure native lowering of the affected graph still proves execution
+order and types. Existing consumers block removal until explicitly
+detached; no implicit rewiring or conversion. The focused runtime
+fixture verifies a nested boolean branch, including the untaken
+branch; native enum case/default candidates use the same validation
+but do not constitute a separate new runtime test of every enum form.
+
+New and existing native property outputs are selectable by exactly
+typed property/consumer argument targets in the same graph scope.
+The native lowerer verifies dominance and ref mode (a value snapshot
+is not a live ref cell). The output pin menu displays only currently
+admitted candidates; choosing one creates a local draft, never an
+automatic Save. Scope-qualified binding and lifecycle dependencies
+are target-only before negotiation. Explicit Save of a valid binding
+reprojects the current graph and available controls. An incompatible
+or consumed-cell removal reports a graph dependency error without
+changing the confirmed graph. Bounded editor admission limits the
+graph to 32 native nodes, 16 nodes/32 edges per authorable scope,
+64 potential argument/lifecycle targets and a bounded candidate
+verification budget. Larger/unsupported scopes retain the existing
+read/source presentation without inferred editing.
+
+Native single/multiple live reference fields are now also admitted
+for Read/Set, using the original ObjectModel object-handle/array
+contract (distinct from serialized declaration references and
+generated Information value/reference types). A property output
+with a known reference schema is not offered to a receiver that
+cannot use that schema; for a reference-valued setter the known
+source and destination schema and cardinality must match. Existing
+imported native connections receive the same check. An explicit
+generic object input still needs the original ObjectModel actual
+instance/owner/field/schema check at execution; no compile-time
+claim that all object handles denote a concrete owner. Actual
+runtime identities and arrays are preserved, not copied/recreated
+from declaration data. Mutable RefCell stays limited to the
+native bool/int/long scalar storage contract.
+
+Arbitrary cross-scope output transfer, moving/copying authored
+cells between scopes, unrestricted branch topology, enum/function
+live value fields, and automatic schema/owner/pack migration
+remain outside this slice.
