@@ -1881,3 +1881,20 @@ including multi-window/menu/popup details; richer resource presentation
 and reference controls only where native contracts exist. Prefer these
 real user-facing gaps over speculative mod loader or authorization
 policy, which still require a separate user decision.
+
+Launch/Export implementation checkpoint
+`65ba5fea47c38b1e41c85b8485e829732620e0f3`.
+Focused `home-runtime-export`: 1 PASS, 61.2 s
+(`/tmp/confectory-native-approved-5e57bec7f4434de18942832686ddedbc`);
+the actual browser requests the approved resource revision, a later
+asset import remains live but is excluded from the earlier package,
+and unsaved Count=99 is preserved while the exported program prints
+confirmed Count=9. Exact path, stale revision and editor-credential
+refusals pass, with native restart and both preparation paths.
+Full uninterrupted Linux NativeAcceptance: **87 PASS**, 3508.3 s,
+evidence `/tmp/confectory-native-approved-2382a6e8575e43ed97feedf12a33ebdf`.
+Four win-x64 cross-builds succeeded (0 warnings/errors). Normal
+15/405-object audits: original source opens, compiler execve and
+project DLL opens 0; 226 B frames; median durable ack 9.15/8.25 ms,
+p95 850.1/1175.7 ms. No native Windows execution or old desktop
+visual claim. Publication remains pinned at `00ae4630`.
