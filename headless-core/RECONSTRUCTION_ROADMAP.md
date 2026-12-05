@@ -2083,3 +2083,37 @@ marked stale by later confirmed events, and explicitly refreshed;
 local drafts are not read or transmitted. No map state is kept by the
 server. Full legacy camera/drag layout and unknown authored reference
 discovery remain outstanding.
+
+Verified local implementation checkpoint
+`118a088f6f2dd98cf356c83d2c6423627108e275`.
+Final focused Linux Chromium:
+`instant-table` 1 PASS, 65.2 s
+(`/tmp/confectory-native-approved-a5d48ec5426440fbb65f216ae9823750`);
+`semantic-navigation` 1 PASS, 27.1 s
+(`/tmp/confectory-native-approved-75406c9d5c3a43d3968617c3faa281a7`).
+The actual browser tests cover same-target group rebuttal, preservation
+of both drafts, stale member refusal, disjoint scalar save concurrent
+with the group, exact single-frame integer/wide/reference commits,
+typed compound root and disjoint leaf editing, grouped structural
+refusal, target-only request and notification metadata, reader
+restrictions, restart, actual native Build and source-byte identity.
+Map tests verify separate classification/inheritance/containment edges,
+known direct and compound value-reference edges, reverse navigation,
+local close/reopen, stale explicit refresh, scoped endpoint refusal and
+source-offline replay.
+
+Final uninterrupted NativeAcceptance **89 PASS, 3421.3 s**, Linux,
+status and timing evidence:
+`/tmp/confectory-native-approved-fa17abce3dae49c3b5cbec4e3860a1f3/status.json`,
+`integrated-performance.json` in the same directory.
+The owned-process audit reports zero residual processes and no compiler,
+project DLL or original-source opens in ordinary single-field Save.
+NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+all cross-built win-x64 with zero warnings and errors; native Windows
+execution remains unverified. Integrated 15/405-object medians:
+warm reopen 4.95/4.95 ms, durable single-field ack 9.35/12.05 ms
+(p95 1433/1059.5 ms), peer visible 170.25/156.8 ms, frames 226 B.
+Initial admission 987.794/2242.363 ms; six parallel editable
+154.3/69.35 ms. Latency varies and this is not a table/map benchmark.
+Remote `work/current` independently verified unchanged at
+`00ae463030e3fe02cae2eb531e6a45b9614452f0`; no push.
