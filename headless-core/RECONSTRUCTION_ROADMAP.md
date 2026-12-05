@@ -1964,3 +1964,15 @@ project scan, source persist coupling, or compile. Unsettled locks
 disable menu choices until the existing confirmation resolves.
 Original reference source and documented v821 behavior guide this
 slice; exact attachment graphics and Windows native remain unverified.
+
+Implementation checkpoint `fc73c6c92e0e64723a38c528e863a1aa530b70bc`.
+Focused final seven sections all passed: imported-control-flow 74.5 s,
+native-branch 65.8 s, flow-routes 220.3 s, execution-enum-lifecycle
+104.7 s, typed-calls 45.1 s, floating-blueprint 32.4 s, finder-context
+70.9 s. Full uninterrupted NativeAcceptance **88 PASS**, 3257.0 s,
+evidence `/tmp/confectory-native-approved-854ba74bcb1b4b168f3af4564a3efea0`.
+Four win-x64 cross-builds 0 warnings/errors. Linux ordinary-save
+audit reports 0 original source opens/compiler execve/project DLL
+opens; 226 B frames, median durable acknowledgement 7.50/11.45 ms
+(15/405), p95 1579.8/823 ms. This is not a Windows run or pixel match.
+Remote `work/current` read-back remains `00ae4630`.
