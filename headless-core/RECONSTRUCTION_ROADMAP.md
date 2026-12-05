@@ -4701,3 +4701,97 @@ The prepared v2 bundle remains in the isolated workspace at
 `/workspace/confectory-form-view-bundle-1796513547` with the digest
 above; it has not been deployed or published. Remote `work/current`
 was independently compared and is identical to `00ae4630`.
+
+### InstantTable — actual native versioned schema projection
+
+The existing browser InstantTable from `ac0a729a` / `2370810b`
+keeps its canonical documents, explicit multi-selection, field keys,
+personal widths/order, search/sort/fill, dependency-coupled group Save
+and history-derived Undo. The explicitly prepared v3 native bundle now
+also links the original `Confectory.InstantTable` Create, Definition,
+Poll, SnapshotVersioned and Close provider bodies. The exact plan
+refuses the old source-writing EditCellsVersioned/SetCell/Fill/Confirm
+and all unrelated providers. The local read-only adapter binds the
+native Inspect/DescribeSchema roles to exact already authorized
+canonical browser projection envelopes, not declaration source.
+
+Actual named paths come from the confirmed typed catalog (including
+root/compound member paths), exact value text from the existing
+canonical transport; native SnapshotVersioned builds the cell receipt
+and verifies its borrowed local row observations. Values never pass
+through JS Number for Int64 or structured raw text. The native
+`textHash` / `viewHash` refer only to the browser projection and
+its local observation revision, never to physical source or journal
+authority. Unknown origins are not made up, schema origin metadata
+is visibility filtered. Same native path with distinct canonical
+contracts falls back rather than aliasing; unavailable fields are
+not fabricated. Pending grouped projection and permission changes
+invalidate the native cell display basis. The previous value display
+and canonical validation remain usable if the renderer is unavailable.
+
+The actual confirmed cell label and explicit confirmed-value search
+reuse native snapshot `cellInfo.valueJson`, while the existing ID
+search and exact sorting retain their consumer policy. Native
+Definition's request field is opaque (no invented native query
+interpreter). The native adapter does not receive unsaved values:
+only confirmed selected values and a local dirty flag. Changed
+selected row payloads are upserted locally, native Poll checks
+the subscriptions, and new SnapshotVersioned runs only on changed
+observations/definition. Filtering uses the cached textual projection.
+No per-cell compilation, network, source parse/write, other objects
+or new shared draft owner. Close, restore, authorization withdrawal
+and grouped journal Save/Undo are independent of the native table.
+The word "local" here means the browser runtime; no draft is sent to
+the server. Actual per-row/native snapshot scaling beyond bounded
+64-row/16-column contract is not a new performance claim.
+
+Explicit v3 BrowserWasm preparation: 195 resources, 29,159,466 bytes;
+digest `981179b44db329984d1d1d44f80f4dbcaf83731a883714914b0fb677ae16e58b`.
+The first actual approved InstantTable workflow passed 2 PASS /
+82.5s with seven descendants reaped and zero remaining. It includes
+exact wide numeric tokens (including Int64.MaxValue), reference and
+compound path values (root and member), cached value filtering,
+source-offline restart and native approval withdrawal, read-only
+role, complete existing atomic root/member-group Save/Undo regression,
+native Build/Run and ordinary source/compiler/project DLL trace
+absence. Evidence:
+`/tmp/confectory-native-approved-de7af214eaec4ffab7bb9a97b58ca548/status.json`.
+
+Remaining boundary: old source-workspace edit functions are not
+equivalent to canonical semantic transactions; they must stay
+unlinked unless a future exact semantic editing-port contract is
+established. No native arbitrary filters/computed columns, positional
+array member identity, arbitrary renderer execution or native Windows
+runtime claim.
+
+Final v3 focused verification: actual table scenario also covers
+heterogeneous row missing fields, exact atomic string arrays and
+Unicode confirmed-value filtering. 2 PASS / 43.3s, 9 reaped, zero
+remaining, `/tmp/confectory-native-approved-a8f75558a83e4ec4bf70d6a976b5d4cf/status.json`.
+The existing actual ElementView/BaseUI scenario with the v3 bundle
+passed 2 PASS / 55.3s, 12 reaped, zero remaining
+(`/tmp/confectory-native-approved-276aef35d5a34eb98abd70721e49b5c5/status.json`).
+Without the bundle ordinary InstantTable passed 1 PASS / 36.4s,
+8 reaped, zero remaining
+(`/tmp/confectory-native-approved-1eafad0dd79e43d09f3ef38edc97381d/status.json`).
+The earlier extended scenario failed only to click an already disabled
+empty Finder-selection reset on reconnect; it now invokes that reset
+only when required. No product write was changed to fix the fixture.
+
+### Release verification boundary
+
+The owner has now reported the targeted native Windows
+`semantic-relationships` rerun on the pinned public **00ae4630**
+milestone: 1 PASS / 57.2s using actual Edge, including native semantic
+use/contain add/remove/restore, legal use cycles, refused
+containment/inheritance cycles, target-only peer drafts, independent
+commit, restart and Build. This releases the publish hold. It is not
+Windows verification of the subsequently restored features.
+
+The earlier uninterrupted 120-PASS full Linux result applies to
+product/test revision `524e5938` only. Native declaration bundles,
+closed contract permutation extension, BaseUI form layout integration
+and InstantTable v3 are subsequent focused-tested increments, with
+their individual evidence above. No new cumulative run is implied by
+adding their PASS counts. The prior full run required 73m08s; focused
+integration and platform cross-build are separately reported below.

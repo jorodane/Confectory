@@ -230,3 +230,17 @@ confirmed Save. No per-window compilation, user-defined code loading,
 source access or model duplication; private placement and close/restore
 remain local. Arbitrary composed native control modules, generalized
 pack renderer ABI and native Windows/IME verification remain incomplete.
+
+**Approved native InstantTable projection (partial):** the v3 client
+bundle additionally invokes the original native InstantTable
+Create/Definition/Poll/SnapshotVersioned/Close on bounded explicitly
+selected authorized rows. A browser-local adapter supplies exact
+canonical confirmed schema paths, typed datum text and visibility
+filtered metadata. Actual native `cellInfo.valueJson` backs the
+confirmed display and optional value filter; wide numerics are never
+converted to JS Number. Existing shared drafts, typed edits, group
+Save/rebuttal/Undo are authoritative and unchanged. No old
+source-writing table providers, arbitrary filters/computed columns,
+browser-provided execution, direct source Save or positional array
+journal targets are admitted. Snapshot hashes refer to local observed
+projection only. Native Windows execution remains unverified.

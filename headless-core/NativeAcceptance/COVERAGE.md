@@ -1759,3 +1759,30 @@ Final focused Linux run with the v2 bundle: **2 PASS / 88.8s**,
 `/tmp/confectory-native-approved-eac556678e614ff1b7c3d174b833e730/status.json`.
 Windows native runtime, general arbitrary custom pack widgets and
 complete cumulative regression are not verified by this run.
+
+#### Actual InstantTable v3 native projection
+
+`instant-table` retains its entire prior canonical multi-row, compound
+and grouped Save/Undo scenario. With both exact renderer approval
+variables set, the same scenario explicitly verifies native
+Create/Definition/Poll/SnapshotVersioned/Close output, exact Int64
+text, typed reference, root/member and atomic array paths, missing
+heterogeneous schema fields, Unicode confirmed-value filter using the
+cached receipt, no local draft value transmission, reader refusal,
+source-offline restart and approval withdrawal. All mutations still
+use the original canonical semantic journal. Without a bundle the
+ordinary table scenario runs without counting optional native
+execution as verified.
+
+Final Linux focused results:
+- actual InstantTable with v3 bundle: 2 PASS / 43.3s, 9 reaped, zero
+  remaining, `/tmp/confectory-native-approved-a8f75558a83e4ec4bf70d6a976b5d4cf/status.json`;
+- actual prior ElementView/BaseUI regression with the same v3 bundle:
+  2 PASS / 55.3s, 12 reaped, zero remaining,
+  `/tmp/confectory-native-approved-276aef35d5a34eb98abd70721e49b5c5/status.json`;
+- ordinary InstantTable without bundle: 1 PASS / 36.4s, 8 reaped,
+  zero remaining,
+  `/tmp/confectory-native-approved-1eafad0dd79e43d09f3ef38edc97381d/status.json`.
+One earlier extended fixture timed out on an already-disabled clear
+selection after reconnect (empty Finder selection); the test now
+clears only when required, and the full focused rerun passed.

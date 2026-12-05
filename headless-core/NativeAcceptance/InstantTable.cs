@@ -9,11 +9,11 @@ sealed partial class Scenarios
         await tools.Emit(source);
         Append(source,"project.cproj","element TablePayload schema \"table-payload.celem\";");
         Write(source,"table-payload.celem",$"schema {Id("TablePayload")} {{ field Label single general string; field Flag single general bool; field Link single reference {Id("BaseSchema")}; }}");
-        Append(source,"pair-schema.celem",$"field Wide single general long; field Link single reference {Id("BaseSchema")}; field Payload single compound {Id("TablePayload")};");
+        Append(source,"pair-schema.celem",$"field Wide single general long; field Link single reference {Id("BaseSchema")}; field Payload single compound {Id("TablePayload")}; field Labels multiple general string;");
         Append(source,"anchorone.celem",$"data Link = {Id("Base")}; data Payload = {{ Label = \"initial-one\"; Flag = false; Link = {Id("Base")}; }};");
         Append(source,"anchortwo.celem",$"data Link = {Id("Child")}; data Payload = {{ Label = \"initial-two\"; Flag = false; Link = {Id("Child")}; }};");
-        Append(source,"anchorone.celem","data Wide = 9007199254740993;");
-        Append(source,"anchortwo.celem","data Wide = 9007199254740992;");
+        Append(source,"anchorone.celem","data Wide = 9007199254740993; data Labels = [\"한글\", \"one\"];");
+        Append(source,"anchortwo.celem","data Wide = 9007199254740992; data Labels = [\"다른\", \"two\"];");
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         string E(string id)=>"document.querySelector("+J("#"+id)+")";
         string Row(string id)=>"document.querySelector("+J("[data-table-row='"+id+"']")+")";
@@ -309,6 +309,29 @@ sealed partial class Scenarios
         if(native)
         {
             await p.Wait("!connected");
+            // Same real multi-object table, now a heterogeneous schema row
+            // and an atomic array. The native projection must preserve the
+            // exact path and mark a missing field unavailable, not invent it.
+            await using(var server=await tools.Server(source,store,digest,resume:true,trace:true,port:port))
+            {
+                await p.Login(server.Token("writerA"));await p.Wait("tableState.open&&!tableState.loading&&nativeInstantTable?.handle",120);
+                await p.Click(E("table-close"));if((await p.Eval("finderSelection.size")).I()>0)await p.Click(E("selection-clear"));
+                string other=Id("Other");
+                foreach(var id in new[]{one,other})
+                {
+                    await p.Fill(E("catalog-search"),id.Split("::")[1]);
+                    await p.Click("document.querySelector("+J("[data-select-id='"+id+"']")+")");
+                }
+                await p.Click(E("table-open"));
+                await p.Wait("tableState.open&&!tableState.loading&&tableState.ids.includes("+J(one)+")&&tableState.ids.includes("+J(other)+")");
+                await Column(p,"$data:Labels");
+                await p.Wait(NativeCell(one,"Labels")+"?.state==='present'&&sameTypedText("+NativeCell(one,"Labels")+".valueJson,"+J(J(new[]{"한글","one"}))+")");
+                await p.Wait(NativeCell(other,"Count")+"?.state==='field-unavailable'&&"+NativeCell(other,"Count")+".writable===false");
+                await p.Click(E("table-value-filter"));await p.Fill(E("table-query"),"한글");
+                await p.Wait(E("table-body")+".children.length===1&&"+E("table-body")+".firstElementChild.dataset.tableRow==="+J(one));
+                await p.Fill(E("table-query"),"");await p.Click(E("table-value-filter"));
+            }
+            await p.Wait("!connected");
             string bundle=Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE")!;
             Environment.SetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE",null);
             ProbeServer without;
@@ -336,7 +359,7 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        if(native)pass("actual approved InstantTable native Create/Definition/Poll/SnapshotVersioned/Close: exact confirmed wide values, nominal reference and compound paths, value filtering without reads, readonly and approval withdrawal, same grouped journal and source-offline restore");
+        if(native)pass("actual approved InstantTable native Create/Definition/Poll/SnapshotVersioned/Close: exact confirmed wide values, nominal reference, compound paths, atomic array and missing incompatible column, Unicode value filtering without reads, readonly and approval withdrawal, same grouped journal and source-offline restore");
         pass("native borrowed InstantTable explicit rows and typed columns, exact long sorting, same object drafts, stale/invalid atomic local fill and target-only rebuttal, hidden selection, atomic multi-row scalar/reference and complete native root/member plans, dependency rebuttal/invalid group refusal, authoritative atomic group inverse with disjoint edit and source-offline replay/stale rejection, typed reference and independent compound leaf edits, reader denial, local reopen/restart and native Build");
     }
 }

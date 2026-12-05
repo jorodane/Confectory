@@ -6248,7 +6248,7 @@ verified native View parity. The regular Windows/Linux host build
 does not require the workload.
 
 **Approved native BaseUI form layouts (additional pack):** the same
-explicitly prepared v2 browser bundle now also links the original
+explicitly prepared browser bundle also links the original
 `Confectory.BaseUI::Grid` and `Confectory.BaseUI::Stack` pure layout
 functions. The fixed Builder plan verifies the precise providers and
 rejects all other BaseUI/RuntimeBase implementations. In a native View
@@ -6271,8 +6271,8 @@ Save, conflicts and confirmed revisions are still the same canonical model
 and field controls. Closing or switching a renderer restores its previous
 DOM placement and never closes another view/draft. If the bundle is absent,
 withdrawn, unsupported or over the native bounds, all canonical controls
-remain available with Universal layout. The old v1 receipt does not approve
-the changed v2 pack closure: prepare/approve the matching bundle once,
+remain available with Universal layout. The earlier v1/v2 receipts do not approve
+the current v3 pack closure: prepare/approve the matching bundle once,
 never per-window.
 
 The additional pack scenario runs within the existing
@@ -6282,6 +6282,52 @@ editing and another session, without external calls. Arbitrary custom
 View functions, module-owned live controls, native text/IME rendering and
 custom domain-specific projections need future explicit renderer/host
 contracts. They are not admitted by these selectors.
+
+**Approved native InstantTable schema projection:** the current v3
+renderer bundle includes the original native
+`Confectory.InstantTable::{Create,Definition,Poll,SnapshotVersioned,Close}`
+implementations alongside ElementView and BaseUI. The fixed build plan
+checks the exact five providers and a borrowed local read/schema
+projection adapter. The original source-dependent `Inspect` and
+`DescribeSchema` roles are bound only to locally prepared canonical
+projection envelopes. No source parser or source-writing provider is
+reached. A table-only authorized connection can prepare the bundle
+without any declared View. Earlier v1/v2 receipts do not approve it.
+
+Open the ordinary InstantTable through the existing Finder selection
+and add typed columns. With the v3 bundle explicitly approved, the
+native pack receives only the selected authorized rows and exact named
+schema paths (an array is still one atomic value). It returns rows,
+cell metadata, exact `valueJson` and unavailable states. The confirmed
+cell text and optional **확정 셀 값도 검색** filter borrow this native
+receipt. Search of row identity, selection, sorting and layout remain
+consumer-local policy; InstantTable's native `request` is opaque,
+not a claimed arbitrary query engine. Long numbers and nested JSON
+use exact textual values, never the parsed JavaScript numeric
+`cells` representation. Row snapshots/hashes describe the browser
+projection only; they are not physical source revisions, permission
+proof or commit tokens. Unknown schema/value origins are not invented.
+Incompatible same-path columns fall back to the ordinary table rather
+than being conflated.
+
+Actual edit controls, private drafts, fill, proposal/peer decisions,
+grouped atomic journal Save and Undo still use the existing canonical
+model. The old source-workspace `EditCellsVersioned`, `FillVersioned`,
+`SetCellAtVersion` and `Confirm` implementations are deliberately not
+linked: their source-text staging/publication authority is different
+from the confirmed semantic journal. No new save or model owner.
+Changed selected row snapshots are sent only to the browser's own
+native runtime; unchanged row payloads reuse the prior projection,
+and native Poll precedes a new selected-table snapshot. Closing or
+withdrawing approval releases native table resources, retaining the
+ordinary shared table.
+
+Use the same optional bundle preparation above, then run
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=instant-table`.
+The existing full table workflow additionally checks the actual native
+projection when both approval variables are supplied. Without the
+bundle, it verifies the ordinary non-native fallback, not native
+provider execution. No Python or extra editor-machine workload required.
 
 **Explicit Home Build cache:** Approved ordinary Build and finite Run
 reuse the legacy Builder's exact contract and eligible imported pack

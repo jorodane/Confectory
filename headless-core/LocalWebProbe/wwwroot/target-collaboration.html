@@ -4988,7 +4988,7 @@ function paintNativeInstantTable(plan,snapshot){
       if(!cell||typeof cell.valueJson!=='string'||!sameTypedText(cell.valueJson,basis.raw)||
          JSON.stringify(cell.path)!==JSON.stringify(column.path)||cell.writable!==!!basis.field.canWrite)
         throw Error('네이티브 셀 값 또는 경로 불일치');
-      cells.set(id+'\n'+column.key,{...basis,cell});
+      cells.set(id+'\n'+column.key,{...basis,cell:{...cell,searchText:typedCanonical(typedTree(cell.valueJson)).toLocaleLowerCase()}});
     }
   }
   nativeInstantTable.cells=cells;nativeInstantTable.snapshot=snapshot;
@@ -5140,7 +5140,7 @@ function compareTableRows(left,right,key){
 function tableVisibleRows(){
   const query=tableState.query.trim().toLocaleLowerCase();
   const ids=tableState.ids.filter(id=>!query||((catalogEntries.get(id)?.displayName||'')+' '+id).toLocaleLowerCase().includes(query)||
-    tableState.valueFilter&&tableState.columns.some(column=>{const field=tableField(id,column.key),cell=field&&nativeTableCell(field,column.key);return !!cell&&cell.state==='present'&&typedCanonical(typedTree(cell.valueJson)).toLocaleLowerCase().includes(query)}));
+    tableState.valueFilter&&tableState.columns.some(column=>{const field=tableField(id,column.key),cell=field&&nativeTableCell(field,column.key);return !!cell&&cell.state==='present'&&cell.searchText.includes(query)}));
   if(tableState.sort)ids.sort((a,b)=>compareTableRows(a,b,tableState.sort.key)*(tableState.sort.descending?-1:1));
   return ids;
 }
@@ -5178,7 +5178,7 @@ function renderTableMirror(mirror){
   if(!mirror.field)return;
   const {field,td,input,confirmed,state,actions}=mirror;
   td.dataset.dirty=String(field.dirty);const cell=mirror.nativeKey&&nativeTableCell(field,mirror.nativeKey);
-  if(cell){td.dataset.nativeTableCell=cell.state;confirmed.textContent=field.typedForm?field.confirmed.textContent+' · '+cell.valueJson:'확정값 '+cell.valueJson;confirmed.title=[cell.schemaOrigin,cell.valueOrigin].filter(Boolean).join(' · ')}
+  if(cell){td.dataset.nativeTableCell=cell.state;confirmed.textContent=field.typedForm?((field.saved.value?.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(cell.state==='unset'?'(미설정)':cell.valueJson)):'확정값 '+cell.valueJson;confirmed.title=[cell.schemaOrigin,cell.valueOrigin].filter(Boolean).join(' · ')}
   else{delete td.dataset.nativeTableCell;confirmed.textContent=field.confirmed.textContent;confirmed.removeAttribute('title')}
   state.textContent=field.state.textContent;
   if(input.tagName==='SELECT'&&input.innerHTML!==field.input.innerHTML)input.replaceChildren(...[...field.input.children].map(node=>node.cloneNode(true)));
