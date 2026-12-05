@@ -61,6 +61,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         public Project Project=>project;
         public TargetCollaborationProbe? State=>state;
         public PackPending? PendingPack{get;set;}
+        public ApprovedPackBuildCache.Request? BuildCache{get;set;}
+        public int BuildCacheGenerations{get;set;}
+        public bool ColdBuildAfterCacheFailure{get;set;}
         bool unlocked=project.CollaborationOwnerHash is null;
         public bool Unlocked{get{lock(gate)return unlocked;}}
         public void Unlock(string secret)
@@ -562,6 +565,23 @@ internal sealed class LocalProjectHome : IAsyncDisposable
         {
             var snapshot=job.Snapshot!;
             if(job.Frame){lock(job.Gate){job.Cancel.Token.ThrowIfCancellationRequested();job.FrameOwner=new OwnedFrameControl();}}
+            bool cacheEligible=!job.Export&&job.Context is null&&!job.Stage&&!job.Frame&&snapshot.Resources is null;
+            bool allowCache=cacheEligible&&!job.Slot.ColdBuildAfterCacheFailure;
+            if(cacheEligible)job.Slot.ColdBuildAfterCacheFailure=false;
+            var packCache=allowCache?job.Slot.BuildCache:null;
+            if(allowCache&&packCache is null&&job.Slot.BuildCacheGenerations<8)
+            {
+                packCache=new(Path.Combine(Path.GetTempPath(),"confectory-approved-pack-cache-"+Guid.NewGuid().ToString("N")),null);
+                job.Slot.BuildCacheGenerations++;
+            }
+            // Preserve uncertain old generations, but bound accumulation.
+            // Beyond the session limit use the existing isolated cold path.
+
+            // Only publish a reuse receipt from successful exact approved Build/Run.
+            // A failed or cancelled job leaves the prior evidence untouched and
+            // the next job builds with a fresh private cache.
+            if(cacheEligible)job.Slot.BuildCache=null;
+            if(packCache is not null)job.Slot.ColdBuildAfterCacheFailure=true;
             var result=job.Export
                 ?await Child(job,["--execute-home-runtime-export",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
                     job.Target,snapshot.Digest,job.SourceApproval??"-",job.ResourceRevision!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),JsonData.Digest(snapshot.Resources),job.ExportPath!],
@@ -573,6 +593,9 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 ?await Child(job,["--execute-home-run-snapshot-resources",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
                     job.Target,job.Frame?"frame":job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-",pictures.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),JsonData.Digest(pictures)],
                     JsonSerializer.Serialize(pictures,Web))
+                :packCache is not null
+                ?await Child(job,["--execute-home-build-cache",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
+                    job.Target,job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-",packCache.Root,packCache.PriorDigest??"-"])
                 :await Child(job,["--execute-home-run-snapshot",snapshot.Path,snapshot.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),snapshot.Approval,
                     job.Target,job.Stage?"stage":job.Frame?"frame":job.Execute?"run":"build",snapshot.Digest,job.SourceApproval??"-"]);
             job.Cancel.Token.ThrowIfCancellationRequested();
@@ -594,10 +617,17 @@ internal sealed class LocalProjectHome : IAsyncDisposable
                 if(receipt["context"]?.GetValue<string>()!=JsonData.Digest(job.Context))throw new InvalidDataException("Context receipt differs");
                 output+="\nResult: "+(receipt["contextResult"]?.ToJsonString()??"null");
             }
+            if(packCache is not null)
+            {
+                string? digest=receipt["buildCacheDigest"]?.GetValue<string>();
+                if(!Hex(digest))throw new InvalidDataException("Native pack cache receipt missing");
+                job.Slot.BuildCache=packCache with {PriorDigest=digest};
+                job.Slot.ColdBuildAfterCacheFailure=false;
+            }
             if(output.Length>65536)output=output[..65536]+"\n[output truncated]";
             Finish(job,"completed",job.Export?"Approved runtime export completed":job.Context is not null?"Approved context invocation completed":job.Execute?"Approved Build/Run completed":"Approved Build completed",output);
             // The exact private artifact path is host-only.
-            Console.WriteLine("HOME_RESULT "+JsonSerializer.Serialize(new{job=job.Id,revision=job.Revision,artifact=job.Export?receipt["package"]?.GetValue<string>():receipt["output"]?.GetValue<string>(),digest=job.Export?receipt["digest"]?.GetValue<string>():null}));
+            Console.WriteLine("HOME_RESULT "+JsonSerializer.Serialize(new{job=job.Id,revision=job.Revision,artifact=job.Export?receipt["package"]?.GetValue<string>():receipt["output"]?.GetValue<string>(),digest=job.Export?receipt["digest"]?.GetValue<string>():null,packCache=packCache?.Root}));
         }
         catch(OperationCanceledException){Finish(job,"cancelled","Cancelled");}
         catch(Exception error){Failure(job,error);}

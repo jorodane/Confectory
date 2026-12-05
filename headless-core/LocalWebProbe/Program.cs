@@ -50,6 +50,13 @@ if(args is ["--inspect-home-run-snapshot",var inspectStore,var inspectRevision,v
     OverlayBuild.InspectAuthored(inspectStore,inspected,inspectApproval,inspectSnapshot);
     return;
 }
+if(args is ["--execute-home-build-cache",var cacheStore,var cacheRevision,var cacheApproval,var cacheTarget,var cacheMode,var cacheSnapshot,var cacheSource,var cacheRoot,var cacheDigest]&&
+    long.TryParse(cacheRevision,out long cacheRev)&&cacheRev>=0&&cacheMode is "build" or "run")
+{
+    OverlayBuild.Reconstruct(cacheStore,cacheRev,cacheApproval,cacheMode=="run",cacheTarget,cacheSource=="-"?null:cacheSource,cacheSnapshot,
+        packCache:new(cacheRoot,cacheDigest=="-"?null:cacheDigest));
+    return;
+}
 if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,var executeApproval,var executeTarget,var executeMode,var executeSnapshot,var executeSource]&&
     long.TryParse(executeRevision,out long executing)&&executing>=0&&executeMode is "build" or "run" or "stage" or "frame")
 {

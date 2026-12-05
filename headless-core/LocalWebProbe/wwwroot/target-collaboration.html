@@ -3637,16 +3637,17 @@ function prepareNativeViews(){
   },0);
 }
 function loadNativeElementView(){
+  const compatible=()=>connected&&nativeElementViewAvailable&&!!nativeElementViewIdentity&&availableProjectViews().some(view=>elementViewMode(view.renderer));
+  if(!compatible())return Promise.reject(Error('승인된 네이티브 View 없음'));
   if(nativeElementViewRuntime)return Promise.resolve(nativeElementViewRuntime);
-  if(!connected||!nativeElementViewAvailable||!nativeElementViewIdentity)return Promise.reject(Error('승인된 네이티브 View 없음'));
   if(!nativeElementViewLoading){
     const identity=nativeElementViewIdentity;
     nativeViewPreparation='loading';
     nativeElementViewLoading=import('/renderer/elementview/'+identity+'/app.js').then(module=>{
-      if(!connected||!nativeElementViewAvailable||identity!==nativeElementViewIdentity)throw Error('승인된 View 버전 변경');
+      if(!compatible()||identity!==nativeElementViewIdentity)throw Error('승인된 View 버전 변경');
       return module.connect();
     }).then(runtime=>{
-      if(!connected||!nativeElementViewAvailable||identity!==nativeElementViewIdentity){runtime.close();throw Error('승인된 View 버전 변경')}
+      if(!compatible()||identity!==nativeElementViewIdentity){runtime.close();throw Error('승인된 View 버전 변경')}
       nativeViewPreparation='ready';return nativeElementViewRuntime=runtime;
     }).catch(error=>{if(identity===nativeElementViewIdentity)nativeElementViewLoading=null;throw error});
   }

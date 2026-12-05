@@ -6246,3 +6246,16 @@ The cumulative harness explicitly reports this optional section as
 SKIP when there is no prepared bundle; it must not be counted as
 verified native View parity. The regular Windows/Linux host build
 does not require the workload.
+
+**Explicit Home Build cache:** Approved ordinary Build and finite Run
+reuse the legacy Builder's exact contract and eligible imported pack
+implementation artifacts within a host/project session. This does not
+change Save, the approval prompt, or the confirmed revision selected
+for the job. Only disjoint captured registered pack sources can use
+stable private source capsules; local/root authored bodies still
+compile from an isolated revision directory. A changed cache is
+rejected and the next separately approved Build runs cold. No reuse
+across server restart, and no automatic deletion of uncertain cache
+evidence. Stage, Frame, resource-bound and export/context execution
+retain their existing isolated path. Native Windows runtime needs
+verification; cross-build alone is not that verification.

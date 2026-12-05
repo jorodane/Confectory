@@ -213,8 +213,10 @@ internal static class OverlayBuild
         File.WriteAllBytes(path,reconstructed);files[path]=reconstructed;
     }
 
-    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false)
+    public static void Reconstruct(string store, long revision, string? approval = null, bool execute = true, string target = "portable", string? sourceApproval = null,string? snapshotApproval=null,ContextInvocation? context=null,bool interactiveStage=false,string? packageDirectory=null,long? resourceRevision=null,LegacyResourceSnapshot.Request? legacyResources=null,string? runtimeDirectory=null,ManagedResourceLedger.ExportCopy? approvedResources=null,bool interactiveFrame=false,ApprovedPackBuildCache.Request? packCache=null)
     {
+        if(packCache is not null&&(snapshotApproval is null||context is not null||interactiveStage||interactiveFrame||packageDirectory is not null||runtimeDirectory is not null||approvedResources is not null))
+            throw new InvalidDataException("Explicit approved ordinary native Build cache required");
         if(interactiveFrame&&(snapshotApproval is null||!execute||interactiveStage||context is not null||
             target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":"")))
             throw new InvalidDataException("Explicit approved native desktop frame snapshot required");
@@ -644,7 +646,10 @@ internal static class OverlayBuild
                 if(snapshotApproval is null||!execute||context is not null)throw new InvalidDataException("Explicit approved Stage snapshot required");
                 RequireStageInteractive(snapshot.Registry!,target,ReadCaptured);
             }
-            var report = new Builder(manifest, target).Build("");
+            using var cache=packCache is null?null:new ApprovedPackBuildCache(packCache);
+            string compileManifest=cache?.Prepare(manifest,snapshot.Registry!,files)??manifest;
+            var report = new Builder(compileManifest,target,cache?.Artifacts,cache?.Artifacts).Build("");
+            string? buildCacheDigest=cache?.Verify();
             VerifyFiles();
             if(runtimeDirectory is not null)
             {
@@ -678,7 +683,8 @@ internal static class OverlayBuild
                 }
                 VerifyFiles();
             }
-            var receipt = new { identity, revision, count, approval = inputs.Approval, sourceApproval, target, executed = execute, stdout, output = root,
+            if(cache is not null&&cache.Verify()!=buildCacheDigest)throw new IOException("Approved pack cache changed after Build");
+            var receipt = new { identity, revision, count, approval = inputs.Approval, sourceApproval, target, executed = execute, stdout, output = root,buildCacheDigest,
                 report = report.DeepClone(), reconstructedSourceRevision = snapshot.Snapshot.Revision, resourceRevision=attachedPictures?resourceCopy!.Revision:(long?)null,resourceDigest=attachedPictures?JsonData.Digest(resourceCopy):null };
             string json = JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             File.WriteAllText(Path.Combine(root, "reconstruction-receipt.json"), json);

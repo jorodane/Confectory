@@ -93,8 +93,13 @@ sealed partial class Scenarios
             string old=await Prepare(p,host,2,"1");var oldReview=pendingReview!;
             await Import(host,"second",2);
             await p.Wait("editors.get('sample').info.revision===3&&editors.get('sample').settings?.packs.filter(p=>p.namespace.startsWith('Local.Graph')&&p.version==='2').length===3");
-            await RunGraph(p,host,old,oldReview,"1","12");
-            string current=await Prepare(p,host,3,"2");await RunGraph(p,host,current,pendingReview!,"2","16");
+            var oldReport=await RunGraph(p,host,old,oldReview,"1","12");
+            string current=await Prepare(p,host,3,"2");var currentReport=await RunGraph(p,host,current,pendingReview!,"2","16");
+            string warm=await Prepare(p,host,3,"2");var warmReport=await RunGraph(p,host,warm,pendingReview!,"2","16");
+            foreach(var stat in new[]{oldReport,currentReport})
+                That(stat["compiledPacks"]!.AsArray().Select(x=>x.S()).ToHashSet().SetEquals([app,math,leaf]),"Changed native pack graph did not compile selected new implementations");
+            That(warmReport["reusedPacks"]!.AsArray().Select(x=>x.S()).ToHashSet().SetEquals([app,math,leaf])&&warmReport["compiledPacks"]!.AsArray().Count==0&&
+                warmReport["targetInvocations"]!["compile-pack"] is null,"Warm native three-pack graph still invoked pack compiler");
             That(Frames(store).Count==3&&Frames(store).All(frame=>frame.Commit["Changes"]!.AsArray().Count==1),"Graph version not atomic");
             Same(source,original);foreach(var row in allOriginals)Same(row.Key,row.Value);
         }
@@ -108,7 +113,7 @@ sealed partial class Scenarios
         }
         pass("native local explicit transitive dependency graph capture/version replacement, missing/version/cycle/contract/reuse refusal, exact prepared old and new Build/Run, read-only catalog and offline replay");
 
-        async Task RunGraph(Page page,HomeHost host,string id,JsonNode review,string version,string output)
+        async Task<JsonNode> RunGraph(Page page,HomeHost host,string id,JsonNode review,string version,string output)
         {
             await host.Command("approve "+id+" "+review["approval"].S());
             await page.Wait("editors.get(selected).jobs.some(j=>j.id==="+J(id)+"&&['completed','failed','cancelled'].includes(j.state))",120);
@@ -120,6 +125,7 @@ sealed partial class Scenarios
                 manifest.Contains("dependency "+app+" version "+J(version)+";",StringComparison.Ordinal)&&
                 !manifest.Contains("dependency "+math+" ",StringComparison.Ordinal)&&
                 new[]{app,math,leaf}.All(ns=>manifest.Contains("registry "+ns+" ",StringComparison.Ordinal)),"Materialized graph registration differs");
+            return Parse(File.ReadAllText(Path.Combine(artifact,"reconstruction-receipt.json")))["report"]!["statistics"]!;
         }
     }
 }

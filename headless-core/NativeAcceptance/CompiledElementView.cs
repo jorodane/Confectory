@@ -78,14 +78,14 @@ sealed partial class Scenarios
             await p.Button(obj,"Count","초안 취소");await p.Confirm(obj,"Count",3);
             await p.ThrottleNetwork(-1);await p.Wait("nativeViewPreparation==='ready'&&nativeElementViewRuntime&&nativeViewCall('stats').views===0",120);
             coldMs=preparing.Elapsed.TotalMilliseconds;
-            await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
             That((await p.Eval("nativeElementViewAvailable"))!.GetValue<bool>(),"Approved native renderer not admitted");
             That((await p.Eval("(async()=>{const r=await fetch('/renderer/elementview/"+new string('0',64)+"/app.js');return r.status})()")).I()==404,"Stale renderer identity served");
-            That((await limited.Eval("projectViews.length===0&&nativeElementViews.size===0&&nativeElementViewRuntime===null&&nativeViewPreparation==='idle'"))!.GetValue<bool>(),"Limited role received unauthorized native projection");
             // Warm loading is explicit local static module startup; no
             // project source / compilation or renderer instance endpoint.
             var timing=Stopwatch.StartNew();first=await OpenView(p,card);preparedFirstMs=timing.Elapsed.TotalMilliseconds;
             rendererBytes=(await p.Eval("performance.getEntriesByType('resource').filter(e=>e.name.includes('/renderer/elementview/'+nativeElementViewIdentity+'/')).reduce((n,e)=>n+e.transferSize,0)")).I();
+            await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
+            That((await limited.Eval("projectViews.length===0&&nativeElementViews.size===0&&nativeElementViewRuntime===null&&nativeViewPreparation==='idle'"))!.GetValue<bool>(),"Limited role received unauthorized native projection");
             string qv=await OpenView(q,card);string rv=await OpenView(r,card);
             That((await p.Eval("nativeViewCall('stats').browser===true&&nativeViewCall('stats').views===1"))!.GetValue<bool>(),"Actual WASM managed ElementView runtime missing");
             That((await p.Eval("performance.getEntriesByType('resource').some(e=>e.name.includes('/renderer/elementview/')&&e.name.endsWith('.wasm'))"))!.GetValue<bool>(),"Browser did not load actual WASM runtime");

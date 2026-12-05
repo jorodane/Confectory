@@ -3802,3 +3802,55 @@ Exact implementation checkpoint `562e4ea1eab2e9eed80fb319159b6a6b4ea5bb3b`:
   bundle copy verified by the ordinary SDK without wasm-tools.
 - Remote `work/current` confirmed identical to
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`; local-only commits.
+
+#### Approved ElementView preparation and native pack cache (B04/B10, A09)
+
+The browser schedules the optional precompiled ElementView module after
+the authorized catalog is available and the workspace is usable. It
+does not await the WASM setup in Connect or ordinary window opening.
+A compatible authorized View is required before starting and before
+initializing the downloaded module, and availability/identity is checked
+again on completion. An unavailable module leaves canonical property
+editing available. No synthetic native View is created in advance;
+windows use the already-prepared module and their own real native handles.
+This is asynchronous preparation in the same browser context, not a
+claim that every main-thread WASM startup phase is free of CPU stalls.
+The measured 29 MB static runtime bundle is unchanged.
+
+The approved ordinary Home Build / finite Run of a confirmed revision
+now uses the existing native Builder contract and imported implementation
+cache seam. At an explicit approved job only, independently reconstructed
+and validated disjoint registered pack trees are copied from captured
+bytes to private stable content-addressed source capsules. A separate
+compile-only manifest changes only their registry locators; original
+reconstructed native manifest and source files remain intact. This
+preserves the actual generated C# `#line` path (and thus CallerFilePath),
+rather than normalizing semantically meaningful compiler inputs.
+The original Planner, target fingerprint, contract grouping, generated
+C# bytes, selected Blueprint input proof and native artifact integrity
+checks still control selection and cache keys. Root-authored C# remains
+in its distinct job directory and conservatively recompiles; this is
+not complete root-pack or full-link reuse.
+
+One current cache receipt per project slot is held in host memory;
+its exact prior file identity/metadata/bytes and tree are independently
+observed at the next approved Build. The private cooperating writer
+lease and root permissions are enforced using Linux/Windows native
+helpers. The current accepted pack source bytes are verified before
+and after compilation; prior cache entries may not be silently
+replaced; the produced evidence is checked again before receipt
+publication (including after finite Run). A failed/changed/ambiguous
+cache never becomes the current receipt; a subsequent separately
+approved job uses the existing cold path. At most eight fresh cache
+roots per host/project session, each observed with a bounded file/tree
+budget. Old evidence is retained; no auto-removal of uncertain
+directories and no claim against a noncooperating program running
+under the same account. No reuse across a host process restart.
+Context/Stage/frame/picture/runtime export jobs retain their original
+isolated paths. Imported pack source/target changes produce new
+native identities; same-root or overlapping pack trees and build
+tool packs are not relocated. General imported Blueprint and
+information/module-flow pack reuse still needs targeted evidence.
+No original project access, cache observation, DLL access or
+compiler work is added to ordinary Save. Cache receipts and paths
+remain host-only, not browser path parameters or trust grants.
