@@ -505,16 +505,29 @@ internal sealed class TypedDataCatalog
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(!commit.Changes.Any(change=>IsGrouped(change.Target)))return true;
-        var first=commit.Changes[0];
-        if(!IsGrouped(first.Target))return false;
-        var plan=Plan(first.Target,first.Value,key=>state[key]);
-        return plan is not null&&plan.Length==commit.Changes.Length&&plan.Zip(commit.Changes).All(pair=>
-            pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&
-            JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
+        // A single root or leaf retains the existing exact plan contract.
+        // Several complete native root plans may share one frame only when
+        // they address different objects and are independently valid on the
+        // same pre-state. No mixed structural/scalar or positional edits.
+        int offset=0;var owners=new HashSet<string>(StringComparer.Ordinal);
+        while(offset<commit.Changes.Length)
+        {
+            var first=commit.Changes[offset];
+            if(!IsGrouped(first.Target)||!owners.Add(first.Target.ObjectId))return false;
+            var plan=Plan(first.Target,first.Value,key=>state[key]);
+            if(plan is null||offset+plan.Length>commit.Changes.Length)return false;
+            if((offset!=0||plan.Length!=commit.Changes.Length)&&
+                (!IsGroup(first.Target)||Find(first.Target) is not {IsDefault:false,RawRoot:false}))return false;
+            if(!plan.Zip(commit.Changes.Skip(offset).Take(plan.Length)).All(pair=>
+                pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&
+                JsonElement.DeepEquals(pair.First.Value,pair.Second.Value)))return false;
+            offset+=plan.Length;
+        }
+        return true;
     }
     // Same root bytes may be reasserted to undo member deltas; only a
     // validated grouped root transaction may touch that root revision.
-    public bool AllowGroupedTouch(RevisionCommit commit,RevisionTarget target)=>IsGroup(target)&&commit.Changes[0].Target==target;
+    public bool AllowGroupedTouch(RevisionCommit commit,RevisionTarget target)=>IsGroup(target)&&commit.Changes.Any(change=>change.Target==target);
 
     TypedDataCatalog(Registry registry)
     {this.registry=registry;targets=registry.Project.Targets.Keys.ToArray();

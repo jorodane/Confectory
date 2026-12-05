@@ -76,11 +76,11 @@ the previous narrow scope's evidence and regression are known.
 | ID/legacy or prototype surface | Reconstructed status | Completion gate |
 |---|---|---|
 | B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Partial actual local home of host-configured approved projects/new native templates, recent IDs and independent editor navigation, exact source-offline restart, approved project/pack/target settings and local per-project target preferences. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
-| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links, capability-driven creation navigation and local multi-selection; confirmed graphical relation map with distinct edge roles and reverse known-reference navigation. | Original unrestricted map placement/camera and broader authored relationship discovery; complete category/preview visual fidelity. |
+| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links, capability-driven creation navigation and local multi-selection; confirmed graphical relation map with distinct edge roles, direct relevant-object/Variation lists, local camera/placement and Shift reverse known-reference navigation. | Broader authored relationship discovery, unrestricted large graphs, and complete category/preview visual fidelity. |
 | B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent floating local browser documents with actual drag/resize/snap, activation/stacking/order/collapse/wide, topmost popup, scroll/geometry restoration and exact input DOM retention, zero server open/close transitions. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
-| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart; shared native typed root/member and reference controls, explicit bounded atomic independent-scalar group Save. | Multi-object groups involving structured dependencies, multiple independent table definitions and calculated columns only after defined contract. No arbitrary execution on browsing. |
+| B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart; shared native typed root/member and reference controls, explicit bounded atomic independent-scalar and complete multi-object native root/member-plan group Save. | Shared-object dependency groups, mixed structural/scalar transactions, independent typed-leaf groups, multiple independent table definitions and calculated columns only after defined contract. No arbitrary execution on browsing. |
 | B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Open reconstructed. | Original rooms/semantic data and camera, actor/Worker state from actual core signals, independent personal presentation and ownership; no simulated worker actions as real. |
@@ -2117,3 +2117,52 @@ Initial admission 987.794/2242.363 ms; six parallel editable
 154.3/69.35 ms. Latency varies and this is not a table/map benchmark.
 Remote `work/current` independently verified unchanged at
 `00ae463030e3fe02cae2eb531e6a45b9614452f0`; no push.
+
+
+#### B02 map interaction and B06 complete native compound plans
+
+The original relation renderer has a camera, local node placement and
+Shift-controlled reverse data-reference hover. The confirmed map
+now preserves those interactions without making local presentation a
+server operation: actual drag/pan/wheel and zoom/fit, moved-node edge
+updates, bounded tab/project/role-scoped placement restoration,
+separate direct classification and Variation lists, and an explicit
+directly related object list (no transitive or inferred membership).
+Hover shows authorized known reference targets, highlights visible
+edges and lists hidden related names; Shift reverses direction. On
+permission/session change the map snapshot and hover are discarded.
+Only layout metadata is stored locally; source data is re-read from
+the authorized confirmed model.
+
+The previous B06 direct-field group now admits multiple complete
+existing local native compound root plans on distinct objects. Before
+values are transmitted, root and related member versions are explicit
+target-only negotiation metadata (total at most 64). The journal
+revalidates each entire native root plan against the same pre-state
+and rejects any mixed scalar/structural, partial, or overlapping
+plan. It appends one frame; after successful persistence, native
+member projections and root receipts follow with a separate
+per-object projection boundary. This retains exact ordinary leaf,
+root, and reference-lifetime semantics; no generalized structural
+transaction or global group Undo is claimed.
+
+##### Broad next feature boundary (not more map polish)
+
+- **B09** is the largest directly established missing local user
+  surface: `packs/workspace-3d/README.md` documents the original
+  bundled local renderer, rooms/owned declaration IDs, private camera,
+  actual Helper/Worker state and non-WebGL fallback. Restore it as a
+  bounded read-only projection first, not a fictitious office or
+  invented activity. Its layout and actors must not create server
+  open/close state or confer project write authority.
+- **A02/A07**: general mixed transaction/Undo/checkpoint compaction
+  remains a core boundary; complete individual native plans are not
+  equivalent to arbitrary dependency-graph changes. Keep unknown
+  authored dependencies refused. Existing original transaction
+  and ownership contracts should govern any later expansion.
+- **B10/A13–14**: approved arbitrary pack renderer/runtime lifecycle
+  and real target/device execution remain separate, beyond the
+  existing inert View and Stage proof. Reuse existing defined
+  contracts, not a general code execution service. The unresolved
+  mod-loader policy and Internet/live provider paths are not filled
+  by this local milestone.

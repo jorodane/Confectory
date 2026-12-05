@@ -178,7 +178,7 @@ navigation (explicit editor classification vs contain/use vs inheritance).
 It queries a selected category/concept/object from the live editor, filters by
 kind and stable ID, and uses actual navigation buttons and the confirmed
 concept-map projection (classification vs inheritance/containment,
-reverse data-reference navigation, stale/explicit refresh and restart,
+reverse data-reference navigation, actual pointer pan/zoom/drag and Shift hover, separate classification/Variation and relevant-object lists, local layout reopen, stale/explicit refresh and restart,
 scoped reader refusal). Local existing explicit
 single object-reference fields are edited with the existing native
 `{"$ref":"Namespace::Object"}` transport. Admission constructs a validated
@@ -1332,7 +1332,8 @@ canonical table/object drafts, hidden fill selection, stale/invalid
 all-or-nothing local staging, peer rebuttal, explicit ordinary per-cell
 Save and one-frame atomic direct-field multi-row publication, target-only
 group metadata and independent peer edit, typed reference and compound
-root/member editing, compound group refusal, scoped reader boundaries,
+root/member editing, complete multi-root native plans, changed-member
+rebuttal and invalid/stale group refusal, scoped reader boundaries,
 local close/reopen/server restart, original bytes and actual native Build
 typed public catalog. Arbitrary calculated columns and multi-object
-structural/typed-dependency transactions remain unsupported.
+mixed/overlapping structural transactions remain unsupported.

@@ -83,12 +83,39 @@ sealed partial class Scenarios
             await Map(p);
             That((await p.Eval(Edge(member,nested,"editor-folder")+"&&"+Edge(member,parent,"extends")+"&&"+Edge(root,member,"contain")+"&&"+Edge(one,baseId,"data")+"&&!"+Edge(member,root,"editor-folder")))!.GetValue<bool>(),"Map conflated declared relation kinds or omitted current reference");
             That((await limited.Eval(E("map-open")+".hidden"))!.GetValue<bool>()&&await Api(limited,"/api/relations-map",null)==403,"Scoped observer was offered full map");
-            await p.Click(Node(baseId));await p.Click(E("map-focus"));
+            await p.Click(Node(member));await p.Wait("document.querySelector('[data-map-relevant=objects]')?.querySelector("+J("[data-map-relevant-id='"+one+"']")+")!==null");
+            await p.Click(Node(parent));await p.Wait("document.querySelector('[data-map-relevant=variation]')?.querySelector("+J("[data-map-relevant-id='"+member+"']")+")!==null");
+            await p.Click(Node(nested));await p.Wait("document.querySelector('[data-map-relevant=classification]')?.querySelector("+J("[data-map-relevant-id='"+member+"']")+")!==null");
+            That((await p.Eval("!document.querySelector('[data-map-relevant=variation]')?.querySelector("+J("[data-map-relevant-id='"+member+"']")+")"))!.GetValue<bool>(),"Classification appeared as a Variation");
+            await p.Click(Node(baseId));await p.Click(E("map-focus"));await p.Click(E("map-fit"));
             await p.Wait(Reverse(one,"data")+"!==null&&"+Node(one)+"!==null");
+            // Native browser pointer drag and wheel camera. Edges follow the
+            // moved node without changing the selected declaration or source.
+            var initialPoint=(await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))")).S();
+            await p.PointerDrag(Node(baseId),22,16);
+            await p.Wait("JSON.stringify(mapState.positions.get("+J(baseId)+"))!=="+J(initialPoint));
+            var movedPoint=(await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))")).S();
+            That((await p.Eval("[...mapState.lines].every(item=>item.path.getAttribute('d')===mapEdgePath(item.edge))"))!.GetValue<bool>(),"Dragged node's lines did not follow");
+            var beforePan=(await p.Eval("JSON.stringify(mapState.camera)")).S();
+            await p.PointerDragBackground(E("map-viewport"),18,12);
+            await p.Wait("JSON.stringify(mapState.camera)!=="+J(beforePan));
+            var beforeZoom=(await p.Eval("mapState.camera.scale")).D();
+            // Zoom out around the visible node; then Fit gets exact visible
+            // endpoints for the native hover/Shift test.
+            await p.Wheel(Node(baseId),160);
+            await p.Wait("mapState.camera.scale<"+J(beforeZoom)+"||mapState.camera.scale===.15");
+            await p.Click(E("map-fit"));await p.Hover(Node(baseId));
+            await p.Wait("document.querySelector('[data-map-hover-direction=outgoing]')!==null");
+            await p.Shift(true);
+            await p.Wait("document.querySelector('[data-map-hover-direction=incoming]')?.textContent.includes('역참조')&&document.querySelector("+J("[data-map-relation='data'][data-map-source='"+one+"'][data-map-target='"+baseId+"'][data-map-hover='incoming']")+")!==null");
+            await p.Shift(false);await p.Hover(E("map-fit"));
+            await p.Wait("!document.querySelector('.map-reference-tip')");
+            var storedPosition=(await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))")).S();
+            That(storedPosition==movedPoint,"Local map point changed while filtering/zooming");
             await p.Click(Reverse(one,"data"));await p.Wait("windows.has("+J(one)+")&&mapState.selected==="+J(one));
             // Local map operations do not post any panel state or draft.
             await p.Click(E("map-close"));await p.Click(E("map-open"));
-            That((await p.Eval("recorded.length===0"))!.GetValue<bool>(),"Map navigation sent a write");
+            That((await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))==="+J(movedPoint)+"&&recorded.length===0"))!.GetValue<bool>(),"Map navigation sent a write or reset private position");
             await p.Input(one,"Link",derived);await p.Input(one,"Link",baseId);
             That((await p.Eval("recorded.length===0&&!"+Page.State(one,"Link")+".dirty"))!.GetValue<bool>(),"Reference net revert emitted data");Same(store,before);
             await p.Input(one,"Link",derived);await q.Input(one,"Link",child);
@@ -111,6 +138,10 @@ sealed partial class Scenarios
             await ProposeRefusal(r,one,"Link",2,403);
             await ProposeRefusal(p,inherited,"Link",1,403);
             await TargetOnly(p);await TargetOnly(q);Same(source,original);
+            var layout=(await p.Eval("sessionStorage.getItem(layoutKey+':concept-map-v1')")).S();
+            await p.Click(E("disconnect"));await p.Wait(E("workspace")+".hidden");
+            await p.Navigate(server.Url);await p.Login(server.Token("writerA"));await Map(p);
+            That((await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))==="+J(movedPoint)+"&&JSON.stringify(mapState.camera)===JSON.stringify(JSON.parse("+J(layout)+").camera)"))!.GetValue<bool>(),"Local map layout not restored after same-tab reopen");
         }
         int revision=Frames(store).Count;That(revision==4,"Only valid reference/independent scalar changes should commit");
         Directory.Move(source,source+"-offline");
@@ -135,6 +166,6 @@ sealed partial class Scenarios
                 receipt["stdout"].S().Contains("link="+derived,StringComparison.Ordinal),"Actual approved build/run did not consume the reference");
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("semantic category/classification/containment and concept inheritance navigation, confirmed graphical relationship map and reverse data navigation, stable typed reference selection, conflict/stale/authority refusal, exact revision replay and actual Build/Run");
+        pass("semantic category/classification/containment and concept inheritance navigation, confirmed graphical relationship map, pointer pan/zoom/drag, independent classification/Variation lists and Shift reverse references, local layout recovery, stable typed reference selection, conflict/stale/authority refusal, exact revision replay and actual Build/Run");
     }
 }

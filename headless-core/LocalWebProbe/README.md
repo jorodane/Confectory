@@ -5313,7 +5313,9 @@ Fill: each staged field still needs explicit ordinary Save. For an
 integrated project, select the changed rows and the column and click
 **선택 행 · 선택 열 초안 함께 저장**. All selected rows must have an
 independent, existing, directly writable scalar/nominal field draft
-at its current version (2–64 targets). The server receives only
+at its current version, or all rows must be existing native compound
+roots with independent complete root/member plans on different objects.
+The total target/dependency bound is 64. The server receives only
 IDs/field IDs/base versions before approval, reserves all affected
 targets, and requires consent or automatic pass by each eligible
 editor; any rebuttal, unavailable or invalid target cancels the whole
@@ -5321,11 +5323,18 @@ group. Values are submitted only on a grant. One durable journal
 frame contains every accepted change, then ordinary confirmed events
 are published. There is no self-review for the human author and no
 automatic per-cell fallback. Other independent edits can proceed.
-Structured roots, structural dependencies, unverified/dynamic targets
-and typed leaves with a related basis still use their existing
-individual native planner; they are not silently flattened into the
-scalar group. Compound/array fill validation across rows is not yet
-supported. An unresolved fill must
+For compound roots, the client announces every exact member basis
+before consent and locks the root plus member controls locally.
+The server concatenates complete existing native root plans on the
+same pre-state; replay independently verifies each plan and rejects
+mixed unrelated mutations or overlapping object roots. The confirmed
+projection includes root and affected member state, and dependent
+controls wait for the exact projection cursor. A dirty local member,
+stale basis or rejected member refuses the entire group; independent
+member saves retain their ordinary path. This does not provide an
+arbitrary structural transaction or global Undo. Unverified/dynamic
+targets, mixed scalar/structural groups, independent leaf groups,
+and compound/array fill validation across rows remain unsupported. An unresolved fill must
 be applied or cancelled before the normal close flow; it is not a
 server draft or new durable project data. This borrows existing data
 and is not an arbitrary transaction API.
@@ -5339,8 +5348,17 @@ Classification (dashed line) is separate from inheritance, containment,
 uses, module/include and implementation relations. Current known
 reference values have separate directional edges. Select a node to
 browse incoming/outgoing connections and open the authorized native
-declaration; local search, focus and role filters do not post changes
-or panel state. After a confirmed change, the snapshot is explicitly
+declaration. The selected node also lists direct classification
+members, direct Variations (inheritance children), and actual directly
+related objects separately; none are inferred from a name or folder.
+Drag empty space to pan, use the wheel or zoom slider, Fit visible
+nodes, and drag a node to move it and its visible edges. Hover shows
+outgoing known value references; hold Shift to reverse the reference
+highlight/list. Hover is dismissed on leave, movement, loss of focus,
+or close. Search, focus, filters, camera and node placements are
+browser-local presentation, restored from the same tab/project/role
+only after current authorized metadata is loaded. They do not post
+changes or panel state. After a confirmed change, the snapshot is explicitly
 labelled stale until **확정 관계 다시 읽기**. Local drafts and opaque
 authored-code dependencies are excluded. The bounded explicit projection
 (1500 nodes / 12000 edges) is offered to full-view readers and editors;

@@ -137,10 +137,14 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 #semantic-map{border:1px solid #658293;border-radius:.45rem;background:#182b35;padding:.55rem;margin:.5rem 0}
 #semantic-map header,#map-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;justify-content:space-between}
 #map-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,27%);gap:.45rem}
-#map-viewport{overflow:auto;max-height:50vh;min-height:190px;background:#14212a}
+#map-viewport{overflow:clip;position:relative;height:clamp(240px,44vh,460px);background:#14212a;touch-action:none;cursor:grab}
+#map-viewport[data-dragging=true]{cursor:grabbing}
+#map-viewport .map-reference-tip{position:absolute;bottom:.45rem;left:.45rem;max-width:95%;padding:.4rem;background:#273d48;border:1px solid #9cb0bc;z-index:2;pointer-events:none;max-height:5rem;overflow:hidden}
+#map-scene [data-map-hover]{stroke-width:4;stroke:#ffd898}
+#map-scene .map-node[data-map-related=true]{border-color:#ffd898}
 #map-scene{position:relative;transform-origin:top left}
 #map-scene svg{position:absolute;inset:0;pointer-events:none}
-#map-scene .map-node{position:absolute;width:174px;height:60px;text-align:left;overflow:hidden}
+#map-scene .map-node{position:absolute;width:174px;height:60px;text-align:left;overflow:hidden;touch-action:none;cursor:move}
 #map-scene .map-node small{display:block}
 #map-scene .map-node[aria-pressed=true]{outline:2px solid #ffd898}
 #map-details{overflow:auto;max-height:50vh}
@@ -205,9 +209,9 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 </section>
 <section id="semantic-map" hidden aria-label="개념 맵 · 확정 선언 관계">
 <header><strong>개념 맵 · 확정 선언 관계</strong><button id="map-close">닫기</button></header>
-<div id="map-tools"><label>검색 <input id="map-query" type="search" maxlength="128"></label><label><input id="map-focus" type="checkbox"> 선택 및 연결만</label><button id="map-refresh">확정 관계 다시 읽기</button></div>
+<div id="map-tools"><label>검색 <input id="map-query" type="search" maxlength="128"></label><label><input id="map-focus" type="checkbox"> 선택 및 연결만</label><button id="map-refresh">확정 관계 다시 읽기</button><button id="map-fit">맞춤</button><label>확대 <input id="map-zoom" type="range" min=".15" max="2" step=".05" value="1"></label><button id="map-reset-layout">개인 배치 초기화</button></div>
 <div id="map-roles"></div><p id="map-status" role="status"></p>
-<div id="map-main"><div id="map-viewport"><div id="map-scene"></div></div><aside id="map-details" aria-label="선택 노드 연결"></aside></div>
+<div id="map-main"><div id="map-viewport" tabindex="0" aria-label="관계도 카메라: 끌기, 휠 확대, Shift 역참조"><div id="map-scene"></div></div><aside id="map-details" aria-label="선택 노드 연결"></aside></div>
 </section>
 <div id="workspace-surface" data-mode="floating"><div id="grid"></div></div>
 </div></div></main>
@@ -387,7 +391,7 @@ function render(field){
   // The exact durable receipt can precede graph relation deltas. Only
   // dependent structural controls wait for that author event cursor.
   const graphWaiting=(field.row.projectionWait??0)>(field.row.lastEventCursor??0)&&
-    (field.type==='compound'||field.type==='cell-presence'||field.type==='local-presence'||field.type==='local-create'||field.type==='route'||field.type==='execution-enum-edit'||field.type==='insert-code'||field.bindingForm);
+    (field.typedForm||field.isTypedGroup||field.type==='compound'||field.type==='cell-presence'||field.type==='local-presence'||field.type==='local-create'||field.type==='route'||field.type==='execution-enum-edit'||field.type==='insert-code'||field.bindingForm);
   const locked=Boolean(checkpointStarting||restoringDrafts||field.row.reloading||graphWaiting||field.pending||field.incoming||field.workerGroupLock||relatedFields(field).some(other=>other.pending||other.incoming));
   const active=available(field);
   field.section.dataset.dirty=String(field.dirty);
@@ -3337,10 +3341,117 @@ async function poll(){
 }
 // Read-only confirmed relationships: explicit refresh, local filter and
 // selection, never an editor draft or a server window registration.
-const mapState={snapshot:null,selected:null,roles:null,epoch:0,changes:0,stale:false,loading:false};
-const relationLabels={'editor-folder':'분류 위치',extends:'상속',use:'사용',contain:'포함',module:'모듈',include:'모듈 포함',implements:'구현',data:'값 참조'};
+const mapState={snapshot:null,selected:null,roles:null,epoch:0,changes:0,stale:false,loading:false,
+  positions:new Map(),camera:{x:16,y:16,scale:1},hover:null,gesture:null,restored:false,nodes:new Map(),lines:[]};
+const relationLabels={'editor-folder':'분류 위치',extends:'상속 / Variation',use:'사용',contain:'포함',module:'모듈',include:'모듈 포함',implements:'구현',data:'값 참조'};
 const relationColors={'editor-folder':'#ffca80',extends:'#8fcaf9',use:'#a0d6a4',contain:'#dab8ff',module:'#d4b38c',include:'#c4a7e7',implements:'#d7dee5',data:'#f69cbd'};
-function resetMap(){mapState.epoch++;mapState.snapshot=null;mapState.selected=null;mapState.roles=null;mapState.stale=false;mapState.loading=false;mapState.changes=0;$('semantic-map').hidden=true;$('map-scene').replaceChildren();$('map-details').replaceChildren();$('map-roles').replaceChildren();$('map-query').value='';$('map-focus').checked=false}
+const mapBound=(v,lo,hi,fallback)=>Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):fallback;
+function saveMapLayout(){
+  if(!layoutKey||!mapState.snapshot)return;
+  try{sessionStorage.setItem(layoutKey+':concept-map-v1',JSON.stringify({camera:mapState.camera,positions:[...mapState.positions].slice(0,1500),
+    selected:mapState.selected,roles:[...mapState.roles],query:$('map-query').value,focus:$('map-focus').checked}))}catch{}
+}
+function restoreMapLayout(data){
+  if(mapState.restored)return;mapState.restored=true;
+  if(!layoutKey)return;
+  try{
+    const layout=JSON.parse(sessionStorage.getItem(layoutKey+':concept-map-v1')||'null');if(!layout)return;
+    const known=new Set(data.nodes.map(node=>node.id)),c=layout.camera||{};
+    mapState.camera={x:mapBound(c.x,-50000,50000,16),y:mapBound(c.y,-50000,50000,16),scale:mapBound(c.scale,.15,2,1)};
+    if(Array.isArray(layout.positions))for(const pair of layout.positions.slice(0,1500)){
+      if(Array.isArray(pair)&&known.has(pair[0])&&pair[1])
+        mapState.positions.set(pair[0],{x:mapBound(pair[1].x,-20000,20000,20),y:mapBound(pair[1].y,-20000,40000,20)});
+    }
+    mapState.selected=known.has(layout.selected)?layout.selected:null;
+    if(Array.isArray(layout.roles))mapState.roles=new Set(layout.roles.filter(role=>Object.hasOwn(relationLabels,role)));
+    $('map-query').value=typeof layout.query==='string'?layout.query.slice(0,128):'';
+    $('map-focus').checked=!!layout.focus;
+  }catch{}
+}
+function clearMapHover(){mapState.hover=null;for(const {path} of mapState.lines)delete path.dataset.mapHover;
+  for(const node of mapState.nodes.values())delete node.dataset.mapRelated;
+  $('map-viewport').querySelector('.map-reference-tip')?.remove()
+}
+function resetMap(){
+  clearMapHover();mapState.epoch++;mapState.snapshot=null;mapState.selected=null;mapState.roles=null;mapState.stale=false;mapState.loading=false;mapState.changes=0;
+  mapState.positions.clear();mapState.camera={x:16,y:16,scale:1};mapState.gesture=null;mapState.restored=false;mapState.nodes.clear();mapState.lines=[];
+  $('semantic-map').hidden=true;$('map-scene').replaceChildren();$('map-details').replaceChildren();$('map-roles').replaceChildren();$('map-query').value='';$('map-focus').checked=false;
+  delete $('map-viewport').dataset.dragging;
+}
+function mapTransform(){
+  const c=mapState.camera;$('map-scene').style.transform=`translate(${c.x}px,${c.y}px) scale(${c.scale})`;
+  $('map-zoom').value=String(c.scale);if(mapState.hover)paintMapHover();
+}
+function mapZoom(scale,x,y){
+  const c=mapState.camera,old=c.scale,view=$('map-viewport');
+  x=x??view.clientWidth/2;y=y??view.clientHeight/2;c.scale=mapBound(scale,.15,2,1);
+  c.x=mapBound(x-(x-c.x)*c.scale/old,-50000,50000,16);c.y=mapBound(y-(y-c.y)*c.scale/old,-50000,50000,16);
+  mapTransform();saveMapLayout();
+}
+function fitMap(){
+  if(!mapState.nodes.size)return;
+  const points=[...mapState.nodes.keys()].map(id=>mapState.positions.get(id)),view=$('map-viewport');
+  const minX=Math.min(...points.map(p=>p.x)),minY=Math.min(...points.map(p=>p.y));
+  const maxX=Math.max(...points.map(p=>p.x+174)),maxY=Math.max(...points.map(p=>p.y+60));
+  const scale=mapBound(Math.min(1,(view.clientWidth-32)/Math.max(1,maxX-minX),(view.clientHeight-32)/Math.max(1,maxY-minY)),.15,1,1);
+  mapState.camera={x:16-minX*scale,y:16-minY*scale,scale};mapTransform();saveMapLayout();
+}
+function mapVisible(node,bounds){
+  if(!node)return false;const r=node.getBoundingClientRect();
+  return r.width>0&&r.height>0&&r.left>=bounds.left&&r.right<=bounds.right&&r.top>=bounds.top&&r.bottom<=bounds.bottom;
+}
+function paintMapHover(){
+  const hover=mapState.hover;if(!hover||!mapState.snapshot)return;
+  const view=$('map-viewport'),bounds=view.getBoundingClientRect(),origin=mapState.nodes.get(hover.id);
+  if(!mapVisible(origin,bounds)){clearMapHover();return}
+  for(const {path} of mapState.lines)delete path.dataset.mapHover;
+  for(const node of mapState.nodes.values())delete node.dataset.mapRelated;
+  view.querySelector('.map-reference-tip')?.remove();
+  if(!mapState.roles.has('data'))return;
+  const refs=mapState.snapshot.edges.filter(edge=>edge.relation==='data'&&(hover.reverse?edge.target===hover.id:edge.source===hover.id));
+  const hidden=new Set(),names=new Map(mapState.snapshot.nodes.map(node=>[node.id,node.displayName||shortName(node.id)])),lines=new Map(mapState.lines.map(item=>[item.edge,item]));
+  for(const edge of refs){
+    const other=hover.reverse?edge.source:edge.target,element=mapState.nodes.get(other);
+    const matching=lines.get(edge);
+    if(matching&&mapVisible(element,bounds)){matching.path.dataset.mapHover=hover.reverse?'incoming':'outgoing';element.dataset.mapRelated='true'}
+    else hidden.add(other);
+  }
+  const tip=document.createElement('div');tip.className='map-reference-tip';tip.role='tooltip';
+  tip.dataset.mapHoverDirection=hover.reverse?'incoming':'outgoing';
+  const count=new Set(refs.map(edge=>hover.reverse?edge.source:edge.target)).size;
+  tip.textContent=(hover.reverse?'역참조':'값 참조')+' '+count+'개'+(hidden.size?' · 화면 밖: '+[...hidden].map(id=>names.get(id)).join(', '):'');view.append(tip);
+}
+function mapEdgePath(edge){
+  const a=mapState.positions.get(edge.source),b=mapState.positions.get(edge.target),x=a.x+174,y=a.y+30,u=b.x,v=b.y+30;
+  return edge.source===edge.target?`M ${x} ${y} C ${x+50} ${y+80} ${u-45} ${v+80} ${u} ${v}`:`M ${x} ${y} C ${x+34} ${y} ${u-34} ${v} ${u} ${v}`;
+}
+function mapBeginGesture(e,node=null){
+  if(e.button!==0||mapState.gesture||!mapState.snapshot)return;
+  clearMapHover();e.stopPropagation();
+  const position=node?mapState.positions.get(node.dataset.mapNode):mapState.camera;
+  const grip=e.currentTarget,gesture={pointer:e.pointerId,node,grip,startX:e.clientX,startY:e.clientY,left:position.x,top:position.y,moved:false};
+  mapState.gesture=gesture;grip.setPointerCapture(e.pointerId);$('map-viewport').dataset.dragging='true';
+  grip.onpointermove=event=>{
+    if(mapState.gesture!==gesture||event.pointerId!==gesture.pointer)return;
+    const dx=event.clientX-gesture.startX,dy=event.clientY-gesture.startY;
+    if(!gesture.moved&&Math.abs(dx)+Math.abs(dy)<4)return;gesture.moved=true;
+    if(node){
+      const id=node.dataset.mapNode,scale=mapState.camera.scale;
+      const next={x:mapBound(gesture.left+dx/scale,-20000,20000,20),y:mapBound(gesture.top+dy/scale,-20000,40000,20)};
+      mapState.positions.set(id,next);node.style.left=next.x+'px';node.style.top=next.y+'px';
+      for(const {edge,path} of mapState.lines)if(edge.source===id||edge.target===id)path.setAttribute('d',mapEdgePath(edge));
+    }else{
+      mapState.camera.x=mapBound(gesture.left+dx,-50000,50000,16);mapState.camera.y=mapBound(gesture.top+dy,-50000,50000,16);mapTransform()
+    }
+  };
+  const end=event=>{
+    if(mapState.gesture!==gesture||event.pointerId!==gesture.pointer)return;
+    mapState.gesture=null;delete $('map-viewport').dataset.dragging;
+    grip.onpointermove=grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=null;
+    if(gesture.moved){if(node)node.dataset.mapDragged='true';saveMapLayout()}
+  };
+  grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=end;
+}
 function mapNotice(){const data=mapState.snapshot;
   $('map-status').textContent=mapState.loading?'확정 관계 읽는 중…':!data?'확정 관계를 다시 읽으세요.':'확정 r'+data.revision+' · '+data.nodes.length+'개 선언 / '+data.edges.length+'개 관계'+(mapState.stale?' · 변경됨: 새 확정 관계를 다시 읽으세요.':' · 로컬 초안 및 불명확한 코드 참조 제외');
 }
@@ -3351,16 +3462,16 @@ async function loadMap(){
   try{
     const data=await call('/api/relations-map');
     if(epoch!==mapState.epoch||!connected)return;
-    mapState.snapshot=data;mapState.loading=false;mapState.stale=changes!==mapState.changes;
+    mapState.snapshot=data;mapState.loading=false;mapState.stale=changes!==mapState.changes;restoreMapLayout(data);
     if(!data.nodes.some(node=>node.id===mapState.selected))mapState.selected=null;
     const roles=[...new Set(data.edges.map(edge=>edge.relation))];
     if(!mapState.roles)mapState.roles=new Set(Object.keys(relationLabels));
     $('map-roles').replaceChildren(...roles.map(role=>{
       const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=mapState.roles.has(role);input.dataset.mapRole=role;
-      input.onchange=()=>{if(input.checked)mapState.roles.add(role);else mapState.roles.delete(role);drawMap()};
+      input.onchange=()=>{if(input.checked)mapState.roles.add(role);else mapState.roles.delete(role);drawMap();saveMapLayout()};
       label.append(input,document.createTextNode(relationLabels[role]||role));label.style.color=relationColors[role]||'#dbe7ef';return label;
     }));
-    drawMap();mapNotice();
+    const needsFit=mapState.positions.size===0;drawMap();mapNotice();if(needsFit)fitMap();
   }catch(error){if(epoch===mapState.epoch){mapState.loading=false;mapState.stale=true;$('map-status').textContent=error.message+' · 현재 관계 확인 실패'}}
 }
 function drawMap(){
@@ -3370,33 +3481,40 @@ function drawMap(){
   const focus=mapState.selected&&$('map-focus').checked,related=new Set([mapState.selected]);
   if(focus)for(const edge of edges){if(edge.source===mapState.selected)related.add(edge.target);if(edge.target===mapState.selected)related.add(edge.source)}
   const nodes=data.nodes.filter(node=>(!focus||related.has(node.id))&&(!query||(node.id+' '+name(node.id)).toLocaleLowerCase().includes(query)));
-  const positions=new Map(),columns=Math.max(1,Math.min(6,Math.ceil(Math.sqrt(nodes.length||1))));
-  nodes.forEach((node,index)=>positions.set(node.id,{x:20+(index%columns)*222,y:20+Math.floor(index/columns)*118}));
-  const width=columns*222+20,height=Math.max(190,Math.ceil(nodes.length/columns)*118+20);
+  clearMapHover();mapState.nodes.clear();mapState.lines=[];
+  const positions=mapState.positions,columns=Math.max(1,Math.min(8,Math.ceil(Math.sqrt(data.nodes.length||1))));
+  for(const id of [...positions.keys()])if(!all.has(id))positions.delete(id);
+  data.nodes.forEach((node,index)=>{if(!positions.has(node.id))positions.set(node.id,{x:20+(index%columns)*222,y:20+Math.floor(index/columns)*118})});
+  const width=columns*222+20,height=Math.max(190,Math.ceil(data.nodes.length/columns)*118+20);
   const scene=$('map-scene');scene.style.width=width+'px';scene.style.height=height+'px';scene.replaceChildren();
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('width',width);svg.setAttribute('height',height);svg.setAttribute('aria-hidden','true');
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('width',width);svg.setAttribute('height',height);svg.setAttribute('aria-hidden','true');svg.style.overflow='visible';
   const defs=document.createElementNS(svg.namespaceURI,'defs');
   for(const [role,color] of Object.entries(relationColors)){
     const marker=document.createElementNS(svg.namespaceURI,'marker');marker.id='map-arrow-'+role;
     for(const [key,value] of Object.entries({viewBox:'0 0 8 8',refX:8,refY:4,markerWidth:6,markerHeight:6,orient:'auto'}))marker.setAttribute(key,value);
     const arrow=document.createElementNS(svg.namespaceURI,'path');arrow.setAttribute('d','M0 0 L8 4 L0 8 Z');arrow.setAttribute('fill',color);marker.append(arrow);defs.append(marker)
   }svg.append(defs);
+  const visible=new Set(nodes.map(node=>node.id));
   for(const edge of edges){
-    const a=positions.get(edge.source),b=positions.get(edge.target);if(!a||!b)continue;
-    const path=document.createElementNS(svg.namespaceURI,'path'),x=a.x+174,y=a.y+30,u=b.x,v=b.y+30;
-    path.setAttribute('d',edge.source===edge.target?`M ${x} ${y} C ${x+50} ${y+80} ${u-45} ${v+80} ${u} ${v}`:`M ${x} ${y} C ${x+34} ${y} ${u-34} ${v} ${u} ${v}`);
+    const a=positions.get(edge.source),b=positions.get(edge.target);if(!a||!b||!visible.has(edge.source)||!visible.has(edge.target))continue;
+    const path=document.createElementNS(svg.namespaceURI,'path');
+    path.setAttribute('d',mapEdgePath(edge));
     path.setAttribute('fill','none');path.setAttribute('stroke',relationColors[edge.relation]||'#aaa');
     path.setAttribute('stroke-width',edge.source===mapState.selected||edge.target===mapState.selected?'3':'1.3');
     if(edge.relation==='editor-folder')path.setAttribute('stroke-dasharray','5 4');
     path.setAttribute('marker-end','url(#map-arrow-'+edge.relation+')');
     path.dataset.mapRelation=edge.relation;path.dataset.mapSource=edge.source;path.dataset.mapTarget=edge.target;
-    svg.append(path);
-  }scene.append(svg);
-  function select(id){mapState.selected=id;drawMap()}
-  for(const node of nodes){const pos=positions.get(node.id),control=button(name(node.id),()=>select(node.id));control.className='map-node';control.dataset.mapNode=node.id;
+    svg.append(path);mapState.lines.push({edge,path});
+  }scene.append(svg);mapTransform();
+  function select(id){mapState.selected=id;drawMap();if($('map-focus').checked)fitMap();saveMapLayout()}
+  for(const node of nodes){const pos=positions.get(node.id),control=button(name(node.id),()=>{if(control.dataset.mapDragged){delete control.dataset.mapDragged;return}select(node.id)});control.className='map-node';control.dataset.mapNode=node.id;
     control.setAttribute('aria-pressed',String(node.id===mapState.selected));control.style.left=pos.x+'px';control.style.top=pos.y+'px';control.title=node.id;
     const caption=document.createElement('small');caption.textContent=node.kind+' · '+namespaceOf(node.id);control.append(caption);
-    control.ondblclick=()=>{if(catalogEntries.has(node.id))openObject(node.id)};scene.append(control);
+    control.ondblclick=()=>{if(!control.dataset.mapDragged&&catalogEntries.has(node.id))openObject(node.id)};
+    control.onpointerdown=e=>{delete control.dataset.mapDragged;mapBeginGesture(e,control)};
+    control.onpointerenter=e=>{if(e.pointerType==='mouse'&&!e.buttons&&!mapState.gesture){mapState.hover={id:node.id,reverse:e.shiftKey};paintMapHover()}};
+    control.onpointerleave=()=>{if(mapState.hover?.id===node.id)clearMapHover()};
+    scene.append(control);mapState.nodes.set(node.id,control);
   }
   const detail=$('map-details');detail.replaceChildren();
   if(!all.has(mapState.selected)){detail.textContent='노드를 선택하면 방향별 선언 및 값 참조를 확인할 수 있습니다.';return}
@@ -3410,10 +3528,33 @@ function drawMap(){
     for(const edge of links){const other=reverse?edge.source:edge.target,link=button((relationLabels[edge.relation]||edge.relation)+(edge.field?' · '+edge.field:'')+' · '+name(other),()=>{if(catalogEntries.has(other)){openObject(other);select(other)}});
       link.dataset.mapDirection=reverse?'incoming':'outgoing';link.dataset.mapLink=other;link.dataset.mapRole=edge.relation;link.title=other;link.disabled=!catalogEntries.has(other);detail.append(link)}
   }
+  for(const [role,title,items] of [
+    ['classification','직접 분류 구성원',data.edges.filter(edge=>edge.relation==='editor-folder'&&edge.target===node.id).map(edge=>edge.source)],
+    ['variation','직접 Variation (상속 자식)',data.edges.filter(edge=>edge.relation==='extends'&&edge.target===node.id).map(edge=>edge.source)],
+    ['objects','직접 관련 객체',data.edges.filter(edge=>edge.source===node.id||edge.target===node.id).map(edge=>edge.source===node.id?edge.target:edge.source).filter(id=>all.get(id)?.kind==='object')]
+  ]){
+    const section=document.createElement('section');section.dataset.mapRelevant=role;
+    const heading=document.createElement('h4');heading.textContent=title;section.append(heading);
+    for(const id of new Set(items)){
+      const link=button(name(id),()=>{if(catalogEntries.has(id)){openObject(id);select(id)}});link.dataset.mapRelevantId=id;link.disabled=!catalogEntries.has(id);section.append(link)
+    }
+    if(!items.length)section.append(document.createTextNode('없음'));detail.append(section);
+  }
 }
 $('map-open').onclick=()=>{if(!connected)return;$('semantic-map').hidden=false;if(mapState.snapshot){drawMap();mapNotice()}else void loadMap()};
-$('map-close').onclick=()=>{$('semantic-map').hidden=true};
-$('map-refresh').onclick=loadMap;$('map-query').oninput=drawMap;$('map-focus').onchange=drawMap;
+$('map-close').onclick=()=>{clearMapHover();saveMapLayout();$('semantic-map').hidden=true};
+$('map-refresh').onclick=loadMap;
+$('map-query').oninput=()=>{drawMap();fitMap();saveMapLayout()};
+$('map-focus').onchange=()=>{drawMap();fitMap();saveMapLayout()};
+$('map-fit').onclick=fitMap;$('map-zoom').oninput=()=>mapZoom(Number($('map-zoom').value));
+$('map-reset-layout').onclick=()=>{mapState.positions.clear();drawMap();fitMap();saveMapLayout()};
+$('map-viewport').onpointerdown=e=>{if(!e.target.closest('.map-node'))mapBeginGesture(e)};
+$('map-viewport').addEventListener('wheel',e=>{if(!mapState.snapshot)return;e.preventDefault();const rect=e.currentTarget.getBoundingClientRect();mapZoom(mapState.camera.scale*Math.exp(-e.deltaY*.001),e.clientX-rect.left,e.clientY-rect.top)},{passive:false});
+for(const type of ['keydown','keyup'])document.addEventListener(type,e=>{
+  if(mapState.hover&&mapState.hover.reverse!==e.shiftKey){mapState.hover.reverse=e.shiftKey;paintMapHover()}
+});
+window.addEventListener('blur',clearMapHover);
+
 
 // A borrowed, browser-local InstantTable projection. It has no mutable
 // project values of its own: all editable cells mirror existing documents.
@@ -3634,14 +3775,15 @@ function tableInputValid(field,raw){
   return field.type==='string';
 }
 function independentTableDraft(field){
-  return field&&!field.typedForm&&!field.related.length&&!field.name.startsWith('$')&&
-    field.dirty&&!field.pending&&!field.incoming&&!field.workerGroupLock&&!field.save.disabled&&field.base===field.saved.version&&
-    tableInputValid(field,field.input.value);
+  if(!field||!field.dirty||field.pending||field.incoming||field.workerGroupLock||field.save.disabled||field.base!==field.saved.version)return false;
+  if(field.typedForm)return field.isTypedGroup&&field.name.startsWith('$data:')&&!staleBasis(field)&&
+    field.related.length>0&&relatedFields(field).length===field.related.length&&relatedFields(field).every(member=>!member.dirty&&!member.pending&&!member.incoming&&!member.workerGroupLock);
+  return !field.related.length&&!field.name.startsWith('$')&&tableInputValid(field,field.input.value);
 }
 function finishTableGroup(group,message){
   if(tableGroup!==group)return;
   tableGroup=null;
-  for(const field of group.fields){field.workerGroupLock=false;renderAffected(field)}
+  for(const field of group.locked){field.workerGroupLock=false;renderAffected(field)}
   tableStatus(message);if(tableState.open)renderInstantTable();
 }
 async function submitTableGroup(group){
@@ -3652,7 +3794,7 @@ async function submitTableGroup(group){
     // negotiated; verify that neither reconnect nor another confirmation
     // has replaced the local documents.
     if(!connected||session!==group.session||group.fields.some((field,index)=>
-      field.row.fields.get(field.name)!==field||!field.dirty||!available(field)||field.saved.version!==group.targets[index].version||
+      field.row.fields.get(field.name)!==field||!field.dirty||!available(field)||field.saved.version!==group.targets[index].version||staleBasis(field)||
       JSON.stringify(draftCandidate(field))!==JSON.stringify(group.values[index])))throw Error('현재 초안/대상 변경 · 모두 유지');
     const first=group.targets[0];
     const saved=await call('/api/submit',{proposal:group.id,...first,value:group.values[0],
@@ -3664,20 +3806,31 @@ async function submitTableGroup(group){
       if(change.target.objectId!==field.row.id||change.target.fieldId!==field.name||change.baseVersion!==group.targets[i].version||
         JSON.stringify(change.value)!==JSON.stringify(group.values[i]))throw Error('확정 묶음 결과 확인 필요');
     }
-    for(let i=0;i<group.fields.length;i++)setSaved(group.fields[i],{...group.fields[i].saved,version:group.targets[i].version+1,value:group.values[i],revision:saved.revision});
+    if(group.fields[0].typedForm&&(!Array.isArray(saved.confirmations)||saved.confirmations.length!==group.fields.length||
+      saved.confirmations.some((item,i)=>item.version!==group.targets[i].version+1||!Number.isSafeInteger(item.projectionCursor))))
+      throw Error('확정 구조 투영 다시 확인 필요');
+    for(let i=0;i<group.fields.length;i++){
+      const field=group.fields[i],confirmed=field.typedForm?saved.confirmations[i]:{version:group.targets[i].version+1,value:group.values[i]};
+      if(confirmed.projectionCursor!==undefined)field.row.projectionWait=Math.max(field.row.projectionWait??0,confirmed.projectionCursor);
+      setSaved(field,{...field.saved,...confirmed,revision:saved.revision});
+    }
     finishTableGroup(group,'묶음 확정 저장 r'+saved.revision+' · '+group.fields.length+'개');
   }catch(error){finishTableGroup(group,error.message+' · 기존 입력 보존')}
 }
 $('table-save-selected').onclick=async()=>{
   const key=$('table-fill-column').value,ids=[...tableState.selected].sort();
   const fields=ids.map(id=>tableField(id,key));
-  if(!connected||!canWrite||!tableGroupAllowed||tableGroup||tableState.fill||ids.length<2||fields.some(field=>!independentTableDraft(field))){
-    tableStatus('모든 선택 행에 독립적인 현재 변경 초안이 필요합니다. 복합/구조 변경 또는 미변경 행은 묶음 저장하지 않습니다.');return
+  if(!connected||!canWrite||!tableGroupAllowed||tableGroup||tableState.fill||ids.length<2||fields.some(field=>!independentTableDraft(field))||fields.some(field=>!!field.typedForm!==!!fields[0].typedForm)){
+    tableStatus('모든 선택 행에 독립적인 현재 변경 초안이 필요합니다. 복합/구조 변경의 하위 초안 또는 미변경 행은 묶음 저장하지 않습니다.');return
   }
-  const group={fields,targets:fields.map(field=>target(field,field.base)),values:fields.map(field=>draftCandidate(field)),id:null,ready:new Set(),cancelled:new Set(),sent:false,session};
-  tableGroup=group;for(const field of fields){field.workerGroupLock=true;renderAffected(field)}
+  const basis=fields.flatMap(field=>field.baseBasis);
+  const locked=[...new Set(fields.flatMap(field=>[field,...relatedFields(field)]))];
+  if(fields.length+basis.length>64){tableStatus('네이티브 묶음의 대상과 하위 기준은 64개까지 지원합니다.');return}
+  const group={fields,locked,basis,targets:fields.map(field=>target(field,field.base)),values:fields.map(field=>draftCandidate(field)),id:null,ready:new Set(),cancelled:new Set(),sent:false,session};
+  tableGroup=group;for(const field of locked){field.workerGroupLock=true;renderAffected(field)}
   try{
-    const response=await call('/api/propose',{...group.targets[0],saveGroup:group.targets});
+    const request={...group.targets[0],saveGroup:group.targets};if(basis.length)request.basis=basis;
+    const response=await call('/api/propose',request);
     if(tableGroup!==group)return;group.id=response.proposal;
     if(group.cancelled.has(group.id)){finishTableGroup(group,'묶음 제안 반박 · 모든 초안 보존');return}
     if(response.ready||group.ready.has(group.id))void submitTableGroup(group);

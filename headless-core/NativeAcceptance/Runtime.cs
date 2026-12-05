@@ -339,6 +339,26 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx*i/8.0,y=y+dy*i/8.0,button="left",buttons=1},session);
         await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=x+dx,y=y+dy,button="left",buttons=0,clickCount=1},session);
     }
+    public async Task Wheel(string selector,int delta)
+    {
+        var(x,y)=await PointerPosition(selector);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseWheel",x,y,deltaX=0,deltaY=delta},session);
+    }
+    public async Task Shift(bool down)
+    {
+        await browser.Send("Input.dispatchKeyEvent",new{type=down?"keyDown":"keyUp",key="Shift",code="ShiftLeft",windowsVirtualKeyCode=16,nativeVirtualKeyCode=16,modifiers=down?8:0},session);
+    }
+    public async Task PointerDragBackground(string selector,int dx,int dy)
+    {
+        var result=await Eval("(function(){const view="+selector+";view.scrollIntoView({block:'center'});const r=view.getBoundingClientRect();"+
+            "for(const fy of [.1,.2,.5,.8])for(const fx of [.1,.3,.6,.85]){const x=r.left+r.width*fx,y=r.top+r.height*fy,hit=document.elementFromPoint(x,y);"+
+            "if(hit&&view.contains(hit)&&!hit.closest('.map-node'))return {x,y};}return null})()");
+        Check.That(result is not null,"No visible map background");
+        double x=result!["x"].D(),y=result["y"].D();
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1},session);
+        for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx*i/8.0,y=y+dy*i/8.0,button="left",buttons=1},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=x+dx,y=y+dy,button="left",buttons=0,clickCount=1},session);
+    }
     public async Task Capture(string path)
     {
         var result=await browser.Send("Page.captureScreenshot",new{format="png",captureBeyondViewport=false},session);
