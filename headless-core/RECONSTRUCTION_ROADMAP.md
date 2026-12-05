@@ -3256,3 +3256,61 @@ Final-code verification of `97a0b82fc0c5ce19a5d72fc68ff0250c5d3a4148`:
   display/input/runtime and any external service not executed.
 - Remote work/current independently verified identical to
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`; local commits only.
+
+### Embedded runtime output (local milestone)
+
+The existing FrameControl execution boundary now also supports native
+RunSurface and RunAudio producer observations. Exact authorized current
+job/frame epoch, private same-user pipe, ported native publisher/cursor,
+canonical encoding, SHA-256, bounds/retention and discontinuity validation
+are required. No surface or audio bytes are stored in the project journal,
+logs or ordinary Save. The browser renders actual bounded RGBA via
+ImageData, and schedules actual PCM16LE (mono,16 kHz) via an explicitly
+enabled AudioContext. Read-only observations are not frame commands,
+heartbeat or ACK. Per-project projection state and all audio are cleared
+on concealment/navigation/close and owned runtime end; re-observation
+never starts sound automatically. Existing platform View input still
+belongs to the native runtime, not a fabricated canvas-input bridge.
+
+This is the default software output profile only (640/262144 pixels).
+Larger native multipart profiles, UI resize/receipt controls and fuller
+render-rate/bounds presentation remain to restore; unprovided output is
+unavailable rather than simulated. No physical speaker, external device,
+Windows native display/audio or mobile execution claim.
+
+Code checkpoint `1f043eed5d91737a2a84b8d4d29384384328d12a`:
+- NativeAcceptance `run-output`: **1 PASS, 96.3s**,
+  `/tmp/confectory-native-approved-f6674573063141b8ba7179f8bd8605b6/status.json`.
+  The exact existing AudioOutput sample (FrameControl + RunSurface +
+  RunAudio) really executed and provided 64x36 RGBA and PCM to Chromium.
+  The observed G/B/A pixel and scheduled 16kHz AudioBuffer sample ranges
+  were checked. Browser sound required trusted click; Pause ceased fresh
+  samples/revisions, Step advanced exactly one real frame, Resume and
+  UI concealment/navigation/Stop and a separate new confirmed revision
+  Run were observed. Unauthorized project writer, foreign frame epoch,
+  pre-approval request and ended owner were refused. Ordinary Save
+  during paused runtime appended one semantic delta while old artifact
+  remained pinned; Linux warm trace showed no source/compiler/project
+  DLL opens; original bytes unchanged. Seven owned descendants reaped,
+  zero remaining; no physical audio device accessed.
+- NativeAcceptance `frame-runtime`: **1 PASS, 202.9s**,
+  `/tmp/confectory-native-approved-fcc4c73c3412419d8c7b8c84532ad0a1/status.json`.
+  Existing original BaseUI/RenderInput native two-view drawable windows,
+  actual Linux X11 pixels and independent native input, exact frame
+  control and lease, graceful native close/Stop and non-producer media
+  absence remained valid. Five owned descendants reaped, zero remaining.
+- NativeAcceptance `project-home`: **1 PASS, 124.9s**,
+  `/tmp/confectory-native-approved-e5ec6ac17132490fa186ea9e04b666be/status.json`.
+  Existing independent projects, approvals, Build/Run/Stop, Logs,
+  source-offline restart and native home browser flow remain intact.
+- NativeAcceptance `local-launch`: **1 PASS, 13.1s**,
+  `/tmp/confectory-native-approved-3fa3b23f920f418b86320788944c3d07/status.json`.
+  Direct one-use browser project launch, authority and restart preserved.
+- Four final focused sections, **4 PASS in 437.2s**, 24 owned descendants
+  reaped, zero remaining. This is not a new uninterrupted complete suite.
+- NativeAcceptance, LocalWebProbe, LegacyDemo and AgentVersionFixture
+  managed `win-x64` cross-builds succeeded, zero warnings/errors,
+  `/tmp/cf-run-output-winx64.log`. Native Windows rendering/playback not
+  run here.
+- Remote `work/current` independently verified identical to
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`. Local checkpoint only.
