@@ -1,0 +1,1 @@
+implementation Local.ElementViewClient::InspectBody for Confectory.SchemaEditing::Inspect (string text) -> string { body common "InspectBody.csbody"; }

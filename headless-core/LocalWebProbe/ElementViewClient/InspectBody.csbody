@@ -1,0 +1,5 @@
+// Only the generated borrowed projection envelope, never declaration text.
+var projection=System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
+if(projection["format"]?.GetValue<string>()!="local-confirmed-table-projection-v1"||projection["id"] is null||projection["schemaView"] is null)
+    throw new ArgumentException("Local authorized table projection required");
+return text;

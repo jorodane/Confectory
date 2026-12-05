@@ -1,3 +1,4 @@
+using System.Text;
 using static Check;
 
 sealed partial class Scenarios
@@ -48,6 +49,12 @@ sealed partial class Scenarios
             await p.Click(Action(id,field,"save"));await peer.Confirm(id,field,expected);
             await p.Wait("JSON.stringify(documents.get("+J(id)+").fields.get("+J(field)+").saved.value)===JSON.stringify("+J(expected)+")&&!documents.get("+J(id)+").fields.get("+J(field)+").pending");
         }
+        bool native=Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE") is not null&&Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE_DIGEST") is not null;
+        string NativeCell(string id,params string[] path)=>"nativeInstantTable?.snapshot?.rows.find(row=>row.id==="+J(id)+")?.cellInfo["+J("data:"+J(path))+"]";
+        async Task ExactNative(Page page,string id,string raw,params string[] path)
+        {
+            if(native)await page.Wait(NativeCell(id,path)+"?.valueJson==="+J(raw)+"&&"+NativeCell(id,path)+".state==='present'",120);
+        }
         int port;
         await using var p=await browser.NewPage("about:blank");
         await using(var server=await tools.Server(source,store,digest,trace:true))
@@ -58,12 +65,27 @@ sealed partial class Scenarios
             await OpenTable(p);
             That((await p.Eval("windows.size===0&&documents.has("+J(one)+")&&documents.has("+J(two)+")"))!.GetValue<bool>(),"Table opened object windows instead of borrowing documents");
             keyCount=await Column(p,"Count");keyWide=await Column(p,"Wide");
+            if(native)
+            {
+                await ExactNative(p,one,"9007199254740993","Wide");await ExactNative(p,two,"9007199254740992","Wide");
+                await p.Wait(Cell(one,"Wide")+".dataset.nativeTableCell==='present'&&"+Cell(one,"Wide")+".querySelector('.table-confirmed').textContent.includes('9007199254740993')");
+                That((await p.Eval("nativeInstantTable.snapshot.rows.length===2&&nativeViewCall('stats').tableActive&&!"+E("table-value-filter")+".disabled"))!.GetValue<bool>(),"Actual native table projection was not installed");
+            }
             await p.Click(Sort(keyWide));await p.Wait(E("table-body")+".firstElementChild.dataset.tableRow==="+J(two));
             await p.Click(Sort(keyWide));await p.Wait(E("table-body")+".firstElementChild.dataset.tableRow==="+J(one));
             That((await p.Eval(Input(one,"Wide")+".value==='9007199254740993'&&"+Input(two,"Wide")+".value==='9007199254740992'"))!.GetValue<bool>(),"Wide numeric table value rounded");
             await p.Fill(E("table-config-column"),keyWide);await p.Fill(E("table-column-width"),"240");await p.Click(E("table-column-left"));
             await p.Wait("tableState.columns[0].key==="+J(keyWide)+"&&tableState.columns[0].width===240");
             await Monitor(p);await Monitor(q);
+            long traceOffset=server.Trace is null?0:new FileInfo(server.Trace).Length;
+            if(native)
+            {
+                int snapshots=(await p.Eval("nativeViewCall('stats').tableSnapshots")).I();
+                await p.Click(E("table-value-filter"));await p.Fill(E("table-query"),"9007199254740993");
+                await p.Wait(E("table-body")+".children.length===1&&"+E("table-body")+".firstElementChild.dataset.tableRow==="+J(one));
+                That((await p.Eval("recorded.length===0&&nativeViewCall('stats').tableSnapshots==="+snapshots))!.GetValue<bool>(),"Confirmed value filter reopened or recomputed the native table");
+                await p.Fill(E("table-query"),"");await p.Click(E("table-value-filter"));
+            }
             await p.Eval("(()=>{window.groupReceipts=[];const original=fetch;window.fetch=async(path,opt)=>{const response=await original(path,opt);if(path==='/api/submit'&&opt?.body&&JSON.parse(opt.body).saveGroup)groupReceipts.push(await response.clone().json());return response}})()");
             int before=Frames(store).Count;
             await p.Fill(Input(one,"Count"),"17");await p.Wait("documents.get("+J(one)+").fields.get('Count').dirty");
@@ -96,6 +118,7 @@ sealed partial class Scenarios
             That((await p.Eval(Input(one,"Count")+".value==='21'&&"+Input(two,"Count")+".value==='21'&&"+Page.State(one,"Count")+".input.value==='21'"))!.GetValue<bool>(),"Fill not staged in shared canonical drafts");
             // The table can close with both canonical drafts retained.
             await p.Click(E("table-close"));await p.Wait(E("instant-table")+".hidden");
+            if(native)await p.Wait("nativeInstantTable===null&&!nativeViewCall('stats').tableActive&&nativeViewCall('stats').tableRows===0");
             await p.Click(E("table-reopen"));await p.Wait("!"+E("instant-table")+".hidden&&"+Input(two,"Count")+".value==='21'");
             // One conflict in either member must reject the whole confirmation.
             await q.Input(two,"Count","23");await q.Wait(Page.State(two,"Count")+".dirty");
@@ -131,7 +154,9 @@ sealed partial class Scenarios
             That(Frames(store).Count==before+2,"Wide inverse was not atomic");
             await p.Click(E("table-undo-group"));await p.Wait("!tableState.undoLoading&&tableGroup===null&&tableState.lastGroupRevision==="+(before+3));
             await r.Confirm(one,"Wide","9223372036854775807");await r.Confirm(two,"Wide","9223372036854775807");
+            if(native){await ExactNative(p,one,"9223372036854775807","Wide");await ExactNative(p,two,"9223372036854775807","Wide");}
             var link=await Column(p,"Link");
+            await ExactNative(p,one,J(Ref(Id("Base"))),"Link");
             await p.Fill(Input(one,"Link"),Id("Child"));await SaveCell(p,r,one,"Link",Ref(Id("Child")));
             await p.Wait(Input(one,"Link")+".value==="+J(Id("Child")));
             await Prepare(p,link,Id("Base"));await p.Click(E("table-fill-apply"));
@@ -141,6 +166,7 @@ sealed partial class Scenarios
             await r.Confirm(one,"Link",Ref(Id("Base")));await r.Confirm(two,"Link",Ref(Id("Base")));
             That(Frames(store).Count==before+1,"Reference group was not atomic");
             await Column(p,"$path:Payload/Label");
+            await ExactNative(p,one,J("initial-one"),"Payload","Label");
             string leaf=Cell(one,"$path:Payload/Label")+".querySelector('[data-typed-path]')";
             await p.Fill(leaf,"edited-one");await p.Wait(Page.State(one,"$path:Payload/Label")+".dirty");
             // Independent member edits still go through native leaf targets.
@@ -151,6 +177,11 @@ sealed partial class Scenarios
             await p.Wait("!"+Page.State(one,"$path:Payload/Label")+".dirty&&"+Page.State(one,"$path:Payload/Flag")+".saved.value.text==='true'");
             await p.Wait("!"+Page.State(one,"$data:Payload")+".dirty&&"+Page.State(one,"$data:Payload")+".saved.value.text.includes('true')&&!staleBasis("+Page.State(one,"$data:Payload")+")");
             var root=await Column(p,"$data:Payload");
+            if(native)
+            {
+                await ExactNative(p,one,J("edited-one"),"Payload","Label");
+                await p.Wait(NativeCell(one,"Payload")+"?.valueJson.includes('edited-one')&&"+NativeCell(one,"Payload")+".valueJson.includes('$ref')");
+            }
             // Structural compound drafts remain one native root target, not
             // a multi-row scalar write. Shared typed visual edits and a
             // granular leaf update both reach the explicit build.
@@ -239,10 +270,17 @@ sealed partial class Scenarios
             That((await p.Eval("mapState.snapshot.edges.some(e=>e.source==="+J(one)+"&&e.target==="+J(Id("Base"))+"&&e.relation==='data'&&e.field==='Payload')"))!.GetValue<bool>(),"Map missed compound reference");
             await p.Click(E("map-close"));
             await OpenTable(r);await Column(r,"Count");
+            if(native)await r.Wait(NativeCell(one,"Count")+"?.writable===false");
             That((await r.Eval(Input(one,"Count")+".disabled&&"+E("table-fill-prepare")+".disabled&&"+E("table-save-selected")+".disabled&&"+E("table-undo-group")+".disabled"))!.GetValue<bool>(),"Reader could edit table");
             That((await p.Eval("recorded.filter(r=>r.path==='/api/propose').every(r=>Object.keys(r.body).every(k=>['id','field','version','basis','saveGroup','undoRevision'].includes(k))&&(r.body.saveGroup??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version')&&(r.body.basis??[]).every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group proposal contained values");
             await q.Wait("notices.some(n=>n.kind==='proposal'&&n.group)");
             That((await q.Eval("notices.filter(n=>n.kind==='proposal'&&n.group).every(n=>Object.keys(n).every(k=>['kind','proposal','id','field','version','participant','vote','group','affected'].includes(k))&&n.affected.every(t=>Object.keys(t).sort().join(',')==='field,id,version'))"))!.GetValue<bool>(),"Group peer notification contained values");
+            if(server.Trace is { } trace)
+            {
+                string text=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)traceOffset));
+                That(!text.Contains("execve(",StringComparison.Ordinal)&&!text.Contains("csc.dll",StringComparison.Ordinal)&&!text.Contains(source+Path.DirectorySeparatorChar,StringComparison.Ordinal)&&
+                    !text.Split('\n').Any(line=>line.Contains(".dll",StringComparison.OrdinalIgnoreCase)&&line.Contains(tools.Root+Path.DirectorySeparatorChar,StringComparison.Ordinal)),"Ordinary InstantTable edit/Save reached original source/compiler/project DLL");
+            }
             Same(source,original);
             await p.Click(E("disconnect"));await p.Wait(E("workspace")+".hidden");
         }
@@ -251,6 +289,7 @@ sealed partial class Scenarios
         {
             await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
             await p.Wait("tableState.open&&!tableState.loading&&"+Input(one,"Wide")+".value==='9223372036854775807'&&"+Input(two,"Count")+".value==='21'");
+            if(native){await ExactNative(p,one,"9223372036854775807","Wide");await ExactNative(p,two,J("edited-two"),"Payload","Label");}
             That((await p.Eval("tableState.columns.length===5&&tableState.columns[0].key==="+J(keyWide)+"&&tableState.columns[0].width===240&&tableState.selected.size===2"))!.GetValue<bool>(),"Table personal definition/selection not restored");
             // The browser restores only a revision number. Past values
             // are re-derived by the actual source-offline journal.
@@ -266,6 +305,20 @@ sealed partial class Scenarios
             await p.Click(E("table-undo-group"));await p.Wait(E("table-status")+".textContent.includes('undo_stale')");
             That(Frames(store).Count==staleBefore&&(await p.Eval("tableState.ids.every(id=>!documents.get(id).fields.get('$data:Payload').dirty)"))!.GetValue<bool>(),"Stale member history generated partial inverse drafts");
             await p.Save(one,"$path:Payload/Flag","true",Datum(true,"true"));
+        }
+        if(native)
+        {
+            await p.Wait("!connected");
+            string bundle=Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE")!;
+            Environment.SetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE",null);
+            ProbeServer without;
+            try{without=await tools.Server(source,store,digest,resume:true,trace:true,port:port);}
+            finally{Environment.SetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE",bundle);}
+            await using(without)
+            {
+                await p.Login(without.Token("writerA"));
+                await p.Wait("tableState.open&&!tableState.loading&&nativeInstantTable===null&&!nativeElementViewRuntime&&"+E("table-value-filter")+".disabled&&"+Input(one,"Wide")+".value==='9223372036854775807'");
+            }
         }
         revision=Frames(store).Count;
         var receipt=await Build(store,revision,digest,"portable");
@@ -283,6 +336,7 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
+        if(native)pass("actual approved InstantTable native Create/Definition/Poll/SnapshotVersioned/Close: exact confirmed wide values, nominal reference and compound paths, value filtering without reads, readonly and approval withdrawal, same grouped journal and source-offline restore");
         pass("native borrowed InstantTable explicit rows and typed columns, exact long sorting, same object drafts, stale/invalid atomic local fill and target-only rebuttal, hidden selection, atomic multi-row scalar/reference and complete native root/member plans, dependency rebuttal/invalid group refusal, authoritative atomic group inverse with disjoint edit and source-offline replay/stale rejection, typed reference and independent compound leaf edits, reader denial, local reopen/restart and native Build");
     }
 }

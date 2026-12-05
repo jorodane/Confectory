@@ -27,6 +27,9 @@
     <EmbeddedResource Include="../../packs/runtime-base/*.cpack;../../packs/runtime-base/*.celem;../../packs/runtime-base/*.csbody">
       <LogicalName>NativeElementView.packs/runtime-base/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/instant-table/*.cpack;../../packs/instant-table/*.celem;../../packs/instant-table/*.csbody">
+      <LogicalName>NativeElementView.packs/instant-table/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/rig-motion/*.cpack;../../packs/rig-motion/*.celem;../../packs/rig-motion/*.csbody">
       <LogicalName>NativeRig.rig-motion.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

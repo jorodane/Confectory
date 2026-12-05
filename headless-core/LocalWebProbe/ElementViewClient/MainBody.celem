@@ -9,5 +9,10 @@ import Confectory.ElementView::Info as Info (string) -> string[];
 import Confectory.ElementView::Close as Close (string) -> void;
 import Confectory.BaseUI::Grid as Grid (int[],int,int,int,int,int) -> int[];
 import Confectory.BaseUI::Stack as Stack (int[],int,int,int[]) -> int[];
+import Confectory.InstantTable::Create as TableCreate (string,string[],string[],string) -> string;
+import Confectory.InstantTable::Definition as TableDefinition (string) -> string;
+import Confectory.InstantTable::SnapshotVersioned as TableSnapshot (string) -> string;
+import Confectory.InstantTable::Poll as TablePoll (string) -> string[];
+import Confectory.InstantTable::Close as TableClose (string) -> void;
 body common "MainBody.csbody";
 }

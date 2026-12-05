@@ -8,6 +8,8 @@ provide Confectory.ElementView::Labels with Confectory.ElementView::LabelsBody;
 provide Confectory.ElementView::Input with Confectory.ElementView::InputBody;
 provide Confectory.ElementView::Info with Confectory.ElementView::InfoBody;
 provide Confectory.ElementView::Close with Confectory.ElementView::CloseBody;
+provide Confectory.SchemaEditing::Inspect with Local.ElementViewClient::InspectBody;
+provide Confectory.EditWorkspace::DescribeSchema with Local.ElementViewClient::DescribeBody;
 provide Confectory.EditWorkspace::Read with Local.ElementViewClient::ReadBody;
 provide Confectory.EditWorkspace::List with Local.ElementViewClient::ListBody;
 provide Confectory.EditWorkspace::Poll with Local.ElementViewClient::PollBody;

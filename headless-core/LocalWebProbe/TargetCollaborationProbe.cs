@@ -890,7 +890,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 return (field,(object)new {version,value="미설정 · "+unset.Type+" · "+unset.Origin,type="string",canWrite=false,graph=(object?)null});
             var saved=schemaParents.Value(target,journal);
             return (field,(object)new {saved.Version,saved.Value,type=TypedDataCatalog.Type,canWrite=role.Write,
-                dataField=unset.Name+" · 상속 미설정/로컬 값",dataKind="general",dataCardinality="single",dataType=unset.Type,
+                dataPath=new[]{unset.Name},dataSchemaOrigin=role.Read.Contains(unset.Origin)?unset.Origin:null,dataField=unset.Name+" · 상속 미설정/로컬 값",dataKind="general",dataCardinality="single",dataType=unset.Type,
                 dataContract=new TypedDataCatalog.VisualContract("general",unset.Type,"single",null),canInherit=true,fallback=(string?)null,
                 previousValue=schemaParents.PreviousValue(target),graph=(object?)null});
         }).ToArray();
@@ -1010,7 +1010,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                 if(typed.RawRoot)return (object)new {saved.Version,saved.Value,revision=journal.Revision,field.Type,canWrite=session.Role.Write&&field.Writable,
                     isGroup=true,related=Related(target).Select(item=>item.FieldId).ToArray(),previousValue=typedData.Previous(target),graph=(object?)null};
                 return (object)new {saved.Version,saved.Value,revision=journal.Revision,type=TypedDataCatalog.Type,canWrite=session.Role.Write&&field.Writable&&typedData.Available(target,journal.Get),
-                    dataField=typedData.PathCaption(target)??typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,isDefault=typed.IsDefault,dataContract=typedData.Visual(typed),
+                    dataPath=typedData.DataPath(typed),dataSchemaOrigin=session.Role.Read.Contains(typed.Contract.Origin)?typed.Contract.Origin:null,dataField=typedData.PathCaption(target)??typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,isDefault=typed.IsDefault,dataContract=typedData.Visual(typed),
                     isPath=typedData.IsPath(target),isGroup=typedData.IsGroup(target),related=Related(target).Select(item=>item.FieldId).ToArray(),
                     datumOrigin=TypedDataCatalog.Local(saved.Value)?target.ObjectId:typed.FallbackOrigin,canInherit=typed.CanInherit,fallback=typed.Fallback,previousValue=typedData.Previous(target),graph=(object?)null};
             }

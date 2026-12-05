@@ -1,0 +1,1 @@
+implementation Local.ElementViewClient::DescribeBody for Confectory.EditWorkspace::DescribeSchema (string handle,string id,string candidate) -> string { import Confectory.EditWorkspace::Read as Read (string,string) -> string[]; body common "DescribeBody.csbody"; }

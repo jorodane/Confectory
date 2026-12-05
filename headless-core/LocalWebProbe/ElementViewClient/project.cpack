@@ -6,10 +6,15 @@ registry Confectory.SchemaEditing "packs/schema-editing/pack.cpack"; dependency 
 registry Confectory.FileStream "packs/file-stream/pack.cpack"; dependency Confectory.FileStream version "0.1.0";
 registry Confectory.BaseUI "packs/base-ui/pack.cpack"; dependency Confectory.BaseUI version "0.1.0";
 registry Confectory.RuntimeBase "packs/runtime-base/pack.cpack"; dependency Confectory.RuntimeBase version "0.1.0";
+registry Confectory.InstantTable "packs/instant-table/pack.cpack"; dependency Confectory.InstantTable version "0.1.0";
+registry Confectory.ChangeSet "packs/change-set/pack.cpack"; dependency Confectory.ChangeSet version "0.1.0";
+registry Confectory.Save "packs/save/pack.cpack"; dependency Confectory.Save version "0.1.0";
 registry Confectory.Build.BrowserWasm "target/pack.cpack"; dependency Confectory.Build.BrowserWasm version "0.1.0";
 target browser Confectory.Build.BrowserWasm::ElementView;
 element Main function "Main.celem"; element MainBody implementation "MainBody.celem";
 element ReadBody implementation "ReadBody.celem"; element ListBody implementation "ListBody.celem";
 element PollBody implementation "PollBody.celem"; element SubscribeBody implementation "SubscribeBody.celem";
 element UnsubscribeBody implementation "UnsubscribeBody.celem";
+element InspectBody implementation "InspectBody.celem";
+element DescribeBody implementation "DescribeBody.celem";
 }

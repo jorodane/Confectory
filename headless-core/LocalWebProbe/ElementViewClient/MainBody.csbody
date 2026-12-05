@@ -5,9 +5,57 @@ string workspace=Guid.NewGuid().ToString("N");
 var rows=new System.Collections.Generic.Dictionary<string,string[]>(StringComparer.Ordinal);
 var views=new System.Collections.Generic.Dictionary<string,(string Id,string Mode)>(StringComparer.Ordinal);
 AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+workspace,rows);
-long revision=0,created=0,polled=0,bound=0,resized=0,closed=0,forms=0;
+string tableWorkspace=Guid.NewGuid().ToString("N");
+var tableRows=new System.Collections.Generic.Dictionary<string,string[]>(StringComparer.Ordinal);
+AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+tableWorkspace,tableRows);
+// The original SnapshotVersioned locks this borrowed workspace marker.
+AppDomain.CurrentDomain.SetData("Confectory.EditWorkspace."+tableWorkspace,new System.Text.Json.Nodes.JsonObject());
+string? table=null;
+long revision=0,created=0,polled=0,bound=0,resized=0,closed=0,forms=0,tableCreates=0,tableSnapshots=0,tablePolls=0,tableCloses=0;
+void RetireTable(){if(table is not null){calls.TableClose.Invoke(table);table=null;tableCloses++;}}
+void ResetTable(){RetireTable();tableRows.Clear();}
+System.Text.Json.Nodes.JsonNode? Datum(System.Text.Json.Nodes.JsonNode? value)
+{
+    if(value is null)return null;
+    if(value is System.Text.Json.Nodes.JsonObject obj)
+    {
+        if(obj.Count==1&&obj["$ref"] is System.Text.Json.Nodes.JsonValue reference&&reference.TryGetValue<string>(out _))
+            return new System.Text.Json.Nodes.JsonObject{["kind"]="reference",["reference"]=reference.DeepClone()};
+        var members=new System.Text.Json.Nodes.JsonObject();
+        foreach(var pair in obj)members.Add(pair.Key,Datum(pair.Value));
+        return new System.Text.Json.Nodes.JsonObject{["members"]=members};
+    }
+    if(value is System.Text.Json.Nodes.JsonArray array)
+        return new System.Text.Json.Nodes.JsonObject{["items"]=new System.Text.Json.Nodes.JsonArray(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(array,Datum)))};
+    return new System.Text.Json.Nodes.JsonObject{["scalar"]=value.DeepClone()};
+}
+string ProjectRow(string id,System.Text.Json.Nodes.JsonArray fields)
+{
+    if(fields.Count>16)throw new ArgumentException("Native table column budget");
+    var keys=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+    var projected=new System.Text.Json.Nodes.JsonArray();
+    foreach(var node in fields)
+    {
+        var field=node!.AsObject();var path=field["path"]!.AsArray();
+        string name(string key,int max){string v=field[key]!.GetValue<string>();if(v.Length<1||v.Length>max)throw new ArgumentException("Bounded field metadata");return v;}
+        if(path.Count is <1 or >64||System.Linq.Enumerable.Any(path,part=>part is not System.Text.Json.Nodes.JsonValue v||!v.TryGetValue<string>(out string? key)||string.IsNullOrEmpty(key)||key.Length>256)||!keys.Add(path.ToJsonString()))
+            throw new ArgumentException("Exact named data path required");
+        string text=name("valueJson",16384),kind=name("kind",64),type=name("type",512),cardinality=name("cardinality",16);
+        if(kind is not ("general" or "compound" or "reference" or "function" or "enum")||cardinality is not ("single" or "multiple"))throw new ArgumentException("Unsupported projected data contract");
+        var data=System.Text.Json.Nodes.JsonNode.Parse(text);
+        var row=new System.Text.Json.Nodes.JsonObject{["path"]=path.DeepClone(),["kind"]=kind,["type"]=type,["cardinality"]=cardinality,
+            ["inputKind"]=cardinality=="multiple"?"list":kind=="compound"?"group":kind=="reference"?"reference":kind=="function"?"function":kind=="enum"?"enum":type=="bool"?"boolean":type=="string"?"text":"number",
+            ["state"]=data is null?"unset":"present",["datum"]=Datum(data),["pathWritable"]=field["writable"]!.GetValue<bool>(),
+            ["schemaOrigin"]=field["schemaOrigin"]?.DeepClone(),["valueOrigin"]=field["valueOrigin"]?.DeepClone(),
+            ["confirmedVersion"]=field["version"]!.GetValue<long>()};
+        projected.Add(row);
+    }
+    return new System.Text.Json.Nodes.JsonObject{["format"]="local-confirmed-table-projection-v1",["id"]=id,
+        ["schemaView"]=new System.Text.Json.Nodes.JsonObject{["rows"]=projected,["validation"]=new System.Text.Json.Nodes.JsonObject{["scope"]="confirmed-browser-projection-only"}},
+        ["values"]=new System.Text.Json.Nodes.JsonArray()}.ToJsonString();
+}
 void Retire(string view){if(views.Remove(view)){calls.Close.Invoke(view);closed++;}}
-void Reset(){foreach(string view in System.Linq.Enumerable.ToArray(views.Keys))Retire(view);rows.Clear();}
+void Reset(){ResetTable();foreach(string view in System.Linq.Enumerable.ToArray(views.Keys))Retire(view);rows.Clear();}
 string Display(string view,string status)
 {
     if(!views.ContainsKey(view))throw new ArgumentException("Unknown local View");
@@ -17,7 +65,7 @@ string Display(string view,string status)
 }
 string Request(string operation,string payload)
 {
-    if(payload.Length>16384)throw new ArgumentException("View request budget exceeded");
+    if(payload.Length>(operation=="table-upsert"?320000:16384))throw new ArgumentException("View request budget exceeded");
     var request=System.Text.Json.Nodes.JsonNode.Parse(payload)!.AsObject();
     string Text(string name,int max){string value=request[name]?.GetValue<string>()??throw new ArgumentException("Missing "+name);if(value.Length>max)throw new ArgumentException("Bounded "+name+" required");return value;}
     int Dim(string name){int v=request[name]!.GetValue<int>();if(v is <1 or >4096)throw new ArgumentException("Bounded view size");return v;}
@@ -76,10 +124,38 @@ string Request(string operation,string payload)
                 calls.Stack.Invoke(bounds,1,gap,System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(1,count)));
             forms++;return System.Text.Json.JsonSerializer.Serialize(new{provider="Confectory.BaseUI",mode,width,count,gap,layout});
         }
-        case "stats":return System.Text.Json.JsonSerializer.Serialize(new{browser=true,views=views.Count,rows=rows.Count,created,polled,bound,resized,closed,forms});
+        case "table-upsert":
+        {
+            string id=Id();if(id.Length==0||!tableRows.ContainsKey(id)&&tableRows.Count>=64)throw new ArgumentException("Native table row budget");
+            string text=ProjectRow(id,request["fields"]!.AsArray()),dirty=request["dirty"]!.GetValue<bool>()?"dirty":"clean";
+            if(!tableRows.TryGetValue(id,out var prior)||prior[3]!=text||prior[6]!=dirty)
+                tableRows[id]=new[]{id,"object","local-projection",text,(++revision).ToString(System.Globalization.CultureInfo.InvariantCulture),"local-projection",dirty};
+            return System.Text.Json.JsonSerializer.Serialize(new{revision=tableRows[id][4]});
+        }
+        case "table-create":
+        {
+            var ids=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(request["ids"]!.AsArray(),node=>node!.GetValue<string>()));
+            var columns=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(request["columns"]!.AsArray(),node=>node!.GetValue<string>()));
+            if(ids.Length!=tableRows.Count||System.Linq.Enumerable.Any(ids,id=>!tableRows.ContainsKey(id))||System.Linq.Enumerable.Any(columns,column=>!column.StartsWith("data:",StringComparison.Ordinal)))
+                throw new ArgumentException("Exact local table definition required");
+            RetireTable();table=calls.TableCreate.Invoke(tableWorkspace,ids,columns,"confirmed-local-projection");tableCreates++;
+            return System.Text.Json.JsonSerializer.Serialize(new{view=table,definition=System.Text.Json.Nodes.JsonNode.Parse(calls.TableDefinition.Invoke(table))});
+        }
+        case "table-poll":
+        {
+            if(table is null||table!=View())throw new ObjectDisposedException("Local native table");
+            tablePolls++;return System.Text.Json.JsonSerializer.Serialize(new{changed=calls.TablePoll.Invoke(table)});
+        }
+        case "table-snapshot":
+        {
+            if(table is null||table!=View())throw new ObjectDisposedException("Local native table");
+            tableSnapshots++;return calls.TableSnapshot.Invoke(table);
+        }
+        case "table-reset":ResetTable();return "{}";
+        case "stats":return System.Text.Json.JsonSerializer.Serialize(new{browser=true,views=views.Count,rows=rows.Count,created,polled,bound,resized,closed,forms,tableCreates,tableSnapshots,tablePolls,tableCloses,tableRows=tableRows.Count,tableActive=table is not null});
         default:throw new ArgumentException("Unknown local View operation");
     }
 }
 AppDomain.CurrentDomain.SetData("Confectory.Browser.Request",(Func<string,string,string>)Request);
-AppDomain.CurrentDomain.SetData("Confectory.Browser.Close",(Action)(()=>{Reset();AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+workspace,null);}));
+AppDomain.CurrentDomain.SetData("Confectory.Browser.Close",(Action)(()=>{Reset();AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+workspace,null);AppDomain.CurrentDomain.SetData("Local.ElementViewClient."+tableWorkspace,null);AppDomain.CurrentDomain.SetData("Confectory.EditWorkspace."+tableWorkspace,null);}));
 return 0;

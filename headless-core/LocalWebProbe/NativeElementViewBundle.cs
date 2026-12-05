@@ -10,7 +10,7 @@ using Confectory.Headless.Legacy;
 // browser-provided executable can enter this boundary.
 internal static class NativeElementViewBundle
 {
-    const string Prefix="NativeElementView.",Receipt="element-view-bundle.json",Format="confectory-element-view-browser-v2";
+    const string Prefix="NativeElementView.",Receipt="element-view-bundle.json",Format="confectory-element-view-browser-v3";
     const int MaxFiles=1024,MaxFile=32*1024*1024,MaxTotal=128*1024*1024;
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     sealed record FileRow(string Path,int Size,string Sha256);
@@ -27,7 +27,7 @@ internal static class NativeElementViewBundle
         var result=new Dictionary<string,byte[]>(StringComparer.Ordinal);
         foreach(string name in Assembly.GetManifestResourceNames())
         {
-            string? pack=new[]{"edit-workspace","schema-editing","file-stream"}.FirstOrDefault(item=>name.StartsWith("Supervision."+item+".",StringComparison.Ordinal));
+            string? pack=new[]{"edit-workspace","schema-editing","file-stream","change-set","save"}.FirstOrDefault(item=>name.StartsWith("Supervision."+item+".",StringComparison.Ordinal));
             if(!name.StartsWith(Prefix,StringComparison.Ordinal)&&pack is null)continue;
             string path=(pack is null?name[Prefix.Length..]:"packs/"+pack+"/"+name[("Supervision."+pack+".").Length..]).Replace('\\','/');
             if(!Relative(path))throw new InvalidDataException("Fixed View input path differs");
@@ -41,7 +41,7 @@ internal static class NativeElementViewBundle
             result.Add(path,Encoding.UTF8.GetBytes(text));
         }
         if(!result.ContainsKey("client/project.cpack")||!result.ContainsKey("packs/element-view/Create.csbody")||
-            !result.ContainsKey("packs/base-ui/Grid.csbody")||!result.ContainsKey("packs/base-ui/Stack.csbody"))throw new InvalidDataException("Fixed ElementView inputs missing");
+            !result.ContainsKey("packs/base-ui/Grid.csbody")||!result.ContainsKey("packs/base-ui/Stack.csbody")||!result.ContainsKey("packs/instant-table/SnapshotVersioned.csbody"))throw new InvalidDataException("Fixed ElementView inputs missing");
         return result;
     }
     static string Fingerprint()=>Hash(Encoding.UTF8.GetBytes(string.Join("\n",Inputs().OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>pair.Key+":"+Hash(pair.Value)))));
@@ -178,9 +178,17 @@ internal static class NativeElementViewBundle
             foreach(string name in layouts)
                 if(!plan.Bindings.TryGetValue(new(entry,"Confectory.BaseUI::"+name),out var layout)||layout.Implementation!="Confectory.BaseUI::"+name+"Body")
                     throw new InvalidDataException("Original native BaseUI layout binding differs");
+            var table=new[]{"Create","Definition","SnapshotVersioned","Poll","Close"};
+            foreach(string name in table)
+                if(!plan.Bindings.TryGetValue(new(entry,"Confectory.InstantTable::"+name),out var binding)||binding.Implementation!="Confectory.InstantTable::"+name+"Body")
+                    throw new InvalidDataException("Original native table projection binding differs");
+            foreach(var pair in new[]{(Function:"Confectory.SchemaEditing::Inspect",Body:"InspectBody"),(Function:"Confectory.EditWorkspace::DescribeSchema",Body:"DescribeBody")})
+                if(!plan.Bindings.TryGetValue(new(entry,pair.Function),out var binding)||binding.Implementation!="Local.ElementViewClient::"+pair.Body)
+                    throw new InvalidDataException("Borrowed local table projection binding differs");
             if(plan.Implementations.Values.Any(implementation=>PackPaths.Namespace(implementation.Id) is not ("Confectory.ElementView" or "Local.ElementViewClient")&&
-                !layouts.Any(name=>implementation.Id=="Confectory.BaseUI::"+name+"Body")))
-                throw new InvalidDataException("Unexpected non-layout/source-writing implementation reached");
+                !layouts.Any(name=>implementation.Id=="Confectory.BaseUI::"+name+"Body")&&
+                !table.Any(name=>implementation.Id=="Confectory.InstantTable::"+name+"Body")))
+                throw new InvalidDataException("Unexpected source-writing or non-projection implementation reached");
             var report=builder.Build("");
             string site=Path.Combine(report["output"]!.GetValue<string>(),"site");
             var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);long total=0;

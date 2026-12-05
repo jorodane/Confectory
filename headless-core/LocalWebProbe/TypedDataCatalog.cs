@@ -362,6 +362,7 @@ internal sealed class TypedDataCatalog
     public bool IsPath(RevisionTarget target)=>paths.ContainsKey(target);
     public bool IsGroup(RevisionTarget target)=>groups.ContainsKey(target);
     public bool IsGrouped(RevisionTarget target)=>IsGroup(target)||IsPath(target);
+    public string[] DataPath(Entry entry)=>paths.TryGetValue(entry.Target,out var path)?[entries[path.Root].Field,..path.Segments]:[entry.Field];
     public string? PathCaption(RevisionTarget target)=>paths.TryGetValue(target,out var path)?
         entries[path.Root].Field+" / "+string.Join(" / ",path.Segments):null;
     // Derive the same path identities for admitted roots and new objects.

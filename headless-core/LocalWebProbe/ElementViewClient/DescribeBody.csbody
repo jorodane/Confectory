@@ -1,0 +1,9 @@
+// Exact projected confirmed rows from the browser adapter. No effective
+// source parsing, candidate edits or schema inspection of other objects.
+if(candidate.Length!=0||AppDomain.CurrentDomain.GetData("Confectory.EditWorkspace."+handle) is not System.Text.Json.Nodes.JsonObject)
+    throw new ArgumentException("Only local confirmed table projection supported");
+var snapshot=calls.Read.Invoke(handle,id);var projection=System.Text.Json.Nodes.JsonNode.Parse(snapshot[3])!.AsObject();
+if(projection["format"]?.GetValue<string>()!="local-confirmed-table-projection-v1"||projection["id"]?.GetValue<string>()!=id)
+    throw new ArgumentException("Projection identity differs");
+projection["viewHash"]=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(snapshot[3]))).ToLowerInvariant();
+return projection.ToJsonString();
