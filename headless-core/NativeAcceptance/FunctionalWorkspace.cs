@@ -49,11 +49,14 @@ sealed partial class Scenarios
             string cell="document.querySelector("+J("[data-finder-row=\""+obj+"\"] [data-table-field=Count]")+")";
             await p.Wait(cell+"?.querySelector('input')!==null&&finderData.loading===false");
             That((await p.Eval("!tableState.open&&browserRoot==="+J(root)+"&&finderSelection.has("+J(obj)+")&&windows.size===0"))!.GetValue<bool>(),"Data density opened InstantTable or changed folder");
+            await Monitor(p);
+            var scroll=(await p.Eval("(()=>{const list=document.querySelector('#browse-list');list.scrollLeft=80;return list.scrollLeft})()")).D();
             await p.Fill(cell+".querySelector('input')","27");
             await p.Wait("documents.get("+J(obj)+").fields.get('Count').dirty");
             await p.Fill("document.querySelector('#browse-density')","compact");await p.Wait("document.querySelector('#browse-list').dataset.density==='compact'");
             await p.Fill("document.querySelector('#browse-density')","data");
             await p.Wait(cell+"?.querySelector('input').value==='27'");
+            That((await p.Eval("document.querySelector('#browse-list').scrollLeft==="+scroll.ToString(System.Globalization.CultureInfo.InvariantCulture)+"&&recorded.length===0"))!.GetValue<bool>(),"Density switch changed scroll or sent request/draft");
             await q.Open(obj);await q.Input(obj,"Count","28");
             await p.Click(cell+".querySelector('[data-table-action=save]')");await q.Wait("!"+Page.State(obj,"Count")+".deny.hidden");
             await q.Button(obj,"Count","반박");await p.Wait("documents.get("+J(obj)+").fields.get('Count').dirty&&!documents.get("+J(obj)+").fields.get('Count').pending");

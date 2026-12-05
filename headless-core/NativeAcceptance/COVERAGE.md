@@ -1376,3 +1376,23 @@ mixed/overlapping structural transactions remain unsupported.
   scalar partial commit, one three-change journal frame and one exact
   inverse, source-offline journal replay and native Build. Previous
   homogeneous/scalar/reference and complete root group tests retained.
+
+### Same-category Finder and targeted native-package YogiBox
+
+- `functional-workspace`: current category list/semantic preview
+  grid/real editable Data table, exact selection and scroll on
+  transitions, shared canonical draft across density with no
+  requests during warm local switch, peer rebuttal and subsequent
+  direct Save, separate InstantTable, native Build and restart.
+- `yogi-box`: actual original DOM rasterization of a clean visible
+  owned native object panel, private preview and actual RGB hash;
+  rejects dirty/transient edit or stale seal, invalid RGB hash and
+  native-invalid text; target-only preparation before handoff;
+  explicit designated local recipient, exact lost-ack replay,
+  bystander/scoped viewer denial, received historical image pixel
+  equality and EY opens exact object, guest rejoin denial and
+  owner own-record durable restart, unchanged original/project
+  journal except deliberate independent object Save.
+- `local-chat-transport`: existing shared chat/file transport and
+  role/session/restart policy remains independent from targeted
+  YogiBox; old chat record shape unchanged.

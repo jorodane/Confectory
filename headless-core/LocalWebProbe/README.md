@@ -5472,3 +5472,53 @@ Arbitrary schema/graph/object lifecycle combinations, same-owner
 overlapping roots, independently grouped leaf paths and positional
 array identities remain unsupported; the separate native operations
 retain their existing guards.
+
+### Finder density and local EY/LaY YogiBox
+
+The same category Finder now has a compact icon/name list, enlarged
+semantic icon preview grid and actual Data table for the current
+authorized page. Category folders and separate Variation arrows are
+different navigation actions. Density changes retain the category,
+page, selection, private mode scroll and canonical local drafts.
+Only missing current page objects are requested (48 rows); Data uses
+the existing direct fields and typed controls, including conflict
+approval/rebuttal and ordinary Save, without opening editor windows.
+The table shows up to 32 distinct typed columns and explicitly
+indicates additional columns available in ordinary object editors.
+No fabricated asset thumbnails or automatic arbitrary renderer calls.
+InstantTable remains a separate explicit table/selection tool.
+
+On an enrolled integrated local project, open the shared chat's
+YogiBox section. Select local semantic elements in Finder (or the
+current active panel) and add EY. Optionally select a visible clean
+primary object editor already in the box and use LaY capture. The
+actual existing DOM rasterization library captures the bounded
+upper-left region (at most 256×256 RGB24, one image in this adapter).
+View the private preview; enter optional text, seal, choose an
+authorized connected local recipient, then explicitly transmit.
+Sealing and capture only read target IDs/confirmed revision;
+proposed text or image bytes are not sent before explicit handoff.
+A changed revision or transient edit during capture refuses the
+image; failed delivery retains the local box. An exact same-session
+lost-ack retry does not append another delivery. No automatic
+resend or hidden recipient selection. The receiver gets receipt
+metadata only until choosing YogiBox open, then the exact historical
+LaY pixels with current permission checks and EY buttons opening
+the exact currently authorized declaration. Another participant
+cannot read a Yogi addressed to someone else. An owner can reload
+their own sent/received archive after restart; guests have no prior
+archive on reconnect. This uses the separate native collaboration
+journal, not ordinary project Save, Build or Run.
+
+The original pure `packs/yogi-box/ValidatePackage.csbody` is
+compiled verbatim as part of host build, not during handoff.
+The adapter validates native package semantics, exact selected
+confirmed semantic identity and revision (semantic-state digest,
+not legacy file hash), sealed bounds and exact RGB bytes/hash.
+No external transport, arbitrary desktop/window/file capture,
+text-only/2-image original capacity, native uncertain-recipient
+delivery or cold private unsubmitted package persistence is
+claimed. The trusted local browser can capture its displayed
+panel; the server validates shape and authorization, not physical
+proof of client pixels. The original grievance inbox/urgency
+policy and live native Window capture remain separate.

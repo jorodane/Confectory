@@ -4,6 +4,7 @@
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="TrustedSample/**/*;BlueprintSample/**/*" />
+    <EmbeddedResource Include="../../examples/editor-home/ui/assets/html2canvas.min.js" LogicalName="NativeYogi.html2canvas.min.js" />
     <EmbeddedResource Include="../../packs/workspace-3d/*.cpack;../../packs/workspace-3d/*.celem;../../packs/workspace-3d/*.csbody">
       <LogicalName>Workspace3D.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
@@ -70,4 +71,30 @@
     <Compile Include="../Shared/WindowsOwnedFile.cs" Link="WindowsOwnedFile.cs" />
     <Compile Include="../Shared/StageInteractiveAdapter.cs" Link="StageInteractiveAdapter.cs" />
   </ItemGroup>
+  <!-- Compile the existing pure native YogiBox package validator at host
+       build time. Original pack source remains the single validator. -->
+  <UsingTask TaskName="GenerateNativeYogiSource" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceFile ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var source = File.ReadAllText(SourceFile);
+        var text = "#nullable enable\ninternal static class NativeYogiValidator { internal static string Validate(string text,string project,string owner,string manifest,string semanticNamespace,bool enclosed) {\n"
+            + source + "\n}}\n";
+        if (!File.Exists(OutputFile) || File.ReadAllText(OutputFile) != text)
+            File.WriteAllText(OutputFile, text);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateNativeYogiValidator" BeforeTargets="CoreCompile">
+    <GenerateNativeYogiSource SourceFile="$(MSBuildProjectDirectory)/../../packs/yogi-box/ValidatePackage.csbody"
+      OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)NativeYogiValidator.g.cs" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)NativeYogiValidator.g.cs" />
+    </ItemGroup>
+  </Target>
 </Project>

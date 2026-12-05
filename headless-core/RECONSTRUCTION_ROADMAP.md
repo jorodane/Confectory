@@ -76,7 +76,7 @@ the previous narrow scope's evidence and regression are known.
 | ID/legacy or prototype surface | Reconstructed status | Completion gate |
 |---|---|---|
 | B01 project entry/home, folder picker, Recent, create/open cards, settings/menu | Partial actual local home of host-configured approved projects/new native templates, recent IDs and independent editor navigation, exact source-offline restart, approved project/pack/target settings and local per-project target preferences. | Native launch, default local server lifecycle, project session switch/reopen, safe outside Recent/path with spaces/Korean, non-destructive project list actions and permissions. |
-| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and bounded Compact/Preview/Data contract views; native relationship links, capability-driven creation navigation and local multi-selection; confirmed graphical relation map with distinct edge roles, direct relevant-object/Variation lists, local camera/placement and Shift reverse known-reference navigation. | Broader authored relationship discovery, unrestricted large graphs, and complete category/preview visual fidelity. |
+| B02 semantic Finder, Compact/Preview/Data, category tree/sidebar, relation map | Partial functional authorized Finder with separate classification/inheritance/namespace, area/kind/search and same-category Compact icon/name list, Preview semantic icon grid and Data shared canonical editable fields; native relationship links, capability-driven creation navigation and local multi-selection; confirmed graphical relation map with distinct edge roles, direct relevant-object/Variation lists, local camera/placement and Shift reverse known-reference navigation. | Broader authored relationship discovery, unrestricted large graphs, asset-backed previews when an admitted contract provides them, editable metadata for non-object declarations, and complete native visual fidelity. |
 | B03 independent floating windows, layout, popups, keyboard focus/IME/hover | Partial independent floating local browser documents with actual drag/resize/snap, activation/stacking/order/collapse/wide, topmost popup, scroll/geometry restoration and exact input DOM retention, zero server open/close transitions. | Actual independent window layout, drag/drop/resize/collapse/snap/focus, layer/hover closure, 0/1/6/8 restore and unrelated input, native Windows/Linux cross-platform UI. |
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
@@ -95,7 +95,7 @@ the previous narrow scope's evidence and regression are known.
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
 | C04 Worker/Helper and review | Partial actual creator-only native Agent/Helper/WorkerTasks sidecar using the committed source packs and deterministic local mock: recruitment, own/team Worker tasks, explicit review of diagnostic result and one existing typed scalar delta through normal collaboration, confirmed provenance, temporary recovery/handoff and separate ChiefJournal; no live providers. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
-| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/YogiBox/Worker-chat UI. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction. |
+| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin; explicit local recipient native-format YogiBox sealed EY references and bounded LaY historical capture with current authorization and durable own host records. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/Worker-chat UI; the clarified EY/LaY contract remains valid. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction; full private YogiBox persistence and explicit grievance inbox/event/urgency policy remain outstanding. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -2332,12 +2332,12 @@ the currently readable historic native code also establishes
 The recovered v821 directory here contains transfer scripts rather
 than verified reference UI bytes; do not claim pixel comparison.
 
-Current reconstructed Finder's `browse-density` selector preserves
+At the preceding arrangement milestone, reconstructed Finder's `browse-density` selector preserved
 the active browser root and selection across rerender, but its Data
 mode only prints schema contract summaries and Preview adds metadata
 rather than actual enlarged previews. `table-open` is the separate
-explicit InstantTable. Therefore **B02 density parity is incomplete**.
-Next functional slice: use the same authorized category/catalog
+explicit InstantTable. At that point **B02 density parity was incomplete**.
+The follow-up acceptance gate was: use the same authorized category/catalog
 page and shared document/draft instances in all three modes; use
 actual available preview assets, editable native fields in Data,
 and distinct classification folder and Variation arrows. Preserve
@@ -2376,3 +2376,64 @@ Verification for `0d1d80f4d916c7afa140779e4f8d5e96e3754add`:
 - Remote `work/current` compared independently with
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`: identical, no push.
   Original source packs and actual user projects remain unchanged.
+
+#### B02 actual same-browser density and C05 explicit local EY/LaY delivery
+
+Finder now retains one category/mode/query/page and local selection while
+switching Compact → Preview → Data. The larger grid presents native semantic
+kind icons (no fabricated asset thumbnails); category drilling and
+Variation expansion are separate. Data is an actual bounded table of
+the current authorized page, reusing the same canonical document,
+typed controls, draft and consent path as an ordinary object panel.
+Only missing page objects are read (up to 48; no new panel registration).
+The 32-column bound is visible; additional fields remain available
+through the ordinary object editor. Current authorized object fields
+only, not arbitrary declaration metadata, no pretend image preview.
+Independent InstantTable continues to use its separate row/column
+selection and group actions. Density scroll positions are local and
+restored on switching, canonical unsaved edits survive and the
+existing direct Save/peer conflict path remains authoritative.
+
+Local YogiBox integrates the existing native package contract:
+`ValidatePackage.csbody` is incorporated **unchanged as the pure
+validator at host build time**; the actual pinned-in-repository
+`html2canvas.min.js` is embedded and served locally. The reconstructed
+adapter creates exact currently authorized, project-local semantic
+references from the confirmed catalog and retained journal values,
+with an exact semantic-state digest (not the old source file hash).
+No legacy EditWorkspace handle or old GUI is brought into the core.
+
+The sender explicitly selects EY targets and a recipient from
+currently connected authorized local users; the box remains local
+until explicit sealed delivery. One visible clean ordinary object
+card's upper-left maximum 256×256 DOM region may be captured as
+RGB24; exact current confirmed revision and local edit epoch are
+checked before/after capture and again at seal/send. Native package
+validator verifies actual format, item identity, text and RGB length/
+hash. The confirmed separate collaboration journal stores the sealed
+native package after validation; its frame bound remains unchanged.
+Only receipt metadata is delivered to the designated current session.
+The receiver explicitly opens the historical image and can open the
+exact currently authorized semantic element (read rechecks current
+scope). No permission is granted by an EY. No unapproved source or
+private draft upload, no project commit, compiler, DLL or external
+provider at delivery. Exact retry after a lost acknowledgement reuses
+the original delivery identity; guest rejoin has no archive, owner's
+own sent/received records survive restart.
+
+The current slice is narrower than the native original: one image,
+up to 16 exact references, numeric native view 0 (primary object
+panel), no arbitrary capture region/native device capture, no
+text-only box, no native persistent private box/body restore across
+browser restart, and no claim of server attesting a hostile client's
+actual pixels. Same-scope in-memory private input is retained on
+rejection; cold unsent persistence is an outstanding native lifecycle
+requirement. Original `Exactly` / Reserve/Complete / Handoff
+runtime ports are not directly called by this adapter; their
+package semantics and pure validator are reused. The owner archive
+is scoped to the owner's own sent/received messages; no automatic
+delivery replay. The existing I01 grievance source/inbox/status/
+urgency and recipient policy is not supplied by the actual native
+record contracts: no fabricated grievance records/counts, no new
+external report transmission. Continue that workflow only when
+the established source/authority contract can be connected.

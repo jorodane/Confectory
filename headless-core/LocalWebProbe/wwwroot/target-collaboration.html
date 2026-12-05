@@ -14,6 +14,11 @@ button:disabled{opacity:.5}
 [hidden]{display:none!important}
 #shared-chat{position:fixed;z-index:2147482000;right:.8rem;bottom:.8rem;width:min(28rem,calc(100vw - 1.6rem));background:var(--surface);border:1px solid var(--edge);padding:.5rem;border-radius:.4rem;box-shadow:0 4px 15px #0006;max-height:60vh;overflow:auto}
 #shared-chat:not([open]){width:auto}#shared-chat summary{cursor:pointer}#chat-unread{color:#ffd898}
+#yogi-box{border-top:1px solid #658293;margin-top:.5rem;padding:.4rem}
+#yogi-box textarea,#yogi-recipient{width:100%}
+#yogi-box canvas{display:block;max-width:100%;height:auto;border:1px solid #658293}
+#yogi-items,#yogi-receipts,#yogi-received{display:grid;gap:.25rem}
+#yogi-box small{overflow-wrap:anywhere}
 #chat-input{display:block;width:100%;min-height:2.5rem}.helper-assignment{color:#92ddc9;font-size:.8rem;overflow-wrap:anywhere}
 #workspace-shell{display:grid;grid-template-columns:minmax(16rem,22rem) minmax(0,1fr);gap:1rem;align-items:start}
 #finder{position:sticky;top:1rem;border:1px solid var(--edge);border-radius:.6rem;padding:.8rem;background:var(--surface)}
@@ -22,11 +27,14 @@ button:disabled{opacity:.5}
 .finder-controls input,.finder-controls select{max-width:100%;width:100%}
 #finder select{max-width:100%}
 .browse-results{max-height:48vh;overflow:auto;display:grid;gap:.2rem}
-.browse-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;border-bottom:1px solid #415d69}
-.browse-open{text-align:left;overflow-wrap:anywhere;margin:0;background:transparent;border-color:transparent}
+.browse-row{display:flex;align-items:start;border-bottom:1px solid #415d69}
+.browse-open{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere;margin:0;background:transparent;border-color:transparent}
 .browse-open strong{display:block}
 .browse-open small{font-size:.75rem;color:#b7c8cd;min-height:0}
 .browse-drill{margin:0}
+#browse-list[data-density=compact] .browse-open{display:grid;grid-template-columns:1.6rem minmax(0,1fr);align-items:center;gap:.15rem .35rem}
+#browse-list[data-density=compact] .semantic-icon{grid-column:1;grid-row:1/3}
+#browse-list[data-density=compact] .browse-open strong,#browse-list[data-density=compact] .browse-open small,#browse-list[data-density=compact] .helper-assignment{grid-column:2}
 #browse-list[data-density=preview]{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));align-content:start}
 #browse-list[data-density=preview] .browse-row{display:flex;flex-wrap:wrap;align-items:center;padding:.3rem;border:1px solid #415d69;border-radius:.4rem}
 #browse-list[data-density=preview] .browse-open{flex:1 1 100%;text-align:center}
@@ -181,6 +189,15 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
   <textarea id="chat-input" maxlength="2048" aria-label="메시지"></textarea>
   <input id="chat-file" type="file" aria-label="첨부 (최대 48 KiB)">
   <button id="chat-send">보내기</button><button id="chat-history" hidden>호스트 기록</button>
+  <details id="yogi-box" hidden><summary>YogiBox · EY / LaY</summary>
+    <p>선택한 의미 대상과 보이는 확정 객체 영역만 · 명시적 봉인 후 지정 수신자에게 전달</p>
+    <button id="yogi-add-ey">선택 요소 EY 추가</button><button id="yogi-capture">현재 객체 LaY 캡처</button><div id="yogi-items"></div>
+    <textarea id="yogi-text" maxlength="4096" aria-label="YogiBox 설명"></textarea>
+    <button id="yogi-seal">봉인 및 수신자 확인</button><button id="yogi-unseal" disabled>봉인 해제</button><button id="yogi-clear">상자 비우기</button>
+    <label>수신자 <select id="yogi-recipient" disabled><option value="">명시적으로 선택</option></select></label><button id="yogi-send" disabled>봉인 상자 전달</button>
+    <p id="yogi-status" role="status"></p><button id="yogi-history" hidden>호스트의 내 전달 기록</button>
+    <div id="yogi-receipts"></div><div id="yogi-received"></div>
+  </details>
   <span id="chat-status" role="status"></span>
 </details>
 <main id="workspace" hidden>
@@ -249,6 +266,7 @@ function showParticipantMode(mode,previous=null){
   node.hidden=!mode||!labels[mode];node.dataset.mode=mode||'';
   node.textContent=mode&&labels[mode]?(previous&&previous!==mode?'새 권한 · ':'현재 권한 · ')+labels[mode]:'';
 }
+const yogiState={available:false,scope:null,ids:[],image:null,sealed:null,text:'',recipient:'',sending:false,capturing:false,epoch:0,request:null,receipts:new Set()};
 let chatAvailable=false,chatRequest=null,durableSession=false,chatHistoryBefore=null;const chatObserved=new Set();let chatUnread=0,chatParticipant="",homeActive=window.parent===window;const helperAssignments=new Map();
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
 let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,popupAnchor=null,popupBinding=null,layoutScrollTimer=null;
@@ -285,9 +303,149 @@ function chatVisible(){return homeActive&&!document.hidden&&$('shared-chat').ope
 function markChatRead(){if(chatVisible())setChatUnread(0)}
 $('shared-chat').ontoggle=markChatRead;document.addEventListener('visibilitychange',markChatRead);
 $('chat-input').addEventListener('keydown',event=>{if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||event.repeat)return;event.preventDefault();if(!$('chat-send').disabled)$('chat-send').click()});
-function clearChat(preserveDraft=false){setChatUnread(0);
+function clearChat(preserveDraft=false){setChatUnread(0);clearYogi(preserveDraft);
   chatAvailable=false;chatHistoryBefore=null;$('chat-history').disabled=false;$('chat-history').textContent='호스트 기록';chatObserved.clear();$('chat-messages').replaceChildren();if(!preserveDraft){chatRequest=null;$('chat-input').value='';$('chat-file').value=''}$('chat-status').textContent='';$('shared-chat').hidden=true;
 }
+function yogiStatus(text){$('yogi-status').textContent=text}
+function yogiLocalTarget(id){const entry=catalogEntries.get(id);return !!entry&&entry.ownership==='local'&&!entry.kind?.startsWith('retired-')}
+function yogiUnsent(){return yogiState.ids.length>0||!!yogiState.image||!!yogiState.text.trim()||yogiState.capturing||yogiState.sending}
+function clearYogi(preserve=false){
+  yogiState.epoch++;yogiState.available=false;yogiState.sending=false;yogiState.capturing=false;yogiState.receipts.clear();
+  $('yogi-receipts').replaceChildren();$('yogi-received').replaceChildren();$('yogi-box').hidden=true;
+  // Never resume a box under another project/participant identity.
+  if(!preserve||yogiState.scope!==sessionIdentity){yogiState.ids=[];yogiState.image=null;yogiState.text='';yogiState.sealed=null;yogiState.recipient='';yogiState.request=null;yogiState.scope=null}
+  else if(!yogiState.request){yogiState.sealed=null;yogiState.recipient=''}
+  $('yogi-text').value=yogiState.text;yogiStatus('')
+}
+function configureYogi(response){
+  if(response.yogiAvailable!==true){clearYogi(false);return}
+  yogiState.available=true;yogiState.scope=sessionIdentity;$('yogi-box').hidden=false;$('yogi-history').hidden=!response.chatArchive;renderYogiDraft();if(yogiState.request)yogiStatus('이전 전달 응답 미확인 · 동일 요청 유지 · 자동 전송 없음');
+}
+function yogiCanvas(capture){
+  const width=capture.width,height=capture.height,bytes=Uint8Array.from(atob(capture.pixels),c=>c.charCodeAt(0));
+  if(width<1||height<1||width>256||height>256||bytes.length!==width*height*3)throw Error('LaY 이미지 범위 확인 필요');
+  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+  const ctx=canvas.getContext('2d'),rgba=ctx.createImageData(width,height);for(let n=0;n<width*height;n++){rgba.data[n*4]=bytes[n*3];rgba.data[n*4+1]=bytes[n*3+1];rgba.data[n*4+2]=bytes[n*3+2];rgba.data[n*4+3]=255}
+  ctx.putImageData(rgba,0,0);return canvas
+}
+function renderYogiDraft(){
+  const locked=!!yogiState.sealed||yogiState.capturing||yogiState.sending||!yogiState.available;
+  $('yogi-add-ey').disabled=locked;$('yogi-capture').disabled=locked;$('yogi-text').disabled=locked;
+  $('yogi-seal').disabled=locked||!yogiState.ids.length;$('yogi-unseal').disabled=!yogiState.sealed||yogiState.sending;
+  $('yogi-clear').disabled=yogiState.sending||yogiState.capturing;
+  const items=$('yogi-items');items.replaceChildren();
+  for(const id of yogiState.ids){const row=document.createElement('div');row.dataset.yogiEy=id;row.textContent='EY · '+(catalogEntries.get(id)?.displayName||shortName(id));
+    const remove=button('제거',()=>{if(locked)return;yogiState.ids=yogiState.ids.filter(item=>item!==id);if(yogiState.image?.id===id)yogiState.image=null;renderYogiDraft()});remove.disabled=locked;row.append(remove);items.append(row)}
+  if(yogiState.image){const row=document.createElement('div');row.textContent='LaY · '+shortName(yogiState.image.id)+' · 역사적 캡처';row.append(yogiCanvas(yogiState.image));const remove=button('이미지 제거',()=>{if(!locked){yogiState.image=null;renderYogiDraft()}});remove.disabled=locked;row.append(remove);items.append(row)}
+  const recipients=$('yogi-recipient');
+  recipients.replaceChildren(new Option('명시적으로 선택',''),...(yogiState.sealed?.recipients||[]).map(name=>new Option(name,name)));recipients.value=yogiState.recipient;
+  recipients.disabled=!yogiState.sealed||yogiState.sending;
+  $('yogi-send').disabled=!yogiState.sealed||!recipients.value||yogiState.sending;
+}
+$('yogi-text').oninput=()=>{if(!yogiState.sealed)yogiState.text=$('yogi-text').value};
+$('yogi-add-ey').onclick=()=>{
+  if(!connected||!yogiState.available||yogiState.sealed||yogiState.capturing)return;
+  const ids=[...finderSelection];if(!ids.length&&activePanel)ids.push(activePanel);
+  if(!ids.length||ids.some(id=>!yogiLocalTarget(id))){yogiStatus('현재 허용된 로컬 의미 대상을 선택하세요.');return}
+  const combined=[...new Set([...yogiState.ids,...ids])];if(combined.length>16){yogiStatus('최대 16개 EY 대상');return}
+  yogiState.ids=combined;renderYogiDraft();yogiStatus('개인 상자 · 아직 전달하지 않았습니다.')
+};
+let yogiCaptureLibrary=null;
+async function loadYogiCapture(){
+  if(typeof globalThis.html2canvas==='function')return;
+  if(!yogiCaptureLibrary)yogiCaptureLibrary=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=apiBase+'/yogi-capture.js';script.onload=()=>resolve();script.onerror=()=>{yogiCaptureLibrary=null;script.remove();reject(Error('기존 캡처 라이브러리 사용 불가'))};document.head.append(script)});
+  await yogiCaptureLibrary;if(typeof globalThis.html2canvas!=='function')throw Error('캡처 라이브러리 사용 불가')
+}
+$('yogi-capture').onclick=async()=>{
+  if(!connected||!yogiState.available||yogiState.sealed||yogiState.capturing)return;
+  const id=activePanel,row=windows.get(id),card=row?.card;
+  if(!row||row.source||row.entry?.kind!=='object'||!yogiState.ids.includes(id)||!yogiLocalTarget(id)||busy(row)||row.reloading||row.deleted||card.hidden||row.collapsed)
+  {yogiStatus('EY에 포함된 깨끗한 현재 객체 편집창을 선택하세요.');return}
+  const bounds=card.getBoundingClientRect(),width=Math.min(256,Math.floor(bounds.width)),height=Math.min(256,Math.floor(bounds.height));
+  if(width<1||height<1||bounds.left<0||bounds.top<0||bounds.left+width>innerWidth||bounds.top+height>innerHeight||
+     !card.contains(document.elementFromPoint(bounds.left+width/2,bounds.top+height/2))){yogiStatus('보이는 객체 창 내부 영역을 선택하세요.');return}
+  // Native original DOM rasterizer. Exclude any other UI and all
+  // resource-bearing descendants (only plain native property controls).
+  if(card.querySelector('img,iframe,video,audio,canvas,object,embed,svg image')||row.viewSelection){yogiStatus('일반 객체 편집창만 캡처할 수 있습니다.');return}
+  const epoch=++yogiState.epoch,active=session,localEpoch=row.yogiCaptureEpoch||0;
+  const current=()=>connected&&session===active&&epoch===yogiState.epoch&&windows.get(id)===row&&activePanel===id&&!row.collapsed&&!card.hidden&&!busy(row)&&(row.yogiCaptureEpoch||0)===localEpoch;
+  yogiState.capturing=true;renderYogiDraft();
+  try{
+    const before=await call('/api/yogi/prepare',{targets:[id]});
+    await loadYogiCapture();
+    if(!current())throw Error('캡처 범위 변경');
+    const snapshot=await html2canvas(card,{scale:1,width,height,x:0,y:0,backgroundColor:'#21333e',logging:false,allowTaint:false,useCORS:false,
+      ignoreElements:element=>!card.contains(element)&&!element.contains(card)||element.matches('img,iframe,video,audio,canvas,object,embed')});
+    const after=await call('/api/yogi/prepare',{targets:[id]});
+    if(!current()||before.revision!==after.revision)throw Error('확정 상태 변경 · 다시 캡처하세요.');
+    const rgba=snapshot.getContext('2d').getImageData(0,0,width,height).data,pixels=new Uint8Array(width*height*3);
+    for(let n=0;n<width*height;n++){pixels[n*3]=rgba[n*4];pixels[n*3+1]=rgba[n*4+1];pixels[n*3+2]=rgba[n*4+2]}
+    const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',pixels))].map(n=>n.toString(16).padStart(2,'0')).join('');
+    let binary='';for(let i=0;i<pixels.length;i+=8192)binary+=String.fromCharCode(...pixels.subarray(i,i+8192));
+    if(!current())throw Error('캡처 범위 변경');
+    yogiState.image={id,width,height,pixels:btoa(binary),hash,revision:before.revision};yogiStatus('개인 LaY 미리보기 · 전송 없음');
+  }catch(error){if(epoch===yogiState.epoch)yogiStatus(error.message+' · 기존 상자 유지')}
+  finally{if(epoch===yogiState.epoch){yogiState.capturing=false;renderYogiDraft()}}
+};
+$('yogi-seal').onclick=async()=>{
+  if(!connected||!yogiState.available||yogiState.sealed||yogiState.capturing||!yogiState.ids.length)return;
+  const epoch=++yogiState.epoch,active=session,ids=[...yogiState.ids];yogiState.capturing=true;renderYogiDraft();
+  try{
+    const proof=await call('/api/yogi/prepare',{targets:ids});
+    if(session!==active||epoch!==yogiState.epoch||!connected)return;
+    if(yogiState.image&&yogiState.image.revision!==proof.revision)throw Error('LaY 확정 기준 변경 · 다시 캡처하거나 제거하세요.');
+    yogiState.sealed={revision:proof.revision,recipients:proof.recipients};yogiState.recipient='';yogiState.request=null;yogiStatus('봉인됨 · 수신자 명시 선택 · 아직 전송 없음');
+  }catch(error){if(epoch===yogiState.epoch)yogiStatus(error.message+' · 입력 유지')}
+  finally{if(epoch===yogiState.epoch){yogiState.capturing=false;renderYogiDraft()}}
+};
+$('yogi-unseal').onclick=()=>{if(!yogiState.sending){yogiState.sealed=null;yogiState.request=null;yogiState.recipient='';renderYogiDraft();yogiStatus('봉인 해제 · 개인 상자')}};
+$('yogi-clear').onclick=()=>{if(yogiState.sending||yogiState.capturing)return;yogiState.ids=[];yogiState.image=null;yogiState.sealed=null;yogiState.text='';yogiState.recipient='';yogiState.request=null;$('yogi-text').value='';renderYogiDraft();yogiStatus('개인 상자 비움')};
+$('yogi-recipient').onchange=()=>{yogiState.recipient=$('yogi-recipient').value;yogiState.request=null;$('yogi-send').disabled=!yogiState.recipient||!yogiState.sealed};
+$('yogi-send').onclick=async()=>{
+  if(!connected||!yogiState.available||!yogiState.sealed||!yogiState.recipient||yogiState.sending)return;
+  const epoch=yogiState.epoch,active=session;
+  if(!yogiState.request){
+    const image=yogiState.image;
+    yogiState.request={id:crypto.randomUUID().replaceAll('-',''),recipient:yogiState.recipient,text:yogiState.text,targets:[...yogiState.ids],revision:yogiState.sealed.revision,
+      image:image?{id:image.id,width:image.width,height:image.height,pixels:image.pixels,hash:image.hash}:null}
+  }
+  yogiState.sending=true;renderYogiDraft();
+  try{
+    const receipt=await call('/api/yogi/send',yogiState.request);
+    if(session!==active||epoch!==yogiState.epoch||!connected)return;
+    addYogiReceipt(receipt);yogiState.sending=false;$('yogi-clear').onclick();yogiStatus('명시 수신자에게 확정 전달');
+  }catch(error){if(epoch===yogiState.epoch)yogiStatus(error.message+' · 봉인 및 입력 보존')}
+  finally{if(epoch===yogiState.epoch){yogiState.sending=false;renderYogiDraft()}}
+};
+function addYogiReceipt(receipt,live=false){
+  if(!yogiState.available||yogiState.receipts.has(receipt.id))return;yogiState.receipts.add(receipt.id);
+  if(live&&!chatVisible())setChatUnread(chatUnread+1);
+  const row=document.createElement('div');row.dataset.yogiReceipt=receipt.id;row.textContent=receipt.author+' → '+receipt.recipient+' · ';
+  row.append(button('YogiBox 열기',()=>showYogiReceipt(receipt.id)));$('yogi-receipts').append(row)
+}
+async function showYogiReceipt(message){
+  const active=session;
+  try{
+    const received=await call('/api/yogi/read?message='+encodeURIComponent(message));
+    if(!connected||active!==session||!yogiState.available)return;
+    const area=$('yogi-received');area.replaceChildren();const text=document.createElement('p');text.textContent=received.package.text;area.append(text);
+    for(const item of received.package.items){
+      if(item.kind==='semantic'){
+        const open=button('EY · '+(catalogEntries.get(item.id)?.displayName||shortName(item.id)),async()=>{
+          try{
+            const verified=await call('/api/yogi/read?message='+encodeURIComponent(message));
+            if(active!==session||!connected||!yogiLocalTarget(item.id)||!verified.package.items.some(other=>other.item===item.item&&other.id===item.id))throw Error('현재 대상 열기 권한 없음');
+            await openObject(item.id)
+          }catch(error){yogiStatus(error.message)}
+        });open.dataset.yogiOpen=item.id;area.append(open)
+      }else if(item.kind==='image'){
+        const title=document.createElement('small');title.textContent='LaY · 역사적 캡처 · '+shortName(received.captureTarget||'');
+        const canvas=yogiCanvas(item.capture);canvas.dataset.yogiImage=item.item;area.append(title,canvas)
+      }
+    }
+  }catch(error){$('yogi-received').replaceChildren();yogiStatus(error.message)}
+}
+$('yogi-history').onclick=async()=>{const active=session;try{const records=await call('/api/yogi/history');if(active===session&&connected)records.forEach(record=>addYogiReceipt(record))}catch(error){yogiStatus(error.message)}};
 function addChat(message,live=false){
   if(chatObserved.has(message.id))return;chatObserved.add(message.id);if(live===true&&message.author!==chatParticipant&&!chatVisible())setChatUnread(chatUnread+1);
   const row=document.createElement('div');row.dataset.chatId=message.id;row.dataset.chatUtc=message.utc;
@@ -454,7 +612,7 @@ function render(field){
 }
 function renderRow(row){if(row.source){renderViewInstance(row);return}for(const field of row.fields.values())render(field);renderPanelStatus(row);renderBlueprint(row);refreshBranchDraftMarkers(row);refreshOutputPopup(row);if(row.viewSelection&&(row.deleted||row.reconnectBlocked||![...row.fields.values()].some(field=>isPropertyField(row,field))))applyProjectView(row,null);refreshViewInstances(row);refreshInstantTableRow(row)}
 function renderAffected(field){
-  trackDraft(field);renderPanelStatus(field.row);
+  field.row.yogiCaptureEpoch=(field.row.yogiCaptureEpoch||0)+1;trackDraft(field);renderPanelStatus(field.row);
   render(field);for(const other of relatedFields(field))render(other);
   for(const other of field.row.fields.values())if(other.related.includes(field.name))render(other);
   if(field.row.blueprintUI&&(field.saved.graph||field.row.blueprintNeedsLayout))renderBlueprint(field.row);refreshBranchDraftMarkers(field.row);refreshOutputPopup(field.row);refreshViewInstances(field.row);refreshInstantTableRow(field.row);
@@ -2205,7 +2363,7 @@ async function refreshDocument(row){
   }finally{row.reloading=false;renderRow(row)}
 }
 function loseConnection(message){
-  resetOffice();connected=false;resetMap();if(tableGroup)finishTableGroup(tableGroup,"연결 끊김 · 확정 다시 확인 · 초안 보존");showParticipantMode(null);clearChat(true);$('connect').disabled=false;
+  resetOffice();resetFinderData();connected=false;resetMap();if(tableGroup)finishTableGroup(tableGroup,"연결 끊김 · 확정 다시 확인 · 초안 보존");showParticipantMode(null);clearChat(true);$('connect').disabled=false;
   incomingProposals.clear();deferred.length=0;openingIds.clear();openingDocuments.clear();
   for(const row of documents.values()){
     row.reloading=false;
@@ -2306,14 +2464,14 @@ $('connect').onclick=async()=>{
     }
     const previousMode=sessionIdentity===identity?participantMode:null;
     sessionIdentity=identity;canWrite=response.canWrite;connected=true;resetOffice();officeState.available=!!response.workspace3dAvailable;officeState.identity=response.workspaceKey||"";officeState.name=response.projectName||"";$("office-open").hidden=!officeState.available;tableGroupAllowed=!!response.integrated&&!!response.canWrite;resetMap();$('map-open').hidden=!response.historyAvailable;participantMode=response.participantMode||null;showParticipantMode(participantMode,previousMode);
-    durableSession=response.durableSession===true;clearChat(resuming||response.recovered===true);chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;contextActions=response.contextActions||[];projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
+    durableSession=response.durableSession===true;clearChat(resuming||response.recovered===true||yogiState.scope===identity&&yogiUnsent());chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;contextActions=response.contextActions||[];projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){nextPanelOrder=0;nextZ=0;activePanel=null;setWorkspaceMode('floating',false);}
     resetHistory();$('history-toggle').hidden=!response.historyAvailable;schemaBootstrap.clear();schemaEditBootstrap.clear();nominalAuthoringChoices=response.nominalChoices||[];functionTypeChoices=response.functionTypes||[];moduleChoices=response.moduleChoices||[];moduleIds=response.moduleIds||[];
     for(const item of response.schemas||[])schemaBootstrap.set(item.id,item);
     for(const item of response.schemaEdits||[])schemaEditBootstrap.set(item.name,item);
     resetFinderData();finderScroll.clear();finderPosition=null;catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option('전체',''));$('catalog-search').value='';
-    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();
+    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();configureYogi(response);
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
     $('workspace').hidden=false;$('disconnect').hidden=false;status((response.recovered?'접속 복구 · ':'접속 완료 · ')+response.participant);
@@ -2325,6 +2483,7 @@ $('connect').onclick=async()=>{
   }catch(error){connected=false;showParticipantMode(null);status(error.message);$('connect').disabled=false}
 };
 $('disconnect').onclick=async(keepDrafts=false)=>{
+  if(yogiUnsent()){status('YogiBox를 전달하거나 명시적으로 비운 뒤 종료하세요.');return}
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
   if(officeState.view&&!officeState.view.checkpoint()){status('개인 배치 저장 실패 · 3D 화면에서 재시도 후 종료하세요.');return}
   rememberLayout();saveTableLayout();resetTable();resetFinderData();resetMap();resetOffice();connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
@@ -2371,7 +2530,8 @@ if(homeProjectId&&window.parent!==window){
     if(event.data.kind==='public-projection-maintained'){for(const row of documents.values())if(row.publicProjection)void readPublicProjection(row,row.publicProjection);}
     if(event.data.kind==='home-close'){
       const keep=event.data.keepDrafts===true;
-      if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keep&&!closeNeedsWarning())){window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:false},location.origin);return}
+      if(yogiUnsent()){status('YogiBox를 전달하거나 명시적으로 비운 뒤 종료하세요.');return}
+  if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keep&&!closeNeedsWarning())){window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:false},location.origin);return}
       if(connected)await $('disconnect').onclick(keep);
       window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:!connected},location.origin);
     }
@@ -2664,7 +2824,7 @@ function renderFinderData(entries,mode,parents){
     let row=finderData.rows.get(entry.id);
     if(!row){const tr=document.createElement('tr');tr.dataset.finderRow=entry.id;const heading=document.createElement('th');tr.append(heading);row={tr,heading};finderData.rows.set(entry.id,row)}
     row.heading.replaceChildren(browserEntry(entry,mode,'data',parents));
-    const cells=visible.map(col=>{const mirror=tableMirror(entry.id,col,finderData.mirrors);renderTableMirror(mirror);return mirror.td});
+    row.mirrors=visible.map(col=>tableMirror(entry.id,col,finderData.mirrors));const cells=row.mirrors.map(mirror=>{renderTableMirror(mirror);return mirror.td});
     if(entry.kind==='object'&&!documents.has(entry.id)){const td=document.createElement('td');td.textContent=finderData.loading?'데이터 확인 중…':'데이터 확인 필요';td.colSpan=Math.max(1,visible.length);return (arrangeChildren(row.tr,[row.heading,td]),row.tr)}
     arrangeChildren(row.tr,[row.heading,...cells]);return row.tr
   });
@@ -3406,6 +3566,7 @@ async function poll(){
       if(!connected||session!==activeSession)return;
       cursor=result.cursor;
       (result.chat||[]).forEach(message=>addChat(message,true));
+      (result.yogi||[]).forEach(receipt=>addYogiReceipt(receipt,true));
       result.events.forEach((event,index)=>{Object.defineProperty(event,'_cursor',{value:result.eventCursors[index]});deferred.push(event)});
       drainEvents();
     }catch(error){
@@ -3972,7 +4133,7 @@ function renderInstantTable(){
 }
 function refreshInstantTableRow(row){
   if(finderData.ids.includes(row.id)){
-    for(const mirror of finderData.mirrors.values())if(mirror.field?.row===row)renderTableMirror(mirror)
+    for(const mirror of finderData.rows.get(row.id)?.mirrors||[])if(mirror.field?.row===row)renderTableMirror(mirror)
   }
   if(!tableState.open||tableState.loading||!tableState.ids.includes(row.id))return;
   if(tableState.rows.has(row.id))renderTableRow(row.id);

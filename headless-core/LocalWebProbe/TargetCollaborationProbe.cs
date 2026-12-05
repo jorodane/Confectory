@@ -82,13 +82,16 @@ internal sealed class TargetCollaborationProbe : IDisposable
     sealed record CreatedField(string Id,string Field,long Version,string Type,JsonElement Value);
     sealed record FieldsCreatedNotice(string Kind,CreatedField[] Fields);
     sealed record Notice(long Cursor, string Id, object Payload);
-    sealed class Session(string id, Role role)
+    sealed class Session(string id, Role role,bool local=false)
     {
         public string Id { get; } = id;
         public Role Role { get; } = role;
+        public bool Local {get;}=local;
         public Queue<Notice> Events { get; } = new();
         public Queue<string> ChatPending { get; } = new();
         public HashSet<string> ChatSeen { get; } = new(StringComparer.Ordinal);
+        public Queue<string> YogiPending { get; } = new();
+        public HashSet<string> YogiSeen { get; } = new(StringComparer.Ordinal);
         public long Cursor, ReplayFloor, LastSeen = Now();
     }
     sealed class Proposal(string id, RevisionTarget target, long version, Session author, IEnumerable<Session> voters, TargetBasis[] basis, TargetBasis[] affected,WorkerScalarReview? workerReview=null,TargetBasis[]? saveGroup=null,long? undoRevision=null)
@@ -590,14 +593,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
             if(collaboration is not null&&sessions.TryGetValue(c.Request.Headers[SessionHeader].ToString(),out var prior)&&prior.Role==role)
             {ReleaseSession(prior);recovered=true;}
             if(sessions.Count>=64)return Results.StatusCode(429);
-            var session=new Session(NewId(),role);
+            var session=new Session(NewId(),role,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!));
             // Joining writers can carry local drafts. Invalidate the
             // old peer-consent set before admitting a new participant.
             if(role.Write)foreach(var proposal in proposals.Values.Where(p=>NegotiationOverlap(role,p)).ToArray())Cancel(proposal);
             sessions.Add(session.Id,session);
             return Results.Json(new { session=session.Id, participant=role.Name, canWrite=role.Write,
                 participantMode=collaboration is null?null:!role.Participant?"owner":role.Scoped?"scoped-viewer":role.Write?"editor":"viewer",
-                recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,
+                recovered,durableSession=collaboration is not null, chatAvailable=collaboration is not null&&FullRole(role), chatArchive=collaboration is not null&&!role.Participant,yogiAvailable=YogiAllowed(session),
                 objects=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).ToArray(),
                 catalog=role.Read.Where(CatalogContains).Order(StringComparer.Ordinal).Select(id=>Describe(role,id)).ToArray(), projectOverlay, projectName, integrated, workspaceKey, saveContract=integrated?BrowserSaveContract.Current:null, historyAvailable=integrated&&FullRole(role),workspace3dAvailable=integrated&&FullRole(role)&&IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)&&NativeWorkspaceBundle.Available,
                 schemas=integrated&&!role.Scoped?catalog.SchemaDescriptors(role.Read):[],
@@ -1172,7 +1175,82 @@ internal sealed class TargetCollaborationProbe : IDisposable
         return collaboration!.FindMessage(id)?.File is { } attachment?
             Results.File(attachment.Bytes,"application/octet-stream",fileDownloadName:attachment.Name):Results.NotFound();
     }
-    IResult Events(Session session,long after)
+    bool YogiAllowed(Session session)=>integrated&&session.Local&&ChatAllowed(session);
+    bool YogiTarget(Role role,string id)
+    {
+        if(!FullRole(role)||!role.Read.Contains(id)||!CatalogContains(id))return false;
+        var entry=Describe(role,id);
+        return entry.Ownership=="local"&&!entry.Kind.StartsWith("retired-",StringComparison.Ordinal);
+    }
+    bool YogiTargets(Session session,string[]? ids)=>YogiAllowed(session)&&ids is {Length:>0 and <=16}&&
+        ids.All(id=>id is {Length:>0 and <=512}&&YogiTarget(session.Role,id))&&
+        ids.Distinct(StringComparer.Ordinal).Count()==ids.Length&&ids.Select(PackPaths.Namespace).Distinct(StringComparer.Ordinal).Count()==1;
+    Session[] YogiRecipients(Session author,string[] ids)=>sessions.Values.Where(recipient=>recipient.Role.Name!=author.Role.Name&&
+        YogiAllowed(recipient)&&ids.All(id=>YogiTarget(recipient.Role,id))).ToArray();
+    IResult YogiPrepare(Session author,NativeYogiDelivery.Prepare request)
+    {
+        if(!YogiTargets(author,request.Targets))return Results.StatusCode(403);
+        if(journal.IsUncertain)return Results.Conflict(new{error="Confirmed state unavailable"});
+        return Results.Json(new{revision=journal.Revision,recipients=YogiRecipients(author,request.Targets).Select(s=>s.Role.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray()});
+    }
+    bool YogiView(Session session,NativeYogiDelivery.Record record)=>YogiAllowed(session)&&
+        (record.Author==session.Role.Name||record.Recipient==session.Role.Name)&&
+        (!session.Role.Participant||session.YogiSeen.Contains(record.Id))&&
+        NativeYogiDelivery.Targets(record).All(id=>YogiTarget(session.Role,id));
+    IResult YogiSend(Session author,NativeYogiDelivery.Request request)
+    {
+        if(!YogiTargets(author,request.Targets))return Results.StatusCode(403);
+        if(request.Id is null||!Guid.TryParseExact(request.Id,"N",out var id)||id==Guid.Empty||request.Text is not {Length:<=4096}||
+            string.IsNullOrWhiteSpace(request.Recipient)||request.Recipient.Length>128||
+            request.Image is { } image&&(!request.Targets.Contains(image.Id,StringComparer.Ordinal)||image.Width is <1 or >NativeYogiDelivery.MaxDimension||
+                image.Height is <1 or >NativeYogiDelivery.MaxDimension||image.Pixels is null||image.Pixels.Length!=image.Width*image.Height*3||!NativeYogiDelivery.Hex(image.Hash)))
+            return Results.BadRequest(new{error="Bounded exact Yogi request required"});
+        string stage="prepare";
+        try
+        {
+            var requestHash=NativeYogiDelivery.Hash(JsonSerializer.SerializeToUtf8Bytes(request));
+            if(collaboration!.FindYogi(request.Id) is { } prior)
+                return YogiView(author,prior)&&author.YogiSeen.Contains(prior.Id)&&prior.Author==author.Role.Name&&prior.RequestHash==requestHash?
+                    Results.Json(NativeYogiDelivery.Receipt(prior)):Results.Conflict(new{error="Yogi request unavailable"});
+            if(journal.IsUncertain||journal.Revision!=request.Revision)return Results.Conflict(new{error="Confirmed revision changed; seal again"});
+            var recipients=YogiRecipients(author,request.Targets).Where(s=>s.Role.Name==request.Recipient).ToArray();
+            if(recipients.Length==0)return Results.StatusCode(403);
+            string project=collaboration.ProjectIdentity,semanticNamespace=PackPaths.Namespace(request.Targets[0]);
+            var exact=request.Targets.Select(targetID=>
+            {
+                var entry=Describe(author.Role,targetID);
+                // The reconstructed core's exact confirmed semantic-state
+                // digest, not a claim of historic legacy source-file hash.
+                var fields=objectFields.GetValueOrDefault(targetID,[]).Select(field=>new RevisionTarget(targetID,field.Name))
+                    .Where(journal.Contains).OrderBy(target=>target.FieldId,StringComparer.Ordinal)
+                    .Select(target=>new{field=target.FieldId,value=journal.Get(target)}).ToArray();
+                var contentHash=NativeYogiDelivery.Hash(JsonSerializer.SerializeToUtf8Bytes(new{entry,fields,revision=journal.Revision}));
+                return (object)new{item=Guid.NewGuid().ToString("N"),kind="semantic",id=targetID,elementKind=entry.Kind,
+                    revision=journal.Revision,state="clean",metadata=new Dictionary<string,object>(),baseline=project,contentHash};
+            }).ToArray();
+            stage="native_package";var package=NativeYogiDelivery.Create(project,semanticNamespace,request.Text,exact,request.Image);
+            var record=new NativeYogiDelivery.Record(request.Id,author.Role.Name,request.Recipient,DateTime.UtcNow.Ticks,
+                semanticNamespace,project,requestHash,package,request.Image?.Id);
+            if(NativeYogiDelivery.Failure(record,project) is { } reason)return Results.Conflict(new{error="Yogi package refused; local box retained",code=reason});
+            stage="delivery_journal";collaboration.AppendYogi(record);author.YogiSeen.Add(record.Id);
+            foreach(var recipient in recipients)
+            {recipient.YogiPending.Enqueue(record.Id);while(recipient.YogiPending.Count>64)recipient.YogiPending.Dequeue();}
+            return Results.Json(NativeYogiDelivery.Receipt(record));
+        }
+        catch(Exception error) when(error is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or JsonException or FormatException)
+        {return Results.Conflict(new{error="Yogi delivery not confirmed; local box retained",code=stage});}
+    }
+    IResult YogiRead(Session author,string id)
+    {
+        if(!YogiAllowed(author)||collaboration!.FindYogi(id) is not { } record||!YogiView(author,record))return Results.StatusCode(403);
+        return Results.Json(new{receipt=NativeYogiDelivery.Receipt(record),package=record.Package,captureTarget=record.CaptureTarget});
+    }
+    IResult YogiHistory(Session author)
+    {
+        if(!YogiAllowed(author)||author.Role.Participant)return Results.StatusCode(403);
+        return Results.Json(collaboration!.OwnerYogis().Where(record=>YogiView(author,record)).Select(NativeYogiDelivery.Receipt).ToArray());
+    }
+    IResult Events(Session session,long after,bool local=false)
     {
         if(after<0||after>session.Cursor||after<session.ReplayFloor)
         {
@@ -1194,7 +1272,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
             var chat=new List<object>();
             while(session.ChatPending.TryDequeue(out var id))
                 if(collaboration!.FindMessage(id) is { } message){session.ChatSeen.Add(id);chat.Add(LocalCollaborationLedger.Projection(message));}
-            return Results.Json(new {cursor=session.Cursor,events,eventCursors,chat});
+            var yogi=new List<object>();
+            if(local&&YogiAllowed(session))while(session.YogiPending.TryDequeue(out var id))
+                if(collaboration!.FindYogi(id) is { } record&&record.Recipient==session.Role.Name&&NativeYogiDelivery.Targets(record).All(target=>YogiTarget(session.Role,target)))
+                {session.YogiSeen.Add(id);yogi.Add(NativeYogiDelivery.Receipt(record));}
+            return Results.Json(new {cursor=session.Cursor,events,eventCursors,chat,yogi});
         }
         return Results.Json(new {cursor=session.Cursor,events,eventCursors});
     }
@@ -2713,6 +2795,11 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapGet("/private-draft-save.js",(string id)=>Route(id,_=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","private-draft-save.js"),"text/javascript")));
         group.MapPost("/api/chat/send",(string id,HttpContext c,ChatRequest request)=>Route(id,state=>state.WithSession(c,s=>state.ChatSend(s,request))));
         group.MapGet("/api/chat/history",(string id,HttpContext c,int? before)=>Route(id,state=>state.WithSession(c,s=>state.ChatHistory(s,before))));
+        group.MapGet("/yogi-capture.js",(string id,HttpContext c)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,_=>Results.Bytes(NativeYogiDelivery.CaptureLibrary(),"text/javascript")):Results.StatusCode(403));
+        group.MapPost("/api/yogi/prepare",(string id,HttpContext c,NativeYogiDelivery.Prepare request)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.YogiPrepare(s,request))):Results.StatusCode(403));
+        group.MapPost("/api/yogi/send",(string id,HttpContext c,NativeYogiDelivery.Request request)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.YogiSend(s,request))):Results.StatusCode(403));
+        group.MapGet("/api/yogi/read",(string id,HttpContext c,string message)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.YogiRead(s,message))):Results.StatusCode(403));
+        group.MapGet("/api/yogi/history",(string id,HttpContext c)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,state.YogiHistory)):Results.StatusCode(403));
         group.MapGet("/api/chat/file",(string id,HttpContext c,string message)=>Route(id,state=>state.WithSession(c,s=>state.ChatFile(s,message))));
         group.MapPost("/api/join",(string id,JoinRequest request)=>Route(id,state=>state.Join(request)));
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
@@ -2723,7 +2810,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
-        group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after))));
+        group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)))));
         group.MapPost("/api/propose",(string id,HttpContext c,ProposeRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Propose(s,request))));
         group.MapPost("/api/vote",(string id,HttpContext c,VoteRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Vote(s,request))));
         group.MapPost("/api/submit",(string id,HttpContext c,SubmitRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Submit(s,request))));
@@ -2754,7 +2841,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
-        app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after)));
+        app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!))));
         app.MapPost("/api/propose",(HttpContext c,ProposeRequest request)=>state.WithSession(c,s=>state.Propose(s,request)));
         app.MapPost("/api/vote",(HttpContext c,VoteRequest request)=>state.WithSession(c,s=>state.Vote(s,request)));
         app.MapPost("/api/submit",(HttpContext c,SubmitRequest request)=>state.WithSession(c,s=>state.Submit(s,request)));

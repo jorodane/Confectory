@@ -10,13 +10,16 @@ internal sealed class LocalCollaborationLedger : IDisposable
     internal sealed record Member(string Id,string CredentialHash,string Mode,string? Object,bool Revoked=false);
     internal sealed record Attachment(string Name,byte[] Bytes);
     internal sealed record Message(string Id,string Author,long UtcTicks,string Text,Attachment? File);
-    const string Members="member",Chat="chat";
-    const int MaxMembers=128,MaxMessages=256;
+    const string Members="member",Chat="chat",Yogi="yogi";
+    const int MaxMembers=128,MaxMessages=256,MaxYogi=64;
+    internal string ProjectIdentity{get;}
     readonly FileStream stream;
     readonly RevisionJournal journal;
     readonly Dictionary<string,Member> members=new(StringComparer.Ordinal);
     readonly Dictionary<string,Message> messages=new(StringComparer.Ordinal);
     readonly List<string> order=[];
+    readonly Dictionary<string,NativeYogiDelivery.Record> yogis=new(StringComparer.Ordinal);
+    readonly List<string> yogiOrder=[];
     readonly List<(long Revision,string Id,string Mode,bool Revoked)> memberAudit=[];
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     internal static string Hash(string token)=>Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
@@ -38,6 +41,7 @@ internal sealed class LocalCollaborationLedger : IDisposable
     }
     internal LocalCollaborationLedger(TargetJournalDirectory directory,bool create,string scope)
     {
+        ProjectIdentity=NativeYogiDelivery.Hash(scope);
         stream=directory.OpenJournal(create,"collaboration.journal");
         try
         {
@@ -47,10 +51,11 @@ internal sealed class LocalCollaborationLedger : IDisposable
         }
         catch{stream.Dispose();throw;}
     }
-    static bool Shape(RevisionTarget target,JsonElement value)=>target.ObjectId switch
+    bool Shape(RevisionTarget target,JsonElement value)=>target.ObjectId switch
     {
         Members=>Exact<Member>(value) is { } member&&MemberShape(member)&&member.Id==target.FieldId,
         Chat=>Exact<Message>(value) is { } message&&MessageShape(message)&&message.Id==target.FieldId,
+        Yogi=>Exact<NativeYogiDelivery.Record>(value) is { } yogi&&NativeYogiDelivery.Valid(yogi,ProjectIdentity)&&yogi.Id==target.FieldId,
         _=>false
     };
     bool Validate(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
@@ -65,6 +70,12 @@ internal sealed class LocalCollaborationLedger : IDisposable
             return !previous.Revoked&&previous.CredentialHash==member.CredentialHash&&previous.Object==member.Object&&
                 (member.Revoked?member.Mode==previous.Mode:previous.Mode!="scoped-viewer"&&member.Mode!="scoped-viewer");
         }
+        bool Eligible(string id)=>id=="owner"||members.TryGetValue(id,out var member)&&!member.Revoked&&member.Mode!="scoped-viewer";
+        if(change.Target.ObjectId==Yogi)
+        {
+            var record=Exact<NativeYogiDelivery.Record>(change.Value)!;
+            return change.BaseVersion==0&&yogis.Count<MaxYogi&&record.Author==commit.Author&&Eligible(record.Author)&&Eligible(record.Recipient);
+        }
         if(change.Target.ObjectId!=Chat||change.BaseVersion!=0||messages.Count>=MaxMessages)return false;
         var message=Exact<Message>(change.Value)!;
         return message.Author==commit.Author&&
@@ -74,6 +85,7 @@ internal sealed class LocalCollaborationLedger : IDisposable
     {
         var change=commit.Changes[0];
         if(change.Target.ObjectId==Members){var member=Exact<Member>(change.Value)!;members[member.Id]=member;memberAudit.Add((commit.Revision,member.Id,member.Mode,member.Revoked));}
+        else if(change.Target.ObjectId==Yogi){var yogi=Exact<NativeYogiDelivery.Record>(change.Value)!;yogis.Add(yogi.Id,yogi);yogiOrder.Add(yogi.Id);}
         else{var message=Exact<Message>(change.Value)!;messages.Add(message.Id,message);order.Add(message.Id);}
     }
     internal IEnumerable<Member> MembersList=>members.Values;
@@ -100,6 +112,14 @@ internal sealed class LocalCollaborationLedger : IDisposable
         journal.Commit(guid,author,[new(new(Chat,id),0,JsonSerializer.SerializeToElement(message,Web))]);
         fresh=true;return message;
     }
+    internal NativeYogiDelivery.Record? FindYogi(string id)=>yogis.GetValueOrDefault(id);
+    internal void AppendYogi(NativeYogiDelivery.Record record)
+    {
+        if(!NativeYogiDelivery.Valid(record,ProjectIdentity)||yogis.Count>=MaxYogi||!Guid.TryParseExact(record.Id,"N",out var id)||id==Guid.Empty)
+            throw new InvalidOperationException("Native Yogi delivery refused");
+        journal.Commit(id,record.Author,[new(new(Yogi,record.Id),0,JsonSerializer.SerializeToElement(record,Web))]);
+    }
+    internal NativeYogiDelivery.Record[] OwnerYogis()=>yogiOrder.Select(id=>yogis[id]).Where(record=>record.Author=="owner"||record.Recipient=="owner").TakeLast(50).ToArray();
     internal Message? FindMessage(string id)=>messages.GetValueOrDefault(id);
     internal object History(int? before)
     {

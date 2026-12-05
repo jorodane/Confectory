@@ -884,10 +884,18 @@ internal sealed class LocalProjectHome : IAsyncDisposable
             {
                 // The TLS listener is a participant endpoint, never a host
                 // home/approval/control endpoint. No wildcard interfaces.
-                var route=Regex.Match(context.Request.Path.Value??"",@"\A/project/([a-z][a-z0-9-]{0,31})/(?:api/.*|private-draft-save\.js)?\z",RegexOptions.CultureInvariant);
+                var route=Regex.Match(context.Request.Path.Value??"",@"\A/project/([a-z][a-z0-9-]{0,31})/(?:api/.*|private-draft-save\.js|yogi-capture\.js)?\z",RegexOptions.CultureInvariant);
                 if(lan is null||!lan.Accept(context)||!route.Success||!home.slots.TryGetValue(route.Groups[1].Value,out var slot)||
                     !slot.Project.LanEnabled||slot.State?.LanAvailable!=true)
                 {context.Response.StatusCode=403;return;}
+            }
+            if(context.Request.Path.Value is { } yogiPath&&(yogiPath.EndsWith("/api/yogi/send",StringComparison.Ordinal)||yogiPath.EndsWith("/api/yogi/prepare",StringComparison.Ordinal)))
+            {
+                long limit=yogiPath.EndsWith("/send",StringComparison.Ordinal)?512*1024:16*1024;
+                if(!IPAddress.IsLoopback(context.Connection.RemoteIpAddress!)){context.Response.StatusCode=403;return;}
+                if(context.Request.ContentLength>limit){context.Response.StatusCode=413;return;}
+                var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+                if(feature is {IsReadOnly:false})feature.MaxRequestBodySize=limit;
             }
             if(context.Request.Path.StartsWithSegments("/home/resources"))
             {
