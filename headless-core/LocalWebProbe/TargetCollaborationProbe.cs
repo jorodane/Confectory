@@ -82,12 +82,15 @@ internal sealed class TargetCollaborationProbe : IDisposable
     sealed record CreatedField(string Id,string Field,long Version,string Type,JsonElement Value);
     sealed record FieldsCreatedNotice(string Kind,CreatedField[] Fields);
     sealed record Notice(long Cursor, string Id, object Payload);
+    // Session-local incident receipts, not another revision authority.
+    sealed record RebuttalReceipt(string Proposal,string Id,string Field,long Version,string Author,string Responder,long ObservedAt);
     sealed class Session(string id, Role role,bool local=false)
     {
         public string Id { get; } = id;
         public Role Role { get; } = role;
         public bool Local {get;}=local;
         public Queue<Notice> Events { get; } = new();
+        public Queue<RebuttalReceipt> Rebuttals { get; } = new();
         public Queue<string> ChatPending { get; } = new();
         public HashSet<string> ChatSeen { get; } = new(StringComparer.Ordinal);
         public Queue<string> YogiPending { get; } = new();
@@ -1664,12 +1667,32 @@ internal sealed class TargetCollaborationProbe : IDisposable
         blueprints.CompoundAvailable(p.Target, journal.Get) && Basis(p.Target).SequenceEqual(p.Basis) &&
         (p.WorkerReview?.Proposal.Group is not null?workerReviews.ContainsKey(p.WorkerReview.Id)&&CurrentWorker(p.WorkerReview.Proposal,p.WorkerReview.Deltas):Affected(p.Target).SequenceEqual(p.Affected)) &&
         (!schemaAdds.ContainsKey(p.Target) || journal.Get(p.Target).Value.ValueKind == JsonValueKind.Null));
+    IResult Issues(Session session)
+    {
+        // Only existing voting authority and actual negative vote receipts.
+        // The server has no knowledge whether an awaiting vote is a human
+        // overlap or a normal client automatic pass.
+        var awaiting=proposals.Values.Where(p=>p.Awaiting.Contains(session.Id)&&Viewers(p).Contains(session))
+            .Select(p=>new{proposal=p.Id,id=p.Target.ObjectId,field=p.Target.FieldId,version=p.Version,author=p.Author.Role.Name,
+                remainingMs=Math.Max(0,(long)((p.Expires-Now())*1000d/Stopwatch.Frequency))}).ToArray();
+        var rebuttals=session.Rebuttals.Where(r=>CanReceive(session.Role,new(r.Id,r.Field))).Reverse().ToArray();
+        return Results.Json(new{awaiting,rebuttals});
+    }
     IResult Vote(Session voter,VoteRequest input)
     {
         if(input.Proposal is null||!proposals.TryGetValue(input.Proposal,out var p)||
             !Match(p,input.Id,input.Field,input.Version)||!voter.Role.Write||!Viewers(p).Contains(voter)||!p.Awaiting.Remove(voter.Id))
             return Results.Conflict(new {error="Vote unavailable"});
-        if(!input.Approve)Cancel(p);
+        if(!input.Approve)
+        {
+            var receipt=new RebuttalReceipt(p.Id,p.Target.ObjectId,p.Target.FieldId,p.Version,p.Author.Role.Name,voter.Role.Name,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            foreach(var participant in new[]{p.Author,voter}.Distinct())
+            {
+                participant.Rebuttals.Enqueue(receipt);
+                while(participant.Rebuttals.Count>64)participant.Rebuttals.Dequeue();
+            }
+            Cancel(p);
+        }
         else if(p.Awaiting.Count==0)Ready(p);
         return Results.Ok();
     }
@@ -2809,6 +2832,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
+        group.MapGet("/api/issues",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Issues)));
         group.MapGet("/api/history",(string id,HttpContext c,long? before,int? limit)=>Route(id,state=>state.WithSession(c,s=>state.History(s,before,limit))));
         group.MapGet("/api/events",(string id,HttpContext c,long after)=>Route(id,state=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)))));
         group.MapPost("/api/propose",(string id,HttpContext c,ProposeRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Propose(s,request))));
@@ -2840,6 +2864,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));
+        app.MapGet("/api/issues",(HttpContext c)=>state.WithSession(c,state.Issues));
         app.MapGet("/api/history",(HttpContext c,long? before,int? limit)=>state.WithSession(c,s=>state.History(s,before,limit)));
         app.MapGet("/api/events",(HttpContext c,long after)=>state.WithSession(c,s=>state.Events(s,after,IPAddress.IsLoopback(c.Connection.RemoteIpAddress!))));
         app.MapPost("/api/propose",(HttpContext c,ProposeRequest request)=>state.WithSession(c,s=>state.Propose(s,request)));

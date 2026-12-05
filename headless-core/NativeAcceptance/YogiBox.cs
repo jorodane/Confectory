@@ -48,6 +48,55 @@ sealed partial class Scenarios
             await p.Eval(Inside(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true"));
             await p.Eval(Inside("window.yogiWire=[];const oldYogiFetch=window.fetch;window.fetch=async(path,opt)=>{if(String(path).includes('/api/yogi/'))yogiWire.push({path:String(path),keys:opt?.body?Object.keys(JSON.parse(opt.body)):[]});return oldYogiFetch(path,opt)}"));
             long before=SharedLength();int rev=Frames(store).Count;
+            // A separate persistent browser owns an unsent box; no
+            // transmission, and a full process restart restores exact intent.
+            string privateProfile=source+"-private-browser",privateToken="",privateHash="",privateKey="",privateRaw="";
+            var privateInvite=await host.ParticipantReply("invite shared Private editor",true);
+            await using(var persistent=await Browser.Launch(tools,persistentProfile:privateProfile))
+            {
+                await using var box=await persistent.NewPersistentPage(host.Url+"project/shared/");await box.Viewport(1800,1050);
+                await box.Fill(E("token"),privateInvite["invitation"].S());await box.Click(E("join"));
+                await box.Wait("connected&&yogiState.available");before=SharedLength();rev=Frames(store).Count;privateToken=(await box.Eval("token")).S();
+                await box.Open(obj);await box.Eval(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true");
+                await box.Click(E("yogi-add-ey"));await box.Fill(E("yogi-text"),"미전달 개인 설명");
+                await box.Click(E("yogi-capture"));await box.Wait("yogiState.image!==null&&!yogiState.capturing",45);
+                privateHash=(await box.Eval("yogiState.image.hash")).S();
+                await box.Click(E("yogi-seal"));await box.Wait("yogiState.sealed!==null&&yogiSafe()");
+                privateKey=(await box.Eval("yogiCheckpoint.key")).S();privateRaw=(await box.Eval("yogiCheckpoint.raw")).S();
+                That((await box.Eval("!closeNeedsWarning()"))!.GetValue<bool>()&&!privateRaw.Contains(privateToken),"Private Yogi checkpoint or scope failed");
+                await using(var foreign=await persistent.NewPersistentPage(host.Url+"project/shared/"))
+                {
+                    await foreign.Login(guestToken);await foreign.Wait("yogiState.available");
+                    That((await foreign.Eval("yogiState.image===null&&yogiState.ids.length===0&&yogiCheckpoint.raw===null"))!.GetValue<bool>(),"Different participant recovered private box");
+                }
+                await using(var duplicate=await persistent.NewPersistentPage(host.Url+"project/shared/"))
+                {
+                    await duplicate.Login(privateToken);await duplicate.Wait("yogiCheckpoint?.blocked===true");
+                    That((await duplicate.Eval("!yogiState.available&&yogiState.image===null&&yogiState.ids.length===0"))!.GetValue<bool>(),"Competing tab disclosed leased box");
+                }
+            }
+            await using(var persistent=await Browser.Launch(tools,persistentProfile:privateProfile))
+            {
+                await using var box=await persistent.NewPersistentPage(host.Url+"project/shared/");
+                await box.Login(privateToken);await box.Wait("yogiState.available&&yogiState.sealed?.restored===true");
+                That((await box.Eval("yogiState.image.hash==="+J(privateHash)+"&&yogiState.text==='미전달 개인 설명'&&yogiState.ids.includes("+J(obj)+")&&document.querySelector('#yogi-send').disabled&&yogiCheckpoint.raw==="+J(privateRaw)))!.GetValue<bool>(),"Cold private Yogi restore changed image/text/seal or enabled automatic send");
+                await box.Eval(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true");
+                await box.Click(E("yogi-seal"));await box.Wait("yogiState.sealed&&!yogiState.sealed.restored&&yogiSafe()");
+                await box.Eval(E("yogi-box")+".open=true");
+                That((await box.Eval("document.querySelector('#yogi-send').disabled&&yogiCheckpoint.raw==="+J(privateRaw)))!.GetValue<bool>(),"Explicit current reseal changed prior content or selected recipient");
+                await box.Eval("localStorage.setItem(yogiCheckpoint.key,yogiCheckpoint.raw+' ')");
+                await box.Click(E("yogi-unseal"));await box.Wait("yogiCheckpoint.failed===true&&closeNeedsWarning()");
+                That((await box.Eval("localStorage.getItem(yogiCheckpoint.key)==="+J(privateRaw+" ")))!.GetValue<bool>(),"Private Yogi CAS overwrote evidence");
+                await box.Eval("localStorage.setItem(yogiCheckpoint.key,"+J(privateRaw)+")");await box.Click(E("yogi-checkpoint-retry"));
+                await box.Wait("yogiSafe()&&!closeNeedsWarning()");
+                await box.Click(E("yogi-clear"));await box.Wait("localStorage.getItem("+J(privateKey)+")===null");
+                // Corruption in the private origin is not a new empty box.
+                await box.Click(E("disconnect"));await box.Wait("!connected");
+                await box.Eval("localStorage.setItem("+J(privateKey)+","+J(privateRaw+" ")+")");
+                await box.Login(privateToken);await box.Wait("yogiCheckpoint?.blocked===true");
+                That((await box.Eval("!yogiState.available&&yogiState.image===null&&localStorage.getItem("+J(privateKey)+")==="+J(privateRaw+" ")))!.GetValue<bool>(),"Malformed checkpoint was silently installed or overwritten");
+            }
+            That(SharedLength()==before&&Frames(store).Count==rev,"Unsent recovery created confirmed state");
             await p.Click(Inside(E("yogi-add-ey")));await p.Wait(Inside("yogiState.ids.includes("+J(obj)+")"));
             await p.Fill(Inside(E("yogi-text")),"Explicit local EY / LaY");
             // Unsaved source values cannot accidentally become a capture.
@@ -74,7 +123,8 @@ sealed partial class Scenarios
             That(SharedLength()==before&&Frames(store).Count==rev&&(await p.Eval(Inside("yogiWire.every(row=>row.path.endsWith('/prepare')&&row.keys.join(',')==='targets')")) )!.GetValue<bool>(),"Private Yogi content sent before handoff");
             async Task Seal()
             {
-                await p.Click(Inside(E("yogi-seal")));await p.Wait(Inside("yogiState.sealed!==null"));
+                await p.Click(Inside(E("yogi-seal")));await p.Wait(Inside("yogiState.sealed!==null&&!"+E("yogi-box")+".open&&"+E("yogi-chip")+".dataset.draggable==='true'"));
+                await p.Eval(Inside(E("yogi-box")+".open=true"));
                 await p.Fill(Inside(E("yogi-recipient")),guestIdentity);
             }
             await Seal();
@@ -83,7 +133,7 @@ sealed partial class Scenarios
             await guest.Open(other);await guest.Save(other,"Count","11",11);
             await p.Click(Inside(E("yogi-send")));await p.Wait(Inside(E("yogi-status")+".textContent.includes('revision changed')"));
             That(SharedLength()==before&&(await p.Eval(Inside("yogiState.sealed!==null&&yogiState.image.hash==="+J(pixelsHash))))!.GetValue<bool>(),"Stale Yogi lost private contents or sent");
-            await p.Click(Inside(E("yogi-unseal")));await p.Click(Inside("[...document.querySelectorAll('#yogi-items button')].find(b=>b.textContent==='이미지 제거')"));
+            await p.Click(Inside(E("yogi-unseal")));await p.Click(Inside("[...document.querySelectorAll('#yogi-items button')].find(b=>b.textContent==='이미지 제거 ×')"));
             await Capture();pixelsHash=(await p.Eval(Inside("yogiState.image.hash"))).S();await Seal();
             // An invalid hash is independently rejected by native package
             // validation; it must not consume the request or publish.
@@ -114,16 +164,44 @@ sealed partial class Scenarios
             await guest.Click(E("disconnect"));await guest.Wait(E("workspace")+".hidden");
             await guest.Login(guestToken);
             That((await guest.Eval("yogiState.receipts.size===0"))!.GetValue<bool>()&&await Api(guest,"/project/shared/api/yogi/read?message="+message)==403,"Guest rejoin inherited old private Yogi");
+
+            // Direct browser participant gesture: collect -> collapse
+            // -> double-click unfold -> re-seal -> collection unseals
+            // -> drag the compact box onto the actual peer chat target.
+            await guest.Viewport(1800,1050);await guest.Open(obj);
+            await guest.Eval(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true");
+            await guest.Click(E("yogi-add-ey"));await guest.Fill(E("yogi-text"),"새 개인 상자");
+            await guest.Click(E("yogi-seal"));await guest.Wait("yogiState.sealed&&"+E("yogi-chip")+".dataset.draggable==='true'&&!"+E("yogi-box")+".open");
+            await guest.PointerDoubleClick(E("yogi-chip"));await guest.Wait("!yogiState.sealed&&"+E("yogi-box")+".open&&yogiState.text==='새 개인 상자'");
+            await guest.Click(E("yogi-seal"));await guest.Wait("yogiState.sealed&&!"+E("yogi-box")+".open");
+            await guest.Open(other);await guest.Click(E("yogi-collect"));await guest.Wait("!yogiState.sealed&&"+E("yogi-box")+".open&&yogiState.ids.includes("+J(other)+")");
+            await guest.Click("document.querySelector("+J("[data-yogi-ey=\""+other+"\"] button")+")");await guest.Wait("!yogiState.ids.includes("+J(other)+")");
+            await guest.Click(E("yogi-seal"));await guest.Wait("yogiState.sealed&&!"+E("yogi-box")+".open");
+            string ownerName=(await p.Eval(Inside("chatParticipant"))).S();
+            string drop="document.querySelector("+J("[data-yogi-drop=\""+ownerName+"\"]")+")";
+            await guest.Wait(drop+"!==null");long beforeDrag=SharedLength();
+            var points=await guest.Eval("(()=>{const a="+E("yogi-chip")+".getBoundingClientRect(),b="+drop+".getBoundingClientRect();return {dx:Math.round(b.left+b.width/2-a.left-a.width/2),dy:Math.round(b.top+b.height/2-a.top-a.height/2)}})()");
+            await guest.PointerDrag(E("yogi-chip"),points!["dx"].I(),points["dy"].I());
+            try{await guest.Wait("!yogiState.sending&&yogiState.ids.length===0&&document.querySelector('#chat-messages [data-yogi-receipt]')!==null");}
+            catch(Exception error){await guest.Capture(Path.Combine(tools.Root,"yogi-drag-failure.png"));throw new InvalidOperationException("Drag observation: "+(await guest.Eval("({status:document.querySelector('#yogi-status').textContent,sealed:!!yogiState.sealed,recipient:yogiState.recipient,drag:!!yogiDrag})"))?.ToJsonString(),error);}
+            That(SharedLength()>beforeDrag,"Native drag didn't durably deliver");
+            await p.Eval(Inside(E("shared-chat")+".open=true"));
+            await p.Wait(Inside("document.querySelectorAll('#chat-messages [data-yogi-receipt]').length>=2"));
+            // Another private collection cannot mutate the earlier row.
+            await p.Click(Inside(E("yogi-collect")));await p.Fill(Inside(E("yogi-text")),"other unsent");
+            await p.Click(Inside(Receipt(message)+".querySelector('button')"));await p.Wait(Inside(Receipt(message)+".textContent.includes('Explicit local EY / LaY')&&"+Receipt(message)+".querySelector('[data-yogi-image]')!==null"));
+            await p.Click(Inside(E("yogi-clear-all")));
             Same(source,original);
         }
         await using(var host=await StartHome(config,port))
         {
             await using var p=await Owner(host);
             await p.Eval(Inside(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true"));
-            await p.Click(Inside(E("yogi-history")));await p.Wait(Inside(Receipt(message)+"!==null"));
+            await p.Click(Inside(E("chat-history")));await p.Wait(Inside(Receipt(message)+"!==null&&"+Receipt(message)+".closest('#chat-messages')!==null"));
+            That((await p.Eval(Inside("document.querySelector('#yogi-history')===null")) )!.GetValue<bool>(),"Separate stored Yogi library was restored");
             await p.Click(Inside(Receipt(message)+".querySelector('button')"));await p.Wait(Inside("document.querySelector('[data-yogi-image]')!==null"));
             Same(source,original);
         }
-        pass("native YogiBox sealed exact local recipient EY/LaY, actual bounded DOM RGB capture, clean source and transient draft fencing, stale seal/hash/native text refusal, no pre-send content, exact lost-response replay, exact received pixels and target open, bystander/guest archive refusal, owner restart and independent project journal");
+        pass("native YogiBox sealed exact local recipient EY/LaY, actual bounded DOM RGB capture, clean source and transient draft fencing, stale seal/hash/native text refusal, no pre-send content, exact lost-response replay, exact received pixels and target open, bystander/guest archive refusal, owner restart, cold private checkpoint and scope/CAS, compact seal/unseal/collection, direct pointer drag to chat recipient, immutable chat receipt and independent project journal");
     }
 }

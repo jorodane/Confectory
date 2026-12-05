@@ -94,7 +94,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 <div class="helper-row"><label>되돌릴 변경 <select id="resource-undo-choice"></select></label><button id="resource-undo">되돌리기</button></div>
 <p id="resource-layout-preview"></p><button id="resource-layout-confirm" disabled>변경 확정</button><button id="resource-layout-cancel" disabled>변경 취소</button>
 <button id="resource-download" disabled>원본 바이트 내려받기</button>
-<pre id="resource-preview"></pre><p id="resource-status" role="status"></p>
+<pre id="resource-preview"></pre><img id="resource-image-preview" hidden alt="확정 PNG 자료 미리보기" style="max-width:100%;max-height:14rem;object-fit:contain"><p id="resource-status" role="status"></p>
 </aside>
 <aside id="participant-panel" hidden aria-label="참여자"><strong>프로젝트 참여자 · 호스트 관리</strong> <button id="participant-panel-close">닫기</button><div id="participant-list"></div>
 <section id="participant-control" hidden aria-label="참여자 권한 변경"><strong id="participant-selected"></strong>
@@ -407,6 +407,7 @@ $('global-prepare').onclick=()=>globalCommand('prepare',{text:$('global-message'
 $('global-approve').onclick=()=>globalCommand('approve',{other:globalState.runtime.prepared.id});
 $('global-cancel').onclick=()=>globalCommand('cancel',{other:globalState.runtime.prepared.id});
 function showHome(){
+  clearResourceImage();
   closeHelperHover();if(selected&&helperFormEditor===selected&&editors.has(selected))editors.get(selected).helperDiagnosticsOpen=$('helper-diagnostics').open;clearAgentConsent();selected=null;notifyProjectVisibility();renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
 }
 function showProject(id){
@@ -600,6 +601,8 @@ function publishHelperAssignments(editor){
       if(typeof target.id==='string')assignments.push({id:target.id,helper:task.ownerHelper,status:task.status,controller:rt.leases[task.ownerHelper]?.controller||task.ownerHelper});
     }
   }
+  const tasks=(rt?.tasks||[]).filter(t=>t.status==='awaiting-verification').map(t=>({task:t.task,helper:t.ownerHelper,goal:t.specification.goal}));
+  const issueKey=JSON.stringify(tasks);if(editor.ready&&editor.issueKey!==issueKey){editor.issueKey=issueKey;editor.frame.contentWindow.postMessage({kind:'home-issue-worker',id:editor.id,tasks},location.origin)}
   const key=JSON.stringify(assignments);if(editor.assignmentKey!==key&&editor.ready){editor.assignmentKey=key;editor.frame.contentWindow.postMessage({kind:'home-helper-assignments',id:editor.id,assignments},location.origin)}
   // Only actual already-disclosed task observation; no task request,
   // memory, personality, credentials, or simulated actor activity.
@@ -673,9 +676,45 @@ function resourceSubtree(editor,id){
   for(let changed=true;changed;){changed=false;for(const row of all)if(row.parent&&seen.has(row.parent)&&!seen.has(row.id)){seen.add(row.id);changed=true}}
   return seen;
 }
+// Only verified managed bytes, never an asset URL or active document.
+let resourceImage=null;
+function clearResourceImage(){
+  const img=$('resource-image-preview');img.hidden=true;img.removeAttribute('src');
+  if(resourceImage)URL.revokeObjectURL(resourceImage.url);resourceImage=null;
+}
+function renderResourceImage(editor,read){
+  if(!editor.resourceOpen||!read?.image){clearResourceImage();return}
+  const key=editor.id+':'+read.item.id+':'+read.item.hash;
+  if(resourceImage?.key===key)return;
+  clearResourceImage();
+  const img=$('resource-image-preview'),url=URL.createObjectURL(new Blob([read.bytes],{type:'image/png'}));
+  const current={key,url};resourceImage=current;
+  img.onload=()=>{if(resourceImage!==current)return;
+    if(img.naturalWidth===read.image.width&&img.naturalHeight===read.image.height)img.hidden=false;
+    else clearResourceImage()};
+  img.onerror=()=>{if(resourceImage===current)clearResourceImage()};img.src=url;
+}
+function pngPreview(bytes){
+  if(bytes.length<45||bytes.length>512*1024||![137,80,78,71,13,10,26,10].every((n,i)=>bytes[i]===n))return null;
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  if(v.getUint32(8)!==13||v.getUint32(12)!==0x49484452)return null;
+  const width=v.getUint32(16),height=v.getUint32(20);
+  if(!width||!height||width>2048||height>2048||width*height>1048576)return null;
+  // Exact terminal IEND and bounded chunk traversal; native image decoder
+  // must additionally confirm a real raster at the declared dimensions.
+  let offset=8,idat=false;
+  while(offset+12<=bytes.length){
+    const length=v.getUint32(offset),kind=v.getUint32(offset+4);
+    if(length>bytes.length-offset-12)return null;
+    if(kind===0x49444154)idat=true;
+    if(kind===0x49454e44)return length===0&&idat&&offset+12===bytes.length?{width,height}:null;
+    offset+=length+12;
+  }
+  return null;
+}
 function renderResources(editor){
   $('resource-panel').hidden=!editor.resourceOpen;
-  if(!editor.resourceOpen)return;
+  if(!editor.resourceOpen){clearResourceImage();return;}
   const data=editor.resources,draft=editor.resourceDraft,layout=editor.resourceLayoutDraft,folders=resourceFolders(editor),busy=!!editor.resourceSending;
   if(editor.resourceFolder&&!folders.some(row=>row.id===editor.resourceFolder))editor.resourceFolder=null;
   const folder=editor.resourceFolder||null;
@@ -706,6 +745,7 @@ function renderResources(editor){
   const read=editor.resourceRead,node=resourceNode(editor,editor.resourceSelected),isFolder=folders.some(row=>row.id===editor.resourceSelected);
   $('resource-selected').textContent=node?(isFolder?'폴더 · ':'자료 · ')+node.name+(read?' · '+read.item.hash:''):'자료를 선택하세요.';
   $('resource-preview').textContent=read?read.preview??'이 형식/크기는 메타데이터와 원본 바이트만 지원합니다.':'';
+  renderResourceImage(editor,read);
   $('resource-download').disabled=!read||busy;
   $('resource-folder-open').disabled=!isFolder||busy;
   const editing=!!data&&!busy&&!layout&&!draft;
@@ -797,7 +837,7 @@ async function readResource(editor,item){
     const bytes=resourceDecode(read.data);
     if(read.item.id!==item.id||read.item.hash!==item.hash||bytes.length!==item.size||await resourceDigest(bytes)!==item.hash)throw Error('자료 바이트 검증 실패');
     if(read.preview!==null&&new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)!==read.preview)throw Error('자료 미리보기 검증 실패');
-    if(epoch===editor.resourceReadEpoch&&editors.get(editor.id)===editor){editor.resourceRead={...read,bytes};editor.resourceStatus='정확한 확정 사본'}
+    if(epoch===editor.resourceReadEpoch&&editors.get(editor.id)===editor){editor.resourceRead={...read,bytes,image:pngPreview(bytes)};editor.resourceStatus='정확한 확정 사본'}
   }catch(error){if(epoch===editor.resourceReadEpoch)editor.resourceStatus=error.message}
   if(selected===editor.id)renderResources(editor);
   return epoch===editor.resourceReadEpoch?editor.resourceRead:null;
@@ -1107,7 +1147,12 @@ $('project-checkpoint-close').onclick=()=>{const editor=editors.get(selected);if
 window.addEventListener('message',event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
   if(event.data.kind==='home-chat-unread'){editor.chatUnread=Math.max(0,Number(event.data.count)||0);updateTabJobs()}
-  if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;notifyProjectVisibility();editor.assignmentKey=null;editor.officeObservationKey=null;publishHelperAssignments(editor);if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;notifyProjectVisibility();editor.assignmentKey=null;editor.officeObservationKey=null;editor.issueKey=null;publishHelperAssignments(editor);if(selected===editor.id){status(editor.ready?'편집기 연결 완료':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='home-issue-review'&&selected===editor.id&&editor.localSupervision&&
+     editor.helperState?.runtime?.tasks.some(t=>t.task===event.data.task&&t.status==='awaiting-verification')){
+    editor.helperOpen=true;editor.participantsOpen=false;editor.resourceOpen=false;renderLocalPanels(editor);renderResources(editor);
+    void openWorkerReview(event.data.task);
+  }
   if(event.data.kind==='worker-review-result'){editor.workerReviewMessage=event.data.message;if(selected===editor.id)renderWorkerReview(editor)}
   if(event.data.kind==='public-projection-maintain'&&selected===editor.id)void maintainProjection(editor,event.data.selected);
   if(event.data.kind==='home-context-request'&&selected===editor.id)requestRun(true,event.data.context);

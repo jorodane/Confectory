@@ -332,6 +332,14 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1},session);
         await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x,y,button="left",buttons=0,clickCount=1},session);
     }
+    public async Task PointerDoubleClick(string selector)
+    {
+        var(x,y)=await PointerPosition(selector);
+        for(int click=1;click<=2;click++){
+            await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=click},session);
+            await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x,y,button="left",buttons=0,clickCount=click},session);
+        }
+    }
     public async Task PointerClickAt(double x,double y)
     {
         await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x,y},session);

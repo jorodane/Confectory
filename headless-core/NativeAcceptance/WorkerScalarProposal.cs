@@ -86,7 +86,11 @@ sealed partial class Scenarios
             await p.Wait(Inside("document.querySelector('.office-radial-name')?.textContent.includes("+J("Worker "+actualWorker[..12])+")"));
             await p.Click(Inside("document.querySelector('#office-work-open')"));
             await p.Wait(Inside("document.querySelector('#office-host').hidden&&windows.has("+J(obj)+")"));
-            await Review(p,"scalar");
+            await p.Eval(Inside("document.querySelector('#issue-inbox').open=true"));
+            await p.Wait(Inside("document.querySelector('[data-issue-task=scalar]')!==null"));
+            await p.Click(Inside("document.querySelector('[data-issue-task=scalar] button')"));
+            await p.Wait("editors.get('shared').workerReview?.task==='scalar'&&!document.querySelector('#worker-review').hidden");
+            That((await peer.Eval("document.querySelectorAll('[data-issue-task]').length===0"))!.GetValue<bool>(),"Worker owner inbox exposed to guest");
             That((await p.Eval("document.querySelector('#worker-review-title').textContent.includes('Anchorone / Count')&&"+
                 "document.querySelector('#worker-before').textContent.endsWith("+J(before.ToString())+")&&document.querySelector('#worker-after').textContent.endsWith("+J(after.ToString())+")"))!.GetValue<bool>(),"Worker review lacks actual friendly field and before/after");
             That(Frames(store).Count==0,"Worker result wrote project before review");

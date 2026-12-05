@@ -81,7 +81,7 @@ the previous narrow scope's evidence and regression are known.
 | B04 object/Info/Kind/Module properties and reference pickers | Partial default schema-contract table and real typed property controls, native primitive/reference and schema forms; nominal contracts. | Original widget editor, stable field/display names, add/remove/Undo/default and nested data, proper typed picker; unsupported forms never data loss. |
 | B05 function document / vertical cells / native preview | Partial default vertical confirmed native graph/cells/edges with nested qualified controls and native view toggle, exact draft/caret reuse, native typed function/provider/target contract document, on-demand confirmed generated C# preview, actual native commands and Build. | v821 logical code default, native preview and separate Blueprint view, cell controls/pin layout/wrapper/compound/copy, selection, drag, keyboard/IME, shared projected graph not separate representation. |
 | B06 instant table / calculations / context actions | Partial native registered direct C# typed context invocation in local Project Home; actual borrowed local InstantTable with explicit authorized object selection/columns, exact scalar and wide sorting, shared per-cell drafts and explicit Save, stale/invalid all-or-nothing local fill and target-only rebuttal, local presentation/restart; shared native typed root/member and reference controls, explicit bounded atomic independent-scalar and complete multi-object native root/member-plan group Save. | Shared-object dependency groups, mixed structural/scalar transactions, independent typed-leaf groups, multiple independent table definitions and calculated columns only after defined contract. No arbitrary execution on browsing. |
-| B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
+| B07 material/resource files and folders — V6 | Partial local owner managed copy browser: native selected File item grammar, independent durable revisioned copy journal, explicit bounded import, exact receipt/retry and stale refusal, logical folders, rename/move and subtree tombstone/Undo, name search/metadata, verified literal UTF-8 and bounded decoded PNG preview and byte download source, project isolation and restart/corruption refusal. | Richer renderers, legacy layout/content/v2 migration, native typed general runtime asset references; separate guest permissions and actual native OS drop/download. Bounded explicit v1 migration and native WebUI runtime descriptor export below. Explicit native-source/active-copy package boundary below. No original path writes. |
 | B08 project information, chat/log UI, Run, navigation | Partial actual local home shell, explicit exact confirmed snapshot Build/Run/Stop with separate host console approval, passive history and actual final Logs output, independent active-job states and concurrent approved Build/Run across projects. | Original project shell/menus, logs independent of chat, real Run/Stop/frame/output/audio/developer settings, correct process lifecycle; no fictional runtime output. |
 | B09 workspace office/3D and private arrangement — V3 | Partial: original native Workspace3D pack Bundle explicitly built and verified, fixed local renderer, actual WebGL rooms and authorized declaration/Helper/Worker projection, private camera and native private furniture arrangement with cold browser restore, exact worker/element navigation and panel fallback. | Private child subworkspace lifecycle, remaining original renderer interactions and actual human explicitly observed work state, native Windows visual evidence; no simulated worker actions as real. |
 | B10 project-owned/pack-provided custom View and editor windows — EDITOR_MULTIPLE_VIEWS | Partial: native approved project View inherits an inert direct-dependency template or binds an owned object; menu/opening card/table layout, native local name/menu/startup metadata editing, independent View instances borrowing one local object draft; native View creation/rebind including confirmed new objects, guarded imported and created View retirement/grouped Undo, typed compound/array projection. | Arbitrary approved renderer contract execution/lifetime, unknown-reference retirement, template reassignment and platform UI remain outstanding. |
@@ -95,7 +95,7 @@ the previous narrow scope's evidence and regression are known.
 | C02 target-only negotiation and confirmed delta | Verified local authorized connected-session delivery, client dirty-object broad phase then exact stable-target narrow phase (including hidden drafts), overlap/rebuttal/consent, disjoint commits, stale/retry, persisted output only after success. No server panel subscriptions. | Complete semantic target groups, concurrent same-target proposals/deterministic human decision, reconnect/event replay/out-of-order, permissions and multi-user stress; never server draft comparison. |
 | C03 local durable recovery and history | Partial verified history/restart/partial-tail refusal-recovery. | Journal compaction/checkpoints, bounded history+replay and cross-device recovery, clean handoff/multi-session; no guessing ambiguous writes. |
 | C04 Worker/Helper and review | Partial actual creator-only native Agent/Helper/WorkerTasks sidecar using the committed source packs and deterministic local mock: recruitment, own/team Worker tasks, explicit review of diagnostic result and one existing typed scalar delta through normal collaboration, confirmed provenance, temporary recovery/handoff and separate ChiefJournal; no live providers. | Every Helper supervises Workers, Main Helper additionally chief-executor; flexible teams, immutable recruitment profile, one current supervisor epoch, temporary recovery preserving tasks/live workers; explicit scoped Worker review separate from owner Save. No direct Worker chat/promotion. |
-| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin; explicit local recipient native-format YogiBox sealed EY references and bounded LaY historical capture with current authorization and durable own host records. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/Worker-chat UI; the clarified EY/LaY contract remains valid. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction; full private YogiBox persistence and explicit grievance inbox/event/urgency policy remain outstanding. |
+| C05 local chat, participants, grievance, Augment | Partial host-private durable shared text/attachment archive and guest current-session live delivery, no guest history on rejoin; explicit local recipient native-format YogiBox sealed EY references and bounded LaY historical capture with current authorization and durable own host records. Owner participant roster/audit and native local Helper profiles, status dots, conversation and actual chief-only native Augment narrative cards/selection to ready Task; broader social roles and implemented source proposals remain open. Latest role correction supersedes early egg/Worker-chat UI; the clarified EY/LaY contract remains valid. | Actual Helper conversation/participant profiles, Worker dots and hover under the responsible Helper, responsible Helper icon on edited objects; chief-only Augment and overall orders journal; real messages/status/acknowledgement, independent Logs, scoped shared context and review distinction; browser-local private unsent YogiBox checkpoint and actual collision/Worker issue inbox implemented below; broader native private item/ticket continuity and general durable grievance authority/urgency policy remain outstanding. |
 
 ## D. Internet/integration (after local trust and collaboration)
 
@@ -2473,3 +2473,82 @@ Verification for `629f9c9787d1309d33c9d29047a46613dabf96cf`:
 - Remote `work/current` independently compared against
   `00ae463030e3fe02cae2eb531e6a45b9614452f0`: identical. No push,
   original packs/user projects/main unchanged; no external calls.
+
+### Actual issue inbox and private (unsubmitted) YogiBox, managed PNG preview
+
+Historical references: I01 in docs/EDITOR_V424_INTEGRATION.md,
+docs/CHECKPOINT_17.md and CHECKPOINT_17_WORK_LOG.md do not establish
+a universal escalation order or recipient/durability rule. The
+established collision/vote and Worker verification paths are the
+source of this bounded inbox. The local client continues to classify
+actual overlaps; a new read-only endpoint exposes only the current
+session's pending voting metadata and at most 64 of its own accepted
+negative-vote receipts. An overlap can open the affected client
+document (including a closed local draft), approve or rebut through
+the same path; no proposed value or dirty set is sent, and a negative
+vote never creates a project revision. Actual owner Worker
+awaiting-verification tasks open the existing human-readable review.
+The existing voting deadline provides remaining-time information;
+Worker review has no defined deadline. Historical receipts are not
+counted as pending incidents. No fictional issue source, escalation,
+battle winner or implicit self-review. Durable general-purpose
+incident records, other source/build/AI events, cross-recipient
+requests, severity ordering and notification life cycle remain to
+be defined/connected; no general I01 parity claim.
+
+The original Yogi requirement in docs/EDITOR_V318_YOGI.md supplies
+private recovery and CAS semantics; reconstruction uses a browser
+adapter under the user-approved local workspace boundary rather
+than server-owned drafts or arbitrary source writes. One exact
+canonical record per project/participant/origin stores only
+unsubmitted content (EY, one bounded LaY byte image/hash/revision,
+description, seal and uncertain request ID). A Web Locks lease
+and exact raw CAS protect cooperating tabs, cold restore rechecks
+catalog permission and image bytes, and a restored seal requires
+explicit current revalidation before delivery. No automatic replay,
+recipient selection, recapture or project edit. Corrupt/foreign/
+conflicting data is preserved. The previously approved chronological
+workflow (no standalone delivered-box library) now uses a
+lower-left personal tray; item X and whole-box X, compact seal,
+double-click unfold/unseal, new collection auto-unseal except an
+uncertain send, and explicit authorized chat-recipient drop.
+Delivered immutable packages reopen only from chat message rows,
+including the owner's permitted normal chat archive. This is a
+bounded local browser adapter, not native file-pack storage, a
+secret vault, multi-capture/reservation continuation or sidebar/
+cross-device transfer; no unapproved external transmission.
+
+Managed PNG preview reuses the existing exact current resource
+read, owner access and client digest check. Bounded PNG signature,
+dimensions/chunk envelope, actual raster decode and ephemeral Blob
+URL; no active/SVG rendering or arbitrary URLs. No guessed semantic
+object-to-asset relationship: B02 asset-backed Finder thumbnails
+remain pending a native admitted mapping. Richer formats and guest
+asset authorization remain outside this slice.
+
+Focused final-source Linux native acceptance (actual Chromium,
+existing C# harness; successful cases only):
+- YogiBox: 1 PASS, 38.6 s — /tmp/confectory-native-approved-26e060d60c134da1a82ddf822a0f7174/status.json.
+- Resource preview: 1 PASS, 21.6 s — /tmp/confectory-native-approved-5f248287f63f4de28f1f28e2b1d6a4fc/status.json.
+- Local workspace / incident inbox: 1 PASS, 20.4 s — /tmp/confectory-native-approved-edb51306ff6540478108891b676b8fa7/status.json.
+- Actual Worker scalar/group review / owner inbox: 1 PASS, 140.4 s — /tmp/confectory-native-approved-ae83ec849ed44910bfa8be048618d4a1/status.json.
+- Local chat regression: 1 PASS, 28.8 s — /tmp/confectory-native-approved-ef7d5dda8d974585aa33bcf15b4406b7/status.json.
+- Existing private Save recovery regression: 1 PASS, 44.2 s — /tmp/confectory-native-approved-ed1fe44cf76e49b0bf4561174a53365e/status.json.
+- Existing resource layout/package/export/restored native Build/Run: 2 PASS, 31.8 s — /tmp/confectory-native-approved-ff424d2e6af5415f92fd1ebe402bc8db/status.json.
+- Total **8 PASS**, 325.8 s of section runtime, 78 owned child
+  processes reaped, zero remaining in every successful run. All
+  four win-x64 builds succeeded with zero warnings/errors:
+  /tmp/confectory-winx64-inbox-yogi-preview-1796469431.log.
+- Earlier new Yogi test initially counted invitation admission as
+  unsent activity; measured after actual admitted identity creation.
+  Native two-click initially moved the summary on its first click;
+  prevented default movement on the sealed chip. HTML native drag
+  did not settle in the headless pointer harness; actual pointer
+  capture and local ghost now provide the verified direct gesture.
+  No approval/authorization/commit checks were relaxed.
+- This is a focused validation boundary, not a new full 92-PASS
+  suite or native Windows runtime claim. Last full suite remains the
+  preceding 91-PASS record. No actual user project, main, legacy
+  renderer, external model or public connection changed. Independent
+  remote comparison verified work/current remains exactly
+  00ae463030e3fe02cae2eb531e6a45b9614452f0; no push.

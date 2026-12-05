@@ -1396,3 +1396,36 @@ mixed/overlapping structural transactions remain unsupported.
 - `local-chat-transport`: existing shared chat/file transport and
   role/session/restart policy remains independent from targeted
   YogiBox; old chat record shape unchanged.
+
+### Actual issue inbox, private Yogi collection and managed image preview
+
+- `local-workspace`: the actual closed-panel conflict appears in the
+  issue inbox with the existing bounded remaining response deadline and
+  target-only metadata; its normal rebut button leaves the same
+  journal bytes and drafts, a negative-vote receipt is visible to the
+  two involved sessions but not an unrelated scoped reader, and no
+  resolved historical receipt counts as an outstanding decision.
+- `worker-scalar-proposal`: the actual native awaiting-verification
+  task appears only in the owner's issue inbox; opening existing
+  review from it does not approve or write the proposal. The rest of
+  the Worker atomic/selection, regular Save and peer conflict/receipt
+  path is unchanged.
+- `yogi-box` additionally uses a real persistent Chromium profile
+  across process restart; sealed but unsubmitted EY/image/text are
+  restored exactly, prior seal explicitly revalidated, no automatic
+  transmission or recipient selection, other participant and active
+  tab isolation, exact raw CAS conflict and malformed-data retention.
+  Native pointer double-click and drag to the authorized chat
+  recipient, item removal, auto-unseal upon new collection, whole
+  removal, and immutable prior receipt reopened in ordinary chat
+  history (no separate delivered-box menu). Existing ack/replay and
+  permission checks retained.
+- `resource-preview`: actual decoded pixel-sized managed PNG sourced
+  from owner-authorized exact hash-verified bytes, unauthenticated
+  resource refusal, active/SVG file masquerading as PNG not rendered,
+  previous image URL/element cleared on selection and panel closure,
+  no project revision write or original change.
+
+These are bounded local browser behaviors, not native Windows
+execution, generalized incident escalation, broad guest resource
+authorization, arbitrary asset renderers, or remote communication.

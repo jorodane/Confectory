@@ -5488,14 +5488,18 @@ indicates additional columns available in ordinary object editors.
 No fabricated asset thumbnails or automatic arbitrary renderer calls.
 InstantTable remains a separate explicit table/selection tool.
 
-On an enrolled integrated local project, open the shared chat's
-YogiBox section. Select local semantic elements in Finder (or the
+On an enrolled integrated local project, use the lower-left private
+Yogi collection tray. Select local semantic elements in Finder (or the
 current active panel) and add EY. Optionally select a visible clean
 primary object editor already in the box and use LaY capture. The
 actual existing DOM rasterization library captures the bounded
 upper-left region (at most 256×256 RGB24, one image in this adapter).
-View the private preview; enter optional text, seal, choose an
-authorized connected local recipient, then explicitly transmit.
+View the private preview; enter optional text and seal to collapse
+to a draggable chip. Drag to a named authorized recipient in the
+project chat, or use the explicit select/send controls after opening
+the tray. Double-click the chip to unfold/unseal; new collection
+unseals a not-yet-submitted box. Item X and overall X remove private
+content explicitly.
 Sealing and capture only read target IDs/confirmed revision;
 proposed text or image bytes are not sent before explicit handoff.
 A changed revision or transient edit during capture refuses the
@@ -5505,9 +5509,10 @@ resend or hidden recipient selection. The receiver gets receipt
 metadata only until choosing YogiBox open, then the exact historical
 LaY pixels with current permission checks and EY buttons opening
 the exact currently authorized declaration. Another participant
-cannot read a Yogi addressed to someone else. An owner can reload
-their own sent/received archive after restart; guests have no prior
-archive on reconnect. This uses the separate native collaboration
+cannot read a Yogi addressed to someone else. Delivered receipts live only in chat history. The owner can reload
+their own sent/received chat records after restart, with no separate
+YogiBox library or history menu; guests have no prior archive on
+reconnect. This uses the separate native collaboration
 journal, not ordinary project Save, Build or Run.
 
 The original pure `packs/yogi-box/ValidatePackage.csbody` is
@@ -5517,8 +5522,70 @@ confirmed semantic identity and revision (semantic-state digest,
 not legacy file hash), sealed bounds and exact RGB bytes/hash.
 No external transport, arbitrary desktop/window/file capture,
 text-only/2-image original capacity, native uncertain-recipient
-delivery or cold private unsubmitted package persistence is
-claimed. The trusted local browser can capture its displayed
+delivery is claimed. Cold private package checkpoint support is
+described in the following subsection. The trusted local browser can capture its displayed
 panel; the server validates shape and authorization, not physical
 proof of client pixels. The original grievance inbox/urgency
 policy and live native Window capture remain separate.
+
+#### Local issue inbox, private unsent boxes and managed PNG preview
+
+The issue inbox (신문고) is separate from Save and from project chat.
+It presents actual outstanding local overlap decisions and the current
+owner's native Worker tasks awaiting verification. The collision
+buttons use the existing Vote operation; opening Worker review
+uses the existing read-only review before any approval. No conflict
+winner, promotion, battle, task creation, forced review or new
+authority is introduced. An authorized current session can query
+/api/issues: its outstanding voting notices with target identity,
+base version, author and remaining existing response deadline, and
+the last 64 accepted negative-vote receipts involving that session as
+author or responder. A negative vote is an observed event, not
+necessarily a human reason or a new unresolved problem. No draft
+values, dirty lists, proposed content or other participant's private
+vote receipts. Rebuttal receipts are session-local, not durable
+project history; the current client alone determines actual overlap.
+The urgency label uses the extant deadline (remaining seconds at
+query) or “unknown” for Worker verification; generalized urgency
+ordering, escalation and a durable multi-recipient grievance system
+are not defined by the historical native contract and are not claimed.
+
+Unsent YogiBox records are browser-local, per origin, workspace
+identity and participant. Cooperative Web Locks and exact local
+record CAS prevent a second same-profile tab from silently
+overwriting the first. Text, EY IDs, bounded captured image and its
+hash, previous seal and optional exact uncertain request identity
+are checkpointed before explicit send; no credentials, session token
+or server draft state. A cold reopen validates current authorized
+target identities and exact image bytes, restores private content
+only, and requires explicit seal revalidation before a possible
+delivery. An old seal is never silently rebased, and no request
+auto-replays. A same-session lost acknowledgment can still be
+retried exactly. An interrupted capture has no replayed ticket; the previous
+completed capture is retained. A new session may refuse an uncertain prior
+delivery; the owner may consult their existing archive. Explicit
+unseal/discard is a new user decision, not an automatic retry. The
+summary chip is draggable only after a current seal; the pointer
+gesture is local geometry, never an OS drag payload or captured
+bytes, text or semantic IDs.
+The explicit drop target chooses one currently offered recipient;
+the existing server handoff revalidates actual authorization and
+revision. New collection does not silently replace an uncertain
+prior transmission. The same chat row opens the immutable delivered
+package; later private collections do not modify it.
+Corrupt, unavailable, competing or externally modified local records
+are preserved rather than overwritten. The local profile is not a
+secret vault or a guarantee against same-account hostile code,
+profile deletion, storage eviction, power loss or another device.
+
+The Home resource inspector now decodes a bounded PNG preview only
+from the existing owner-authorized, hash-verified immutable managed
+copy. It checks signature, dimensions (maximum 2048 per axis and
+1,048,576 pixels), bounded complete chunk envelope and a successful
+browser decode at those dimensions. A local Blob URL is disposed
+on new selection, panel/project exit or failed decode; no arbitrary
+remote URL or active SVG/HTML document is opened. Other formats
+retain text/metadata/download behavior. Guest and uncatalogued
+resource access remains denied. Semantic Finder assets are not
+inferred from filenames, and no unsupported object-to-preview
+mapping or broader guest asset permission is introduced.

@@ -34,8 +34,17 @@ sealed partial class Scenarios
             int submits=(await p.Eval("recorded.filter(r=>r.path==='/api/submit').length")).I();
             await p.Input(obj,"Name","peer name");await p.Button(obj,"Name");
             await q.Wait(Closed(obj,"Name")+".incoming?.needsDecision===true&&!windows.has("+J(obj)+")");
-            await q.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='반박')");
+            await q.Eval("document.querySelector('#issue-inbox').open=true");
+            await q.Wait("document.querySelector('[data-issue-proposal]')?.textContent.includes('Other / Name')&&issueObservation.awaiting.length===1");
+            That((await q.Eval("issueObservation.awaiting[0].remainingMs>0&&issueObservation.awaiting[0].remainingMs<=25000&&!('value' in issueObservation.awaiting[0])"))!.GetValue<bool>(),"Issue deadline or target-only contract differs");
+            await q.Click("[...document.querySelectorAll('#issue-active button')].find(b=>b.textContent==='반박')");
             await p.Wait("!"+Page.State(obj,"Name")+".pending");Same(store,before);
+            await q.Wait("issueObservation.rebuttals.length===1&&document.querySelector('[data-issue-receipt]')!==null");
+            await p.Eval("document.querySelector('#issue-inbox').open=true");await p.Wait("issueObservation.rebuttals.length===1");
+            await limited.Eval("document.querySelector('#issue-inbox').open=true");await limited.Wait("document.querySelector('#issue-status').textContent.includes('현재 세션')");
+            That((await limited.Eval("issueObservation.rebuttals.length===0&&issueObservation.awaiting.length===0"))!.GetValue<bool>(),"Unrelated scoped reader received incident");
+            That((await q.Eval("document.querySelector('#issue-count').textContent===''&&"+Closed(obj,"Name")+".dirty"))!.GetValue<bool>(),"Rebuttal receipt counted as pending or lost draft");
+            await q.Eval("document.querySelector('#issue-inbox').open=false");await p.Eval("document.querySelector('#issue-inbox').open=false");
             That((await p.Eval("recorded.filter(r=>r.path==='/api/submit').length")).I()==submits,"Value submitted before closed-panel rebuttal");
             await p.Button(obj,"Name");await q.Wait(Closed(obj,"Name")+".incoming?.needsDecision===true");
             await q.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='승인')");await p.Confirm(obj,"Name","peer name");
