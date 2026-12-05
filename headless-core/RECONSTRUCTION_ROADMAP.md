@@ -2316,3 +2316,63 @@ plans and independent typed leaf grouping are not yet equivalent.
 In particular leaf groups must not reserve a shared ancestor beyond
 the actual conflict scope just to obtain atomicity. Other native
 structural operations still use their own proven validators.
+
+#### B02 Finder density — original October 7 requirement (follow-up)
+
+The owner specified one persistent category browser with a density
+transition: small icon/name list → large preview grid → detailed
+editable internal-information table, not an extra InstantTable
+launch. Category behaves as a folder, concept as an object, and
+inheritance is a separate expand arrow (never the classification
+tree). The approved v821 baseline document remains authoritative;
+the currently readable historic native code also establishes
+`Compact` / `Preview` / `Data` density modes in
+`workbench/v318/app.js` (`renderBrowser`, `renderBrowserItems`) and
+`examples/editor-home/ui/browser-shell.js` / `v508-runtime.js`.
+The recovered v821 directory here contains transfer scripts rather
+than verified reference UI bytes; do not claim pixel comparison.
+
+Current reconstructed Finder's `browse-density` selector preserves
+the active browser root and selection across rerender, but its Data
+mode only prints schema contract summaries and Preview adds metadata
+rather than actual enlarged previews. `table-open` is the separate
+explicit InstantTable. Therefore **B02 density parity is incomplete**.
+Next functional slice: use the same authorized category/catalog
+page and shared document/draft instances in all three modes; use
+actual available preview assets, editable native fields in Data,
+and distinct classification folder and Variation arrows. Preserve
+category, selection, pending inputs and local camera/scroll, do
+not create server panel state or re-read the project per row, and
+reuse native typed/group Save without self-review. Test transitions
+among all three modes and across independent windows/peers in
+Chromium. Do not conflate an InstantTable query with this Explorer
+view or invent a preview for missing assets.
+
+Verification for `0d1d80f4d916c7afa140779e4f8d5e96e3754add`:
+- Workspace3D focused actual browser/server cold restart and
+  competing-tab arrangement check: 1 PASS, 85.2 s,
+  `/tmp/confectory-native-approved-5fb479c3dfd6449ebd83176abb455391/status.json`.
+- Actual existing Worker target navigation and review: 1 PASS,
+  128.8 s, `/tmp/confectory-native-approved-fdb6733582b046e98127b1acf5c7a2f7/status.json`.
+- Mixed fixed scalar/native root group and exact inverse: 1 PASS,
+  43.7 s, `/tmp/confectory-native-approved-9e257e81173d484ca68ba61d051a675e/status.json`.
+  Initial development test used stale previous frame count after the
+  added mixed group, corrected exact frame observation, not storage
+  validation. Actual placement needed a visible larger viewport and
+  deterministic zoom-menu closure; disconnect still properly refused
+  an uncommitted project input until explicitly saved.
+- Uninterrupted full Linux NativeAcceptance **90 PASS, 3760.2 s**,
+  `/tmp/confectory-native-approved-7fd2cbd1e7b84dff828729262069dba6/status.json`
+  and `integrated-performance.json` in that directory, 227 owned
+  processes reaped and zero remaining. Four win-x64 cross-builds
+  passed with 0 warnings/errors; native Windows remains unverified.
+- Ordinary single-field Save syscall proof remains no original
+  source opens, project DLL opens or compiler process after readiness.
+  Integrated 15/405 object median reopen 4.5/4.5 ms, six parallel
+  editable 50.5/48.6 ms, durable ack 8.1/7.9 ms (p95 887.6/911.5 ms),
+  peer visibility 174.8/163.45 ms, journal 226 B. This is the existing
+  ordinary field benchmark, not a private geometry or mixed group
+  performance measurement.
+- Remote `work/current` compared independently with
+  `00ae463030e3fe02cae2eb531e6a45b9614452f0`: identical, no push.
+  Original source packs and actual user projects remain unchanged.
