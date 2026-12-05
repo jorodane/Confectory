@@ -5681,3 +5681,48 @@ journal are deliberately independent; loss of an incident observation
 does not undo an actual veto or manufacture a saved project value.
 There is no cross-file atomicity, Windows power-loss guarantee,
 general receipt replay or broader guest-shared grievance archive.
+
+#### Native runtime Blueprint property cells
+
+Integrated admission now accepts locally owned direct common native
+`sync-acyclic-property-v1`, `sync-acyclic-property-set-v1` and
+`sync-acyclic-property-ref-v1` graphs using the existing Core
+`RuntimeObjectContracts.ForGraph` and native Blueprint lowering.
+No new graph grammar, host reflection, or runtime interpreter is used.
+The importer derives the exact property owner, schema/lineage
+dependencies and field origin/hash from the already approved
+captured declaration bytes, and verifies declared canonical function
+imports. The property type descriptor is **not an instance**. The
+actual object receiver is an explicit typed input or other existing
+native graph binding, obtained only when the execution node runs.
+The existing ObjectModel pack performs the actual owner/field/hash
+checks and Read, Set and stable typed RefCell storage operations.
+
+The supported editable field slice is general single int/long/bool/
+string for Read/Set and the original bool/int/long restriction for
+mutable RefCell. Existing property graphs are displayed with semantic
+read/write/ref labels, receiver binding and an explicit ref output.
+Root property argument binding targets are native stable cell ID +
+argument identities; where an exact compatible function input exists,
+the current binding can be switched to that input or back to the
+original binding. No declaration ID is offered as an object handle.
+The existing confirmed graph transaction and pure native lowering
+validate candidate changes; ordinary Save does not read original
+files, invoke a compiler, or open a project DLL. Each compatible
+argument edit is a distinct target. Separate confirmed bindings and
+authored code edits retain normal local draft/conflict behavior.
+The current dependency guard conservatively refuses structural
+changes to the admitted descriptor dependencies and pack
+configuration; exact descriptor equality is also checked against
+the independently reconstructed project before explicit Build.
+Ordinary declaration values may be edited without changing a live
+runtime instance. The original source stays read-only; confirmed
+property input and body edits are reconstructed only on explicit
+Build.
+
+This slice does not yet insert/delete arbitrary property cells,
+rebind owner/field contracts, provide free-form literal authoring,
+edit nested argument bindings, or migrate dependent schemas and
+objects. Existing nested property topology can be imported/lowered
+but is not structural-editable. No generic live handle exposure,
+instance persistence, automatic execution or new runtime ABI.

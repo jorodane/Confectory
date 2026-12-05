@@ -1475,3 +1475,20 @@ never controls the color. No fixture-injected production incident.
   the incident archive, original sources or compiler/project DLLs.
   This is not a persistent live negotiation, general Worker scoring,
   or a Windows runtime test.
+
+- `native-property-cells`: the original ObjectModel pack, real
+  project registration and native PropertyRef profile, actual
+  admitted editor cells for read/set/ref, separate instance
+  receiver presentation, typed argument selectors and native
+  generated source. Stale property hash and wrong CLR receiver
+  rejected at admission; runtime wrong owner rejected by
+  original ObjectModel. Untaken branch safely accepts a null
+  unused receiver. Actual two independent runtime objects:
+  read snapshot, write, mutate via existing StrongBox alias,
+  verify unmodified second object. Confirmed graph binding,
+  authored body and declaration data edited through the browser;
+  exact targeted proposals and overlapping draft protection;
+  source-offline restart and explicit native Build/Run observe
+  updated runtime behavior independently of edited declaration
+  data. Linux ordinary Save syscall audit; not a native Windows
+  execution or generic property structural editor.

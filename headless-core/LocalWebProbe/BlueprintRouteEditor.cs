@@ -167,7 +167,11 @@ internal sealed class BlueprintRouteEditor
     public Route? Find(RevisionTarget target)=>routes.GetValueOrDefault(target);
     public EnumEdit? FindEnum(RevisionTarget target)=>enums.GetValueOrDefault(target);
     public EnumEdit? EnumForSource(RevisionTarget target)=>enums.Values.SingleOrDefault(edit=>edit.Source==target);
-    public RevisionTarget[] Related(RevisionTarget target)=>Find(target) is not null?routes.Keys.Concat(enums.Keys).Where(key=>key!=target).ToArray():
+    public RevisionTarget[] Related(RevisionTarget target)=>Find(target) is { } route?
+        // Property inputs change one typed binding, never topology or
+        // contract. The native lowerer revalidates the current entire
+        // graph before each separate commit; disjoint bindings can merge.
+        route.PropertyInput?[]:routes.Keys.Concat(enums.Keys).Where(key=>key!=target).ToArray():
         FindEnum(target) is { } edit?[edit.Source,..routes.Keys,..enums.Keys.Where(key=>key!=target)]:
         EnumForSource(target) is { } owner?[owner.Target]:[];
     public JsonObject View()=>current.DeepClone().AsObject();

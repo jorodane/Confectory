@@ -2330,7 +2330,7 @@ function renderBlueprint(row,force=false){
         let pin=item.outputPins.get(output.name);
         if(!pin){const name=output.name;pin=button('',()=>showOutputBindingChoices(row,pin,key,name));
           pin.className='blueprint-pin';pin.dataset.outputPin=name;pin.setAttribute('aria-haspopup','menu');item.outputPins.set(name,pin)}
-        pin.textContent=(output.name==='return'?'반환':output.name)+' : '+output.type;outputItems.push(pin);
+        pin.textContent=(output.name==='return'?'반환':output.name)+' : '+(node.kind==='property-ref'&&output.name==='return'?'ref '+output.type+' · 런타임 저장소':output.type);outputItems.push(pin);
       }
       for(const name of item.outputPins.keys())if(!pins.some(output=>output.name===name))item.outputPins.delete(name);
       if(!outputItems.length){item.emptyOutput??=document.createTextNode('실행');outputItems.push(item.emptyOutput)}

@@ -57,19 +57,28 @@ sealed partial class Scenarios
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
             foreach(var page in new[]{p,q,r})await page.Open(graph);
             await p.Open(owner);await r.Open(owner);
-            await Monitor(p);long offset=server.Trace is null?0:new FileInfo(server.Trace).Length;
+            await Monitor(p);await Monitor(q);long offset=server.Trace is null?0:new FileInfo(server.Trace).Length;
             await q.Input(graph,field,prior+" // peer draft");await p.Input(graph,field,next);
             await Rebut(p,q,graph,field,graph,field,store);
             await q.Button(graph,field,"초안 취소");await p.Button(graph,field);await r.Confirm(graph,field,next);await p.Confirm(graph,field,next);
-            string binding="$property-binding:write:value",replacement=J(new{input="replacement"});
+            string binding="$property-binding:write:value",replacement=J(new{input="replacement"}),
+                receiver="$property-binding:read:target",alternate=J(new{input="alternate"});
             await p.Wait(Page.State(graph,binding)+".input.options.length===2");
+            await q.Wait(Page.State(graph,receiver)+".input.options.length===2");
+            await q.Input(graph,receiver,alternate);
             await p.Save(graph,binding,replacement,replacement);await r.Confirm(graph,binding,replacement);
-            string receiver="$property-binding:read:target",alternate=J(new{input="alternate"});
-            await p.Wait(Page.State(graph,receiver)+".input.options.length===2");
-            await p.Save(graph,receiver,alternate,alternate);await r.Confirm(graph,receiver,alternate);
+            That((await q.Eval(Page.State(graph,receiver)+".dirty&&"+Page.State(graph,receiver)+".input.value==="+J(alternate)))!.GetValue<bool>(),
+                "Disjoint binding confirmation erased local receiver draft");
+            // Actual same-target overlap still needs the client's explicit
+            // rebuttal; after cancelling its own draft, the prior author
+            // can proceed without self-review.
+            await p.Input(graph,receiver,alternate);
+            await Rebut(q,p,graph,receiver,graph,receiver,store);
+            await p.Button(graph,receiver,"초안 취소");await q.Button(graph,receiver);
+            await r.Confirm(graph,receiver,alternate);await q.Confirm(graph,receiver,alternate);
             await ProposeRefusal(p,owner,"schema:field:Vitals:Unsafe",0,403);
             await p.Save(owner,"health","1234",1234);await r.Confirm(owner,"health",1234);
-            await TargetOnly(p);That(Frames(store).Count==4,"Expected exactly four independent durable edits");Same(source,original);
+            await TargetOnly(p);await TargetOnly(q);That(Frames(store).Count==4,"Expected exactly four independent durable edits");Same(source,original);
             if(server.Trace is { } trace)
             {
                 var warm=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)offset));
