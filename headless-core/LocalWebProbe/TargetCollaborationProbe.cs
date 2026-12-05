@@ -34,6 +34,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
     readonly DeclarationReservations reservations;
     readonly SemanticDeclarationCreation? semantic;
     readonly SemanticProjectCatalog catalog;
+    readonly RigAssetCatalog? rigAssets;
     readonly NominalTypeCatalog? nominal;
     readonly ReferenceFieldCatalog? references;
     readonly TypedDataCatalog? typedData;
@@ -192,6 +193,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     ])).ToArray());
                 scope = $"target-synthetic-v1/{count}";
             }
+            rigAssets=baseline.Reconstruction?.RigAssets();
             projectConfig=ProjectConfiguration.Admit(baseline.Reconstruction);
             integrated=ObjectCreationSpec.Integrated(baseline.Reconstruction?.Selection?.ObjectSchema);
             projectName = baseline.Name;
@@ -252,7 +254,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
                     {
                         directory.VerifyJournal(journalFile);
                         verifyBaseline?.Invoke();
-                    }, validateCommit: (commit, state) => (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
+                    }, validateCommit: (commit, state) => (rigAssets?.ValidateCommit(commit,state)??true) && (publicProjection?.ValidateWorkerCommit(commit)??commit.WorkerOrigin?.Projection is null) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && catalog.ViewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true),
                     createTarget: (target,value) => projectConfig?.Valid(target,value)==true||catalog.ViewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);catalog.ViewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);if(publicProjection?.Observe(commit)==true)WakeProjection();}, retainHistory:integrated,allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
                 PublishImportedPack(false);
                 if(contracts is not null){foreach(string id in contracts.Ids())PublishContract(id);
@@ -686,6 +688,14 @@ internal sealed class TargetCollaborationProbe : IDisposable
     {
         ReleaseSession(session);
         return Results.Ok();
+    }
+    IResult RigPreview(Session session,RigAssetCatalog.PreviewRequest request)
+    {
+        if(rigAssets is null||!session.Role.Read.Contains(rigAssets.Rig.ObjectId)||!session.Role.Read.Contains(rigAssets.Render.ObjectId)||
+            !CanReadField(session.Role,rigAssets.Rig)||!CanReadField(session.Role,rigAssets.Render))return Results.NotFound();
+        try{return Results.Json(rigAssets.Preview(journal,request));}
+        catch(Exception error)when(error is ArgumentException or InvalidOperationException or JsonException or FormatException or OverflowException)
+        {return Results.BadRequest(new{error="Confirmed native motion cannot be evaluated at this time"});}
     }
     bool CanReadField(Role role,RevisionTarget target)
     {
@@ -3143,6 +3153,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));
         group.MapPost("/api/public-projection",(string id,HttpContext c,ConfirmedPublicProjection.Request request)=>Route(id,state=>state.WithSession(c,session=>state.ReadPublicProjection(session,request))));
+        group.MapPost("/api/rig/preview",(string id,HttpContext c,RigAssetCatalog.PreviewRequest request)=>Route(id,state=>state.WithSession(c,s=>state.RigPreview(s,request))));
         group.MapPost("/api/read",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.WithSession(c,s=>state.Read(s,request))));
         group.MapGet("/api/relations-map",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.RelationsMap)));
         group.MapGet("/api/table-undo",(string id,HttpContext c,long revision)=>Route(id,state=>state.WithSession(c,s=>state.TableUndo(s,revision))));
@@ -3178,6 +3189,7 @@ internal sealed class TargetCollaborationProbe : IDisposable
         app.MapPost("/api/disconnect",(HttpContext c)=>state.WithSession(c,state.Disconnect));
         app.MapPost("/api/preview",(HttpContext c,ReadRequest request)=>state.Preview(c,request));
         app.MapPost("/api/public-projection",(HttpContext c,ConfirmedPublicProjection.Request request)=>state.WithSession(c,s=>state.ReadPublicProjection(s,request)));
+        app.MapPost("/api/rig/preview",(HttpContext c,RigAssetCatalog.PreviewRequest request)=>state.WithSession(c,s=>state.RigPreview(s,request)));
         app.MapPost("/api/read",(HttpContext c,ReadRequest request)=>state.WithSession(c,s=>state.Read(s,request)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));
         app.MapGet("/api/table-undo",(HttpContext c,long revision)=>state.WithSession(c,s=>state.TableUndo(s,revision)));

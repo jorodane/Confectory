@@ -6045,3 +6045,56 @@ Large profiles are tested without syscall tracing (the 300ms native
 budget is not enlarged). Physical audibility, Windows native playback,
 native/GPU capture, physical display resolution and cross-device
 output remain separate gates.
+
+
+### Optional native Rig / Render asset document editor
+
+The original `examples/rig-lab/asset-project` declarations use
+locally-owned objects extending `Confectory.RigMotion::RigDocument`
+and `Confectory.RenderAuthoring::RenderDefinitionDocument`. The
+integrated catalog admits a single unambiguous local leaf pair with
+the captured exact native pack bytes and no alternate provider
+binding, within a 65,536-character document limit. This is the
+original `value document` JSON string, not a new sprite schema.
+Unsupported, ambiguous, invalid or differently implemented pairs
+are not silently made writable.
+
+The canonical object field offers the native hierarchy, Action,
+KeyPose (translation/quaternion/scale), AnimationDelta duration and
+Bezier controls, and layer visibility/order. Raw JSON remains the
+same local draft. These controls use the exact original stable local
+IDs; the whole native string is one confirmed semantic target.
+Typing, selecting time or editing other values never submits a
+proposed value before the normal target-only negotiation. The normal
+human Save checks both documents with the original native RigMotion,
+RenderAuthoring and rig-lab Compose source compiled into the host
+at host build time. No project compiler, project DLL or source file
+is invoked/opened by Save. Cycles, invalid transforms/timing,
+incompatible Action meanings/joint references/layer orders fail
+closed and keep the draft. Different edits inside the same document
+are not incorrectly described as independently mergeable.
+
+Front and side geometric views have independent Action/time/loop
+and playback state, with stateless authorized requests for the
+current confirmed pair. No draft content is sent for preview.
+The original native Evaluate/Project and resolved layers provide the
+pose; the browser only maps that projected geometry to a Canvas.
+Requests use the current confirmed revision, visibly labeled; local
+time/playback is not project data and ends on close/collapse/hide
+or disconnect. This is a bounded preview, not a 60 Hz rendering
+guarantee or an arbitrary authored renderer. The original
+`value document` literal is materialized only by separately explicit
+approved Build/Run, in its private reconstruction.
+
+Ordinary finished-image resources remain independently usable;
+Rig/pose is optional for motion authoring and is never a prerequisite
+for the existing resource browser. Native render reference strings
+are metadata, not proof of a picture-per-pose/animation frame mapping.
+A real imported image-to-frame/pose association, texture atlas,
+skinning, mesh/production rendering, multiple admitted pairs,
+native exact per-member semantic deltas and independent floating
+native Workbench views are not claimed by this slice.
+
+`NativeAcceptance --section=rig-workbench` exercises the original
+native asset-project documents and actual pack policy/Build, not
+an invented model.

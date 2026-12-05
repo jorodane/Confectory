@@ -35,6 +35,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         "int" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
         "string" => value.ValueKind == JsonValueKind.String,
         SchemaAddTarget.Type => SchemaAddTarget.Shape(value),
+        RigAssetCatalog.RigType or RigAssetCatalog.RenderType => RigAssetCatalog.Valid(type,value),
         AuthoredSourceTarget.Type => value.ValueKind == JsonValueKind.String && AuthoredSourceTarget.Valid(value.GetString()!),
         "bool" or OverlayCompound.Type => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         _ => CreatedValue.Array(type)&&CreatedValue.TryArray(type,value,out _)
@@ -168,6 +169,12 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                     field.Scalar!.Value,field.Type));
             return new TargetProjectObject(item.Id, [..scalar,..wide,..enums,..references?.Fields(item.Id)??[],..typed?.Fields(item.Id)??[]]);
         }).ToArray();
+        foreach(var row in reconstruction?.RigAssets()?.Fields()??[])
+        {
+            int index=Array.FindIndex(projection,item=>item.Id==row.Target.ObjectId);
+            if(index<0||projection[index].Fields.Any(field=>field.Name==row.Target.FieldId))throw new InvalidDataException("Native document target collision");
+            projection[index]=projection[index] with{Fields=[..projection[index].Fields,row.Field]};
+        }
         OverlayCompound? graph = blueprint is null ? null : OverlayCompound.FromProject(blueprint);
         var graphs=reconstruction?.Selection?.ObjectSchema==ObjectCreationSpec.MultiScope
             ? reconstruction.EditableBlueprints().Select(row=>OverlayCompound.FromProject(row.Blueprint)).ToArray()
@@ -298,6 +305,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             throw new InvalidDataException("Invalid immutable creator enrollment");
         if(baseline.DurableCollaboration&&baseline.CreatorHash is null)throw new InvalidDataException("Collaboration requires creator enrollment");
         baseline.Reconstruction?.VerifySources();
+        RigAssetCatalog.VerifyProjection(baseline.Reconstruction?.RigAssets(),baseline.Objects);
         if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
         else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))
             throw new InvalidDataException("Enum projection requires approved captured contracts");

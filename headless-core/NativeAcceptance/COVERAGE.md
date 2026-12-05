@@ -1567,3 +1567,14 @@ never controls the color. No fixture-injected production incident.
 - `surface-profiles-large`: same actual 4K/custom-axis profile checks
   with native maximum 45 parts, no syscall tracer perturbing the
   original 300ms I/O budget; no physical 4K monitor or Windows claim.
+
+- `rig-workbench`: exact original inherited native Rig/Render document
+  pair and captured packs; actual controls for hierarchy, KeyPose
+  translation, native duration/Bezier and resolved layers, independent
+  front/side geometric projection and local playback; confirmed-only
+  preview, local drafts and target-only proposal/rebuttal, invalid
+  cycle/cross-reference refusal, authority/restart and actual Home
+  explicit native Build/Run over the confirmed metadata literal;
+  trace ordinary Save no original source/compiler/project DLL access.
+  No native Sprite/picture-to-pose mapping or physical native display
+  claim.

@@ -69,7 +69,7 @@ internal static class OverlayBuild
                     creation?.JournalSpecialValue(target,data)==true || (descriptors.TryGetValue(target, out var field) ? field.Writable &&
                     TargetProjectBaseline.AdmissibleEdit(field,data,baseline.Reconstruction?.NominalTypes(),target,baseline.ReferenceFields()) &&
                     (!schemaAdds.TryGetValue(target, out var schema) || schema.Valid(data)) : dynamicSchemas.Valid(target, data) || creation?.ValidField(target,data) == true || blueprints.Valid(target,data)==true || functions?.ValidBody(target,data)==true || targetBodies?.Valid(target,data)==true || semantic?.ValidField(target,data)==true),
-                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && viewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => projectConfig?.Valid(target,value)==true||viewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);viewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
+                () => { directory.VerifyJournal(file); verify(); }, recoverIncompleteTail: false, validateCommit: (commit, state) => (baseline.Reconstruction?.RigAssets()?.ValidateCommit(commit,state)??true) && (projectConfig?.ValidateCommit(commit,state)??!commit.Changes.Any(change=>change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)) && viewSettings.ValidateCommit(commit,state,creation) && SchemaAddTarget.ValidateCommit(commit, state, schemaAdds) && dynamicSchemas.ValidateCommit(commit, state) && reservations.ValidateCommit(commit,state) && (schemaParents?.ValidateCommit(commit)??!commit.Changes.Any(change=>change.Target.FieldId==SchemaParentCatalog.Field)) && (targetBodies?.ValidateCommit(commit,state) ?? true) && blueprints.ValidateCommit(commit,state) && (typedData?.ValidateCommit(commit,state)??true) && (creation?.Lifetime?.Valid(commit.Changes,creation)??true), createTarget: (target,value) => projectConfig?.Valid(target,value)==true||viewSettings.CanInitialize(target,value)||blueprints.CanReorder(target)&&blueprints.ValidReorderValue(target,value)||contracts?.CanInitialize(target,value)==true || kinds?.CanInitialize(target,value)==true || schemaParents?.CanInitializeValue(target,value)==true || dynamicSchemas.Valid(target,value) || creation?.CanInitialize(target,value) == true || blueprints.Valid(target,value)==true || functions?.CanInitialize(target,value)==true || targetBodies?.Valid(target,value)==true || semantic?.CanInitialize(target,value)==true, onApplied: commit=>{projectConfig?.ObserveApplied(commit);viewSettings.ObserveApplied(commit,creation);kinds?.ObserveApplied(commit);contracts?.ObserveApplied(commit);creation?.ObserveApplied(commit);contracts?.ObserveSchemaGrowth(commit);functions?.ObserveApplied(commit);contracts?.ObserveFunction(commit,functions);blueprints.ObserveApplied(commit);semantic?.ObserveApplied(commit);typedData?.ObserveApplied(commit);schemaParents?.ObserveApplied(commit);},allowGroupedTouch:(commit,target)=>typedData?.AllowGroupedTouch(commit,target)==true||blueprints.AllowsEnumTouch(commit,target));
             if (journal.Revision != revision)
                 throw new InvalidOperationException("Exact current confirmed overlay revision required");
             VerifySnapshot();readResources?.Invoke(directory,baseline,scope);return read(baseline, scope, journal, descriptors,blueprints,schemaParents,kinds,contracts,functions,creation);
@@ -262,7 +262,7 @@ internal static class OverlayBuild
                 .Select(pair => (pair.Key, Before: pair.Value.Value, After: journal.Get(pair.Key).Value.Clone(), pair.Value.EnumId,pair.Value.ReferenceSchema,pair.Value.ReferenceKind,pair.Value.Type))
                 .Where(pair => !JsonElement.DeepEquals(pair.Before, pair.After))
                 .Select(pair=>(pair.Key,Before:WideNumeric.ForBuild(pair.Type,pair.Before),After:WideNumeric.ForBuild(pair.Type,pair.After),
-                    pair.EnumId,pair.ReferenceSchema,pair.ReferenceKind)).ToArray();
+                    pair.EnumId,pair.ReferenceSchema,pair.ReferenceKind,pair.Type)).ToArray();
             var schemaParentEdits=descriptors.Where(pair=>pair.Key.FieldId==SchemaParentCatalog.Field)
                 .Select(pair=>(pair.Key,Before:pair.Value.Value,After:journal.Get(pair.Key).Value.Clone()))
                 .Where(pair=>!JsonElement.DeepEquals(pair.Before,pair.After))
@@ -325,6 +325,7 @@ internal static class OverlayBuild
             foreach (var edit in values)
             {
                 var read = new LegacyRead(manifest, rawReader: ReadCaptured);
+                if(RigAssetCatalog.IsType(edit.Type)){RigAssetCatalog.Materialize(read,edit.Key,edit.Type,edit.After,files);continue;}
                 var (objectPath, objectBytes) = edit.ReferenceSchema is null?
                     LegacyScalarEdit.Prepare(read, edit.Key.ObjectId, edit.Key.FieldId, edit.After,edit.EnumId):
                     LegacyDirectDataEdit.Prepare(read,edit.Key.ObjectId,edit.Key.FieldId,edit.After,edit.ReferenceKind=="function");
@@ -482,6 +483,13 @@ internal static class OverlayBuild
             var snapshot = new LegacyRead(manifest, rawReader: ReadCaptured);
             foreach (var edit in values)
             {
+                if(RigAssetCatalog.IsType(edit.Type))
+                {
+                    var native=snapshot.Registry!.Get(edit.Key.ObjectId,"object").Values[edit.Key.FieldId];
+                    if(native.Origin!=edit.Key.ObjectId||!JsonElement.DeepEquals(native.Value,edit.After))
+                        throw new InvalidDataException("Reconstructed native asset document differs");
+                    continue;
+                }
                 var datum=snapshot.Registry!.Get(edit.Key.ObjectId,"object").Data[edit.Key.FieldId];
                 if(edit.ReferenceSchema is null?!JsonElement.DeepEquals(datum.Scalar!.Value,edit.After):
                     datum.Kind!="reference"||datum.Reference!=edit.After.GetProperty("$ref").GetString())

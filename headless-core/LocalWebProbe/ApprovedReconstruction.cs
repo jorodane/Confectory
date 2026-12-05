@@ -388,6 +388,13 @@ internal sealed partial record ReconstructionInputs
 
     TypedDataCatalog? typedData;
     internal TypedDataCatalog? TypedData()=>typedData??=TypedDataCatalog.Admit(this);
+    RigAssetCatalog? rigAssets;
+    bool rigAssetsObserved;
+    internal RigAssetCatalog? RigAssets()
+    {
+        if(!rigAssetsObserved){rigAssets=RigAssetCatalog.Admit(this);rigAssetsObserved=true;}
+        return rigAssets;
+    }
     NominalTypeCatalog? nominalTypes;
     internal NominalTypeCatalog NominalTypes()=>nominalTypes??=NominalTypeCatalog.Admit(this);
 

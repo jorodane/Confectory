@@ -15,6 +15,12 @@
     <EmbeddedResource Include="../../packs/workspace-3d/ui/**/*">
       <LogicalName>Workspace3D.ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/rig-motion/*.cpack;../../packs/rig-motion/*.celem;../../packs/rig-motion/*.csbody">
+      <LogicalName>NativeRig.rig-motion.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/render-authoring/*.cpack;../../packs/render-authoring/*.celem;../../packs/render-authoring/*.csbody">
+      <LogicalName>NativeRig.render-authoring.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/ai-connection/Configuration.celem;../../packs/ai-connection/Connection.celem">
       <LogicalName>AgentDeclarations.ai-connection.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
@@ -100,5 +106,31 @@
     <ItemGroup>
       <Compile Include="$(IntermediateOutputPath)NativeYogiValidator.g.cs" />
     </ItemGroup>
+  </Target>
+  <UsingTask TaskName="GenerateNativeRigPolicy" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Rig ParameterType="System.String" Required="true" />
+      <Render ParameterType="System.String" Required="true" />
+      <Compose ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text="#nullable enable\ninternal static class NativeRigAssetPolicy {\n"
+          +"internal static string Rig(string operation,string document,string arguments){\n"+File.ReadAllText(Rig)+"\n}\n"
+          +"internal static string Render(string operation,string document,string arguments){\n"+File.ReadAllText(Render)+"\n}\n"
+          +"internal static string Compose(string rig,string definition){var calls=new {Validate=(Func<string,string>)(d=>Rig(\"validate\",d,\"{}\")),RenderValidate=(Func<string,string>)(d=>Render(\"validate\",d,\"{}\")),Resolve=(Func<string,string>)(d=>Render(\"resolve\",d,\"{}\"))};\n"+File.ReadAllText(Compose)+"\n}}\n";
+        if(!File.Exists(OutputFile)||File.ReadAllText(OutputFile)!=text)File.WriteAllText(OutputFile,text);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateNativeRigAssetPolicy" BeforeTargets="CoreCompile">
+    <GenerateNativeRigPolicy Rig="$(MSBuildProjectDirectory)/../../packs/rig-motion/Command.csbody"
+      Render="$(MSBuildProjectDirectory)/../../packs/render-authoring/Command.csbody"
+      Compose="$(MSBuildProjectDirectory)/../../examples/rig-lab/ComposeBody.csbody"
+      OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)NativeRigAssetPolicy.g.cs" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)NativeRigAssetPolicy.g.cs" /></ItemGroup>
   </Target>
 </Project>
