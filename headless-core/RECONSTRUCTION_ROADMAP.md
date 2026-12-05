@@ -1930,3 +1930,12 @@ launch path through a controlled BROWSER setting to an isolated
 headless Chromium (CDP confirmed selected project readiness and fragment
 removal), evidence `/tmp/confectory-shell-launch.2pl1QY/observed.log`.
 This is not an OS desktop default association or native Windows test.
+
+Full uninterrupted launch/v821 acceptance at
+`86216c3a068cf81bf3c5b119370298016fe36917`: **88 PASS**,
+3542.0 s, evidence `/tmp/confectory-native-approved-8a6bf294a792412a87cfc9111d96fd5e`.
+The cancelled monitoring call did not terminate the suite. Four win-x64
+cross-builds succeeded. Linux ordinary-save audits remain zero source
+opens/compiler execve/project DLL opens; 226 B frames, median ack
+6.85/8.75 ms (15/405), p95 834.7/852.9 ms. No native Windows
+execution, no attachment pixel comparison.
