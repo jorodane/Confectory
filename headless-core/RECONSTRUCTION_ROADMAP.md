@@ -4795,3 +4795,38 @@ and InstantTable v3 are subsequent focused-tested increments, with
 their individual evidence above. No new cumulative run is implied by
 adding their PASS counts. The prior full run required 73m08s; focused
 integration and platform cross-build are separately reported below.
+
+**Final release-focused verification on code/test 2323f2a2:**
+
+| Focused native scenario | PASS | Linux seconds | Evidence status directory |
+| --- | ---: | ---: | --- |
+| workspace (11 sections including all three approved renderer packs) | 13 | 365.8 | `/tmp/confectory-native-approved-57352e5cf3be4077b86aa0c2125d6dda` |
+| workflow (5 sections, no optional renderer dependency) | 10 | 197.8 | `/tmp/confectory-native-approved-94c01c830b0345acaadfcbacce1dce52` |
+| native-declaration-groups | 1 | 49.0 | `/tmp/confectory-native-approved-cb58be4ea2944f08919bb05366c67471` |
+| connected-contract-migration | 2 | 77.5 | `/tmp/confectory-native-approved-2af4ecd152b84606aa5a24e9b8005382` |
+| active-schema-inheritance | 1 | 37.8 | `/tmp/confectory-native-approved-0a17bf30fb934d52a2f68714f490e588` |
+| semantic-group | 1 | 52.8 | `/tmp/confectory-native-approved-01d5ec2657cc4da2a3aefcc85fe41a0f` |
+
+These are final separate focused runs of 20 sections with 28 PASS
+messages, no failures or optional skips. All completed with zero
+remaining owned descendants. They are not a second full cumulative
+suite: the previous 100-section / 120-PASS run at 524e5938 required
+73m08s, and the release reruns concentrated on the subsequent new
+features and end-to-end user entry. Ordinary Save continues to have
+zero original source/compile/project DLL opens in the traced scoped
+table and workspace tests. All five managed Release win-x64 builds
+(LocalWebProbe, NativeAcceptance, LegacyDemo, ConsoleDemo, AgentVersionFixture)
+passed with 0 warnings/errors; log `/tmp/confectory-native-table-winx64.log`.
+Native Windows execution on the new release is still outstanding.
+
+For the next native Windows handoff, from the repository:
+`dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --group=workflow`.
+The PowerShell wrapper `.\headless-core\NativeAcceptance\Run-Windows.ps1 -Group workflow`
+is equivalent. No additional installation required. The latest Linux
+group required 3m18s; allow approximately 5–10 minutes on Windows
+(estimate, not a measured Windows result). The five sections are
+new-project, local-authoring-journey, project-home, editor-example and
+local-launch. Subsequent workspace/data/functions groups can be run
+independently, not another one-hour run. The v3 executable bundle
+is not required for workflow and has not been published; native
+compiled View tests need the separately prepared exact approval.
