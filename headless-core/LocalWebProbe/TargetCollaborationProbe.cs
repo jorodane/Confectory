@@ -278,7 +278,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         public long Expires { get; } = Deadline(ProposalSeconds);
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record ReadRequest([property: JsonRequired] string Id,long? SchemaVersion=null,string? MethodSearch=null,int MethodOffset=0,long? MethodRevision=null);
+    internal sealed record ReadRequest([property: JsonRequired] string Id,long? SchemaVersion=null,string? MethodSearch=null,int MethodOffset=0,long? MethodRevision=null,string? MethodField=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record TargetBasis([property: JsonRequired] string Id, [property: JsonRequired] string Field, [property: JsonRequired] long Version);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -1223,7 +1223,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 contextOwners=MenuOwner(role)?catalog.ContextMenu.Scoped.Keys.Where(id=>ActiveEntry(role,id)).ToArray():[],
                 widgetRemoveUndo=RemovalUndo(role),widgetCopyUndo=WidgetOwner(role)&&creation?.LastCopy is {} last&&ObjectCreationSpec.WidgetHead(last.Targets[0])?CopyUndo(role):null,copyEnabled=CopyAccess(role),copyUndo=CopyUndo(role),linkUndo=LinkReceipt(role),
                 projectViews=integrated&&!role.Scoped?catalog.ProjectViews(id=>role.Read.Contains(id)&&CatalogContains(id)):[],
-                functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
+                functionTypes=FullRole(role)?contracts?.FunctionTypes()??[]:[],moduleProject=FullRole(role)?contracts?.ProjectOwner:null,moduleChoices=FullRole(role)?contracts?.ModuleChoices()??[]:[],moduleIds=FullRole(role)?contracts?.Modules()??[]:[] });
         }
     }
     IResult WithSession(HttpContext c,Func<Session,IResult> operation)
@@ -2092,7 +2092,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     {
         if(input.Id is null||!session.Role.Read.Contains(input.Id))return Results.StatusCode(403);
         if(input.MethodSearch!=null)
-            return MethodSearch(session.Role,input.Id,input.MethodSearch,input.MethodOffset,input.MethodRevision,false) is {} matches?
+            return MethodSearch(session.Role,input.Id,input.MethodSearch,input.MethodOffset,input.MethodRevision,false,input.MethodField) is {} matches?
                 Results.Json(matches):Results.StatusCode(403);
         if(session.Role.Scoped)
         {

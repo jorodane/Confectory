@@ -175,6 +175,14 @@ internal sealed partial class TargetCollaborationProbe
     Dictionary<string,string>? MethodTargets(string provider)=>targetBodies?.Slots(contracts?.Standalone(provider)?.Id??provider,journal)
         .ToDictionary(t=>t.Variant,t=>journal.Contains(t.Target)&&targetBodies.IsPresent(t,k=>journal.Contains(k)?journal.Get(k):null)?t.Variant:"common");
 
+    Dictionary<string,string> SlotTargets(string provider)
+    {
+        var targets=contracts!.SlotVariants(contracts.Standalone(provider)?.Id??provider);
+        if(MethodTargets(provider) is {} active)
+            foreach(var (os,variant) in active)targets[os]=variant;
+        return targets;
+    }
+
     internal object McpMethodSearch(string id,string query,int offset,long? revision,bool readOnly)
     {
         lock(gate)return MethodSearch(McpRole(),id,query,offset,revision,readOnly)??throw new InvalidOperationException("Receiver or revision unavailable");
@@ -182,42 +190,53 @@ internal sealed partial class TargetCollaborationProbe
 
     // A bounded, on-demand projection. Never attach a module just to inspect
     // its ABI. The normal Plan/Stage paths recheck all assignments on save.
-    object? MethodSearch(Role role,string id,string query,int offset,long? revision,bool readOnly)
+    object? MethodSearch(Role role,string id,string query,int offset,long? revision,bool readOnly,string? editorField=null)
     {
         var attachment=new RevisionTarget(id,ContractAuthoring.Attachment);
         if(!MenuOwner(role)||journal.IsUncertain||!ActiveEntry(role,id)||functions==null||contracts==null||
-           !contracts.IsAttachment(attachment)||functions.PrivateSlots?.IsPrivate(id)==true||
+           (!contracts.IsModule(id)&&!contracts.IsAttachment(attachment))||functions.PrivateSlots?.IsPrivate(id)==true||
            query.Length>256||string.IsNullOrWhiteSpace(query)||offset<0||offset>0&&revision==null||
            revision!=null&&revision!=journal.Revision)return null;
         bool See(string key)=>ActiveEntry(role,key)&&functions.PrivateSlots?.IsPrivate(key)!=true;
-        string? current=contracts.AttachedModule(id);
+        bool definition=contracts.IsModule(id);
+        string? current=definition?id:contracts.AttachedModule(id);
+        bool linking=editorField==ContractAuthoring.Attachment;
+        if(editorField!=null){
+            var target=new RevisionTarget(id,editorField);
+            if(editorField.Length>512||!CanReceive(role,target)||
+                !(definition?contracts.DirectRequirements(id).Any(r=>editorField==ContractAuthoring.ProviderPrefix+r.Key):
+                    linking?contracts.IsAttachment(target):contracts.IsOverride(target)))return null;
+        }
         if(current!=null&&!See(current))return null;
-        bool author=!readOnly&&SlotSites(role)!=null;
-        bool Edit(RevisionTarget key,string value)=>MayWrite(new Session("",role),key)&&
+        // The Home editor can also edit captured contracts that have no MCP
+        // authoring site. Never issue those commands to a worker.
+        bool author=!readOnly&&(editorField!=null||SlotSites(role)!=null);
+        bool Edit(RevisionTarget key,string value)=>contracts.CanEdit(key)&&functions.PrivateSlots?.BlocksContract(key)!=true&&MayWrite(new Session("",role),key)&&
             contracts.ValidEdit(key,JsonSerializer.SerializeToElement(value));
         var words=query.Trim().Split(' ',StringSplitOptions.RemoveEmptyEntries);
         string Label(string key)=>Describe(role,key).DisplayName??key.Split("::").Last();
         IEnumerable<object> Matches()
         {
             foreach(var module in contracts.Modules().Where(See).OrderByDescending(m=>m==current)){
+                if((definition||editorField!=null&&!linking)&&module!=current)continue;
                 bool attached=module==current;
                 bool? attachable=null;
                 foreach(var function in contracts.RequirementsOf(module).Order(StringComparer.Ordinal)){
+                    var key=new RevisionTarget(id,(definition?ContractAuthoring.ProviderPrefix:ContractAuthoring.OverridePrefix)+function);
+                    if(editorField!=null&&!linking&&key.FieldId!=editorField)continue;
                     if(!See(function)||contracts.ModuleChoice(function) is not {} choice||
                        contracts.PreviewSlot(id,module,function,journal,See) is not {} slot)continue;
                     var requirement=contracts.PublicPacks.GetValueOrDefault(function);
                     var scoped=functions.SlotSignature(function)??requirement?.Signature;
                     var signature=scoped?.Format()??choice.Signature;
-                    var key=new RevisionTarget(id,ContractAuthoring.OverridePrefix+function);
                     var chosen=slot.Selected??slot.Inherited;
-                    var existing=attached&&scoped!=null?contracts.PublicChoices(key).Where(p=>
+                    var existing=!definition&&!linking&&attached&&(scoped!=null||editorField!=null)?contracts.PublicChoices(key).Where(p=>
                         contracts.Standalone(p) is {} body&&See(body.Id)):Enumerable.Empty<string>();
                     foreach(var provider in choice.Providers.Concat(existing).Where(See)
                         .OrderByDescending(p=>p==chosen).ThenBy(p=>p,StringComparer.Ordinal)){
                         var source=contracts.Standalone(provider);
-                        var targets=contracts.SlotVariants(source?.Id??provider);
-                        if(MethodTargets(provider) is {} active)
-                            foreach(var (os,variant) in active)targets[os]=variant;
+                        if(linking&&provider!=chosen)continue;
+                        var targets=SlotTargets(provider);
                         var text=string.Join(" ",module,Label(module),function,Label(function),slot.Origin,provider,Label(provider),signature,
                             string.Join(" ",targets.Select(p=>p.Key+"="+p.Value)));
                         if(words.Any(w=>w!="*"&&!text.Contains(w,StringComparison.OrdinalIgnoreCase)))continue;
@@ -225,11 +244,15 @@ internal sealed partial class TargetCollaborationProbe
                         bool inherit=provider==slot.Inherited&&slot.Selected!=null;
                         object? command=null;
                         if(author){
-                            if(!attached&&provider==chosen&&MayWrite(new Session("",role),attachment))
+                            if(definition){
+                                if(slot.Origin==id&&provider!=chosen&&(editorField!=null||functions.SlotSignature(function)!=null)&&Edit(key,provider))
+                                    command=new{revision=journal.Revision,operation="default",site=id,function,signature,destination=provider};
+                            }
+                            else if(!attached&&provider==chosen&&MayWrite(new Session("",role),attachment))
                                 command=new{revision=journal.Revision,operation="attach",site=id,destination=module};
-                            else if(scoped!=null&&attached&&inherit&&Edit(key,""))
+                            else if(!linking&&(scoped!=null||editorField!=null)&&attached&&inherit&&Edit(key,""))
                                 command=new{revision=journal.Revision,operation="inherit",site=id,function,signature};
-                            else if(scoped!=null&&attached&&provider!=chosen&&Edit(key,provider))
+                            else if(!linking&&(scoped!=null||editorField!=null)&&attached&&provider!=chosen&&Edit(key,provider))
                                 command=new{revision=journal.Revision,operation="override",site=id,function,signature,destination=provider};
                         }
                         yield return new{module,moduleLabel=Label(module),attached,function,functionLabel=Label(function),signature,
@@ -270,9 +293,7 @@ internal sealed partial class TargetCollaborationProbe
                     .Select(fn=>{
                         var provider=contracts.PublicBinding(id,fn,journal,See)!;
                         var pack=contracts.PublicPacks.GetValueOrDefault(fn);
-                        var targets=contracts.SlotVariants(contracts.Standalone(provider)?.Id??provider);
-                        if(MethodTargets(provider) is {} actual)
-                            foreach(var (os,body) in actual)targets[os]=body;
+                        var targets=SlotTargets(provider);
                         return new{function=fn,signature=(functions.SlotSignature(fn)??pack!.Signature).Format(),provider,targets,
                             execution=pack?.Frame?.Mode??"sync",cancellation=pack?.Frame?.Mode=="cooperative",
                         consumers=functions.ConsumersFor(id,fn,journal,See).Select(consumer=>new{consumer,
@@ -280,7 +301,7 @@ internal sealed partial class TargetCollaborationProbe
                         callers=functions.CallersOf(id,fn).Where(See).ToArray(),
                         command=!readOnly&&SlotSites(role)!=null?functions.SlotCall(id,fn):null};}).ToArray(),
                 kind=module==id?"module":"receiver",module,slots,
-                methodSearch=module!=id&&contracts.IsAttachment(new(id,ContractAuthoring.Attachment))?"workspace_inspect":null,
+                methodSearch=(module==id||contracts.IsAttachment(new(id,ContractAuthoring.Attachment)))&&functions.PrivateSlots?.IsPrivate(id)!=true?"workspace_inspect":null,
                 canAttach=module!=id&&Write(new(id,ContractAuthoring.Attachment)),
                 canExtend=module==id&&contracts.CanParent(id)&&Write(new(id,ContractAuthoring.Parent))};
         }

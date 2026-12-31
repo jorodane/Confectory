@@ -335,7 +335,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
         fields["methodSearch"]=String(256);
         fields["methodOffset"]=new JsonObject{["type"]="integer",["minimum"]=0};
         fields["methodRevision"]=new JsonObject{["type"]="integer",["minimum"]=0};
-        help+=" For an object id, methodSearch=<module, feature, signature or implementation words; * lists compatible slots>. For the next page pass methodOffset=next and methodRevision=revision. Only effective applies on attachment. Use workspace_stage_method with the selected command plus scopeId/projectId. Attach changes the whole module, not the override. Reinspect after review for overrides and methodScope.bindings.";
+        help+=" For an object or module id, methodSearch=<module, feature, signature or implementation words; * lists compatible slots>. Module results describe defaults, object results describe attachments and overrides. For the next page pass methodOffset=next and methodRevision=revision. Only effective applies on attachment. Use workspace_stage_method with the selected command plus scopeId/projectId. Attach changes the whole module, not the override. Reinspect after review for overrides and methodScope.bindings.";
         fields["relationshipTarget"]=String(256);
         help+=" With relationshipTarget=<confirmed destination ID> and id=<source>, inspect only this pair. Use referenceLists for compatible fields, positions and proposal rights. Distinguish typed reference fields, direct schema, parent, use and contain. Only canPropose entries admit owner review.";
         return Descriptor("workspace_inspect",help,fields,"id");

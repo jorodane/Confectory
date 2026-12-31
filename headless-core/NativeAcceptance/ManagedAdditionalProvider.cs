@@ -24,7 +24,8 @@ sealed partial class Scenarios
             await p.Fill(mf+".querySelector('[data-part=contract-pack]')",ns);
             await p.Fill(mf+".querySelector('[data-part=contract-kind]')","module");
             await p.Fill(mf+".querySelector('[data-part=contract-name]')","Rules");
-            await p.Fill(mf+".querySelector('[data-part=contract-definition]')",J(new[]{new{function=feature,provider=originalProvider}}));
+            await p.Fill(mf+".querySelector('[data-add-requirement]')",feature);
+            await p.Wait(mf+".querySelector('[data-requirement]').value==="+J(originalProvider));
             await p.Button(anchor,"contract:new");foreach(var page in new[]{p,q,r})await page.Open(module);
             await p.Save(owner,attachment,module,module);await r.Confirm(owner,attachment,module);
             await p.Input(feature,form,J(new{name="Alternate",source="return value + 30;"}));

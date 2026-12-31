@@ -335,3 +335,10 @@ workspace_read에서 proposalKind가 reference-order이고 collection.canReorder
 `workspace_inspect`의 projectView에서 compose가 허용된 창 ID를 사용한다. 하위 창이 없으면 먼저 workspace_stage_view로 생성하고 승인을 확인한다. workspace_stage_view_layout에 현재 revision, title, layout, children을 보낸다. 신규 선언은 name만, 기존 합성 창 수정은 edit가 허용된 id만 지정한다. children은 순서가 있는 전체 목록이다. 하위 창을 빼도 해당 선언이나 작성 중인 값은 지워지지 않는다.
 
 개별 연결은 workspace_stage_view_target의 id, 현재 대상 from, 새 object, 대상의 schemaId가 있으면 schema와 현재 revision을 지정한다. parents에 있는 모든 상위 창이 같은 선언을 사용한다. 한 곳만 바꿀 때는 새 객체 View를 만들고 그 합성 창의 해당 항목만 교체한다. 각 제안 채택 후 새 revision으로 다시 조회한다. 시작 창, 실행 모듈과 개인 도구는 이 도구로 변경할 수 없다.
+
+### 규격의 기본 구현과 객체별 구현
+
+- workspace_list의 methodAuthoring이 허용하는 팩과 선언 위치를 먼저 확인한다. workspace_inspect의 methodScope로 기능 서명과 사용처를 확인한다.
+- workspace_inspect에 규격 또는 객체의 id와 methodSearch를 보낸다. 이름, 팩, 서명, 구현 또는 *로 찾는다. next가 있으면 methodOffset에 넣고 첫 응답의 revision을 methodRevision으로 유지한다. 거절되면 현재 확정 상태를 다시 읽는다.
+- 규격의 default는 해당 규격에서 직접 선언한 기능의 기본 구현을 바꾼다. 객체의 attach는 규격을 연결하고 override는 그 객체의 구현만 바꾼다. inherit는 객체별 지정을 해제한다. targets의 common은 공통 본문이고 타깃 이름은 해당 전용 본문이다.
+- 선택한 항목에 command가 있을 때만 그 내용을 현재 projectId, scopeId와 함께 workspace_stage_method로 제안한다. 승인 전에는 연결이 바뀌지 않는다. 읽기 전용 범위에서 조회한 결과나 이전 리비전으로 명령을 만들어 보내지 않는다.

@@ -47,12 +47,29 @@ sealed partial class Scenarios
         string initial=J(new[]{new{name="Count",type="int"}}),expanded=J(new[]{new{name="Count",type="int"},new{name="Label",type="string"}}),
             tooLate=J(new[]{new{name="Count",type="int"},new{name="Label",type="string"},new{name="Extra",type="bool"}}),
             slots=J(new[]{new{function=slot,provider=providerA}}),growth=J(new[]{new{function=slotTwo,provider=providerC}}),requirements="$module-requirements",overrideField="$module-override:"+slot,providerField="$module-default:"+slot,secondProviderField="$module-default:"+slotTwo,fields="$information-fields",attachment="$module-attachment";
+        static async Task AddPartField(Page page,string form,string name,string type)
+        {
+            await page.Click(form+".querySelector('[data-add-part-field]')");
+            await page.Fill(form+".querySelector('[data-part-row]:last-child [data-part-name]')",name);
+            await page.Fill(form+".querySelector('[data-part-row]:last-child [data-part-type]')",type);
+        }
+        static async Task AddSlot(Page page,string form,string feature,string implementation)
+        {
+            await page.Fill(form+".querySelector('[data-add-requirement]')",feature);
+            await page.Fill(form+".querySelector("+J("[data-requirement='"+feature+"']")+")",implementation);
+        }
         async Task Draft(Page page,string kind,string name,string definition)
         {
             string form=Page.Field(anchor,"contract:new");
             await page.Fill(form+".querySelector('[data-part=\"contract-kind\"]')",kind);
             await page.Fill(form+".querySelector('[data-part=\"contract-name\"]')",name);
-            await page.Fill(form+".querySelector('[data-part=\"contract-definition\"]')",definition);
+            if(kind=="module")
+            {
+                foreach(var entry in Parse(definition).AsArray())
+                    await AddSlot(page,form,entry!["function"].S(),entry["provider"].S());
+            }
+            else foreach(var entry in Parse(definition).AsArray())
+                await AddPartField(page,form,entry!["name"].S(),entry["type"].S());
         }
         async Task Create(Page page,Page peer,string kind,string name,string definition)
         {await Draft(page,kind,name,definition);await page.Button(anchor,"contract:new");await peer.Wait(Listed(Id(name)));await page.Wait("!"+Page.State(anchor,"contract:new")+".dirty&&!"+Page.State(anchor,"contract:new")+".pending");}
@@ -93,7 +110,7 @@ sealed partial class Scenarios
             await r.Confirm(info,fields,initial);
             await p.Wait("schemaEditBootstrap.get('Independent')?.nominal===true");
             await FormMode(q,anchor,"reuse","Independent","Olddraft");await Initial(q,anchor,"Count","9");
-            await p.Input(info,fields,expanded);await Rebut(p,q,info,fields,anchor,"object:new",store);
+            await AddPartField(p,Page.Field(info,fields),"Label","string");await Rebut(p,q,info,fields,anchor,"object:new",store);
             await q.Button(anchor,"object:new","초안 취소");
             await p.Button(info,fields);await r.Confirm(info,fields,expanded);
             await p.Wait("schemaEditBootstrap.get('Independent')?.fields.Label==='string'");
@@ -152,7 +169,7 @@ sealed partial class Scenarios
             await p.Save(owner,attachment,module,module);await r.Confirm(owner,attachment,module);
             await p.Wait("!"+Page.State(owner,attachment)+".input.disabled");
             await q.Open(owner);await r.Wait(Page.State(owner,overrideField)+"!==undefined");
-            await p.Input(module,requirements,growth);await q.Input(module,requirements,growth);
+            foreach(var page in new[]{p,q})await AddSlot(page,Page.Field(module,requirements),slotTwo,providerC);
             await Rebut(p,q,module,requirements,module,requirements,store);await q.Button(module,requirements,"초안 취소");
             await p.Button(module,requirements);await r.Confirm(module,requirements,growth);
             await r.Confirm(module,secondProviderField,providerC);
