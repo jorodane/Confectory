@@ -73,6 +73,7 @@ internal sealed partial class LocalMcpBridge
     {
         foreach(var call in s.Invocations.Values)
             if(call.ViewSource?.ViewId==id&&call.Result.Status=="pending")call.Complete("stale",null);
+        foreach(var b in s.Chats.Values)b.ForgetMenu(s,id);
         s.Editors.Remove(id);
     }
 }

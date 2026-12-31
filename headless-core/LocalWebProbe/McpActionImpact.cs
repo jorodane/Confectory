@@ -40,6 +40,7 @@ internal sealed partial class LocalMcpBridge
                 "removeView"=>RemoveEditor(s,r.Client,candidate,true),
                 "registerView"=>RegisterEditor(s,r.Client,candidate,true),
                 "setChat" or "removeChat"=>ChangeChat(s,r.Client,candidate,true),
+                "requestMenu"=>RequestMenu(s,r.Client,candidate,true),
                 "requestChat"=>RequestPanel(s,r.Client,candidate,true),
                 "linkInputs"=>ConnectResults(s,r.Client,candidate,true),
                 "invoke" or "invokeView"=>PreviewInvocation(s,r,candidate),

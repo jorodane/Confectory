@@ -18182,7 +18182,7 @@ function browserEntry(entry,mode,density,parents){
       }
       const mark=document.createElement('input');mark.type='checkbox';mark.checked=finderSelection.has(entry.id);mark.dataset.selectId=entry.id;mark.setAttribute('aria-label',shortName(entry.id)+' 선택');mark.onchange=()=>{if(mark.checked){if(finderSelection.size>=32){mark.checked=false;status('최대 32개 선택');return}finderSelection.add(entry.id)}else finderSelection.delete(entry.id);renderSelection()};row.append(mark,open);
       if(!$('map-open').hidden)open.oncontextmenu=event=>{event.preventDefault();openContextMenu(entry.id,event)};
-      if(homeProjectId&&(entry.kind==='category'||entry.kind==='object'&&(contextActions.length||contextOwners.has(entry.id))||eligibleCopy([entry.id]))){
+      if(homeProjectId&&(entry.kind==='category'||entry.kind==='object'&&(contextActions.length||contextOwners.has(entry.id)||embeddedWorkspace&&canWrite)||eligibleCopy([entry.id]))){
         const menu=button(entry.kind==='object'?'기능…':'작업…',event=>openContextMenu(entry.id,event));menu.dataset.contextFor=entry.id;row.append(menu);
         open.oncontextmenu=event=>{event.preventDefault();openContextMenu(entry.id,event)};
       }
@@ -18696,7 +18696,7 @@ function configureArray(input,type){
   input.placeholder=type==='int[]'?'[2,1,2]':type==='bool[]'?'[false,true]':'["A","B"]';
   input.title=type+' · JSON 배열 0~128개 · 순서와 중복 유지';
 }
-async function openHelperEditor(id,config,query){
+async function openHelperEditor(id,config,query,menu=null){
   const owner=session,{fields,view}=config;
   if(!connected||!homeActive||!canWrite||viewInstances.size>=32)throw Error('현재 작업실에 편집창을 열 수 없습니다.');
   if(officeState.view||officeState.loading)showPanels();
@@ -18817,7 +18817,24 @@ async function openHelperEditor(id,config,query){
   });
   run.dataset.helperRun='';apply.dataset.helperApply='';cancel.dataset.helperCancel='';undo.dataset.helperUndo='';
   undo.hidden=true;apply.disabled=cancel.disabled=true;
-  panel.append(run,cancel,apply,message,undo);row.body.insertBefore(panel,row.properties);
+  panel.append(run,cancel,apply);
+  if(menu){
+    const transfer=button(menu.actor+' 대화에서 입력 검토',async()=>{
+      try{
+        const values=read(),token=epoch;
+        for(const pin of view.controls)if(pin.field)values[pin.name]=fields.find(f=>f.field===pin.field).value;
+        const validate=async()=>{
+          const current=await query('open');
+          if(!valid()||token!==epoch||JSON.stringify(current.fields)!==JSON.stringify(fields))
+            throw Error('입력이나 확정값이 변경되었습니다. 객체에서 다시 검토하세요.');
+        };
+        await validate();
+        await window.parent.reviewObjectInputs(window,homeProjectId,id,menu,values,validate);
+      }catch(error){if(live())message.textContent=error.message}
+    });
+    transfer.dataset.reviewChat='';panel.append(transfer);
+  }
+  panel.append(message,undo);row.body.insertBefore(panel,row.properties);
   const save=row.mirrors.get(view.output)?.actions.get('save');
   if(save)save.onclick=()=>{
     if(!live()||target.save.disabled||target.save.hidden||source.fields.get(view.output)!==target)return;
@@ -19379,6 +19396,34 @@ async function openContextMenu(selected,event){
   if(catalogEntries.get(selected)?.kind==='category'){
     box.append(button('하위 데이터 표 열기',()=>{box.hidden=true;openFinderRows([selected])}));
     if(embeddedWorkspace)folderCommands(box,catalogEntries.get(selected),event.currentTarget,event,null,()=>box.hidden=true);
+  }
+  const route=dataOwner&&forCopy.length===1&&embeddedWorkspace&&homeActive&&canWrite&&
+    window.parent.objectToolAccess?.(window,homeProjectId,selected);
+  if(route){
+    const ticket=session;
+    const current=()=>request===contextRequest&&!box.hidden&&ticket===session&&connected&&homeActive&&canWrite;
+    // A failed private lookup must not disable the project's own commands.
+    const choices=await route('')('list').catch(()=>[]);
+    if(!current())return;
+    for(const choice of choices){
+      const menu=choice.menu;
+      if(!menu)continue;
+      const item=button('개인 · '+menu.actor+' · '+menu.label+' …',async()=>{
+        if(!current()||item.disabled)return;
+        item.disabled=true;
+        try{
+          const query=(op,args)=>route(choice.viewId)(op,{...args,menuTicket:menu.ticket});
+          const config=await query('open');
+          if(!current())return;
+          box.hidden=true;
+          await openHelperEditor(selected,config,query,menu);
+        }catch(error){if(ticket===session)status(error.message)}
+        finally{item.disabled=false}
+      });
+      item.dataset.personalMenu=choice.viewId;
+      item.title=choice.function+' · '+choice.title+' → '+choice.output+' 초안';
+      box.append(item);
+    }
   }
   if(!actions.length&&!box.childElementCount)box.textContent='이 객체에서 사용할 수 있는 등록 함수가 없습니다.';
   for(const action of actions){

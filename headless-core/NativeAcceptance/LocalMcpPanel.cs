@@ -1643,7 +1643,7 @@ sealed partial class Scenarios
                     new[]{bonusPin with{source="Bonus"}},new[]{new{source="bonus",label="가산",field="Count"}},Array.Empty<object>()})
                     await Act(Panel(invalid),true);
                 var editor=(await Act(new{operation="registerView",actionId=tool,example,schema=fields["schema"].S(),title="계산",layout="element-view-card",
-                    button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{sumPin}}))["viewId"].S();
+                    button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{sumPin with{label="기본값"}}}))["viewId"].S();
                 await Act(Panel(new[]{bonusPin,sumPin}));
                 if((await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(UI("mcp-toggle"));
                 await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));
@@ -1660,12 +1660,70 @@ sealed partial class Scenarios
                 await p.Hover(Q("[data-chat-result]"));
                 await p.Wait("(()=>{const e="+Q("[data-chat-result]")+",b=e.getBoundingClientRect();return b.height>0&&e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()");
                 await p.Capture(Path.Combine(tools.Evidence,"helper-readouts.png"));
-                await p.Viewport(820,860);
-                await p.Click(UI("helper-panel-close"));await p.Click(UI("mcp-toggle"));
-                var pick=Q("[data-helper-view='"+editor+"']");
-                await p.Wait(pick+"?.options.length>=1");await p.Fill(pick,example);await p.Click(Q("[data-open-helper='"+editor+"']"));
+                async Task<JsonNode> ChatState()=>(await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool}))["chat"]!;
+                await p.Viewport(1360,920);
+                var paired=await ChatState();
+                object Placement(string label,int menuVersion)=>new{operation="requestMenu",actionId=tool,viewId=editor,label,
+                    binding=paired["binding"].S(),version=paired["version"].I(),menuVersion};
+                var found=await client.Tool("workspace_changes",new{scopeId,projectId=project,example,query="계산",target});
+                That(found["matches"]!.AsArray().Any(x=>x!["actionId"].S()==tool&&x["views"]!.AsArray().Any(v=>v!["viewId"].S()==editor)),
+                    "Private command source not discoverable");
+                var menuPlan=Placement("처음 제안",0);
+                var check=await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,preview=menuPlan});
+                That(check["valid"]!.GetValue<bool>()&&(await ChatState())["proposedMenu"]==null,"Menu preflight changed chat");
+                await Act(menuPlan);await Act(menuPlan,true);
+                var reviewMenu=Q("[data-object-menu]");
+                await p.Wait(reviewMenu+"?.textContent.includes('처음 제안')");
+                await p.PointerClick(Q("[data-chat-command=decline-menu]"));
+                await p.Wait(reviewMenu+"?.hidden");
+                That((await ChatState())["menu"]==null,"Rejected menu activated");
+                await Act(Placement("이 객체 계산",2));
+                var approveMenu=Q("[data-chat-command=approve-menu]");
+                await p.Wait(approveMenu);await p.PointerClick(approveMenu);
+                await p.Wait(Q("[data-chat-command=revoke-menu]"));
+                await p.Fill(Q("[data-chat-field=n]"),"987654");
+                await Act(Placement("확정값 계산",4));
+                await p.Wait(reviewMenu+"?.textContent.includes('확정값 계산')");
+                That((await ChatState())["menu"]!["label"].S()=="이 객체 계산","Unapproved replacement");
+                await p.Hover(approveMenu);await p.Capture(Path.Combine(tools.Evidence,"helper-menu-review.png"));
+                await p.PointerClick(approveMenu);await p.Wait("!"+approveMenu);
+                var oldPlacement=Placement("이전 창",6);
+                editor=(await Act(new{operation="rebindView",actionId=tool,viewId=editor,links=Array.Empty<object>(),readouts=new[]{sumPin}}))["viewId"].S();
+                await p.Wait(reviewMenu+"?.hidden");
+                That((await ChatState())["menu"]==null,"Menu approval followed editor replacement");
+                await Act(oldPlacement,true);
+                await Act(Placement("확정값 계산",7));await p.Wait(approveMenu);
+                await p.Wait(reviewMenu+"?.textContent.includes('표시 전용 합계')");
+                await p.PointerClick(approveMenu);await p.Wait("!"+approveMenu);
+                Console.WriteLine("MENU edited readout invalidated placement, approved again with new editor");
+                await p.Click(UI("helper-panel-close"));
+                await p.Fill(Inside(Q("#catalog-search")),example);
+                var finderCommand=Q("[data-context-for='"+example+"']");
+                await p.Wait(Inside("!!"+finderCommand));await p.Click(Inside(finderCommand));
+                var personal=Q("[data-personal-menu='"+editor+"']");
+                await p.Wait(Inside(personal+"?.textContent.includes('확정값 계산')"));
+                await p.Wait(Inside("(()=>{const e="+personal+",b=e.getBoundingClientRect();return b.height>0&&e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()"));
+                await p.Capture(Path.Combine(tools.Evidence,"helper-finder-menu.png"));
+                var center=(await p.Eval("(()=>{const frame=document.querySelector('iframe[data-project=shared]'),el="+Inside(personal)+
+                    ";const a=frame.getBoundingClientRect(),b=el.getBoundingClientRect();return {x:a.x+frame.clientLeft+b.x+b.width/2,y:a.y+frame.clientTop+b.y+b.height/2}})()"))!;
+                await p.PointerClickAt(center["x"].D(),center["y"].D());
                 var obj=Q("[data-helper-object='"+example+"']");
                 await p.Wait(Inside(obj+"!=null"));await p.Fill(Inside(obj+".querySelector('[data-helper-input=delta]')"),arrays?"[9,-5,9]":"-5");
+                await p.Click(Inside(obj+".querySelector('[data-review-chat]')"));
+                var importButton=Q("[data-import-inputs]");
+                await p.Wait(importButton);await p.Wait(Q("[data-chat-field=n]")+".value==='987654'");
+                await p.Capture(Path.Combine(tools.Evidence,"helper-input-review.png"));
+                await p.PointerClick(importButton);await p.Wait(Q("[data-chat-field=n]")+".value==='2'");
+                await p.Wait(Q("[data-chat-field=delta]")+".value==="+J(arrays?"[9,-5,9]":"-5"));
+                That((await ChatState())["snapshot"]!["inputs"]!["n"].I()==5&&Frames(store).Count==3&&
+                    (await p.Eval(model+".jobs.length")).I()==3,"Local handoff leaked, ran or saved");
+                await p.PointerClick(Q("[data-chat-command=publish]"));
+                await p.Wait(Q("[data-chat-result]")+"?.textContent.includes('n = 2')");
+                var posted=(await ChatState())["snapshot"]!;
+                That(posted["inputs"]!["n"].I()==2&&posted["invocation"]==null&&
+                    posted["inputs"]!["delta"]!.ToJsonString()==(arrays?"[9,-5,9]":"-5"),"Explicit input publication failed");
+                await p.Click(UI("helper-panel-close"));await p.Viewport(820,860);
+                Console.WriteLine("MENU discovery, dry run, decline, stale edit refused, approved replacement, Finder, typed private copy. Published n=5 until explicit share of n=2.");
                 await p.Click(Inside(obj+".querySelector('[data-helper-run]')"));await Job(host,p,"context");
                 await p.Wait(Inside(obj+".textContent.includes('bonus · 반환값 9')"));
                 await p.Wait(Inside(obj+".textContent.includes('합계 [$return] -3')&&!"+obj+".textContent.includes('[active]')"));
@@ -1674,6 +1732,14 @@ sealed partial class Scenarios
                 await p.Click(Inside(obj+".querySelector('[data-helper-apply]')"));
                 var count="documents.get("+J(example)+").fields.get('Count')";
                 await p.Wait(Inside(count+".dirty&&"+count+".input.value==='9'"));
+                await p.Click(UI("helper-toggle"));
+                var revokeMenu=Q("[data-chat-command=revoke-menu]");
+                await p.Wait(revokeMenu);await p.PointerClick(revokeMenu);await p.Wait("!"+revokeMenu);
+                await p.Click(UI("helper-panel-close"));
+                await p.Click(Inside(obj+".querySelector('[data-review-chat]')"));
+                await p.Wait(Inside(obj+".textContent.includes('요청 거부')"));
+                That((await ChatState())["menu"]==null,"Menu still active");
+                Console.WriteLine("MENU revoked. Open window refused stale handoff. Independent View retained.");
                 That(Frames(store).Count==3,"View auto-saved");
                 Console.WriteLine("EXPR approved chat active=false bonus=15 return=0, object bonus=9 return=-3 no active, Count draft only");
                 var changeFields=(await client.Descriptor("workspace_changes"))["inputSchema"]!["properties"]!;
@@ -1712,6 +1778,7 @@ sealed partial class Scenarios
                 await using(var guest=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:env))){
                     await guest.Initialize();await guest.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
                     await guest.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,example,viewId=editor},true);
+                    await guest.Tool("workspace_stage",new{scopeId,projectId=project,action=Placement("금지",10)},true);
                     await guest.Tool("workspace_stage",new{scopeId,projectId=project,action=command},true);
                     await guest.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,requestId=request},true);
                 }

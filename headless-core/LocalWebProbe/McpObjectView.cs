@@ -110,10 +110,10 @@ internal sealed partial class TargetCollaborationProbe
 
 internal sealed partial class LocalMcpBridge
 {
-    sealed record EditorRun(string View,string Object,Invocation Call);
+    sealed record EditorRun(string View,string Object,Invocation Call,string? MenuTicket);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ViewRequest(string Id,string ViewId,string ObjectId,string Operation,
-        JsonObject? Inputs=null,string? RequestId=null);
+        JsonObject? Inputs=null,string? RequestId=null,string? MenuTicket=null);
     static JsonObject EditorSchema()=>new(){
         ["actionId"]=String(32),["replaceViewId"]=String(32),["example"]=String(512),["schema"]=String(512),["title"]=String(64),
         ["layout"]=new JsonObject{["enum"]=new JsonArray("element-view-card","element-view-table")},
@@ -301,7 +301,9 @@ internal sealed partial class LocalMcpBridge
                         try{s.State.ViewFields(item,request.ObjectId,tool,checkOnly:true);}
                         catch(Exception e) when(e is InvalidOperationException or InvalidDataException or KeyNotFoundException or JsonException){continue;}
                         var history=History(s,registration,item);
+                        var owner=MenuOwner(s,registration,item);
                         choices.Add(new{item.ViewId,item.Title,
+                            menu=owner?.Menu is {} menu?new{owner.Actor,menu.Label,menu.Ticket}:null,
                             history=history==null?null:new{history.Redo,titles=history.Current.Select(v=>v.Title)},
                             pins=tool.Linked?.Labels(),item.Layout,item.Output,item.ResultSource,item.Readouts,
                             resultType=tool.Declaration.ResultType(item.ResultSource),tool.Function,tool.Target,tool.Revision,
@@ -312,6 +314,9 @@ internal sealed partial class LocalMcpBridge
             }
             if(!s.Editors.TryGetValue(request.ViewId,out var view)||!s.Actions.TryGetValue(view.ActionId,out var r)||!Live(s,r))
                 return Results.Conflict();
+            var menuOwner=request.MenuTicket==null?null:MenuOwner(s,r,view);
+            if(request.MenuTicket is {} ticket&&(request.Operation is not ("open" or "invoke" or "result")||
+               menuOwner?.Menu?.Ticket!=ticket))return Results.Conflict();
             if(request.Operation is "bindings" or "rebind" or "undoBindings" or "redoBindings"){
                 // Owner path. Never accept an Action/client ID, a batch, or a
                 // project edit here. Check both the template and this instance.
@@ -353,7 +358,7 @@ internal sealed partial class LocalMcpBridge
             if(request.Operation=="open"&&request.Inputs is null&&request.RequestId is null)
                 return Results.Json(new{view=view.Describe(r.Tool),fields});
             if(request.Operation=="result"&&request.Inputs is null&&request.RequestId is {} key&&
-                s.EditorRuns.TryGetValue(key,out var previous)&&previous.View==view.ViewId&&previous.Object==request.ObjectId)
+                s.EditorRuns.TryGetValue(key,out var previous)&&previous.View==view.ViewId&&previous.Object==request.ObjectId&&previous.MenuTicket==request.MenuTicket)
                 return Results.Json(previous.Call.View());
             if(request.Operation!="invoke"||request.Inputs is not {} controls||request.RequestId is null||
                 !Guid.TryParseExact(request.RequestId,"N",out _)||s.EditorRuns.Count>=32||s.EditorRuns.ContainsKey(request.RequestId))
@@ -367,9 +372,10 @@ internal sealed partial class LocalMcpBridge
             }
             if(controls.Count!=view.Controls.Count(c=>c.Field==null))return Results.BadRequest();
             var context=s.State.ValidateHomeContext(r.Tool.Bind(args),r.Tool.Revision,r.Tool);
-            var call=new Invocation(r.Client,request.RequestId,r.Id,r.Tool,context,()=>Live(s,r),r.Revoked,view.ResultSource,ShelfIdentity(s,r),view.Readouts);
+            bool Current()=>menuOwner==null?Live(s,r):menuOwner.Menu?.Ticket==request.MenuTicket&&menuOwner.Current(s);
+            var call=new Invocation(r.Client,request.RequestId,r.Id,r.Tool,context,Current,r.Revoked,view.ResultSource,ShelfIdentity(s,r),view.Readouts);
             var result=submit(call);
-            if(call.Result.Status!="pending")s.EditorRuns.Add(call.Id,new(view.ViewId,request.ObjectId,call));
+            if(call.Result.Status!="pending")s.EditorRuns.Add(call.Id,new(view.ViewId,request.ObjectId,call,request.MenuTicket));
             return result;
         }
     }

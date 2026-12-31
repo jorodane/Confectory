@@ -41,6 +41,10 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 #viewer-tools{border-bottom:1px solid var(--line);padding-bottom:.5rem;margin-bottom:.5rem;overflow-wrap:anywhere}
 #helper-profile-hover{position:fixed;z-index:250;padding:.65rem;width:min(21rem,calc(100vw - 16px));max-height:50vh;overflow:auto;background:#203640;border:1px solid var(--line);border-radius:.4rem;box-shadow:0 6px 24px #0008;overflow-wrap:anywhere}
 #tool-library{overflow-wrap:anywhere;margin-top:.5rem}#tool-library select,#tool-library input{max-width:100%}#tool-library p{font-size:.86rem;margin:.35rem 0}#tool-library small{display:block}
+#chat-tool [data-object-menu]:not([hidden]){display:grid;gap:.5rem}
+#chat-tool [data-object-menu] article,#chat-tool [data-review-inputs]{border:1px solid var(--line);padding:.65rem;border-radius:.4rem;min-width:0}
+#chat-tool [data-object-menu] p{margin:.5rem 0}
+#chat-tool [data-object-menu] button{margin:.2rem .35rem .2rem 0}
 #chat-tool:not([hidden]){margin-top:.65rem;padding:.65rem;border:1px solid var(--line);border-radius:.45rem;display:grid;gap:.45rem;overflow-wrap:anywhere}#chat-tool .helper-row{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem}#chat-tool select{max-width:100%}#chat-tool input[type=number]{width:9rem}#chat-tool output{color:var(--mint);min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;scroll-margin-block:.5rem}
 #helper-chat-input{display:block;width:100%;min-height:3rem;color:inherit;background:#162630;border:1px solid var(--line);font:inherit}
 #helper-chat-history{max-height:11rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -3019,7 +3023,7 @@ function renderChatTool(e){
           e.chatPosting=true;e.chatLoading=false;e.chatTicket=(e.chatTicket||0)+1;
           message.textContent='요청 중…';
           await request('/home/mcp/chat',body);
-          if(live())message.textContent=op==='invoke'?'호스트에서 인수를 확인하고 승인하세요.':op==='publish'?'현재 입력을 공유했습니다.':'공유 상태를 비웠습니다.';
+          if(live())message.textContent=op.endsWith('-menu')?'개인 메뉴 검토를 반영했습니다.':op==='invoke'?'호스트에서 인수를 확인하고 승인하세요.':op==='publish'?'현재 입력을 공유했습니다.':'공유 상태를 비웠습니다.';
         }catch(error){if(live())message.textContent=error.status?'요청을 처리할 수 없습니다. 입력·권한·진행 중인 작업을 확인하세요.':error.message}
         finally{e.chatPosting=false;void refreshChatTool(e,true)}
       });
@@ -3114,11 +3118,38 @@ function configureArray(input,type){
       }else{
         const waiting=document.createElement('small');waiting.textContent='도우미의 컨트롤 선언 대기 중';area.append(waiting);
       }
-      area.append(command('revoke','도구 연결 해제'));
+      const menus=document.createElement('section');
+      menus.dataset.objectMenu='';
+      menus.paint=(state)=>{
+        if(menus.dataset.version===String(state.menuVersion))return;
+        menus.dataset.version=state.menuVersion;menus.replaceChildren();
+        menus.hidden=!state.menu&&!state.proposedMenu;
+        function show(item,proposal){
+          const title=document.createElement('strong'),summary=document.createElement('p');
+          title.textContent=(proposal?'개인 메뉴 제안 · ':'사용 중인 개인 메뉴 · ')+item.label;
+          summary.textContent=item.schema+' · '+item.title+' / '+item.button+' · '+
+            item.controls.map(c=>c.name+' ('+c.type+') ← '+(c.field||'직접 입력')).join(', ')+
+            ' · '+(item.resultSource||'$return')+' → '+item.output+' 초안'+readoutPorts(item)+
+            (item.caption?' · 제목 필드 '+item.caption:'');
+          const decision=()=>({digest:item.ticket,menuVersion:state.menuVersion});
+          const group=document.createElement('article');
+          group.append(title,summary);menus.append(group);
+          if(proposal){
+            const note=document.createElement('p');
+            note.textContent='이번 세션의 호환 객체에만 표시합니다. 열어도 실행·공유·저장되지 않습니다.';
+            group.append(note,command('approve-menu',state.menu?'메뉴 교체 승인':'개인 메뉴 승인',decision),
+              command('decline-menu','제안 거절',decision));
+          }else group.append(command('revoke-menu',state.proposedMenu?'메뉴 해제 및 제안 취소':'메뉴 해제',decision));
+        }
+        if(state.menu)show(state.menu,false);
+        if(state.proposedMenu)show(state.proposedMenu,true);
+      };
+      area.append(menus,command('revoke','도구 연결 해제'));
     }
     area.append(message);
   }
   if(!chat?.panel)return;
+  area.querySelector('[data-object-menu]').paint(chat);
   const result=area.querySelector('[data-chat-result]');
   const values=inputs?chat.panel.controls.map(c=>c.name+' = '+inputs[c.name]).join(', '):'아직 공유한 입력이 없습니다.';
   const text=values+(run?' · '+run.status+(run.status==='completed'?' · '+chat.panel.result+(run.resultSource?' ['+run.resultSource+']':'')+' '+run.value:''):'');
@@ -6209,6 +6240,44 @@ $('augment-open').onclick=()=>sendAugment(editors.get(selected),'augment-open');
 $('augment-add').onclick=()=>sendAugment(editors.get(selected),'augment-custom');
 $('augment-reroll').onclick=()=>sendAugment(editors.get(selected),'augment-reroll');
 $('augment-skip').onclick=()=>{const editor=editors.get(selected);if(editor?.helperState?.runtime?.augmentation?.current)sendAugment(editor,'augment-skip',editor.helperState.runtime.augmentation.current)};
+// A handoff is local to this exact panel. Even unshared form edits are kept
+// until the owner explicitly replaces them. Nothing here posts to the client.
+async function reviewObjectInputs(frame,project,id,menu,values,validate){
+  const e=editors.get(project);
+  if(!objectToolAccess(frame,project,id)||e.chatPosting)throw Error('도구 상태를 다시 확인하세요.');
+  if(!e.helperOpen)$('helper-toggle').click();
+  if(e.helperSelected!==menu.actor)selectHelper(e,menu.actor);
+  await refreshChatTool(e,true);
+  const area=$('chat-tool'),slot=area.querySelector('[data-object-menu]');
+  const current=()=>slot?.isConnected&&chatToolVisible(e,menu.actor)&&!e.chatPosting&&
+    e.chatTool?.chat?.menu?.ticket===menu.ticket&&e.frame.contentWindow===frame;
+  if(!current())throw Error('메뉴 승인이 바뀌었습니다. 객체에서 다시 여세요.');
+  slot.querySelector('[data-review-inputs]')?.remove();
+  const preview=document.createElement('div'),note=document.createElement('p');
+  preview.dataset.reviewInputs=id;
+  const pins=e.chatTool.chat.panel.controls.map(c=>c.name+' = '+JSON.stringify(values[c.name]));
+  note.textContent=id+' · '+pins.join(' · ')+' · 적용하면 대화 도구의 로컬 입력을 바꿉니다. 공유는 별도입니다.';
+  const copy=button('로컬 입력 바꾸기',async()=>{
+    copy.disabled=true;
+    try{
+      await validate();
+      if(!current()||!preview.isConnected)throw Error('도구 연결이 변경되었습니다.');
+      const fields=[...area.querySelectorAll('[data-chat-field]')];
+      if(fields.length!==Object.keys(values).length||fields.some(f=>!Object.hasOwn(values,f.dataset.chatField)))
+        throw Error('입력 명세가 변경되었습니다.');
+      for(const f of fields){
+        const value=values[f.dataset.chatField];
+        if(f.type==='checkbox')f.checked=value;
+        else f.value=Array.isArray(value)?JSON.stringify(value):String(value);
+        f.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      preview.remove();fields[0]?.scrollIntoView({block:'center'});
+    }catch(error){note.textContent=error.message}
+  });
+  copy.dataset.importInputs='';
+  preview.append(note,copy,button('취소',()=>preview.remove()));slot.prepend(preview);
+  copy.scrollIntoView({block:'center'});
+}
 function objectToolAccess(frame,project,objectId){
   const editor=editors.get(project);
   if(selected!==project||!editor?.ready||editor.frame.contentWindow!==frame||

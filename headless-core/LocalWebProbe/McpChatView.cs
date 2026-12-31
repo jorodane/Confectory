@@ -22,13 +22,27 @@ internal sealed partial class LocalMcpBridge
         public string? UnitIdentity;
         public bool FixedPanel {get;init;}
         public volatile bool Closed;
-        public int Version,Sequence;
+        public int Version,Sequence,MenuVersion;
+        public volatile MenuPlacement? Menu;
+        public MenuPlacement? ProposedMenu;
+        public void SetMenu(Scope s,MenuPlacement? next){
+            var previous=Menu;
+            Menu=next;
+            if(previous!=null)foreach(var run in s.EditorRuns.Values)
+                if(run.MenuTicket==previous.Ticket)run.Call.Detach();
+        }
+        public void ForgetMenu(Scope s,string? viewId=null){
+            if(viewId!=null&&Menu?.View.ViewId!=viewId&&ProposedMenu?.View.ViewId!=viewId)return;
+            if(viewId==null||Menu?.View.ViewId==viewId)SetMenu(s,null);
+            ProposedMenu=null;
+            MenuVersion++;
+        }
         public ChatPanel? Panel;
         public JsonElement? Inputs;
         public volatile Invocation? Run;
         public bool Current(Scope s)=>!Closed&&permitted()&&Live(s,Action);
         public void Clear(){Run?.Detach();Run=null;Inputs=null;Sequence++;}
-        public object Read()=>new{binding=Id,Actor,Version,Sequence,Panel,FixedPanel,
+        public object Read()=>new{binding=Id,Actor,Version,Sequence,Panel,FixedPanel,MenuVersion,menu=Menu?.Describe(),proposedMenu=ProposedMenu?.Describe(),
             snapshot=Inputs is null?null:new{Inputs,invocation=Run?.View()}};
     }
 
@@ -122,9 +136,9 @@ internal sealed partial class LocalMcpBridge
         if(edit)panel=ParsePanel(r,args);
         else if(b.Panel is null)throw new InvalidDataException();
         if(preview)return new{effect=edit?"set_chat_panel":"remove_chat_panel",binding=b.Id,b.Version,
-            previous=b.Panel,proposed=panel,invalidate=new[]{"published_snapshot","previous_panel_version"},
+            previous=b.Panel,proposed=panel,invalidate=new[]{"published_snapshot","previous_panel_version","object_menu"},
             otherViewsChanged=false,requires=Array.Empty<string>()};
-        b.Clear();b.Panel=panel;b.Version++;
+        b.Clear();b.ForgetMenu(s);b.Panel=panel;b.Version++;
         // The idempotency receipt never includes a previously shared snapshot.
         return new{binding=b.Id,b.Version,installed=edit};
     }
@@ -132,7 +146,7 @@ internal sealed partial class LocalMcpBridge
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ChatRequest(string Id,string Actor,string Operation,string? Instance=null,string? ActionId=null,
         string? Binding=null,int? Version=null,int? Sequence=null,JsonObject? Inputs=null,
-        string? ToolId=null,long? ShelfVersion=null,string? Name=null,string? PairCode=null,string? ViewId=null,string? Digest=null);
+        string? ToolId=null,long? ShelfVersion=null,string? Name=null,string? PairCode=null,string? ViewId=null,string? Digest=null,int? MenuVersion=null);
 
     internal IResult ChatEditor(ChatRequest req,string instance,string owner,Func<bool> permitted,Action<string,string> promote,Func<Invocation,IResult> submit)
     {
@@ -141,7 +155,7 @@ internal sealed partial class LocalMcpBridge
             Expire();
             if(disposed||scope is not {AllowActions:true} s||s.Project!=req.Id||!permitted())return Results.Conflict();
             foreach(var pair in s.Chats.ToArray())
-                if(!pair.Value.Current(s)){pair.Value.Closed=true;s.Chats.Remove(pair.Key);}
+                if(!pair.Value.Current(s)){pair.Value.Closed=true;pair.Value.ForgetMenu(s);s.Chats.Remove(pair.Key);}
             s.Chats.TryGetValue(req.Actor,out var b);
             if(req.Operation=="status")
                 return Results.Json(new{instance,actions=s.Actions.Values.Where(r=>Live(s,r)&&
@@ -163,10 +177,11 @@ internal sealed partial class LocalMcpBridge
             if(req.Operation=="revoke"){
                 if(b.FixedPanel&&b.Action.PanelRequest is {} approved)approved.State="revoked";
                 if(b.Action.Saved!=null)b.Action.Disconnect();
-                b.Closed=true;b.Clear();s.Chats.Remove(req.Actor);
+                b.Closed=true;b.ForgetMenu(s);b.Clear();s.Chats.Remove(req.Actor);
                 return Results.Json(new{bound=false});
             }
             if(req.Version!=b.Version||req.Sequence!=b.Sequence||b.Panel is null)return Results.Conflict();
+            if(req.Operation is "approve-menu" or "decline-menu" or "revoke-menu")return DecideMenu(s,b,req);
             if(req.Operation=="clear"){b.Clear();return Results.Json(new{cleared=true});}
             if(b.Run?.Result.Status is "preparing" or "awaiting-approval" or "executing")return Results.Conflict();
             if(req.Operation is not ("publish" or "invoke")||req.Inputs is not {} inputs)return Results.BadRequest();
