@@ -183,6 +183,14 @@ sealed partial class Scenarios
         await using(var p=await Open(host))
         {
             await Find(p,graph);await Select(p,primary,"flow");
+            await p.Fill(E("#catalog-search"),"Counter");
+            var localHit=E("[data-finder-call='"+graph+"'][data-script-pin='$local-binding:flag']");
+            await p.Wait(localHit+"?.textContent.includes('bool')");
+            await p.Wait(E("[data-script-pin='$local-binding:note']")+"?.textContent.includes('string')");
+            await FlowPointer(p,localHit,"Counter bool variable");
+            await p.Wait(F("$local-binding:flag")+".bindingForm.choice===document.querySelector('iframe[data-project=shared]').contentDocument.activeElement");
+            await p.Fill(E("#catalog-search"),"FirstBody");
+            Console.WriteLine("WIRING project search disambiguated same-named bool/string variables");
             var seed=F("node:seed")+".input";
             await p.Fill(seed,"return x + 41;");
             await p.Fill(kind,"set");await p.Wait(F(slot)+".input.hidden&&"+F(slot)+".save.disabled");
@@ -209,6 +217,7 @@ sealed partial class Scenarios
             await using var viewer=await browser.NewPage(host.Url+"project/shared/");
             await viewer.Fill(Q("#token"),invite["invitation"].S());await viewer.Click(Q("#join"));await viewer.Wait("connected");
             await viewer.Open(graph);await viewer.Wait(State(slot)+".compoundForm.mode.disabled");
+            That((await ApiResult(viewer,"/project/shared/api/script-pins",new{}))[0].I()==403,"Viewer read owner wiring");
             That((await ApiResult(viewer,"/project/shared/api/propose",new{id=graph,field=slot,version=0}))[0].I()==403,"Viewer proposed set");
             await p.Fill(kind,"set");await p.Fill(target,"note");await p.Fill(binding,"constant");await p.Fill(value,"keep");
             await p.Fill(F("$local-presence:note")+".input","false");
@@ -290,12 +299,18 @@ sealed partial class Scenarios
             await p.Wait(S("[data-set-value]")+".value==='21'&&"+seed+".value==='return x + 42;'");
             That(Frames(store).Count==5,"Return auto-inserted");
             Console.WriteLine("CREATE duplicate, primitive defaults, invalid bounds, Escape, exact ID and focus, value kept, declaration alone r5");
-            await Commit(p,edge,6);inserted=(await p.Eval(F(edge)+".callKey")).S();
-            await p.Wait(F("arg:"+inserted+":value")+".saved.value.constant===21");
+            await Commit(p,edge,6);
+            // The journal acknowledgement can precede the new field announcement.
+            await p.Wait(F(edge)+".callKey");inserted=(await p.Eval(F(edge)+".callKey")).S();
+            await p.Wait(F("arg:"+inserted+":value")+"?.saved.value.constant===21");
+            await p.Fill(E("#catalog-search"),"결과");
+            await p.Wait(E("[data-script-pin='arg:"+inserted+":value']")+"?.textContent.includes('21')");
             await p.Fill(F(argument)+".bindingForm.choice","local:"+created);await Commit(p,argument,7);
+            await p.Wait(E("[data-script-pin='arg:"+key+":value']")+"?.textContent.includes('결과')");
+            await p.Fill(E("#catalog-search"),"FirstBody");
             await p.Wait(seed+".value==='return x + 42;'");
             await p.Click(Part(primary,"[data-local-declaration='"+inserted+"']"));
-            await p.Wait(Part(primary,"[data-local-sites='"+created+"']")+".matches(':focus')");
+            await p.Wait(Part(primary,"[data-local-sites='"+created+"']")+"?.matches(':focus')");
             await p.Click(Part(primary,"[data-local-sites='"+created+"']"));
             await p.Wait(E("[data-local-use=read][data-local-cell='"+key+"']")+"&&"+E("[data-local-use=write][data-local-cell='"+inserted+"']"));
             await p.KeyPress("Escape","Escape",27,0);await p.Click(Part(primary,"[data-local-return]"));

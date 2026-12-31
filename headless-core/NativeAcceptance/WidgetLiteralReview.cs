@@ -145,6 +145,18 @@ sealed partial class Scenarios
             client.Tool("workspace_inspect",new{scopeId,projectId,id=gainId,bindingRevision,preview=new{name,literal}},fail);
         await Preview(1,"step","3",true);await Preview(1,"amount",3,true);await Preview(1,"step",2,true);
         await Preview(1,"step",2147483648L,true);await Preview(1,"missing",3,true);
+        var uses=await client.Tool("workspace_list",new{scopeId,projectId,wiring="Points"});
+        var reader=uses["matches"]!.AsArray().Single(row=>row!["id"].S()==gainId)!;
+        That(reader["name"].S()=="amount"&&reader["related"]!.AsArray().Any(x=>x.S()==literalRoot),"Wrong state reader");
+        var wiring=await client.Tool("workspace_list",new{scopeId,projectId,wiring="Step"});
+        var wire=wiring["matches"]!.AsArray().Single(row=>row!["id"].S()==gainId&&row["name"].S()=="step")!;
+        That(wire["kind"].S()=="button"&&wire["function"].S()=="Blank.Panel::Boost"&&
+            contract["inputs"]![1]!["states"]!.AsArray().Any(x=>x!["id"].S()==literalRoot),"Missing typed state choice");
+        await client.Tool("workspace_inspect",new{scopeId,projectId,id=gainId,bindingRevision=1,preview=new{name="step",source=gainId}},true);
+        var mapped=await client.Tool("workspace_inspect",new{scopeId,projectId,id=gainId,bindingRevision=1,preview=new{name="step",source=literalRoot}});
+        var changed=mapped["proposal"]!["changes"]![0]!["value"]!["arguments"]![1]!;
+        That(changed["literal"]==null&&changed["source"].S()==literalRoot&&Frames(store).Count==1,"State connection changed the journal");
+        Console.WriteLine("WIRING Step found by argument only, exact state source offered and previewed");
         var pending=await client.Tool("workspace_changes",new{scopeId,projectId});
         var preview=await Preview(1,"step",3);
         var proposed=preview["proposal"]!;
@@ -178,6 +190,14 @@ sealed partial class Scenarios
             await p.Click(Find("#widget-call-cancel"));await p.Click(Find("#layout-close"));
             That(Frames(store).Count==1,"Searching wrote to the journal");
             Console.WriteLine("FINDER Step > confirmed caller > focused literal 2, cancel unchanged");
+            await p.Click(Find("#find-placement"));
+            await p.Fill(Find(".find-placement input"),"Points");
+            await p.Wait(caller+"?.dataset.finderCall==="+J(gainId));
+            await FlowPointer(p,caller,"Points Finder");
+            await p.Wait(Inside("document.activeElement?.dataset.callInput==='amount'"));
+            await p.Click(Find("#widget-call-cancel"));await p.Click(Find("#layout-close"));
+            That(Frames(store).Count==1,"Inspecting a state use saved the call");
+            Console.WriteLine("FINDER Points > matching caller > focused amount input, cancel unchanged");
             await VisibleGain();
         }else await OpenInputButton(p,2);
         string input=Find(extraPacks?"#widget-call-editor [data-call-literal]:not([hidden])":"[data-call-literal=step]");

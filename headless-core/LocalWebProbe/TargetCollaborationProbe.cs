@@ -3239,6 +3239,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 {
                     var field=new RevisionTarget(item.Id,item.Field);
                     if(GameButton(field)||GameInput(field))return McpWidgetCalls(changes,at);
+                    if(changes.Length==1&&blueprints.FindBinding(field)!=null){
+                        if(Version(field)!=item.Version)throw new InvalidOperationException("Stale pin");
+                        return CaptureNativeMcp("script-pin",field,item.Value,at);
+                    }
                 }
             }
             var deltas=new List<WorkerScalarDelta>();
@@ -6635,6 +6639,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
         group.MapPost("/api/node-location",(string id,HttpContext c,NodeLocationRequest request)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.NodeLocation(s,request))):Results.StatusCode(403));
+        group.MapPost("/api/script-pins",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,s=>state.HomeScriptPins(s))));
         group.MapPost("/api/context-functions",(string id,HttpContext c,ContextDiscoveryRequest request)=>Route(id,state=>state.WithSession(c,s=>state.ReadContextFunctions(s,request))));
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));
         group.MapPost("/api/public-projection",(string id,HttpContext c,ConfirmedPublicProjection.Request request)=>Route(id,state=>state.WithSession(c,session=>state.ReadPublicProjection(session,request))));

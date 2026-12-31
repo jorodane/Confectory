@@ -179,7 +179,13 @@ sealed partial class Scenarios
                     await Diagnostic(p);throw;
                 }
             }
-            await using(var host=await StartHome(config,traceLinux:false))
+            string instances=source+"-instances";
+            var homeConfig=Parse(File.ReadAllText(config));homeConfig["mcpInstances"]=instances;
+            File.WriteAllText(config,homeConfig.ToJsonString());
+            var adapterBuild=await tools.Command(tools.Dotnet,["build","targets/mcp-host/Confectory.Mcp.csproj","-c","Release","--disable-build-servers"]);
+            That(adapterBuild.Code==0,"Adapter build failed "+adapterBuild.Err);
+            string adapter=Path.Combine(tools.Repo,"targets/mcp-host/bin/Release/net10.0/Confectory.Mcp.dll");
+            await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
             await using(var p=await Open(host))
             {
                 try{
@@ -222,8 +228,65 @@ sealed partial class Scenarios
                     await p.Wait(In(F(argument)+".saved.value.node==="+J(key)));
                     await BuildAndRun(host,p,7,"app=39","lib=43",execute:true);
                     Console.WriteLine("CREATE toolbar selected exact compatible edge, supplied first call output to second function");
+                    await using var client=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:McpEnvironment()));
+                    await client.Initialize();var engines=await client.Tool("confectory_instances",new{});
+                    await client.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
+                    await p.Click(Q("#mcp-toggle"));await p.Wait(model+".mcpState!==null");
+                    await p.Click(Q("#mcp-grant"));await p.Wait(model+".mcpState.active");
+                    const string projectId="shared";
+                    async Task<string> Scope()=>(await client.Tool("confectory_status",new{}))["scope"]!["id"].S();
+                    string scopeId=await Scope();
+                    var results=await client.Tool("workspace_list",new{scopeId,projectId,wiring="mEaSuRe"});
+                    Console.WriteLine("WIRING matched "+results["matches"]!.AsArray().Count+" script inputs by function name");
+                    var found=results["matches"]!.AsArray().Single(x=>x!["function"].S()==measure&&x["name"].S()=="n")!;
+                    string id=found["id"].S(),pinField=found["field"].S();
+                    That(id==graph&&pinField==argument&&found["kind"].S()=="argument","Wrong script occurrence");
+                    await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=7,pinValue=new{constant=11}},true);
+                    await p.Click(Q("#mcp-revoke"));await p.Wait("!"+model+".mcpState.active");
+                    await p.Click(Q("#mcp-readonly"));await p.Click(Q("#mcp-grant"));await p.Wait(model+".mcpState.active");
+                    scopeId=await Scope();
+                    await p.Click(Q("#mcp-toggle"));
+                    var spec=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=7});
+                    That(spec["pin"]!["value"]!["node"].S()==key&&spec["canPropose"]!.GetValue<bool>(),"Input origin missing");
+                    await p.Fill(E("#catalog-search"),"Measure");
+                    var hit=E("[data-finder-call='"+graph+"'][data-script-pin='"+argument+"']");
+                    await p.Wait(hit);await FlowPointer(p,hit,"script input");
+                    await p.Wait(In(F(argument)+".bindingForm.choice===document.activeElement"));
+                    await p.Capture(Path.Combine(tools.Evidence,"script-wiring.png"));
+                    await p.Fill(In(F(argument)+".bindingForm.choice"),"constant");
+                    await p.Fill(In(F(argument)+".input"),"11");await Save(p,argument,8);
+                    await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=7},true);
+                    foreach(object wrongSource in new object[]{new{node=invoked},new{node="missing"},new{constant=true},new{input="missing"},new{local="missing"},new{node=key,constant=1}})
+                        await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=8,pinValue=wrongSource},true);
+                    var options=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=8});
+                    var reconnect=options["options"]!.AsArray().Single(o=>o!["sourceCell"]?.GetValue<string>()==key)!["pinValue"]!;
+                    var preview=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=8,pinValue=reconnect});
+                    var proposal=preview["proposal"]!;
+                    That(preview["pin"]!["value"]!["constant"].I()==11&&preview["options"]!.AsArray().Any(o=>o!["key"].S()=="node:"+key)
+                        &&Frames(store).Count==8,"Typed pin preview changed the project");
+                    await client.Tool("workspace_stage",new{scopeId,projectId,revision=8,changes=new[]{new{id,field=pinField,version=0,value=new{node=key}}}},true);
+                    var task=(await client.Tool("workspace_stage",new{scopeId,projectId,revision=8,changes=proposal["changes"]}))["task"].S();
+                    await p.Click(Q("#mcp-toggle"));await p.Wait("!"+model+".mcpSending");await p.Click(Q("#mcp-refresh"));
+                    await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(task)+")");
+                    await p.Fill(Q("#mcp-proposals"),task);
+                    await OpenFreshReview(p,"mcp-review-open",task,model+".workerReview.native");
+                    await p.Wait(Q("#worker-group-review")+".textContent.includes('Measure')");
+                    That(Frames(store).Count==8,"Proposal saved before review");
+                    await p.Capture(Path.Combine(tools.Evidence,"script-review.png"));
+                    await p.PointerClick(Q("#worker-approve"));await p.Wait(model+".info.revision===9");
+                    await p.Wait(In(F(argument)+".saved.value.node==="+J(key)));
+                    var current=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField,bindingRevision=9});
+                    That(current["pin"]!["value"]!["node"].S()==key&&Frames(store).Count==9&&
+                        Frames(store).Last().Commit["WorkerOrigin"]!["Helper"].S()=="local-mcp","Missing reviewed link");
+                    await BuildAndRun(host,p,9,"app=39","lib=43",execute:true);
+                    Console.WriteLine("WIRING Finder to typed input, owner Save 11, stale and invalid sources rejected, reviewed previous return, saved one pin");
                     Same(source,original);
                 }catch{await Diagnostic(p);throw;}
+            }
+            await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
+            await using(var p=await Open(host)){
+                await p.Wait(model+".info.revision===9");
+                await BuildAndRun(host,p,9,"app=39","lib=43");
             }
             pass("Home public creation from execution edge, separate declaration and call, explicit Run, restart and call Undo");
             return;

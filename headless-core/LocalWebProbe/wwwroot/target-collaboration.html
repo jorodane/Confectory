@@ -16156,7 +16156,7 @@ function nativeMcpLocalConflict(review){
 }
 async function proposeNativeMcp(review){
   if(!connected||!canWrite||workerGroup||tableGroup||!review?.current||!review.review||
-      !['view-group','view-layout','view-target','project-view','declaration','declaration-group','object','schema-add','relation','remove-group','game-function','game-panel','method-bind','method-forward','method-slot','method-module','method-provider','method-target','method-assign','motion','expression-edit','composition-edit','composition-batch','language','widget-presence','widget-button','widget-screen','widget-state','widget-binding','widget-function','reference-function','widget-call'].includes(review.nativeKind)||!review.targets?.length||
+      !['script-pin','view-group','view-layout','view-target','project-view','declaration','declaration-group','object','schema-add','relation','remove-group','game-function','game-panel','method-bind','method-forward','method-slot','method-module','method-provider','method-target','method-assign','motion','expression-edit','composition-edit','composition-batch','language','widget-presence','widget-button','widget-screen','widget-state','widget-binding','widget-function','reference-function','widget-call'].includes(review.nativeKind)||!review.targets?.length||
       !Array.isArray(review.basis)||!Array.isArray(review.affected)||!review.deltas?.length){
     workerGroupMessage('구조 검토 불가 · 초안 보존');return
   }
@@ -17008,6 +17008,7 @@ const callFinder=(()=>{
   function index(data){
     const byId=new Map(),calls=[],spec=data.gameCalls;
     if(!spec)return {byId,calls};
+    const stateName=new Map(spec.states.map(s=>[s.id,s.name]));
     const functions=new Map([...spec.functions,...(spec.outputFunctions??[])].map(f=>[f.id,f]));
     const receivers=new Map((spec.readers||[]).map(f=>[f.id,{...f.receiver,provider:f.provider}]));
     const available=(spec.compositions||[]).filter(x=>x.execution&&x.revision===data.revision);
@@ -17027,7 +17028,7 @@ const callFinder=(()=>{
           if(present(id)&&catalogEntries.get(id).document?.function===c.action)ids.add(id);
       }
       const args=action.arguments??[],links=args.map(a=>a.name+(Object.hasOwn(a,'literal')?' = '+JSON.stringify(a.literal):
-        a.source?' ← '+a.source:' · 자료'));
+        a.source?' ← '+[stateName.get(a.source),a.source].filter(Boolean).join(' · '):' · 자료'));
       if(c.result)links.push('반환 → '+c.result);
       for(const out of action.outputs||[])links.push(out.name+' → '+out.state);
       const title=c.label+' · '+PressInput.summary(c.key)+' → '+shortName(c.action)+' · 입력·결과 편집';
@@ -17113,13 +17114,32 @@ const callFinder=(()=>{
     }
     return {byId,calls,byFunction,bodies};
   }
+  const scriptIndex=()=>call('/api/script-pins',{});
+  function addScriptPins(result,data){
+    const kinds={argument:'호출 입력',variable:'변수',assignment:'변수 저장',output:'출력'};
+    for(const pin of data.pins){
+      if(!present(pin.id))continue;
+      const title=shortName(pin.caller)+' → '+(pin.function?shortName(pin.function)+' · ':'')+kinds[pin.kind]+' '+pin.name;
+      const detail=[pin.cell,pin.name+' ('+pin.type+') ← '+callValueCaption(pin.value),...pin.related,...pin.sources,pin.id,pin.function].filter(Boolean).join(' · ');
+      const hit={pin,title,detail,text:finderFold([title,detail,pin.caller].join(' ')),
+        c:{id:pin.id,action:pin.function||pin.caller},revision:data.revision};
+      result.calls.push(hit);
+      for(const id of new Set([pin.id,pin.caller,pin.function,...pin.sources].filter(present))){
+        if(!result.byId.has(id))result.byId.set(id,[]);
+        result.byId.get(id).push(hit);
+      }
+    }
+  }
   function read(){
     if(!allowed()||cache)return;
     if(loading)return loading;
-    const panels=gameControlRoots();if(!panels.length)return;
-    const token=epoch,active=session;
-    loading=call('/api/layout-hierarchy',{panels}).then(data=>{
-      if(token===epoch&&active===session&&allowed())cache=index(data);
+    const panels=gameControlRoots(),token=epoch,active=session;
+    const layout=panels.length?call('/api/layout-hierarchy',{panels}).catch(()=>null):null;
+    loading=Promise.all([layout,scriptIndex().catch(()=>null)]).then(([data,scripts])=>{
+      if(token!==epoch||active!==session||!allowed())return;
+      const result=index(data||{});
+      if(scripts&&(!data||data.revision===scripts.revision))addScriptPins(result,scripts);
+      cache=result;
     }).catch(()=>{}).finally(()=>{if(token===epoch)loading=null});
     return loading;
   }
@@ -17138,6 +17158,21 @@ const callFinder=(()=>{
     if(layoutState.open)return status('열린 배치를 닫은 뒤 호출 위치를 선택하세요.');
     try{
       if(!allowed()||!cache?.calls.includes(hit)||!present(c.id))return status(failed);
+      if(hit.pin){
+        const pin=hit.pin,valid=()=>active===session&&token===epoch&&allowed()&&present(pin.id)&&!layoutState.open;
+        const now=await scriptIndex();
+        if(!valid()||now.revision!==hit.revision||!now.pins.some(p=>p.id===pin.id&&p.field===pin.field&&p.version===pin.version))return status(failed);
+        await openObject(pin.id,true);
+        const row=documents.get(pin.id),field=row?.fields.get(pin.field);
+        if(!valid()||!field?.bindingForm||field.removed||field.reconnectBlocked||field.saved.version!==pin.version||!row.blueprintUI)
+          return status(failed);
+        focusPanel(row,true);
+        if(row.pages?.current!=='flow')selectFunctionSection(row,'flow');
+        setBlueprintMode(row,'cells');revealBlueprintField(field,row);
+        if(!field.bindingForm.choice.getClientRects().length)return status(failed);
+        field.section.scrollIntoView({block:'center',inline:'nearest'});
+        return status(hit.title+(field.dirty?' · 내 초안 유지':' · 확정 연결'));
+      }
       if(hit.standalone){
         const data=await call('/api/layout-hierarchy',{panels:gameControlRoots()});
         if(active!==session||token!==epoch||!allowed()||layoutState.open||layoutState.serial!==serial||
@@ -17165,12 +17200,13 @@ const callFinder=(()=>{
   function append(host,id,term){
     for(const h of hits(term,id)){
       const b=button(h.title,()=>visit(h,term));b.dataset.finderCall=h.c.id;
+      if(h.pin)b.dataset.scriptPin=h.pin.field;
       const detail=document.createElement('small');detail.textContent=h.detail;detail.style.display='block';b.append(detail);
       b.style.cssText='flex:1 1 100%;white-space:normal;text-align:left;overflow-wrap:anywhere;min-width:0';
       host.append(b);
     }
   }
-  const confirmed=id=>allowed()?cache?.byId.get(id)?.find(h=>!h.graph&&h.c.id===id):null;
+  const confirmed=id=>allowed()?cache?.byId.get(id)?.find(h=>!h.graph&&!h.pin&&h.c.id===id):null;
   const body=id=>allowed()?cache?.bodies?.get(id):null;
   const target=id=>allowed()?cache?.byFunction?.get(id):null;
   return {read,invalidate,hits,append,visit,confirmed,body,target};
@@ -31839,7 +31875,13 @@ async function openConfirmedCall(c,active,failed,term=''){
   await editWidgetCall(f,c.screen);
   const dialog=$('widget-call-editor');
   if(term&&dialog&&connected&&active===session){
-    const pins=[...dialog.querySelectorAll('[data-call-input]')].filter(el=>finderFold(el.dataset.callInput)===finderFold(term));
+    const choices=[...dialog.querySelectorAll('[data-call-input]')],query=finderFold(term);
+    let pins=choices.filter(el=>finderFold(el.dataset.callInput)===query);
+    if(!pins.length)pins=choices.filter(el=>{
+      const a=c.binding.arguments?.find(a=>a.name===el.dataset.callInput);
+      return a?.source&&layoutState.gameCalls.states.some(state=>state.id===a.source&&
+        (finderFold(state.name)===query||finderFold(state.id)===query));
+    });
     if(pins.length===1){
       const literal=[...dialog.querySelectorAll('[data-call-literal]')].find(el=>!el.hidden&&el.dataset.callLiteral===pins[0].dataset.callInput);
       (literal||pins[0]).focus();
@@ -34032,7 +34074,7 @@ const deskFind=(()=>{
           if(hit.language)result.dataset.findLanguage=hit.part;
           if(hit.cueId)result.dataset.findCue=hit.cueId;
         }
-        if(hit.call){result.dataset.finderCall=hit.id;result.title=hit.detail}
+        if(hit.call){result.dataset.finderCall=hit.id;result.title=hit.detail;if(hit.call.pin)result.dataset.scriptPin=hit.call.pin.field}
         if(hit.joint)result.dataset.findJoint=hit.joint;
         const name=document.createElement('strong'),detail=document.createElement('small');
         snippet(name,hit.title,first(hit.title,query));

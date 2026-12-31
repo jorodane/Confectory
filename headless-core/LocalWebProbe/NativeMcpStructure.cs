@@ -19,7 +19,7 @@ internal sealed partial class TargetCollaborationProbe
 
     McpNativePlan? NativeMcpPlan(string kind,RevisionTarget target,JsonElement value,Role role,string? callSite=null,bool media=false)
     {
-        if(!McpAvailable||journal.IsUncertain||!FullRole(role)||!role.Write||(semantic is null&&!kind.StartsWith("method-",StringComparison.Ordinal)&&kind is not ("motion" or "language" or "game-function" or "game-panel" or "widget-binding" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "widget-call" or "reference-function" or "expression-edit")))return null;
+        if(!McpAvailable||journal.IsUncertain||!FullRole(role)||!role.Write||(semantic is null&&!kind.StartsWith("method-",StringComparison.Ordinal)&&kind is not ("script-pin" or "motion" or "language" or "game-function" or "game-panel" or "widget-binding" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "widget-call" or "reference-function" or "expression-edit")))return null;
         JsonElement? adoption=null;
         FunctionCreation.Binding? binding=null;
         FunctionCreation.Panel? panel=null;
@@ -35,6 +35,15 @@ internal sealed partial class TargetCollaborationProbe
                 changes=method;targets=[BasisOf(method[0])];basis=Basis(target);affected=Affected(target);
                 subject=kind is "method-forward" or "method-bind" or "method-slot" or "method-module" or "method-provider"?method[1].Target.ObjectId:target.ObjectId;
                 break;
+            case "script-pin":{
+                if(value.ValueKind!=JsonValueKind.Object||CurrentPin(role,target) is not {} pin||
+                    blueprints.Plan(target,value,journal) is not [var pinEdit]||pinEdit.Target!=target||
+                    pinEdit.BaseVersion!=pin.Version)return null;
+                changes=[pinEdit];targets=[BasisOf(pinEdit)];basis=Basis(target);affected=Affected(target);
+                if(!affected.All(t=>CanReceive(role,Key(t))))return null;
+                subject=string.Join(" · ",new[]{pin.Caller,pin.Cell,pin.Function,pin.Name+" ("+pin.Type+")"}.Where(t=>t.Length!=0));
+                break;
+            }
             case "motion":{
                 var pair=rigAssets?.Pair(target.ObjectId);
                 if(pair?.Rig!=target||!pair!.ActionPlayback||!CanReadRig(role,pair)||!CanReceive(role,target)||
@@ -289,7 +298,7 @@ internal sealed partial class TargetCollaborationProbe
             changes.Select(c=>c.Target).Distinct().Count()!=changes.Length||
             !targets.All(t=>CanReceive(role,Key(t)))||!basis.All(t=>CanReceive(role,Key(t))))return null;
         if(creation?.Lifetime?.Valid(changes,creation)==false)return null;
-        var before=changes.Select(change=>kind=="language"?presentation.Value(change.Target,journal).Value.Clone():kind is "view-layout" or "view-target"?catalog.ViewSettings.Value(change.Target,journal).Value.Clone():
+        var before=changes.Select(change=>kind=="script-pin"?CurrentPin(role,change.Target)!.Value:kind=="language"?presentation.Value(change.Target,journal).Value.Clone():kind is "view-layout" or "view-target"?catalog.ViewSettings.Value(change.Target,journal).Value.Clone():
             journal.Contains(change.Target)?journal.Get(change.Target).Value.Clone():
             JsonSerializer.SerializeToElement<object?>(change.Target.FieldId==SemanticDeclarationCreation.Presence&&kind=="remove-group"?true:
                 SemanticDeclarationCreation.IsRelation(change.Target)&&kind=="relation"?false:null)).ToArray();
@@ -325,7 +334,7 @@ internal sealed partial class TargetCollaborationProbe
         if(proposal.Media is {} plan&&(captured.Kind!="widget-call"||CurrentMediaCalls(plan) is not {} calls||
            !SameChanges(captured.Changes,calls.Select(c=>new RevisionChange(new(c.Id,c.Field),c.Version,c.Value)).ToArray())))return false;
         if((captured.Kind.StartsWith("method-",StringComparison.Ordinal)||captured.Binding!=null||captured.Kind=="object"&&
-            (captured.Changes[0].Value.ValueKind==JsonValueKind.Array||captured.Changes.Any(c=>c.Target.FieldId=="$schema-state"&&creation?.McpReusable(c.Target.ObjectId,journal)?.Fields.Values.Any(creation.McpReference)==true))||captured.Kind is "motion" or "view-group" or "view-layout" or "view-target" or "project-view" or "language" or "schema-add" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-call" or "widget-function" or "reference-function" or "expression-edit")&&proposal.Delta.Target.Revision!=journal.Revision)return false;
+            (captured.Changes[0].Value.ValueKind==JsonValueKind.Array||captured.Changes.Any(c=>c.Target.FieldId=="$schema-state"&&creation?.McpReusable(c.Target.ObjectId,journal)?.Fields.Values.Any(creation.McpReference)==true))||captured.Kind is "script-pin" or "motion" or "view-group" or "view-layout" or "view-target" or "project-view" or "language" or "schema-add" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-call" or "widget-function" or "reference-function" or "expression-edit")&&proposal.Delta.Target.Revision!=journal.Revision)return false;
         var current=NativeMcpPlan(captured.Kind,target,captured.Adoption is {} adopt?JsonSerializer.SerializeToElement(new{declaration=captured.Changes[0].Value,adopt}):captured.Kind=="composition-batch"?BatchValue(captured.Changes):captured.Kind is "language" or "widget-call"?
             JsonSerializer.SerializeToElement(captured.Changes.Select(c=>new McpChange(c.Target.ObjectId,c.Target.FieldId,c.BaseVersion,c.Value))):
             captured.Binding!=null?JsonSerializer.SerializeToElement(captured.Binding):captured.Panel==null?captured.Changes[0].Value:JsonSerializer.SerializeToElement(captured.Panel),roles[Tokens["writerA"]],captured.Site?.Id,proposal.Media!=null);
@@ -594,6 +603,7 @@ internal sealed partial class TargetCollaborationProbe
                 label=plan.Subject+" · 동작 반복 및 FPS · 키 프레임 번호 유지";
                 prior=Summary(plan.Before[index]);after=Summary(change.Value);
             }
+            if(plan.Kind=="script-pin")label=plan.Subject;
             if(plan.Kind=="expression-edit")label=plan.Subject+" · 공통 본문 · 공개 입출력 유지";
             if(batch&&index%2==0){
                 label=change.Target.ObjectId+" · "+change.Value.GetProperty("signature").GetString()+" · 호출 및 입력";
@@ -704,6 +714,7 @@ internal sealed partial class TargetCollaborationProbe
             "view-layout"=>"공동 합성 창 배치 · "+plan.Subject,
             "view-target"=>"공동 창 대상 변경 · "+plan.Subject,
             "project-view"=>"프로젝트 객체 편집창 생성 · "+plan.Subject,
+            "script-pin"=>"시각 함수 연결 변경 · "+plan.Subject,
             "language"=>"언어 정의 선택 · 원문과 구성 함께 저장",
             "composition-batch"=>"공개 서명 유지 · 본문 선택 · "+plan.Subject,
             "method-bind"=>"수신자 지정 호출 · "+plan.Subject,

@@ -26,6 +26,19 @@ internal sealed partial class FunctionCreation
         }
     }
 
+    internal object[] InputStates(string type,RevisionJournal journal)=>installed==null?[]:
+        StateIds(installed).Where(id=>StateName(id,type)!=null)
+            .Select(id=>(object)new{id,label=journal.Get(new(id,"State")).Value.GetString()}).ToArray();
+    internal JsonElement ConnectState(BoundButton button,string name,string source)
+    {
+        var pin=button.Signature.Args.Single(a=>!a.IsOut&&a.Name==name);
+        if(StateName(source,pin.Type)==null)throw new InvalidDataException("No matching state");
+        var updated=JsonNode.Parse(button.Binding.GetRawText())!;
+        var input=updated["arguments"]!.AsArray().Single(row=>row!["name"]!.GetValue<string>()==name)!.AsObject();
+        if(!input.Remove("literal")&&!input.ContainsKey("source"))throw new InvalidDataException("State or literal required");
+        input["source"]=source;
+        return JsonSerializer.SerializeToElement(updated);
+    }
     internal static JsonElement ReplaceLiteral(BoundButton button,string name,JsonElement literal)
     {
         var pin=button.Signature.Args.SingleOrDefault(a=>!a.IsOut&&a.Name==name);
@@ -74,7 +87,7 @@ internal sealed partial class TargetCollaborationProbe
         }
     }
 
-    internal object McpBinding(string id,long revision,bool readOnly,string? name,JsonElement literal)
+    internal object McpBinding(string id,long revision,bool readOnly,string? name,JsonElement literal,string? source=null)
     {
         lock(gate)
         {
@@ -88,14 +101,14 @@ internal sealed partial class TargetCollaborationProbe
             object? proposal=null;
             if(name!=null){
                 if(!canPropose)throw new InvalidOperationException("No proposal grant");
-                var value=FunctionCreation.ReplaceLiteral(row,name,literal);
+                var value=source==null?FunctionCreation.ReplaceLiteral(row,name,literal):functions!.ConnectState(row,name,source);
                 var changes=new[]{new McpChange(id,"Action",version,value)};
                 if(NativeMcpPlan("widget-call",target,JsonSerializer.SerializeToElement(changes),role)==null)
                     throw new InvalidOperationException("Invalid or unchanged call");
                 proposal=new{revision,changes=new[]{new{id,field="Action",version,value}}};
             }
             return new{revision,id,screenId=row.Screen,label=row.Label,version,origin=row.External?"pack":"project",
-                binding=row.Binding,inputs=row.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{name=a.Name,type=a.Type}).ToArray(),
+                binding=row.Binding,inputs=row.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{name=a.Name,type=a.Type,states=canPropose?functions!.InputStates(a.Type,journal):null}).ToArray(),
                 outputs=row.Signature.Args.Where(a=>a.IsOut).Select(a=>new{name=a.Name,type=a.Type}).ToArray(),resultType=row.Signature.Return,
                 canPropose,stage=canPropose?"workspace_stage":null,proposal};
         }
