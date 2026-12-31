@@ -113,7 +113,13 @@ sealed partial class Scenarios
                 (await p.Eval("document.querySelector('#global-message').value==='stale global message'&&"+state+".reply===''"))!.GetValue<bool>(),
                 "Stale global history approval sent or overwrote data");
             File.WriteAllBytes(historyFile,approvedHistory);
-            await Recruit(p,"CHIEF","independent case-sensitive identity");await Select(p,"CHIEF");await Prepare(p,"other helper");
+            await Recruit(p,"CHIEF","independent case-sensitive identity");await Select(p,"CHIEF");
+            That((await p.Eval("!$('global-common').checked&&!$('global-message').value&&!$('global-memory').value&&!$('global-memory-id').value&&!$('global-history').textContent"))!.GetValue<bool>(),
+                "Global helper inherited another composer's private text, history or grant");
+            await Select(p,"chief");
+            That((await p.Eval("$('global-message').value==='stale global message'&&$('global-memory').value==='global-common-marker'&&!$('global-common').checked"))!.GetValue<bool>(),
+                "Returning to the exact helper lost its private input or reused one-turn consent");
+            await Select(p,"CHIEF");await Prepare(p,"other helper");
             That((await p.Eval(state+".prepared.request.history.length===0&&"+state+".prepared.request.context.memory.length===0"))!.GetValue<bool>(),"Distinct global Helper leaked private history");
             await Command(p,"approve");That(File.Exists(HistoryPath("CHIEF"))&&File.Exists(HistoryPath("chief")),"Case-distinct history collision");
             await Fill(p,"message","repeat");await Command(p,"send");

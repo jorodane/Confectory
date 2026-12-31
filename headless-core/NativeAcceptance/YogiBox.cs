@@ -45,7 +45,7 @@ sealed partial class Scenarios
             That((await limited.Eval(E("yogi-box")+".hidden"))!.GetValue<bool>(),"Scoped reader offered Yogi");
             That(await Api(limited,"/project/shared/api/yogi/prepare",new{targets=new[]{obj}})==403,"Scoped prepare accepted");
             await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
-            await p.Eval(Inside(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true"));
+            await p.PointerClick(E("logs-toggle"));await p.Wait(Inside(E("shared-chat")+".open"));await p.Click(Inside(E("yogi-box")+".querySelector('summary')"));
             await p.Eval(Inside("window.yogiWire=[];const oldYogiFetch=window.fetch;window.fetch=async(path,opt)=>{if(String(path).includes('/api/yogi/'))yogiWire.push({path:String(path),keys:opt?.body?Object.keys(JSON.parse(opt.body)):[]});return oldYogiFetch(path,opt)}"));
             long before=SharedLength();int rev=Frames(store).Count;
             // A separate persistent browser owns an unsent box; no
@@ -182,10 +182,14 @@ sealed partial class Scenarios
             await guest.Wait(drop+"!==null");long beforeDrag=SharedLength();
             var points=await guest.Eval("(()=>{const a="+E("yogi-chip")+".getBoundingClientRect(),b="+drop+".getBoundingClientRect();return {dx:Math.round(b.left+b.width/2-a.left-a.width/2),dy:Math.round(b.top+b.height/2-a.top-a.height/2)}})()");
             await guest.PointerDrag(E("yogi-chip"),points!["dx"].I(),points["dy"].I());
+            await guest.Wait("yogiState.recipient==="+J(ownerName)+"&&!yogiState.sending&&yogiState.sealed&&!yogiState.request&&!"+E("yogi-send")+".disabled");
+            That(SharedLength()==beforeDrag,"A private drop sent a package without confirmation");
+            await guest.Capture(Path.Combine(tools.Evidence,"yogi-attached.png"));
+            await guest.PointerClick(E("yogi-send"));
             try{await guest.Wait("!yogiState.sending&&yogiState.ids.length===0&&document.querySelector('#chat-messages [data-yogi-receipt]')!==null");}
             catch(Exception error){await guest.Capture(Path.Combine(tools.Root,"yogi-drag-failure.png"));throw new InvalidOperationException("Drag observation: "+(await guest.Eval("({status:document.querySelector('#yogi-status').textContent,sealed:!!yogiState.sealed,recipient:yogiState.recipient,drag:!!yogiDrag})"))?.ToJsonString(),error);}
-            That(SharedLength()>beforeDrag,"Native drag didn't durably deliver");
-            await p.Eval(Inside(E("shared-chat")+".open=true"));
+            That(SharedLength()>beforeDrag,"Explicit send after drop did not persist");
+            await p.Wait(Inside(E("shared-chat")+".open"));
             await p.Wait(Inside("document.querySelectorAll('#chat-messages [data-yogi-receipt]').length>=2"));
             // Another private collection cannot mutate the earlier row.
             await p.Click(Inside(E("yogi-collect")));await p.Fill(Inside(E("yogi-text")),"other unsent");
@@ -196,7 +200,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,port))
         {
             await using var p=await Owner(host);
-            await p.Eval(Inside(E("shared-chat")+".open=true;"+E("yogi-box")+".open=true"));
+            await p.PointerClick(E("logs-toggle"));await p.Wait(Inside(E("shared-chat")+".open"));await p.Click(Inside(E("yogi-box")+".querySelector('summary')"));
             await p.Click(Inside(E("chat-history")));await p.Wait(Inside(Receipt(message)+"!==null&&"+Receipt(message)+".closest('#chat-messages')!==null"));
             That((await p.Eval(Inside("document.querySelector('#yogi-history')===null")) )!.GetValue<bool>(),"Separate stored Yogi library was restored");
             await p.Click(Inside(Receipt(message)+".querySelector('button')"));await p.Wait(Inside("document.querySelector('[data-yogi-image]')!==null"));

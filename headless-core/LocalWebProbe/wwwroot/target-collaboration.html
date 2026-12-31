@@ -21,6 +21,27 @@ button:disabled{opacity:.5}
 #issue-inbox:not([open]),#conflict-log:not([open]){display:none}
 #shared-chat{position:fixed;z-index:2147482000;right:.8rem;bottom:.8rem;width:min(28rem,calc(100vw - 1.6rem));background:var(--surface);border:1px solid var(--edge);padding:.5rem;border-radius:.4rem;box-shadow:0 4px 15px #0006;max-height:60vh;overflow:auto}
 #shared-chat:not([open]){width:auto}#shared-chat summary{cursor:pointer}#chat-unread{color:#ffd898}
+/* Home owns the selected tab. Keep the composer, files and recipients in
+   their authenticated frame. Guests keep the local details disclosure. */
+#conversation-bar{order:20;flex:none;background:var(--surface);z-index:2;anchor-name:--chatbar}
+#conversation-bar [role=separator]{height:7px;background:#383838;cursor:ns-resize;touch-action:none}
+#conversation-bar [role=separator]:is(:focus-visible,:hover){background:var(--accent)}
+#conversation-tabs{display:flex;gap:.3rem;align-items:center;padding-inline:.5rem}
+#conversation-tabs button{color:inherit;font:inherit;background:none;border:none;border-bottom:2px solid transparent;border-radius:0;padding:.3rem .6rem}
+#conversation-tabs [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+#conversation-bar #shared-chat{position:static;width:auto;height:min(48dvh,var(--conversation-size,165px));overflow:auto;padding:.3rem .7rem;border:0}
+#conversation-bar #shared-chat>summary{display:none}
+#conversation-bar #chat-scope{color:var(--muted);font-size:.8rem}
+#chat-messages{overflow:auto;max-height:12rem;overflow-wrap:anywhere}
+#conversation-bar #shared-chat[open]::details-content{display:flex;flex-direction:column;height:100%;gap:.2rem}
+#conversation-bar #chat-messages{flex:1 0 3rem;max-height:none}
+#conversation-bar #chat-compose{margin-top:auto}
+#chat-compose{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+#chat-compose #chat-input{flex:1 1 13rem;min-width:0;resize:vertical}
+#chat-compose input{max-width:100%;min-width:0}
+#chat-messages:empty{display:none}
+#conversation-bar #yogi-drop-recipients{position:sticky;top:0;z-index:1;background:var(--surface);overflow:auto;max-height:6rem}
+.workbench:has(#conversation-bar:not([hidden])) #yogi-box{bottom:3.25rem;position-anchor:--chatbar;bottom:calc(anchor(top) + .5rem);max-height:39dvh}
 #yogi-box{position:fixed;z-index:2147481999;bottom:.8rem;left:.8rem;width:min(25rem,calc(100vw - 1.6rem));max-height:49vh;overflow:auto;background:var(--surface);border:1px solid #658293;border-radius:.4rem;padding:.4rem;box-shadow:0 4px 15px #0006}
 #yogi-box:not([open]){width:auto}#yogi-chip[data-draggable=true]{cursor:grab;touch-action:none;user-select:none;padding:.2rem;background:#345463;border-radius:.2rem}#yogi-drop-recipients{display:flex;gap:.25rem;flex-wrap:wrap}#yogi-drop-recipients button{border:1px dashed #ffd898}#yogi-drop-recipients button[data-hover=true]{outline:2px solid #9fdfb9}#yogi-drag-ghost{position:fixed;z-index:2147483640;pointer-events:none;padding:.35rem;border:1px solid #ffd898;border-radius:.3rem;background:#345463}#chat-messages canvas{max-width:100%;height:auto}
 #yogi-box textarea,#yogi-recipient{width:100%}
@@ -1112,12 +1133,16 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
   <button id="conflict-toggle" class="project-action-bubble" type="button" hidden aria-label="전투 로그" title="전투 로그" aria-controls="conflict-log" aria-expanded="false"><span aria-hidden="true">⚖</span><span id="conflict-attention" class="action-badge" hidden>!</span></button>
   <button id="history-toggle" class="project-action-bubble" type="button" hidden aria-label="확정 이력" title="확정 이력"><span aria-hidden="true">▤</span></button>
 </nav>
+<section id="conversation-bar" hidden aria-label="채팅 · 로그">
+  <div role="separator" aria-label="채팅바 높이 조절" aria-orientation="horizontal" tabindex="0" id="chat-grip"></div>
+  <div id="conversation-tabs"><button id="tab-chat">프로젝트 채팅</button><button id="tab-logs">로그</button></div>
+</section>
 <details id="shared-chat" hidden><summary>프로젝트 대화 <span id="chat-unread" hidden></span></summary>
   <small id="chat-scope"></small>
-  <div id="chat-messages" aria-live="polite" style="max-height:12rem;overflow:auto"></div>
-  <textarea id="chat-input" maxlength="2048" aria-label="메시지"></textarea>
+  <div id="chat-messages" aria-live="polite"></div>
+  <div id="chat-compose"><textarea id="chat-input" maxlength="2048" aria-label="메시지"></textarea>
   <input id="chat-file" type="file" aria-label="첨부 (최대 48 KiB)">
-  <button id="chat-send">보내기</button><button id="chat-history" hidden>호스트 기록</button>
+  <button id="chat-send">보내기</button><button id="chat-history" hidden>호스트 기록</button></div>
   <div id="yogi-drop-recipients" hidden aria-label="봉인 상자 전달 대상"></div>
   <span id="chat-status" role="status"></span>
 </details>
@@ -1431,16 +1456,67 @@ async function call(path,body,signal){
   }
   return result;
 }
+function presentConversation(id,tab,size,logUnread){
+  if(!embeddedWorkspace||id!==homeProjectId)return;
+  const bar=$('conversation-bar'),chat=$('shared-chat'),grip=$('chat-grip');
+  if(!bar.contains(chat))bar.append(chat);
+  bar.hidden=!tab;
+  $('tab-chat').hidden=!chatAvailable;
+  $('tab-chat').textContent='프로젝트 채팅'+(chatUnread?' · '+chatUnread:'');
+  $('tab-logs').textContent='로그'+(logUnread?' · '+logUnread:'');
+  $('tab-chat').setAttribute('aria-pressed',String(tab==='chat'));
+  $('tab-logs').setAttribute('aria-pressed',String(tab==='logs'));
+  grip.setAttribute('aria-valuemin','0');grip.setAttribute('aria-valuemax','480');
+  grip.setAttribute('aria-valuenow',String(size));
+  document.body.style.setProperty('--conversation-size',size+'px');
+  const show=tab==='chat'&&chatAvailable&&size>0;
+  chat.hidden=!show;
+  if(chat.open!==show)chat.open=show;
+  if(show&&chatUnread)markChatRead();
+}
+function chooseConversation(tab,size){
+  if(!embeddedWorkspace||!connected||!homeActive||tab==='chat'&&!chatAvailable)return;
+  parent.selectConversation(window,tab,size);
+}
+if(embeddedWorkspace){
+  $('tab-chat').onclick=()=>chooseConversation('chat');
+  $('tab-logs').onclick=()=>chooseConversation('logs');
+  const grip=$('chat-grip'),size=()=>Number(grip.getAttribute('aria-valuenow'));
+  const resize=n=>chooseConversation(null,n<32?0:Math.min(480,Math.max(88,n)));
+  grip.onpointerdown=e=>{
+    if(e.button!==0)return;
+    e.preventDefault();grip.setPointerCapture(e.pointerId);
+    const y=e.clientY,initial=size();let moved=false;
+    grip.onpointermove=m=>{
+      if(m.pointerId!==e.pointerId||Math.abs(m.clientY-y)<4&&!moved)return;
+      moved=true;resize(initial+y-m.clientY);
+    };
+    grip.onpointerup=grip.onpointercancel=end=>{
+      grip.onpointermove=grip.onpointerup=grip.onpointercancel=null;
+      if(end.type==='pointercancel')resize(initial);
+      else if(!moved)chooseConversation(null,initial?0:undefined);
+    };
+  };
+  grip.onkeydown=e=>{
+    const value={Home:0,End:480,ArrowUp:size()+10,ArrowDown:size()<=88?0:size()-10}[e.key];
+    if(value!=null){e.preventDefault();resize(value)}
+  };
+}
 function setChatUnread(count){
+  if(chatUnread===count)return;
   chatUnread=count;$('chat-unread').hidden=!count;$('chat-unread').textContent=count?'새 메시지 '+count:'';
   if(homeProjectId&&window.parent!==window)window.parent.postMessage({kind:'home-chat-unread',id:homeProjectId,count},location.origin);
 }
-function chatVisible(){return homeActive&&!document.hidden&&$('shared-chat').open&&!$('shared-chat').hidden}
+function chatVisible(){
+  const chat=$('shared-chat');
+  return homeActive&&!document.hidden&&chat.open&&!chat.hidden&&chat.checkVisibility({visibilityProperty:true})&&
+    (!embeddedWorkspace||!$('conversation-bar').hidden&&window.frameElement?.checkVisibility());
+}
 function markChatRead(){if(chatVisible())setChatUnread(0)}
 $('shared-chat').ontoggle=markChatRead;document.addEventListener('visibilitychange',()=>{markChatRead();if(document.hidden){stopRigPreviews();stopWavePreview()}});
 $('chat-input').addEventListener('keydown',event=>{if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229||event.repeat)return;event.preventDefault();if(!$('chat-send').disabled)$('chat-send').click()});
 function clearChat(preserveDraft=false){setChatUnread(0);resetIssues();resetNegotiations();clearYogi(preserveDraft);
-  chatAvailable=false;chatHistoryBefore=null;$('chat-scope').textContent='';$('chat-history').hidden=true;$('chat-history').disabled=false;$('chat-history').textContent='호스트 기록';chatObserved.clear();$('chat-messages').replaceChildren();if(!preserveDraft){chatRequest=null;$('chat-input').value='';$('chat-file').value=''}$('chat-status').textContent='';$('shared-chat').hidden=true;
+  chatAvailable=false;$('chat-send').disabled=false;chatHistoryBefore=null;$('chat-scope').textContent='';$('chat-history').hidden=true;$('chat-history').disabled=false;$('chat-history').textContent='호스트 기록';chatObserved.clear();$('chat-messages').replaceChildren();if(!preserveDraft){chatRequest=null;$('chat-input').value='';$('chat-file').value=''}$('chat-status').textContent='';$('shared-chat').hidden=true;
 }
 function yogiStatus(text){$('yogi-status').textContent=text}
 function yogiLocalTarget(id){const entry=catalogEntries.get(id);return !!entry&&entry.ownership==='local'&&!entry.kind?.startsWith('retired-')}
@@ -1541,7 +1617,7 @@ function renderYogiDraft(){
   $('yogi-seal').disabled=!yogiState.available||yogiState.capturing||yogiState.sending||!!yogiState.sealed&&!yogiState.sealed.restored||!yogiState.ids.length;$('yogi-unseal').disabled=!yogiState.available||!yogiState.sealed||yogiState.sending;
   $('yogi-clear').disabled=!yogiState.available||yogiState.sending||yogiState.capturing;$('yogi-clear-all').disabled=$('yogi-clear').disabled;
   const chip=$('yogi-chip');chip.dataset.draggable=String(!!yogiState.sealed&&!yogiState.sealed.restored&&!yogiState.sending&&yogiState.available);
-  chip.textContent=yogiState.sealed?(yogiState.sealed.restored?'이전 봉인 · 다시 확인':'봉인 상자 · 드래그 전달 ('+yogiState.ids.length+')'):'Yogi 수집 · 개인 초안';
+  chip.textContent=yogiState.sealed?(yogiState.sealed.restored?'이전 봉인 · 다시 확인':'봉인 상자 · 끌어서 첨부 ('+yogiState.ids.length+')'):'Yogi 수집 · 개인 초안';
   const items=$('yogi-items');items.replaceChildren();
   for(const id of yogiState.ids){const row=document.createElement('div');row.dataset.yogiEy=id;row.textContent='EY · '+(catalogEntries.get(id)?.displayName||shortName(id));
     const remove=button('×',()=>{if(locked)return;yogiState.ids=yogiState.ids.filter(item=>item!==id);if(yogiState.image?.id===id)yogiState.image=null;yogiSave();renderYogiDraft()});remove.disabled=locked;row.append(remove);items.append(row)}
@@ -1558,7 +1634,7 @@ function renderYogiDraft(){
   if(chip.dataset.draggable==='true'){
     for(const name of yogiState.sealed.recipients){
       if(yogiState.request&&name!==yogiState.recipient)continue;
-      const target=button(recipientName(name)+'에게 전달',()=>{});
+      const target=button(recipientName(name)+'에게 첨부',()=>stageYogi(name));
       target.dataset.yogiDrop=name;
       drops.append(target);
     }
@@ -1585,7 +1661,8 @@ $('yogi-chip').onpointerdown=event=>{
 $('yogi-chip').onpointermove=event=>{
   const d=yogiDrag;if(!d||d.pointer!==event.pointerId)return;
   if(!d.moved&&Math.hypot(event.clientX-d.x,event.clientY-d.y)<6)return;
-  d.moved=true;$('shared-chat').open=true;const ghost=$('yogi-drag-ghost');ghost.hidden=false;
+  if(!d.moved){if(embeddedWorkspace)chooseConversation('chat');else $('shared-chat').open=true}
+  d.moved=true;const ghost=$('yogi-drag-ghost');ghost.hidden=false;
   ghost.style.left=(event.clientX+8)+'px';ghost.style.top=(event.clientY+8)+'px';
   const row=yogiDropAt(event);for(const el of $('yogi-drop-recipients').children)el.dataset.hover=String(el===row);
 };
@@ -1595,8 +1672,19 @@ $('yogi-chip').onpointerup=event=>{
   cancelYogiDrag();
   if(!name||d.scope!==yogiState.scope||d.epoch!==yogiState.epoch||d.seal!==yogiState.sealed||
      $('yogi-chip').dataset.draggable!=='true'||!yogiState.sealed?.recipients.includes(name)||yogiState.request&&name!==yogiState.recipient)return;
-  yogiState.recipient=name;$('yogi-recipient').value=name;yogiSave();void $('yogi-send').onclick();
+  stageYogi(name);
 };
+function stageYogi(name){
+  if(!homeActive||!connected||!yogiState.available||!yogiState.sealed?.recipients.includes(name)||
+     yogiState.sealed.restored||yogiState.sending||yogiState.request&&name!==yogiState.recipient)return;
+  // Dropping prepares a private attachment. Only the explicit send action
+  // below may submit a sealed package, never a chat broadcast.
+  $('yogi-recipient').value=name;
+  $('yogi-recipient').onchange();
+  $('yogi-box').open=true;
+  yogiStatus('미전송 · 받는 사람과 봉인한 내용을 확인하세요.');
+  $('yogi-send').focus();
+}
 $('yogi-chip').onpointercancel=cancelYogiDrag;$('yogi-chip').onlostpointercapture=()=>{if(yogiDrag)cancelYogiDrag()};
 // A first click on the sealed chip must not move it before the
 // second click of a native double-click gesture.
@@ -1675,7 +1763,7 @@ $('yogi-unseal').onclick=()=>{if(yogiState.available&&!yogiState.sending){yogiSt
 $('yogi-clear').onclick=()=>{if(!yogiState.available||yogiState.sending||yogiState.capturing)return;yogiState.ids=[];yogiState.image=null;yogiState.sealed=null;yogiState.text='';yogiState.recipient='';yogiState.request=null;$('yogi-text').value='';yogiSave();renderYogiDraft();yogiStatus('개인 상자 비움')};
 $('yogi-recipient').onchange=()=>{if(!yogiState.available||yogiState.request||yogiState.sealed?.restored)return;yogiState.recipient=$('yogi-recipient').value;yogiState.request=null;yogiSave();$('yogi-send').disabled=!yogiState.recipient||!yogiState.sealed};
 $('yogi-send').onclick=async()=>{
-  if(!connected||!yogiState.available||!yogiState.sealed||yogiState.sealed.restored||!yogiState.recipient||yogiState.sending)return;
+  if(!homeActive||!connected||!yogiState.available||!yogiState.sealed||yogiState.sealed.restored||!yogiState.recipient||yogiState.sending)return;
   const epoch=yogiState.epoch,active=session;
   if(!yogiState.request){
     const image=yogiState.image;
@@ -1712,7 +1800,7 @@ async function showYogiReceipt(message,area){
           try{
             const verified=await call('/api/yogi/read?message='+encodeURIComponent(message));
             if(active!==session||!connected||!yogiLocalTarget(item.id)||!verified.package.items.some(other=>other.item===item.item&&other.id===item.id))throw Error('현재 대상 열기 권한 없음');
-            await openObject(item.id)
+            await visitCatalogItem(item.id,{valid:()=>active===session&&yogiState.deliveryAvailable&&area.isConnected&&yogiLocalTarget(item.id)})
           }catch(error){yogiStatus(error.message)}
         });open.dataset.yogiOpen=item.id;area.append(open)
       }else if(item.kind==='image'){
@@ -1739,11 +1827,13 @@ function addChat(message,live=false){
       }catch(error){$('chat-status').textContent=error.message}
     };row.append(download);
   }
-  const next=[...$('chat-messages').children].find(item=>item.dataset.chatUtc>message.utc);$('chat-messages').insertBefore(row,next||null);$('chat-messages').scrollTop=$('chat-messages').scrollHeight;
+  const messages=$('chat-messages'),follow=messages.scrollHeight-messages.clientHeight-messages.scrollTop<40;
+  const next=[...messages.children].find(item=>item.dataset.chatUtc>message.utc);messages.insertBefore(row,next||null);
+  if(follow)messages.scrollTop=messages.scrollHeight;
 }
 $('chat-send').onclick=async()=>{
-  if(!connected||!chatAvailable)return;
-  const active=session,field=$('chat-input'),file=$('chat-file').files[0];$('chat-send').disabled=true;
+  if(!connected||!chatAvailable||!chatVisible()||$('chat-send').disabled)return;
+  const active=session,field=$('chat-input'),text=field.value,file=$('chat-file').files[0];$('chat-send').disabled=true;
   try{
     let attachment=null;
     if(file){
@@ -1751,14 +1841,15 @@ $('chat-send').onclick=async()=>{
       const bytes=new Uint8Array(await file.arrayBuffer());let raw='';for(const byte of bytes)raw+=String.fromCharCode(byte);
       attachment={name:file.name,bytes:btoa(raw)};
     }
-    const draft={text:field.value,attachment},key=JSON.stringify(draft);
+    if(active!==session||!connected||!chatVisible())return;
+    const draft={text,attachment},key=JSON.stringify(draft);
     if(!chatRequest||chatRequest.key!==key)chatRequest={key,id:crypto.randomUUID().replaceAll('-','')};
     if(active!==session||!connected)return;
     const sent=await call('/api/chat/send',{id:chatRequest.id,...draft});
     if(active!==session||!connected)return;
     addChat(sent);chatRequest=null;if(field.value===draft.text)field.value='';if($('chat-file').files[0]===file)$('chat-file').value='';$('chat-status').textContent='확정 전달';
-  }catch(error){$('chat-status').textContent=error.message+' · 입력 보존'}
-  finally{$('chat-send').disabled=false}
+  }catch(error){if(session===active)$('chat-status').textContent=error.message+' · 입력 보존'}
+  finally{if(session===active)$('chat-send').disabled=false}
 };
 $('chat-history').onclick=async()=>{
   const active=session;
@@ -16465,9 +16556,9 @@ $('connect').onclick=async()=>{
       try{await call('/api/disconnect',{})}catch{}session='';
       throw Error('이전 프로젝트/권한의 초안이 남아 있습니다. 같은 세션 범위로 재접속하세요.');
     }
-    const previousMode=sessionIdentity===identity?participantMode:null;
+    const sameIdentity=sessionIdentity===identity,previousMode=sameIdentity?participantMode:null;
     sessionIdentity=identity;canWrite=response.canWrite;connected=true;configureNativeViews(response);resetOffice();officeState.available=!!response.workspace3dAvailable;officeState.identity=response.workspaceKey||"";officeState.name=response.projectName||"";$("office-open").hidden=!officeState.available;tableGroupAllowed=!!response.integrated&&!!response.canWrite;$("mixed-save-open").hidden=!tableGroupAllowed;if(!tableGroupAllowed)$("mixed-save-panel").hidden=true;resetMap();$('map-open').hidden=!response.historyAvailable;participantMode=response.participantMode||null;showParticipantMode(participantMode,previousMode);
-    durableSession=response.durableSession===true;clearChat(resuming||response.recovered===true||yogiState.scope===identity&&(yogiUnsent()||yogiCheckpoint?.failed));chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;
+    durableSession=response.durableSession===true;clearChat(sameIdentity&&(resuming||response.recovered===true||yogiState.scope===identity&&(yogiUnsent()||yogiCheckpoint?.failed)));chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;
     if(chatAvailable)$('chat-scope').textContent=response.chatArchive?'호스트에 보관된 프로젝트 대화와 첨부를 볼 수 있습니다.':'호스트가 기록을 보관합니다. 현재 접속 중 받은 대화와 첨부만 볼 수 있습니다.';
     removalUndo=response.widgetRemoveUndo??null;widgetUndo=response.widgetCopyUndo??null;resetWidgetCopy();copyEnabled=!!response.copyEnabled;copyUndoRevision=response.copyUndo??null;clearCopyPreview();copyMessage('');
     contextActions=response.contextActions||[];contextOwners=new Set(response.contextOwners||[]);projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
@@ -16534,7 +16625,7 @@ if(homeProjectId&&window.parent!==window){
     if(event.origin!==location.origin||event.source!==window.parent||event.data?.id!==homeProjectId)return;
     if(event.data.kind==='home-connect'&&typeof event.data.token==='string'&&!connected){
       $('token').value=event.data.token;await $('connect').onclick();
-      window.parent.postMessage({kind:'home-editor-ready',id:homeProjectId,ready:connected},location.origin);
+      window.parent.postMessage({kind:'home-editor-ready',id:homeProjectId,ready:connected,chat:chatAvailable},location.origin);
     }
     if(event.data.kind==='home-import-confirmed'&&layoutState.open&&layoutState.pictureOwner&&!layoutState.loading)
       await refreshLayoutHierarchy();
@@ -16573,6 +16664,7 @@ if(homeProjectId&&window.parent!==window){
     }
     if(event.data.kind==='worker-review'){
       const review=event.data.review;
+      if(review&&event.data.visit)reviewVisits.set(review,event.data.visit);
       if(review?.native){await proposeNativeMcp(review);return}
       if(review?.group){await proposeWorkerGroup(review);return}
       let message='현재 확정 대상 확인 실패 · 초안 보존';
@@ -16586,7 +16678,7 @@ if(homeProjectId&&window.parent!==window){
           await propose(field);message='검토된 Worker 대상 제안 · 협업 응답 대기 또는 확정';
         }else if(field?.dirty||dependentDirty)message='내 미저장 초안 보존 · 먼저 저장 또는 취소하세요';
       }
-      window.parent.postMessage({kind:'worker-review-result',id:homeProjectId,message},location.origin);
+      workerGroupMessage(review,message);
     }
     if(event.data.kind==='public-projection-maintained'){for(const row of documents.values())if(row.publicProjection)void readPublicProjection(row,row.publicProjection);}
     if(event.data.kind==='home-close'){
@@ -16604,7 +16696,12 @@ window.addEventListener('pagehide',event=>{
   if(session&&!event.persisted)fetch(apiBase+'/api/disconnect',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Target-Session':session},keepalive:true}).catch(()=>{});
 });
 
-function workerGroupMessage(message){window.parent.postMessage({kind:'worker-review-result',id:homeProjectId,message},location.origin)}
+// A delayed reply belongs to the precise review that initiated it.
+const reviewVisits=new WeakMap();
+function workerGroupMessage(review,message){
+  const visit=reviewVisits.get(review);
+  if(visit)window.parent.postMessage({kind:'worker-review-result',id:homeProjectId,message,visit},location.origin);
+}
 function endWorkerGroup(group,message){
   if(workerGroup!==group)return;
   workerGroup=null;syncHistoryUndo();for(const field of group.fields){field.workerGroupLock=false;renderAffected(field)}
@@ -16618,7 +16715,7 @@ function endWorkerGroup(group,message){
   }
   if(group.review.pinSave){group.review.pinSave.state.textContent=message;return}
   if(group.ownerSave)return;
-  if(group.review.undoRevision)$('history-status').textContent=message;else workerGroupMessage(message);
+  if(group.review.undoRevision)$('history-status').textContent=message;else workerGroupMessage(group.review,message);
 }
 // Native MCP Review is an owner-only immutable proposal. It does not
 // populate or reset an ordinary human creation form or send its drafts.
@@ -16720,9 +16817,9 @@ async function proposeNativeMcp(review){
   if(!connected||!canWrite||workerGroup||tableGroup||!review?.current||!review.review||
       !['script-region','script-field','script-batch','script-pin','view-group','view-layout','view-target','project-view','declaration','declaration-group','object','schema-add','relation','remove-group','game-function','game-panel','method-bind','method-forward','method-slot','method-module','method-provider','method-target','method-assign','motion','expression-edit','composition-edit','composition-batch','language','widget-presence','widget-button','widget-screen','widget-state','widget-binding','widget-function','reference-function','widget-call'].includes(review.nativeKind)||!review.targets?.length||
       !Array.isArray(review.basis)||!Array.isArray(review.affected)||!review.deltas?.length){
-    workerGroupMessage('구조 검토 불가 · 초안 보존');return
+    workerGroupMessage(review,'구조 검토 불가 · 초안 보존');return
   }
-  if(nativeMcpLocalConflict(review)){workerGroupMessage('내 미저장 초안 보존 · 먼저 저장 또는 취소하세요');return}
+  if(nativeMcpLocalConflict(review)){workerGroupMessage(review,'내 미저장 초안 보존 · 먼저 저장 또는 취소하세요');return}
   const group={review,fields:[],id:null,ready:new Set(),cancelled:new Set(),sent:false,session};workerGroup=group;syncHistoryUndo();
   try{
     // Only already loaded documents are inspected/locked. No panel
@@ -16740,7 +16837,7 @@ async function proposeNativeMcp(review){
     group.id=response.proposal;
     if(group.cancelled.has(group.id)){endWorkerGroup(group,'구조 제안 반박 · 검토 유지');return}
     if(response.ready||group.ready.has(group.id))void submitWorkerGroup(group);
-    else workerGroupMessage('구조 협업 응답 대기 · 값 전송 전');
+    else workerGroupMessage(review,'구조 협업 응답 대기 · 값 전송 전');
   }catch(error){endWorkerGroup(group,error.message)}
 }
 // Only the explicitly selected human draft crosses into the same-origin
@@ -16836,7 +16933,7 @@ function jointDraftMatches(review,delta,field){
   return JSON.stringify(reviewNodeDraft(delta).after)===JSON.stringify(delta.after);
 }
 async function proposeWorkerGroup(review){
-  if(!connected||!canWrite||workerGroup||review?.nodeJoint&&tableGroup||!review?.current||(!review.review&&!review.undoRevision&&!review.pinSave)||!Array.isArray(review.deltas)||!review.deltas.length){workerGroupMessage('묶음 검토 불가 · 초안 보존');return}
+  if(!connected||!canWrite||workerGroup||review?.nodeJoint&&tableGroup||!review?.current||(!review.review&&!review.undoRevision&&!review.pinSave)||!Array.isArray(review.deltas)||!review.deltas.length){workerGroupMessage(review,'묶음 검토 불가 · 초안 보존');return}
   const group={review,fields:[],id:null,ready:new Set(),cancelled:new Set(),sent:false};workerGroup=group;syncHistoryUndo();
   try{
     for(const delta of review.deltas)if(!review.nodeJoint||!documents.has(delta.target))await openObject(delta.target);
@@ -16856,7 +16953,7 @@ async function proposeWorkerGroup(review){
     group.id=response.proposal;
     if(group.cancelled.has(group.id)){endWorkerGroup(group,'묶음 제안 반박 · 검토 유지');return}
     if(response.ready||group.ready.has(group.id))void submitWorkerGroup(group);
-    else workerGroupMessage('묶음 협업 응답 대기');
+    else workerGroupMessage(review,'묶음 협업 응답 대기');
   }catch(error){endWorkerGroup(group,error.message)}
 }
 async function submitWorkerGroup(group){
@@ -21142,7 +21239,7 @@ function handle(event){
   }
 }
 for(const [panel,other] of [['shared-helpers','shared-chat'],['shared-chat','shared-helpers']]){
-  $(panel).addEventListener('toggle',()=>{if($(panel).open)$(other).open=false});
+  $(panel).addEventListener('toggle',()=>{if(!embeddedWorkspace&&$(panel).open)$(other).open=false});
 }
 function displayMedia(view){
   const pane=$('peer-media');
