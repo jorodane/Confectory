@@ -1304,6 +1304,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <script src="/editor-language.js"></script>
 <script src="/helper-companion.js"></script>
 <script src="/editor-guide.js"></script>
+<script src="/function-inputs.js"></script>
 <script src="/rig-view.js"></script>
 <script src="private-draft-save.js"></script>
 <script>
@@ -8018,16 +8019,15 @@ function callArgumentEditor(spec,fn,arg,name,source,prior){
   callStateOptions(source,spec,arg.type);
   source.append(new Option('직접 입력','literal'));
   const interval=fn.frame?.intervalInputs?.includes(arg.name);
-  const fixed=arg.type.endsWith('[]')?arrayPin(arg,prior?.literal):document.createElement(arg.type==='bool'?'select':'input');
+  const editor=FunctionInputs.create(arg,{literal:true,initial:prior?.literal}),fixed=editor.input;
   fixed.setAttribute('aria-label',name+' 직접 입력');
-  if(arg.type==='bool')fixed.append(new Option('선택하세요',''),new Option('참','true'),new Option('거짓','false'));
   if(arg.type==='int')fixed.placeholder=interval?'0 ~ 2147483647':'−2147483648 ~ 2147483647';
   if(arg.type==='string')fixed.placeholder='빈 값 허용 · 최대 32자';
-  if(prior||fixed.readArray)source.value=prior?.source??'literal';
-  if(prior&&!prior.source&&!fixed.readArray)fixed.value=String(prior.literal);
+  if(prior||arg.type.endsWith('[]'))source.value=prior?.source??'literal';
   source.onchange=()=>{fixed.hidden=source.value!=='literal'};source.onchange();
   function read(){
-    const binding=readCallArgument(arg,source,fixed,name);
+    if(!source.value)throw Error(name+' 입력을 선택하세요.');
+    const binding=source.value==='literal'?{name:arg.name,literal:editor.read()}:{name:arg.name,source:source.value};
     if(interval&&binding.literal<0)throw Error(name+'은 0 이상이어야 합니다.');
     return binding;
   }
@@ -8037,46 +8037,6 @@ function validateCallWrites(result,outputs){
   if(!result)throw Error('결과를 쓸 상태를 선택하세요.');
   if(outputs.some(pin=>!pin.state))throw Error('각 출력에 상태를 선택하세요.');
   if(new Set([result,...outputs.map(pin=>pin.state)]).size!==outputs.length+1)throw Error('같은 상태에 여러 결과를 저장할 수 없습니다.');
-}
-function arrayPin(arg,initial){
-  const box=document.createElement('fieldset'),values=structuredClone(initial||[]);
-  box.tabIndex=-1;
-  const type=arg.type.slice(0,-2);
-  function render(){
-    box.replaceChildren();
-    const title=document.createElement('legend');title.textContent=arg.name+' · '+values.length+' / 128';box.append(title);
-    values.forEach((v,j)=>{
-      const row=document.createElement('div'),e=document.createElement(type==='bool'?'select':type==='string'?'textarea':'input');
-      if(type==='bool')for(const b of ['true','false'])e.add(new Option(b,b));
-      e.setAttribute('aria-label',arg.name+' · '+(j+1));e.value=String(v??'');
-      e.oninput=()=>{values[j]=type==='int'?(/^-?(0|[1-9]\d*)$/.test(e.value)&&Number(e.value)>=-2147483648&&Number(e.value)<=2147483647?Number(e.value):null):type==='bool'?e.value==='true':e.value};
-      function move(d){values.splice(j+d,0,...values.splice(j,1));render()}
-      const up=button('↑',()=>move(-1)),down=button('↓',()=>move(1));
-      up.disabled=j===0;down.disabled=j===values.length-1;
-      row.append((j+1)+' ',e,up,down,button('삭제',()=>{values.splice(j,1);render()}));box.append(row);
-    });
-    const append=button('항목 추가',()=>{values.push(type==='bool'?false:type==='int'?0:'');render()});
-    append.disabled=values.length>=128;box.append(append);
-  }
-  box.readArray=()=>{
-    if(values.some(v=>v===null||typeof v==='string'&&v.length>4096))throw Error('배열 항목 형식과 문자열 길이(4096자)를 확인하세요.');
-    return structuredClone(values);
-  };
-  render();return box;
-}
-function readCallArgument(arg,source,fixed,name){
-  if(!source.value)throw Error(name+' 입력을 선택하세요.');
-  if(source.value!=='literal')return {name:arg.name,source:source.value};
-  if(fixed.readArray)return {name:arg.name,literal:fixed.readArray()};
-  let literal=fixed.value;
-  if(arg.type==='int'){
-    if(!/^-?(0|[1-9]\d*)$/.test(literal)||Number(literal)<-2147483648||Number(literal)>2147483647)throw Error(name+' · 32비트 정수가 필요합니다.');
-    literal=Number(literal);
-  }else if(arg.type==='bool'){
-    if(!['true','false'].includes(literal))throw Error(name+' 값을 선택하세요.');
-    literal=literal==='true';
-  }else if(arg.type!=='string'||literal.length>32||/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(literal))throw Error(name+' · 제어 문자 없이 32자까지 입력하세요.');
-  return {name:arg.name,literal};
 }
 // A confirmed screen event owns one atomic Action field. It is not an
 // editable graph edge. Its typed ports use the same field draft and journal.
@@ -19632,21 +19592,6 @@ function helperSubjects(schema){
   for(const entry of catalogEntries.values())if(entry.kind==='object'&&entry.schema===schema)ids.add(entry.id);
   return [...ids].sort();
 }
-function readValueArray(input){
-  const type=input.dataset.arrayType,raw=input.value;
-  try{
-    if(type==='int[]'&&/[^0-9,\[\]\s-]/.test(raw))throw Error();
-    const list=JSON.parse(raw);
-    if(Array.isArray(list)&&list.length<=128&&list.every(x=>type==='int[]'?Number.isInteger(x)&&x>=-2147483648&&x<=2147483647:
-        type==='bool[]'?typeof x==='boolean':type==='string[]'&&typeof x==='string'&&x.length<=4096))return list;
-  }catch{}
-  throw Error(type+' JSON 배열을 입력하세요. 빈 배열은 []로 입력하고 최대 128개까지 허용됩니다.');
-}
-function configureArray(input,type){
-  input.dataset.arrayType=type;
-  input.placeholder=type==='int[]'?'[2,1,2]':type==='bool[]'?'[false,true]':'["A","B"]';
-  input.title=type+' · JSON 배열 0~128개 · 순서와 중복 유지';
-}
 async function openHelperEditor(id,config,query,menu=null){
   const owner=session,{fields,view,presentation}=config;
   if(presentation?.target!==id||presentation.id!==view.viewId||presentation.renderer!==view.layout||
@@ -19702,27 +19647,20 @@ async function openHelperEditor(id,config,query,menu=null){
   }
   for(const c of view.controls){
     const slot=document.createElement('section'),label=document.createElement('label');slot.className='field';
-    label.textContent=c.label+' · '+c.name+' ('+c.type+') ';
+    label.textContent=FunctionInputs.caption(c)+' ';
     if(c.field){
       const read=document.createElement('output');read.textContent=c.field+' 확정값 '+confirmed(c.field);label.append(read);
     }else{
-      const input=document.createElement('input');input.dataset.helperInput=c.name;
-      if(c.type.endsWith('[]'))configureArray(input,c.type);
-      else if(c.type==='bool')input.type='checkbox';
-      else{input.type='number';input.min='-2147483648';input.max='2147483647';input.step='1';input.required=true}
+      const editor=FunctionInputs.create(c,{kind:c.type==='bool'?'toggle':undefined}),input=editor.input;
+      input.dataset.helperInput=c.name;
       input.oninput=()=>invalidate('입력 변경 · 호출을 다시 요청하세요.');
-      label.append(input);controls.set(c.name,input);
+      controls.set(c.name,editor);
+      if(input.tagName==='FIELDSET'){slot.append(input);form.append(slot);continue}
+      label.append(input);
     }
     slot.append(label);form.append(slot);
   }
-  function read(){
-    const args=Object.create(null);
-    for(const [name,input] of controls){
-      if(!input.checkValidity())throw Error('32비트 정수를 입력하세요.');
-      args[name]=input.dataset.arrayType?readValueArray(input):input.type==='checkbox'?input.checked:input.valueAsNumber;
-    }
-    return args;
-  }
+  const read=()=>FunctionInputs.collect(controls);
   function update(value){
     target.input.value=String(value);target.input.dispatchEvent(new Event('input',{bubbles:true}));
   }
@@ -20427,11 +20365,6 @@ function openContextInputs(selected,action,selection){
   }
   function field(parent,name,contract,top){
     const label=document.createElement('label');label.textContent=name+' · '+shortName(contract.information||contract.type);parent.append(label);
-    if(['int[]','bool[]','string[]'].includes(contract.type)){
-      const input=document.createElement('input');configureArray(input,contract.type);
-      input.dataset.contextInput=name;label.append(input);
-      return ()=>readValueArray(input);
-    }
     if(contract.isReference){
       const choices=action.sources.filter(s=>s.returnType===contract.referenceType);
       const mode=document.createElement('select');mode.dataset.contextReference=name;
@@ -20483,15 +20416,11 @@ function openContextInputs(selected,action,selection){
         return mode.value?{$object:mode.value}:readManual();
       };
     }
-    const type=contract.type,input=contract.enumIds||type==='bool'?document.createElement('select'):document.createElement('input');
-    if(contract.enumIds)for(const id of contract.enumIds)input.append(new Option(id||'선택 없음',id));
-    else if(type==='bool')input.append(new Option('false','false'),new Option('true','true'));
-    else if(type!=='string')input.value='0';
-    input.dataset.contextInput=name;label.append(input);
-    return ()=>{const value=input.value;
-      if(type==='string'||contract.enumIds)return value;if(type==='bool')return value==='true';
-      if(type==='long'){if(!/^-?\d+$/.test(value)||BigInt(value)<-9223372036854775808n||BigInt(value)>9223372036854775807n)throw Error('long 범위');return value}
-      const number=Number(value);if(!value.trim()||!Number.isFinite(number)||type==='int'&&(!Number.isInteger(number)||number<-2147483648||number>2147483647))throw Error('숫자 범위');return number;};
+    const initial=['int','long','float','double'].includes(contract.type)&&!contract.enumIds?0:undefined;
+    const editor=FunctionInputs.create({...contract,name},{initial});
+    editor.input.dataset.contextInput=name;
+    if(editor.input.tagName==='FIELDSET')label.replaceWith(editor.input);else label.append(editor.input);
+    return editor.read;
   }
   const controls=action.inputs.map((parameter,i)=>field(box,parameter.name,action.contracts?.[i]||{type:parameter.type},true));
   const note=document.createElement('p');note.textContent=action.hasReferences?'참조 입력은 선택한 제공 함수가 반환한 실제 객체를 사용합니다. 같은 객체는 한 번만 요청합니다. 값 입력은 확정 값의 복사입니다. 호스트 승인 후에만 호출하며 결과를 저장하지 않습니다.':(action.contracts?.some(c=>c.isValueObject)?'선택 객체의 확정값을 복사합니다. ':'')+'호스트 승인 후 호출하며 결과는 저장하지 않습니다.';box.append(note);

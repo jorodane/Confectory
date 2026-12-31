@@ -94,7 +94,7 @@ internal sealed partial class LocalMcpBridge
                 ["items"]=new JsonObject{["type"]="object",["additionalProperties"]=false,
                     ["required"]=new JsonArray("name","label","kind"),
                     ["properties"]=new JsonObject{["name"]=String(128),["label"]=String(48),
-                        ["kind"]=new JsonObject{["enum"]=new JsonArray("integer","toggle","choice","int[]","bool[]","string[]")}}}};
+                        ["kind"]=new JsonObject{["enum"]=JsonSerializer.SerializeToNode(NativeContextAction.ControlNames)}}}};
         }
         return spec;
     }
@@ -111,8 +111,8 @@ internal sealed partial class LocalMcpBridge
             Shape(row,"name","label","kind");
             var name=Text(row,"name",128);var kind=Text(row,"kind",16);
             if(!names.Add(name)||!signature.Any(a=>a.Name==name&&
-                (ValueArrayContract.Supports(a.Type)&&kind==a.Type||a.Type=="int"&&kind=="integer"||a.Type=="bool"&&kind is "choice" or "toggle")))
-                throw new InvalidDataException("One matching scalar control per input required");
+                NativeContextAction.InputKinds(a.Type).Contains(kind,StringComparer.Ordinal)))
+                throw new InvalidDataException("One matching control per input required");
             list.Add(new(name,ControlLabel(row,"label",48),kind));
         }
         string? source=Optional(args,"resultSource",128);
@@ -162,7 +162,8 @@ internal sealed partial class LocalMcpBridge
                     !s.Chats.Values.Any(other=>other!=b&&other.Action==r))
                     .Select(r=>new{actionId=r.Id,r.Task,inputLinks=r.Tool.Linked?.Labels(),referencePins=r.Tool.References?.Pins,referenceFields=r.Tool.References?.Fields,r.Tool.Function,r.Tool.Signature,r.Tool.Target,r.Tool.Revision,
                         request=b==null?PendingPanel(r,owner,instance):null}).ToArray(),
-                    actionId=b?.Action.Id,chat=b?.Read()});
+                    actionId=b?.Action.Id,chat=b?.Read(),
+                    parameters=b?.Action.Tool.Declaration.Inputs.Select(i=>new{i.Name,i.Type})});
             if(req.Instance!=instance)return Results.Conflict();
             if(req.Operation is "share-wiring" or "match-wiring" or "library" or "store" or "replace" or "replace-chat" or "restore" or "restore-panel" or "delete" or "review-update" or "apply-update")
                 return PersonalTools(s,b,req,instance,owner,permitted,promote);

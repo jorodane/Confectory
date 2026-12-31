@@ -811,6 +811,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <script src="/editor-language.js"></script>
 <script src="/helper-companion.js"></script>
 <script src="/editor-guide.js"></script>
+<script src="/function-inputs.js"></script>
 <script>
 const $=id=>document.getElementById(id),outputApi='/home';
 function homeLanguage(){document.title='Confectory · '+appUI.t('프로젝트 홈')}
@@ -3326,49 +3327,25 @@ function renderChatTool(e){
         const title=document.createElement('b');title.textContent=panel.title;area.append(title);
         const form=document.createElement('div');form.className='helper-row';
         for(const c of panel.controls){
-          const label=document.createElement('label'),input=document.createElement(c.kind==='choice'?'select':'input');
-          label.textContent=c.label+' · '+c.name+' ';input.dataset.chatField=c.name;
-          if(c.kind==='integer'){input.type='number';input.required=true;input.min='-2147483648';input.max='2147483647';input.step='1'}
-          else if(c.kind.endsWith('[]')){configureArray(input,c.kind);label.append(c.kind+' ')}
-          else if(c.kind==='toggle')input.type='checkbox';
-          else input.append(new Option('거짓','false'),new Option('참','true'));
+          const pin={...info.parameters.find(p=>p.name===c.name),label:c.label};
           const saved=e.chatControls?.get(key);
-          if(saved?.has(c.name)){
-            if(c.kind==='toggle')input.checked=saved.get(c.name).value;else input.value=saved.get(c.name).value;
-          }else if(inputs&&Object.hasOwn(inputs,c.name)){
-            if(c.kind==='toggle')input.checked=inputs[c.name];else input.value=input.dataset.arrayType?JSON.stringify(inputs[c.name]):String(inputs[c.name]);
-          }
+          const initial=saved?.has(c.name)?saved.get(c.name).value:inputs&&Object.hasOwn(inputs,c.name)?inputs[c.name]:undefined;
+          const editor=FunctionInputs.create(pin,{kind:c.kind,initial}),input=editor.input;
+          input.dataset.chatField=c.name;
           input.oninput=()=>{
             e.chatControls??=new Map();
             if(!e.chatControls.has(key))e.chatControls.set(key,new Map());
-            e.chatControls.get(key).set(c.name,{kind:c.kind,value:c.kind==='toggle'?input.checked:input.value});
+            e.chatControls.get(key).set(c.name,{kind:c.kind,value:editor.draft()});
             message.textContent='공유 전 입력 · 아래 결과는 마지막 요청 기준입니다.';
           };
-          label.append(input);fields.set(c.name,input);form.append(label);
-        }
-function readValueArray(input){
-  const type=input.dataset.arrayType,raw=input.value;
-  try{
-    if(type==='int[]'&&/[^0-9,\[\]\s-]/.test(raw))throw Error();
-    const list=JSON.parse(raw);
-    if(Array.isArray(list)&&list.length<=128&&list.every(x=>type==='int[]'?Number.isInteger(x)&&x>=-2147483648&&x<=2147483647:
-        type==='bool[]'?typeof x==='boolean':type==='string[]'&&typeof x==='string'&&x.length<=4096))return list;
-  }catch{}
-  throw Error(type+' JSON 배열을 입력하세요. 빈 배열은 []로 입력하고 최대 128개까지 허용됩니다.');
-}
-function configureArray(input,type){
-  input.dataset.arrayType=type;
-  input.placeholder=type==='int[]'?'[2,1,2]':type==='bool[]'?'[false,true]':'["A","B"]';
-  input.title=type+' · JSON 배열 0~128개 · 순서와 중복 유지';
-}
-        function collect(){
-          const values=Object.create(null);
-          for(const [name,input] of fields){
-            if(!input.checkValidity())throw Error('32비트 정수를 입력하세요.');
-            values[name]=input.dataset.arrayType?readValueArray(input):input.type==='checkbox'?input.checked:input.type==='number'?input.valueAsNumber:input.value==='true';
+          fields.set(c.name,editor);
+          if(input.tagName==='FIELDSET')form.append(input);
+          else{
+            const label=document.createElement('label');
+            label.append(FunctionInputs.caption(pin)+' ',input);form.append(label);
           }
-          return {inputs:values};
         }
+        const collect=()=>({inputs:FunctionInputs.collect(fields)});
         const output=document.createElement('output');output.dataset.chatResult='';
         const buttons=document.createElement('div');buttons.className='helper-row';
         buttons.append(command('publish','입력만 공유',collect),command('invoke',panel.button+' · 공유 및 호스트 승인 요청',collect),
@@ -3410,7 +3387,7 @@ function configureArray(input,type){
   if(!chat?.panel)return;
   area.querySelector('[data-object-menu]').paint(chat);
   const result=area.querySelector('[data-chat-result]');
-  const values=inputs?chat.panel.controls.map(c=>c.name+' = '+inputs[c.name]).join(', '):'아직 공유한 입력이 없습니다.';
+  const values=inputs?chat.panel.controls.map(c=>c.name+' = '+JSON.stringify(inputs[c.name])).join(', '):'아직 공유한 입력이 없습니다.';
   const text=values+(run?' · '+run.status+(run.status==='completed'?' · '+chat.panel.result+(run.resultSource?' ['+run.resultSource+']':'')+' '+run.value:''):'');
   const extra=(run?.readouts||[]).map(p=>'\n'+p.label+' ['+p.source+'] '+JSON.stringify(p.value)).join('');
   if(result.textContent!==text+extra){
@@ -6621,12 +6598,7 @@ async function reviewObjectInputs(frame,project,id,menu,values,validate){
       const fields=[...area.querySelectorAll('[data-chat-field]')];
       if(fields.length!==Object.keys(values).length||fields.some(f=>!Object.hasOwn(values,f.dataset.chatField)))
         throw Error('입력 명세가 변경되었습니다.');
-      for(const f of fields){
-        const value=values[f.dataset.chatField];
-        if(f.type==='checkbox')f.checked=value;
-        else f.value=Array.isArray(value)?JSON.stringify(value):String(value);
-        f.dispatchEvent(new Event('input',{bubbles:true}));
-      }
+      for(const f of fields)FunctionInputs.replace(f,values[f.dataset.chatField]);
       preview.remove();fields[0]?.scrollIntoView({block:'center'});
     }catch(error){note.textContent=error.message}
   });

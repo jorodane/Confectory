@@ -10,6 +10,16 @@ internal sealed record NativeContextAction(string Owner,string Label,string Func
 {
     [JsonIgnore] internal string? FrameMode { get; init; }
     [JsonIgnore] internal Parameter[] Outputs { get; init; } = [];
+    // Presentation choices for editable Action inputs. Receivers, references
+    // and already linked pins are resolved separately by the invocation binder.
+    static readonly Dictionary<string,string[]> Controls=new(StringComparer.Ordinal){
+        ["int"]=["integer"],["bool"]=["toggle","choice"],
+        ["int[]"]=["int[]"],["bool[]"]=["bool[]"],["string[]"]=["string[]"]
+    };
+    internal static IEnumerable<string> ControlNames=>Controls.Values.SelectMany(k=>k);
+    internal static string[] InputKinds(string type)=>Controls.GetValueOrDefault(type)??[];
+    internal string DefaultControl(string name)=>InputKinds(Inputs.Single(i=>i.Name==name).Type).FirstOrDefault()
+        ??throw new InvalidDataException("Unsupported manual input");
     internal string ResultType(string? source)
     {
         if (source == "$return" || source == null && Outputs.Length == 0) return ReturnType;

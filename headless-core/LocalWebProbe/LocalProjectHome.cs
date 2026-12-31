@@ -2092,7 +2092,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                 // The invitation page imports these public UI assets from its origin.
                 // Do not delegate /home, arbitrary static paths or any API to this list.
                 bool script=HttpMethods.IsGet(context.Request.Method)&&
-                    context.Request.Path.Value is "/editor-language.js" or "/editor-guide.js" or "/editor-vocabulary.json" or "/helper-companion.js" or "/rig-view.js"&&
+                    context.Request.Path.Value is "/editor-language.js" or "/editor-guide.js" or "/function-inputs.js" or "/editor-vocabulary.json" or "/helper-companion.js" or "/rig-view.js"&&
                     home.slots.Values.Any(s=>s.Project.LanEnabled&&s.State?.LanAvailable==true);
                 if(!script&&(!route.Success||!home.slots.TryGetValue(route.Groups[1].Value,out var slot)||
                     !slot.Project.LanEnabled||slot.State?.LanAvailable!=true))
@@ -2141,6 +2141,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapGet("/editor-language.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-language.js"),"text/javascript"));
         app.MapGet("/helper-companion.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","helper-companion.js"),"text/javascript"));
         app.MapGet("/editor-guide.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-guide.js"),"text/javascript"));
+        app.MapGet("/function-inputs.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","function-inputs.js"),"text/javascript"));
         app.MapGet("/rig-view.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","rig-view.js"),"text/javascript"));
         app.MapGet("/editor-vocabulary.json",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","editor-vocabulary.json"),"application/json"));
         app.MapGet("/",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","project-home.html"),"text/html"));

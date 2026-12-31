@@ -5,6 +5,25 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    // The same ordered value editor appears in Home and the project frame.
+    // Exercise actual list commands and keyboard order, not a JSON fixture.
+    static async Task FillOrderedValues(Page p,string root,bool frame,int edge,int middle)
+    {
+        async Task Press(string selector){
+            if(frame)await FlowPointer(p,selector,"array value");
+            else await p.PointerClick(selector);
+        }
+        await p.Wait(root+"?.tagName==='FIELDSET'");
+        foreach(int n in new[]{edge,edge,middle,0}){
+            await Press(root+".querySelector(':scope > button')");
+            await p.Fill(root+".querySelector('div > div:last-child > input')",n.ToString());
+        }
+        await Press(root+".querySelector('div > div:last-child > button')");
+        await Press(root+".querySelector('div > div:last-child > span')");
+        await p.PhysicalKey(true,"ArrowUp","ArrowUp",38);await p.PhysicalKey(false,"ArrowUp","ArrowUp",38);
+        await p.Wait("Array.from("+root+".querySelectorAll('input'),e=>e.value).join(',')==="+J($"{edge},{middle},{edge}"));
+    }
+
     public async Task SelectedReferences()
     {
         const string n="Integrated.Property::",one=n+"Monster",two=n+"Other",fn=n+"Compare";
@@ -94,7 +113,8 @@ sealed partial class Scenarios
                 await p.Click(Inside(append));
             }
             await p.Click(Inside(E("#context-arguments ol li button")));
-            await p.Fill(Inside(E("[data-context-input=weights]")),"[8,1,8]");
+            await FillOrderedValues(p,Inside(E("[data-context-input=weights]")),true,8,1);
+            await p.Capture(Path.Combine(tools.Evidence,"context-values.png"));
             await p.Click(Inside(invoke));
             string pending=editor+".jobs.find(j=>j.kind==='context'&&j.state==='awaiting-approval')";
             await p.Wait(pending+"!=null",90);

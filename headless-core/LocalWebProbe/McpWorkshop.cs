@@ -145,7 +145,7 @@ internal sealed partial class LocalMcpBridge
             var plan=PlanEditor(s,client,EditorArgs(r,form));
             var chat=WithReadouts(r,JsonSerializer.SerializeToNode(new{operation="requestChat",actionId=r.Id,
                 form.Title,form.Button,result="결과",form.ResultSource,controls=form.Controls.Select(c=>new{c.Name,c.Label,
-                    kind=c.Type switch{"int"=>"integer","bool"=>"toggle",_=>c.Type}})},Web)!.AsObject(),form.Readouts);
+                    kind=tool.Declaration.DefaultControl(c.Name)})},Web)!.AsObject(),form.Readouts);
             _=ParsePanel(r,chat);
             InstallEditors(s,[plan],false);
             return new{actionId=r.Id,plan.View.ViewId,chatProposal=chat,

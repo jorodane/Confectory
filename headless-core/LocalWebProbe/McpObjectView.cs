@@ -47,9 +47,8 @@ internal sealed partial class TargetCollaborationProbe
             return (schema,choices,fields.Length>128);
         }
     }
-    static string[] EditorKinds(string type)=>type=="int"?["integer"]:type=="bool"?["toggle","choice"]:ValueArrayContract.Supports(type)?[type]:[];
     internal static string? EditorReason(NativeContextAction d,Dictionary<string,string[]> choices)=>
-        d.Inputs.Length is <1 or >8||d.Inputs.Any(p=>EditorKinds(p.Type).Length==0)?"requires_1_to_8_supported_inputs":
+        d.Inputs.Length is <1 or >8||d.Inputs.Any(p=>NativeContextAction.InputKinds(p.Type).Length==0)?"requires_1_to_8_supported_inputs":
         !d.Inputs.Any(i=>choices.ContainsKey(i.Type))?"no_direct_input_field":
         !choices.ContainsKey(d.ReturnType)&&!d.Outputs.Any(o=>choices.ContainsKey(o.Type))?"no_direct_result_field":null;
 
@@ -61,7 +60,7 @@ internal sealed partial class TargetCollaborationProbe
             var d=tool.Declaration;
             var inputs=d.Inputs.Select((p,index)=>{
                 string label=p.Name.Length<=48?p.Name:"입력 "+(index+1);
-                var kinds=EditorKinds(p.Type);
+                var kinds=NativeContextAction.InputKinds(p.Type);
                 return new{p.Name,p.Type,editor=new{p.Name,label},chat=new{p.Name,label,kind=kinds.FirstOrDefault()},kinds};
             }).ToArray();
             var results=new[]{new{source="$return",type=d.ReturnType}}.Concat(
@@ -158,7 +157,9 @@ internal sealed partial class LocalMcpBridge
             Shape(row,"name","field","label");
             string name=Text(row,"name",128);
             if(!names.Add(name)||!args.Any(a=>a.Name==name))throw new InvalidDataException("Exact parameter required");
-            controls.Add(new(name,args.Single(a=>a.Name==name).Type,ControlLabel(row,"label",48),Optional(row,"field",128)));
+            string? field=Optional(row,"field",128);
+            if(field==null)_=r.Tool.Declaration.DefaultControl(name);
+            controls.Add(new(name,args.Single(a=>a.Name==name).Type,ControlLabel(row,"label",48),field));
         }
         if(!controls.Any(c=>c.Field!=null))throw new InvalidDataException("Bind a confirmed property");
         var primary=Optional(action,"resultSource",128);

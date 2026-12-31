@@ -1198,6 +1198,27 @@ sealed partial class Scenarios
                 await p.Wait(allow);await p.Click(allow);await Job(host,p,"context");
                 var done=await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=toolId,requestId=job});
                 That(done["value"].I()==2&&done["outputs"]!["matched"]!.GetValue<bool>(),"Array types or position lost");
+                // Same signature in the private chat. Author the three typed
+                // lists without serializing an argument in the browser.
+                var controlsForChat=new[]{"values","flags","labels"}.Zip(new[]{"int[]","bool[]","string[]"},(name,kind)=>new{name,label=name,kind}).ToArray();
+                await SendArray(new{operation="requestChat",actionId=toolId,title="목록",button="확인",result="일치",resultSource="matched",controls=controlsForChat});
+                if((await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(UI("mcp-toggle"));
+                await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));
+                string Chat(string selector)=>"document.querySelector("+J(selector)+")";
+                string approveList=Chat("[data-chat-command=approve-panel]");
+                await p.Wait(approveList,120);await p.PointerClick(approveList);
+                foreach(string name in new[]{"flags","labels"}){
+                    string list=Chat("[data-chat-field="+name+"]");
+                    await p.Wait(list+"?.tagName==='FIELDSET'");
+                    foreach(string raw in name=="flags"?mask.Select(t=>t?"true":"false"):words.AsEnumerable()){
+                        await p.PointerClick(list+".querySelector(':scope > button')");
+                        await p.Fill(list+".querySelector('div > div:last-child > "+(name=="flags"?"select":"textarea")+"')",raw);
+                    }
+                }
+                await p.Capture(Path.Combine(tools.Evidence,"typed-chat.png"));
+                await p.PointerClick(Chat("[data-chat-command=invoke]"));await Job(host,p,"context");
+                await p.Wait(Chat("[data-chat-result]")+"?.textContent.includes('[matched] true')");
+                await p.Click(UI("helper-panel-close"));await p.Click(UI("mcp-toggle"));
                 await p.Click(UI("mcp-revoke"));await p.Wait("!"+model+".mcpState.active");
                 await SendArray(call,true);
                 Console.WriteLine("ARRAY typed empty int[], bool mask, duplicate strings and empty string -> 2, matched true. 128 + Int32 bounds preview. Revocation blocks reuse.");
@@ -1677,7 +1698,17 @@ sealed partial class Scenarios
                 var approve=Q("[data-chat-command=approve-panel]");
                 await p.Wait(approve,120);await p.Wait(Q("[data-panel-impact]")+"?.textContent.includes('표시 전용 가산 ← bonus (int)')");
                 await p.Click(approve);await p.Wait(Q("[data-chat-field=n]"));
-                await p.Fill(Q("[data-chat-field=n]"),"5");await p.Fill(Q("[data-chat-field=delta]"),arrays?"[9,-5,9]":"-5");
+                await p.Fill(Q("[data-chat-field=n]"),"5");
+                if(arrays){
+                    string list=Q("[data-chat-field=delta]");
+                    await FillOrderedValues(p,list,false,9,-5);
+                    string first=list+".querySelector('input')";
+                    await p.Fill(first,"2147483648");await p.PointerClick(Q("[data-chat-command=publish]"));
+                    await p.Wait(Q("[data-chat-feedback]")+".textContent.includes('32비트')");
+                    That((await ChatState())["snapshot"]==null,"Invalid draft published");
+                    await p.Fill(first,"9");
+                    await p.Capture(Path.Combine(tools.Evidence,"chat-values.png"));
+                }else await p.Fill(Q("[data-chat-field=delta]"),"-5");
                 await p.PointerClick(Q("[data-chat-command=invoke]"));await Job(host,p,"context");
                 await p.Wait(Q("[data-chat-result]")+"?.textContent.includes('[active] false')");
                 await p.Wait(Q("[data-chat-result]")+"?.textContent.includes('가산 [bonus] 15') && "+Q("[data-chat-result]")+"?.textContent.includes('합계 [$return] 0')");
@@ -1709,6 +1740,7 @@ sealed partial class Scenarios
                 await p.Wait(approveMenu);await p.PointerClick(approveMenu);
                 await p.Wait(Q("[data-chat-command=revoke-menu]"));
                 await p.Fill(Q("[data-chat-field=n]"),"987654");
+                if(arrays)await p.Fill(Q("[data-chat-field=delta]")+".querySelector('input')","77");
                 await Act(Placement("확정값 계산",4));
                 await p.Wait(reviewMenu+"?.textContent.includes('확정값 계산')");
                 That((await ChatState())["menu"]!["label"].S()=="이 객체 계산","Unapproved replacement");
@@ -1735,13 +1767,19 @@ sealed partial class Scenarios
                     ";const a=frame.getBoundingClientRect(),b=el.getBoundingClientRect();return {x:a.x+frame.clientLeft+b.x+b.width/2,y:a.y+frame.clientTop+b.y+b.height/2}})()"))!;
                 await p.PointerClickAt(center["x"].D(),center["y"].D());
                 var obj=Q("[data-helper-object='"+example+"']");
-                await p.Wait(Inside(obj+"!=null"));await p.Fill(Inside(obj+".querySelector('[data-helper-input=delta]')"),arrays?"[9,-5,9]":"-5");
+                await p.Wait(Inside(obj+"!=null"));
+                var deltaInput=Inside(obj+".querySelector('[data-helper-input=delta]')");
+                if(arrays){
+                    await FillOrderedValues(p,deltaInput,true,9,-5);
+                    await p.Capture(Path.Combine(tools.Evidence,"object-values.png"));
+                }else await p.Fill(deltaInput,"-5");
                 await p.Click(Inside(obj+".querySelector('[data-review-chat]')"));
                 var importButton=Q("[data-import-inputs]");
                 await p.Wait(importButton);await p.Wait(Q("[data-chat-field=n]")+".value==='987654'");
                 await p.Capture(Path.Combine(tools.Evidence,"helper-input-review.png"));
                 await p.PointerClick(importButton);await p.Wait(Q("[data-chat-field=n]")+".value==='2'");
-                await p.Wait(Q("[data-chat-field=delta]")+".value==="+J(arrays?"[9,-5,9]":"-5"));
+                if(arrays)await p.Wait("Array.from("+Q("[data-chat-field=delta]")+".querySelectorAll('input'),e=>e.value).join(',')==='9,-5,9'");
+                else await p.Wait(Q("[data-chat-field=delta]")+".value==='-5'");
                 That((await ChatState())["snapshot"]!["inputs"]!["n"].I()==5&&Frames(store).Count==3&&
                     (await p.Eval(model+".jobs.length")).I()==3,"Local handoff leaked, ran or saved");
                 await p.PointerClick(Q("[data-chat-command=publish]"));

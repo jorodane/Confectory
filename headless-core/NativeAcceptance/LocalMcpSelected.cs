@@ -351,7 +351,7 @@ sealed partial class Scenarios
                 await p.Click(Q("#mcp-toggle"));await p.Click(Q("#helper-toggle"));await p.Click(Q("#helper-start"));
                 await p.Wait(m+".helperState?.state==='ready'&&"+m+".helperSelected==='chief'",120);
                 await p.Wait(Q("[data-chat-command=approve-panel]"));await p.Click(Q("[data-chat-command=approve-panel]"));
-                await p.Wait(Q("[data-chat-field=weights]"));await p.Fill(Q("[data-chat-field=weights]"),"[5,1,5]");
+                await p.Wait(Q("[data-chat-field=weights]"));await FillOrderedValues(p,Q("[data-chat-field=weights]"),false,5,1);
                 await p.Click(Q("[data-chat-command=invoke]"));await Job(host,p,2,5);
                 await p.Wait(Q("[data-chat-result]")+"?.textContent.includes('515')");
                 await p.Click(Q("#helper-panel-close"));await p.Click(Q("#mcp-toggle"));
