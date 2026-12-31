@@ -112,11 +112,12 @@ sealed partial class Scenarios
         }
         await CheckArrayMenu();
         await Select(two);await Select(fn);
-        await p.Click(E("#helper-toggle"));await p.Click(E("#helper-start"));await p.Eval(E("#helper-diagnostics")+".open=true");
+        await p.Click(E("#helper-toggle"));await p.Click(E("#helper-start"));
         await p.Wait(state+"?.state==='ready'",240);
+        await p.Click("document.querySelector('#helper-operations>summary')");
         await p.Click(E("#helper-entry-use"));
         await p.Wait(E("#helper-entry-list")+".textContent.includes("+J(fn)+")");
-        foreach(var (name,value) in new[]{("action","assign"),("team","chief"),("actor","chief"),("epoch","1"),("task","inspect"),("text","Inspect the selected contracts")})
+        foreach(var (name,value) in new[]{("action","assign"),("task","inspect"),("text","Inspect the selected contracts")})
             await p.Fill(E("#helper-"+name),value);
         await p.Click(E("#helper-send"));
         await p.Wait(state+".sequence===1&&"+state+".pending===null&&"+state+".runtime.accepted");

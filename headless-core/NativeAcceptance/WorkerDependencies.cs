@@ -36,15 +36,13 @@ sealed partial class Scenarios
             await using var p=await browser.NewPage(host.Url);
             await p.Fill(UI("home-token"),host.Token);await p.Click(UI("home-connect"));await p.Wait("!"+UI("catalog")+".hidden");
             await p.Click(E("#project-list [data-open-project=shared]"));await p.Wait(editor+"?.ready===true");
-            await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));await p.Eval(UI("helper-diagnostics")+".open=true");
+            await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));
             await p.Wait(state+"?.state==='ready'&&"+state+".pending===null&&"+editor+".helperSelected==='chief'",240);
+            await p.Click("document.querySelector('#helper-operations>summary')");
             async Task Command(string action,string task,string team="chief",string actor="chief")
             {
                 await p.Wait(state+".pending===null");int sequence=(await p.Eval(state+".sequence")).I()+1;
-                foreach(var (name,value) in new[]{("action",action),("team",team),("actor",actor),("epoch","1"),("task",task),
-                    ("text",team=="chief"?"Review assigned field":"DO-NOT-SHARE"),("extra","layout"),("target",task=="parallel"?Id("Anchortwo"):anchor),("field","Count")})
-                    await p.Fill(UI("helper-"+name),value);
-                await p.Click(UI("helper-send"));
+                await SupervisionFixture(p,new{action,task,actor,team,epoch=1,text=team=="chief"?"Review assigned field":"DO-NOT-SHARE",extra="layout",target=task=="parallel"?Id("Anchortwo"):anchor,field="Count"});
                 if(action=="close"){await p.Wait(state+".state==='closed'");return;}
                 await p.Wait(state+".sequence==="+sequence+"&&"+state+".pending===null&&"+state+".runtime.accepted");
             }
@@ -105,7 +103,7 @@ sealed partial class Scenarios
                 pass("Two simultaneous Workers, independent second Helper, exact overlap and confirmed metadata only on selected contract at real Worker dispatch");
             }
             else await p.Wait(Flag("audit","contract-changed"));
-            await p.Eval(UI("helper-diagnostics")+".open=false");
+            await p.Eval(UI("helper-operations")+".open=false");
             await using var client=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:environment));
             await client.Initialize();
             var engines=await client.Tool("confectory_instances",new{});
@@ -144,7 +142,7 @@ sealed partial class Scenarios
             var reply=await Changes("audit");
             var notice=reply["notices"]!.AsArray().Single()!;
             That(reply.AsObject().Count==1&&notice.AsObject().Count==3&&notice["id"].S()==child&&notice["field"].S()=="$extends"&&notice["kind"].S()=="contract-changed","Contract signal leaked or was stale");
-            await p.Eval(UI("helper-diagnostics")+".open=true");
+            await p.Click("document.querySelector('#helper-operations>summary')");
             var status=await p.Eval("(async()=> (await fetch('/home/supervision/command',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'shared',expectedSequence:"+state+".sequence,action:'start',actor:'chief',epoch:1,task:'audit'})})).status)()");
             That(status.I()==409&&Frames(store).Count==3,"Stale assignment dispatched or unexpected write");
             if(restart)
@@ -153,7 +151,7 @@ sealed partial class Scenarios
                 await Select(bonus);await Watch();
                 await Command("assign-proposal","solo");await Command("start","solo");await Finish("solo");
                 string solo=state+".runtime.tasks.find(t=>t.task==='solo')";
-                await OpenDiagnosticWorkerReview(p,"solo",editor+".workerReview.current");
+                await OpenPendingWorkerReview(p,"solo",editor+".workerReview.current");
                 That(Frames(store).Count==3,"Review caused a write");
                 await p.Click(UI("worker-approve"));await p.Wait(Inside(Page.State(anchor,"Count")+".saved.value===43"));
                 await Command("verify-proposal","solo");await p.Wait(solo+".status==='completed'");

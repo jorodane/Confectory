@@ -42,11 +42,12 @@ sealed partial class Scenarios
             var p=await browser.NewPage(host.Url);await p.Fill("document.querySelector('#home-token')",host.Token);
             await p.Click("document.querySelector('#home-connect')");await p.Wait("!document.querySelector('#catalog').hidden");
             await p.Click("document.querySelector('#project-list [data-open-project=shared]')");await p.Wait("editors.get('shared')?.ready===true");
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
             // A clean native sidecar compiles its approved local packs.
             // Wait for the observable terminal startup transition, with a
             // bounded cold-build budget (not a delay or a simulated ready).
             await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",240);
+            await p.Click("document.querySelector('#helper-operations>summary')");
             That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(),"Native Worker process unavailable");
             // Observe the real command response, not just the later sidecar
             // sequence. A rejected request must identify its failed guard.
@@ -57,10 +58,8 @@ sealed partial class Scenarios
         {
             await p.Wait(State+".state==='ready'&&"+State+".pending===null");
             int sequence=(await p.Eval(State+".sequence")).I()+1;
-            foreach(var (name,value) in new[]{("action",action),("actor","chief"),("team","chief"),("task",task),("target",target),("field",property),("epoch","1"),("text","Propose an exact selected semantic change")})
-                await p.Fill("document.querySelector('#helper-"+name+"')",value);
             await p.Eval("window.nativeCommandReceipt=null");
-            await p.Click("document.querySelector('#helper-send')");
+            await SupervisionFixture(p,new{action,task,actor="chief",team="chief",target,field=property,epoch=1,text="Propose an exact selected semantic change"});
             await p.Wait("window.nativeCommandReceipt!==null",45);
             var receipt=await p.Eval("window.nativeCommandReceipt");
             That(receipt?["status"]?.I()==200&&receipt?["sequence"]?.I()==sequence,
@@ -121,7 +120,7 @@ sealed partial class Scenarios
                 That((await owner.Eval(post+".then(()=>false,()=>true)"))!.GetValue<bool>()&&
                     (await owner.Eval("window.nativeCommandReceipt.status"))!.GetValue<int>()==409,"Missing exact node refusal "+action);
             }
-            await using(var host=await StartHome(config))
+            await using(var host=await StartHome(config,environment:new Dictionary<string,string>{{"CONFECTORY_TEST_LITERAL_WORKER","1"}}))
             {
                 await using var p=await Owner(host);
                 var invite=await host.ParticipantReply("invite shared Peer editor",true);
@@ -156,7 +155,9 @@ sealed partial class Scenarios
                 taskId=(await p.Eval(nodeTask+".task")).S();
                 await Refuse(p,"node-work",stamp,other);
                 await Refuse(p,"node-work",new string('0',64),graph);
-                await NodeButton(p,Control("node-work"));await NodeButton(p,Control("release"));
+                await SupervisionFixture(p,new{action="node-work",actor="chief",task=taskId,epoch=1,target=graph,field=prop,other=stamp});
+                await p.Wait(nodeTask+".status==='running'&&"+State+".pending===null");
+                await Command(p,"release",taskId);
                 for(int i=0;i<20&&(await p.Eval(nodeTask+".status")).S()=="running";i++)await Command(p,"refresh",taskId);
                 var pending=(await p.Eval(nodeTask))!;
                 That(pending["status"].S()=="awaiting-verification"&&pending["task"].S()==taskId&&
@@ -281,7 +282,7 @@ sealed partial class Scenarios
             await peer.Fill("document.querySelector('#token')",invitation["invitation"].S());await peer.Click("document.querySelector('#join')");await peer.Wait("connected");
             await Open(p,body);await Open(p,func);await peer.Open(body);
             long traceOffset=host.Trace is null?0:new FileInfo(host.Trace).Length;
-            await Complete(p,"assign-source","source",body,"body:common");await OpenDiagnosticWorkerReview(p,"source");
+            await Complete(p,"assign-source","source",body,"body:common");await OpenPendingWorkerReview(p,"source");
             That((await p.Eval("editors.get('shared').workerReview.before==='return 2;'&&editors.get('shared').workerReview.after==='return 3;'&&editors.get('shared').workerReview.projection.tree.children[0].kind==='return'"))!.GetValue<bool>(),"Worker did not submit matching source and public outline");
             That(Frames(store).Count==0&&!File.Exists(cache),"Unreviewed Worker changed project or projection");
             await peer.Input(body,"body:common","return 91;");await peer.Close(body);
@@ -369,6 +370,9 @@ sealed partial class Scenarios
                 spec["location"]?["field"].S()=="node:group/inner"&&spec["rationale"].S()=="Check one nested cell"&&
                 !spec.ToJsonString().Contains("GROUP_")&&!spec.ToJsonString().Contains("PRIVATE")&&!spec.ToJsonString().Contains("SecondBody"),
                 "Node planning captured unrelated state or code");
+            var literal=new{id="shared",action="node-work",task=taskId,actor="chief",epoch=1,other=current,target=graph,field="node:group/inner"};
+            That((await p.Eval("request('/home/supervision/command',{..."+J(literal)+",expectedSequence:"+State+".sequence}).then(()=>false,()=>true)"))!.GetValue<bool>()&&
+                (await p.Eval("window.nativeCommandReceipt.status")).I()==404,"Production Home exposed the literal test recipe");
             await RefuseNode(p,"start",taskId,graph,"chief",current);
             await RefuseNode(p,"node-cancel",taskId,graph,"chief",stamp);
             await p.Click(toggle);
@@ -382,6 +386,11 @@ sealed partial class Scenarios
             await p.Wait(panel+".hidden&&"+Inside("document.activeElement===document.querySelector("+J(card+" [data-mirror-field='node:group/inner'] textarea")+")"));
             That((await p.Eval(State+".sequence")).I()==beforeReturn&&
                 (await p.Eval(copy+".value==="+J(localDraft)))!.GetValue<bool>(),"Task navigation dispatched or replaced the draft");
+            await p.Hover("document.querySelector('[data-helper-id=chief]')");
+            await p.Hover("document.querySelector('#helper-profile-hover button[data-worker-task="+taskId+"]')");
+            await p.PointerClick("document.querySelector('.worker-hover-detail [data-worker-target-id] button')");
+            await p.Wait(panel+".hidden&&"+E(card+" [data-mirror-field='node:group/inner']")+".classList.contains('desk-match')");
+            await p.Click(E("#desk-find-hit button:last-child"));
             await p.Click(E("#find-placement"));
             await p.Fill(E(".find-placement select"),"workers");
             await p.Fill(E(".find-placement input"),"FirstBody");
@@ -413,17 +422,17 @@ sealed partial class Scenarios
             await p.Click(Inside(child+".reset"));await p.Click(Inside(sibling+".reset"));
             const string innerIcon="$node-icon:group/inner",tailIcon="$node-icon:group/tail";
             string icon=Page.State(graph,innerIcon);
-            await Complete(p,"assign-compound","staleicon",graph,"group");await OpenDiagnosticWorkerReview(p,"staleicon");
+            await Complete(p,"assign-compound","staleicon",graph,"group");await OpenPendingWorkerReview(p,"staleicon");
             That((await p.Eval("editors.get('shared').workerReview.dependencies.some(d=>d.field==="+J(innerIcon)+"&&d.version===0)"))!.GetValue<bool>(),
                 "Unmaterialized descendant icon omitted from exact Worker dependency proof");
             await p.Fill(Inside(icon+".input"),"★");await p.Click(Inside(icon+".save"));
             await p.Wait(Inside(icon+".saved.value==='★'&&"+icon+".saved.version===1&&!"+icon+".pending"));
-            await OpenDiagnosticWorkerReview(p,"staleicon");await p.Wait("editors.get('shared').workerReview.current===false");
+            await OpenPendingWorkerReview(p,"staleicon");await p.Wait("editors.get('shared').workerReview.current===false");
             That((await p.Eval("document.querySelector('#worker-approve').disabled"))!.GetValue<bool>(),"First confirmed icon change did not invalidate captured version-zero proof");
-            await Complete(p,"assign-compound","stalecompound",graph,"group");await OpenDiagnosticWorkerReview(p,"stalecompound");
+            await Complete(p,"assign-compound","stalecompound",graph,"group");await OpenPendingWorkerReview(p,"stalecompound");
             string intermediate=confirmedChild+" // latest";
             await p.Fill(Inside(child+".input"),intermediate);await p.Click(Inside(child+".save"));await p.Wait(Inside(child+".saved.value==="+J(intermediate)));
-            await OpenDiagnosticWorkerReview(p,"stalecompound");await p.Wait("editors.get('shared').workerReview.current===false");
+            await OpenPendingWorkerReview(p,"stalecompound");await p.Wait("editors.get('shared').workerReview.current===false");
             That((await p.Eval("document.querySelector('#worker-approve').disabled"))!.GetValue<bool>(),"Changed dependency still allowed old coupled proposal");
             await p.Click(NodeLink(graph));await NodeButton(p,"#augment-open");
             await p.Fill("document.querySelector('#node-reason')","Removal boundary");await NodeButton(p,"#node-assign");
@@ -484,13 +493,15 @@ sealed partial class Scenarios
             await p.Fill("document.querySelector('#participant-action')","viewer");
             await p.Click("document.querySelector('#participant-preview')");
             await p.Click("document.querySelector('#participant-confirm')");
-            await peer.Wait("!connected");That((await peer.Eval(peerCheck)).I()==401,"Old session can locate a Task");
+            await peer.Wait("!connected");
+            string changed=peerCheck.Replace("return r.status","return r.status===403&&(await r.json()).code==='content_scope_changed'");
+            That((await peer.Eval(changed))!.GetValue<bool>(),"Old session was not fenced by the changed scope");
             await peer.Click("document.querySelector('#connect')");await peer.Wait("connected&&!canWrite");
             await peer.Open(Id("SecondBody"));await peer.Wait(sibling+".dirty&&!"+sibling+".canWrite&&"+sibling+".input.value==="+J(otherDraft));
             That((await peer.Eval(peerCheck)).I()==403&&(await peer.Eval("!document.querySelector("+J(link)+")?.offsetParent"))!.GetValue<bool>(),
                 "Viewer acquired a Task location on reconnect");
             await p.Click(toggle);
-            Console.WriteLine("C04 peer editor 403 -> disconnected 401 -> viewer 403, closed peer cell draft retained");
+            Console.WriteLine("C04 peer editor 403 -> content_scope_changed 403 -> viewer 403, closed peer cell draft retained");
             await Command(p,"close");Same(source,original);
             await host.Checkpoint("checkpoint shared 5",true);
             That(Frames(store).Count==5,"Worker source checkpoint altered authoritative journal");

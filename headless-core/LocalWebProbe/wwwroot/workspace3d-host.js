@@ -218,7 +218,9 @@ export async function createWorkspace3DHost(api){
     openObject:id=>{if(present()&&api.source().objects.some(row=>row.id===id))api.openObject(id)},
     openCategory:(group,parent)=>{if(present())api.openCategory(group,parent)},
     canInspectFurniture:present,
-    canChat:()=>false,chat:()=>{},canWrite:id=>arrange()&&(id.startsWith("__")||api.source().objects.some(row=>row.id===id&&row.owned===true)),canArrange:arrange,
+    canChat:id=>present()&&api.canChat(id),
+    chat:id=>{if(present()&&api.canChat(id))api.chat(id)},
+    canWrite:id=>arrange()&&(id.startsWith("__")||api.source().objects.some(row=>row.id===id&&row.owned===true)),canArrange:arrange,
     canInspectTask:(helper,row)=>api.current()&&api.source().helpers.some(h=>h.id===helper.id&&h.workers.some(w=>w.id===row.id&&w.objectId===row.objectId)),
     recover:()=>{if(api.current())api.unavailable()}
   };

@@ -4,6 +4,14 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    // Seed the native test provider via the real sequence-checked dispatcher.
+    // The product has no arbitrary command form or simulated source-edit buttons.
+    static async Task SupervisionFixture(Page p,object payload)
+    {
+        await p.Wait("!editors.get(selected).helperSending&&editors.get(selected).helperState.pending===null");
+        await p.Eval("(async command=>{const editor=editors.get(selected);return (command.action.startsWith('assign')?sendAssignment:sendHelperCommand)(editor,command)})("+J(payload)+")");
+    }
+
     public async Task LocalSupervision()
     {
         await tools.Probe("--prepare-workspace3d");
@@ -31,17 +39,16 @@ sealed partial class Scenarios
         }
         async Task Ready(Page p)
         {
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
             await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",120);
+            await p.Click("document.querySelector('#helper-operations>summary')");
             That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(), "Native supervision failed to reach ready state");
         }
         async Task Command(Page p,string action,string actor="chief",string team="",string task="",int epoch=0,string other="",string text="",string extra="",bool accept=true)
         {
             await p.Wait(State+".state==='ready'&&"+State+".pending===null");
             int sequence=(await p.Eval(State+".sequence")).I()+1;
-            foreach(var (field,value) in new[]{("action",action),("actor",actor),("team",team),("task",task),("epoch",epoch.ToString(System.Globalization.CultureInfo.InvariantCulture)),("other",other),("text",text),("extra",extra)})
-                await p.Fill("document.querySelector('#helper-"+field+"')",value);
-            await p.Click("document.querySelector('#helper-send')");
+            await SupervisionFixture(p,new{action,task,actor,team,epoch,other,text,extra,target=action=="assign-proposal"?obj:"",field=action=="assign-proposal"?"Count":""});
             if(action=="close")
             {await p.Wait(State+".state==='closed'",120);return;}
             await p.Wait(State+".sequence==="+sequence+"&&"+State+".pending===null",45);
@@ -68,12 +75,12 @@ sealed partial class Scenarios
             await guest.Wait("connected");
             That(await Api(guest,"/home/participants?id=shared")==401&&await Api(guest,"/home/supervision/status?id=shared")==401&&await Api(guest,"/home/supervision/open",new{id="shared"})==401,"Guest received owner-only authority information");
             await p.Click("document.querySelector('#participants-toggle')");
-            await p.Wait("document.querySelector('#participant-list').textContent.includes('Reader · 읽기 전용')&&editors.get('shared').participants.members.some(m=>m.id.startsWith('Reader-')&&m.mode==='viewer')&&document.querySelector('#participant-audit').textContent.includes('읽기 전용')");
+            await p.Wait("document.querySelector('#participant-list').textContent.includes('Reader · 읽기 전용')&&editors.get('shared').participants?.members.some(m=>m.id.startsWith('Reader-')&&m.mode==='viewer')&&document.querySelector('#participant-audit').textContent.includes('읽기 전용')");
             That((await p.Eval("!JSON.stringify(editors.get('shared').participants).includes('credentialHash')"))!.GetValue<bool>(),"Participant audit exposed credential digest");
             await p.Click("document.querySelector('#participant-list [data-participant-id^=Reader-]')");
             await p.Fill("document.querySelector('#participant-action')","revoke");
             await p.Click("document.querySelector('#participant-preview')");await p.Click("document.querySelector('#participant-confirm')");
-            await p.Wait("editors.get('shared').participants.members.some(m=>m.id.startsWith('Reader-')&&m.revoked)");
+            await p.Wait("editors.get('shared').participants?.members.some(m=>m.id.startsWith('Reader-')&&m.revoked)");
             await p.Click("document.querySelector('#participants-toggle')");
             await Ready(p);
             That((await p.Eval(Runtime+".helpers.some(h=>h.helper==='chief')&&"+Runtime+".tasks.length===0"))!.GetValue<bool>(),"Main Helper not initialized");
@@ -144,7 +151,8 @@ sealed partial class Scenarios
             }
             foreach(var c in new[]{originalClient,successor}){await c.Initialize();await Connect(c);}
             async Task<string> Pair(NativeMcpClient c,string actor,bool write){
-                await p.Click("document.querySelector('[data-helper-id="+actor+"]')");
+                if(!(await p.Eval(model+".helperOpen&&"+model+".helperSelected==="+J(actor)))!.GetValue<bool>())
+                    await p.Click("document.querySelector('[data-helper-id="+actor+"]')");
                 await p.Wait(model+".helperSelected==="+J(actor)+"&&"+State+".pending===null&&!"+model+".helperSending");
                 await p.Eval(UI("channel")+".open=true");
                 await p.Wait("!"+UI("channel-open")+".disabled");
@@ -160,7 +168,6 @@ sealed partial class Scenarios
                 await p.Click(UI("channel-close"));await p.Wait(channel+"===null&&!"+model+".channelBusy");
             }
             await Command(p,"remember-project",other:"hidden",text:"private-chief-context");
-            await p.Fill(UI("helper-target"),obj);await p.Fill(UI("helper-field"),"Count");
             await Command(p,"assign-proposal",team:"chief",task:"review",text:"Check Count");
             await Command(p,"start",team:"chief",task:"review",epoch:1);
             await Complete(p,"chief","chief","review",1);
@@ -212,7 +219,8 @@ sealed partial class Scenarios
             await Complete(p,"foreman","chief","live",2);
             await Command(p,"verify","foreman","chief","live",2);
             await successor.Tool(bridge,new{scopeId,projectId,operation="request-work",task="left"});
-            await p.Wait(UI("chief-pending")+".textContent.includes('도우미 요청')&&"+Task("left")+".status==='ready'");
+            await p.Wait(UI("helper-tasks")+".textContent.includes('도우미 요청')&&"+Task("left")+".status==='ready'");
+            if(!(await p.Eval(UI("helper-operations")+".open"))!.GetValue<bool>())await p.Click(UI("helper-operations")+".querySelector('summary')");
             await p.Click("document.querySelector('[data-chief-task=left][data-step=start]')");
             await p.Wait(Task("left")+".status==='running'&&"+State+".pending===null");
             await Complete(p,"foreman","chief","left",2);
@@ -228,7 +236,9 @@ sealed partial class Scenarios
                 history["work"]!.AsArray().All(w=>w!["adoption"]==null)&&
                 history["work"]!.AsArray().Single(w=>w!["task"].S()=="left")!["needsReview"]!.GetValue<bool>()&&
                 (await p.Eval(UI("helper-chat-input")+".value==='chief-only-draft'"))!.GetValue<bool>(),"Missing history or draft");
-            await Leave();await p.Wait("!"+UI("chief-return")+".disabled");await p.Click(UI("chief-return"));
+            await Leave();
+            if(!(await p.Eval(UI("helper-operations")+".open"))!.GetValue<bool>())await p.Click(UI("helper-operations")+".querySelector('summary')");
+            await p.Wait("!"+UI("chief-return")+".disabled");await p.Click(UI("chief-return"));
             await p.Wait(Lease+".epoch===3&&"+Lease+".controller==='chief'");
             pass("CHIEF two independent MCP adapters, disconnected turn, explicit owner transfer, one winner, same Worker/run, verified work not replayed, private draft and memory isolated, unverified retained, observer history, explicit return");
             // Worker result verification never commits project data.
@@ -243,7 +253,7 @@ sealed partial class Scenarios
                 string observed=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)traceOffset));
                 That(!observed.Contains("execve(",StringComparison.Ordinal)&&!observed.Contains("csc.dll",StringComparison.Ordinal)&&!observed.Contains(source+"/",StringComparison.Ordinal),"Ordinary Save compiled/reopened project while supervision active");
             }
-            await OpenDiagnosticWorkerReview(p,"review","!editors.get('shared').workerReview.current");
+            await OpenPendingWorkerReview(p,"review","!editors.get('shared').workerReview.current");
             That((await p.Eval("document.querySelector('#worker-approve').disabled"))!.GetValue<bool>()&&Frames(store).Count==1,"Stale worker edit actionable after owner Save");
             pass("CHIEF sole visitor revoked, original local owner saved directly, unconfirmed peer delta stale");
             await Command(p,"close");
@@ -254,8 +264,9 @@ sealed partial class Scenarios
             await using var p=await Owner(host);await Ready(p);
             That((await p.Eval(Task("work")+".status==='completed'&&"+Task("chief-task")+".status==='completed'&&"+Task("second")+".status==='ready'&&"+
                 Runtime+".leases.foreman.epoch===3&&"+Runtime+".counts.open===0"))!.GetValue<bool>(),"Restart lost native tasks or replayed provider calls");
-            await Command(p,"context",actor:"foreman");
-            That((await p.Eval(Runtime+".conversationContext.memory.length===2&&"+Runtime+".conversationContext.memory.every(m=>m.scope==='project')&&document.querySelector('#helper-context').textContent.includes('Local question')&&"+Runtime+".counts.open===0"))!.GetValue<bool>(),"Scoped private conversation did not reopen without provider replay");
+            await p.PointerClick("document.querySelector('[data-helper-id=foreman]')");
+            await p.Wait("document.querySelector('#helper-chat-history').textContent.includes('Local question')&&"+State+".pending===null");
+            That((await p.Eval(Runtime+".conversationContext.memory.length===2&&"+Runtime+".conversationContext.memory.every(m=>m.scope==='project')&&document.querySelector('#helper-context').textContent.includes('Only this Helper')&&!document.querySelector('#helper-context').textContent.includes('Local question')&&"+Runtime+".counts.open===0"))!.GetValue<bool>(),"Scoped private conversation did not reopen without provider replay");
             That((await p.Eval(Task("live")+".status==='completed'&&"+Task("left")+".status==='awaiting-verification'&&"+Runtime+".leases.chief.controller==='chief'&&"+Runtime+".leases.chief.epoch===3"))!.GetValue<bool>(),"Restart replayed work or controller");
             string worker=(await p.Eval(Task("work")+".worker")).S();
             await Command(p,"talk",actor:worker,text:"No direct Worker chat",accept:false);

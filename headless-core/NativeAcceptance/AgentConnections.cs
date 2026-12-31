@@ -136,9 +136,10 @@ sealed partial class Scenarios
             var guestDenied=await guest.Eval("(async()=>String((await fetch('/home/agents/catalog',{headers:{Authorization:'Bearer '+token}})).status))()");
             That(guestDenied.S()=="401","Guest read private Agent profile");
             await p.Click("document.querySelector('#agent-close')");
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
             const string state="editors.get('shared').helperState";
             await p.Wait(state+"?.state==='ready'",120);
+            await p.Click("document.querySelector('#helper-operations>summary')");
             string E(string id)=>"document.querySelector("+J("#"+id)+")";
             await p.Viewport(1280,900);
             await p.PointerClick(E("agent-toggle"));await p.Wait("!agentSending&&!document.querySelector('#agent-panel').hidden");
@@ -153,10 +154,8 @@ sealed partial class Scenarios
             That((await p.Eval("agentDirty&&agentDraft.id==='unsaved'&&!document.querySelector('#helper-panel').hidden"))!.GetValue<bool>(),"Agent form lost draft or displaced the project Helper");
             await p.PointerClick(E("agent-close"));await p.Viewport(1280,900);
             That(await Post(p,"/home/agents/disconnect",new{id="local",version=1})=="409"&&await Post(p,"/home/agents/bind",new{project="shared",id="cli",version=5})=="409","Active supervision changed connection authority");
-            await p.Fill("document.querySelector('#helper-action')","talk");
-            await p.Fill("document.querySelector('#helper-actor')","chief");
-            await p.Fill("document.querySelector('#helper-text')","Bound local hello");
-            await p.Click("document.querySelector('#helper-send')");
+            await p.Fill(E("helper-chat-input"),"Bound local hello");
+            await p.PointerClick(E("helper-chat-send"));
             await p.Wait(state+".runtime?.conversation.includes('Bound local hello')");
             // Same connected project, consecutive real Send gestures. No
             // scope/permission calls, diagnostic action, or second approval.

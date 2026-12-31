@@ -48,9 +48,10 @@ sealed partial class Scenarios
             await p.Click(Inside("[...windows.get(activePanel).card.querySelectorAll('button')].find(b=>b.textContent==='닫기')"));
         }
         await p.Eval(Inside(Page.OpenAction(obj)));await p.Wait(Inside("windows.has("+J(obj)+")"));
+        await p.Capture(Path.Combine(tools.Evidence,"workspace.png"));
         var frameRect=await p.Eval("document.querySelector('iframe').getBoundingClientRect().toJSON()");
-        await p.Click(E("helper-toggle"));await p.Click(E("helper-start"));await p.Wait(State+"?.state==='ready'",120);
-        That((await p.Eval("!document.querySelector('#helper-diagnostics').open&&document.querySelector('#helper-send').offsetParent===null"))!.GetValue<bool>(),"Diagnostic surface initially exposed");
+        await p.PointerClick(E("helper-toggle"));await p.PointerClick(E("helper-start"));await p.Wait(State+"?.state==='ready'",120);
+        That((await p.Eval("!document.querySelector('#helper-diagnostics,#worker-review-diagnostic,#helper-epoch,#helper-actor,#helper-action option[value=talk],#helper-action option[value=release]')&&document.querySelector('#home-participants [data-helper-id=chief]')!==null"))!.GetValue<bool>(),"Diagnostic surface initially exposed");
         That((await p.Eval("JSON.stringify(document.querySelector('iframe').getBoundingClientRect().toJSON())==="+J(frameRect!.ToJsonString())))!.GetValue<bool>(),"Helper displaced workspace");
         await p.Hover(Tile("chief"));await p.Wait("!document.querySelector('#helper-profile-hover').hidden&&document.querySelector('#helper-profile-hover').textContent.includes('coordination')");
         That((await p.Eval("document.querySelector('#helper-profile-hover').textContent.includes('calm')"))!.GetValue<bool>(),"Native personality absent");
@@ -80,15 +81,27 @@ sealed partial class Scenarios
         await p.Wait(E("helper-chat-history")+".textContent.includes('keyboard submit')&&"+E("helper-chat-input")+".value===''&&"+State+".pending===null",45);
         That((await p.Eval(Runtime+".conversationContext.profile.personality==='calm'&&"+Runtime+".conversationContext.profile.speciality==='coordination'"))!.GetValue<bool>(),"Display toggle altered native request context");
         await p.PointerClick(E("helper-character-display"));
-        await p.Eval(E("helper-diagnostics")+".open=true");
+        await p.PointerClick(Tile("chief"));await p.Wait(E("helper-panel")+".hidden");
+        await p.PointerClick(Tile("chief"));await p.Wait("!"+E("helper-panel")+".hidden");
+        await p.Capture(Path.Combine(tools.Evidence,"chat.png"));
+        await p.Viewport(390,780);
+        await p.PointerClick(Tile("chief"));await p.PointerClick(Tile("chief"));
+        await p.Wait(E("helper-chat-history")+".textContent.includes('keyboard submit')&&!"+E("helper-panel")+".hidden");
+        That((await p.Eval("document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#helper-panel').scrollWidth<=document.querySelector('#helper-panel').clientWidth"))!.GetValue<bool>(),"Horizontal overflow in narrow Helper chat");
+        await p.Capture(Path.Combine(tools.Evidence,"narrow.png"));
+        await p.Viewport(1280,900);
+        await p.PointerClick("document.querySelector('#helper-operations>summary')");
         async Task Command(string action,string actor="chief",string team="chief",string task="",string target="",string field="",string text="")
         {
             await p.Wait(State+".pending===null");int next=(await p.Eval(State+".sequence")).I()+1;
-            foreach(var (name,value) in new[]{("action",action),("actor",actor),("team",team),("task",task),("target",target),("field",field),("text",text),("extra","layout"),("epoch","1")})await p.Fill(E("helper-"+name),value);
-            await p.Click(E("helper-send"));await p.Wait(State+".sequence==="+next+"&&"+State+".pending===null",45);
+            await SupervisionFixture(p,new{action,task,actor,team,target,field,epoch=1,text,extra="layout"});await p.Wait(State+".sequence==="+next+"&&"+State+".pending===null",45);
             That((await p.Eval(Runtime+".accepted"))!.GetValue<bool>(),action+" failed");
         }
-        await Command("recruit",team:"layout",text:"careful");
+        await p.Fill(E("helper-action"),"recruit");await p.Fill(E("helper-team"),"layout");
+        await p.Fill(E("helper-text"),"careful");await p.Fill(E("helper-extra"),"layout");
+        await p.PointerClick(E("helper-send"));await p.Wait(Tile("layout")+"!==null&&"+State+".pending===null");
+        await p.PointerClick("document.querySelector('#helper-operations>summary')");
+        await p.PointerClick(Tile("chief"));
         await Command("assign-proposal",task:"assigned",target:obj,field:"Count",text:"Assigned object");
         await p.Wait(Tile("chief")+".querySelector('.worker-dot')!==null&&"+Inside("windows.get("+J(obj)+").titleElement.querySelector('[data-assigned-helper=chief]')!==null"));
         string secondObj=Id("Anchortwo");
@@ -106,10 +119,12 @@ sealed partial class Scenarios
         That((await p.Eval(detail+".querySelector('[data-worker-target-id]').dataset.workerTargetField==='Count'&&"+detail+".querySelectorAll('[data-worker-target-id]').length===1"))!.GetValue<bool>(),"Worker hover changed exact semantic target");
         // A location uses the admitted owner editor. It never copies a value from the task.
         const string location="document.querySelector('.worker-hover-detail [data-worker-target-id] button')";
+        await p.Capture(Path.Combine(tools.Evidence,"worker.png"));
         await p.PointerClick(location);
         string secondField=Page.State(secondObj,"Count");
         await p.Wait(Inside("windows.has("+J(secondObj)+")&&document.activeElement==="+secondField+".input"));
         await p.Fill(Inside(secondField+".input"),"775");
+        await p.Capture(Path.Combine(tools.Evidence,"document.png"));
         await p.Click(Inside("[...windows.get("+J(secondObj)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')"));
         await p.Wait(Inside("!windows.has("+J(secondObj)+")"));
         await Find("workers","Second object task");
@@ -130,9 +145,9 @@ sealed partial class Scenarios
         await p.Wait(Inside("document.querySelectorAll('.find-placement div button').length===0"));
         await p.Click(Local(".find-placement form button"));
         await p.Click(Inside(secondField+".reset"));
-        await p.Eval(E("helper-diagnostics")+".open=false");
+        await p.PointerClick(Tile("chief"));
         await p.Wait(E("helper-review-task")+".value==='assigned'&&!"+E("worker-review-open")+".disabled");
-        await p.Hover(Tile("chief"));await p.Hover(WorkerDot("assigned"));
+        await p.Hover(frame);await p.Hover(Tile("chief"));await p.Hover(WorkerDot("assigned"));
         That((await p.Eval(WorkerDot("assigned")+".dataset.tone==='review'&&"+WorkerDot("assigned-second")+"===null"))!.GetValue<bool>(),"Inactive Worker remained in live profile");
         await p.PointerClick("document.querySelector('[data-worker-review=assigned]')");await p.Wait("!document.querySelector('#worker-review').hidden&&document.querySelector('#worker-review-title').textContent.includes('Anchorone / Count')");
         await p.Fill(E("helper-chat-input"),"chief unsent");
@@ -151,7 +166,7 @@ sealed partial class Scenarios
         await p.Click("document.querySelector('[data-editor=shared]')");
         await p.Wait(Inside("chatUnread===1&&document.querySelector('#chat-messages').textContent.includes('peer message on another project')"));
         await p.Click(E("participants-toggle"));await p.Wait("document.querySelector('[data-participant-id]')!==null");
-        await p.Hover("document.querySelector('[data-participant-id]')");await p.Wait("!document.querySelector('#helper-profile-hover').hidden&&document.querySelector('#helper-profile-hover').textContent.includes('editor')");
+        await p.Hover("document.querySelector('[data-participant-id]')");await p.Wait("!document.querySelector('#helper-profile-hover').hidden&&document.querySelector('#helper-profile-hover').textContent.includes('편집자')");
         await p.Escape();await p.Wait("document.querySelector('#helper-profile-hover').hidden");await p.Click(E("participant-panel-close"));
         await p.Eval(Inside("document.querySelector('#shared-chat').open=true"));await p.Wait("editors.get('shared').chatUnread===0");
         await p.Fill(Inside("document.querySelector('#chat-input')"),"private unsent chat");

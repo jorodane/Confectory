@@ -44,8 +44,8 @@ sealed partial class Scenarios
         await Click("toggle");await p.Click(E("helper-toggle"));await p.Click(E("helper-start"));
         await p.Wait(state+"?.state==='ready'&&"+state+".provider==='codex-stdio-fixture'",120);
         That((await p.Eval("request('/home/supervision/command',{id:'shared',action:'talk',actor:'missing',text:'test',expectedSequence:"+state+".sequence}).then(()=>false,()=>true)"))!.GetValue<bool>(),"Unknown Helper dispatched");
-        await p.Eval(E("helper-diagnostics")+".open=true");
-        foreach(var (name,value) in new[]{("action","recruit"),("actor","chief"),("team","layout"),("text","careful"),("extra","layout"),("epoch","1")})await p.Fill(E("helper-"+name),value);
+        await p.Click("document.querySelector('#helper-operations>summary')");
+        foreach(var (name,value) in new[]{("action","recruit"),("team","layout"),("text","careful"),("extra","layout")})await p.Fill(E("helper-"+name),value);
         await p.Click(E("helper-send"));await p.Wait(Tile("layout")+"!==null&&"+state+".pending===null");
         async Task Select(string name)
         {

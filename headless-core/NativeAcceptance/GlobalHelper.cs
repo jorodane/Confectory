@@ -146,9 +146,10 @@ sealed partial class Scenarios
             // Global session and explicit project binding have different authority.
             That((await Post(p,"/home/supervision/open",new{id="shared"}))["status"].I()==409,"Global session authorized project Helper");
             await p.Click("document.querySelector('#agent-toggle')");await p.Click("document.querySelector('#agent-bind')");await p.Wait("agentSnapshot.bindings.some(b=>b.project==='shared'&&b.id==='local')");
-            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
+            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
             const string projectState="editors.get('shared').helperState";
             await p.Wait(projectState+"?.state==='ready'",120);
+            await p.Click("document.querySelector('#helper-operations>summary')");
             await p.Fill("document.querySelector('#helper-action')","remember-project");await p.Fill("document.querySelector('#helper-other')","p-memo");
             await p.Fill("document.querySelector('#helper-text')","project-only-marker");await p.Click("document.querySelector('#helper-send')");
             await p.Wait(projectState+".runtime?.conversationContext?.memory.some(m=>m.text==='project-only-marker')");
@@ -159,10 +160,11 @@ sealed partial class Scenarios
             await p.Fill("document.querySelector('#helper-action')","close");await p.Click("document.querySelector('#helper-send')");await p.Wait(projectState+".state==='closed'",120);
             await p.Click("document.querySelector('#home-button')");await p.Click("document.querySelector('#project-list [data-open-project=second]')");await p.Wait("editors.get('second')?.ready===true");
             await p.Click("document.querySelector('#agent-toggle')");await p.Click("document.querySelector('#agent-bind')");await p.Wait("agentSnapshot.bindings.some(b=>b.project==='second'&&b.id==='local')");
-            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
+            await p.Click("document.querySelector('#agent-close')");await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
             const string otherState="editors.get('second').helperState";
             await p.Wait(otherState+"?.state==='ready'",120);
-            await p.Fill("document.querySelector('#helper-action')","context");await p.Click("document.querySelector('#helper-send')");
+            await p.Click("document.querySelector('#helper-operations>summary')");
+            await p.Click("document.querySelector('[data-helper-id=chief]')");await p.Click("document.querySelector('[data-helper-id=chief]')");
             await p.Wait(otherState+".runtime?.conversationContext!==null&&"+otherState+".runtime?.conversationContext!==undefined");
             That((await p.Eval(otherState+".runtime.conversationContext.memory.length===0&&"+otherState+".runtime.conversationContext.projectId!=="+projectState+".runtime.conversationContext.projectId"))!.GetValue<bool>(),"Separate projects reused Helper memory/identity");
             await p.Fill("document.querySelector('#helper-action')","close");await p.Click("document.querySelector('#helper-send')");await p.Wait(otherState+".state==='closed'",120);

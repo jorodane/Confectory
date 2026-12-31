@@ -4,10 +4,10 @@ using static Check;
 
 sealed partial class Scenarios
 {
-    static async Task OpenDiagnosticWorkerReview(Page p,string task,string condition="true")
+    static async Task OpenPendingWorkerReview(Page p,string task,string condition="true")
     {
-        await p.Fill("document.querySelector('#helper-task')",task);
-        await OpenFreshReview(p,"worker-review-diagnostic",task,condition);
+        await p.Fill("document.querySelector('#helper-review-task')",task);
+        await OpenFreshReview(p,"worker-review-open",task,condition);
     }
 
     static async Task OpenFreshReview(Page p,string button,string task,string condition)
@@ -62,20 +62,19 @@ sealed partial class Scenarios
             var p=await browser.NewPage(host.Url);await p.Fill("document.querySelector('#home-token')",host.Token);
             await p.Click("document.querySelector('#home-connect')");await p.Wait("!document.querySelector('#catalog').hidden");
             await p.Click("document.querySelector('#project-list [data-open-project=shared]')");await p.Wait("editors.get('shared')?.ready===true");
-            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
+            await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");
             // A clean native sidecar compiles its approved local packs.
             // Wait for the observable terminal startup transition, with a
             // bounded cold-build budget (not a delay or a simulated ready).
             await p.Wait(State+"&&['ready','failed'].includes("+State+".state)",240);
+            await p.Click("document.querySelector('#helper-operations>summary')");
             That((await p.Eval(State+".state==='ready'"))!.GetValue<bool>(),"Native Worker process not ready");return p;
         }
         async Task Command(Page p,string action,string task="",string target="",string property="",int epoch=1,string actor="chief",string other="",bool accepted=true,string group="")
         {
             await p.Wait(State+".state==='ready'&&"+State+".pending===null");
             int sequence=(await p.Eval(State+".sequence")).I()+1;
-            foreach(var (name,value) in new[]{("action",action),("actor",actor),("other",other),("team","chief"),("task",task),("target",target),("field",property),("epoch",epoch.ToString(System.Globalization.CultureInfo.InvariantCulture)),("targets",group),("text","Propose one confirmed scalar change")})
-                await p.Fill("document.querySelector('#helper-"+name+"')",value);
-            await p.Click("document.querySelector('#helper-send')");
+            await SupervisionFixture(p,new{action,task,actor,other,team="chief",target,field=property,epoch,text="Propose one confirmed scalar change",targets=action=="assign-group"?group.Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(line=>new{id=line.Split('|')[0].Trim(),field=line.Split('|')[1].Trim()}).ToArray():null});
             if(action=="close"){await p.Wait(State+".state==='closed'");return;}
             await p.Wait(State+".sequence==="+sequence+"&&"+State+".pending===null",45);
             That((await p.Eval(Runtime+".accepted"))!.GetValue<bool>()==accepted,"Native command result differs: "+action+" "+(await p.Eval(Runtime+".reason")).S());
@@ -179,13 +178,13 @@ sealed partial class Scenarios
             That(Frames(store).Count==0,"Peer rebuttal committed Worker proposal");
             await p.Click(Inside(field+".save"));
             await peer.Wait("documents.get("+J(obj)+").fields.get('Count').incoming?.needsDecision===true");
-            await OpenDiagnosticWorkerReview(p,"scalar");
+            await OpenPendingWorkerReview(p,"scalar");
             int rejection=(await p.Eval(State+".sequence")).I()+1;
             await p.Click("document.querySelector('#worker-reject')");
             await p.Wait(State+".sequence==="+rejection+"&&"+State+".pending===null&&"+Runtime+".accepted");
             await p.Wait(Inside("!"+field+".pending&&"+field+".dirty"));
             That(Frames(store).Count==0,"Owner review rejection did not withdraw pending proposal");
-            await p.Click(Inside(field+".reset"));await OpenDiagnosticWorkerReview(p,"scalar");
+            await p.Click(Inside(field+".reset"));await OpenPendingWorkerReview(p,"scalar");
             await p.Click("document.querySelector('#worker-approve')");
             await peer.Wait("documents.get("+J(obj)+").fields.get('Count').incoming?.needsDecision===true");
             await peer.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='승인')");
@@ -195,16 +194,16 @@ sealed partial class Scenarios
             await peer.Open(obj);
             That((await peer.Eval(field+".input.value==='77'&&"+field+".dirty"))!.GetValue<bool>(),"Peer approval lost local draft");
             await peer.Button(obj,"Count","초안 취소");await peer.Confirm(obj,"Count",after);
-            await OpenDiagnosticWorkerReview(p,"scalar","editors.get('shared').workerReview.confirmedRevision===1");
+            await OpenPendingWorkerReview(p,"scalar","editors.get('shared').workerReview.confirmedRevision===1");
             That((await p.Eval("editors.get('shared').workerReview.confirmedRevision===1&&!editors.get('shared').workerReview.current"))!.GetValue<bool>(),"Review receipt differs");
             await Command(p,"verify-proposal","scalar");
             That((await p.Eval(Task("scalar")+".status==='completed'"))!.GetValue<bool>(),"Actual receipt did not verify native Worker");
             await Badge(0);
-            await Complete(p,"stale");await OpenDiagnosticWorkerReview(p,"stale");
+            await Complete(p,"stale");await OpenPendingWorkerReview(p,"stale");
             // Normal human Save remains direct, no Worker review.
             await p.Fill(Inside(field+".input"),"42");await p.Click(Inside(field+".save"));await p.Wait(Inside(field+".saved.value===42"));
             That(Frames(store).Count==2&&Frames(store).Last().Commit["WorkerOrigin"] is null,"Ordinary human Save gained Worker review provenance");
-            await OpenDiagnosticWorkerReview(p,"stale","!editors.get('shared').workerReview.current");That((await p.Eval("!editors.get('shared').workerReview.current&&document.querySelector('#worker-approve').disabled"))!.GetValue<bool>(),"Stale Worker review still actionable");
+            await OpenPendingWorkerReview(p,"stale","!editors.get('shared').workerReview.current");That((await p.Eval("!editors.get('shared').workerReview.current&&document.querySelector('#worker-approve').disabled"))!.GetValue<bool>(),"Stale Worker review still actionable");
             await Command(p,"augment-open",target:obj,property:"Count",actor:"foreman",accepted:false);
             await Command(p,"augment-open",target:obj,property:"Count");
             await Command(p,"augment-reroll");
@@ -257,19 +256,18 @@ sealed partial class Scenarios
             await Command(p,"verify-proposal","group");
             await peer.Open(second);That((await peer.Eval(secondField+".dirty&&"+secondField+".input.value==='91'"))!.GetValue<bool>(),"Group approval lost peer draft");
             await peer.Button(second,"Count","초안 취소");
-            await Group(p,"partial");await OpenDiagnosticWorkerReview(p,"partial");
+            await Group(p,"partial");await OpenPendingWorkerReview(p,"partial");
             await p.Click("document.querySelectorAll('#worker-group-review input')[1]");
             await p.Click("document.querySelector('#worker-approve')");
             await p.Wait(Inside("workerGroup===null&&"+field+".saved.value===45"));
             That(Frames(store).Count==5&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==1&&
                 (await p.Eval(Inside(secondField+".saved.value==="+(secondBefore+1))))!.GetValue<bool>(),"Partial selection changed omitted field");
-            await OpenDiagnosticWorkerReview(p,"partial","editors.get('shared').workerReview.confirmedRevision===5");
+            await OpenPendingWorkerReview(p,"partial","editors.get('shared').workerReview.confirmedRevision===5");
             That((await p.Eval("!editors.get('shared').workerReview.complete&&document.querySelector('#worker-review-status').textContent.includes('일부 채택')"))!.GetValue<bool>(),"Partial falsely marked complete");
             var partialVerify=await p.Eval("(async()=>String((await fetch('/home/supervision/command',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({id:'shared',action:'verify-proposal',expectedSequence:"+State+".sequence,actor:'chief',task:'partial',epoch:1})})).status))()");
             That(partialVerify.S()=="409","Partial verified full Worker completion");
             // Plan directly from an open editor without entering raw IDs or
             // using the diagnostics form. A parked field value stays private.
-            await p.Eval("document.querySelector('#helper-diagnostics').open=false");
             await p.Fill(Inside(field+".input"),"897");
             string scope=J(new[]{obj,"Count"});
             await p.Wait("[...document.querySelector('#augment-scope').options].some(o=>o.value==="+J(scope)+")");
@@ -336,7 +334,6 @@ sealed partial class Scenarios
             await p.Click("document.querySelector('[data-augment-task="+plan+"] [data-plan-field=Count]')");
             await p.Wait(Inside(field+"?.dirty&&"+field+".input.value==='897'&&document.activeElement==="+field+".input"));
             await p.Click(Inside(field+".reset"));
-            await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             await Command(p,"start",plan,accepted:false);
             await Command(p,"cancel",plan,accepted:false);
             await p.Fill("document.querySelector('[data-withdraw-reason="+plan+"]')","No work needed after review");

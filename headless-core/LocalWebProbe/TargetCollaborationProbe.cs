@@ -1067,6 +1067,16 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         }
     }
     internal bool LanAvailable=>collaboration is {Available:true};
+    internal object? ContactSummaries()
+    {
+        lock(gate)
+        {
+            if(collaboration is not {Available:true})return null;
+            var connected=sessions.Values.Select(session=>session.Role.Name).ToHashSet(StringComparer.Ordinal);
+            return collaboration.MembersList.Select(member=>new{member.Id,member.Mode,member.Revoked,
+                roomEnded=collaboration.RetiredKey(member.CredentialHash),connected=connected.Contains(member.Id)}).ToArray();
+        }
+    }
     internal object Participants()
     {
         lock(gate)

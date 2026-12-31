@@ -495,10 +495,10 @@ sealed partial class Scenarios
                         await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));
                         await p.Wait(state+"?.state==='ready'&&"+state+".pending===null",120);
                         await Talk("private-chief-message");
-                        await p.Eval(UI("helper-diagnostics")+".open=true");
-                        foreach(var (name,value) in new[]{("action","recruit"),("actor","chief"),("team","layout"),("text","careful"),("extra","layout"),("epoch","1")})await p.Fill(UI("helper-"+name),value);
+                        await p.Click("document.querySelector('#helper-operations>summary')");
+                        foreach(var (name,value) in new[]{("action","recruit"),("team","layout"),("text","careful"),("extra","layout")})await p.Fill(UI("helper-"+name),value);
                         await p.Click(UI("helper-send"));await p.Wait(Tile("layout")+"!==null&&"+state+".pending===null");
-                        await p.Eval(UI("helper-diagnostics")+".open=false");
+                        await p.Eval(UI("helper-operations")+".open=false");
                         await p.Click(Tile("layout"));await p.Wait(model+".helperSelected==='layout'&&"+model+".helperContexts.has('layout')&&"+state+".pending===null");
                         await Talk("private-layout-message");
                         await p.Fill(UI("helper-chat-input"),"unsent-private-layout");

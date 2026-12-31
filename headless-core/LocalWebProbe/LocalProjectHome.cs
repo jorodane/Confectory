@@ -867,6 +867,10 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         lock(supervisionGate)
         {
             if(request.Id is null||!supervisors.TryGetValue(request.Id,out var host)||!slots.TryGetValue(request.Id,out var slot)||slot.State is not { } state)return Results.NotFound();
+            // The deterministic +1 source recipe is a native acceptance fixture.
+            // A placed cell can still be assigned and its real result reviewed.
+            if(request.Action=="node-work"&&Environment.GetEnvironmentVariable("CONFECTORY_TEST_LITERAL_WORKER")!="1")
+                return Results.NotFound();
             // A running sidecar outlives its connection receipt. Recheck at
             // dispatch while still allowing inspection, cancellation and close.
             if(request.Action is "talk" or "start" or "node-work"&&agentConnections is not null&&!agentConnections.PermitMock(request.Id))
@@ -1565,7 +1569,9 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             owner?.Observe(cancellation);
         }
         long? resourceRevision=slot.Unlocked?state.OpenResourceRevision:null;
-        return Results.Json(new{info=state.HomeInfo(),resourceRevision,jobs=active.Select(job=>job.Info()).ToArray()});
+        // The sidebar needs no policy, invitations, permission graph or audit.
+        var contacts=slot.Unlocked&&state.LanAvailable?state.ContactSummaries():null;
+        return Results.Json(new{info=state.HomeInfo(),contacts,resourceRevision,jobs=active.Select(job=>job.Info()).ToArray()});
     }
     static async Task<(string Text,bool Truncated)> ReadFrameOutput(Job job,StreamReader reader,CancellationTokenSource timeout)
     {

@@ -115,8 +115,8 @@ const helperCompanions=(()=>{
    };
    handle.onlostpointercapture=handle.onpointercancel=()=>handle.onpointermove=null;
   };
-  cards.set(key,{node:card,refresh,clamp,close});document.body.append(card);
+  cards.set(key,{node:card,refresh,clamp,close,focus:()=>{if(!source.read()?.active)return false;raise();toggle(true);return true}});document.body.append(card);
   raise();refresh();
  }
- return {pin,update,has:key=>cards.has(key)};
+ return {pin,update,has:key=>cards.has(key),focus:key=>cards.get(key)?.focus()===true};
 })();

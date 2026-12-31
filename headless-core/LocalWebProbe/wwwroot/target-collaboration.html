@@ -16503,18 +16503,7 @@ if(homeProjectId&&window.parent!==window){
       deskFind.tasksChanged();scheduleBrowser();
     }
     if(event.data.kind==='home-worker-location'){
-      const {object,field}=event.data,active=session;
-      const assigned=()=>connected&&session===active&&homeActive&&catalogEntries.has(object)&&
-        helperAssignments.get(object)?.some(item=>item.field===field);
-      if(!assigned())return;
-      await openObject(object);
-      if(!assigned())return;
-      const row=windows.get(object),target=row?.fields.get(field);
-      if(!target){status('현재 작업 위치를 확인할 수 없습니다.');return}
-      focusPanel(row,true);
-      selectFunctionSection(row,'flow');
-      if(row.blueprintUI&&field.startsWith('node:'))revealBlueprintField(target);
-      else{target.section.scrollIntoView({block:'nearest'});target.input.focus()}
+      if(homeActive&&connected)deskFind.visitAssignment(event.data);
       return;
     }
     if(event.data.kind==='worker-review'){
@@ -21387,7 +21376,12 @@ $('office-relations').onclick=()=>{
   const id=$('office-work-target').value;
   if(officeState.view&&!$('office-host').hidden&&officeSource().objects.some(row=>row.id===id))openRelationView(id)
 };
-$('office-work-open').onclick=()=>{const id=$('office-work-target').value;if(officeState.view&&!$('office-host').hidden&&officeSource().objects.some(row=>row.id===id)){showPanels();void openObject(id)}};
+function openOfficeDocument(id){
+  if(!connected||!homeActive||!officeState.view||$('office-host').hidden||
+     !catalogEntries.has(id)||!officeSource().objects.some(row=>row.id===id))return;
+  showPanels();visitCatalogItem(id);
+}
+$('office-work-open').onclick=()=>openOfficeDocument($('office-work-target').value);
 // The renderer asks for the room's classification, not one storage bucket.
 // Use the same authorized projection as the map. Validate the whole path on
 // every render; an unrelated same-name folder is never a replacement.
@@ -21481,6 +21475,30 @@ $('office-map-toggle').onclick=()=>{
   catch{$('office-status').textContent='미니맵 표시 설정을 이 브라우저에 보관하지 못했습니다.'}
 };
 miniMapDefaults.onchange=()=>{if(officeState.view&&!$('office-host').hidden)syncMiniMap()};
+// A renderer may request focus only. Never transport text, tokens, or a
+// command through the actor bridge. Re-read the visible contact on activation.
+function officeChatTarget(id){
+  if(!connected||!homeActive||$('office-host').hidden||!officeActorStatus(id))return null;
+  if(embeddedWorkspace&&officeState.observation?.helpers.some(h=>h.id===id&&h.projectId===officeState.identity))
+    return {owner:true};
+  if(!participantMode||participantMode==='owner'||hiddenPeers.has(id))return null;
+  const box=[...$('shared-list').children].find(el=>el.dataset.actor===id);
+  const input=box?.querySelector('.peer-message');
+  return input?{box,input}:null;
+}
+function openOfficeChat(id){
+  const contact=officeChatTarget(id);
+  if(!contact)return;
+  if(contact.owner){
+    parent.postMessage({kind:'office-helper-chat',id:homeProjectId,actor:id},location.origin);
+    return;
+  }
+  if(helperCompanions.focus(contact.box))return;
+  $('shared-helpers').open=true;
+  const tile=contact.box.querySelector('[data-member-helper]');
+  if(tile.getAttribute('aria-expanded')!=='true')tile.click();
+  contact.input.focus();
+}
 async function showOffice(){
   if(!connected||!layoutKey||!officeState.available||officeState.loading)return;
   recordSurface('office');
@@ -21502,8 +21520,8 @@ async function showOffice(){
     const view=await createWorkspace3DHost({host:$('office-host'),identity,scope:layoutKey,current:active,source:officeSource,cast:()=>officeSource(true),characters:()=>officeState.characters!==false,
       visible:()=>homeActive&&!$('office-host').hidden,restore:readOfficeLayout,persist:camera=>saveOfficeLayout(camera,!$('office-host').hidden),failed:officeCheckpointFailed,
       zoom:scale=>{$('office-zoom').textContent=Math.round(scale*100)+'%'},announce:message=>{$('office-status').textContent=String(message).slice(0,256)},
-      openObject:id=>{if(catalogEntries.has(id)&&officeSource().objects.some(row=>row.id===id)){showPanels();void openObject(id)}},
-      openCategory:openOfficeFolder,unavailable:officeFailure});
+      openObject:openOfficeDocument,
+      openCategory:openOfficeFolder,canChat:id=>!!officeChatTarget(id),chat:openOfficeChat,unavailable:officeFailure});
     if(!active()){view.dispose();return}
     officeState.view=view;officeState.loading=false;view.visible(homeActive);$('workspace-surface').hidden=true;
     $('office-host').dataset.officeStatus='ready';$('office-arrange-bubble').disabled=!view.arrangeAvailable();
@@ -34410,7 +34428,9 @@ const deskFind=(()=>{
       const field=(row.source||row).fields.get(item.field);
       if(!field||item.ref&&item.ref!==field||item.version!==undefined&&item.version!==field.saved.version)return false;
       if(item.hit&&textOf(parts(row,field)?.input)!==item.value)return false;
-      return locateField(row,field,term,item.hit,item.confirmed);
+      const found=locateField(row,field,term,item.hit,item.confirmed);
+      if(item.task&&found===true)parts(row,field)?.input?.focus({preventScroll:true});
+      return found;
     };
     run().catch(()=>false).then(ok=>{
       if(!valid())return;
@@ -34419,6 +34439,15 @@ const deskFind=(()=>{
       const group=item.layout?results.filter(hit=>hit.layout):item.joint?results.filter(hit=>hit.joint):results;
       notice(ok===true?item.title:ok||'위치나 내용이 바뀌었습니다. 다시 검색하세요.',group.length,group.indexOf(item),i=>show(group,i,term));
     });
+  }
+  // A profile and a workspace search visit the same document and share the
+  // same stale-assignment checks, draft, highlight and return position.
+  function visitAssignment({object:id,field,assignment}){
+    const task=helperAssignments.get(id)?.find(t=>t.field===field&&t.assignment===assignment);
+    if(!task||!assignment||!permitted(id))return;
+    if(!$('office-host').hidden)showPanels();
+    stop();origin=remember();
+    show([{id,field,task,title:caption(catalogEntries.get(id))+' · '+fieldName(field)}],0,'');
   }
   function fromFinder(id,query,matches,selected){
     if(!permitted(id))return;
@@ -34720,7 +34749,7 @@ const deskFind=(()=>{
     sentenceOrigin.clear();
     if(dialog?.querySelector('[data-find-layout]')||origin?.visitingLayout)stop();
   }
-  return {open,stop,invalidateLayout,invalidateJoints,leaveOffice:()=>{if(origin?.office)stop()},fromFinder,fieldName,snippet,first,occurrences,remember,restorePosition,tasksChanged:()=>refreshWorkers?.(),officeChanged:()=>{if(dialog)refreshWorkers?.(true)}};
+  return {open,stop,invalidateLayout,invalidateJoints,leaveOffice:()=>{if(origin?.office)stop()},visitAssignment,fromFinder,fieldName,snippet,first,occurrences,remember,restorePosition,tasksChanged:()=>refreshWorkers?.(),officeChanged:()=>{if(dialog)refreshWorkers?.(true)}};
 })();
 // The static glossary has no project access. This adapter belongs to this
 // editor session only. Never resolve a stale reference by its display name.

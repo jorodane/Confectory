@@ -129,9 +129,9 @@ sealed partial class Scenarios
                 await p.Click(Home("#helper-toggle"));await p.Click(Home("#helper-start"));
                 await p.Wait(state+"?.state==='ready'",150);
                 if(cycle==0){
-                    await p.Eval(Home("#helper-diagnostics")+".open=true");
-                    await p.Fill(Home("#helper-action"),"recruit");await p.Fill(Home("#helper-actor"),"chief");
-                    await p.Fill(Home("#helper-team"),"twin");await p.Fill(Home("#helper-epoch"),"1");
+                    await p.Eval(Home("#helper-operations")+".open=true");
+                    await p.Fill(Home("#helper-action"),"recruit");
+                    await p.Fill(Home("#helper-team"),"twin");
                     await p.Fill(Home("#helper-text"),"calm");await p.Fill(Home("#helper-extra"),"local only");await p.Click(Home("#helper-send"));
                     await p.Wait(E("officeSource().helpers.length===2"),45);
                 }
@@ -146,7 +146,7 @@ sealed partial class Scenarios
                 string updatedFits()=>unchangedFits()+"&&['chief','twin'].every(id=>displayed.office[id]?.includes("+J(imported)+")&&renderedBody.office[id]?.hatColor==='56a1d9')";
                 if(cycle==0){
                     // Give actual members matching display names without changing either identity.
-                    await p.Eval("(()=>{const o=JSON.parse("+editor+".officeObservationKey);for(const h of o.helpers)h.name='Twin';"+frame+".contentWindow.postMessage({kind:'home-workspace-observation',id:'studio',observation:o},location.origin)})()");
+                    await p.Eval("(()=>{const o=JSON.parse("+editor+".officeObservationKey)[0];for(const h of o.helpers)h.name='Twin';"+frame+".contentWindow.postMessage({kind:'home-workspace-observation',id:'studio',observation:o},location.origin)})()");
                     await p.Wait(E("officeSource().helpers.every(h=>h.name==='Twin')&&displayed.office?.chief?.includes('legacy')&&displayed.office.twin?.includes('legacy')"));
                     await Click(wardrobe);
                     await p.Wait(E("JSON.stringify([...document.querySelectorAll('[data-wardrobe-member]')].map(x=>x.textContent))==='[\"Twin (1)\",\"Twin (2)\"]'"));
@@ -431,7 +431,7 @@ sealed partial class Scenarios
                     Console.WriteLine("Same-ID personal edit: "+previousColor+" -> 56a1d9 on both active Helpers; draft, undo/redo, cancellation, stale wearer and library rejection, other items and both outfit records OK");
                     Console.WriteLine("Saved personal parts: "+(await p.Eval(E("JSON.stringify("+catalog+".map(a=>[a.id,a.slot,a.name,a.voxels.length]))"))).S());
                     await Open();await Fit(hat,glasses);await Click(make);
-                    await p.Eval("(()=>{const o=JSON.parse("+editor+".officeObservationKey);o.helpers=o.helpers.filter(h=>h.id!=='chief');"+frame+".contentWindow.postMessage({kind:'home-workspace-observation',id:'studio',observation:o},location.origin)})()");
+                    await p.Eval("(()=>{const o=JSON.parse("+editor+".officeObservationKey)[0];o.helpers=o.helpers.filter(h=>h.id!=='chief');"+frame+".contentWindow.postMessage({kind:'home-workspace-observation',id:'studio',observation:o},location.origin)})()");
                     await p.Wait(Q(modal)+"===null&&"+Q(partName)+"===null&&"+E("!displayed.office.chief&&"+stock+"==="+J(parts)+"&&"+raw+"==="+J(prior)));
                     await Click(wardrobe);await Click(twin);await p.Wait(clean+"&&"+E("displayed.preview.preview.includes("+J(imported)+")"));await Click(cancel);
                 }else if(cycle==1){
@@ -579,12 +579,8 @@ sealed partial class Scenarios
         async Task Command(string action,string task="",string id="")
         {
             if(!(await p.Eval(editor+".helperOpen"))!.GetValue<bool>())await p.Click(Home("#helper-toggle"));
-            await p.Eval(Home("#helper-diagnostics")+".open=true");
             await p.Wait(state+".pending===null");int next=(await p.Eval(state+".sequence")).I()+1;
-            foreach(var (k,v) in new[]{("action",action),("actor","chief"),("team",action=="recruit"?"twin":"chief"),("task",task),
-                ("text","private goal "+task),("extra","local only"),("epoch","1"),("target",id),("field",id==""?"":"Count")})
-                await p.Fill(Home("#helper-"+k),v);
-            await p.Click(Home("#helper-send"));
+            await SupervisionFixture(p,new{action,task,actor="chief",team=action=="recruit"?"twin":"chief",text="private goal "+task,extra="local only",epoch=1,target=id,field=id==""?"":"Count"});
             if(action=="close")await p.Wait(state+".state==='closed'",60);
             else {
                 await p.Wait(state+".sequence==="+next+"&&"+state+".pending===null",45);
@@ -600,6 +596,8 @@ sealed partial class Scenarios
         string first=(await p.Eval(Worker("first"))).S(),second=(await p.Eval(Worker("second"))).S(),unknown=(await p.Eval(Worker("unknown"))).S();
         That(first!=second&&first.Length==32&&second.Length==32,"Missing real worker identity");
         int seq=(await p.Eval(state+".sequence")).I();
+        var labels=await p.Eval(E("Object.fromEntries(officeSource().helpers.flatMap(h=>h.workers.map(w=>[w.id,w.label])))"));
+        string Label(string worker)=>labels![worker].S();
         if((await p.Eval(Q("#finder")+".hidden"))!.GetValue<bool>())await p.Click(Q("#finder-toggle"));
         await Click("#office-open");await p.Wait(Q("#office-host")+".dataset.officeStatus==='ready'",45);
         const string menu="dialog.find-placement[open]",result=menu+" .office-team>button",follow="[data-office-radial=follow]";
@@ -612,18 +610,18 @@ sealed partial class Scenarios
         }
         async Task Tracked(string worker)
         {
-            await p.Wait(E(active+"&&document.querySelector('.office-radial-name')?.textContent.includes("+J("Worker "+worker[..12])+")"));
+            await p.Wait(E(active+"&&document.querySelector('.office-radial-name')?.textContent.includes("+J(Label(worker))+")"));
             await p.Wait(Q(follow)+"?.getAttribute('aria-pressed')==='true'&&"+Q(follow)+".getAnimations().every(a=>a.playState==='finished')");
             // Actor labels have the full native ID. Their projected x must track
             // the centre of the viewport, independently of room or activity.
             await p.Wait(E("(()=>{const label=document.querySelector('[data-native-task=\\\""+worker+"\\\"]'),canvas=document.querySelector('.office-scene>canvas');return label?.classList.contains('is-radial-selected')&&Math.abs(parseFloat(label.style.left)-canvas.clientWidth/2)<1})()"));
         }
-        await Search(unknown[..12]);
+        await Search(Label(unknown));
         await p.Wait(Q(result)+"?.disabled&&"+Q(result)+".textContent.includes('위치 미확인')");
         await p.Enter();await p.Wait(Q(menu)+"!==null&&"+E("!"+active));
         await p.Fill(Q(menu+" input"),"private goal");await p.Wait(Q(result)+"===null");
         await p.Escape();
-        await Search("Anchorone");await p.Wait(Q(result)+"?.textContent.includes("+J(first[..12])+")");
+        await Search("Anchorone");await p.Wait(Q(result)+"?.textContent.includes("+J(Label(first))+")");
         That((await p.Eval(E("document.querySelectorAll("+J(result)+").length===1&&!document.querySelector('dialog[open]').textContent.includes('745')")))!.GetValue<bool>(),"Exposed draft or unrelated workers");
         await Click(result);await Tracked(first);
         await p.Capture(Path.Combine(tools.Evidence,"office-tracked.png"));
@@ -637,7 +635,7 @@ sealed partial class Scenarios
         That(moved!=followed,"Manual camera did not move");
         // Collision at the display boundary only. Keep the exact authorized
         // IDs, worker status, targets and coordinates from the live session.
-        await p.Eval("(()=>{const o=JSON.parse("+editor+".officeObservationKey);for(const h of o.helpers)h.name='Twin';"+frame+".contentWindow.postMessage({kind:'home-workspace-observation',id:'studio',observation:o},location.origin)})()");
+        await p.Eval("(()=>{const o=JSON.parse("+editor+".officeObservationKey)[0];for(const h of o.helpers)h.name='Twin';"+frame+".contentWindow.postMessage({kind:'home-workspace-observation',id:'studio',observation:o},location.origin)})()");
         await p.Wait(E("officeSource().helpers.filter(h=>h.name==='Twin').length===2"));
         await Search("Twin");
         await p.Wait(E("document.querySelectorAll('.office-team').length===2&&document.querySelector('.office-team').textContent.includes('Twin (1)')"));
@@ -648,18 +646,37 @@ sealed partial class Scenarios
             await Click(".office-team:nth-of-type("+i+") summary button");
             await p.Wait(E(active+"&&[...document.querySelectorAll('.office-label.is-radial-selected')].some(e=>e.dataset.officeId==="+J(expected)+")"));
         }
-        await Click("#office-panels");await p.Wait(E("!"+active));
-        await Click("#office-open");await p.Wait(E("!"+active));
-        await Search(second[..12]);await Click(result);await Tracked(second);
+        const string chat="[data-office-radial=chat]";
+        await p.Wait(Q(chat)+"?.getAnimations().every(a=>a.playState==='finished')");
+        await p.Capture(Path.Combine(tools.Evidence,"office-chat-entry.png"));
+        await Click(chat);
+        await p.Wait(editor+".helperOpen&&"+editor+".helperSelected==="+E("officeSource().helpers[1].id")+"&&"+state+".pending===null&&!"+editor+".helperSending");
+        That((await p.Eval(state+".sequence")).I()<=seq+1,"Navigation issued work or sent a message");
+        await p.Fill(Home("#helper-chat-input"),"local draft from the studio");
+        await p.Capture(Path.Combine(tools.Evidence,"office-chat.png"));
+        await p.PointerClick(Home("#helper-panel-close"));
+        await p.PointerClick(Home("[data-helper-id="+(await p.Eval(E("officeSource().helpers[1].id"))).S()+"]"));
+        await p.Wait(Home("#helper-chat-input")+".value==='local draft from the studio'");
+        await p.PointerClick(Home("[data-helper-id="+(await p.Eval(E("officeSource().helpers[1].id"))).S()+"]"));
+        await p.Wait("!"+editor+".helperOpen");
+        seq=(await p.Eval(state+".sequence")).I();
+        // A suspended office retains the selected actor. Only explicit stop,
+        // camera movement or loss of that actor cancels following.
+        await Click("#office-panels");await p.Wait(Q("#office-host")+".hidden");
+        await Click("#office-open");await p.Wait("!"+Q("#office-host")+".hidden&&"+E(active));
+        await Search(Label(second));await Click(result);await Tracked(second);
         That((await p.Eval(state+".sequence")).I()==seq,"Following sent a command");
-        await Search(second[..12]);await p.Eval("window.priorHit="+Q(result));
+        // Display numbers are reused after removal. Search the actual target
+        // so the unrelated unlocated Worker taking number two cannot match.
+        await Search("Anchortwo");await p.Wait(Q(result)+"?.textContent.includes("+J(Label(second))+")");
+        await p.Eval("window.priorHit="+Q(result));
         await Command("cancel","second");
         await p.Wait(E("!"+active+"&&!document.querySelector('[data-native-task=\\\""+second+"\\\"]')")+"&&"+Q(result)+"===null");
         await p.Click(Home("#helper-panel-close"));
         var before=(await p.Eval(E(camera))).S();
         await p.Eval("priorHit.click()");await p.Wait(E("!"+active));
         That((await p.Eval(E(camera))).S()==before,"Retired worker result moved camera");
-        await p.Escape();await Search(first[..12]);await Click(result);await Tracked(first);
+        await p.Escape();await Search(Label(first));await Click(result);await Tracked(first);
         await Command("close");
         await p.Wait(E("!"+active+"&&!document.querySelector('.office-worker-label')"));
         await p.Click(Home("#helper-panel-close"));await Search("");
@@ -1804,24 +1821,8 @@ sealed partial class Scenarios
         pass("Home wall sign: two faces, independent text, duplicate and reposition, single corner refusal, private grouped Undo/Redo and restart");
     }
 
-    public async Task Workspace3D()
+    async Task EmitStudio(string source,string category,string one,string two)
     {
-        // Explicit repository-owned native Bundle compilation is outside
-        // project admission, the renderer's data reads and ordinary Save.
-        var prepared=await tools.Probe("--prepare-workspace3d");
-        That(prepared["prepared"]!.GetValue<bool>()&&prepared["resources"].I()==16,"Fixed native renderer bundle not prepared");
-        string bundle=prepared["output"].S();
-        var verified=await tools.Probe("--verify-workspace3d-bundle",bundle);
-        That(verified["valid"]!.GetValue<bool>()&&verified["fingerprint"].S()==prepared["fingerprint"].S(),"Prepared bundle identity differs");
-        var reused=await tools.Probe("--prepare-workspace3d");
-        That(reused["reused"]!.GetValue<bool>()&&reused["output"].S()==bundle,"Renderer not reused");
-        var altered=Parse(File.ReadAllText(bundle)).AsObject();altered.Remove("workspace-3d/office.js");
-        string tampered=Path.Combine(tools.Root,"incomplete-renderer.json");File.WriteAllText(tampered,altered.ToJsonString());
-        await tools.Refuse("--verify-workspace3d-bundle",tampered);
-        altered=Parse(File.ReadAllText(bundle)).AsObject();altered["workspace-3d/office.js"]!["base64"]="YQ==";File.WriteAllText(tampered,altered.ToJsonString());
-        await tools.Refuse("--verify-workspace3d-bundle",tampered);
-
-        string source=Path.Combine(tools.Root,"workspace-3d"),store=source+"-store",category=Id("Officezone"),one=Id("Anchorone"),two=Id("Anchortwo");
         await tools.Emit(source);
         Append(source,"project.cproj","element Officezone category \"office-zone.celem\"; always Integrated.App::Officezone;");
         Write(source,"office-zone.celem",$"category {category} {{ description \"Office projection\"; value editorBrowserGroup = \"concept\"; }}");
@@ -1849,6 +1850,36 @@ sealed partial class Scenarios
             """);
         Write(source,"left.celem",$"view Integrated.App::Officeleft {{ use object {one}; value editorName = \"Twin panel\"; value editorWindow = \"element-view-card\"; value editorFolder = {J(category)}; }}");
         Write(source,"right.celem",$"view Integrated.App::Officeright {{ use object {two}; value editorName = \"Twin panel\"; value editorWindow = \"element-view-card\"; }}");
+    }
+
+    public async Task WorkspaceWorkers()
+    {
+        await tools.Probe("--prepare-workspace3d");
+        string source=Path.Combine(tools.Root,"workspace-workers"),one=Id("Anchorone");
+        await EmitStudio(source,Id("Officezone"),one,Id("Anchortwo"));
+        var original=Snapshot(source);
+        await WorkspaceWorkerHome(source,one);Same(source,original);
+    }
+
+    public async Task Workspace3D()
+    {
+        // Explicit repository-owned native Bundle compilation is outside
+        // project admission, the renderer's data reads and ordinary Save.
+        var prepared=await tools.Probe("--prepare-workspace3d");
+        That(prepared["prepared"]!.GetValue<bool>()&&prepared["resources"].I()==16,"Fixed native renderer bundle not prepared");
+        string bundle=prepared["output"].S();
+        var verified=await tools.Probe("--verify-workspace3d-bundle",bundle);
+        That(verified["valid"]!.GetValue<bool>()&&verified["fingerprint"].S()==prepared["fingerprint"].S(),"Prepared bundle identity differs");
+        var reused=await tools.Probe("--prepare-workspace3d");
+        That(reused["reused"]!.GetValue<bool>()&&reused["output"].S()==bundle,"Renderer not reused");
+        var altered=Parse(File.ReadAllText(bundle)).AsObject();altered.Remove("workspace-3d/office.js");
+        string tampered=Path.Combine(tools.Root,"incomplete-renderer.json");File.WriteAllText(tampered,altered.ToJsonString());
+        await tools.Refuse("--verify-workspace3d-bundle",tampered);
+        altered=Parse(File.ReadAllText(bundle)).AsObject();altered["workspace-3d/office.js"]!["base64"]="YQ==";File.WriteAllText(tampered,altered.ToJsonString());
+        await tools.Refuse("--verify-workspace3d-bundle",tampered);
+
+        string source=Path.Combine(tools.Root,"workspace-3d"),store=source+"-store",category=Id("Officezone"),one=Id("Anchorone"),two=Id("Anchortwo");
+        await EmitStudio(source,category,one,two);
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         await WorkspaceSeatHome(source,one);Same(source,original);
         await WorkspaceGreenHome(source,one);Same(source,original);
@@ -1856,7 +1887,6 @@ sealed partial class Scenarios
         await WorkspaceWallHome(source,one);Same(source,original);
         await WorkspaceFurnitureHome(source,one);Same(source,original);
         await WorkspaceMapHome(source,category,one);Same(source,original);
-        await WorkspaceWorkerHome(source,one);Same(source,original);
         string profile=source+"-browser",committedLayout="";int port;
         string E(string id)=>"document.querySelector("+J("#"+id)+")";
         string Room(string id)=>"document.querySelector("+J("[data-office-map-list='"+id+"']")+")";

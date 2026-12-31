@@ -399,11 +399,12 @@ sealed class Page(Browser browser,string session,string? context,string? persist
     public async Task Click(string selector)
     {
         const string menu="document.getElementById('project-menu')";
-        if(new[]{"settings-toggle","participants-toggle","project-close","project-checkpoint-close","run-preview"}.Any(selector.Contains)&&
+        if(new[]{"settings-toggle","project-close","project-checkpoint-close","run-preview"}.Any(selector.Contains)&&
             (await Eval("(()=>{const menu="+menu+";if(!menu||menu.matches(':popover-open'))return false;try{return menu.contains("+selector+")}catch{return false}})()"))!.GetValue<bool>())
             await Click("document.querySelector('[popovertarget=project-menu]')");
-        await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.hidden&&el.offsetParent!==null&&!el.closest('[inert]')})()");
-        await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
+        // The menu may rerender between separate browser calls. Check the
+        // current element and click it once in the same event-loop turn.
+        await Wait("(()=>{const el="+selector+";if(!el||el.disabled||el.hidden||el.offsetParent===null||el.closest('[inert]'))return false;el.click();return true})()");
     }
     public async Task ChooseFileInFrame(string expression,string path,Func<Task> openPicker)
     {

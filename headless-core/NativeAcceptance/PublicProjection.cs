@@ -69,10 +69,10 @@ sealed partial class Scenarios
             That(File.ReadAllBytes(cache).SequenceEqual(savedCache),"Ordinary Save or typing performed projection publication");
             var pending=await p.Eval(Inside("(async()=>await call('/api/public-projection',"+query+"))()"));
             That(pending?["status"].S()=="pending"&&pending["artifact"] is null,"Old artifact visible after confirmed body revision");
-            await p.Click("document.querySelector('#helper-toggle')");
+            await p.Click("document.querySelector('#project-title')");
             await p.Click("document.querySelector('#projection-maintain')");
             await p.Wait(Inside(Projection(func)+".textContent.includes('syntax-projected')&&"+Projection(func)+".textContent.includes('r2')"));
-            That((await p.Eval("document.querySelector('#projection-maintain-status').textContent.includes('1개 처리')&&document.querySelector('#projection-maintain-status').textContent.includes('0개 대기')"))!.GetValue<bool>(),"Batch did not coalesce one function");
+            That((await p.Eval("document.querySelector('#status').textContent.includes('1개 처리')&&document.querySelector('#status').textContent.includes('0개 대기')"))!.GetValue<bool>(),"Batch did not coalesce one function");
             var current=await p.Eval(Inside("(async()=>await call('/api/public-projection',"+query+"))()"));
             That(current?["status"].S()=="current"&&current["sourceRevision"].I()==2&&current["sourceVersion"].I()==3&&!current.ToJsonString().Contains("PRIVATE_DRAFT"),"Batch did not use exact confirmed body");
             That((await p.Eval(Inside(field+".dirty&&"+field+".input.value.includes('PRIVATE_DRAFT')")) )!.GetValue<bool>(),"Projection discarded local draft");
@@ -83,6 +83,7 @@ sealed partial class Scenarios
             var denied=await scoped.Eval("(async()=>{try{await call('/api/public-projection',"+query+");return false}catch{return true}})()");
             That(denied!.GetValue<bool>(),"Scoped participant saw hidden function");
             await p.Fill(Inside(field+".input"),"return ;;; {");await p.Click(Inside(field+".save"));await p.Wait(Inside(field+".saved.value==='return ;;; {'"));
+            await p.Click("document.querySelector('#project-title')");
             await p.Click("document.querySelector('#projection-maintain')");
             await p.Wait(Inside(Projection(func)+".textContent.includes('invalid-syntax')&&"+Projection(func)+".textContent.includes('r4')"));
             That(Frames(store).Count==4,"Projection used project confirmation or modified unrelated data");Same(source,original);

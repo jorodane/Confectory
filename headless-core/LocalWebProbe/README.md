@@ -4334,8 +4334,8 @@ connectivity, revoked records and recent durable role changes
 presence. Existing owner console controls remain authoritative.
 
 A creator-enrolled project's host catalog may additionally set
-`"localSupervision":true`. It exposes **Helper** in the host home,
-then a separate explicit **로컬 감독 시작 / 재열기** button. This is
+`"localSupervision":true`. Choose **프로젝트 도우미** in the participant list,
+then **프로젝트 도우미 시작** to start the local session. This is
 a deterministic local diagnostic provider, not real AI, Codex,
 automatic project analysis, or a game runtime mode. The sidecar
 compiles only fixed embedded sources from the existing native
@@ -4352,17 +4352,11 @@ project store; neither included in project reconstruction.
 Native Helper list shows Main Helper and recruited immutable
 personality/speciality profiles. Worker status dots are nested
 under the responsible Helper; hover displays goal and task status.
-Choose an explicit command, Helper/team/task and current supervisor
-epoch. Assign records actual native Worker and task identities;
-ordinary Helper may assign its own Worker, Main Helper may direct
-teams and recruit its own. Start dispatches the fixed mock; the
-diagnostic release control lets its result complete. Refresh pumps
-actual native callbacks. Verification is separate from completion:
-the mock emits the fixed marker, then native VerifyCompletion
-must accept the owner's explicit review. Reject preserves the
-awaiting-verification result with a checkpoint. No project data
-or source is automatically edited or saved by these diagnostic
-tasks. Helper conversation uses native ProjectContext and the explicitly
+The selected Helper card supplies the actor and current lease. Use
+**작업 및 프로젝트 기억** for assignments and memory. Each live task
+presents the operations available for its state. Verification is
+separate from completion and never saves a project automatically.
+Helper conversation uses native ProjectContext and the explicitly
 borrowed local Agent; the former private-memory Helper.Talk shortcut
 is no longer used by this project consumer. The fixed mock returns
 a deterministic local reply. See scoped durable memory below; no
@@ -5042,16 +5036,14 @@ runtime must be checked separately from cross-build.
 
 ### Compact local Helper and participant workspace
 
-On an enrolled project, **Helper** opens a floating status/conversation
-panel. Hover a profile to view its role and Worker statuses; select a
+Choose a project Helper in the participant list to open its conversation. Hover a profile to view its role and Worker statuses; select a
 Helper to read the bounded local project conversation and compose a
 message. Enter sends; Shift+Enter inserts a newline. Only an exact
 successful response clears the submitted input, and a response to a
 hidden conversation is indicated on its tile and project tab. The
-**감독 및 작업 관리 · 진단** disclosure exposes the existing owner-only
-bounded command controls when explicitly needed. The normal review
-selector shows awaiting-verification tasks and uses the existing typed
-Worker review; it is not a human Save review. Assigned Helper badges
+**작업 및 프로젝트 기억** disclosure groups assignment and memory
+operations. Open review from the relevant Worker task. A human
+Save does not require Worker review. Assigned Helper badges
 reflect actual current typed Worker targets in that project's owner
 workspace; the existing confirmed provenance remains distinct.
 **참여자** shows connected/revoked status from the authorized member
@@ -7593,9 +7585,11 @@ is needed to record a decision.
 The targeted browser check is
 `dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-scalar-proposal`.
 
-#### Verify one assigned Blueprint cell locally
+#### Acceptance fixture for one assigned Blueprint cell
 
-Use the enrolled owner's existing Main Helper session with local supervision.
+NativeAcceptance runs this fixture in an isolated owner session.
+Only that test host enables the literal increment command. Production
+Home has no increment action and rejects the command by default.
 The deterministic provider can propose a one-step increment for a registered,
 owned, synchronous common code cell whose signature is `() -> int` and whose
 body is one supported integer literal return. The integer must fit before
@@ -7605,9 +7599,8 @@ and after the increment. No account or network provider is needed.
    **확정 셀 확인**. Check the intent and signature, enter a reason and
    choose **이 셀만 Task 배정**. This creates a ready Task with no body.
    You can still cancel before dispatch.
-2. On that Task choose **이 셀 확정 본문만 허용 · 로컬 Worker 정수 상수 +1 제안**.
-   This separately authorizes the local recipe for the exact source version
-   and definition. Choose **로컬 결과 받기** and **상태 갱신** as needed.
+2. The fixture dispatches the bounded increment against the exact
+   confirmed source version and definition, then collects the result.
 3. Choose **변경 검토 / 확정 내역 확인**. Compare both values for the
    named cell before approving. Peer conflicts use normal collaboration.
    A rebuttal retains the proposed edit for retry. Existing local changes

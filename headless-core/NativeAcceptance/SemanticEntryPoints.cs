@@ -76,8 +76,9 @@ sealed partial class Scenarios
         That((await p.Eval(editor+".jobs.find(j=>j.id==="+J(job)+").state")).S()=="completed","Typed inherited execution failed");
         await p.Wait("jobLogs.get("+J(job)+")?.includes('confirmed=6-3')");
         await Select(other);await Select(fn);
-        await p.Click(E("#helper-toggle"));await p.Click(E("#helper-start"));await p.Eval(E("#helper-diagnostics")+".open=true");
+        await p.Click(E("#helper-toggle"));await p.Click(E("#helper-start"));
         await p.Wait(state+"?.state==='ready'",240);
+        await p.Click("document.querySelector('#helper-operations>summary')");
         await p.Click(E("#helper-entry-use"));
         await p.Wait(E("#helper-entry-list")+".textContent.includes("+J(fn)+")");
         object Assign(string[] ids,long revision)=>new{id="shared",expectedSequence=0,action="assign",team="chief",actor="chief",task="wrong",text="denied",entryPoints=ids,entryRevision=revision};
@@ -86,9 +87,7 @@ sealed partial class Scenarios
         async Task Command(string action,string task)
         {
             await p.Wait(state+".pending===null");int sequence=(await p.Eval(state+".sequence")).I()+1;
-            foreach(var (name,value) in new[]{("action",action),("team","chief"),("actor","chief"),("epoch","1"),("task",task),("text","Inspect related contracts")})
-                await p.Fill(E("#helper-"+name),value);
-            await p.Click(E("#helper-send"));
+            await SupervisionFixture(p,new{action,task,team="chief",actor="chief",epoch=1,text="Inspect related contracts",target=action=="assign-proposal"?other:"",field=action=="assign-proposal"?"Count":""});
             if(action=="close"){await p.Wait(state+".state==='closed'");return;}
             await p.Wait(state+".sequence==="+sequence+"&&"+state+".pending===null&&"+state+".runtime.accepted");
         }
@@ -97,7 +96,6 @@ sealed partial class Scenarios
         // Assignment and advisory locations are orthogonal. The exact Worker
         // target is outside both recommendations and has its own authority.
         await p.Click(E("#helper-entry-use"));
-        await p.Fill(E("#helper-target"),other);await p.Fill(E("#helper-field"),"Count");
         await Command("assign-proposal","separate");
         That((await p.Eval("(()=>{const t="+state+".runtime.tasks.find(t=>t.task==='separate');return t.specification.recommendedEntryPoints.entries.length===2&&workerTaskTargets(t).length===1&&workerTaskTargets(t)[0].id==="+J(other)+"})()"))!.GetValue<bool>(),"Recommended locations displaced actual Worker authority");
         var tasks=Parse(File.ReadAllText(Path.Combine(store,"supervision","tasks","tasks.json")))["tasks"]!;

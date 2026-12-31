@@ -54,7 +54,7 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
 #chat-tool:not([hidden]){margin-top:.65rem;padding:.65rem;border:1px solid var(--line);border-radius:.45rem;display:grid;gap:.45rem;overflow-wrap:anywhere}#chat-tool .helper-row{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem}#chat-tool select{max-width:100%}#chat-tool input[type=number]{width:9rem}#chat-tool output{color:var(--mint);min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;scroll-margin-block:.5rem}
 #helper-chat-input{display:block;width:100%;min-height:3rem;color:inherit;background:#162630;border:1px solid var(--line);font:inherit}
 #helper-chat-history{max-height:11rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-#helper-diagnostics{margin-top:.6rem}#helper-diagnostics:not([open]) > :not(summary){display:none}#helper-diagnostics summary{cursor:pointer;color:#b7c8cd}
+
 #resource-panel{position:fixed;right:1rem;top:var(--local-panel-top,8rem);z-index:125;width:min(36rem,calc(100vw - 2rem));max-height:calc(100vh - var(--local-panel-top,8rem) - 1rem);overflow:auto;background:#14232b;border:1px solid var(--line);border-radius:.5rem;padding:.7rem;box-shadow:0 8px 28px #0008}
 #resource-list{display:grid;gap:.3rem;max-height:14rem;overflow:auto}#resource-list button{text-align:left;overflow-wrap:anywhere}
 .resource-entry{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem;align-items:center}
@@ -337,6 +337,42 @@ body:has(#editor-frames iframe[data-flow-dialog]:not([hidden])) #mcp-panel{visib
 #helper-profile-hover{box-sizing:border-box;inset:auto;margin:0;color:inherit;overscroll-behavior:contain}
 #helper-profile-hover .office-visit{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.4rem;margin:.4rem 0}
 #helper-profile-hover .office-visit button{font-size:.88em}
+/* The roster owns the tiles. Opening a profile does not resize the workspace. */
+#home-participants{display:flex;flex-direction:column;gap:6px;background:#1e1e1e;padding:10px 8px;overflow:auto;scrollbar-width:thin;border-color:var(--line)}
+#home-participants>button{display:flex;align-items:center;justify-content:space-between;background:transparent;border-color:transparent;font-size:13px;color:#cac5be;text-align:left;padding:7px}
+#home-participants>button::after{content:"›";color:#b8a383}
+#home-participants button:is(:hover,[aria-expanded=true],[aria-pressed=true]){color:var(--mint);background:#352d22;border-color:#746044}
+#home-participants :is(#participant-list,#helper-roster){display:grid;gap:4px;margin:0}
+#home-participants .helper-tile{flex-wrap:wrap;text-align:left;overflow-wrap:anywhere;min-width:0;padding:8px;background:#262626;border-color:transparent}
+#home-participants .helper-tile::before{content:"";width:9px;height:9px;border-radius:50%;background:#82bdb0}
+#home-participants #participant-list button::before{display:none}
+#home-participants>div:empty{display:none}
+#helper-panel{overflow-wrap:anywhere}
+#helper-panel-close{float:right}
+#helper-panel :is(p,summary){margin:.45rem 0}
+#helper-panel summary{cursor:pointer}
+#helper-chat-name{color:var(--mint);font-size:16px}
+#helper-chat-history:not(:empty){padding:10px;background:#191919;border-radius:6px;margin:.5rem auto}
+#helper-status,#helper-speciality{display:block;color:#c7c3bb;font-size:13px}
+#helper-panel .helper-row{display:flex;flex-wrap:wrap;gap:6px;max-width:100%;align-items:center}
+#helper-panel .helper-row>*{min-width:0;max-width:100%}
+#helper-panel #helper-chat-send{color:#262118;background:var(--mint)}
+#helper-operations fieldset{min-width:0}
+#helper-tasks>div{border-top:1px solid var(--line);margin-top:6px;padding:8px}
+#helper-operations{border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
+@media(min-width:1100px){
+ body:has(#home-participants:not([hidden]))>main{margin-left:164px}
+ #home-participants{position:fixed;top:var(--people-top,55px);bottom:0;left:0;width:164px;border-right:1px solid var(--line)}
+ #helper-panel,#participant-panel{left:172px;right:auto;top:calc(var(--people-top,55px) + 6px);max-height:calc(100dvh - var(--people-top,55px) - 16px)}
+ #participants-toggle{margin-top:auto}
+}
+@media(max-width:1099px){
+ #home-participants{flex-direction:row;align-items:center;padding:4px 6px;flex:none;border-bottom:1px solid var(--line)}
+ #home-participants :is(#participant-list,#helper-roster){display:flex;flex-wrap:nowrap}
+ #home-participants button{white-space:nowrap;flex:none}
+ #home-participants .helper-tile{padding:6px}
+ #helper-profile-hover{max-width:calc(100vw - 24px)}
+}
 </style>
 <style>
 dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw);max-height:90dvh;overflow:auto;overflow-wrap:anywhere;background:#172335;color:#edf6ff;border:1px solid #66859d;border-radius:12px;padding:14px}
@@ -356,10 +392,18 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p id="reference-message" role="status"></p><img hidden id="reference-image" alt="">
 <div class="helper-row"><button id="reference-cancel" autofocus>취소</button><button id="reference-accept" disabled></button></div>
 </dialog>
-<header><h1>Confectory</h1><button id="owner-exit" hidden>편집기 종료</button><button id="home-button" title="열린 프로젝트를 유지하고 홈으로 이동" hidden data-ui="프로젝트 홈">프로젝트 홈</button><button id="agent-toggle" hidden>AI Agent 연결</button><button id="global-helper-toggle" hidden>전역 Helper</button><button id="home-guide" aria-haspopup="dialog" data-global-encyclopedia data-ui="백과사전">백과사전</button><button type="button" id="app-language" aria-haspopup="dialog" aria-controls="language-preferences">◎</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
+<header><h1>Confectory</h1><button id="owner-exit" hidden>편집기 종료</button><button id="home-button" title="열린 프로젝트를 유지하고 홈으로 이동" hidden data-ui="프로젝트 홈">프로젝트 홈</button><button id="home-guide" aria-haspopup="dialog" data-global-encyclopedia data-ui="백과사전">백과사전</button><button type="button" id="app-language" aria-haspopup="dialog" aria-controls="language-preferences">◎</button><nav id="project-tabs" aria-label="열린 프로젝트"></nav>
 <div id="login"><label><span data-ui="호스트 접속 토큰">호스트 접속 토큰</span> <input id="home-token" type="password" autocomplete="off"></label><button id="home-connect" data-ui="접속">접속</button></div>
 </header>
 <p id="status" role="status"></p>
+<aside id="home-participants" hidden aria-label="작업자">
+  <button id="agent-toggle" hidden aria-controls="agent-panel">에이전트</button>
+  <button id="global-helper-toggle" hidden aria-controls="global-helper-panel">전역 도우미</button>
+  <button id="helper-toggle" hidden aria-controls="helper-panel">프로젝트 도우미</button>
+  <div id="helper-roster"></div>
+  <button id="participants-toggle" hidden aria-controls="participant-panel">프로젝트 멤버</button>
+  <div id="participant-list"></div>
+</aside>
 <main>
 <aside id="agent-panel" hidden aria-label="소유자 AI Agent 연결">
 <strong>AI Agent 연결 · 프로젝트 독립 프로필</strong>
@@ -431,11 +475,11 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 </section>
 <section id="project-view" hidden>
 <div id="project-head"><button id="home-pack-return" hidden>← 팩 목록</button><span id="project-title-icon" aria-hidden="true"></span><button id="project-title" popovertarget="project-menu" aria-controls="project-menu"></button><span id="revision"></span>
-<label>타깃 <select id="run-target"></select></label><label id="mods-label" title="일반 Build/Run 전용 · 공개 연결 정보에 선택을 기록하며 외부 모드를 로드하지 않습니다">모드 <select id="mods-enabled"><option value="false">비허용</option><option value="true">허용</option></select></label><label id="build-profile-label" hidden>빌드 방식 <select id="build-profile" title="일반 Build/Run 전용 · 최종 팩 배포와 구분 · Stage/자료/함수 호출은 별도"><option value="pack">최종 팩 DLL</option><option value="function">개발 함수별 DLL</option></select></label><label id="include-resources-label" hidden><input id="include-resources" type="checkbox"> 확정 자료 포함</label><button id="build">Build</button><button id="run">Run</button><label id="export-layout-label" title="데스크톱 Export 전용 · 외부 모드 로드 없음" hidden>배포 <select id="export-layout"><option value="modular">모듈형 · 팩 DLL</option><option value="fixed">고정형 · 통합 DLL + 필수 데이터</option></select></label><button id="runtime-export" hidden>Export</button><button id="source-export" hidden>소스 패키지 내보내기</button><button id="stage-run" hidden>Stage Run</button><button id="stop" disabled>Stop</button><button id="helper-toggle" hidden>Helper</button><button id="mcp-toggle" hidden>MCP Review</button><button id="resource-toggle">자료</button><button id="scene-experiment-toggle" hidden>Experiment 장면</button><button id="logs-toggle">Logs</button><button id="function-history" hidden>함수 결과</button></div>
+<label>타깃 <select id="run-target"></select></label><label id="mods-label" title="일반 Build/Run 전용 · 공개 연결 정보에 선택을 기록하며 외부 모드를 로드하지 않습니다">모드 <select id="mods-enabled"><option value="false">비허용</option><option value="true">허용</option></select></label><label id="build-profile-label" hidden>빌드 방식 <select id="build-profile" title="일반 Build/Run 전용 · 최종 팩 배포와 구분 · Stage/자료/함수 호출은 별도"><option value="pack">최종 팩 DLL</option><option value="function">개발 함수별 DLL</option></select></label><label id="include-resources-label" hidden><input id="include-resources" type="checkbox"> 확정 자료 포함</label><button id="build">Build</button><button id="run">Run</button><label id="export-layout-label" title="데스크톱 Export 전용 · 외부 모드 로드 없음" hidden>배포 <select id="export-layout"><option value="modular">모듈형 · 팩 DLL</option><option value="fixed">고정형 · 통합 DLL + 필수 데이터</option></select></label><button id="runtime-export" hidden>Export</button><button id="source-export" hidden>소스 패키지 내보내기</button><button id="stage-run" hidden>Stage Run</button><button id="stop" disabled>Stop</button><button id="mcp-toggle" hidden>MCP Review</button><button id="resource-toggle">자료</button><button id="scene-experiment-toggle" hidden>Experiment 장면</button><button id="logs-toggle">Logs</button><button id="function-history" hidden>함수 결과</button></div>
 <div popover="auto" id="project-menu" aria-label="프로젝트">
 <button id="settings-toggle" aria-expanded="false" data-ui="프로젝트 설정">프로젝트 설정</button>
-<button id="participants-toggle" hidden>참여자</button>
-<button hidden id="run-preview" title="편집기 안에서 승인한 실행 화면과 프레임 제어를 확인합니다">편집기 미리보기</button>
+
+<button id="projection-maintain">확정 함수 의미 투영 · 변경분 갱신</button><button hidden id="run-preview" title="편집기 안에서 승인한 실행 화면과 프레임 제어를 확인합니다">편집기 미리보기</button>
 <button id="project-checkpoint-close" title="개인 초안을 보관하고 프로젝트 닫기">초안 보관 후 닫기</button>
 <button id="project-close" title="프로젝트 닫기">프로젝트 나가기</button>
 </div>
@@ -566,7 +610,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <div class="helper-row"><label>참여자 이름 <input id="viewer-label" value="Reader" maxlength="48" autocomplete="off"></label><button id="viewer-issue">읽기 전용 초대 만들기</button></div>
 <div id="viewer-secret" hidden><span id="viewer-for"></span> <button id="viewer-copy">비공개 초대장 복사</button> <button id="viewer-open">참여자로 열기</button></div>
 <p id="viewer-message" role="status"></p><div id="viewer-pending"></div>
-</section><div id="participant-list"></div>
+</section>
 <details id="content-policy"><summary>콘텐츠와 도우미 권한</summary></details>
 <dialog id="policy-manager" aria-label="그룹 권한 관리"><section id="policy-editor"></section></dialog>
 <details id="group-disclosure"><summary>그룹 공개 범위</summary><section id="group-editor"></section></details>
@@ -614,12 +658,12 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <div class="helper-row"><label>제안 <select id="mcp-proposals"></select></label><button id="mcp-review-open">선택 제안 검토</button></div>
 <div id="mcp-review-host"></div>
 </aside>
-<aside id="helper-panel" hidden aria-label="Helper 감독">
-<strong>Helper · 로컬 감독</strong> <button id="helper-panel-close">닫기</button><p>기본 대화와 진단은 로컬 모의 제공자를 사용합니다. 외부 클라이언트는 별도로 연결하세요.</p>
+<aside id="helper-panel" hidden aria-label="프로젝트 도우미">
+<button id="helper-panel-close" aria-label="도우미 창 닫기">×</button>
 <label><input id="helper-character-display" type="checkbox" checked> 도우미 캐릭터 표현 표시</label>
-<button id="helper-start">로컬 감독 시작 / 재열기</button> <span id="helper-status"></span>
-<div id="helper-roster"></div>
-<section aria-label="선택한 Helper 대화"><strong id="helper-chat-name"></strong><div id="helper-chat-history" aria-live="polite"></div>
+<button id="helper-start">프로젝트 도우미 시작</button> <span id="helper-status"></span>
+
+<section aria-label="선택한 Helper 대화"><strong id="helper-chat-name"></strong><span id="helper-speciality"></span><div id="helper-chat-history" aria-live="polite"></div>
 <textarea id="helper-chat-input" maxlength="512" aria-label="Helper 메시지"></textarea><button id="helper-chat-send" disabled>보내기</button><button type="button" id="helper-chat-pin" aria-pressed="false" disabled>고정</button><button id="helper-chat-cancel" hidden>응답 중단</button><span id="helper-chat-status" role="status"></span>
 <details id="channel" hidden><summary>외부 MCP 클라이언트 연결</summary>
 <p>직접 로그인한 클라이언트에서 로컬 Confectory를 선택하세요. 로그인은 선택한 CLI에서 직접 진행합니다. 연결은 선택한 시간 동안 한 Helper와 한 프로젝트에만 유효합니다.</p>
@@ -681,29 +725,25 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <button id="channel-review" hidden>제안 검토 열기</button><button id="channel-detach" hidden>기존 클라이언트 중지 후 다시 연결</button><button id="channel-close" hidden>요청 취소 및 연결 해제</button></details>
 <div id="chat-tool" aria-label="선택한 Helper의 개인 도구" hidden></div>
 <div id="tool-library" hidden></div></section>
-<section id="chief-management" hidden><strong>주 도우미의 작업</strong>
-<div id="chief-status"></div><button id="chief-end">현재 감독 연결 종료 확인</button>
-<button id="chief-return">기존 주 도우미에게 감독 반환</button><div id="chief-pending"></div></section>
-<details id="helper-diagnostics"><summary>감독 및 작업 관리 · 진단</summary><div id="helper-tasks"></div><details><summary>메인 Helper 지시 기록</summary><div id="helper-orders"></div></details>
+<details id="helper-operations"><summary>작업 및 프로젝트 기억</summary>
 <div class="helper-row">
-<label>명령 <select id="helper-action"><option value="recruit">Helper 모집</option><option value="assign">작업 배정</option><option value="assign-proposal">기존 스칼라 변경 작업</option><option value="assign-source">함수 본문 및 공개 투영</option><option value="assign-compound">복합 셀 전체 제거 작업</option><option value="assign-group">독립 속성 묶음 변경 작업</option><option value="start">Worker 실행</option><option value="release">모의 제공자 완료 허용</option><option value="refresh">상태 갱신</option><option value="verify">진단 결과 검토 · 승인</option><option value="verify-proposal">확정 변경으로 작업 검증</option><option value="reject">결과 검토 · 반려</option><option value="cancel">작업 취소</option><option value="detach">감독자 상태</option><option value="recover">임시 감독자 인계</option><option value="handoff">원래 감독자 인계</option><option value="talk">Helper 대화</option><option value="context">Helper 프로젝트 기억 열기</option><option value="remember-project">프로젝트 기억 추가</option><option value="augment">Augment 권한 확인</option><option value="augment-open">Augment 범위 열기</option><option value="augment-reroll">Augment 다시 제안</option><option value="augment-select">Augment 선택 · Task</option><option value="augment-skip">Augment 건너뛰기</option><option value="close">감독 세션 닫기</option></select></label>
-<label>Helper <input id="helper-actor" value="chief" list="helper-ids"></label><datalist id="helper-ids"></datalist>
-<label>팀 <input id="helper-team" list="helper-ids"></label>
-<label>작업 ID <input id="helper-task" list="helper-task-ids"></label><datalist id="helper-task-ids"></datalist>
-<label>감독 epoch <input id="helper-epoch" type="number" min="0" value="0"></label>
-<label>인계 Helper / 기억 ID <input id="helper-other" list="helper-ids"></label>
-<label>목표 / 대화 / 상태 / 성격 <input id="helper-text" maxlength="1024"></label>
+<label>작업 <select id="helper-action">
+<option value="assign">작업 배정</option><option value="recruit">도우미 추가</option>
+<option value="remember-project">프로젝트 기억 추가</option><option value="close">프로젝트 도우미 종료</option></select></label>
+<label>도우미 이름 <input id="helper-team" maxlength="64"></label>
+<label>작업 이름 <input id="helper-task" maxlength="64"></label>
+<label>기억 이름 <input id="helper-other" maxlength="64"></label>
+<label><span id="helper-prompt"></span> <input id="helper-text" maxlength="1024"></label>
 <label>전문분야 <input id="helper-extra" maxlength="128"></label>
 <fieldset><legend>Worker 탐색 시작점 · 선택 사항</legend>
 <button id="helper-entry-use">Finder 선택을 추천</button><button id="helper-entry-clear">추천 해제</button>
 <label><input type="checkbox" id="helper-entry-watch"> 추천 대신 공개 계약 추적 (기능·분류·개념) · 담당 도우미에게 작업 ID와 변경·겹침 대상 ID만 알림</label>
 <div id="helper-entry-list" role="status"></div>
 <small>추천은 다음 배정의 탐색 안내입니다. 실제 변경 대상이나 권한을 지정하지 않습니다.</small></fieldset>
-<label>대상 객체 ID <input id="helper-target" maxlength="512"></label><label>기본 필드 <input id="helper-field" maxlength="128"></label>
-<label>묶음 대상 (한 줄에 객체 ID | 속성)<textarea id="helper-targets" maxlength="5120"></textarea></label><button id="helper-send" disabled>실행</button><button id="worker-review-diagnostic">지정 작업 ID 검토</button></div>
-<p id="helper-conversation"></p><div id="helper-context"></div></details><button id="projection-maintain">확정 함수 의미 투영 · 변경분 갱신</button><p id="projection-maintain-status"></p>
-<div class="helper-row"><label>검토 대기 작업 <select id="helper-review-task"></select></label><button id="worker-review-open">선택 작업 결과 검토</button></div>
-<div class="helper-row"><button id="node-return" hidden>원래 셀로 돌아가기</button><span role="status" tabindex="-1" id="node-navigation-status"></span></div>
+<button id="helper-send" disabled>적용</button></div>
+<section id="chief-management" hidden><strong>주 도우미의 작업</strong>
+<div id="chief-status"></div><button id="chief-end">현재 감독 연결 종료 확인</button>
+<button id="chief-return">기존 주 도우미에게 감독 반환</button></section>
 <section id="augment-panel" hidden aria-label="메인 Helper의 제안">
 <strong>Augment · 메인 Helper</strong>
 <div class="helper-row"><select id="augment-scope" aria-label="제안할 속성 또는 배정할 Blueprint 셀"></select><button id="augment-open">범위 열기</button></div>
@@ -728,6 +768,11 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 </div>
 <strong>배정 및 구현 검토</strong><div id="augment-tasks"></div>
 </section>
+<div id="helper-context"></div><div id="helper-tasks"></div>
+<details><summary>주 도우미의 지시 기록</summary><div id="helper-orders"></div></details>
+</details>
+<div class="helper-row"><label>검토 대기 작업 <select id="helper-review-task"></select></label><button id="worker-review-open">선택 작업 결과 검토</button></div>
+<div class="helper-row"><button id="node-return" hidden>원래 셀로 돌아가기</button><span role="status" tabindex="-1" id="node-navigation-status"></span></div>
 <div id="worker-review" hidden><strong id="worker-review-title"></strong><p id="worker-before"></p><p id="worker-after"></p><div id="worker-group-review"></div><p id="worker-review-status"></p>
 <button id="worker-approve">변경 승인 · 협업 제안</button><button id="worker-reject">변경 반려</button></div>
 </aside>
@@ -1667,14 +1712,14 @@ function showHome(){
   releaseIconUrls(projectTitleIconUrls);$('project-title-icon').replaceChildren();
   clearRunOutput();
   clearFinderPreview();clearResourceImage();clearResourceSound();clearResourcePDF();clearResourceOffice();
-  closeHelperHover();if(selected&&helperFormEditor===selected&&editors.has(selected))editors.get(selected).helperDiagnosticsOpen=$('helper-diagnostics').open;clearAgentConsent();selected=null;notifyProjectVisibility();renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
+  closeHelperHover();clearAgentConsent();selected=null;renderPeople(null);notifyProjectVisibility();renderAgentStatus();statusEpoch++;clearTimeout(statusTimer);$('project-view').hidden=true;$('catalog').hidden=false;renderCatalog();renderTabs();
 }
 function showProject(id){
   $('project-menu').hidePopover();
   const editor=editors.get(id);if(!editor)return;
   homePacks.close();
   if(selected!==id){suspendPreview();settingsTabs.leave();resourceDocuments.leave();closeResourceMenu();clearRunOutput()}
-  closeHelperHover();if(selected&&helperFormEditor===selected&&editors.has(selected))editors.get(selected).helperDiagnosticsOpen=$('helper-diagnostics').open;clearAgentConsent();selected=id;notifyProjectVisibility();renderAgentStatus();editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
+  closeHelperHover();clearAgentConsent();selected=id;notifyProjectVisibility();renderAgentStatus();editor.jobEpoch++;statusEpoch++;clearTimeout(statusTimer);$('catalog').hidden=true;$('project-view').hidden=false;
   for(const row of editors.values())row.frame.hidden=row.id!==id;
   renderProjectTitle(editor);$('logs').hidden=!editor.logs;renderSettings(editor);
   renderTabs();remember(id);renderProject(editor);resumePreview(editor);refreshStatus(id,statusEpoch);
@@ -1688,7 +1733,7 @@ async function openProject(id,fromPacks=false){
   try{
     const result=await request('/home/open',{id});
     const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
-    const editor={id,label:project.label,frame,info:result.info,jobs:[],logs:false,settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:{},helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
+    const editor={id,label:project.label,frame,info:result.info,jobs:[],logs:false,settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
     frame.onload=()=>{frame.removeAttribute('data-flow-dialog');frame.contentWindow.postMessage({kind:'home-connect',id,token:result.token},location.origin)};
     frame.src='/project/'+encodeURIComponent(id)+'/';
     editors.set(id,editor);$('editor-frames').append(frame);project.available=true;showProject(id);if(fromPacks)$('home-pack-return').hidden=false;status('편집기 연결 중…');
@@ -1846,6 +1891,7 @@ async function refreshStatus(id,epoch){
     checkResourceStamp(editor,result.resourceRevision);
     editor.playerAvailable=editor.frameEnabled&&result.info.playerAvailable===true;
     if(runOutput?.project===id)runOutput.awaitObservation=false;
+    editor.contacts=result.contacts;
     if(editor.participantsOpen&&!editor.participantSending){
       const participantEpoch=editor.participantEpoch,participants=await request('/home/participants?id='+encodeURIComponent(id));
       if(selected!==id||epoch!==statusEpoch||editor.jobEpoch!==generation)return;
@@ -2628,7 +2674,7 @@ function memberRole(m){
 }
 function memberCaption(member){
   const name=member.id.replace(/-[0-9A-F]{12}$/,'');
-  const peers=editors.get(selected)?.participants?.members||[];
+  const editor=editors.get(selected),peers=(editor?.participantsOpen?editor.participants?.members:editor?.contacts)||[];
   return peers.some(other=>other.id!==member.id&&other.id.replace(/-[0-9A-F]{12}$/,'')===name&&!other.revoked)?
     name+' · '+member.id.slice(-6):name;
 }
@@ -2642,11 +2688,11 @@ function positionProfileCard(anchor,card){
   card.hidden=false;
   if(card.showPopover&&!card.matches(':popover-open')){card.popover='manual';card.showPopover()}
   const rect=anchor.getBoundingClientRect(),width=card.offsetWidth,height=card.offsetHeight;
-  const side=anchor.closest('#helper-panel,#participant-panel')?.getBoundingClientRect()||rect;
+  const side=anchor.closest('#home-participants')?.getBoundingClientRect()||rect;
   let left=side.right+width+12>innerWidth?side.left-width-12:side.right+12;
   if(left<8&&rect.right+width+16<=innerWidth)left=rect.right+8;
   card.style.left=Math.max(8,Math.min(left,innerWidth-width-8))+'px';
-  card.style.top=Math.max(8,Math.min(rect.top,innerHeight-height-8))+'px';
+  card.style.top=Math.max(8,Math.min(innerWidth<1100?rect.bottom+6:rect.top,innerHeight-height-8))+'px';
 }
 let helperCharacterDisplay=true;
 try{helperCharacterDisplay=localStorage.getItem('confectory-helper-character-display-v1')!=='off'}catch{}
@@ -2654,6 +2700,7 @@ $('helper-character-display').checked=helperCharacterDisplay;
 $('helper-character-display').onchange=()=>{
   helperCharacterDisplay=$('helper-character-display').checked;closeHelperHover();
   for(const e of editors.values())if(e.ready)publishHelperAssignments(e);
+  const editor=editors.get(selected);if(editor?.helperOpen)renderHelperChat(editor);
   try{localStorage.setItem('confectory-helper-character-display-v1',helperCharacterDisplay?'on':'off')}catch{}
 };
 // One observed WorkerTasks assignment per live task. Ownership stays with
@@ -2671,7 +2718,7 @@ function showHelperHover(editor,anchor,profile,tasks,rt){
   $('helper-profile-hover').setAttribute('role','group');
   const leases=rt.leases;
   function current(task){
-    if(editors.get(selected)!==editor||!editor.helperOpen||!editor.localSupervision||editor.helperState?.state!=='ready'||helperHoverAnchor!==anchor)return;
+    if(editors.get(selected)!==editor||!anchor.isConnected||!editor.localSupervision||editor.helperState?.state!=='ready'||helperHoverAnchor!==anchor)return;
     const now=editor.helperState.runtime;
     return liveWorkerTasks(now).find(t=>t.task===task.task&&t.worker===task.worker&&workerCard(now,t)===profile.helper);
   }
@@ -2687,10 +2734,10 @@ function showHelperHover(editor,anchor,profile,tasks,rt){
     place.textContent=info.room?'현재 위치 · '+info.room:'3D 작업실';
     const visit=button(info.following?'다시 맞추기':'따라가기',async()=>{
       if(!row.isConnected||helperHoverAnchor!==anchor||editors.get(selected)!==editor||
-         !editor.localSupervision||!editor.helperOpen||!editor.ready||
+         !editor.localSupervision||!editor.ready||
          (task&&!current(task))||!view.officeActorStatus?.(helper,worker))return;
       closeHelperHover();
-      $('helper-panel-close').click();
+      if(editor.helperOpen)$('helper-panel-close').click();
       if(!await view.visitOfficeActor(helper,worker)&&editors.get(selected)===editor)
         $('helper-status').textContent='현재 위치로 이동할 수 없습니다.';
     });
@@ -2731,6 +2778,7 @@ function showHelperHover(editor,anchor,profile,tasks,rt){
             const live=current(task);
             if(!live||!reviewableWorker(live)||editor.helperState.pending!==null||editor.helperSending)return;
             closeHelperHover();
+            if(!editor.helperOpen)openHelperCard(editor,profile.helper,false);
             editor.helperReviewTask=$('helper-review-task').value=task.task;
             void openWorkerReview(task.task);
           });
@@ -3530,9 +3578,11 @@ $('helper-chat-pin').onclick=()=>{const editor=editors.get(selected);if(editor)p
 function renderHelperChat(editor){
   helperCompanions.update();reflectPin(editor);
   const rt=editor.helperState?.runtime,actor=editor.helperSelected;
-  $('helper-chat-name').textContent=actor;
+  const profile=rt?.helpers.find(h=>h.helper===actor);
+  $('helper-chat-name').textContent=profile?.name||actor;
+  $('helper-speciality').textContent=[actor==='chief'?'주 도우미':'도우미',profile?.speciality,helperCharacterDisplay&&profile?.personality].filter(Boolean).join(' · ');
   const input=$('helper-chat-input'),key=editor.id+':'+actor;
-  if(input.dataset.owner!==key){input.dataset.owner=key;input.value=editor.helperChatDrafts.get(actor)||''}
+  if(input.ownerEditor!==editor||input.dataset.owner!==key){input.ownerEditor=editor;input.dataset.owner=key;input.value=editor.helperChatDrafts.get(actor)||''}
   const ready=editor.helperState?.state==='ready'&&editor.helperState.pending===null&&!editor.helperSending&&rt?.helpers.some(h=>h.helper===actor);
   $('helper-chat-send').disabled=!ready||!input.value.trim();renderChannel(editor,ready);
   const turn=editor.helperState?.chatTurn;
@@ -3572,9 +3622,19 @@ async function sendLocalTalk(editor,actor,text){
     editor.helperChatPending={actor,text,sequence:receipt.sequence};editor.helperChatStatus='응답 대기';
   });
 };
-function selectHelper(editor,actor){
+function openHelperCard(editor,actor,load=true){
+  if(!mayPinOwner(editor,actor)||selected!==editor.id||!editor.ready)return;
+  closeHelperHover();
+  if(load&&helperCompanions.focus(companionKey(editor,actor)))return;
+  editor.helperOpen=true;
+  editor.participantsOpen=false;editor.resourceOpen=false;editor.mcpOpen=false;renderResources(editor);
+  selectHelper(editor,actor,load);
+  $('helper-panel').scrollTop=0;
+  $('helper-chat-input').focus({preventScroll:true});
+}
+function selectHelper(editor,actor,load=true){
   editor.helperSelected=actor;editor.helperUnread.delete(actor);updateTabJobs();renderLocalPanels(editor);
-  if(!editor.helperContexts.has(actor)){
+  if(load&&!editor.helperContexts.has(actor)){
     if(editor.helperState?.state==='ready'&&editor.helperState.pending===null&&!editor.helperSending)void sendHelperCommand(editor,{action:'context',actor});
     else editor.helperContextWanted=actor;
   }
@@ -3589,7 +3649,7 @@ function publishHelperAssignments(editor){
       const plan=task.specification.blueprintNode,from=editor.originCell;
       if(plan&&from?.id===id&&from.field===field&&from.assignmentHash===plan.assignmentHash&&from.version===plan.sourceRevision)
         routes.set(task.task,from.placement);
-      assignments.push({id,field,helper:task.ownerHelper,status:task.status,controller:workerSupervisor(rt,task),
+      assignments.push({id,field,assignment:task.task,helper:task.ownerHelper,status:task.status,controller:workerSupervisor(rt,task),
         // Only the existing local supervisor's task card may provide display text.
         ...(editor.localSupervision&&plan?{nodeTask:task.task,
           version:plan.sourceRevision,assignmentHash:plan.assignmentHash,placement:routes.get(task.task)}:{}),
@@ -3609,15 +3669,42 @@ function publishHelperAssignments(editor){
   if(editor.officeObservationKey!==officeKey&&editor.ready){editor.officeObservationKey=officeKey;editor.frame.contentWindow.postMessage({kind:'home-workspace-observation',id:editor.id,observation,characters:helperCharacterDisplay},location.origin)}
 }
 
-$('helper-diagnostics').ontoggle=()=>{const editor=editors.get(selected);if(editor&&helperFormEditor===editor.id)editor.helperDiagnosticsOpen=$('helper-diagnostics').open};
 $('helper-review-task').onchange=()=>{const editor=editors.get(selected);if(editor)editor.helperReviewTask=$('helper-review-task').value};
-const helperFields=['action','actor','team','task','epoch','other','text','extra','target','field','targets'];
+const helperFields=['action','team','task','other','text','extra'];
+function operationDraft(editor){return editor.helperDrafts[editor.helperSelected]??=Object.create(null)}
+function renderOperations(editor,rt){
+  const actor=editor.helperSelected,form=$('helper-operations');
+  form.hidden=!rt;
+  if(!rt){helperFormEditor=null;return}
+  const draft=operationDraft(editor);
+  if(helperFormEditor!==draft){
+    helperFormEditor=draft;form.open=!!draft.open||(actor==='chief'&&!!editor.originCell);
+    for(const name of helperFields)$('helper-'+name).value=draft[name]??(name==='action'?'assign':'');
+  }
+  const action=$('helper-action').value;
+  const goal=draft['text/'+action]||'';
+  if($('helper-text').value!==goal)$('helper-text').value=goal;
+  const chief=actor==='chief';
+  for(const opt of $('helper-action').options)opt.disabled=!chief&&['recruit','close'].includes(opt.value);
+  for(const [key,visible] of Object.entries({team:action==='recruit',task:action==='assign',other:action==='remember-project',text:action!=='close',extra:action==='recruit'}))
+    $('helper-'+key).closest('label').hidden=!visible;
+  $('helper-prompt').textContent=action==='recruit'?'성격':action==='assign'?'목표':'기억할 내용';
+  $('helper-entry-use').closest('fieldset').hidden=action!=='assign';
+  $('helper-send').textContent=$('helper-action').selectedOptions[0]?.textContent||'적용';
+}
+$('helper-operations').ontoggle=()=>{if(helperFormEditor)helperFormEditor.open=$('helper-operations').open};
 for(const name of helperFields){
   const field=$('helper-'+name);
-  const remember=()=>{const editor=editors.get(selected);if(editor?.helperOpen)editor.helperDrafts[name]=field.value};
+  const remember=()=>{
+    const editor=editors.get(selected);
+    if(!editor?.helperOpen||!helperFormEditor)return;
+    helperFormEditor[name==='text'?'text/'+$('helper-action').value:name]=field.value;
+    if(name==='action')renderOperations(editor,editor.helperState?.runtime);
+  };
   field.addEventListener('input',remember);field.addEventListener('change',remember);
 }
 function positionLocalPanels(){
+  document.documentElement.style.setProperty('--people-top',Math.max(0,$('status').getBoundingClientRect().bottom,document.querySelector('body>header').getBoundingClientRect().bottom)+'px');
   const top=Math.max(8,Math.min(innerHeight-120,$('project-head').getBoundingClientRect().bottom+6));
   document.documentElement.style.setProperty('--local-panel-top',top+'px');
   // Leave the entire tab strip reachable even when the list spans most of the window.
@@ -3625,9 +3712,10 @@ function positionLocalPanels(){
   const resourceTop=strip.hidden?top:Math.max(top,Math.min(innerHeight-120,strip.getBoundingClientRect().bottom+6));
   $('resource-panel').style.setProperty('--local-panel-top',resourceTop+'px');
 }
+$('home-participants').addEventListener('scroll',closeHelperHover);
 window.addEventListener('resize',positionLocalPanels);window.addEventListener('scroll',positionLocalPanels,{passive:true});
 const panelLayout=new ResizeObserver(positionLocalPanels);
-for(const id of ['agent-panel','project-head','status','resource-tabs'])panelLayout.observe($(id));
+for(const id of ['agent-panel','project-head','status','resource-tabs','home-participants'])panelLayout.observe($(id));
 function selectParticipant(editor,member){
   editor.participantSelected=member.id;editor.participantPreview=null;editor.participantResult='';renderParticipantControl(editor);
 }
@@ -5765,14 +5853,13 @@ $('resource-content-save').onclick=async()=>{
 function renderChiefWork(editor,state,rt){
   const lease=rt?.leases?.chief,box=$('chief-management');
   box.hidden=!lease;
-  const list=$('chief-pending');
   if(!lease){box.dataset.render='';return;}
   const actor=lease.controller,epoch=lease.epoch,team='chief',tasks=rt.tasks.filter(t=>t.ownerHelper===team);
   const busy=state.pending!==null||!!editor.helperSending;
   const key=JSON.stringify([editor.id,lease,busy,editor.channel?.actor,editor.channel?.bound,editor.channel?.suggestedTask,
     tasks.map(t=>[t.worker,t.status,t.specification.goal])]);
   if(box.dataset.render===key)return;
-  box.dataset.render=key;list.replaceChildren();
+  box.dataset.render=key;
   $('chief-status').textContent=(lease.connected?'감독 '+actor:'종료 확인됨 · 후임 도우미를 선택해 새 채널에서 인수를 요청하세요')+
     ' · 검증 완료 '+tasks.filter(t=>t.status==='completed').length+' / '+tasks.length;
   const act=(action,task,extra={})=>sendHelperCommand(editor,{action,actor,team,epoch,task,...extra});
@@ -5783,67 +5870,63 @@ function renderChiefWork(editor,state,rt){
   end.onclick=()=>act('detach','',{text:'ended'});
   give.disabled=busy||!!editor.channel;
   give.onclick=()=>act('handoff','',{other:team});
-  for(const t of tasks){
-    if(['completed','cancelled'].includes(t.status))continue;
-    const row=document.createElement('div');
-    row.textContent=t.specification.goal+' · '+t.task+' · '+t.status+' ';
-    if(editor.channel?.bound&&editor.channel.actor===actor&&editor.channel.suggestedTask===t.task)row.prepend('도우미 요청 · ');
-    if(lease.connected&&!t.specification.bindingEdit&&!t.specification.augment&&!t.specification.blueprintNode){
-      const action=t.status==='ready'?'start':t.status==='running'?'release':
-        t.status==='awaiting-verification'&&!t.specification.workerTarget&&!t.specification.workerTargets?'verify':null;
-      if(action){
-        const b=button(({start:'실행 승인',release:'실행 계속',verify:'결과 검증'})[action],()=>act(action,t.task));
-        b.disabled=busy;b.dataset.chiefTask=t.task;b.dataset.step=action;row.append(b);
-      }
-    }
-    list.append(row);
-  }
 }
-function renderLocalPanels(editor){
-  helperCompanions.update();
-  positionLocalPanels();
-  $('participants-toggle').hidden=!editor.participantsAvailable;$('helper-toggle').hidden=!editor.localSupervision;$('mcp-toggle').hidden=!editor.mcpAvailable;$('mcp-panel').hidden=!editor.mcpOpen;
-  if(!editor.participantsOpen||$('policy-editor').editor!==editor)$('policy-manager').close();
-  viewerInvites.paint(editor);$('participant-panel').hidden=!editor.participantsOpen;$('helper-panel').hidden=!editor.helperOpen;
-  if(editor.participantsOpen){
-    const info=editor.participants||{};
-    const row=m=>{const node=document.createElement('div');node.textContent=memberCaption(m)+' · '+memberRole(m)+(m.revoked?' · 회수됨':m.connected?' · 접속':'');return node};
-    const roster=$('participant-list'),key=JSON.stringify([editor.id,info.members||[]]);
+function taskActions(editor,rt,t,node){
+  if(['completed','cancelled'].includes(t.status))return;
+  const team=t.ownerHelper,lease=rt.leases[team],actor=lease?.controller;
+  if(!lease?.connected||t.specification.bindingEdit||t.specification.augment||t.specification.blueprintNode)return;
+  if(editor.channel?.bound&&editor.channel.actor===actor&&editor.channel.suggestedTask===t.task)node.prepend('도우미 요청 · ');
+  const add=(action,label)=>{
+    const control=button(label,()=>{
+      if(!node.isConnected||editors.get(selected)!==editor)return;
+      const live=editor.helperState?.runtime;
+      if(!live?.tasks.some(row=>row.task===t.task&&row.status===t.status&&row.ownerHelper===team)||
+         live.leases[team]?.controller!==actor||live.leases[team]?.epoch!==lease.epoch||!live.leases[team].connected)return;
+      return sendHelperCommand(editor,{action,actor,team,epoch:lease.epoch,task:t.task});
+    });
+    control.disabled=editor.helperState.pending!==null||!!editor.helperSending;
+    control.dataset.chiefTask=t.task;control.dataset.step=action;node.append(control);
+  };
+  if(t.status==='ready')add('start','실행 승인');
+  if(t.status==='running')add('release','로컬 결과 받기');
+  if(t.status==='awaiting-verification'&&!reviewableWorker(t))add('verify','결과 검증');
+  if(t.status==='ready'||t.status==='running')add('cancel','작업 취소');
+}
+function renderPeople(editor){
+  const side=$('home-participants');
+  $('projection-maintain').hidden=!editor?.localSupervision;
+  $('participants-toggle').hidden=!editor?.participantsAvailable;
+  $('helper-toggle').hidden=!editor?.localSupervision;
+  side.hidden=[...side.querySelectorAll(':scope > button')].every(button=>button.hidden);
+  for(const [key,visible] of [['helper',editor?.helperOpen],['participants',editor?.participantsOpen],
+     ['agent',!$('agent-panel').hidden],['global-helper',!$('global-helper-panel').hidden]])
+    $(key+'-toggle').setAttribute('aria-expanded',String(!!visible));
+  const info=editor?.participantsAvailable&&(editor.participantsOpen?editor.participants:{members:editor.contacts});
+  if(info){
+    const roster=$('participant-list'),key=JSON.stringify([editor.id,(info.members||[]).map(m=>[m.id,m.mode,m.connected,m.revoked,m.roomEnded])]);
     if(roster.dataset.key!==key){roster.dataset.key=key;closeHelperHover();roster.replaceChildren(...(info.members||[]).map(m=>{
-      const tile=button(memberCaption(m)+' · '+memberRole(m)+(m.revoked?' · 회수됨':m.roomEnded?' · 연결 종료':''),()=>{closeHelperHover();selectParticipant(editor,m)});tile.className='helper-tile';tile.dataset.participantId=m.id;
+      const tile=button(memberCaption(m)+' · '+memberRole(m)+(m.revoked?' · 회수됨':m.roomEnded?' · 연결 종료':''),()=>{closeHelperHover();if(!editor.participantsOpen){editor.participantSelected=m.id;editor.participantPreview=null;editor.participantResult='';$('participants-toggle').click()}else selectParticipant(editor,m)});tile.className='helper-tile';tile.dataset.participantId=m.id;
       const dot=document.createElement('span');dot.className='worker-dot';dot.dataset.tone=m.revoked?'error':m.connected?'done':'waiting';dot.textContent='●';dot.title=m.revoked?'회수됨':m.connected?'접속':'오프라인';tile.prepend(dot);
       tile.onmouseenter=tile.onfocus=()=>showParticipantHover(tile,m);tile.onmouseleave=tile.onblur=leaveHelperHover;return tile;
     }))}
-    renderParticipantControl(editor);
-    if($('policy-editor').editor!==editor){
-      $('policy-editor').editor=editor;$('policy-editor').replaceChildren();$('content-policy').open=false;
-    }
-    renderDisclosure(editor);
-    $('participant-audit').replaceChildren(...(info.audit||[]).map(m=>{const node=row(m);node.prepend('r'+m.revision+' · ');return node}));
+  }else{
+    const list=$('participant-list');
+    if(list.dataset.key){list.replaceChildren();delete list.dataset.key}
   }
-  if(editor.mcpOpen){renderMcpPanel(editor);renderWorkerReview(editor)}
-  if(!editor.mcpState?.allowActions){editor.chatControls?.clear();editor.chatTool=null}
-  if(!editor.helperOpen)editor.chatTool=null;
-  renderChatTool(editor);
-  if(!editor.helperOpen)return;
-  renderWorkerReview(editor);
-  if(helperFormEditor!==editor.id){
-    helperFormEditor=editor.id;$('helper-diagnostics').open=!!editor.helperDiagnosticsOpen;const defaults={action:'recruit',actor:'chief',epoch:'0'};
-    for(const name of helperFields)$('helper-'+name).value=editor.helperDrafts[name]??defaults[name]??'';
-  }
-  renderRecommendedEntries(editor);
-  const value=editor.helperState,rt=value?.state==='ready'?value.runtime:null;
-  $('helper-status').textContent=value?value.state+' · '+(value.provider==='codex-stdio-fixture'?(value.chatReady?'Codex 표준 입출력 모의 대화 · 실계정 미사용':'Codex 모의 대화 · 연결 승인 필요'):rt?.reason||value.message):'시작 전';
-  $('helper-start').disabled=!!value&&!['closed','failed'].includes(value.state);
-  $('helper-send').disabled=!(value?.state==='ready'&&value.pending===null&&!editor.helperSending);
-  renderAugment(editor);
-  renderChiefWork(editor,value,rt);
+  const rt=editor?.localSupervision&&editor.helperState?.state==='ready'&&editor.helperState.runtime;
   if(rt){
-    const rosterKey=JSON.stringify([editor.id,rt.helpers,rt.tasks.map(t=>[t.ownerHelper,t.task,t.worker,t.status,t.specification.goal,workerTaskTargets(t)]),rt.leases,editor.helperSelected,[...editor.helperUnread]]);
-    if(helperRosterKey!==rosterKey){helperRosterKey=rosterKey;closeHelperHover();
+    const rosterKey=JSON.stringify([editor.id,rt.helpers,rt.tasks.map(t=>[t.ownerHelper,t.task,t.worker,t.status,t.specification.goal,workerTaskTargets(t)]),rt.leases,[...editor.helperUnread]]);
+    if(helperRosterKey!==rosterKey||$('helper-roster').ownerEditor!==editor){
+      $('helper-roster').ownerEditor=editor;helperRosterKey=rosterKey;closeHelperHover();
       $('helper-roster').replaceChildren(...rt.helpers.map(h=>{
         const active=liveWorkerTasks(rt).filter(t=>workerCard(rt,t)===h.helper);
-        const node=button((h.helper==='chief'?'Main · ':'')+h.helper,()=>selectHelper(editor,h.helper));node.dataset.helperId=h.helper;node.ondblclick=()=>pinOwner(editor,h.helper);node.className='helper-tile';node.setAttribute('aria-pressed',String(editor.helperSelected===h.helper));
+        const node=button((h.name||h.helper)+(h.helper==='chief'?' · 주':''),()=>{
+          closeHelperHover();
+          if(helperCompanions.focus(companionKey(editor,h.helper)))return;
+          if(editor.helperOpen&&editor.helperSelected===h.helper)$('helper-panel-close').click();
+          else openHelperCard(editor,h.helper);
+        });
+        node.dataset.helperId=h.helper;node.className='helper-tile';node.setAttribute('aria-controls','helper-panel');
         if(editor.helperUnread.has(h.helper)){const unread=document.createElement('span');unread.dataset.unread='true';unread.textContent='✉';unread.title='새 응답';node.append(unread)}
         for(const t of active){const dot=document.createElement('span');dot.className='worker-dot';dot.dataset.workerTask=t.task;dot.dataset.tone=workerTone(t.status);dot.textContent='●';dot.title=t.specification.goal+' · '+t.status;dot.setAttribute('aria-label',dot.title);node.append(dot)}
         const enter=()=>showHelperHover(editor,node,h,active,rt);node.onmouseenter=enter;node.onfocus=enter;node.onmouseleave=leaveHelperHover;node.onblur=leaveHelperHover;
@@ -5855,11 +5938,63 @@ function renderLocalPanels(editor){
         });return node;
       }));
     }
+    for(const tile of $('helper-roster').children){
+      const on=editor.helperOpen&&editor.helperSelected===tile.dataset.helperId;
+      tile.setAttribute('aria-pressed',String(on));tile.setAttribute('aria-expanded',String(on));
+    }
+  }else if(helperRosterKey){
+    closeHelperHover();helperRosterKey='';$('helper-roster').ownerEditor=null;$('helper-roster').replaceChildren();
+  }
+}
+for(const id of ['agent-panel','global-helper-panel'])
+  new MutationObserver(()=>renderPeople(editors.get(selected))).observe($(id),{attributes:true,attributeFilter:['hidden']});
+function renderLocalPanels(editor){
+  helperCompanions.update();
+  positionLocalPanels();
+  renderPeople(editor);$('mcp-toggle').hidden=!editor.mcpAvailable;$('mcp-panel').hidden=!editor.mcpOpen;
+  if(!editor.participantsOpen||$('policy-editor').editor!==editor)$('policy-manager').close();
+  viewerInvites.paint(editor);$('participant-panel').hidden=!editor.participantsOpen;$('helper-panel').hidden=!editor.helperOpen;
+  if(editor.participantsOpen){
+    const info=editor.participants||{};
+    const row=m=>{const node=document.createElement('div');node.textContent=memberCaption(m)+' · '+memberRole(m)+(m.revoked?' · 회수됨':m.connected?' · 접속':'');return node};
+    renderParticipantControl(editor);
+    if($('policy-editor').editor!==editor){
+      $('policy-editor').editor=editor;$('policy-editor').replaceChildren();$('content-policy').open=false;
+    }
+    renderDisclosure(editor);
+    $('participant-audit').replaceChildren(...(info.audit||[]).map(m=>{const node=row(m);node.prepend('r'+m.revision+' · ');return node}));
+  }
+  if(editor.mcpOpen){renderMcpPanel(editor);renderWorkerReview(editor)}
+  if(!editor.mcpState?.allowActions){editor.chatControls?.clear();editor.chatTool=null}
+  if(!editor.helperOpen)editor.chatTool=null;
+  renderChatTool(editor);
+  if(!editor.helperOpen){
+    $('helper-chat-input').ownerEditor=null;
+    return;
+  }
+  renderWorkerReview(editor);
+  renderRecommendedEntries(editor);
+  const value=editor.helperState,rt=value?.state==='ready'?value.runtime:null;
+  $('helper-status').textContent=rt&&value.provider!=='codex-stdio-fixture'?(rt.accepted===false?rt.reason:'로컬 모의 대화'):value?value.state+' · '+(value.provider==='codex-stdio-fixture'?(value.chatReady?'Codex 표준 입출력 모의 대화 · 실계정 미사용':'Codex 모의 대화 · 연결 승인 필요'):rt?.reason||value.message):'기본 대화는 로컬 모의 제공자를 사용합니다. 외부 클라이언트는 별도 연결합니다.';
+  $('helper-start').hidden=!!rt;
+  $('helper-chat-name').closest('section').hidden=!rt;
+  $('helper-review-task').closest('.helper-row').hidden=!rt?.tasks.some(reviewableWorker);
+  renderOperations(editor,rt);
+  $('helper-start').disabled=!!value&&!['closed','failed'].includes(value.state);
+  $('helper-send').disabled=!(value?.state==='ready'&&value.pending===null&&!editor.helperSending);
+  renderAugment(editor);
+  renderChiefWork(editor,value,rt);
+  if(rt){
     renderHelperChat(editor);
-    $('helper-tasks').replaceChildren(...rt.tasks.map(t=>{
+    const tasks=$('helper-tasks');
+    const taskKey=JSON.stringify([editor.id,rt.tasks,rt.leases,value.taskSignals,value.pending,editor.helperSending,
+      editor.channel?.actor,editor.channel?.bound,editor.channel?.suggestedTask]);
+    if(tasks.renderKey!==taskKey){
+      tasks.renderKey=taskKey;
+      tasks.replaceChildren(...rt.tasks.map(t=>{
       const node=document.createElement('div');node.dataset.taskId=t.task;
       node.textContent=t.specification.goal+' · '+t.status+' · 담당 '+t.ownerHelper+' / 현재 '+(rt.leases[t.ownerHelper]?.controller||'—')+
-        ' · epoch '+(rt.leases[t.ownerHelper]?.epoch??'—')+(t.progress?' · 결과: '+t.progress:'')+(t.verification?' · 검증: '+t.verification:'');
+        (t.progress?' · 결과: '+t.progress:'')+(t.verification?' · 검증: '+t.verification:'');
       for(const entry of t.specification.publicDependencies?.entries||[]){
         const line=document.createElement('div');
         line.textContent='의존 · '+entry.id+(entry.shape.signature?' '+entry.shape.signature:'');node.append(line);
@@ -5873,27 +6008,21 @@ function renderLocalPanels(editor){
         const line=document.createElement('div');line.dataset.taskEntry=entry.id;
         line.textContent='추천 · '+entry.name+' · '+entry.id+(entry.contract?' '+entry.contract.signature:'');node.append(line);
       }
+      taskActions(editor,rt,t,node);
       return node;
-    }));
-    $('helper-ids').replaceChildren(...rt.helpers.map(h=>new Option(h.helper,h.helper)));
-    $('helper-task-ids').replaceChildren(...rt.tasks.map(t=>new Option(t.specification.goal,t.task)));
+      }));
+    }
     const reviewSelect=$('helper-review-task'),reviewable=rt.tasks.filter(reviewableWorker);
     const reviewOptions=reviewable.map(t=>[t.task,t.ownerHelper+' · '+t.specification.goal]);
     const reviewKey=JSON.stringify([editor.id,reviewOptions]);
     if(reviewSelect.dataset.key!==reviewKey){reviewSelect.dataset.key=reviewKey;reviewSelect.replaceChildren(...reviewOptions.map(([id,label])=>new Option(label,id)));reviewSelect.value=reviewable.some(t=>t.task===editor.helperReviewTask)?editor.helperReviewTask:reviewable[0]?.task||'';editor.helperReviewTask=reviewSelect.value}
     $('worker-review-open').disabled=!reviewSelect.value;
     $('helper-orders').replaceChildren(...rt.orders.map(o=>{const node=document.createElement('div');node.textContent=(o.kind||'')+' · '+(o.detail||o.task||'');return node}));
-    $('helper-conversation').textContent=rt.conversation?rt.conversationHelper+' · '+rt.conversation:'';
-    $('helper-context').replaceChildren();
-    if(rt.conversationContext){
-      const caption=document.createElement('p');caption.textContent=rt.conversationContext.helper+' · 현재 프로젝트 기억 (최근 최대 16개)';$('helper-context').append(caption);
-      for(const entry of rt.conversationContext.memory||[]){
-        const line=document.createElement('p');let content=entry.text;
-        if(entry.memoryID.startsWith('chat-'))try{const turn=JSON.parse(entry.text);if(turn.kind==='helper-turn')content='나: '+turn.message+' / Helper: '+turn.reply}catch{}
-        line.textContent=content;$('helper-context').append(line);
-      }
-    }
-  }else{if(helperRosterKey)closeHelperHover();helperRosterKey='';$('helper-roster').replaceChildren();renderHelperChat(editor);$('helper-review-task').replaceChildren();$('helper-review-task').dataset.key='';$('worker-review-open').disabled=true;$('helper-tasks').replaceChildren();$('helper-orders').replaceChildren();$('helper-conversation').textContent='';$('helper-context').replaceChildren()}
+    const memory=(editor.helperContexts.get(editor.helperSelected)?.memory||[]).filter(e=>!e.memoryID.startsWith('chat-'));
+    $('helper-context').replaceChildren(...memory.map(entry=>{
+      const line=document.createElement('p');line.textContent=entry.text;return line;
+    }));
+  }else{renderHelperChat(editor);$('helper-review-task').replaceChildren();$('helper-review-task').dataset.key='';$('worker-review-open').disabled=true;$('helper-tasks').renderKey=null;$('helper-tasks').replaceChildren();$('helper-orders').replaceChildren();$('helper-context').replaceChildren()}
 }
 async function pollHelper(editor){
   if(editor.helperPollBusy||!editor.helperState||editors.get(editor.id)!==editor)return;
@@ -5929,6 +6058,7 @@ async function pollHelper(editor){
       publishHelperAssignments(editor);
     }
     helperCompanions.update();
+    if(selected===editor.id&&!editor.helperOpen)renderPeople(editor);
     if(helperVisible(editor)){
       editor.helperUnread.delete(editor.helperSelected);renderLocalPanels(editor);updateTabJobs();
       void refreshChatTool(editor);
@@ -5963,53 +6093,63 @@ $('helper-start').onclick=async()=>{
   catch(error){status(error.message)}
 };
 function renderRecommendedEntries(editor){
-  const entries=editor.recommendations?.entries||[],view=$('helper-entry-list');
-  view.textContent=editor.recommendationError||(entries.length?'확정 r'+editor.recommendations.revision+' · '+entries.map(e=>e.name+' ('+e.id+')'+(e.signature?' '+e.signature:'')).join(' / '):'지정 없음 · 자유 탐색');
-  $('helper-entry-clear').disabled=!entries.length&&!editor.recommendationError;
+  const draft=operationDraft(editor);
+  const entries=draft.recommendations?.entries||[],view=$('helper-entry-list');
+  view.textContent=draft.recommendationError||(entries.length?'확정 r'+draft.recommendations.revision+' · '+entries.map(e=>e.name+' ('+e.id+')'+(e.signature?' '+e.signature:'')).join(' / '):'지정 없음 · 자유 탐색');
+  $('helper-entry-clear').disabled=!entries.length&&!draft.recommendationError;
   $('helper-entry-use').disabled=!!editor.helperSending;
-  $('helper-entry-watch').checked=!!editor.recommendations?.watch;
+  $('helper-entry-watch').checked=!!draft.recommendations?.watch;
   $('helper-entry-watch').disabled=!!editor.helperSending||!entries.length||entries.some(e=>!['function','category','concept'].includes(e.kind));
 }
 $('helper-entry-watch').onchange=e=>{
-  const choice=editors.get(selected)?.recommendations;
+  const editor=editors.get(selected),choice=editor&&operationDraft(editor).recommendations;
   if(choice&&!e.target.disabled)choice.watch=e.target.checked;
 };
 $('helper-entry-use').onclick=()=>{
   const editor=editors.get(selected);if(!editor?.ready||!editor.localSupervision)return;
+  const draft=operationDraft(editor);
   const entries=editor.frame.contentWindow.recommendedFinderEntries();
   if(!entries.length||entries.length>8||entries.some(e=>!['category','concept','object','schema','enum','module','function','view'].includes(e.kind))){
-    editor.recommendations=null;editor.recommendationError='Finder에서 공개 의미 선언을 1~8개 선택하세요.';
-  }else{editor.recommendations={revision:editor.info.revision,entries};editor.recommendationError=null}
+    draft.recommendations=null;draft.recommendationError='Finder에서 공개 의미 선언을 1~8개 선택하세요.';
+  }else{draft.recommendations={revision:editor.info.revision,entries};draft.recommendationError=null}
   renderRecommendedEntries(editor);
 };
 $('helper-entry-clear').onclick=()=>{
   const editor=editors.get(selected);if(!editor)return;
-  editor.recommendations=null;editor.recommendationError=null;renderRecommendedEntries(editor);
+  const draft=operationDraft(editor);draft.recommendations=null;draft.recommendationError=null;renderRecommendedEntries(editor);
 };
-$('helper-send').onclick=async()=>{
-  const editor=editors.get(selected);if(!editor?.helperState||editor.helperSending)return;editor.helperSending=true;renderLocalPanels(editor);
-  const payload={id:editor.id,expectedSequence:editor.helperState.sequence,action:$('helper-action').value,actor:$('helper-actor').value,team:$('helper-team').value,
-    task:$('helper-task').value,epoch:Number($('helper-epoch').value),other:$('helper-other').value,text:$('helper-text').value,extra:$('helper-extra').value,target:$('helper-target').value,field:$('helper-field').value};
-  if(payload.action==='assign-group')payload.targets=$('helper-targets').value.split(/\r?\n/).filter(line=>line.trim()).map(line=>{const [id,field]=line.split('|');return {id:id?.trim()||'',field:field?.trim()||''}});
-  const entries=editor.recommendations;
-  if(entries&&['assign','assign-source','assign-compound','assign-proposal','assign-group'].includes(payload.action)){
-    payload.entryPoints=entries.entries.map(entry=>entry.id);payload.entryRevision=entries.revision;if(entries.watch)payload.watch=true;
+function sendAssignment(editor,payload){
+  const draft=operationDraft(editor),entries=draft.recommendations;
+  if(entries){
+    payload.entryPoints=entries.entries.map(entry=>entry.id);payload.entryRevision=entries.revision;
+    if(entries.watch)payload.watch=true;
   }
-  try{
-    const result=await request('/home/supervision/command',payload);editor.helperState.pending=result.sequence;
-    if(payload.entryPoints&&editor.recommendations===entries)editor.recommendations=null;
+  return sendHelperCommand(editor,payload,()=>{
+    if(entries&&draft.recommendations===entries)draft.recommendations=null;
+  });
+}
+$('helper-send').onclick=()=>{
+  const editor=editors.get(selected),actor=editor?.helperSelected;
+  if(!editor?.helperOpen||!mayPinOwner(editor,actor))return;
+  const action=$('helper-action').value,text=$('helper-text').value;
+  if(action==='assign'){
+    const lease=editor.helperState.runtime.leases[actor];
+    if(!lease?.connected||lease.controller!==actor)return status('현재 감독자가 맡고 있는 작업입니다.');
+    return sendAssignment(editor,{action,actor,team:actor,epoch:lease.epoch,task:$('helper-task').value,text});
   }
-  catch(error){status(error.message)}
-  finally{editor.helperSending=false;if(selected===editor.id)renderLocalPanels(editor);pollHelper(editor)}
+  if(action==='remember-project')return sendHelperCommand(editor,{action,actor,other:$('helper-other').value,text});
+  if(actor!=='chief')return;
+  if(action==='recruit')return sendHelperCommand(editor,{action,actor,team:$('helper-team').value,text,extra:$('helper-extra').value});
+  if(action==='close')return sendHelperCommand(editor,{action,actor});
 };
-async function maintainProjection(editor,selected){
-  $('projection-maintain-status').textContent='확정 리비전 분석 중';
+async function maintainProjection(editor,selection){
+  status('확정 리비전 분석 중');
   try{
-    const result=await request('/home/projection/maintain',{id:editor.id,selected:selected||null});
-    $('projection-maintain-status').textContent=result.results.length+'개 처리 · '+result.pending.length+'개 대기';
+    const result=await request('/home/projection/maintain',{id:editor.id,selected:selection||null});
+    if(editor.id===selected)status(result.results.length+'개 처리 · '+result.pending.length+'개 대기');
     editor.frame.contentWindow.postMessage({kind:'public-projection-maintained',id:editor.id},location.origin);
     return result;
-  }catch(error){$('projection-maintain-status').textContent=error.message;status(error.message)}
+  }catch(error){if(editor.id===selected)status(error.message)}
 }
 $('projection-maintain').onclick=()=>{const editor=editors.get(selected);if(editor)void maintainProjection(editor,null)};
 function renderAugment(editor){
@@ -6081,13 +6221,8 @@ function renderAugment(editor){
           control.disabled=busy||!lease?.connected||lease.controller!=='chief'||!here;
           control.dataset.implementation=name;line.append(control);
         }
-        if(task.status==='ready'&&plan){
-          if(plan.definition.signature?.return==='int'&&plan.definition.signature.args?.length===0){
-            action('node-work','이 셀 확정 본문만 허용 · 로컬 Worker 정수 상수 +1 제안',()=>sendHelperCommand(editor,{
-              action:'node-work',actor:'chief',epoch:lease.epoch,task:task.task,target:target.id,field:target.field,other:plan.assignmentHash}));
-          }else line.append(' 로컬 제안은 입력 없는 정수 상수 반환 셀만 지원합니다.');
-        }else if(task.status==='ready')action('start','로컬 Worker 변경안 만들기');
-        if(task.status==='running'){
+        if(task.status==='ready'&&!plan)action('start','로컬 Worker 변경안 만들기');
+        if(task.status==='running'&&!plan){
           action('release','로컬 결과 받기');action('refresh','상태 갱신');
         }
         if(task.status==='awaiting-verification'){
@@ -6211,6 +6346,7 @@ function showCellTask(editor,origin){
     '확정 셀만 확인합니다. 미저장 초안은 전달되지 않습니다.';
   publishHelperAssignments(editor);
   closeHelperHover();renderResources(editor);renderLocalPanels(editor);
+  if(ready)$('helper-operations').open=true;
   const line=[...$('augment-tasks').children].find(el=>pending.some(t=>t.task===el.dataset.augmentTask));
   const target=!ready?$('helper-start'):line||$('augment-open');
   target.scrollIntoView({block:'nearest'});target.focus({preventScroll:true});
@@ -6236,11 +6372,13 @@ $('node-return').onclick=()=>{
 function openTaskLocation(editor,object,field,task){
   if(selected!==editor.id||!editor.ready)return;
   const plan=task?.specification.blueprintNode;
-  if(plan){
+  if(plan&&editor.helperOpen){
     return returnTaskCell(editor,{id:object,field,version:plan.sourceRevision,assignmentHash:plan.assignmentHash,
       placement:editor.taskPlacements?.get(task.task)},task);
   }
-  editor.frame.contentWindow.postMessage({kind:'home-worker-location',id:editor.id,object,field},location.origin);
+  if(!task||!liveWorkerTasks(editor.helperState?.runtime).some(t=>t.task===task.task&&workerTaskTargets(t).some(x=>x.id===object&&x.field===field)))return;
+  editor.helperOpen=false;renderLocalPanels(editor);
+  editor.frame.contentWindow.postMessage({kind:'home-worker-location',id:editor.id,object,field,assignment:task.task},location.origin);
 }
 function sendAugment(editor,action,other='',task='',decision=''){
   if(editor?.helperSelected!=='chief'||selected!==editor.id)return;
@@ -7165,7 +7303,7 @@ async function openWorkerReview(task,mcp=false){
     if(editor.workerReview&&!$('worker-review').hidden)$('worker-review').scrollIntoView({block:'nearest'});
   }
 }
-$('worker-review-open').onclick=()=>openWorkerReview($('helper-review-task').value);$('worker-review-diagnostic').onclick=()=>openWorkerReview($('helper-task').value);
+$('worker-review-open').onclick=()=>openWorkerReview($('helper-review-task').value);
 $('worker-approve').onclick=async()=>{
   const editor=editors.get(selected);if(!editor?.workerReview)return;
   try{
@@ -7696,6 +7834,12 @@ window.addEventListener('message',async event=>{
     }
     if(editor.ready&&editor.settingsOpen)editor.frame.contentWindow.postMessage({kind:'home-settings-state',id:editor.id,open:true},location.origin);
     notifyProjectVisibility();publishResolutions(editor);editor.assignmentKey=null;editor.officeObservationKey=null;editor.issueKey=null;editor.jobIssueKey=null;publishHelperAssignments(editor);publishJobIssues(editor);if(selected===editor.id){status(editor.ready?'':'편집기 연결 실패');renderProject(editor)}}
+  if(event.data.kind==='office-helper-chat'&&selected===editor.id&&editor.ready&&editor.localSupervision){
+    const actor=event.data.actor;
+    if(editor.frame.contentWindow.officeActorStatus?.(actor)&&editor.helperState?.runtime?.helpers.some(h=>h.helper===actor&&h.membership?.kind==='project'))
+      openHelperCard(editor,actor);
+    return;
+  }
   if(event.data.kind==='home-issue-log'&&selected===editor.id&&editor.jobs.some(j=>j.id===event.data.job&&j.state==='failed')){
     editor.logs=true;$('logs').hidden=false;renderProject(editor);
     [...$('job-list').children].find(row=>row.dataset.job===event.data.job)?.scrollIntoView({block:'nearest'});
