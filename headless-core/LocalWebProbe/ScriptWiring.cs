@@ -108,6 +108,21 @@ internal sealed partial class TargetCollaborationProbe
                             inspect=new{id=pin.Id,pinField=pin.Field,bindingRevision=journal.Revision}};
                 }
                 foreach(var scope in blueprints.Scopes.Where(scope=>PinScope(role,scope)).OrderBy(scope=>scope.Id,StringComparer.Ordinal)){
+                    var local=scope.Insertion!;
+                    if(blueprints.IsRelocation(local.Relocation.Target)&&blueprints.Available(local.Relocation.Target,journal)&&
+                        MayWrite(new Session("",role),local.Relocation.Target)&&CanReceive(role,local.Relocation.Target)&&
+                        Basis(local.Relocation.Target).All(t=>CanReceive(role,Key(t)))){
+                        var graph=scope.View(journal);
+                        long version=Version(local.Relocation.Target);
+                        foreach(string command in local.RelocationChoices(journal)){
+                            var value=JsonSerializer.SerializeToElement(command);
+                            if(local.Relocation.SequenceContract(value,version,graph) is not {} contract)continue;
+                            var label=BlueprintRelocation.SequenceTitle(value);
+                            if(!Match(scope.Id+" region 지역 함수 "+label+" "+command+" "+contract))continue;
+                            var change=new{id=scope.Id,field=BlueprintRelocation.Field,version=Version(local.Relocation.Target),value};
+                            yield return new{kind="region",id=scope.Id,label,contract,proposal=new{revision=journal.Revision,changes=new[]{change}}};
+                        }
+                    }
                     foreach(var slot in blueprints.Slots(scope.Id,journal).Where(slot=>!journal.Contains(slot.Target)&&
                         slot.Target.FieldId.Length<=128&&MayWrite(new Session("",role),slot.Target)&&CanReceive(role,slot.Target))){
                         foreach(var read in scope.Insertion!.ChoicesAt(slot,id=>FieldVisible(scope.Id,id)&&ActiveEntry(role,id),journal)
@@ -133,7 +148,7 @@ internal sealed partial class TargetCollaborationProbe
             }
             var rows=Hits().Skip(offset).Take(17).ToArray();
             return new{revision=journal.Revision,readOnly,matches=rows.Take(16),next=rows.Length>16?(int?)(offset+16):null,
-                nextStep="Use workspace_inspect with inspect. For script pins choose an option and preview pinValue. Button inputs use preview {name,source} or {name,literal}. Send proposal to workspace_stage for owner review."};
+                nextStep="For region hits use the exact proposal with workspace_stage. For other hits use workspace_inspect with inspect. For script pins choose an option and preview pinValue. Button inputs use preview {name,source} or {name,literal}. Send proposal to workspace_stage for owner review."};
         }
     }
 

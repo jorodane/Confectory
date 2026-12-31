@@ -410,7 +410,7 @@ internal static class OverlayBuild
                     yield return new(new(record.Target,record.Path,record.Key,""),slot.RecordText(record,journal.Get),record);
             foreach(var record in blueprints.InnerRecords())
                 yield return new(new(record.Target,record.Path,record.Key,""),journal.Get(record.Target).Value.GetString()!,record);
-            foreach(var record in blueprints.CopyRecords())
+            foreach(var record in blueprints.CopyRecords().Concat(blueprints.Scopes.Where(s=>blueprints.TargetGraphs.ActiveScope(s.Id)).SelectMany(s=>s.Insertion?.Relocation.Linked??[])))
                 yield return new(new(record.Target,record.Path,record.Key,""),journal.Get(record.Target).Value.GetString()!,record);
         }
     }

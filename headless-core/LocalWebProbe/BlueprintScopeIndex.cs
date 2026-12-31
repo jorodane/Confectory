@@ -17,7 +17,7 @@ internal sealed partial class BlueprintScopeIndex
         public JsonObject View(RevisionJournal journal)
         {
             bool present=Compound is null||journal.Get(ViewTarget).Value.GetBoolean();
-            return Routes?.View()??Insertion?.View(present,journal)??(Compound is null?ObservedBlueprint.ParseObject(Observed!.GraphBytes):Compound.View(present));
+            return Insertion?.Relocation.Active==true?Insertion.View(present,journal):Routes?.View()??Insertion?.View(present,journal)??(Compound is null?ObservedBlueprint.ParseObject(Observed!.GraphBytes):Compound.View(present));
         }
         public long Revision(RevisionJournal journal)=>checked(journal.Get(ViewTarget).Version+(Insertion?.StructuralRevision(journal)??0)+(Routes?.Revision(journal)??0)+PropertyContractVersion);
         public bool Structural=>Insertion?.PrivateStructure==true||!ReadOnlyTopology&&(Compound is not null||Insertion is not null||Routes is not null);
@@ -51,7 +51,7 @@ internal sealed partial class BlueprintScopeIndex
     public bool IsPropertyMigration(RevisionTarget target)
     {
         if(PropertySchema(target) is not { } schema||creation!.MarkerName(target) is not { } key||!creation.IsField(key)||
-            propertyMigration?.Graphs(schema) is not {Length:>0} graphs)return false;
+            propertyMigration?.Graphs(schema) is not {Length:>0} graphs||graphs.Any(id=>scopes[id].Insertion?.Relocation.Active==true))return false;
         if(!creation.IsRemove(key)&&!creation.IsRename(key))return true;
         string field=creation.IsRename(key)?key.Split(':')[2]:key.Split(':')[^1];
         if(!propertyMigration.PrimitiveField(schema,field)||graphs.Any(id=>scopes[id].Routes!.RetainsPropertyField(schema,field)))return false;
@@ -101,13 +101,23 @@ internal sealed partial class BlueprintScopeIndex
             foreach(string id in propertyMigration.Graphs(schema))
             {
                 var scope=scopes[id];var observed=scope.Observed!;
-                if(PropertySchemaMigration.Project(observed,scope.Routes!.View(),edit) is not { } projection)return false;
+                if(scope.Insertion?.Relocation.Active==true||PropertySchemaMigration.Project(observed,scope.Routes!.View(),edit) is not { } projection)return false;
                 var next=observed with{NativePropertyContracts=projection.Contracts};
                 // Existing graph field hashes and code-node definition
                 // stamps must still lower with the exact new descriptor.
                 _=next.Lower(projection.Graph);
                 if(scope.Routes!.RebindPropertyContracts(next,projection.Graph) is not { } routes)return false;
-                updated.Add(id,scope with{Observed=next,Routes=routes,PropertyContractVersion=checked(scope.PropertyContractVersion+1)});
+                // The previous sequence planner captured the old field stamps.
+                // Recreate it only from the newly verified projection. There
+                // is no active history here and the journal retains versions.
+                var insertion=scope.Insertion;
+                if(insertion?.Relocation.SequencesOnly==true){
+                    var refreshed=BlueprintInsertion.AdmitSequences(
+                        next with{GraphBytes=JsonSerializer.SerializeToUtf8Bytes(projection.Graph)},scope.Path!);
+                    refreshed?.Relocation.InheritPresentation(insertion.Relocation);
+                    insertion=refreshed;
+                }
+                updated.Add(id,scope with{Observed=next,Routes=routes,Insertion=insertion,PropertyContractVersion=checked(scope.PropertyContractVersion+1)});
             }
             preparedProperty=(commit.Id,edit,updated);
             return updated.Count!=0;
@@ -177,7 +187,7 @@ internal sealed partial class BlueprintScopeIndex
                 baseline.Reconstruction?.CatalogManifests().First().Manifest.Namespace!=PackPaths.Namespace(compound.ObjectId);
             return new Scope(new(compound.ObjectId,compound.TargetCell),compound.Plain?null:compound,compound.Imported,row.Path,
                 new CompoundTargets(compound.Plain||readOnly?null:compound,byObject[compound.ObjectId]),
-                readOnly?null:compound.Plain?(compound.Imported!.SerialEditable()?BlueprintInsertion.AdmitPlain(compound.Imported,row.Path!,Reserved,nominal):null):
+                readOnly?null:compound.Plain?(compound.Imported!.SerialEditable()?BlueprintInsertion.AdmitPlain(compound.Imported,row.Path!,Reserved,nominal):BlueprintInsertion.AdmitSequences(compound.Imported,row.Path!)):
                     BlueprintInsertion.Admit(compound,baseline.Reconstruction,row.Path),Routes:!readOnly&&compound.Plain?BlueprintRouteEditor.Admit(compound.Imported!,graphPath:row.Path,reserved:Reserved,rootAsync:(CapturedRootAsync.Admit(baseline.Reconstruction,compound.Imported!,closure)??CapturedRootAsync.AdmitPublic(baseline.Reconstruction,compound.Imported!))):null,ReadOnlyTopology:readOnly);
         })
             .ToDictionary(row=>row.Id,StringComparer.Ordinal);
@@ -238,7 +248,13 @@ internal sealed partial class BlueprintScopeIndex
     public BlueprintInsertion? Insertion(RevisionTarget target)=>FindScope(target.ObjectId)?.Insertion;
     public bool CompoundAvailable(RevisionTarget target,Func<RevisionTarget,RevisionValue> get)=>
         FindScope(target.ObjectId)?.Relations.Available(target,get)??true;
-    public bool Available(RevisionTarget target,RevisionJournal journal)=>!DocumentBlocked(target)&&(Document(target) is null||Insertion(target)?.Relocation.Active==false)&&(!CapturedReturns.IsMarker(target)||CapturedReturns.Available(target))&&TargetGraphs.MayWrite(target)&&
+    bool SequenceCompatible(RevisionTarget target)
+    {
+        if(FindScope(target.ObjectId) is not {Insertion.Relocation.SequencesOnly:true,Routes:{} routes} s)return true;
+        if(target==s.Insertion.Relocation.Target)return s.Insertion.MatchesBase(routes.View());
+        return !s.Insertion.Relocation.Active||target.FieldId.StartsWith("node:",StringComparison.Ordinal)||presentationTarget?.Invoke(target)==true;
+    }
+    public bool Available(RevisionTarget target,RevisionJournal journal)=>SequenceCompatible(target)&&!DocumentBlocked(target)&&(Document(target) is null||Insertion(target)?.Relocation.Active==false)&&(!CapturedReturns.IsMarker(target)||CapturedReturns.Available(target))&&TargetGraphs.MayWrite(target)&&
         (!TargetGraphs.Marker(target)||TargetGraphs.Eligible(target,key=>journal.Contains(key)?journal.Get(key):null))&&(Insertion(target)?.Available(target,journal)??true)&&(FindScope(target.ObjectId)?.Routes?.Available(target)??true);
     public bool MixedTopologyBlocked(RevisionTarget target)=>
         Insertion(target) is {Relocation.Active:true} insertion&&insertion.RelocationStructural(target)||
@@ -573,7 +589,7 @@ internal sealed partial class BlueprintScopeIndex
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         pending=null;pendingCopy=null;pendingTargetGraph=null;preparedMigration=null;preparedProperty=null;
-        if(!ValidateDocument(commit,state)||!CapturedReturns.Validate(commit,state)||RootAsync.Any(root=>!root.Validate(commit)))return false;
+        if(commit.Changes.Any(c=>!SequenceCompatible(c.Target))||!ValidateDocument(commit,state)||!CapturedReturns.Validate(commit,state)||RootAsync.Any(root=>!root.Validate(commit)))return false;
         var first=commit.Changes[0];
         if(functions!=null&&FunctionCreation.PublishedGraphs(commit.Changes))
             return functions.Adoption(commit,state)&&functions.FlowPairs(commit.Changes[4..]).All(pair=>
@@ -681,7 +697,9 @@ internal sealed partial class BlueprintScopeIndex
         else if(!presentationOnly&&propertyMigration?.Enabled==true&&
             !commit.Changes.All(change=>propertyMigration.SafeData(change)||propertyData.Contains(change.Target))&&
             !(commit.Changes is [var routeChange]&&FindScope(routeChange.Target.ObjectId)?.Routes is { } routeEditor&&
-              routeEditor.PropertyProjection(routeChange.Target)))propertyMigration.Invalidate();
+              (routeEditor.PropertyProjection(routeChange.Target)||
+               FindScope(routeChange.Target.ObjectId)?.Insertion?.Relocation is {SequencesOnly:true} sequence&&
+               routeChange.Target==sequence.Target)))propertyMigration.Invalidate();
         if(functions?.ConfirmedCallContract(commit) is { } contract)callContracts[contract.Id]=contract.Source;
         if(preparedMigration is { } migration&&migration.Commit==commit.Id)
         {

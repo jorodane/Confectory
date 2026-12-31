@@ -79,7 +79,7 @@ internal sealed class PropertySchemaMigration
             foreach(var kind in local.Where(row=>row.Kind=="enum"))_ = InformationEnums.Generate(kind);
             var graphScopes=scopes.ToDictionary(scope=>scope.Id,StringComparer.Ordinal);
             var published=projection.ToDictionary(row=>row.Id,StringComparer.Ordinal);
-            if(graphScopes.Count==0||graphScopes.Values.Any(scope=>scope.Observed is not {IsPropertyGraph:true}||scope.Routes is null||scope.Insertion is not null||scope.Compound is not null||scope.ReadOnlyTopology))return null;
+            if(graphScopes.Count==0||graphScopes.Values.Any(scope=>scope.Observed is not {IsPropertyGraph:true}||scope.Routes is null||scope.Insertion is {Relocation.SequencesOnly:false}||scope.Compound is not null||scope.ReadOnlyTopology))return null;
             // Every project-owned authored implementation has a direct,
             // captured body. Only positively recognized pure expressions
             // may observe values; they cannot access generated type shape,

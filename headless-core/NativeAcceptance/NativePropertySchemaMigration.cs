@@ -66,6 +66,19 @@ sealed partial class Scenarios
             That(J(beforeGraph["edges"])==J(afterGraph["edges"])&&
                 afterGraph["nodes"]!.AsArray().Where(n=>n!["kind"].S().StartsWith("property",StringComparison.Ordinal))
                     .All(n=>beforeGraph["nodes"]!.AsArray().Single(old=>old!["id"].S()==n!["id"].S())!["fieldContractHash"].S()!=n!["fieldContractHash"].S()),"Native field rename lost edge or failed to rebind hash");
+            // Rebind the lexical definition to the new descriptor. Only
+            // active uses block schema migration, never mere availability.
+            async Task Sequence(string op,string first,string last,string destination){
+                string value=await RelocationChoice(q,graph,op,first,last,destination);
+                await q.Save(graph,"$cell-relocate",value,value);
+            }
+            await Sequence("extract","read","consume","Local_1");
+            await Sequence("invoke","Local_1","consume","exit:done");
+            await q.Wait(Page.State(graph,"$graph")+".saved.graph.nodes.filter(n=>n.kind==='property').length>=2");
+            await Sequence("undo","","","");
+            await Sequence("undo","","","");
+            await q.Wait("JSON.stringify("+Page.State(graph,"$graph")+".saved.graph)==="+J(currentGraph));
+            Console.WriteLine("REGION renamed property contract reused and exact original route restored");
             int schemaVersion=(await p.Eval("windows.get("+J(owner)+").schemas.get('Vitals').version")).I();
             await ProposeRefusal(p,owner,"schema:remove:Vitals:vitality",schemaVersion,409,"property_contract_migration_required");
             await q.Save(other,"bonus","45",45);

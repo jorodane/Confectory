@@ -149,7 +149,7 @@ internal sealed partial class NativePresentation
         sourceSizes.TryAdd(scope.Path!,observed.GraphBytes.Length);
         // Actual installed graph topology is the authority for generated
         // slots and copies; never accept a client-supplied node identity.
-        var graph=scope.Insertion?.PresentationGraph()??scope.Routes?.View()??ObservedBlueprint.ParseObject(observed.GraphBytes);
+        var graph=scope.Insertion?.Relocation.CurrentPresentation()??scope.Routes?.View()??scope.Insertion?.PresentationGraph()??ObservedBlueprint.ParseObject(observed.GraphBytes);
         foreach(var entry in BlueprintTree.Nodes(graph).Where(entry=>EditableNode(entry.Node)).Take(64))
         {
             var target=new RevisionTarget(scope.Id,NodePrefix+entry.Key);

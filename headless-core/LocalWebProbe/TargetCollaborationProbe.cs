@@ -1955,7 +1955,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     if(journal.Contains(target)&&journal.Get(target).Value.ValueKind==JsonValueKind.String)
                         sources[item.Key]=DirectNodeSave.ReplaceSource(item.Value,journal.Get(target).Value.GetString()!);
                 }
-                foreach(var record in scope.Insertion?.Relocation.Copies??[])
+                foreach(var record in scope.Insertion is {} sequence?sequence.Relocation.Copies.Concat(sequence.Relocation.Linked):[])
                     sources[record.Key]=record.Record(journal.Get(record.Target).Value.GetString()!);
                 foreach(var slot in scope.Insertion?.Active(journal)??[])
                     foreach(var record in slot.Records)sources[record.Key]=record.Record(slot.RecordText(record,journal.Get));
@@ -2842,7 +2842,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     {
         var value=insertion.RelocationValue(journal);
         return new {field=BlueprintRelocation.Field,value.Version,value.Value,type=BlueprintRouteEditor.Type,
-            canWrite=canWrite&&insertion.RelocationAllowed(journal),active=insertion.Relocation.Active,choices=insertion.RelocationChoices(journal),
+            canWrite=canWrite&&insertion.RelocationAllowed(journal)&&blueprints.Available(insertion.Relocation.Target,journal),
+            active=insertion.Relocation.Active,regions=insertion.Relocation.SequenceSites(),choices=insertion.RelocationChoices(journal),
             related=Related(insertion.Relocation.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null};
     }
     object RouteField(BlueprintRouteEditor editor,BlueprintRouteEditor.Route route,bool canWrite)
@@ -3245,6 +3246,11 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 {
                     var field=new RevisionTarget(item.Id,item.Field);
                     if(GameButton(field)||GameInput(field))return McpWidgetCalls(changes,at);
+                    if(blueprints.IsRelocation(field)){
+                        if(changes.Length!=1||Version(field)!=item.Version||!BlueprintRelocation.SequenceValue(item.Value))
+                            throw new LocalMcpBridge.McpRefusal("pin_contract");
+                        return CaptureNativeMcp("script-region",field,item.Value,at);
+                    }
                     if(blueprints.Find(field)!=null&&BlueprintInsertion.IsFieldRead(item.Value)){
                         if(changes.Length!=1||item.Version!=0)throw new LocalMcpBridge.McpRefusal("pin_shape");
                         return CaptureNativeMcp("script-field",field,item.Value,at);
@@ -5928,7 +5934,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(targetGraphEntry is not null&&(graphCreated||blueprints.TargetGraphs.Lifecycle(target)))PublishTargetGraphLifecycle(targetGraphEntry,graphCreated);
             if(!enumEdit&&blueprints.FindScope(target.ObjectId)?.Routes is { } sourceEditor&&sourceEditor.EnumForSource(target) is not null)PublishFlow(p,sourceEditor);
             if(!relocation&&blueprints.FindScope(target.ObjectId) is {Insertion:{SupportsRelocation:true} relocationInsertion}&&blueprints.IsRelocation(relocationInsertion.Relocation.Target)&&
-                (insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||relocationInsertion.RelocationStructural(target)))
+                (insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit||relocationInsertion.RelocationStructural(target)))
                 foreach(var recipient in Viewers(p))
                     EmitProposal(recipient,p,new {kind="relocation-projected",id=target.ObjectId,fields=Array.Empty<object>(),
                         relocation=RelocationField(relocationInsertion,recipient.Role.Write),active=relocationInsertion.Relocation.Active});

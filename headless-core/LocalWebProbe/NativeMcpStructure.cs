@@ -19,7 +19,7 @@ internal sealed partial class TargetCollaborationProbe
 
     McpNativePlan? NativeMcpPlan(string kind,RevisionTarget target,JsonElement value,Role role,string? callSite=null,bool media=false)
     {
-        if(!McpAvailable||journal.IsUncertain||!FullRole(role)||!role.Write||(semantic is null&&!kind.StartsWith("method-",StringComparison.Ordinal)&&kind is not ("script-field" or "script-batch" or "script-pin" or "motion" or "language" or "game-function" or "game-panel" or "widget-binding" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "widget-call" or "reference-function" or "expression-edit")))return null;
+        if(!McpAvailable||journal.IsUncertain||!FullRole(role)||!role.Write||(semantic is null&&!kind.StartsWith("method-",StringComparison.Ordinal)&&kind is not ("script-region" or "script-field" or "script-batch" or "script-pin" or "motion" or "language" or "game-function" or "game-panel" or "widget-binding" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "widget-call" or "reference-function" or "expression-edit")))return null;
         JsonElement? adoption=null;
         FunctionCreation.Binding? binding=null;
         FunctionCreation.Panel? panel=null;
@@ -35,6 +35,15 @@ internal sealed partial class TargetCollaborationProbe
                 changes=method;targets=[BasisOf(method[0])];basis=Basis(target);affected=Affected(target);
                 subject=kind is "method-forward" or "method-bind" or "method-slot" or "method-module" or "method-provider"?method[1].Target.ObjectId:target.ObjectId;
                 break;
+            case "script-region":{
+                if(!blueprints.IsRelocation(target)||!BlueprintRelocation.SequenceValue(value)||
+                    blueprints.FindScope(target.ObjectId) is not {} scope||!PinScope(role,scope)||!MayWrite(author,target)||
+                    !blueprints.Available(target,journal)||blueprints.Plan(target,value,journal) is not [var regionEdit])return null;
+                changes=[regionEdit];targets=[BasisOf(regionEdit)];basis=Basis(target);affected=Affected(target);
+                if(!affected.All(t=>CanReceive(role,Key(t))))return null;
+                subject=scope.Id+" · "+BlueprintRelocation.SequenceTitle(value);
+                break;
+            }
             case "script-field":{
                 if(blueprints.Find(target) is not {} edge||journal.Contains(target)||
                     blueprints.FindScope(target.ObjectId) is not {} scope||!PinScope(role,scope)||!MayWrite(author,target)||
@@ -354,7 +363,7 @@ internal sealed partial class TargetCollaborationProbe
         if(proposal.Media is {} plan&&(captured.Kind!="widget-call"||CurrentMediaCalls(plan) is not {} calls||
            !SameChanges(captured.Changes,calls.Select(c=>new RevisionChange(new(c.Id,c.Field),c.Version,c.Value)).ToArray())))return false;
         if((captured.Kind.StartsWith("method-",StringComparison.Ordinal)||captured.Binding!=null||captured.Kind=="object"&&
-            (captured.Changes[0].Value.ValueKind==JsonValueKind.Array||captured.Changes.Any(c=>c.Target.FieldId=="$schema-state"&&creation?.McpReusable(c.Target.ObjectId,journal)?.Fields.Values.Any(creation.McpReference)==true))||captured.Kind is "script-field" or "script-batch" or "script-pin" or "motion" or "view-group" or "view-layout" or "view-target" or "project-view" or "language" or "schema-add" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-call" or "widget-function" or "reference-function" or "expression-edit")&&proposal.Delta.Target.Revision!=journal.Revision)return false;
+            (captured.Changes[0].Value.ValueKind==JsonValueKind.Array||captured.Changes.Any(c=>c.Target.FieldId=="$schema-state"&&creation?.McpReusable(c.Target.ObjectId,journal)?.Fields.Values.Any(creation.McpReference)==true))||captured.Kind is "script-region" or "script-field" or "script-batch" or "script-pin" or "motion" or "view-group" or "view-layout" or "view-target" or "project-view" or "language" or "schema-add" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-call" or "widget-function" or "reference-function" or "expression-edit")&&proposal.Delta.Target.Revision!=journal.Revision)return false;
         var current=NativeMcpPlan(captured.Kind,target,captured.Adoption is {} adopt?JsonSerializer.SerializeToElement(new{declaration=captured.Changes[0].Value,adopt}):captured.Kind=="composition-batch"?BatchValue(captured.Changes):captured.Kind is "script-batch" or "language" or "widget-call"?
             JsonSerializer.SerializeToElement(captured.Changes.Select(c=>new McpChange(c.Target.ObjectId,c.Target.FieldId,c.BaseVersion,c.Value))):
             captured.Binding!=null?JsonSerializer.SerializeToElement(captured.Binding):captured.Panel==null?captured.Changes[0].Value:JsonSerializer.SerializeToElement(captured.Panel),roles[Tokens["writerA"]],captured.Site?.Id,proposal.Media!=null);
@@ -623,7 +632,7 @@ internal sealed partial class TargetCollaborationProbe
                 label=plan.Subject+" · 동작 반복 및 FPS · 키 프레임 번호 유지";
                 prior=Summary(plan.Before[index]);after=Summary(change.Value);
             }
-            if(plan.Kind is "script-pin" or "script-field")label=plan.Subject;
+            if(plan.Kind is "script-pin" or "script-field" or "script-region")label=plan.Subject;
             if(plan.Kind=="script-batch")label=CurrentPin(role,change.Target) is {} pin?
                 pin.Cell+" · "+pin.Function+" · "+pin.Name+" ("+pin.Type+")":change.Target.FieldId;
             if(plan.Kind=="expression-edit")label=plan.Subject+" · 공통 본문 · 공개 입출력 유지";
@@ -736,6 +745,7 @@ internal sealed partial class TargetCollaborationProbe
             "view-layout"=>"공동 합성 창 배치 · "+plan.Subject,
             "view-target"=>"공동 창 대상 변경 · "+plan.Subject,
             "project-view"=>"프로젝트 객체 편집창 생성 · "+plan.Subject,
+            "script-region"=>"문서 지역 함수 · "+plan.Subject,
             "script-field"=>"실행선에 연산 추가 · "+plan.Subject,
             "script-batch" or "script-pin"=>"시각 함수 연결 변경 · "+plan.Subject,
             "language"=>"언어 정의 선택 · 원문과 구성 함께 저장",

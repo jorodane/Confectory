@@ -160,13 +160,13 @@ internal sealed partial class BlueprintInsertion
     // graph. Visibility and literal values are always read from the journal.
     readonly Dictionary<RevisionTarget,string[]> priorOutputIndex=new();
     readonly Dictionary<RevisionTarget,RevisionTarget[]> dependentIndex=new();
-    BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null,string graphDir="",NominalTypeCatalog? nominal=null,bool copiedBindingsOnly=false)
+    BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null,string graphDir="",NominalTypeCatalog? nominal=null,bool copiedBindingsOnly=false,bool sequencesOnly=false)
     {
         this.compound=compound;this.serial=serial;this.nominal=nominal;this.copiedBindingsOnly=copiedBindingsOnly;
         serialGroup=serial is null||copiedBindingsOnly?null:new(serial.ScopeId,SerialGroupField);
         observed=serial??compound!.Imported!;
         this.graphDir=graphDir;expanded=serial is null?compound!.View(true):ObservedBlueprint.ParseObject(serial.GraphBytes);
-        Relocation=new(observed,graphDir,get=>ProjectView(expanded,CompoundPresent(get),get),RelocationRecords,NativeDefinitions);
+        Relocation=new(observed,graphDir,get=>ProjectView(expanded,CompoundPresent(get),get),RelocationRecords,NativeDefinitions){SequencesOnly=sequencesOnly};
         nodeCount=BlueprintTree.Nodes(expanded).Count();
         foreach(var edge in expanded["edges"]!.AsArray().OfType<JsonObject>())
             edges.Add(("",edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>()));
@@ -176,6 +176,7 @@ internal sealed partial class BlueprintInsertion
             .Concat(existing).ToDictionary(cell=>cell.Presence);
         cellsBySource=cells.Values.ToDictionary(cell=>cell.Source);
         foreach(var slot in ordered){IndexEdge(slot);IndexChildren(slot);}
+        if(sequencesOnly)return;
         if(copiedBindingsOnly)
         {
             foreach(var binding in PrivateBindings(observed))bindings.Add(binding.Target,binding);
@@ -467,6 +468,18 @@ internal sealed partial class BlueprintInsertion
             }
         }
     }
+    // Route graphs keep their original editor. Only add the lexical
+    // operation to a captured body with a straight main execution lane.
+    public static BlueprintInsertion? AdmitSequences(ObservedBlueprint observed,string path)
+    {
+        if(observed.ScopedNativeProof||observed.ScopedProviderProof||observed.Cell.Length!=0)return null;
+        var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
+        if(graph["profile"]?.ToString() is not (BlueprintAsync.Profile or FeatureBlueprint.MethodsProfile or FeatureBlueprint.SwitchProfile)&&
+            !observed.IsPropertyGraph&&observed.ReceiverBindings is null&&!observed.ImportedCalls)return null;
+        if(graph["nodes"]!.AsArray().Count is <2 or >48||graph["nodes"]!.AsArray().Count(n=>n?["branchOwner"]==null)<2||
+           graph["edges"]!.AsArray().Any(e=>e?["port"]?.ToString() is not ("next" or "completion" or "true" or "false")))return null;
+        return new(null,[],[],observed,DeclarationInventory.DirectoryPart(path).Replace('\\','/'),copiedBindingsOnly:true,sequencesOnly:true);
+    }
     public static BlueprintInsertion AdmitPlain(ObservedBlueprint observed,string graphPath,Func<string,bool> reserved,NominalTypeCatalog? nominal=null)
     {
         string dir=DeclarationInventory.DirectoryPart(graphPath).Replace('\\','/');
@@ -522,7 +535,7 @@ internal sealed partial class BlueprintInsertion
         return FeatureBlueprint.Execute(new JsonObject
         {
             ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=graph.DeepClone(),
-            ["featureContracts"]=observed.Contracts(graph),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
+            ["propertyContracts"]=observed.NativePropertyContracts?.DeepClone(),["featureContracts"]=observed.Contracts(graph),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
             ["bodyTarget"]=observed.BodyTarget
         });
     }
@@ -587,7 +600,7 @@ internal sealed partial class BlueprintInsertion
             .Concat(bindings.Keys).Concat(LocalPresenceTargets())
             .Concat(serialGroup is null?[]:[serialGroup])
             .Concat(compound is null?[]:[new RevisionTarget(compound.ObjectId,compound.TargetCell)]).Distinct().ToArray();
-    public bool SupportsRelocation=>!copiedBindingsOnly||PrivateStructure;
+    public bool SupportsRelocation=>!copiedBindingsOnly||PrivateStructure||Relocation.SequencesOnly;
     public bool RelocationAllowed(RevisionJournal journal)=>SupportsRelocation&&!HasDocumentCalls&&RelocationDependencies(journal).Length<=64;
     public RevisionValue RelocationValue(RevisionJournal journal)=>journal.Contains(Relocation.Target)?journal.Get(Relocation.Target):new(0,JsonSerializer.SerializeToElement("$unconnected"));
     public string[] RelocationChoices(RevisionJournal journal)=>RelocationAllowed(journal)?Relocation.Choices(key=>journal.Contains(key)?journal.Get(key):null):[RelocationValue(journal).Value.GetString()!];
@@ -1599,6 +1612,7 @@ internal sealed partial class BlueprintInsertion
     }
     // Exact installed graph (including archived inserted nodes) used
     // only to admit new presentation targets after an accepted receipt.
+    internal bool MatchesBase(JsonObject graph)=>JsonNode.DeepEquals(expanded,graph);
     internal JsonObject PresentationGraph()=>Relocation.CurrentPresentation()??expanded;
     internal JsonObject PresentationGraph(Func<RevisionTarget,RevisionValue?> get)=>
         Relocation.Active?Relocation.View(get):ProjectView(expanded,CompoundPresent(get),get);

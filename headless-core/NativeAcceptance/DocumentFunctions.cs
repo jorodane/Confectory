@@ -7,9 +7,10 @@ sealed partial class Scenarios
     public Task DocumentFunctions()=>DocumentFunctions(false);
     public Task DocumentCallInsertion()=>DocumentFunctions(true);
     public Task FirstDocumentCall()=>DocumentFunctions(true,true);
-    async Task DocumentFunctions(bool insert,bool joint=false)
+    public Task DocumentRegions()=>DocumentFunctions(false,regions:true);
+    async Task DocumentFunctions(bool insert,bool joint=false,bool regions=false)
     {
-        string source=Path.Combine(tools.Root,joint?"first-document-call":insert?"document-call-insertion":"document-functions"),store=source+"-store",config=source+".json";
+        string source=Path.Combine(tools.Root,regions?"regions":joint?"first-document-call":insert?"document-call-insertion":"document-functions"),store=source+"-store",config=source+".json";
         await tools.Emit(source,"--emit-overlay-local-actions-fixture");
         if(insert)
         {
@@ -20,7 +21,7 @@ sealed partial class Scenarios
         var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
         string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(secret))).ToLowerInvariant();
-        File.WriteAllText(config,J(new{projects=new[]{new{id="shared",label="Functions",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=hash}}}));
+        File.WriteAllText(config,J(new{mcpInstances=source+"-instances",projects=new[]{new{id="shared",label="Functions",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=hash}}}));
         string In(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
         string Q(string css)=>"document.querySelector("+J(css)+")";
         string E(string css)=>In(Q(css));
@@ -83,6 +84,10 @@ sealed partial class Scenarios
             if(insert&&revision==14)That(proof.Out.ReplaceLineEndings("\n").Split('\n').Where(l=>l.StartsWith("branch=")).SequenceEqual(["branch=7","branch=7"]),"Wrong branch data");
             Console.WriteLine("Approved r"+revision+" "+proof.Out.Trim());
             Same(source,original);That(Frames(store).Count==revision,"Build wrote a revision");
+        }
+        if(regions){
+            await RegionHome(source,store,config,graph,Open,Find,Run);
+            await RegionAsync();return;
         }
         async Task Diagnostic(Page p)=>Console.WriteLine("Document state "+await p.Eval(In("JSON.stringify({status:$('status').textContent,current:"+Row(graph)+"?.pages?.current,fields:[..."+Row(graph)+".fields.values()].filter(f=>f.type==='document-functions'||f.name==='node:seed').map(f=>[f.name,f.saved.version,f.state.textContent,f.dirty,f.input.disabled,f.related,f.baseBasis]),text:"+Row(graph)+".pages.panel.innerText.slice(0,350)})")));
         var name=Button("data-local-action-name");var body=Button("data-local-action-body");
@@ -195,7 +200,7 @@ sealed partial class Scenarios
                     await p.Fill(label,"First local");await p.Fill(expression,"return x + 3;");
                     await p.Fill(arg,"node:seed");
                 }
-                await using(var host=await StartHome(config,traceLinux:false))
+                await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
                 await using(var p=await Open(host))
                 {
                     try{
@@ -248,7 +253,7 @@ sealed partial class Scenarios
                         That(host.Results==0,"Save compiled");await Run(host,p,2,7);
                     }catch{await Details(p);throw;}
                 }
-                await using(var host=await StartHome(config,traceLinux:false))
+                await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
                 await using(var p=await Open(host))
                 {
                     try{
@@ -270,7 +275,7 @@ sealed partial class Scenarios
                         Console.WriteLine("Restart retained call ID and body; live consumer guarded; explicit disconnection then grouped Undo");
                     }catch{await Details(p);throw;}
                 }
-                await using(var host=await StartHome(config,traceLinux:false))
+                await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
                 await using(var p=await Open(host))
                 {
                     await Find(p,graph);await Select(p,primary,"flow");
@@ -283,7 +288,7 @@ sealed partial class Scenarios
                 pass("Home first local definition plus invocation in one save and grouped Undo with two restarts, peer, viewer and approved binaries");return;
             }
 
-            await using(var host=await StartHome(config,traceLinux:false))
+            await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
             await using(var p=await Open(host))
             {
                 try{
@@ -418,7 +423,7 @@ sealed partial class Scenarios
                     await Run(host,p,8,7);
                 }catch{await Details(p);throw;}
             }
-            await using(var host=await StartHome(config,traceLinux:false))
+            await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
             await using(var p=await Open(host))
             {
                 try{
@@ -527,7 +532,7 @@ sealed partial class Scenarios
         string Entry(string id,string selector)=>Part(primary,"[data-local-definition='"+id+"'] "+selector);
         string Remove(string id)=>Entry(id,"[data-remove-local-action]");
         string dialog=E("dialog[data-local-removal][open]"),approve=E("dialog[open] [data-confirm-removal]");
-        await using(var host=await StartHome(config,traceLinux:false))
+        await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
         await using(var p=await Open(host))
         {
             try{
@@ -610,7 +615,7 @@ sealed partial class Scenarios
                 await Run(host,p,5,9);
             }catch{await Diagnostic(p);throw;}
         }
-        await using(var host=await StartHome(config,traceLinux:false))
+        await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
         await using(var p=await Open(host))
         {
             try{
@@ -663,7 +668,7 @@ sealed partial class Scenarios
                 await Run(host,p,11,5);
             }catch{await Diagnostic(p);throw;}
         }
-        await using(var host=await StartHome(config,traceLinux:false))
+        await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
         await using(var p=await Open(host))
         {
             try{

@@ -9,7 +9,7 @@ using Confectory.Headless.Legacy;
 // engine owns the base projection; while a relocation stack is active,
 // its topology is frozen. Source drafts remain independent. Every action
 // is one journal receipt, copied leaves have new native definition hashes.
-internal sealed class BlueprintRelocation
+internal sealed partial class BlueprintRelocation
 {
     public const string Field="$cell-relocate";
     readonly ObservedBlueprint observed;
@@ -22,10 +22,12 @@ internal sealed class BlueprintRelocation
     JsonObject? current;
     Func<JsonObject,Func<RevisionTarget,RevisionValue?>,JsonObject>? presentation;
     public void AttachPresentation(Func<JsonObject,Func<RevisionTarget,RevisionValue?>,JsonObject> project)=>presentation=project;
+    public void InheritPresentation(BlueprintRelocation priorEditor)=>presentation=priorEditor.presentation;
     public JsonObject? CurrentPresentation()=>current;
     sealed record Command(string Op,string Source,string From,string To,long Version,
-        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Scope=null);
-    sealed record Prepared(Guid Id,JsonObject Graph,bool Undo,BlueprintInsertion.SourceRecord[] Records);
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Scope=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Input=null);
+    sealed record Prepared(Guid Id,JsonObject Graph,bool Undo,BlueprintInsertion.SourceRecord[] Records,Library Next);
     Prepared? prepared;
     public RevisionTarget Target=>new(observed.ScopeId,Field);
     public bool Active=>current is not null;
@@ -52,10 +54,11 @@ internal sealed class BlueprintRelocation
             if(element.ValueKind!=JsonValueKind.Object)return null;
             var names=element.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal).ToArray();
             bool cross=names.SequenceEqual(new[]{"from","op","scope","source","to","version"});
-            if(!cross&&!names.SequenceEqual(new[]{"from","op","source","to","version"}))return null;
+            bool pin=names.SequenceEqual(new[]{"from","input","op","source","to","version"});
+            if(!pin&&!cross&&!names.SequenceEqual(new[]{"from","op","source","to","version"}))return null;
             var command=new Command(element.GetProperty("op").GetString()!,element.GetProperty("source").GetString()!,element.GetProperty("from").GetString()!,
-                element.GetProperty("to").GetString()!,element.GetProperty("version").GetInt64(),cross?element.GetProperty("scope").GetString():null);
-            return command.Op is "move" or "copy" or "undo"&&command.Version>=0&&command.Source is not null&&command.From is not null&&command.To is not null&&(!cross||command.Scope is not null&&command.Op=="copy")?command:null;
+                element.GetProperty("to").GetString()!,element.GetProperty("version").GetInt64(),cross?element.GetProperty("scope").GetString():null,pin?element.GetProperty("input").GetString():null);
+            return command.Op is "move" or "copy" or "undo" or "extract" or "invoke"&&(!pin||command.Op=="invoke"&&command.Input!=null)&&command.Version>=0&&command.Source is not null&&command.From is not null&&command.To is not null&&(!cross||command.Scope is not null&&command.Op=="copy")?command:null;
         }
         catch(Exception error) when(error is JsonException or InvalidOperationException or FormatException){return null;}
     }
@@ -93,8 +96,14 @@ internal sealed class BlueprintRelocation
     public string[] Choices(Func<RevisionTarget,RevisionValue?> get)
     {
         var graph=Graph(get);long version=get(Target)?.Version??0;
+        return LegacyChoices(get,graph,version)
+            .Concat(SequenceChoices(graph,version,get).Select(Text)).Distinct(StringComparer.Ordinal).ToArray();
+    }
+    string[] LegacyChoices(Func<RevisionTarget,RevisionValue?> get,JsonObject graph,long version)
+    {
         var values=new List<string>{get(Target)?.Value.GetString()??"$unconnected"};
         if(prior.Count>0)values.Add(Text(new("undo","","","",version)));
+        if(SequencesOnly||HasRegions)return values.Distinct(StringComparer.Ordinal).ToArray();
         if(prior.Count>=8||BlueprintTree.Nodes(graph).Count()>48)return values.ToArray();
         foreach(var entry in BlueprintTree.Nodes(graph).Where(row=>Eligible(row.Node)))
         {
@@ -128,7 +137,7 @@ internal sealed class BlueprintRelocation
     Dictionary<string,byte[]> Records(Func<RevisionTarget,RevisionValue?> get)
     {
         var result=baseRecords(get);
-        foreach(var record in copied.Values)result.Add(record.Key,record.Record(get(record.Target)!.Value.GetString()!));
+        foreach(var record in copied.Values.Concat(Linked))result.Add(record.Key,record.Record(get(record.Target)!.Value.GetString()!));
         return result;
     }
     static string NewId(string seed)=>"r_"+JsonData.HashBytes(Encoding.UTF8.GetBytes(seed)).ToLowerInvariant()[..16];
@@ -171,7 +180,7 @@ internal sealed class BlueprintRelocation
         }
         string top=NewId(seed);Walk(result,source,Qualified(scope,top),top);return(result,records);
     }
-    (JsonObject Graph,BlueprintInsertion.SourceRecord[] Records,RevisionChange[] Changes)? Prepare(JsonElement value,Func<RevisionTarget,RevisionValue?> get,Func<string,bool> reserved)
+    (JsonObject Graph,BlueprintInsertion.SourceRecord[] Records,RevisionChange[] Changes,Library Next)? Prepare(JsonElement value,Func<RevisionTarget,RevisionValue?> get,Func<string,bool> reserved)
     {
         if(Read(value) is not { } cmd||cmd.Version!=(get(Target)?.Version??0))return null;
         try
@@ -182,14 +191,18 @@ internal sealed class BlueprintRelocation
             // governed by the original relocation planner.
             if(presentation is not null)root=presentation(root,get);
             var records=new List<BlueprintInsertion.SourceRecord>();var changes=new List<RevisionChange>();
+            var nextLibrary=library;
             if(cmd.Op=="undo")
             {
                 if(prior.Count==0||cmd.Source!=""||cmd.From!=""||cmd.To!="")return null;
-                root=prior[^1].DeepClone().AsObject();
+                root=prior[^1].DeepClone().AsObject();nextLibrary=history.Peek();
+            }
+            else if(Sequence(cmd)){
+                if(!ApplySequence(cmd,root,sources,get,reserved,out nextLibrary))return null;
             }
             else
             {
-                if(prior.Count>=8||BlueprintTree.Nodes(root).Count()>48)return null;
+                if(SequencesOnly||HasRegions||prior.Count>=8||BlueprintTree.Nodes(root).Count()>48)return null;
                 string scope=Scope(cmd.Source),id=Local(cmd.Source);var graph=BlueprintTree.Select(root,scope);
                 string destinationScope=cmd.Scope??scope;bool cross=destinationScope!=scope;
                 if(cmd.Scope is not null&&(!cross||cmd.Op!="copy"||destinationScope==cmd.Source||destinationScope.StartsWith(cmd.Source+"/",StringComparison.Ordinal)||!DestinationScope(root,destinationScope)))return null;
@@ -245,7 +258,7 @@ internal sealed class BlueprintRelocation
             }
             if(presentation is not null&&Encoding.UTF8.GetByteCount(root.ToJsonString())>1048576)return null;
             _=(observed with{Sources=sources}).Lower(root);
-            return (root,records.ToArray(),changes.Prepend(new RevisionChange(Target,cmd.Version,value)).ToArray());
+            return (root,records.ToArray(),changes.Prepend(new RevisionChange(Target,cmd.Version,value)).ToArray(),nextLibrary);
         }
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError or JsonException or KeyNotFoundException){return null;}
     }
@@ -259,7 +272,7 @@ internal sealed class BlueprintRelocation
         // Keep the exact prior graph in the prepared receipt, not a
         // reference to mutable journal state.
         if(!undo&&current is null)preparedBase=baseGraph(get).DeepClone().AsObject();
-        prepared=new(commit.Id,plan.Graph,undo,plan.Records);return true;
+        prepared=new(commit.Id,plan.Graph,undo,plan.Records,plan.Next);return true;
     }
     JsonObject? preparedBase;
     public string[] ObserveApplied(RevisionCommit commit)
@@ -268,6 +281,9 @@ internal sealed class BlueprintRelocation
         foreach(var record in accepted.Records)copied.Add(record.Target,record);
         if(accepted.Undo){prior.RemoveAt(prior.Count-1);current=prior.Count==0?null:accepted.Graph;}
         else {prior.Add((current??preparedBase??throw new InvalidDataException("Relocation base missing")).DeepClone().AsObject());current=accepted.Graph;}
-        prepared=null;preparedBase=null;return accepted.Records.Select(record=>record.Path).ToArray();
+        var added=accepted.Next.Links.Skip(library.Links.Length).Select(r=>r.Path).ToArray();
+        if(accepted.Undo)history.Pop();else history.Push(library);
+        library=accepted.Next;
+        prepared=null;preparedBase=null;return accepted.Records.Select(record=>record.Path).Concat(added).ToArray();
     }
 }
