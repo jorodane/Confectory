@@ -218,8 +218,17 @@ sealed class Browser: IAsyncDisposable
         try
         {
             string portFile=Path.Combine(profile,"DevToolsActivePort");
-            for(int i=0;!File.Exists(portFile);i++){if(i==200||b.process.HasExited)throw new IOException("Chromium did not start");await Task.Delay(50);}
-            var lines=File.ReadAllLines(portFile);
+            // Chromium can create the port file before both lines are flushed.
+            string[] lines=[];
+            for(int i=0;;i++){
+                if(i==200||b.process.HasExited)throw new IOException("Chromium did not publish its endpoint");
+                try{if(File.Exists(portFile))lines=File.ReadAllLines(portFile);}
+                catch(IOException){lines=[];}
+                if(lines.Length==2&&ushort.TryParse(lines[0],out var port)&&port!=0&&
+                    lines[1].StartsWith("/devtools/browser/",StringComparison.Ordinal)&&
+                    Guid.TryParseExact(lines[1]["/devtools/browser/".Length..],"D",out _))break;
+                await Task.Delay(50);
+            }
             await b.socket.ConnectAsync(new Uri($"ws://127.0.0.1:{lines[0]}{lines[1]}"),CancellationToken.None);
             return b;
         }

@@ -15,11 +15,12 @@ internal sealed partial class TargetCollaborationProbe
     ScriptPin? Pin(Role role,BlueprintScopeIndex.Scope scope,BlueprintInsertion.Binding b)
     {
         var t=b.Target;
-        if(b.ValueType is not ("int" or "string" or "bool")||t.FieldId.Length>128||
+        var insertion=scope.Insertion!;
+        if(!insertion.SupportsType(b.ValueType)||t.FieldId.Length>128||
+            insertion.TypeOwner(b.ValueType) is {} contract&&!ActiveEntry(role,contract)||
             !CanReceive(role,t)||!blueprints.Available(t,journal)||!MayWrite(new Session("",role),t))return null;
         string function=b.Owner?.Call?["feature"]?.ToString()??"";
         if(function!=""&&!ActiveEntry(role,function))return null;
-        var insertion=scope.Insertion!;
         var saved=insertion.BindingValue(b,journal);
         string caller=Describe(role,scope.Id).Document?.Function??scope.Id;
         string cell=b.Owner?.Key??b.ValueNode??b.LocalId??"return";
@@ -27,6 +28,8 @@ internal sealed partial class TargetCollaborationProbe
             b.Owner!=null||b.ArgumentPort!=null?"argument":"output";
         var related=new HashSet<string>(StringComparer.Ordinal);
         var sources=new HashSet<string>(StringComparer.Ordinal);
+        if(insertion.TypeOwner(b.ValueType) is {} owner)related.Add(owner);
+        if(b.Owner?.Parent is {Length:>0} parent)related.Add(parent);
         void Trace(JsonElement value)
         {
             if(value.ValueKind!=JsonValueKind.Object)return;
@@ -40,6 +43,7 @@ internal sealed partial class TargetCollaborationProbe
             if(value.TryGetProperty("local",out var local))related.Add(insertion.LocalLabel(local.GetString()!));
         }
         Trace(saved.Value);
+        if(b.Owner?.KindConstant?.Read is {} read){related.Add(read.Label);related.Add(read.Schema);}
         if(b.LocalId!=null||kind=="assignment"){
             var destination=b.Owner?.Set?["local"]?.ToString()??b.Name;
             related.Add(destination);
@@ -83,6 +87,17 @@ internal sealed partial class TargetCollaborationProbe
                         yield return new{pin.Id,pin.Field,pin.Name,pin.Version,pin.Type,pin.Kind,pin.Cell,pin.Function,pin.Caller,pin.Related,pin.Sources,
                             inspect=new{id=pin.Id,pinField=pin.Field,bindingRevision=journal.Revision}};
                 }
+                foreach(var scope in blueprints.Scopes.Where(scope=>PinScope(role,scope)).OrderBy(scope=>scope.Id,StringComparer.Ordinal)){
+                    var reads=scope.Insertion!.FieldChoices(id=>ActiveEntry(role,id)&&CallVisible(scope.Id,id));
+                    foreach(var read in reads.Where(read=>Match(scope.Id+" "+read.Label+" "+string.Join(" ",read.Owners)))){
+                        foreach(var slot in blueprints.Slots(scope.Id,journal).Where(slot=>slot.Parent==""&&!journal.Contains(slot.Target)&&
+                            slot.Target.FieldId.Length<=128&&MayWrite(new Session("",role),slot.Target)&&CanReceive(role,slot.Target))){
+                            yield return new{id=scope.Id,field=slot.Target.FieldId,name=read.Path,read.Type,kind="schema-field",
+                                read.Label,read.Input,read.Schema,slot.From,slot.To,version=0,
+                                inspect=new{id=scope.Id,pinField=slot.Target.FieldId,bindingRevision=journal.Revision},pinValue=read.Command};
+                        }
+                    }
+                }
                 foreach(var b in functions?.VisibleBindings(journal,t=>McpTargetVisible(role,t))??[]){
                     string fn=b.Binding.GetProperty("$ref").GetString()!;
                     foreach(var arg in b.Binding.GetProperty("arguments").EnumerateArray()){
@@ -105,17 +120,83 @@ internal sealed partial class TargetCollaborationProbe
         blueprints.FindScope(target.ObjectId) is {} scope&&PinScope(role,scope)&&
         scope.Insertion!.FindBinding(target) is {} b?Pin(role,scope,b):null;
 
+    static void RequirePinChange(ScriptPin pin,JsonElement value,BlueprintInsertion insertion,BlueprintInsertion.Binding binding)
+    {
+        if(JsonElement.DeepEquals(pin.Value,value))throw new LocalMcpBridge.McpRefusal("pin_unchanged");
+        if(!insertion.Valid(binding.Target,value))
+            throw new LocalMcpBridge.McpRefusal(value.ValueKind!=JsonValueKind.Object?"pin_shape":
+                value.TryGetProperty("constant",out _)?"pin_literal":value.TryGetProperty("node",out _)?"pin_producer":"pin_contract");
+    }
+
+    bool PinGroup(TargetBasis[] group)=>group.Length is >=2 and <=8&&group[0]!=null&&
+        group.All(item=>item!=null&&item.Id==group[0].Id&&blueprints.FindBinding(Key(item))!=null);
+
+    TargetBasis[] PinBasis(TargetBasis[] group)
+    {
+        var edited=group.Select(Key).ToHashSet();
+        return edited.SelectMany(key=>Basis(key).Concat(Affected(key))).Where(row=>!edited.Contains(Key(row)))
+            .Distinct().OrderBy(row=>row.Id,StringComparer.Ordinal).ThenBy(row=>row.Field,StringComparer.Ordinal).ToArray();
+    }
+    bool CurrentPinGroup(Session author,TargetBasis[] group,TargetBasis[] basis)=>
+        !journal.IsUncertain&&PinGroup(group)&&MenuOwner(author.Role)&&group.Length+basis.Length<=64&&
+        group.Select(Key).Distinct().Count()==group.Length&&group.All(item=>CurrentPin(author.Role,Key(item))?.Version==item.Version)&&
+        basis.SequenceEqual(PinBasis(group))&&basis.All(item=>CanReceive(author.Role,Key(item)));
+
+    bool PinPlan(RevisionChange[] changes)=>blueprints.Insertion(changes[0].Target) is {} insertion&&
+        insertion.VerifyBindingSet(changes,key=>journal.Contains(key)?journal.Get(key):null);
+
+    // Return identities and versions only. Values remain in the browser until
+    // peers have had the opportunity to object to the whole dependency set.
+    IResult PreparePins(Session author,TargetBasis[] targets)
+    {
+        if(!MenuOwner(author.Role))return Results.StatusCode(403);
+        if(targets.Any(item=>item==null||item.Id is not {Length:>0 and <=512}||item.Field is not {Length:>0 and <=128})||
+            !PinGroup(targets))return Results.BadRequest(new{error="같은 공개 함수에서 편집할 수 있는 연결 2~8개를 선택하세요."});
+        var basis=PinBasis(targets);
+        return CurrentPinGroup(author,targets,basis)?Results.Json(new{targets,basis}):
+            Results.Conflict(new{error="연결 대상이나 의존 관계가 변경되었습니다. 초안을 유지하고 새로 확인하세요."});
+    }
+
+    GroupUndoPlan? PinInverse(Session author,RevisionHistoryChange[] rows,RevisionHistoryEntry[] history)
+    {
+        var group=rows.Select(row=>new TargetBasis(row.Target.ObjectId,row.Target.FieldId,row.After.Version)).ToArray();
+        var basis=PinBasis(group);
+        if(!CurrentPinGroup(author,group,basis))return null;
+        var locked=group.Concat(basis).Select(Key).ToHashSet();
+        if(history.Skip(1).Any(h=>h.Changes.Any(change=>locked.Contains(change.Target))))return null;
+        // A port's unedited initial value lives in the admitted graph. The
+        // first confirmed delta can therefore have no prior journal record.
+        var inverse=rows.Select(row=>new RevisionChange(row.Target,row.After.Version,
+            row.Before?.Value??blueprints.FindBinding(row.Target)!.Initial)).ToArray();
+        return PinPlan(inverse)?new(group,basis,inverse):null;
+    }
+
     internal object InspectPin(string id,string field,long revision,JsonElement? candidate,bool readOnly)
     {
         lock(gate){
             var role=McpRole();var target=new RevisionTarget(id,field);
+            if(revision==journal.Revision&&blueprints.Find(target) is {Parent:""} slot&&!journal.Contains(target)&&
+                blueprints.FindScope(id) is {} scope&&PinScope(role,scope)&&MayWrite(new Session("",role),target)&&CanReceive(role,target)&&
+                blueprints.Available(target,journal)){
+                var reads=scope.Insertion!.FieldChoices(owner=>ActiveEntry(role,owner)&&CallVisible(id,owner));
+                if(reads.Length==0)throw new LocalMcpBridge.McpRefusal("pin_contract");
+                object? insert=null;
+                if(candidate is {} command){
+                    if(readOnly||NativeMcpPlan("script-field",target,command,role)==null)throw new LocalMcpBridge.McpRefusal("pin_contract");
+                    insert=new{revision,changes=new[]{new{id,field,version=0,value=command}}};
+                }
+                return new{revision,id,field,slot.From,slot.To,options=reads.Select(r=>new{r.Label,r.Type,pinValue=r.Command}),
+                    canPropose=!readOnly,proposal=insert};
+            }
             if(revision!=journal.Revision||CurrentPin(role,target) is not {} pin)
-                throw new InvalidOperationException("Unavailable port");
+                throw new LocalMcpBridge.McpRefusal("pin_stale");
             var insertion=blueprints.Insertion(target)!;
             var b=insertion.FindBinding(target)!;
             object? proposal=null;
             if(candidate is {} value){
-                if(readOnly||NativeMcpPlan("script-pin",target,value,role)==null)throw new InvalidOperationException("Unavailable wiring");
+                if(readOnly)throw new LocalMcpBridge.McpRefusal("read_only");
+                RequirePinChange(pin,value,insertion,b);
+                if(NativeMcpPlan("script-pin",target,value,role)==null)throw new LocalMcpBridge.McpRefusal("pin_graph");
                 proposal=new{revision,changes=new[]{new{id,field,version=pin.Version,value}}};
             }
             object? Example(string key){
@@ -129,7 +210,8 @@ internal sealed partial class TargetCollaborationProbe
                     _=>null};
             }
             var options=insertion.BindingOptions(b,journal).Select(o=>new{o.Key,o.Label,o.SourceCell,o.SourcePort,pinValue=Example(o.Key)}).ToArray();
-            return new{revision,pin,options,expression=BlueprintInsertion.SupportsExpression(b),
+            return new{revision,pin,options,typeOwner=insertion.TypeOwner(b.ValueType),array=b.ValueType.EndsWith("[]",StringComparison.Ordinal),
+                frame=b.Owner?.Parent??"",mode=b.Mode,expression=BlueprintInsertion.SupportsExpression(b),
                 canPropose=!readOnly,proposal};
         }
     }
@@ -138,7 +220,10 @@ internal sealed partial class TargetCollaborationProbe
 internal sealed partial class BlueprintInsertion
 {
     internal string LocalLabel(string id)=>expanded["locals"]?.AsArray().FirstOrDefault(x=>x?["id"]?.ToString()==id)?["name"]?.ToString()??id;
-    internal string? SourceFeature(Binding b,string name)=>Producer(b,name)?.Inserted?.Call?["feature"]?.ToString();
+    internal string? SourceFeature(Binding b,string name){
+        var slot=Producer(b,name)?.Inserted;
+        return slot?.Call?["feature"]?.ToString()??slot?.KindConstant?.Id;
+    }
 }
 
 internal sealed partial class FunctionCreation

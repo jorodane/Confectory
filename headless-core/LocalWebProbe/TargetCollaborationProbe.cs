@@ -2399,6 +2399,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         }
         return schema is null ? Results.Json(new {id=input.Id,sharedFlow=SharedFlow(session.Role,input.Id),receiverEditor,methodScope,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,optionalSchema=optionalSchemaId,
             callCatalog=blueprints.CallChoices(insertion,id=>CallVisible(input.Id,id)),
+            fieldCatalog=insertion?.FieldChoices(id=>CallVisible(input.Id,id))??[],
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
             callInputs=insertion?.CallerInputs()??[],localChoices=insertion?.LocalChoices(journal)??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,receiverEditor,methodScope,optionalSchemaVersion,optionalSchema=optionalSchemaId});
     }
@@ -2587,6 +2588,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         var visible=rows.Where(row=>row.Changes.All(change=>change.Target==projectConfig?.ResolutionTarget?!session.Role.Participant&&session.Role==roles[Tokens["writerA"]]:(projectConfig?.IsTarget(change.Target)==true||projectConfig?.IsImport(change.Target)==true||projectConfig?.IsReusable(change.Target)==true||projectConfig?.IsManaged(change.Target)==true)||session.Role.Read.Contains(change.Target.ObjectId)&&CanReadField(session.Role,change.Target)));
         var entries=visible.Select(row=>new {
             row.Revision,row.Author,
+            ownPins=row.Author==session.Role.Name&&MenuOwner(session.Role)&&row.WorkerOrigin is null or {Helper:"local-mcp"}&&
+                PinGroup(row.Changes.Select(c=>new TargetBasis(c.Target.ObjectId,c.Target.FieldId,c.After.Version)).ToArray()),
             ownLanguage=row.WorkerOrigin==null&&row.Author==session.Role.Name&&WidgetOwner(session.Role)&&
                 row.Changes.All(c=>presentation.LanguageWrite(c.Target)),
             ownCalls=row.WorkerOrigin==null&&row.Author==session.Role.Name&&WidgetOwner(session.Role)&&
@@ -3239,9 +3242,21 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 {
                     var field=new RevisionTarget(item.Id,item.Field);
                     if(GameButton(field)||GameInput(field))return McpWidgetCalls(changes,at);
-                    if(changes.Length==1&&blueprints.FindBinding(field)!=null){
-                        if(Version(field)!=item.Version)throw new InvalidOperationException("Stale pin");
-                        return CaptureNativeMcp("script-pin",field,item.Value,at);
+                    if(blueprints.Find(field)!=null&&BlueprintInsertion.IsFieldRead(item.Value)){
+                        if(changes.Length!=1||item.Version!=0)throw new LocalMcpBridge.McpRefusal("pin_shape");
+                        return CaptureNativeMcp("script-field",field,item.Value,at);
+                    }
+                    if(blueprints.FindBinding(field)!=null){
+                        if(changes.Any(change=>change.Id!=item.Id||blueprints.FindBinding(new(change.Id,change.Field))==null))
+                            throw new LocalMcpBridge.McpRefusal("pin_shape");
+                        foreach(var edit in changes){
+                            var key=new RevisionTarget(edit.Id,edit.Field);
+                            if(CurrentPin(McpRole(),key) is not {} pin||pin.Version!=edit.Version)
+                                throw new LocalMcpBridge.McpRefusal("pin_stale");
+                            RequirePinChange(pin,edit.Value,blueprints.Insertion(key)!,blueprints.FindBinding(key)!);
+                        }
+                        if(changes.Length==1)return CaptureNativeMcp("script-pin",field,item.Value,at);
+                        return CaptureNativeMcp("script-batch",field,JsonSerializer.SerializeToElement(changes),at);
                     }
                 }
             }
@@ -3750,6 +3765,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             group.All(t=>journal.Get(new(t.Id,t.Field)).Version==t.Version):
         LinkGroup(group)?CurrentLink(author,group,basis):
         CopyGroup(group)?CopyPlan(author,group) is {} copies&&copies.Basis.SequenceEqual(basis):
+        PinGroup(group)?CurrentPinGroup(author,group,basis):
         NodeGroup(group)?CurrentNodeGroup(author,group,basis):
         MixedKind(group) is { } mixed?CurrentMixedGroup(author,group,basis,mixed):
         StructuralTargets(group)?StructuralPlanForTargets(author,group) is { } structural&&structural.Targets.SequenceEqual(group)&&structural.Basis.SequenceEqual(basis):
@@ -3812,6 +3828,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         bool calls=(entry.WorkerOrigin is null||entry.WorkerOrigin.Helper=="local-mcp")&&entry.Changes.All(c=>WidgetEdit(c.Target))&&WidgetOwner(author.Role);
         calls|=(entry.WorkerOrigin is null or {Helper:"local-mcp"})&&entry.Changes.All(c=>presentation.LanguageWrite(c.Target))&&WidgetOwner(author.Role);
         calls|=MediaHistory(entry)&&WidgetOwner(author.Role);
+        if(entry.WorkerOrigin is null or {Helper:"local-mcp"}&&
+            PinGroup(entry.Changes.Select(c=>new TargetBasis(c.Target.ObjectId,c.Target.FieldId,c.After.Version)).ToArray()))
+            return PinInverse(author,entry.Changes,history);
         if(!calls&&!AssignedGroup(entry)&&(entry.WorkerOrigin is not null||entry.Changes.Length is <2 or >64))return null;
         var old=entry.Changes.ToDictionary(change=>change.Target);
         if(functions?.PrivateSlots is { } privateSlots&&PrivateSlotCopy.Read(entry.Changes[0].Target) is { } address)
@@ -3962,7 +3981,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         }
         else if(input.WorkerReview is not null&&
             (author.Role.Name!="owner"||author.Role.Participant||input.UndoRevision is not null||input.Negotiation is not null||
-             !workerReviews.TryGetValue(input.WorkerReview,out review)||review.Proposal.Native is not {Kind:"remove-group" or "widget-call" or "composition-batch" or "language"} native||
+             !workerReviews.TryGetValue(input.WorkerReview,out review)||review.Proposal.Native is not {Kind:"script-batch" or "remove-group" or "widget-call" or "composition-batch" or "language"} native||
              !NativeReviewActive(review)||!native.Targets.SequenceEqual(group)||!native.Basis.SequenceEqual(basis)))
             return Results.Conflict(new{error="Exact reviewed native group required"});
         if(input.UndoRevision is { } undo&&(UndoPlan(author,undo) is not { } inverse||
@@ -4081,7 +4100,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {
             if(author.Role.Name!="owner"||author.Role.Participant||!workerReviews.TryGetValue(input.WorkerReview,out review)||
                 review.Supporting is not null||review.Expires<=Now()||review.First.Target.Id!=input.Id||review.First.Target.Field!=input.Field||
-                review.First.Target.Version!=input.Version||review.Proposal.Native is {Kind:"remove-group" or "widget-call" or "composition-batch" or "language"}||
+                review.First.Target.Version!=input.Version||review.Proposal.Native is {Kind:"script-batch" or "remove-group" or "widget-call" or "composition-batch" or "language"}||
                 !CurrentWorker(review.Proposal,review.Deltas))
                 return Results.Conflict(new{error="Worker review unavailable"});
         }
@@ -4507,6 +4526,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         bool copies=requested.All(c=>ObjectCreationSpec.CopyTarget(c.Target)||ObjectCreationSpec.RemovalTarget(c.Target));
         if(!copies&&items.Length==1&&!WidgetEdit(requested[0].Target)&&!DirectMedia(requested[0].Target)&&
             !(WidgetOwner(author.Role)&&presentation.LanguageWrite(requested[0].Target)))return Results.BadRequest();
+        bool pins=PinGroup(requested.Select(BasisOf).ToArray());
         bool joint=NodeReviewContracts.Shape(requested.Select(change=>change.Target).ToArray());
         bool structural=SemanticDeclarationCreation.GroupShape(requested.Select(change=>change.Target));
         bool roots=requested.Any(change=>typedData?.IsGroup(change.Target)==true);
@@ -4519,6 +4539,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             journal.Find(id) is not null&&FullRole(author.Role)&&author.Role.Write&&requested.All(change=>CanReceive(author.Role,change.Target));
         if(requested.Select(change=>change.Target).Distinct().Count()!=requested.Length||
             (joint?(author.Role.Name!="owner"||author.Role.Participant||requested.Any(c=>!MayWrite(author,c.Target))):
+            pins?!MenuOwner(author.Role)||requested.Any(c=>CurrentPin(author.Role,c.Target)==null):
             picturePair?!PicturePairAccess(author,requested[0].Target.ObjectId):
             inlineLink?(!LinkAccess(author.Role)||requested.Any(c=>!CanReceive(author.Role,c.Target))):
             copies?(!CopyAccess(author.Role)||requested.Any(c=>!CanReceive(author.Role,c.Target))):
@@ -4528,7 +4549,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(journal.Find(id) is { } prior)
         {
             var replay=TablePrimaryChanges(prior.Changes);
-            return (prior.WorkerOrigin is null||joint&&prior.WorkerOrigin.HumanSupport is not null||(flow||structural||WidgetOwner(author.Role)&&requested.All(c=>presentation.LanguageWrite(c.Target))||requested.All(c=>WidgetEdit(c.Target)||DirectMedia(c.Target)))&&prior.WorkerOrigin.Helper=="local-mcp")&&prior.Author==author.Role.Name&&replay.Length==requested.Length&&
+            return (prior.WorkerOrigin is null||joint&&prior.WorkerOrigin.HumanSupport is not null||(pins||flow||structural||WidgetOwner(author.Role)&&requested.All(c=>presentation.LanguageWrite(c.Target))||requested.All(c=>WidgetEdit(c.Target)||DirectMedia(c.Target)))&&prior.WorkerOrigin.Helper=="local-mcp")&&prior.Author==author.Role.Name&&replay.Length==requested.Length&&
                 replay.Zip(requested).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value))?
                 Results.Json(new{revision=prior.Revision,changes=replay,confirmations=(flow||mixed||projected)&&journal.Revision==prior.Revision?
                     replay.Select(change=>{
@@ -4543,7 +4564,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             return Results.Conflict(new{error="Group submission unavailable; inputs retained"});
         if(joint&&p.UndoRevision is null&&(p.WorkerReview is not { } nodeReview||!ReviewedNodeValues(nodeReview,group,requested)))
         {Cancel(p);return Results.Conflict(new{error="Cell or related declaration no longer matches the review"});}
-        if(!joint&&p.WorkerReview is { } reviewed&&(reviewed.Proposal.Native is not {Kind:"remove-group" or "widget-call" or "composition-batch" or "language"} nativeReviewPlan||
+        if(!joint&&p.WorkerReview is { } reviewed&&(reviewed.Proposal.Native is not {Kind:"script-batch" or "remove-group" or "widget-call" or "composition-batch" or "language"} nativeReviewPlan||
             !NativeReviewActive(reviewed)||!SameChanges(nativeReviewPlan.Kind=="composition-batch"?TablePrimaryChanges(nativeReviewPlan.Changes):nativeReviewPlan.Changes,requested)))
         {Cancel(p);return Results.Conflict(new{error="Reviewed native group differs; entire draft retained"});}
         if(p.UndoRevision is { } undo&&(UndoPlan(author,undo) is not { } inverse||
@@ -4591,7 +4612,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {Cancel(p);return Results.Conflict(new{error="Exact structural plan changed; entire group retained",code="stale_revision"});}
         bool privateStructure=mixedKind==MixedAuthoredSave.PrivateKind&&PrivateOwnerStructure.IsMarker(requested[^1].Target);
         RevisionChange[]? grouped=privateStructure?functions!.PrivateSlots!.PlanStructure(requested,key=>journal.Contains(key)?journal.Get(key):null):null;
-        var plans=privateStructure?new[]{grouped}:structural||joint?requested.Select(change=>new[]{change}).ToArray():requested.Select(PlanOne).ToArray();
+        if(pins&&!PinPlan(requested))
+        {Cancel(p);return Results.Conflict(new{error="호환되지 않거나 변경되지 않은 연결이 있습니다. 전체 초안을 유지합니다."});}
+        var plans=privateStructure?new[]{grouped}:pins||structural||joint?requested.Select(change=>new[]{change}).ToArray():requested.Select(PlanOne).ToArray();
         if(plans.Any(plan=>plan is null))
         {Cancel(p);return Results.Conflict(new{error="Invalid or unchanged native value; entire group retained"});}
         var changes=plans.SelectMany(plan=>plan!).ToArray();
@@ -4771,12 +4794,12 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     confirmations.Add(new{saved.Version,saved.Value,projectionCursor=author.Cursor});
                     continue;
                 }
-                bool graphChange=mixed&&mixedSave.Graph(target)||joint&&target.FieldId==NodeReviewContracts.Binding;
+                bool graphChange=pins||mixed&&mixedSave.Graph(target)||joint&&target.FieldId==NodeReviewContracts.Binding;
                 foreach(var recipient in Viewers(target))
                     Emit(recipient,target,new{kind="committed",proposal=p.Id,id=target.ObjectId,field=target.FieldId,saved.Version,saved.Value,
                         canWrite=MayWrite(recipient,target),participant=author.Role.Name,revision=commit.Revision,previousValue=nativeRoot?typedData!.Previous(target):null,
                         graph=graphChange?Graph(target,saved.Value):null,graphRevision=graphChange?GraphRevision(target):null});
-                if(graphChange&&blueprints.FindScope(target.ObjectId) is { } graphScope)
+                if(graphChange&&(!pins||target==requested[^1].Target)&&blueprints.FindScope(target.ObjectId) is { } graphScope)
                 {
                     var view=graphScope.ViewTarget;var viewValue=journal.Get(view);var insertion=graphScope.Insertion;
                     var options=insertion?.Bindings().ToDictionary(binding=>binding.Target.FieldId,binding=>insertion.BindingOptions(binding,journal),StringComparer.Ordinal);
@@ -4880,6 +4903,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {Cancel(p);return Results.StatusCode(403);}
         if(blueprints.Find(target) is not null&&!blueprints.CallSignatureAllowed(target,stored))
         {Cancel(p);return Results.Conflict(new {error="Call contract changed; preserve draft and select current contract",code="stale_call_contract"});}
+        if(BlueprintInsertion.IsFieldRead(stored)&&blueprints.Find(target) is not null&&
+            blueprints.Insertion(target)!.ReadField(stored,id=>author.Role.Read.Contains(id)&&CallVisible(target.ObjectId,id))==null)
+        {Cancel(p);return Results.BadRequest(new{error="입력·스키마·필드 경로 또는 구조 버전이 일치하지 않습니다."});}
         if(blueprints.Find(target) is not null&&BlueprintInsertion.IsKindValue(stored)&&
             (!stored.TryGetProperty("definition",out var kind)||kind.ValueKind!=JsonValueKind.String||
                 !author.Role.Read.Contains(kind.GetString()!)||!blueprints.Insertion(target)!.KindChoices(id=>CallVisible(target.ObjectId,id)).Any(choice=>choice.Id==kind.GetString())))
@@ -6639,6 +6665,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/connect",(string id,HttpContext c)=>Route(id,state=>state.Connect(c)));
         group.MapPost("/api/disconnect",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,state.Disconnect)));
         group.MapPost("/api/node-location",(string id,HttpContext c,NodeLocationRequest request)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.NodeLocation(s,request))):Results.StatusCode(403));
+        group.MapPost("/api/script-basis",(string id,HttpContext c,TargetBasis[] targets)=>Route(id,state=>state.WithSession(c,s=>state.PreparePins(s,targets))));
         group.MapPost("/api/script-pins",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,s=>state.HomeScriptPins(s))));
         group.MapPost("/api/context-functions",(string id,HttpContext c,ContextDiscoveryRequest request)=>Route(id,state=>state.WithSession(c,s=>state.ReadContextFunctions(s,request))));
         group.MapPost("/api/preview",(string id,HttpContext c,ReadRequest request)=>Route(id,state=>state.Preview(c,request)));

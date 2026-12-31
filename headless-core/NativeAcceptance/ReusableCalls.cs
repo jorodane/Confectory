@@ -84,7 +84,7 @@ sealed partial class Scenarios
             await p.Wait(Next("after")+"==="+J(key)+"&&"+Next(key)+"==="+J(consumer));
             await p.Wait(In(F(arg)+".saved.value.node==="+J(key))+"&&"+link+".value==="+J(feature));
         }
-        async Task<string> BuildAndRun(HomeHost host,Page p,int revision,string first,string? second,string target="portable",bool execute=false)
+        async Task<string> BuildAndRun(HomeHost host,Page p,int revision,string first,string? second,string target="portable",bool execute=false,string[]? extra=null)
         {
             await p.Fill(Q("#run-target"),target);
             await p.Wait(Q("#run-target")+".value==="+J(target));
@@ -103,7 +103,7 @@ sealed partial class Scenarios
             var receipt=Parse(File.ReadAllText(Path.Combine(await host.Artifact(jobId),"reconstruction-receipt.json")));
             var proof=await tools.Command(tools.Dotnet,[Path.Combine(receipt["report"]!["output"].S(),"Confectory.App.dll")],30,useTemp:true);
             var calls=proof.Out.ReplaceLineEndings("\n").Split('\n').Where(line=>line.StartsWith("app=")||line.StartsWith("lib=")).ToArray();
-            That(proof.Code==0&&calls.SequenceEqual(second==null?[first]:new[]{first,second}),"Wrong call chain "+proof.Out+proof.Err);
+            That(proof.Code==0&&calls.SequenceEqual((second==null?new[]{first}:new[]{first,second}).Concat(extra??[])),"Wrong call chain "+proof.Out+proof.Err);
             Console.WriteLine("Approved r"+revision+" "+target+" "+string.Join(" → ",calls));
             return Path.Combine(receipt["report"]!["output"].S(),"Confectory.App.dll");
         }
@@ -279,14 +279,103 @@ sealed partial class Scenarios
                     That(current["pin"]!["value"]!["node"].S()==key&&Frames(store).Count==9&&
                         Frames(store).Last().Commit["WorkerOrigin"]!["Helper"].S()=="local-mcp","Missing reviewed link");
                     await BuildAndRun(host,p,9,"app=39","lib=43",execute:true);
+                    string upstream="arg:"+key+":n";
+                    async Task Draft(string field,string number){
+                        await p.Fill(In(F(field)+".bindingForm.choice"),"constant");
+                        await p.Fill(In(F(field)+".input"),number);
+                        await p.Wait(In(F(field)+".dirty"));
+                    }
+                    async Task Undo(int revision){
+                        await p.Click(In("$('history').hidden?$('history-toggle'):$('history-refresh')"));
+                        string undo=E("[data-pin-undo='"+revision+"']");
+                        await p.Wait(undo);await p.Click(undo);
+                        await p.Wait(model+".info.revision==="+(revision+1));
+                        await p.Wait(In(F(upstream)+".saved.value.constant===8&&"+F(argument)+".saved.value.node==="+J(key)));
+                        That(Frames(store).Count==revision+1&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,"Partial inverse");
+                        await p.Click(E("#history-toggle"));
+                    }
+                    await Draft(upstream,"14");await Draft(argument,"19");
+                    await p.Click(E("[data-pin-save='"+argument+"']"));
+                    await p.Wait(E("[data-pin-confirm]")+"?.disabled===false");
+                    await p.Capture(Path.Combine(tools.Evidence,"pin-batch.png"));
+                    await FlowPointer(p,E("[data-pin-confirm]"),"pin batch");
+                    await p.Wait(model+".info.revision===10");
+                    await p.Wait(In("!"+F(upstream)+".dirty&&!"+F(argument)+".dirty&&"+F(argument)+".saved.value.constant===19"));
+                    That(Frames(store).Count==10&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,"Owner did not save together");
+                    await Undo(10);
+                    Console.WriteLine("WIRING two direct pin edits, one journal frame and whole Undo");
+                    var changes=new List<object>();
+                    foreach(string targetPin in new[]{upstream,argument}){
+                        var item=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=targetPin,bindingRevision=11,pinValue=new{constant=20}});
+                        changes.Add(item["proposal"]!["changes"]![0]!);
+                    }
+                    await client.Tool("workspace_stage",new{scopeId,projectId,revision=11,changes=new[]{changes[0],changes[0]}},true);
+                    await client.Tool("workspace_stage",new{scopeId,projectId,revision=11,changes=new object[]{changes[0],new{id,field=argument,version=0,value=new{constant=2}}}},true);
+                    That(Frames(store).Count==11,"Rejected bundle committed");
+                    string batch=(await client.Tool("workspace_stage",new{scopeId,projectId,revision=11,changes}))["task"].S();
+                    await p.Wait("!"+model+".mcpSending");await p.Click(Q("#mcp-refresh"));
+                    await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(batch)+")");
+                    await p.Fill(Q("#mcp-proposals"),batch);
+                    await OpenFreshReview(p,"mcp-review-open",batch,model+".workerReview.native");
+                    await Draft(argument,"22");await p.Click(Q("#worker-approve"));
+                    await p.Wait(In(F(argument)+".dirty&&"+F(argument)+".input.value==='22'"));
+                    That(Frames(store).Count==11,"Review overwrote local pin");
+                    await p.Click(In(F(argument)+".reset"));
+                    await p.Click(Q("#worker-approve"));await p.Wait(model+".info.revision===12");
+                    await p.Wait(In(F(upstream)+".saved.value.constant===20&&"+F(argument)+".saved.value.constant===20"));
+                    That(Frames(store).Count==12&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,"Partial MCP commit");
+                    await BuildAndRun(host,p,12,"app=51","lib=24",execute:true);
+                    await Undo(12);
+                    string outer="insert:"+invoked+":exit:return";
+                    await p.Fill(Part(outer,"[data-part=insert-kind]"),"compound");
+                    await p.Fill(Part(outer,"[data-part=compound-first]"),"return;");
+                    await p.Fill(Part(outer,"[data-part=compound-second]"),"return;");
+                    await Save(p,outer,14);
+                    await p.Wait(Next(invoked)+"!=='exit:return'");
+                    string compoundId=(await p.Eval(Next(invoked))).S();
+                    async Task<string> Child(string from,string fn,int revision){
+                        string link="insert:"+compoundId+"/"+from+":"+compoundId+"/second";
+                        await p.Wait(Part(link,"[data-part=insert-kind]"));
+                        await p.Fill(Part(link,"[data-part=insert-kind]"),"call");
+                        await p.Fill(Part(link,"[data-part=call-feature]"),fn);
+                        await p.Fill(Part(link,"[data-arg-value=n]"),"1");
+                        await Save(p,link,revision);
+                        string next=In(root+".nodes.find(n=>n.id==="+J(compoundId)+").graph.edges.find(e=>e.from==="+J(from)+").to");
+                        await p.Wait(next+"!=='second'");
+                        return (await p.Eval(next)).S();
+                    }
+                    string a=await Child("first",made,15),b=await Child(a,measure,16);
+                    string childPin="arg:"+compoundId+"/"+b+":n",firstPin="arg:"+compoundId+"/"+a+":n";
+                    var child=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=childPin,bindingRevision=16});
+                    var nestedSource=child["options"]!.AsArray().Single(o=>o!["sourceCell"]?.ToString()==compoundId+"/"+a)!["pinValue"]!;
+                    That(child["frame"].S()==compoundId&&nestedSource["node"].S()==a,"Nested output lost frame");
+                    await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=childPin,bindingRevision=16,pinValue=new{node=key}},true);
+                    var priorPin=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=firstPin,bindingRevision=16,pinValue=new{constant=7}});
+                    var nextPin=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=childPin,bindingRevision=16,pinValue=nestedSource});
+                    var nested=(await client.Tool("workspace_stage",new{scopeId,projectId,revision=16,changes=new[]{
+                        priorPin["proposal"]!["changes"]![0],nextPin["proposal"]!["changes"]![0]}}))["task"].S();
+                    await p.Wait("!"+model+".mcpSending");await p.Click(Q("#mcp-refresh"));
+                    await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(nested)+")");
+                    await p.Fill(Q("#mcp-proposals"),nested);
+                    await OpenFreshReview(p,"mcp-review-open",nested,model+".workerReview.native");
+                    await p.PointerClick(Q("#worker-approve"));await p.Wait(model+".info.revision===17");
+                    await p.Wait(In(F(childPin)+".saved.value.node==="+J(a)));
+                    await BuildAndRun(host,p,17,"app=39","lib=43",execute:true,extra:["app=38","lib=42"]);
+                    await Undo(17);
+                    await p.Wait(In(F(childPin)+".saved.value.constant===1&&"+F(firstPin)+".saved.value.constant===1"));
+                    var groupPresence="cell:presence:"+compoundId;
+                    await p.Fill(In(F(groupPresence)+".input"),"false");await Save(p,groupPresence,19);
+                    await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=childPin,bindingRevision=19},true);
+                    Console.WriteLine("WIRING nested output to sibling, rejected outer producer, executed pair, whole Undo and inactive subtree refused");
+                    Console.WriteLine("WIRING two reviewed MCP inputs, stale and duplicate rejected, local conflict retained, Undo as one");
                     Console.WriteLine("WIRING Finder to typed input, owner Save 11, stale and invalid sources rejected, reviewed previous return, saved one pin");
                     Same(source,original);
                 }catch{await Diagnostic(p);throw;}
             }
             await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
             await using(var p=await Open(host)){
-                await p.Wait(model+".info.revision===9");
-                await BuildAndRun(host,p,9,"app=39","lib=43");
+                await p.Wait(model+".info.revision===19");
+                await BuildAndRun(host,p,19,"app=39","lib=43");
             }
             pass("Home public creation from execution edge, separate declaration and call, explicit Run, restart and call Undo");
             return;

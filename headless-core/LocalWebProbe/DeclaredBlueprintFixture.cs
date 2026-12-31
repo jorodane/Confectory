@@ -15,7 +15,8 @@ internal static class DeclaredBlueprintFixture
             new(InformationStructs.Type(ns+"::Twin"),"twin"),
             new(InformationReferences.Type(ns+"::Infoa"),"first"),
             new(InformationReferences.Type(ns+"::Infob"),"second"),
-            new(InformationStructs.Type(ns+"::Rules"),"rules")],InformationStructs.Type(ns+"::Mood"));
+            new(InformationStructs.Type(ns+"::Rules"),"rules"),
+            new(InformationStructs.Type(ns+"::Payload"),"payload")],InformationStructs.Type(ns+"::Mood"));
         Console.WriteLine(JsonSerializer.Serialize(Files(false,ns,"Relay","RelayBody","relay",signature,"return mood;")));
     }
 

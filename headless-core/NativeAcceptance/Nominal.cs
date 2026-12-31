@@ -5,6 +5,93 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    async Task NominalHome(string source,string store,string approval,string graph)
+    {
+        string config=source+"-home.json",instances=source+"-instances";
+        string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        string hash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(secret))).ToLowerInvariant();
+        const string projectId="shared",model="editors.get('shared')";
+        File.WriteAllText(config,J(new{mcpInstances=instances,projects=new[]{new{id=projectId,label="Values",root=source,store,
+            projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=hash}}}));
+        var build=await tools.Command(tools.Dotnet,["build","targets/mcp-host/Confectory.Mcp.csproj","-c","Release","--disable-build-servers"]);
+        That(build.Code==0,"Adapter build failed "+build.Err);
+        string adapter=Path.Combine(tools.Repo,"targets/mcp-host/bin/Release/net10.0/Confectory.Mcp.dll");
+        await using var host=await StartHome(config,traceLinux:false,environment:McpEnvironment());
+        await host.ParticipantReply("owner shared "+secret,true);
+        await using var p=await browser.NewPage(host.Url);await p.Viewport(2200,1160);
+        string Q(string css)=>"document.querySelector("+J(css)+")";
+        await p.Fill(Q("#home-token"),host.Token);await p.Click(Q("#home-connect"));await p.Wait("!document.querySelector('#catalog').hidden");
+        await p.Click(Q("[data-open-project=shared]"));await p.Wait(model+"?.ready===true");
+        await using var client=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:McpEnvironment()));
+        await client.Initialize();var engines=await client.Tool("confectory_instances",new{});
+        await client.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
+        string In(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
+        string E(string css)=>In(Q(css));
+        if((await p.Eval(E("#finder")+".hidden"))!.GetValue<bool>())await p.Click(E("#finder-toggle"));
+        await p.Fill(E("#catalog-search"),"RelayBody");await p.Click(E("[data-browse-id='"+graph+"']"));
+        await p.Wait(In(Page.State(graph,"group")+"?.saved.graph"));
+        await p.Click(Q("#mcp-toggle"));await p.Wait(model+".mcpState!==null");
+        await p.Click(Q("#mcp-readonly"));await p.Click(Q("#mcp-grant"));await p.Wait(model+".mcpState.active");
+        string scopeId=(await client.Tool("confectory_status",new{}))["scope"]!["id"].S();
+        async Task Review(int rev,object changes){
+            string task=(await client.Tool("workspace_stage",new{scopeId,projectId,revision=rev,changes}))["task"].S();
+            await p.Wait("!"+model+".mcpSending");await p.Click(Q("#mcp-refresh"));
+            await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(task)+")");
+            await p.Fill(Q("#mcp-proposals"),task);await OpenFreshReview(p,"mcp-review-open",task,model+".workerReview.native");
+            That(Frames(store).Count==rev,"Review committed without approval");
+            await p.Capture(Path.Combine(tools.Evidence,"nominal-"+rev+".png"));
+            await p.PointerClick(Q("#worker-approve"));await p.Wait(model+".info.revision==="+(rev+1));
+        }
+        async Task<string> Read(string path,int revision){
+            var fields=await client.Tool("workspace_list",new{scopeId,projectId,wiring="payload."+path});
+            var read=fields["matches"]!.AsArray().FirstOrDefault(row=>row!["kind"].S()=="schema-field"&&row["to"].S()=="exit:return")
+                ??throw new InvalidOperationException("No field "+path+" "+fields);
+            string slot=read["field"].S();
+            var preview=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField=slot,
+                bindingRevision=revision,pinValue=read["pinValue"]});
+            await Review(revision,preview["proposal"]!["changes"]!);
+            string edge=In(Page.State(graph,slot)+".callKey");await p.Wait(edge);
+            return (await p.Eval(edge)).S();
+        }
+        await Read("Child.Count",0);
+        var mood=await Read("Choice",1);
+        var reference=await Read("Ref",2);
+        Console.WriteLine("SCHEMA MCP owner review added nested payload.Child.Count, enum and typed reference");
+        string site="insert:"+reference+":exit:return";
+        string Part(string css)=>In(Page.Field(graph,site)+"?.querySelector("+J(css)+")");
+        await p.Wait(Part("[data-part=insert-kind]"));
+        await p.Fill(Part("[data-part=insert-kind]"),"call");
+        await p.Fill(Part("[data-part=call-feature]"),"Integrated.App::Choose");
+        foreach(var (arg,sourceKey) in new[]{("value","node:"+mood),("first","node:"+reference),("rules","input:rules")})
+            await p.Fill(Part("[data-arg-binding="+arg+"]"),sourceKey);
+        await p.Fill(Part("[data-arg-value=flag]"),"true");
+        await p.Click(In(Page.State(graph,site)+".save"));await p.Wait(model+".info.revision===4");
+        var calls=await client.Tool("workspace_list",new{scopeId,projectId,wiring="Choose"});
+        var edits=new List<JsonNode>();
+        foreach(var (name,input) in new[]{("first","first"),("value","mood")}){
+            string pinField=calls["matches"]!.AsArray().Single(row=>row!["function"]?.ToString()=="Integrated.App::Choose"&&row["name"].S()==name)!["field"].S();
+            var spec=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField,bindingRevision=4});
+            var options=spec["options"]!.AsArray();
+            var selected=options.Single(o=>o!["key"].S()=="input:"+input)!["pinValue"]!;
+            var wrong=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField,bindingRevision=4,
+                pinValue=new{input=name=="value"?"twin":"second"}},true);
+            That(wrong["code"].S()=="pin_contract","Missing type refusal "+wrong);
+            var proposed=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField,bindingRevision=4,pinValue=selected});
+            edits.Add(proposed["proposal"]!["changes"]![0]!);
+        }
+        await Review(4,edits);
+        That(Frames(store).Count==5&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,"Partial nominal change");
+        Console.WriteLine("SCHEMA reviewed ref and enum as one confirmed frame, wrong identities rejected");
+        await p.Fill(Q("#run-target"),"portable");await p.Click(Q("#run"));
+        string pending=model+".jobs.find(j=>j.state==='awaiting-approval')";
+        await p.Wait(pending,120);var job=(await p.Eval(pending+".id")).S();var approvalData=await host.Review(job);
+        That(approvalData["revision"].I()==5,"Wrong nominal revision");
+        await host.Command("approve "+job+" "+approvalData["approval"].S());
+        await p.Wait(model+".jobs.find(j=>j.id==="+J(job)+")?.state==='completed'",180);
+        await p.Wait("jobLogs.get("+J(job)+")?.includes('nominal=12:False:True:True')");
+        Console.WriteLine("SCHEMA Home portable Run received approved inputs, nominal=12:False:True:True");
+    }
+
     public async Task Nominal()
     {
         string source=Path.Combine(tools.Root,"nominal-source"),store=Path.Combine(tools.Root,"nominal-store");
@@ -14,6 +101,7 @@ sealed partial class Scenarios
             infoA=app+"Infoa",infoB=app+"Infob",module=app+"Rules",score=app+"Score",typeprobe=app+"Typeprobe",twin=app+"Twin",relay=app+"RelayBody";
         string Symbol(string id)=>"E"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(J(id)))).ToLowerInvariant()[..24];
         string Clr(string id,string space="Information")=>$"Confectory.{space}.{Symbol(id.Split("::")[0])}.{Symbol(id)}";
+        string payload=Clr(app+"Payload");
         string kindA=Clr(local),kindB=Clr(foreign),refA=Clr(infoA,"Reference"),refB=Clr(infoB,"Reference"),valA=Clr(infoA),mod=Clr(module),kindTwin=Clr(twin);
         void Write(string file,string text)=>HostTools.WriteFixtureText(Path.Combine(source,file),text);
         void Append(string file,string text){string old=File.ReadAllText(Path.Combine(source,file));int end=old.LastIndexOf('}');Write(file,old[..end]+"\n"+text+"\n"+old[end..]);}
@@ -29,6 +117,8 @@ sealed partial class Scenarios
         Write("zstate.celem",$"object {state} {{ use schema {schema}; data Mood = \"ready\"; data Other = \"ready\"; }}");
         Write("infoa.celem",$"schema {infoA} {{ field Count single general int; }}");
         Write("infob.celem",$"schema {infoB} {{ field Count single general int; }}");
+        Write("payload.celem",$"schema {app}Payload {{ field Values multiple general int; field Child single compound {infoA}; field Choice single enum {local}; field Ref single reference {infoA}; }}");
+        Append("project.cproj","element Payload schema \"payload.celem\";");
         Write("rules.celem",$"module {module} {{ require {score} ({kindA}, {kindB}) -> int; }}");
         string scoreSig=$"({kindA} a, {kindB} b) -> int",probeSig=$"({refA} first, {refB} second, {valA} value, {mod} rules) -> bool";
         Write("score.celem",$"function {score} {scoreSig} {{ provide {score} with {app}ScoreBody; }}");
@@ -41,6 +131,7 @@ sealed partial class Scenarios
         foreach(var (filename,text) in graphFiles){Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(source,filename))!);Write(filename,text.S());}
         foreach(var definition in new[]{
             (Name:"Passref",Signature:$"({refA} first) -> {refA}",Body:"return first;"),
+            (Name:"Sumitems",Signature:"(int[] items) -> int",Body:"int total=0; foreach(var number in items)total+=number; Console.WriteLine(\"sum=\"+total); return total;"),
             (Name:"Passmodule",Signature:$"({mod} rules) -> {mod}",Body:"return rules;"),
             (Name:"Choose",Signature:$"({kindA} value, {refA} first, {mod} rules, bool flag) -> {kindA}",Body:"Console.WriteLine(\"nominal=\"+(int)value+\":\"+first.IsBound+\":\"+(rules is null)+\":\"+flag); return value;")})
         {
@@ -59,7 +150,7 @@ sealed partial class Scenarios
             element Typeprobe function "typeprobe.celem"; element TypeprobeBody implementation "typeprobe-body.celem";
             always Integrated.App::Zstate;
             """);
-        Append("start-body.celem",$"import {score} as Score ({kindA}, {kindB}) -> int; import {typeprobe} as Typeprobe ({refA}, {refB}, {valA}, {mod}) -> bool; import {app}Relay as Relay ({kindA}, {kindTwin}, {refA}, {refB}, {mod}) -> {kindA};");
+        Append("start-body.celem",$"import {score} as Score ({kindA}, {kindB}) -> int; import {typeprobe} as Typeprobe ({refA}, {refB}, {valA}, {mod}) -> bool; import {app}Relay as Relay ({kindA}, {kindTwin}, {refA}, {refB}, {mod}, {payload}) -> {kindA};");
         Write("start.csbody",$$"""
             string a="", b="";
             var assembly=System.Reflection.Assembly.GetEntryAssembly()!;
@@ -73,7 +164,7 @@ sealed partial class Scenarios
             }
             Console.WriteLine("kind="+a+","+b+":"+calls.Score.Invoke({{kindA}}Ids.FromId(a),{{kindB}}Ids.FromId(b)));
             Console.WriteLine("types="+calls.Typeprobe.Invoke(default({{refA}}),default({{refB}}),default({{valA}}),null!));
-            Console.WriteLine("relay="+(int)calls.Relay.Invoke({{kindA}}Ids.FromId("ready"),{{kindTwin}}Ids.FromId("ready"),default({{refA}}),default({{refB}}),null!));
+            Console.WriteLine("relay="+(int)calls.Relay.Invoke({{kindA}}Ids.FromId("ready"),{{kindTwin}}Ids.FromId("ready"),default({{refA}}),default({{refB}}),null!,new {{payload}} { Values=new int[]{2,4}, Child=new {{valA}} { Count=7 } }));
             return 0;
             """);
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
@@ -142,19 +233,41 @@ sealed partial class Scenarios
             await p.Button(relay,"$return-binding");await r.Confirm(relay,"$return-binding",new{node=choose});
             await p.Input(relay,"cell:presence:"+n1,"false");await p.Button(relay,"cell:presence:"+n1,"셀 삭제 저장");
             await p.Wait(Page.State(relay,"cell:presence:"+n1)+".state.textContent.includes('graph_dependency')");
+            That(Frames(store).Count==10,"Nominal rejected value changed journal");
+            slot="insert:"+choose+":exit:return";
+            string form=Page.Field(relay,slot);
+            await p.Fill(form+"?.querySelector('[data-part=insert-kind]')","schema-field");
+            string select=form+".querySelector('[data-part=schema-field]')";
+            await p.Wait(select+"?.options.length>1");
+            var command=Parse((await p.Eval("[..."+select+".options].find(o=>o.text.includes('payload.Values'))?.value")).S());
+            await p.Fill(select,command.ToJsonString());
+            var invalid=command.DeepClone();invalid["shape"]="stale";
+            await RejectSubmit(p,relay,slot,invalid,store,"입력·스키마·필드 경로 또는 구조 버전이 일치하지 않습니다.");
+            await p.Button(relay,slot);
+            await r.Confirm(relay,slot,command);
+            string graph=Page.State(relay,"group")+".saved.graph";
+            await r.Wait(graph+".nodes.some(n=>n.intent?.includes('payload.Values'))");
+            string array=(await r.Eval(graph))!["nodes"]!.AsArray().Single(x=>x!["intent"]?.ToString().Contains("payload.Values")==true)!["id"].S();
+            slot="insert:"+array+":exit:return";
+            var sum=await CallDraft(p,relay,slot,app+"Sumitems",new(){{"items",new{node=array}}});
+            await p.Button(relay,slot);await r.Confirm(relay,slot,sum);
+            Console.WriteLine("SCHEMA payload.Values read as int[] and passed to Sumitems, mismatched shape blocked");
             Same(source,original);
         }
-        That(Frames(store).Count==10,"Nominal rejected value changed journal");
+        That(Frames(store).Count==12,"Missing typed value read");
+        string ownerStore=store+"-owner";
+        var (ownerApproval,_)=await tools.Inspect(source,ownerStore);
+        await NominalHome(source,ownerStore,ownerApproval,relay);
         string offline=source+"-offline";Directory.Move(source,offline);
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
             await using var r=await Login(server,"reader");await r.Open(state);await r.Confirm(state,"Mood","done");await r.Confirm(state,"Other","done");
         }
-        var receipt=await Build(store,10,digest,"portable");
+        var receipt=await Build(store,12,digest,"portable");
         try
         {
             var output=receipt["stdout"].S();
-            That(output.Contains("kind=done,done:40",StringComparison.Ordinal)&&output.Contains("types=True",StringComparison.Ordinal)&&output.Contains("nominal=23:False:True:True",StringComparison.Ordinal)&&output.Contains("relay=23",StringComparison.Ordinal),"Native enum/ref/module actual CLR result: "+output);
+            That(output.Contains("sum=6",StringComparison.Ordinal)&&output.Contains("kind=done,done:40",StringComparison.Ordinal)&&output.Contains("types=True",StringComparison.Ordinal)&&output.Contains("nominal=23:False:True:True",StringComparison.Ordinal)&&output.Contains("relay=23",StringComparison.Ordinal),"Native enum/ref/module actual CLR result: "+output);
             Same(offline,original);
             pass("nominal enum member identity, distinct information structs and module interface, disjoint edits and wrong same-shape binding/member refusals, typed Kind/ref/module chain and return replay, actual CLR Build/Run");
         }

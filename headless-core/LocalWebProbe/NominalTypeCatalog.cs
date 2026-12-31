@@ -79,11 +79,20 @@ internal sealed class NominalTypeCatalog
         }
         return result;
     }
-    public string? TypeOwner(string type)=>typeOwners.GetValueOrDefault(type);
+    // Field paths are derived from the same effective declarations that
+    // generate the actual value struct. Never reflect over a supplied type.
+    public IEnumerable<InformationStructs.Definition> ValueLayout(string type)
+    {
+        if(!typeOwners.TryGetValue(type,out var id)||declarations[id].Kind!="schema"||
+            InformationStructs.Type(id)!=type||!SupportsBinding(type))return [];
+        return InformationStructs.ForDeclarations([new Element {Kind="function",Id=id,Signature=new([],type)}],declarations);
+    }
+    public string? TypeOwner(string type)=>typeOwners.GetValueOrDefault(InformationStructs.BaseType(type));
     public bool Accessible(string type,string source)=>TypeOwner(type) is { } id&&
         accessible.TryGetValue(PackPaths.Namespace(source),out var packs)&&packs.Contains(PackPaths.Namespace(id));
     public bool SupportsBinding(string type)
     {
+        type=InformationStructs.BaseType(type);
         if(supported.TryGetValue(type,out bool proved))return proved;
         if(!typeOwners.TryGetValue(type,out var id)||!directPacks.Contains(PackPaths.Namespace(id)))return false;
         try

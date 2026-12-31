@@ -119,7 +119,7 @@ internal sealed partial class BlueprintInsertion
         public SourceRecord[] Records=>IsCall||IsSet?[]:CompoundRecords??[new(Source,Name,Key,Path,Hash)];
         public byte[] Record(string text)=>Records.Single().Record(text);
     }
-    public sealed record KindValue(string Id,string Member,string ClrType,string Body);
+    public sealed record KindValue(string Id,string Member,string ClrType,string Body,FieldRead? Read=null);
     public sealed record Cell(RevisionTarget Presence,RevisionTarget Source,string Name,Slot? Inserted,string? From=null,string? To=null,
         string Parent="",bool OriginalCompound=false)
     {
@@ -185,7 +185,7 @@ internal sealed partial class BlueprintInsertion
         // Leave arbitrary imported exit forms and other typed pins unchanged.
         if(expanded["exits"] is JsonObject {Count:1} exits&&
             exits["return"] is JsonObject initial&&
-            new Parser(observed.FeatureSource,"<return-contract>").ParseElement().Signature is { } signature&&SupportsType(signature.Return)&&(serial is not null||Nominal(signature.Return))&&
+            new Parser(observed.FeatureSource,"<return-contract>").ParseElement().Signature is { } signature&&SupportsType(signature.Return)&&(serial is not null||!Primitive(signature.Return))&&
             (initial.ContainsKey("node")||initial.ContainsKey("input")||serial is not null&&initial.ContainsKey("constant")||serial is not null&&(initial.ContainsKey("local")||initial.ContainsKey("binary"))))
         {
             var target=new RevisionTarget(observed.ScopeId,"$return-binding");
@@ -706,8 +706,14 @@ internal sealed partial class BlueprintInsertion
         JsonObject node=slot.Local?.Node.DeepClone().AsObject()??slot.Call?.DeepClone().AsObject()??slot.Set?.DeepClone().AsObject()??CodeNode(slot.Name,slot.File);
         if(slot.KindConstant is { } kind)
         {
-            node["intent"]="Kind member "+kind.Id;
-            node["signature"]=FeatureBlueprint.SignatureDocument(new([],kind.ClrType));
+            if(kind.Read is {} read){
+                node["intent"]=read.Label;
+                node["signature"]=FeatureBlueprint.SignatureDocument(new([new(read.InputType,"data")],kind.ClrType));
+                node["arguments"]=new JsonObject{["data"]=new JsonObject{["input"]=read.Input}};
+            }else{
+                node["intent"]="Kind member "+kind.Id;
+                node["signature"]=FeatureBlueprint.SignatureDocument(new([],kind.ClrType));
+            }
         }
         if(slot.CompoundRecords is { } children)
         {
@@ -899,7 +905,7 @@ internal sealed partial class BlueprintInsertion
             // proposal. Named out slots and nominal values are explicit
             // insertion inputs; mandatory original result storage is stable.
             foreach(var output in NativeOutputs(node).Where(output=>SupportsType(output.Type)&&
-                (output.IsOut||Nominal(output.Type)||SlotProducer(slot,current) is null)))
+                (output.IsOut||!Primitive(output.Type)||SlotProducer(slot,current) is null)))
                 yield return new(OutputKey(current,output.Name),output.Type,Qualified(slot.Parent,current)+(output.Name=="return"?"":" · "+output.Name));
         }
     }
@@ -911,7 +917,7 @@ internal sealed partial class BlueprintInsertion
     IEnumerable<RevisionTarget> SlotProducerGuards(Slot slot)=>PotentialOutputs(slot).Select(output=>SlotProducer(slot,output.Name))
         .OfType<Cell>().Select(cell=>cell.Presence);
     IEnumerable<RevisionTarget> PotentialInsertionDependents(Cell cell,Func<RevisionTarget,bool> contains)=>
-        cell.Inserted is { } inserted&&(inserted.KindConstant is not null||inserted.Call is { } call&&NativeOutputs(call).Any(output=>output.IsOut&&SupportsType(output.Type)||Nominal(output.Type)))?
+        cell.Inserted is { } inserted&&(inserted.KindConstant is not null||inserted.Call is { } call&&NativeOutputs(call).Any(output=>(output.IsOut||!Primitive(output.Type))&&SupportsType(output.Type)))?
         ordered.Where(slot=>!contains(slot.Target)&&slot.Parent==inserted.Parent&&SlotProducerGuards(slot).Contains(cell.Presence))
             .Select(slot=>slot.Target):[];
 
@@ -959,9 +965,19 @@ internal sealed partial class BlueprintInsertion
         }
         return graph;
     }
-    bool VerifyBindingChange(RevisionChange change,Func<RevisionTarget,RevisionValue?> get)
+    // Validate and lower the entire candidate in one frame, also on replay.
+    internal bool VerifyBindingSet(RevisionChange[] edits,Func<RevisionTarget,RevisionValue?> get)
     {
-        RevisionValue? Changed(RevisionTarget target)=>target==change.Target?new(change.BaseVersion+1,change.Value):get(target);
+        if(edits.Length is <1 or >8||edits.Length>1&&(PrivateStructure||observed.ScopedProviderProof||Relocation.Active))return false;
+        var next=new Dictionary<RevisionTarget,RevisionValue>();
+        foreach(var edit in edits){
+            var key=edit.Target;
+            if(!bindings.TryGetValue(key,out var binding)||!Available(key,get)||!Valid(key,edit.Value))return false;
+            var before=get(key)??new RevisionValue(0,binding.Initial);
+            if(edit.BaseVersion!=before.Version||JsonElement.DeepEquals(edit.Value,before.Value)||
+                !next.TryAdd(key,new(edit.BaseVersion+1,edit.Value)))return false;
+        }
+        RevisionValue? Changed(RevisionTarget target)=>next.TryGetValue(target,out var value)?value:get(target);
         try
         {
             var verifier=Verifier(active);
@@ -987,7 +1003,7 @@ internal sealed partial class BlueprintInsertion
             return new[]{local.Target}.Concat(bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==local.ValueType).Select(other=>other.Target))
                 .Concat(ProducerGuards(local)).Distinct().ToArray();
         if(bindings.TryGetValue(target,out var binding))
-            return BindingGuards(binding).Concat(binding.Owner?.IsCall==true?new[]{binding.Owner.Target}:[]).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
+            return BindingGuards(binding).Concat(binding.Owner is {IsCall:true} or {KindConstant.Read:not null}?new[]{binding.Owner.Target}:[]).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
                 .Concat(ProducerGuards(binding)).Concat(LocalGuards(binding)).Concat(LocalUsers(binding)).Distinct().ToArray();
         var group=serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup};
         if(slots.TryGetValue(target,out var slot))
@@ -1002,7 +1018,7 @@ internal sealed partial class BlueprintInsertion
             if(own?.IsCompound==true)
                 return group.Concat(ParentBasis(own)).Concat(own.Records.Select(record=>record.Target)).Concat(Incident(cell,contains))
                     .Concat(ordered.Where(child=>Descendant(child,own)).SelectMany(child=>SlotFields(child,contains))).Distinct().ToArray();
-            return group.Concat(own is null?ParentBasis(cell.Parent):ParentBasis(own)).Concat((own?.IsCall==true||own?.IsSet==true||own?.Local!=null)?OwnBindings(own).Select(binding=>binding.Target):own?.IsKindValue==true?[]:new[]{cell.Source})
+            return group.Concat(own is null?ParentBasis(cell.Parent):ParentBasis(own)).Concat((own?.IsCall==true||own?.IsSet==true||own?.Local!=null||own?.KindConstant?.Read!=null)?OwnBindings(own).Select(binding=>binding.Target):own?.IsKindValue==true?[]:new[]{cell.Source})
                 .Concat(PotentialDependents(cell)).Concat(PotentialInsertionDependents(cell,contains)).Concat(Incident(cell,contains)).Distinct().ToArray();
         }
         if(cellsBySource.TryGetValue(target,out cell))
@@ -1048,11 +1064,15 @@ internal sealed partial class BlueprintInsertion
     public bool Available(RevisionTarget target,RevisionJournal journal)=>Available(target,key=>journal.Contains(key)?journal.Get(key):null);
     static bool Primitive(string type)=>type is "int" or "bool" or "string";
     bool Nominal(string type)=>nominal?.SupportsBinding(type)==true;
-    bool SupportsType(string type)=>Primitive(type)||Nominal(type);
+    // Additional CLR shapes are connections, never arbitrary literal text.
+    static bool BuiltinWire(string type)=>Primitive(type)||type is "long" or "float" or "double" or
+        "int[]" or "bool[]" or "string[]" or "long[]" or "float[]" or "double[]";
+    internal bool SupportsType(string type)=>BuiltinWire(type)||Nominal(type);
+    internal string? TypeOwner(string type)=>nominal?.TypeOwner(type);
     public static bool EligibleCall(Element feature,NominalTypeCatalog? catalog=null)=>
         feature.Kind=="function"&&feature.Parent is null&&feature.Signature is { } signature&&
-        signature.Args.Count<=4&&signature.Args.All(arg=>Primitive(arg.Type)||arg.Mode is null&&catalog?.SupportsBinding(arg.Type)==true&&catalog.Accessible(arg.Type,feature.Id))&&
-        (Primitive(signature.Return)||signature.Return=="void"||catalog?.SupportsBinding(signature.Return)==true&&catalog.Accessible(signature.Return,feature.Id))&&!BlueprintAsync.Has(feature)&&!BlueprintExecutionBranches.Has(feature)&&
+        signature.Args.Count<=4&&signature.Args.All(arg=>Primitive(arg.Type)||arg.Mode is null&&(BuiltinWire(arg.Type)||catalog?.SupportsBinding(arg.Type)==true&&catalog.Accessible(arg.Type,feature.Id)))&&
+        (BuiltinWire(signature.Return)||signature.Return=="void"||catalog?.SupportsBinding(signature.Return)==true&&catalog.Accessible(signature.Return,feature.Id))&&!BlueprintAsync.Has(feature)&&!BlueprintExecutionBranches.Has(feature)&&
         feature.Provides.Count==1&&feature.Provides.ContainsKey(feature.Id);
     public sealed record CallParameter(string Name,string Type,string? Owner=null,string? Mode=null);
     public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null,string? Signature=null,CallParameter[]? Outputs=null,bool Forward=false);
@@ -1177,8 +1197,9 @@ internal sealed partial class BlueprintInsertion
     // type already selected by its enclosing function, independent of later calls.
     public NominalTypeCatalog.Kind[] KindChoices(Func<string,bool> permit)=>nominal?.BindingKinds(permit)
         .Where(kind=>CallerUses(kind.ClrType)).ToArray()??[];
-    KindValue? ReadKind(JsonElement value)
+    KindValue? ReadKind(Slot slot,JsonElement value)
     {
+        if(IsFieldRead(value))return slot.Parent==""?ReadField(value):null;
         if(!IsKindValue(value)||!ExactKeys(value,"kind","definition","member")||
             value.GetProperty("definition").ValueKind!=JsonValueKind.String||value.GetProperty("member").ValueKind!=JsonValueKind.String||
             nominal?.Find(value.GetProperty("definition").GetString()!) is not {Mapped:true} kind||!Nominal(kind.ClrType)||!CallerUses(kind.ClrType))return null;
@@ -1217,7 +1238,7 @@ internal sealed partial class BlueprintInsertion
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         slots.TryGetValue(target,out var slot)?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!)||
-            LocalShape(value)||slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null||SetNode(slot,value) is not null||ReadKind(value) is not null:
+            LocalShape(value)||slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null||SetNode(slot,value) is not null||ReadKind(slot,value) is not null:
         (cellsBySource.ContainsKey(target)||initialChildren.ContainsKey(target)||PrivateOriginalLeaf(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal,Func<string,bool> reserved)
     {
@@ -1233,7 +1254,7 @@ internal sealed partial class BlueprintInsertion
         if(bindings.TryGetValue(target,out var binding))
         {
             var prior=BindingValue(binding,journal);var change=new RevisionChange(target,prior.Version,value);
-            return !JsonElement.DeepEquals(prior.Value,value)&&VerifyBindingChange(change,Get)?[change]:null;
+            return !JsonElement.DeepEquals(prior.Value,value)&&VerifyBindingSet([change],Get)?[change]:null;
         }
         if(target==serialGroup)
         {
@@ -1250,7 +1271,7 @@ internal sealed partial class BlueprintInsertion
                 var change=new RevisionChange(target,journal.Get(target).Version,value);
                 return PrepareRelink(slot,change,Get) is not null?[change]:null;
             }
-            if(ReadKind(value) is { } kind)
+            if(ReadKind(slot,value) is { } kind)
                 return ProveKind(slot,kind) is not null?[new(target,0,value)]:null;
             if((CallNode(slot,value)??SetNode(slot,value)) is { } call)
             {
@@ -1432,9 +1453,7 @@ internal sealed partial class BlueprintInsertion
         var bound=commit.Changes.Where(change=>bindings.ContainsKey(change.Target)).ToArray();
         if(bound.Length!=0)
         {
-            if(bound is not [var change]||commit.Changes.Length!=1||!Available(change.Target,Get)||!Valid(change.Target,change.Value))return false;
-            var prior=Get(change.Target)?.Value??bindings[change.Target].Initial;
-            return !JsonElement.DeepEquals(prior,change.Value)&&VerifyBindingChange(change,Get);
+            return bound.Length==commit.Changes.Length&&VerifyBindingSet(bound,Get);
         }
         if(serialGroup is not null&&commit.Changes.Any(change=>change.Target==serialGroup))
             return commit.Changes is [var grouped]&&grouped.Target==serialGroup&&Available(grouped.Target,Get)&&Valid(grouped.Target,grouped.Value)&&
@@ -1466,7 +1485,7 @@ internal sealed partial class BlueprintInsertion
                     if(commit.WorkerOrigin!=null||!paired&&commit.Changes.Length!=1||ResolveLocal(slot,marker.Value,Candidate) is not { } invocation)return false;
                     slot=invocation;
                 }
-                else if(ReadKind(marker.Value) is { } kind)
+                else if(ReadKind(slot,marker.Value) is { } kind)
                 {
                     if(commit.Changes.Length!=1||ProveKind(slot,kind) is not { } variant)return false;
                     slot=variant;
@@ -1540,6 +1559,10 @@ internal sealed partial class BlueprintInsertion
             ordered[ordered.FindIndex(row=>row.Target==slot.Target)]=slot;
             var cell=cells[PresenceTarget(slot)] with {Inserted=slot};
             cells[cell.Presence]=cell;cellsBySource[cell.Source]=cell;
+            if(slot.KindConstant?.Read is {} read){
+                var source=new RevisionTarget(slot.Target.ObjectId,"arg:"+slot.Key+":data");
+                bindings.Add(source,new(source,slot,"data",read.InputType,JsonSerializer.SerializeToElement(new{input=read.Input})));
+            }
             if((slot.Call??slot.Set??slot.Local?.Node) is { } call)
                 foreach(var arg in call["signature"]!["args"]!.AsArray())
                 {
