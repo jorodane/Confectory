@@ -26,7 +26,7 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool paced=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
     {
         const string project="shared",model="editors.get('shared')",ns="Blank.Panel::",entry=ns+"Entry",
             function=ns+"Boost",provider=function+"_Body",field="body:common";
@@ -195,7 +195,7 @@ sealed partial class Scenarios
             else if(kind=="context"&&outputs&&(revisionExpected==(multi?31:23)||multi&&revisionExpected==24))That(review["context"]!["function"].S()==(multi?MultiId:SplitId)&&review["context"]!["args"]!.AsArray().Count==2,"Wrong multi context");
             else if(kind=="context"&&(joinCalls||rewire&&revisionExpected==12))That(review["context"]!["function"].S()==ChainId&&review["context"]!["args"]![0].I()==2,"Wrong chain context");
             else if(kind=="context")That((review["context"]!["function"].S()==function||batch&&review["context"]!["function"].S()==ns+"Triple")&&review["context"]!["args"]![0].I()==4,"Wrong context");
-            else That(review["authored"]!.ToJsonString().Contains(eventFlow&&revisionExpected>=8?"calls.Twosteps.Invoke(state_Points,3)":(editableInput||channel&&!onboarding)?"calls.Boost.Invoke(state_Points,"+(revisionExpected==1?"2":"3")+")":compose&&revisionExpected>=7?"calls.Combine.Invoke":packLinks&&revisionExpected>=11?"calls.WidgetPack_":screensOnly&&revisionExpected==7?"state_Points=calls.Boost.Invoke(state_Points);page=1;":instancesOnly&&revisionExpected==(batch?8:7)?"state_instance_One=calls.Boost.Invoke(state_instance_One)":!firstSchema&&revisionExpected>=12?"calls.Adjust.Invoke(state_Points,state_Ready,6)":"calls.Boost.Invoke(state_Points)")&&
+            else That(review["authored"]!.ToJsonString().Contains(eventFlow&&revisionExpected>=8?"calls.Twosteps.Invoke(state_Points,"+(extractFlow&&revisionExpected==20?"4":"3")+")":(editableInput||channel&&!onboarding)?"calls.Boost.Invoke(state_Points,"+(revisionExpected==1?"2":"3")+")":compose&&revisionExpected>=7?"calls.Combine.Invoke":packLinks&&revisionExpected>=11?"calls.WidgetPack_":screensOnly&&revisionExpected==7?"state_Points=calls.Boost.Invoke(state_Points);page=1;":instancesOnly&&revisionExpected==(batch?8:7)?"state_instance_One=calls.Boost.Invoke(state_instance_One)":!firstSchema&&revisionExpected>=12?"calls.Adjust.Invoke(state_Points,state_Ready,6)":"calls.Boost.Invoke(state_Points)")&&
                 !review["authored"]!.ToJsonString().Contains("987654"),"Wrong confirmed sources");
             if(packLinks){
                 var imports=review["authored"]!["packImports"]!.AsArray();
@@ -335,7 +335,7 @@ sealed partial class Scenarios
             }
             else if(paced)await PlayPaced(game,State);
             else if(editableInput){
-                int increment=revisionExpected==1?2:eventFlow?4:3;
+                int increment=revisionExpected==1?2:extractFlow?5:eventFlow?4:3;
                 await game.KeyPress("Enter","Enter",13);await State(1,increment);
                 await game.Wait("runOutput.tapImage");
                 var r=await game.Eval("(()=>{let r=canvas.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2-24*Math.min(r.width/480,r.height/300)}})()");
@@ -2195,7 +2195,8 @@ sealed partial class Scenarios
                 await EditInputs(p,client,scopeId,store,text,Review,extraPacks);
                 if(eventFlow)await AuthorEvent(p,client,scopeId,store,text);
                 if(blocks)await EditBlocks(p,client,scopeId,store,text,Review);
-                revisionExpected=blocks?12:eventFlow?8:6;
+                if(extractFlow)await ExtractFlow(p,client,scopeId,store,text,Review);
+                revisionExpected=extractFlow?19:blocks?12:eventFlow?8:6;
             }else if(joinCalls){
                 var receipt=await CreateJoin(client,p,scopeId,store,Review,text,branchJoin,pinMaps,nested,repeat,linear);
                 revisionExpected=linear?27:repeat?21:nested?15:9;
@@ -2555,6 +2556,29 @@ sealed partial class Scenarios
                 Console.WriteLine("LITERAL restart via 게임 버튼 편집 > 획득 > step = 3, no catalog ID entry");
                 await p.Click(Inside(UI("widget-call-cancel")));await p.Click(Inside(UI("layout-close")));
                 await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
+                if(extractFlow){
+                    string[] Published(int value){
+                        string dir=Path.GetDirectoryName(Directory.GetFiles(artifact,"Confectory.App.dll",SearchOption.AllDirectories).Single())!;
+                        var data=JsonNode.Parse(File.ReadAllText(Path.Combine(dir,"public-linkage.json")))!;
+                        That(data["instanceValues"]![gainId+"#argument:step"].I()==value,"Button value missing from publication");
+                        return Directory.GetFiles(dir,"*.dll").Select(path=>Path.GetFileName(path)+"="+Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))).Order(StringComparer.Ordinal).ToArray();
+                    }
+                    var binaries=Published(3);
+                    foreach(int value in new[]{4,3}){
+                        await p.Click(Inside(UI("game-inputs")));await p.Wait(gain);await p.Click(gain);
+                        string step=LayoutElement("[data-call-literal=step]");
+                        await p.Wait(step);await p.Fill(step,value.ToString());await p.Click(Inside(UI("widget-call-apply")));
+                        await p.Wait(Inside("layoutDirty().length===1&&!$('layout-save').disabled"));
+                        await p.Click(Inside(UI("layout-save")));revisionExpected++;
+                        await p.Wait(model+".info.revision==="+revisionExpected+"&&"+Inside("!layoutDirty().length"));
+                        await p.Click(Inside(UI("layout-close")));
+                        await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
+                        var timing=host.ViewBuildTiming().Last();
+                        That(timing["Revision"].I()==revisionExpected&&timing["compiled"].I()==0&&Published(value).SequenceEqual(binaries),
+                            "Button data recompiled or relinked "+timing);
+                        Console.WriteLine("EXTRACT r"+revisionExpected+" step="+value+" compile/link 0, identical "+binaries.Length+" game DLLs");
+                    }
+                }
             }else if(joinCalls){
                 await CheckJoin(p,branchJoin?"a1":"second",PackMerge,"return value + 1;",branchJoin);
                 if(pinMaps){
@@ -2885,14 +2909,14 @@ sealed partial class Scenarios
         if(editableInput){
             if(blocks&&!retired){
                 var tests=stdout.Split('\n').Select(x=>x.Trim()).Where(x=>x.StartsWith("Test ")).ToArray();
-                That(tests.SequenceEqual(new[]{"Test 3","Test -1","Test 7"}),"Wrong branching "+stdout);
+                That(tests.SequenceEqual(new[]{"Test 3","Test -1",extractFlow?"Test 8":"Test 7"}),"Wrong branching "+stdout);
                 var named=stdout.Split('\n').Select(x=>x.Trim()).Where(x=>x.StartsWith("Split ")||x.StartsWith("Finish ")).ToArray();
-                That(named.SequenceEqual(new[]{"Split 3","Finish 4 True","Split 7","Finish 8 False"}),"Named output mismatch "+stdout);
+                That(named.SequenceEqual(extractFlow?new[]{"Split 4","Finish 5 False","Split 9","Finish 10 False"}:new[]{"Split 3","Finish 4 True","Split 7","Finish 8 False"}),"Named output mismatch "+stdout);
                 Console.WriteLine("PORTS separate player "+string.Join(", ",named));
                 Console.WriteLine("BLOCKS standalone outer true, nested false, outer false "+string.Join(", ",tests));
             }
             var values=stdout.Split('\n').Select(x=>x.Trim()).Where(x=>x.StartsWith("Board  /  Points = ")).ToArray();
-            int step=retired?2:eventFlow?4:3;
+            int step=retired?2:extractFlow?5:eventFlow?4:3;
             That(playerOnly.ExitCode==0&&values.SequenceEqual(new[]{0,step,step*2,0}.Select(n=>"Board  /  Points = "+n)),"Unexpected player results "+stdout);
             Console.WriteLine("LITERAL isolated player "+string.Join(" | ",values));
             if(!retired)pass("Editable Widget inputs: blank project, approved MCP, Save Undo, follow-up, restart, detached Play and isolated players");

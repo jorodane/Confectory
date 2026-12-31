@@ -9,7 +9,7 @@ using System.Text.Json.Nodes;
 
 // Separate loopback origin. Only this process owns the Home operator pipe.
 // No browser field can supply an operator command or an execution target.
-sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
+sealed class OwnerDesk(int homePort,Action<string> send,bool graphical) : IAsyncDisposable
 {
     readonly object gate=new();
     WebApplication? app;
@@ -25,6 +25,38 @@ sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
     sealed record Review(string Job,string Digest,string Command,JsonObject Details,string Challenge,DateTimeOffset Deadline);
     Review? pending;
     long version;
+    DateTimeOffset lastSeen;
+    readonly CancellationTokenSource closing=new();
+    async Task WatchDesk(){
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try{
+            while(await timer.WaitForNextTickAsync(closing.Token)){
+                lock(gate){
+                    if(DateTimeOffset.UtcNow-lastSeen<TimeSpan.FromMinutes(2))continue;
+                    End();return;
+                }
+            }
+        }catch(OperationCanceledException){}
+    }
+    void End(){entry=resume=session="";Clear(true);Wake();send("quit");}
+    IResult Desktop(string key,JsonObject? proof){
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            if(!Valid(key,session)||now>=sessionUntil)return Results.StatusCode(403);
+            if(proof==null){End();return Results.Json(true);}
+            // Browser supplies a one-use receipt, never a command or a digest.
+            // Bind it to the specific click and the pipe's current snapshot.
+            if(pending is not {} item||now>=item.Deadline||proof["job"]?.ToString()!=item.Job||
+               !Valid(proof["challenge"]?.ToString(),item.Challenge)||proof["expected"] is not JsonObject expected||
+               proof["receipt"]?.ToString() is not {Length:48} receipt||
+               item.Details["helperAction"]?.GetValue<bool>()!=false||item.Details["context"]!=null||
+               item.Details["receiptHash"]?.ToString()!=Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(receipt)))||
+               new[]{"project","revision","target","execute","playerWindow","plan"}.Any(k=>!expected.ContainsKey(k)||
+                   !JsonNode.DeepEquals(expected[k],item.Details[k])))return Results.StatusCode(403);
+            Clear(false);send("approve-direct "+item.Job+" "+item.Digest);
+            return Results.Json(true);
+        }
+    }
     void Wake(){version++;changed.TrySetResult(true);changed=Signal();}
     void Clear(bool cancel)
     {
@@ -90,6 +122,12 @@ sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
             else if(r.Headers["Sec-Fetch-Mode"].ToString()=="same-origin"&&r.Headers["X-Owner-Key"].ToString() is {Length:48} key)
             {
                 if(r.Path=="/join")result=await Join(key);
+                else if(graphical&&r.Path=="/exit")result=Desktop(key,null);
+                else if(graphical&&r.Path=="/direct"&&r.ContentType=="application/json"){
+                    try{
+                        if(await JsonNode.ParseAsync(r.Body) is JsonObject proof)result=Desktop(key,proof);
+                    }catch(System.Text.Json.JsonException){}
+                }
                 else if(r.Path=="/review"&&long.TryParse(r.Headers["X-Version"].ToString(),out long known))
                     result=await Wait(key,known,c.RequestAborted);
             }
@@ -97,6 +135,7 @@ sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
         });
         await server.StartAsync();
         origin=server.Urls.Single();
+        if(graphical){lastSeen=DateTimeOffset.UtcNow;_=WatchDesk();}
     }
     async Task<IResult> Join(string key)
     {
@@ -116,7 +155,7 @@ sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
             pairing=null;
             if(entry.Length!=0)return Results.StatusCode(403);
             session=Fresh();resume=Fresh();sessionUntil=DateTimeOffset.UtcNow.AddHours(8);
-            return Results.Json(new{session,resume,url=Home+"/#launch="+ticket});
+            return Results.Json(new{session,resume,direct=graphical,url=Home+"/#launch="+ticket});
         }
     }
     async Task<IResult> Wait(string key,long known,CancellationToken cancellation)
@@ -125,6 +164,7 @@ sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
         lock(gate)
         {
             if(!Valid(key,session))return Results.StatusCode(403);
+            lastSeen=DateTimeOffset.UtcNow;
             signal=version==known?changed.Task:Task.CompletedTask;
         }
         try{await signal.WaitAsync(TimeSpan.FromSeconds(50),cancellation);}
@@ -152,6 +192,7 @@ sealed class OwnerDesk(int homePort,Action<string> send) : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         lock(gate){entry=resume=session="";pending=null;Wake();}
+        closing.Cancel();
         if(app!=null){await app.StopAsync();await app.DisposeAsync();}
     }
 }

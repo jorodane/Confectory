@@ -35,7 +35,9 @@ sealed partial class Scenarios
         string graph=Page.State(flow+"_Body","$graph");
         await p.Eval(ChainInside(Page.OpenAction(flow+"_Body")));
         async Task Open(){
-            string edit=ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_2')?.box.querySelector('[data-execution-step]')");
+            // A Home revision may arrive before the updated call buttons.
+            await p.Wait(ChainInside("callFinder.body("+J(flow+"_Body")+")?.revision")+"==="+model+".info.revision");
+            var edit=ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_2')?.box.querySelector('[data-execution-step]')");
             await p.Wait(edit);await p.Click(edit);
             await p.Wait(Item("linear-gap-source-group_1")+"?.value==='gap'");
         }

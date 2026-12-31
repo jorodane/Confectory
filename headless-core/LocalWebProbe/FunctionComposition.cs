@@ -312,15 +312,16 @@ internal sealed partial class FunctionCreation
         if(tree==null||slots.Select(s=>s.Function).Concat(tree.Imports).GroupBy(fn=>fn.Id,StringComparer.Ordinal)
            .Any(g=>g.Select(fn=>fn.ReceiverScope).Distinct().Skip(1).Any()))return null;
         bool lower=privateCalls||structured||declared||slots.Any(s=>s.Function.Signature.Args.Any(p=>p.IsOut));
-        return new(declaration.Signature,"return value;",true,new(slots[0].Function,slots[1].Function,null,
+        return new(declaration.Signature,"return value;",true,new(slots[0].Function,slots[slots.Count>1?1:0].Function,null,
             Bindings:maps,Linear:slots,Exports:named?exports.Clone():null,Layout:lower?tree:null));
     }
 
     Definition? Compose(JsonElement request,Func<RevisionTarget,bool>? visible=null,string? replacing=null)
     {
         if(installed==null||!ProjectWidgetScope||!Shape(request,"calls","type")||
-            request.GetProperty("calls") is not {ValueKind:JsonValueKind.Array} steps||steps.GetArrayLength() is <2 or >MaxCalls)return null;
+            request.GetProperty("calls") is not {ValueKind:JsonValueKind.Array} steps||steps.GetArrayLength() is <1 or >MaxCalls)return null;
         bool linear=LinearCalls(steps);
+        if(steps.GetArrayLength()==1&&(!linear||!steps[0].TryGetProperty("localFunctionId",out _)))return null;
         bool named=steps[0].ValueKind==JsonValueKind.Object&&steps[0].TryGetProperty("cell",out _);
         if(!linear){
             if(steps.GetArrayLength()>5)return null;

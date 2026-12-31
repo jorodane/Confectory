@@ -144,18 +144,24 @@ internal sealed partial class FunctionCreation
         if(installed is not {} p||target!=EntryBody)return null;
         if(PanelKeys(journal)==null)throw new InvalidDataException("Widget entry changed");
         JsonElement Read(string id,string name)=>journal.Get(new(id,name)).Value;
-        string Initialize(string id)
+        // The approval projection still shows the exact literal. Only after
+        // snapshot verification do we emit a typed lookup in the verified data.
+        string Published(string id,string type,JsonElement value)
         {
-            var value=Read(id,"Initial");
-            if(publication==null)return JsonSerializer.Serialize(value);
-            var type=ValueType(id);
-            if(!InitialValue(type,value))throw new InvalidDataException("Invalid widget state");
-            publication.Add(id,System.Text.Json.Nodes.JsonValue.Create(value));
+            if(!InitialValue(type,value))throw new InvalidDataException("Invalid widget value");
+            publication!.Add(id,System.Text.Json.Nodes.JsonValue.Create(value));
             var getter=type switch{"int"=>"GetInt32()","bool"=>"GetBoolean()","string"=>"GetString()!",_=>throw new InvalidDataException()};
             return "((global::System.Text.Json.JsonElement)global::System.AppContext.GetData(\"Confectory.Publication.Values.v1\")!).GetProperty("+JsonSerializer.Serialize(id)+")."+getter;
         }
+        string Initialize(string id)
+        {
+            var value=Read(id,"Initial");
+            return publication==null?JsonSerializer.Serialize(value):Published(id,ValueType(id),value);
+        }
+        Call? Route(string id,JsonElement value)=>publication==null?ResolveCall(value):
+            ResolveCall(value,publish:(pin,type,literal)=>Published(id+"#argument:"+pin,type,literal));
         if(Buttons(p).Any(b=>Read(Control(p,b),"KeyCode").GetString()!=b.Key||b.Key is not ("Enter" or "Space" or "KeyA" or "KeyB"))||p.Buttons.Length==1||pages.Count!=0||directButtons.Count!=0||
-            Buttons(p).Any(b=>Read(Control(p,b),"Action").TryGetProperty("waitMilliseconds",out _)||Read(Control(p,b),"Action").TryGetProperty("frameContract",out _))||Displays(Read(Root(p),DisplayField)) is {Length:>0})return EmitPages(Read,Initialize);
+            Buttons(p).Any(b=>Read(Control(p,b),"Action").TryGetProperty("waitMilliseconds",out _)||Read(Control(p,b),"Action").TryGetProperty("frameContract",out _))||Displays(Read(Root(p),DisplayField)) is {Length:>0})return EmitPages(Read,Initialize,Route);
         var calls=new List<string?>();
         var enabled=new List<string?>();
         var destinations=new List<StateDefinition?>();
@@ -163,7 +169,7 @@ internal sealed partial class FunctionCreation
             string id=Control(p,b);
             var value=Read(id,"Action");
             var action=value.GetProperty("$ref").GetString();
-            var route=ResolveCall(value);
+            var route=Route(id,value);
             if(!WidgetValue(new(id,"Action"),value))throw new InvalidDataException("Widget function contract changed");
             calls.Add(route?.Code);enabled.Add(route?.Enabled);
             string? destination=route!=null?StringAt(value,"result"):Extra(id)?.Source;

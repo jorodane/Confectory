@@ -6717,7 +6717,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         group.MapGet("/api/sprite-previous-density",(string id,HttpContext c,string sprite)=>Route(id,state=>state.WithSession(c,s=>state.PreviousDensity(s,sprite))));
         group.MapGet("/api/language-previous-style",(string id,HttpContext c,string definition,string locale)=>Route(id,state=>state.WithSession(c,s=>state.PreviousStyle(s,definition,locale))));
         group.MapPost("/api/managed-field-scope",(string id,HttpContext c,ManagedFieldRequest request)=>Route(id,state=>state.WithSession(c,s=>state.ManagedFieldScope(s,request))));
-        group.MapPost("/api/composition",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,s=>state.ChainEditor(s,c.Request.Query["body"].FirstOrDefault()))));
+        group.MapPost("/api/composition",(string id,HttpContext c)=>Route(id,state=>state.WithSession(c,s=>state.CompositionView(s,c.Request.Query))));
         group.MapPost("/api/layout-hierarchy",(string id,HttpContext c,LayoutHierarchyRequest request)=>Route(id,state=>state.WithSession(c,s=>state.LayoutHierarchy(s,request))));
         group.MapGet("/api/linked-pictures",(string id,HttpContext c)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,state.LinkedPictures)):Results.StatusCode(403));
         group.MapGet("/api/reference-uses",(string id,string kind,string source,HttpContext c)=>Route(id,state=>state.WithSession(c,s=>state.ReferenceUses(s,kind,source))));
@@ -6790,7 +6790,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         app.MapGet("/api/sprite-previous-density",(HttpContext c,string sprite)=>state.WithSession(c,s=>state.PreviousDensity(s,sprite)));
         app.MapGet("/api/language-previous-style",(HttpContext c,string definition,string locale)=>state.WithSession(c,s=>state.PreviousStyle(s,definition,locale)));
         app.MapPost("/api/managed-field-scope",(HttpContext c,ManagedFieldRequest request)=>state.WithSession(c,s=>state.ManagedFieldScope(s,request)));
-        app.MapPost("/api/composition",(HttpContext c)=>state.WithSession(c,s=>state.ChainEditor(s,c.Request.Query["body"].FirstOrDefault())));
+        app.MapPost("/api/composition",(HttpContext c)=>state.WithSession(c,s=>state.CompositionView(s,c.Request.Query)));
         app.MapPost("/api/layout-hierarchy",(HttpContext c,LayoutHierarchyRequest request)=>state.WithSession(c,s=>state.LayoutHierarchy(s,request)));
         app.MapGet("/api/reference-uses",(string kind,string source,HttpContext c)=>state.WithSession(c,s=>state.ReferenceUses(s,kind,source)));
         app.MapGet("/api/relations-map",(HttpContext c)=>state.WithSession(c,state.RelationsMap));

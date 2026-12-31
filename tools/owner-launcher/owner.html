@@ -29,10 +29,11 @@ const $=id=>document.getElementById(id),dialog=$('confirm'),form=document.queryS
 window.addEventListener('hashchange',()=>{if(/^#owner=[a-f0-9]{48}$/.test(location.hash))location.reload()});
 const code=location.hash;
 history.replaceState(null,'','/');
-const request=async(path,key,v=-1)=>{
- const r=await fetch(path,{method:'POST',mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store',headers:{'X-Owner-Key':key,'X-Version':String(v)}});
+const request=async(path,key,v=-1,proof=null)=>{
+ const r=await fetch(path,{method:'POST',mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store',body:proof?JSON.stringify(proof):null,headers:{...(proof?{'Content-Type':'application/json'}:{}),'X-Owner-Key':key,'X-Version':String(v)}});
  if(!r.ok)throw Error();return r.json();
 };
+let desktop=false,exiting=false;
 try{
  if(window!==window.top||window.opener)throw Error();
  const key=code?(/^#owner=([a-f0-9]{48})$/.exec(code)?.[1]):sessionStorage.getItem('rejoin');
@@ -40,6 +41,30 @@ try{
  const pair=await request('/join',key);
  sessionStorage.setItem('rejoin',pair.resume);
  const home=document.createElement('iframe');home.id='editor';home.title='Confectory Home';home.src=pair.url;
+ const proofs=new Map();
+ desktop=pair.direct;
+ if(desktop)window.addEventListener('message',e=>{
+   if(e.source!==home.contentWindow||e.origin!==new URL(pair.url).origin||
+      e.data!=='confectory-home-control-v1'||e.ports.length!==1)return;
+   const control=e.ports[0];
+   control.onmessage=click=>{
+     if(click.data==='exit'){
+       exiting=true;
+       home.remove();notice.hidden=false;notice.textContent='편집기를 종료했습니다. 창을 닫아 주세요.';
+       void request('/exit',pair.session).catch(()=>{});return;
+     }
+     if(click.ports.length!==1)return;
+     const reply=click.ports[0];
+     reply.onmessage=result=>{
+       reply.close();
+       if(!result.data?.receipt)return;
+       const {job,receipt}=result.data;
+       proofs.set(job,{job,receipt,expected:click.data});
+       setTimeout(()=>proofs.delete(job),120000);
+     };
+   };
+   control.postMessage('paired');
+ });
  document.body.append(home);notice.hidden=true;
  let version=-1,gesture=null;
  for(const button of form.querySelectorAll('button')){
@@ -60,6 +85,16 @@ try{
    if(dialog.open)dialog.close();
    for(const i of form.querySelectorAll('input'))i.remove();
    const j=x.review;if(!j)continue;
+   if(desktop&&j.receiptHash&&!j.helperAction&&!j.context){
+     // Home and the operator pipe can deliver their messages in either order.
+     for(let i=0;i<60&&!proofs.has(j.job);i++)await new Promise(r=>setTimeout(r,50));
+     const proof=proofs.get(j.job);
+     if(proof){
+       proofs.delete(j.job);
+       try{await request('/direct',pair.session,-1,{...proof,challenge:x.challenge});continue}
+       catch{version=-1;continue}
+     }
+   }
    const action=j.helperAction?'도우미 Action':j.context?'기능 호출':j.execute?(j.playerWindow?'Run · Play':'Run'):'Build';
    $('title').textContent=action+' 승인';
    $('scope').textContent=j.project+'  ·  '+j.target+'  ·  확정 리비전 '+j.revision;
@@ -76,7 +111,8 @@ try{
 }catch{
  if(dialog.open)dialog.close();
  notice.hidden=false;
- notice.textContent='연결이 끊겼거나 만료됐습니다. 실행기에서 open을 입력해 새 소유자 창을 여세요. 이전 요청은 다시 승인할 수 없습니다.';
+ if(exiting)return;
+ notice.textContent=desktop?'연결이 끝났습니다. 창을 닫고 Confectory.exe를 다시 여세요.':'연결이 끊겼거나 만료됐습니다. 실행기에서 open을 입력해 새 소유자 창을 여세요. 이전 요청은 다시 승인할 수 없습니다.';
 }
 })();
 </script></html>

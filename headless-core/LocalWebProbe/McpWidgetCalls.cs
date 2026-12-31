@@ -114,7 +114,8 @@ internal sealed partial class FunctionCreation
             }
         }
     }
-    Call? ResolveCall(JsonElement value,(string Name,FunctionSignature Signature)? candidate=null)
+    Call? ResolveCall(JsonElement value,(string Name,FunctionSignature Signature)? candidate=null,
+        Func<string,string,JsonElement,string>? publish=null)
     {
         if(value.ValueKind!=JsonValueKind.Object||StringAt(value,"$ref") is not {} id)return null;
         List<string> fields=["$ref","signature","arguments","result"];
@@ -221,7 +222,7 @@ internal sealed partial class FunctionCreation
             else if(Shape(row,"name","source")&&StateName(StringAt(row,"source"),a.Type) is {} source)inputs.Add("state_"+source);
             else if(Shape(row,"name","literal")&&row.GetProperty("literal") is {} literal&&InitialValue(a.Type,literal)&&
                     !(asynchronous?.Frame?.IntervalInputs?.Contains(a.Name)==true&&literal.GetInt32()<0))
-                inputs.Add(a.Type=="int"?literal.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture):JsonSerializer.Serialize(literal));
+                inputs.Add(publish!=null?publish(a.Name,a.Type,literal):a.Type=="int"?literal.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture):JsonSerializer.Serialize(literal));
             else return null;
         }
         return new(f.Name,destination,inputs.ToArray(),enabled,after,destinations.ToArray(),asynchronous,cancelAfter,cancelOnRepeat);

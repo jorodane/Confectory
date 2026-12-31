@@ -105,7 +105,7 @@ internal sealed partial class FunctionCreation
 {
     // Lower the confirmed documents to the same player loop. A transition
     // changes only the active document after the current call returns.
-    string EmitPages(Func<string,string,JsonElement> read,Func<string,string> initialize)
+    string EmitPages(Func<string,string,JsonElement> read,Func<string,string> initialize,Func<string,JsonElement,Call?> route)
     {
         static string Q(string text)=>JsonSerializer.Serialize(text);
         static string Strings(IEnumerable<string> values)=>string.Join(",",values.Select(Q));
@@ -144,7 +144,7 @@ internal sealed partial class FunctionCreation
                 labels.Add(Q(b.Key+"  "+read(id,"Text").GetString()));
                 continue;
             }
-            var action=ResolveCall(value);
+            var action=route(id,value);
             enabledStates.Add(action?.Enabled);
             string result=StringAt(value,"result")??source;
             var symbol="state_"+StateName(result,ValueType(result));

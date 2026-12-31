@@ -7,6 +7,19 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 
+#if DESKTOP_LESSON
+var graphical=true;
+#else
+var graphical=false;
+#endif
+try{
+return await Run(args,graphical);
+}catch(Exception) when(graphical&&OperatingSystem.IsWindows()){
+    NativeWindow.MessageBoxW(0,"편집기를 열 수 없습니다. .NET 10 x64 SDK와 Edge 설치, 압축을 모두 푼 로컬 폴더와 쓰기 권한을 확인하세요. 기존 작업은 보존하고 새 폴더에서 다시 시도하세요.","Confectory",16);
+    return 2;
+}
+
+static async Task<int> Run(string[] args,bool graphical){
 var tools=Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
 if(OperatingSystem.IsWindows() && tools.StartsWith(@"\\?\",StringComparison.Ordinal))tools=tools[4..];
 Package.CheckDirectory(tools);
@@ -16,7 +29,8 @@ if(OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformat
     Console.Error.WriteLine("Use the x64 .NET 10 SDK on Windows.");return 2;
 }
 var launcherName=Path.GetFileNameWithoutExtension(Environment.ProcessPath!);
-if(!launcherName.Equals("dotnet",StringComparison.OrdinalIgnoreCase))args=[launcherName,..args];
+if(graphical)args=["Lesson",..args];
+else if(!launcherName.Equals("dotnet",StringComparison.OrdinalIgnoreCase))args=[launcherName,..args];
 if(args.Length==3 && args[1]=="--workspace"){
     var path=Path.TrimEndingDirectorySeparator(args[2]);
     if(!Path.IsPathFullyQualified(path)||Path.GetFullPath(path)!=path)throw new IOException("Choose a canonical absolute workspace path");
@@ -46,18 +60,20 @@ foreach (var (name,expected) in new[]{
 {
     var file=Path.Join(tools,name);
     if(!File.Exists(file)){
+        if(graphical)throw new IOException("Incomplete package");
         Console.Error.WriteLine($"Missing tools/{name}. Extract the complete Editor ZIP.");
         return 2;
     }
     using var stream=File.OpenRead(file);
     var observed=Convert.ToHexStringLower(SHA256.HashData(stream));
     if(observed!=expected){
+        if(graphical)throw new IOException("Unexpected compiler");
         Console.Error.WriteLine($"Unexpected tools/{name} (SHA-256 {observed}). Editor requires its bundled portable Roslyn files.");
         return 2;
     }
 }
 ProcessStartInfo Cmd(params string[] args){
-    var info=new ProcessStartInfo(Package.DotNet){WorkingDirectory=Package.ChildDirectory,UseShellExecute=false,RedirectStandardOutput=true};
+    var info=new ProcessStartInfo(Package.DotNet){WorkingDirectory=Package.ChildDirectory,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true};
     info.ArgumentList.Add(probe);
     foreach(string arg in args) info.ArgumentList.Add(arg);
     return info;
@@ -119,7 +135,7 @@ var ready=await home.StandardOutput.ReadLineAsync();
 if(ready?.StartsWith("HOME_READY ")!=true)throw new IOException("Home not ready");
 object gate=new();
 void Send(string line){lock(gate){if(!home.HasExited)home.StandardInput.WriteLine(line);}}
-await using var desk=new OwnerDesk(port,Send);
+await using var desk=new OwnerDesk(port,Send,graphical);
 var reviews=new Dictionary<string,JsonObject>();
 if(mode=="Lesson"){
     using var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("Edit.lesson.json")!;
@@ -134,10 +150,11 @@ void ShowDesk(){
           .Select(x=>Path.Join(Environment.GetFolderPath(x),"Microsoft","Edge","Application","msedge.exe")).FirstOrDefault(File.Exists);
         try{
             var profile=Package.BrowserProfile(work);
-            if(edge!=null&&Process.Start(new ProcessStartInfo(edge){UseShellExecute=false,WorkingDirectory=Package.ChildDirectory,ArgumentList={"--user-data-dir="+profile,"--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-sync","--disable-extensions","--app="+link}}) is {} browser)
+            if(edge!=null&&Process.Start(new ProcessStartInfo(edge){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Package.ChildDirectory,ArgumentList={"--user-data-dir="+profile,"--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-sync","--disable-extensions","--app="+link}}) is {} browser)
             {browser.Dispose();return;}
         }catch(Exception){Console.WriteLine("Open this private one-use address in Edge.");}
     }
+    if(graphical&&OperatingSystem.IsWindows()){Send("quit");throw new IOException("Edge unavailable");}
     Console.WriteLine("Private link (2 min, do not share): "+link);
 }
 bool active=false;
@@ -189,7 +206,7 @@ while(await home.StandardOutput.ReadLineAsync() is {} line){
         active=true;
         await desk.Start();
         ShowDesk();
-        _=Task.Run(()=>{
+        if(!graphical)_=Task.Run(()=>{
             while(!home.HasExited){
                 string text=Console.ReadLine()?.Trim()??"quit";
                 if(text=="quit"){Send("quit");return;}
@@ -202,3 +219,10 @@ while(await home.StandardOutput.ReadLineAsync() is {} line){
 }
 await home.WaitForExitAsync();
 return home.ExitCode;
+}
+
+static class NativeWindow
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)]
+    internal static extern int MessageBoxW(nint window,string text,string caption,uint options);
+}

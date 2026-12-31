@@ -96,6 +96,12 @@ internal sealed partial class TargetCollaborationProbe
             var words=query.Normalize().Split(' ',StringSplitOptions.RemoveEmptyEntries);
             if(words.Length==0||offset<0||offset!=0&&revision==null||revision!=null&&revision!=journal.Revision)
                 throw new InvalidOperationException("Repeat search at current revision");
+            if(words[0]=="extract-flow"){
+                if(words.Length is not (4 or 5)||offset!=0||revision==null||readOnly||
+                   PreviewExtract(new Session("",role),words[1],words[2],words[3],words.ElementAtOrDefault(4),revision.Value) is not {} plan)
+                    throw new LocalMcpBridge.McpRefusal("invalid_flow_range_or_contract");
+                return plan;
+            }
             bool Match(string text){
                 var normalized=text.Normalize();
                 return words.All(w=>normalized.Contains(w,StringComparison.OrdinalIgnoreCase));

@@ -12543,8 +12543,101 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
           }
           frame.append(t.carry?'초기 입력 → 직전 반환 · 비면 초기 입력 유지':'0회는 건너뜀 · 반복 밖으로 반환하지 않음');
   }
+  // This is a preview. The same confirmed recipe and version are checked by
+  // Home and MCP. Never replace a draft while a preview request is in flight.
+  function extractMenu(host,list,i){
+    if(!chain||scope||dialog.dataset.shared||typeof list[i]!=='string'||steps.find(c=>c.cell===list[i])?.localFunctionId)return;
+    const range=[];
+    for(const key of list.slice(i,i+8)){
+      if(typeof key!=='string'||steps.find(c=>c.cell===key)?.localFunctionId)break;
+      range.push(key);
+    }
+    const defs=privateFns.filter(d=>d.parameters);
+    if(range.length<2&&!defs.length)return;
+    const menu=document.createElement('details'),title=document.createElement('summary'),hint=document.createElement('p');
+    title.textContent='지역 함수 추출 · 호출 교체';menu.append(title);
+    const first=list[i];menu.id='extract-'+first;
+    const last=picker(menu,'extract-end-'+first,'마지막 셀');
+    for(const key of range)last.add(new Option(key+' · '+steps.find(c=>c.cell===key).id,key));
+    last.value=range[1]||first;
+    const use=picker(menu,'extract-use-'+first,'동작');
+    if(range.length>1)use.add(new Option('선택한 셀로 지역 함수 만들기',''));
+    for(const def of defs)use.add(new Option('기존 호출로 교체 · '+def.name+' '+contract(def).signature,def.id));
+    hint.textContent='같은 경로의 확정 셀 2~8개를 추출합니다. 첫 셀의 인자와 이후 외부 입력, 사용 중인 출력이 연결됩니다. 적용 후 인자를 편집하고 저장하세요.';
+    const result=document.createElement('p');result.setAttribute('role','status');
+    const applyDraft=button('호출로 바꿔 보기',async()=>{
+      if(workerGroup||!check()){result.textContent='다른 변경을 먼저 저장하거나 되돌리세요.';return}
+      const query=new URLSearchParams({extract:chain.id,revision:chain.revision,first,last:last.value});
+      if(use.value)query.set('use',use.value);
+      applyDraft.disabled=last.disabled=use.disabled=true;
+      try{
+        const plan=await call('/api/composition?'+query,{});
+        if(!menu.isConnected||!dialog.open||workerGroup||!check()||plan.revision!==chain.revision||plan.function!==chain.id){
+          result.textContent='편집 상태가 바뀌었습니다. 다시 확인하세요.';return;
+        }
+        const rows=plan.calls,h=rows[0];
+        mutate(()=>{
+          steps.splice(0,steps.length,...rows);
+          layout=h.layout||steps.map(c=>c.cell);
+          exports.splice(0,exports.length,...h.exports||[]);
+          privateFns.splice(0,privateFns.length,...h.localFunctions);
+          raw.clear();taken.add(plan.cell);
+        });
+        const el=$(use.value?'linear-fn-'+plan.cell:'local-title-'+plan.id);
+        el?.scrollIntoView({block:'center'});el?.focus();
+      }catch(error){result.textContent=error.message}
+      finally{applyDraft.disabled=last.disabled=use.disabled=false}
+    });
+    applyDraft.id='extract-preview-'+first;
+    menu.append(hint,applyDraft,result);host.append(menu);
+  }
+  function publishMenu(block,def){
+    if(!chain||scope||dialog.dataset.shared||!def.parameters||!def.calls)return;
+    // An explicit public reference keeps the local id, callers, and named
+    // results. The compiler rechecks visibility, dependencies and recursion.
+    const compatible=options.filter(f=>!f.receiver&&!f.moduleCall&&!f.packVersion&&!f.frame&&!def.frameMode&&
+      f.signature===contract(def).signature);
+    if(compatible.length){
+      const link=document.createElement('details'),title=document.createElement('summary');
+      title.textContent='이 정의의 모든 호출을 공개 함수에 연결';link.append(title);
+      const choose=picker(link,'forward-name-'+def.id,'같은 입력·출력의 공개 함수');
+      choose.add(new Option('공개 함수 선택',''));
+      for(const f of compatible)choose.add(new Option(f.id+' '+f.signature,f.id));
+      const forward=button('공개 호출로 본문 교체 · 초안',()=>{
+        const f=compatible.find(x=>x.id===choose.value);
+        if(!f||workerGroup)return;
+        mutate(()=>{
+          const cell='step_forward';
+          def.calls=[{cell,id:f.id,signature:f.signature,arguments:Object.fromEntries(def.parameters.map(p=>[p.name,{input:p.name}]))}];
+          for(const p of def.exports||[])p.node=cell+'.'+p.name;
+        });
+      });
+      forward.id='forward-'+def.id;forward.disabled=true;
+      choose.onchange=()=>forward.disabled=!choose.value;
+      link.append('지역 본문을 하나의 호출로 바꿉니다. 저장한 뒤에는 공개 함수의 변경이 이 정의를 쓰는 모든 셀에 반영됩니다.',forward);
+      block.append(link);
+    }
+    if(def.calls.length<2||def.calls.some(c=>c.localFunctionId))return;
+    const panel=document.createElement('details'),summary=document.createElement('summary'),input=document.createElement('input');
+    summary.textContent='다른 함수에서 사용 · 공개 사본 만들기';
+    input.placeholder='새 공개 함수 이름';input.maxLength=32;input.id='publish-name-'+def.id;
+    const publish=button('공개 함수 저장',()=>{
+      if(!check()||workerGroup||!validCreationName(input.value)||options.some(f=>f.id===namespaceOf(data.entry)+'::'+input.value)){
+        status.textContent='지역 변경을 먼저 저장하고 중복되지 않는 영문 이름을 입력하세요.';return;
+      }
+      const rows=structuredClone(def.calls);
+      rows[0].parameters=structuredClone(def.parameters);
+      if(def.exports)rows[0].exports=structuredClone(def.exports);
+      void saveOwnerFunction('widget-function',{id:data.entry,field:'function:create-blueprint:'+input.value,version:0},
+        {calls:rows,type:def.type},chain.revision,status,()=>dialog.open&&panel.isConnected&&connected&&canWrite);
+    });
+    publish.id='publish-'+def.id;
+    panel.append(summary,'현재 확정 본문을 프로젝트에 공개합니다. 지역 정의와 공개 사본은 이후 독립적으로 편집됩니다. 다른 문서에서는 새 공개 이름으로 찾아 연결하세요.',document.createElement('br'),input,publish);
+    block.append(panel);
+  }
   function tools(host,list,i,depth){
     const item=list[i],key=idOf(item);
+    extractMenu(host,list,i);
     function action(kind,title,run,locked=false){
       const frameOnly=steps.some(c=>fn(c.id)?.frame)&&['repeat','each','if','if-first'].includes(kind);
       const b=button(title,()=>mutate(run));
@@ -12826,6 +12919,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       if(!target)continue;
       const open=button('수직 본문 편집',()=>editBody(def));open.id='local-body-'+def.id;block.append(open);
       if(def.calls){
+        publishMenu(block,def);
         for(const c of def.calls)block.append(button(c.cell+' · '+(privateFns.find(d=>d.id===c.localFunctionId)?.name||c.id),()=>editBody(def,c.cell)));
         continue;
       }
@@ -12888,7 +12982,13 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         const sameMethod=prior?.receiver?.method&&next?.receiver?.method&&
           prior.signature===next.signature&&prior.receiver.method.function===next.receiver.method.function&&
           prior.receiver.method.input===next.receiver.method.input;
-        delete c.receiverScope;c.id=pick.value;if(!sameMethod)c.arguments={};delete c.localFunctionId;
+        // A compatible replacement preserves the occurrence and every
+        // downstream reference. Input names may differ, ordinals may not.
+        const preserve=prior&&next&&prior.inputs.length===next.inputs.length&&
+          prior.inputs.every((p,i)=>p.type===next.inputs[i].type&&c.arguments[p.name]);
+        delete c.receiverScope;c.id=pick.value;
+        if(!sameMethod)c.arguments=preserve?Object.fromEntries(next.inputs.map((p,i)=>[p.name,c.arguments[prior.inputs[i].name]])):{};
+        delete c.localFunctionId;
         if(fn(c.id)?.local)c.localFunctionId=fn(c.id).local;
         if(!fn(c.id)?.frame||fn(c.id)?.local)delete c.onCompletionOf;
         if(!sameMethod)for(const k of [...raw.keys()])if(k.startsWith(key+':'))raw.delete(k);
@@ -13106,7 +13206,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     }
     if(localCount>rules.maxLocals||expanded+storeCount+1+exports.length>rules.maxNodes)
       throw Error('저장과 내보내기를 포함해 노드 '+rules.maxNodes+'개, 지역변수 '+rules.maxLocals+'개까지입니다.');
-    if(steps.length<rules.minCalls)throw Error('호출이 두 개 이상 필요합니다.');
+    if(steps.length<rules.minCalls&&!steps[0]?.localFunctionId)throw Error('호출이 두 개 이상 필요합니다.');
     if(parameters.some(p=>p.type.endsWith('[]')&&!arrays.has(p.name)))throw Error('배열 입력을 순회 원본에 연결하세요.');
     const calls=steps.map((step,i)=>{
       const f=fn(step.id);
@@ -32283,7 +32383,7 @@ $('game-inputs').onclick=async()=>{
       }));
       for(const c of data.gameCalls.controls.filter(c=>c.screen===page.id).sort((a,b)=>a.y-b.y)){
         const values=c.binding.arguments?.filter(a=>Object.hasOwn(a,'literal')).map(a=>a.name+' = '+JSON.stringify(a.literal))??[];
-        const select=button(c.label+' · '+PressInput.summary(c.key),async()=>{
+        async function openEvent(documentMode){
           if(pending)return;
           pending=true;
           try{
@@ -32292,11 +32392,21 @@ $('game-inputs').onclick=async()=>{
             dialog.close();
             if(!fresh()||data.revision!==current.revision||!current.gameCalls?.controls.some(x=>
                 x.id===c.id&&x.screen===page.id&&x.version===c.version&&sameWidgetCall(x.binding,c.binding)))return status(failed);
-            await openConfirmedCall(c,active,failed);
+            if(!documentMode)return await openConfirmedCall(c,active,failed);
+            await openObject(c.id);
+            const field=windows.get(c.id)?.fields.get('Action');
+            if(!field||!fresh()||field.saved.version!==c.version)return status(failed);
+            focusPanel(field.row,true);
+            field.section.scrollIntoView({block:'center'});
           }catch{dialog.close();status(failed)}
-        });
+        }
+        const select=button(c.label+' · '+PressInput.summary(c.key),()=>openEvent(false));
         add(select,'span',c.binding.navigate?'화면 이동 → '+data.gameCalls.screens.find(s=>s.id===c.binding.$ref)?.title:values.length?'고정값  '+values.join(' · '):'상태 연결 · 고정값 없음');
         select.title=c.id;section.append(select);
+        if(!c.binding.navigate&&catalogEntries.has(c.id)){
+          const open=button(c.label+' · 이벤트 호출과 수직 셀 편집',()=>openEvent(true));
+          open.dataset.eventDocument=c.id;section.append(open);
+        }
       }
     }
     dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
