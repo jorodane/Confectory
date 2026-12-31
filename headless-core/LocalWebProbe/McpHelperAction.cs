@@ -62,8 +62,23 @@ internal sealed record HelperAction(string Owner,string Function,string Provider
 
 internal sealed partial class TargetCollaborationProbe
 {
-    // Match both context-menu surfaces, not arbitrary exported code. The
-    // existing public expression contract also excludes target overrides.
+    // Target-specific context calls may borrow a declared provider only if
+    // every selectable implementation independently passes the expression
+    // allowlist. This does not give the helper write access to those bodies.
+    bool VariantContext(Role role,NativeContextAction action)
+    {
+        if(catalog.ContextMenu.BodyTargets.GetValueOrDefault(action.Provider) is not {Length:>1} targets||
+            !targets.Contains("common")||catalog.Document(action.Provider,id=>ActiveEntry(role,id)) is not {} doc||
+            doc.Provider!=action.Provider||doc.Implementation!=action.Provider||doc.Function!=action.Function||
+            doc.Signature!=action.Signature||doc.Variants.Length!=targets.Length)return false;
+        var signature=new Confectory.Core.FunctionSignature(action.Inputs.ToList(),action.ReturnType);
+        return doc.Variants.All(v=>{
+            var pin=new RevisionTarget(action.Provider,"body:"+v.Target);
+            return targets.Contains(v.Target)&&v.SourceKind=="csharp"&&(v.Owner??action.Provider)==action.Provider&&
+                McpTargetVisible(role,pin)&&MayWrite(new Session("",role),pin)&&
+                journal.Get(pin).Value is {ValueKind:JsonValueKind.String} text&&McpFunctionExpression.Accepts(signature,text.GetString()!);
+        });
+    }
     internal sealed record ContextChoice(string Owner,string Function,string Provider,string Signature,long Revision);
     internal ContextChoice[] ContextChoices()
     {
@@ -89,10 +104,11 @@ internal sealed partial class TargetCollaborationProbe
             if(!a.Supported||a.HasReferences||a.FrameMode!=null||a.Outputs.Length!=0||
                 a.ReturnType is not ("int" or "bool")||a.Inputs.Any(p=>p.Mode!=null||p.Type is not ("int" or "bool")))continue;
             var field=new RevisionTarget(a.Provider,"body:common");
-            if(McpExpression(field) is not {} rule||rule.Proof.Function!=a.Function||
-               a.Signature!=rule.Signature.Format()||!a.Inputs.SequenceEqual(rule.Signature.Args)||a.ReturnType!=rule.Signature.Return||
-               !journal.Contains(field)||!rule.Accepts(journal.Get(field).Value.GetString()!)||
-               !ContextFunctions(role,a.Owner).Any(b=>b.Supported&&b.Owner==a.Owner&&b.Function==a.Function&&b.Provider==a.Provider))continue;
+            bool single=McpExpression(field) is {} rule&&rule.Proof.Function==a.Function&&
+                a.Signature==rule.Signature.Format()&&a.Inputs.SequenceEqual(rule.Signature.Args)&&a.ReturnType==rule.Signature.Return&&
+                journal.Contains(field)&&rule.Accepts(journal.Get(field).Value.GetString()!);
+            if(!single&&!VariantContext(role,a)||
+                !ContextFunctions(role,a.Owner).Any(b=>b.Supported&&b.Owner==a.Owner&&b.Function==a.Function&&b.Provider==a.Provider))continue;
             yield return a;
         }
     }
@@ -210,6 +226,7 @@ internal sealed partial class LocalMcpBridge
             return watch;
         }
         internal volatile string? Termination;
+        internal string? SelectedBody;
         internal string ActionId=>actionId;
         // The authenticated registration client never comes from the tool arguments.
         internal string? ShelfKey=>identity;
@@ -267,7 +284,7 @@ internal sealed partial class LocalMcpBridge
             if(resultSource==null&&Tool.Declaration.Outputs.Length!=0&&scalar is {} bundle){
                 scalar=bundle.GetProperty("value");outputs=bundle.GetProperty("outputs");
             }
-            return new{requestId=Id,CallNumber,ViewSource,ActionId,Tool.Owner,Tool.Function,Tool.Provider,Tool.Target,Tool.Revision,Tool.Signature,
+            return new{requestId=Id,selectedBody=outcome.Status=="completed"?SelectedBody:null,CallNumber,ViewSource,ActionId,Tool.Owner,Tool.Function,Tool.Provider,Tool.Target,Tool.Revision,Tool.Signature,
                 referenceFields=Tool.References?.Fields,inputLinks=Tool.Linked?.Labels(),inputs=(Tool.References?.Full??Tool.Linked?.Full??Tool.Declaration).Inputs.Select((p,i)=>new{p.Name,p.Type,value=Context.Args[i]}).ToArray(),
                 returnType=resultSource==null?Tool.Declaration.ReturnType:Tool.Declaration.ResultType(resultSource),resultSource,outcome.Status,termination=Current?Termination:null,value=scalar,outputs,
                 readouts=scalar!=null&&outcome.Status=="completed"&&Current?displayed:null};
@@ -298,6 +315,20 @@ internal sealed partial class LocalMcpBridge
     static object ActionStatus(Scope s,string client,JsonObject args)
     {
         var registration=Require(s,client,Text(args,"actionId",32));
+        if(args.ContainsKey("compareRequestId")){
+            Shape(args,"scopeId","projectId","actionId","requestId","compareRequestId");
+            Invocation Completed(string key){
+                if(!s.Invocations.TryGetValue(Text(args,key,32),out var call)||call.Client!=client||
+                    call.Result is not {Status:"completed",Value:not null}||call.SelectedBody==null||
+                    !call.Current||!Live(s,Require(s,client,call.ActionId)))throw new McpRefusal("operation_refused");
+                return call;
+            }
+            var left=Completed("requestId");var right=Completed("compareRequestId");
+            if(left.ActionId!=registration.Id||left.Tool.Target==right.Tool.Target||
+                left.Tool.Revision!=right.Tool.Revision||!ContextComparison.Same(left.Context,right.Context)||
+                !JsonElement.DeepEquals(left.Context.Args,right.Context.Args))throw new McpRefusal("same_function_inputs_required");
+            return new{left=left.View(),right=right.View(),equal=JsonElement.DeepEquals(left.Result.Value!.Value,right.Result.Value!.Value)};
+        }
         if(args.ContainsKey("viewId"))return ViewContract(s,registration,args);
         if(args.ContainsKey("checkAddition"))return AdditionImpact(s,registration,args);
         Shape(args,"scopeId","projectId","actionId","requestId","example","preview");
@@ -445,6 +476,8 @@ internal sealed partial class LocalMcpBridge
         var status=list.Single(t=>t["name"]!.GetValue<string>()=="workspace_changes");
         status["description"]+=" For your confirmed task see actionOptions after a successful approved build. Query actionId for its signature or actionId+example for controls and compatible field IDs, or actionId+requestId for typed invocation status and value.";
         var filters=status["parameters"]!["properties"]!;
+        filters["compareRequestId"]=String(32);
+        status["description"]+=" For two of your completed typed calls use actionId and requestId of the first plus compareRequestId of the second. Same inputs, provider, selection and revision, different approved targets. Returns selectedBody and value per call, plus equal. Does not start a job.";
         if(context){
             filters["contextAction"]=new JsonObject{["const"]=true};
             status["description"]+=" contextAction:true returns one public contract or choices[] selected by the Home owner, including named outputs and approved targets. Use workspace_stage action registerContext. No edit or task required. Approval per call.";

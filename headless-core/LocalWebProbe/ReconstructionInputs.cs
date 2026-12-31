@@ -127,7 +127,7 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return bytes;
     }
 
-    public static void EmitIntegratedFixture(bool plainIo=false,bool switchFlow=false,bool asyncFlow=false,bool importedCall=false,bool scopedCopy=false,bool scopedVariants=false,bool scopedNested=false,bool scopedClosedVariants=false,bool scopedClosedMethods=false,bool publicReturn=false,bool capturedWrapper=false,bool nestedRef=false,bool rootSync=false,bool closedPublic=false,bool localActions=false,bool asyncRoutes=false)
+    public static void EmitIntegratedFixture(bool plainIo=false,bool switchFlow=false,bool asyncFlow=false,bool importedCall=false,bool scopedCopy=false,bool scopedVariants=false,bool scopedNested=false,bool scopedClosedVariants=false,bool scopedClosedMethods=false,bool publicReturn=false,bool capturedWrapper=false,bool nestedRef=false,bool rootSync=false,bool closedPublic=false,bool localActions=false,bool asyncRoutes=false,bool mapped=false)
     {
         var files=nestedRef?DeclaredBlueprintFixture.NativeNestedRef():publicReturn?DeclaredBlueprintFixture.NativePublicReturn():plainIo?DeclaredBlueprintFixture.PlainIo(localActions):switchFlow?DeclaredBlueprintFixture.NativeSwitch():DeclaredBlueprintFixture.Files(false,"Integrated.App","First","FirstBody","alpha");
         foreach(var pair in DeclaredBlueprintFixture.Files(false,"Integrated.App","Second","SecondBody","beta"))files.Add(pair.Key,pair.Value);
@@ -197,7 +197,7 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         if(asyncFlow||asyncRoutes)
         {
             files.Remove("start.csbody");
-            foreach(var row in DeclaredBlueprintFixture.NativeAsync(asyncRoutes))files[row.Key]=row.Value;
+            foreach(var row in mapped?DeclaredBlueprintFixture.MappedRegion(true):DeclaredBlueprintFixture.NativeAsync(asyncRoutes))files[row.Key]=row.Value;
         }
         if(rootSync)
         {

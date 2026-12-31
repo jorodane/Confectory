@@ -47,6 +47,14 @@ Home 소유자는 Finder나 작업실 검색에 함수 이름, 인자, 변수 �
 2. `proposal.changes[0].value`는 JSON 문자열이다. 이를 읽고 `ports.inputs` 순서대로 같은 타입의 `ports.sources` 키를 `inputs`에 넣는다. 기존 인자 또는 같은 경로에서 이미 나온 결과를 쓴다. `ports.outputs` 순서대로 `ports.results`의 서로 다른 키를 `outputs`에 넣는다. 반환은 셀 ID, 이름 있는 출력은 `셀ID.출력명`이다. 키와 타입은 모두 검색 결과에서 확인한다.
 3. 다른 속성은 유지하고 값을 다시 JSON 문자열로 바꾼다. 같은 버전의 제안 한 건을 `workspace_stage`로 보내고 승인 뒤에만 다시 읽는다. 버전 불일치나 범위 밖의 연결은 새로 검색한다. 실행은 별도로 요청한다.
 
+구조체·열거·객체 참조와 일차원 배열은 선언을 포함한 전체 타입이 같아야 한다. `awaited`가 참이면 해당 반환이나 이름 있는 출력은 호출 완료 후에 읽는다. 완료 블록에서 필요한 외부 인자도 연결한다. 내부 전용 결과나 다른 분기에서만 가능한 값은 선택할 수 없다.
+
+### 서로 다른 타깃의 함수 반환값 확인하기
+
+1. 허용된 컨텍스트에서 `workspace_changes(scopeId, projectId, contextAction=true)`로 함수와 제공자, 서명을 확인한다. 소유자가 해당 확정본의 첫 타깃을 빌드한 뒤 `workspace_stage`의 action에 `operation="registerContext"`와 owner, function, provider, signature, revision, target을 넣는다.
+2. 등록한 actionId와 inputs로 `operation="invoke"`를 요청한다. 소유자가 승인하고 호출이 완료될 때까지 기다린다. 다른 타깃도 같은 선택과 인자로 등록하고 따로 호출한다.
+3. `workspace_changes(scopeId, projectId, actionId, requestId, compareRequestId)`에 첫 등록과 첫 요청 ID, 두 번째 요청 ID를 차례로 지정한다. `left`와 `right`의 `selectedBody` 및 `value`, 두 반환값의 `equal`을 읽는다. 같은 연결과 권한에서 완료된 두 호출만 비교한다. 권한 회수, 확정본 변경, 입력 불일치 또는 같은 타깃이면 비교할 수 없다.
+
 ### 게임 버튼의 공개 순차 함수에서 호출 교체하기
 
 1. `workspace_list`에서 승인된 프로젝트의 `widget.compositions`와 사용처를 읽는다. 현재 리비전과 함수 ID, 같은 실행 경로의 첫 셀과 마지막 셀 ID를 고른다.

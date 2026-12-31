@@ -5,7 +5,7 @@ using Confectory.Core;
 using Confectory.Headless.Legacy;
 
 // Emits a disposable normal-format fixture for the acceptance harness.
-internal static class DeclaredBlueprintFixture
+internal static partial class DeclaredBlueprintFixture
 {
     public static void Write() => Console.WriteLine(JsonSerializer.Serialize(Files()));
     public static void WriteNominal()

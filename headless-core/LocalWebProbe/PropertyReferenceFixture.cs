@@ -5,7 +5,7 @@ using Confectory.Core;
 
 internal sealed partial record ReconstructionInputs
 {
-    public static void EmitPropertyReferenceFixture()
+    public static void EmitPropertyReferenceFixture(bool mapped=false)
     {
         const string n="Integrated.LiveReference::",model="Confectory.ObjectModel::";
         var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
@@ -69,6 +69,21 @@ internal sealed partial record ReconstructionInputs
             Console.WriteLine("live-array="+ReferenceEquals(((object[])calls.Read.Invoke(a,{{owner}},{{F("peers")}},{{H("peers")}}))[0],c));
             return 0;
             """);
+        if(mapped){
+            foreach(var (path,source) in DeclaredBlueprintFixture.MappedRegion(false))files[path]=Encoding.UTF8.GetBytes(source);
+            string info=InformationStructs.Type(n+"ForeignSchema"),handle=InformationReferences.Type(n+"ForeignSchema");
+            var proof=Q(RuntimeObjectContracts.DescribeReference(registry,n+"ForeignSchema").ToJsonString());
+            files["main-body.celem"]=Encoding.UTF8.GetBytes($"implementation {n}MainBody for {n}Main () -> int {{ "+
+                Import(n+"Evaluate",$"({info},{handle},{handle}[],int[]) -> int","Evaluate")+
+                Import(model+"Create","(string,string[],object[]) -> object","Create")+"body common \"main.csbody\"; }");
+            files["main.csbody"]=Encoding.UTF8.GetBytes($$"""
+                var d=calls.Create.Invoke({{Q(foreign.ToJsonString())}},new[]{ {{Q(foreign["fields"]![0]!["id"]!.GetValue<string>())}} },new object[]{90});
+                var who={{handle}}.Bind(d,{{proof}});
+                Console.WriteLine("mapped="+calls.Evaluate.Invoke(new {{info}} { health=5 },who,new[]{who},new[]{3,11}));
+                return 0;
+                """);
+            Console.WriteLine(JsonSerializer.Serialize(files));return;
+        }
         JsonObject Bind(string key,string value)=>new(){[key]=value};
         JsonObject Signature(string result,params Parameter[] parameters)=>JsonSerializer.SerializeToNode(new FunctionSignature(parameters.ToList(),result),JsonData.Options)!.AsObject();
         JsonObject Property(string id,string kind,string name)

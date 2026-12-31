@@ -195,6 +195,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         public string Target=>target;
         public bool Execute=>execute;
         public ContextInvocation? Context=>context;
+        public object? FunctionResult;
         public PlanSelection? Plan{get;init;}
         public bool OwnerDesk{get;init;}
         // Returned once to the originating request. Only the separate operator
@@ -258,7 +259,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         public readonly CancellationTokenSource Cancel=new();
         public Task Task=Task.CompletedTask;
         public bool Terminal{get{lock(Gate)return State is "completed" or "failed" or "cancelled";}}
-        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,helperAction=Invocation is not null,plan=Plan,packageName=Plan!=null&&Export&&State=="completed"?Path.GetFileName(ExportPath):null,functionBuild,modsEnabled,fixedApplication=FixedApplication,nodeTask=NodeCheck?.Task,kind=NodeCheck is not null?"node-check":SourcePackage?"source-export":Export?"export":stage?"stage":frame?"frame":compareWith is not null?"experiment":context is null?"build":"context",resourceRevision,includeResources=IncludeResources,playerWindow=PlayerWindow,gameKeys=frame&&!PlayerWindow&&Scene is null?Snapshot?.InputKeys:null,gameLayouts=frame&&!PlayerWindow&&Scene is null?Snapshot?.Inputs?.Layouts:null,sceneExperiment=Scene is not null,sceneKeys=Scene is null?null:slot.Project.Experiment?.Keys,function=context?.Function,state=State,diagnostics=Diagnostics(),message=Message+Timing,output=includeOutput?Output:null,logVersion=LogVersion,runtime=RuntimeState,runtimePending=RuntimePending is not null,frame=FrameOwner?.Status()};}
+        public object Info(bool includeOutput=false){lock(Gate)return new {id,project=slot.Project.Id,revision,target,execute,helperAction=Invocation is not null,plan=Plan,packageName=Plan!=null&&Export&&State=="completed"?Path.GetFileName(ExportPath):null,functionBuild,modsEnabled,fixedApplication=FixedApplication,nodeTask=NodeCheck?.Task,kind=NodeCheck is not null?"node-check":SourcePackage?"source-export":Export?"export":stage?"stage":frame?"frame":compareWith is not null?"experiment":context is null?"build":"context",resourceRevision,includeResources=IncludeResources,playerWindow=PlayerWindow,gameKeys=frame&&!PlayerWindow&&Scene is null?Snapshot?.InputKeys:null,gameLayouts=frame&&!PlayerWindow&&Scene is null?Snapshot?.Inputs?.Layouts:null,sceneExperiment=Scene is not null,sceneKeys=Scene is null?null:slot.Project.Experiment?.Keys,function=context?.Function,state=State,diagnostics=Diagnostics(),message=Message+Timing,functionResult=includeOutput&&State=="completed"?FunctionResult:null,output=includeOutput?Output:null,logVersion=LogVersion,runtime=RuntimeState,runtimePending=RuntimePending is not null,frame=FrameOwner?.Status()};}
     }
     readonly Dictionary<string,Slot> slots;
     readonly LocalLanTransport.Settings? lanSettings;
@@ -1289,6 +1290,18 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             if(job.Context is not null)
             {
                 if(receipt["context"]?.GetValue<string>()!=JsonData.Digest(job.Context))throw new InvalidDataException("Context receipt differs");
+                // Only a completed typed call has a selected body. A helper's
+                // receipt stays in its original grant, never in the Home cache.
+                if(receipt["selectedBody"]?.GetValue<string>() is {} selectedBody){
+                    if(selectedBody!="common"&&selectedBody!=job.Target)throw new InvalidDataException("Unexpected function body");
+                    if(job.Invocation is {} invocationResult)invocationResult.SelectedBody=selectedBody;
+                    else if(job.CompareWith==null&&!job.Context.UsesReferences){
+                        var value=receipt["contextResult"]?.ToJsonString()??"null";
+                        if(value.Length<=65536)job.FunctionResult=new{job.Context.Function,job.Context.Provider,job.Context.Signature,
+                            job.Context.Owner,job.Context.Selection,args=job.Context.Args.GetRawText(),selectedBody,value,
+                            inputKey=JsonData.Digest(job.Context)};
+                    }
+                }
                 if(job.Invocation is {} action){
                     if(action.Tool.Declaration.FrameMode!=null){
                         action.Check();

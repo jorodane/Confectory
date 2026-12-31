@@ -10031,6 +10031,29 @@ async function showBuildBody(row){
       const compare=button('타깃별 프로젝트 실행 결과 비교',()=>send('home-target-results'));compare.dataset.compareTargets='';
       box.append(select,change,compare);
     }
+    const commands=contextActions.filter(a=>a.supported&&!a.hasReferences&&a.function===doc.function&&a.provider===info.provider&&a.signature===info.signature);
+    if(commands.length){
+      const line=document.createElement('div'),owner=document.createElement('select');
+      for(const a of commands)owner.add(new Option(a.owner,a.owner));
+      owner.style.maxWidth='100%';owner.setAttribute('aria-label','호출할 객체');
+      const invoke=button('함수 입력 열기',async()=>{
+        if(!valid())return;
+        const id=owner.value;
+        try{
+          const response=await call('/api/context-functions',{id,selectedObjects:[id]});
+          if(!valid())return;
+          const action=response.functions.find(a=>a.supported&&!a.hasReferences&&a.owner===id&&a.function===doc.function&&a.provider===info.provider&&a.signature===info.signature);
+          if(!action||response.revision!==info.revision)return blocked('확정 호출 계약을 다시 확인하세요.');
+          openContextInputs(id,{...action,revision:response.revision,callTarget:target},[id]);
+        }catch(e){blocked(e.message)}
+      });
+      invoke.dataset.functionInputs='';
+      const results=button('함수 반환값 비교',()=>{
+        if(valid())parent.postMessage({kind:'home-function-results',id:homeProjectId,target,from:target,
+          function:doc.function,provider:info.provider,revision:info.revision},location.origin);
+      });
+      results.dataset.functionResults='';line.append(owner,invoke,results);box.append(line);
+    }
     function item(kind,title,body){
       const line=document.createElement('div'),{owner,target:region}=body;
       const name='body:'+region;
@@ -14706,12 +14729,15 @@ function editRegions(row,mode,start){
         for(const [i,pin] of pins.entries()){
           const row=document.createElement('label'),pick=document.createElement('select');
           row.style.display='block';
-          pick.dataset.regionPin=side;pick.dataset.port=pin.key;row.style.marginBlock='.35rem';
+          pick.dataset.regionPin=side;pick.dataset.port=pin.key;row.style.cssText='margin-block:.35rem;overflow-wrap:anywhere';pick.style.maxWidth='100%';
           for(const source of choices.filter(p=>p.type===pin.type)){
             const caption=side==='outputs'?'새 호출 결과 · ':source.key.startsWith(c.from+'.')?'기존 인자 · ':'앞선 결과 · ';
-            pick.add(new Option(caption+source.key,source.key));
+            pick.add(new Option(caption+source.key+(source.awaited?' · 완료 후':''),source.key));
           }
-          pick.value=c[side][i];row.append(pin.key+' · '+pin.type+' ← ',pick);bindings.append(row);
+          const many=pin.type.endsWith('[]'),base=many?pin.type.slice(0,-2):pin.type;
+          const nominal=functionTypeChoices.find(t=>t.type===base);
+          const typeLabel=nominal?nominal.id+' · '+nominal.representation+(many?' []':''):pin.type;
+          pick.value=c[side][i];row.title=pin.type;row.append(pin.key+' · '+typeLabel+' ← ',pick);bindings.append(row);
         }
       }
       preview.textContent='실행 순서 · '+c.from+' 자리에 '+c.source+' → '+c.to;return;
@@ -20058,7 +20084,7 @@ function openContextInputs(selected,action,selection){
   const invoke=button('호출 요청',()=>{
     try{
       const args=controls.map(get=>get());
-      window.parent.postMessage({kind:'home-context-request',id:homeProjectId,referenceRevision:action.hasReferences?action.revision:undefined,context:{selected,selectedObjects:selection,owner:action.owner,function:action.function,provider:action.provider,signature:action.signature,args}},location.origin);box.hidden=true;
+      window.parent.postMessage({kind:'home-context-request',id:homeProjectId,referenceRevision:action.revision,callTarget:action.callTarget,context:{selected,selectedObjects:selection,owner:action.owner,function:action.function,provider:action.provider,signature:action.signature,args}},location.origin);box.hidden=true;
     }catch(e){error.textContent=e.message}
   });invoke.id='context-invoke';box.append(invoke);
   let comparisonControls=null;

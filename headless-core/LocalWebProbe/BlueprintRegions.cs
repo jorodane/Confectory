@@ -153,12 +153,7 @@ internal sealed partial class BlueprintRelocation
         var region=library.Items.Single(r=>r.Name==cmd.Source);
         var nodes=root["nodes"]!.AsArray();var edges=root["edges"]!.AsArray();
         var all=nodes.OfType<JsonObject>().ToArray();
-        var selected=region.Members.ToHashSet();
-        foreach(var member in all.Where(n=>n["branchOwner"]!=null)){
-            var owner=member["branchOwner"]!.ToString();
-            while(all.FirstOrDefault(n=>Id(n)==owner)?["branchOwner"] is {} parent)owner=parent.ToString();
-            if(selected.Contains(owner))selected.Add(Id(member));
-        }
+        var selected=Owned(all.ToDictionary(Id),region.Members);
         if(nodes.Count+selected.Count>64||all.Any(n=>selected.Contains(Id(n))&&!Member(n)))return false;
         string seed=observed.ScopeId+"/local/"+cmd.Version+"/"+region.Name+"/";
         var map=selected.ToDictionary(k=>k,k=>NewId(seed+k),StringComparer.Ordinal);

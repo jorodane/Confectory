@@ -1,24 +1,41 @@
 using System.Text.Json.Nodes;
+using Confectory.Core;
 
 internal sealed partial class BlueprintRelocation
 {
     // The client chooses from the current document's ports. Neither a source
     // expression nor a caller-supplied value or type is part of the receipt.
-    internal sealed record Port(string Key,string Type);
+    internal sealed record Port(string Key,string Type,bool Awaited=false);
     internal sealed record Replacement(string Name,string Cell,string To,Port[] Inputs,Port[] Sources,Port[] Outputs,Port[] Results);
     static IEnumerable<Port> Results(JsonObject node)
     {
         var signature=node["signature"]!;
-        if(signature["return"]!.ToString() is not "void")yield return new(Id(node),signature["return"]!.ToString());
+        bool awaited=node["async"]?.GetValue<bool>()==true;
+        if(signature["return"]!.ToString() is not "void")yield return new(Id(node),signature["return"]!.ToString(),awaited);
         foreach(var pin in signature["args"]!.AsArray().OfType<JsonObject>().Where(p=>p["mode"]?.ToString()=="out"))
-            yield return new(Id(node)+"."+pin["name"],pin["type"]!.ToString());
+            yield return new(Id(node)+"."+pin["name"],pin["type"]!.ToString(),awaited);
     }
+    // Nominal references keep their exact CLR contract, including cardinality.
+    // Never treat an untyped ObjectModel handle as an interchangeable value.
+    static bool WireType(string type)=>ContextValueContract.Primitive(InformationStructs.BaseType(type))||
+        InformationStructs.IsType(type);
     static bool Mappable(JsonObject n)=>Member(n)&&n["kind"]!.ToString() is "call" or "code"&&
-        n["async"]?.GetValue<bool>()!=true&&n["forwardCallerStorage"]?.GetValue<bool>()!=true&&
+        n["asyncRepeat"]==null&&n["forwardCallerStorage"]?.GetValue<bool>()!=true&&
         n["implementationContext"]==null&&n["executionSource"]==null&&
-        n["signature"]!["return"]!.ToString() is "void" or "bool" or "string" or "int" or "long"&&
+        (n["signature"]!["return"]!.ToString()=="void"||WireType(n["signature"]!["return"]!.ToString()))&&
         n["signature"]!["args"]!.AsArray().All(p=>p!["mode"]?.ToString() is null or "out"&&
-            p["type"]!.ToString() is "bool" or "string" or "int" or "long");
+            WireType(p["type"]!.ToString()));
+    static HashSet<string> Owned(IReadOnlyDictionary<string,JsonObject> nodes,string[] members)
+    {
+        var selected=members.ToHashSet(StringComparer.Ordinal);
+        // Include nested completion blocks. Their inputs can be external, but
+        // their local results are never visible beyond their completion lane.
+        var children=nodes.Values.Where(n=>n["branchOwner"]!=null).ToLookup(n=>n["branchOwner"]!.ToString());
+        var pending=new Queue<string>(members);
+        while(pending.TryDequeue(out var key))
+            foreach(var child in children[key])if(selected.Add(Id(child)))pending.Enqueue(Id(child));
+        return selected;
+    }
     static IEnumerable<Port> Arguments(JsonObject n){
         foreach(var p in n["signature"]!["args"]!.AsArray().OfType<JsonObject>().Where(p=>p["mode"]==null))
             yield return new(Id(n)+"."+p["name"],p["type"]!.ToString());
@@ -41,11 +58,13 @@ internal sealed partial class BlueprintRelocation
         var plans=new List<Replacement>();
         foreach(var def in library.Items){
             var body=def.Members.Select(k=>nodes[k]).ToArray();
-            if(body.Any(n=>!Mappable(n)||nodes.Values.Any(c=>c["branchOwner"]?.ToString()==Id(n))))continue;
-            var inputs=body.SelectMany(Arguments).Where(p=>{
+            var owned=Owned(nodes,def.Members);
+            var content=body.Concat(nodes.Values.Where(n=>owned.Contains(Id(n))&&n["branchOwner"]!=null)).ToArray();
+            if(content.Any(n=>!Mappable(n))||nodes.Count+content.Length>64)continue;
+            var inputs=content.SelectMany(Arguments).Where(p=>{
                 var key=p.Key.Split('.',2);
                 var value=nodes[key[0]]["arguments"]?[key[1]];
-                return value?["node"] is not {} source||!def.Members.Contains(source.ToString());
+                return value?["node"] is not {} source||!owned.Contains(source.ToString());
             }).ToArray();
             var results=body.SelectMany(Results).ToArray();
             if(inputs.Length>16||results.Length>32)continue;
@@ -53,7 +72,7 @@ internal sealed partial class BlueprintRelocation
                 var earlier=new List<Port>();
                 foreach(var node in lane){
                     var id=Id(node);
-                    if(!unavailable.Contains(id)&&Mappable(node)&&
+                    if(!unavailable.Contains(id)&&node["async"]?.GetValue<bool>()!=true&&Mappable(node)&&
                         (node["kind"]!.ToString()=="call"||observed.Sources.TryGetValue(id,out var bytes)&&SimpleSource(bytes))){
                         var sources=Arguments(node).Concat(earlier).Take(64).ToArray();
                         var outputs=Results(node).ToArray();

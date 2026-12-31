@@ -320,7 +320,7 @@ internal static class OverlayBuild
         long returnedMs=clock.ElapsedMilliseconds;
         Verify();
         Console.WriteLine(JsonSerializer.Serialize(new{revision,approval,sourceApproval,target,executed=true,
-            context=JsonData.Digest(context),contextResult=result.Value,stdout=printed.ToString(),
+            context=JsonData.Digest(context),contextResult=result.Value,selectedBody=prepared.Typed?.BodyTarget,stdout=printed.ToString(),
             actionTiming=new{replay=packet.Rebound?0:1,rebound=packet.Rebound,decodedMs,stampMs=verification.Ms,readMs,stagedFiles=0,stagedBytes=0,compilerCheckMs=verifiedMs-readMs,
                 uniqueReads=verification.Evidence.Files,duplicateReads=verification.Evidence.Hits,
                 kindMs=verifiedMs-kindAt,invokeMs=returnedMs-invokeAt,
@@ -1459,6 +1459,7 @@ internal static class OverlayBuild
                 using var contextWorkspace=privateCode==null?new LegacyWorkspace(manifest,workPath):
                     new LegacyWorkspace(snapshot,workPath,privateCode);
 
+                string? selectedBody=null;
                 long invokeAt=0;
                 var original=Console.Out;using var capturedOutput=new StringWriter();
                 TypedLegacyResult result;
@@ -1503,6 +1504,7 @@ internal static class OverlayBuild
                         if(privateCode?.Basis is {} basisKey)
                             privateCode.Prepared=new(basisKey,compiled.Artifact.Fingerprint,Typed:compiled.Artifact);
                         privateCode?.Seal();invokeAt=clock.ElapsedMilliseconds;
+                        selectedBody=compiled.Artifact.BodyTarget;
                         result=contextWorkspace.RunTyped(compiled.Artifact.Id,arguments);
                     }
                 }
@@ -1510,7 +1512,7 @@ internal static class OverlayBuild
                 long returnedMs=clock.ElapsedMilliseconds;
                 VerifyFiles();
                 Console.WriteLine(JsonSerializer.Serialize(new {identity,revision,approval=inputs.Approval,sourceApproval,target,
-                    executed=true,context=JsonData.Digest(context),contextResult=result.Value,
+                    executed=true,context=JsonData.Digest(context),contextResult=result.Value,selectedBody,
                     actionTiming=privateCode==null?null:new{decodedMs,readMs,stageMs=stagedMs-readMs,stagedFiles,stagedBytes,
                         overlayMs=editedMs-stagedMs,scanMs,bindAndCheckMs=boundMs-editedMs-scanMs,
                         hostedCompiles=emission.Count,hostedMs=emission.Milliseconds,observedMs,toolMs=readMs-observedMs,invokeMs=returnedMs-invokeAt,callMs=returnedMs-boundMs,finalCheckMs=clock.ElapsedMilliseconds-returnedMs,

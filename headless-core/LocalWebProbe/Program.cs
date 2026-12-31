@@ -415,6 +415,8 @@ if(args is ["--emit-overlay-nominal-blueprint-fixture"])
     return;
 }
 if(args is ["--emit-overlay-native-property-value-fixture"] or ["--emit-overlay-native-property-value-migration-fixture"]){ReconstructionInputs.EmitPropertyValueFixture(args[0].Contains("migration",StringComparison.Ordinal));return;}
+if(args is ["--emit-region-values"]){ReconstructionInputs.EmitPropertyReferenceFixture(true);return;}
+if(args is ["--emit-region-await"]){ReconstructionInputs.EmitIntegratedFixture(asyncFlow:true,mapped:true);return;}
 if(args is ["--emit-overlay-native-property-reference-fixture"]){ReconstructionInputs.EmitPropertyReferenceFixture();return;}
 if(args is ["--emit-context-reference-fixture"]){ReconstructionInputs.EmitPropertyFixture(references:true);return;}
 if(args is ["--emit-overlay-native-property-fixture"] or ["--emit-overlay-native-property-nested-fixture"]){ReconstructionInputs.EmitPropertyFixture(args[0]=="--emit-overlay-native-property-nested-fixture");return;}
