@@ -15,6 +15,10 @@ try {
  if(operation!="link"){
   var delegated=Invoke(dotnet,new[]{compiler},request.ToJsonString());var result=JsonNode.Parse(delegated.Output)!.AsObject();
   if(operation=="fingerprint"){
+   // This wrapper reads a single request to EOF. The delegated compiler's
+   // line protocol would leave both the editor and this process waiting.
+   result.Remove("compileSession");
+   result.Remove("fingerprintSession");
    var hashes=OwnedFiles(assets).Order(StringComparer.Ordinal).Select(Hash).Concat(OwnedFiles(Path.Combine(AppContext.BaseDirectory,"templates")).Order(StringComparer.Ordinal).Select(Hash));
    result["fingerprint"]="independent-browser-wasm-v3-owned-references:"+Hash(compiler)+":"+Hash(metadata)+":"+string.Join(":",Directory.GetDirectories(workloadRoot).Select(Path.GetFileName))+":"+string.Join(":",hashes)+":"+result["fingerprint"];
    result["capabilities"]=JsonSerializer.SerializeToNode(new{runtime="browser-wasm",backendRequired=false,staticOutput=true,nativeFilesystem=false,dynamicCompilation=false});

@@ -132,19 +132,22 @@ sealed partial class Scenarios
         await Search(obj);
         await p.Wait(Inside("!!document.querySelector('[data-context-for="+J(obj)+"]')"));
         await p.Click(Inside("document.querySelector('[data-context-for="+J(obj)+"]')"));
+        await p.Wait(Inside("!!document.querySelector('[data-action-id="+J(Id("Start"))+"]')"));
         That((await p.Eval(Inside("document.querySelector('[data-action-id="+J(Id("Start"))+"]').disabled")))!.GetValue<bool>(),"Unsupported imported-call context function presented as executable");
-        await p.Click(Inside("document.querySelector('[data-action-id="+J(feature)+"]')"));
+        await FlowPointer(p,Inside("document.querySelector('[data-action-id="+J(feature)+"]')"),"context function");
         await p.Fill(Inside("document.querySelector('[data-context-input=n]')"),"7");
         await p.Fill(Inside("document.querySelector('[data-context-input=enabled]')"),"true");
         await p.Fill(Inside("document.querySelector('[data-context-input=label]')"),"hello");
         await p.Fill(Inside("document.querySelector('[data-context-input=wide]')"),"9007199254740993");
+        That((await p.Eval(Inside("!document.querySelector('#context-compare-enable')&&document.querySelectorAll('#context-arguments [data-context-input]').length===4")))!.GetValue<bool>(),"Unexpected non-contract inputs");
+        await p.Capture(Path.Combine(tools.Evidence,"context-form.png"));
         await p.Wait("editors.get(selected).info.revision===5");
         var bad=await p.Eval("""
             (async()=>{const headers={Authorization:'Bearer '+homeToken,'Content-Type':'application/json'};
               const response=await fetch('/home/run',{method:'POST',headers,body:JSON.stringify({id:'fixture',revision:5,target:'portable',execute:true,context:{selected:'Integrated.App::Anchorone',owner:'Integrated.App::Menuowner',function:'Integrated.App::Missing',provider:'Integrated.App::Typedactionbody',signature:'invalid',args:[]}})});return response.status})()
             """);
         That(bad.I()>=400&&bad.I()<500,"Unregistered context action accepted");
-        await p.Click(Inside("document.querySelector('#context-invoke')"));
+        await FlowPointer(p,Inside("document.querySelector('#context-invoke')"),"contract invocation");
         await p.Wait("editors.get(selected).jobs.some(j=>j.state==='awaiting-approval')");
         string job=(await p.Eval("editors.get(selected).jobs.find(j=>j.state==='awaiting-approval').id")).S();
         var review=await host.Review(job);
@@ -171,10 +174,12 @@ sealed partial class Scenarios
         await p.Wait(Inside("windows.has("+J(one)+")&&windows.has("+J(two)+")"));
         await p.Fill(Inside(Page.State(one,"Score")+".input"),"99");
         await Search(one);await p.Click(Inside("document.querySelector('[data-context-for="+J(one)+"]')"));
+        await p.Wait(Inside("!!document.querySelector('[data-action-id="+J(Id("Refaction"))+"]')"));
         That((await p.Eval(Inside("document.querySelector('[data-action-id="+J(Id("Refaction"))+"]').disabled")))!.GetValue<bool>(),"Live reference advertised as value snapshot");
         await p.Click(Inside("document.querySelector('[data-action-id="+J(compound)+"]')"));
         That((await p.Eval(Inside("document.querySelector('[data-context-binding=value]').value"))).S()=="?","Ambiguous selection silently resolved");
         await p.Fill(Inside("document.querySelector('[data-context-binding=value]')"),one);
+        That((await p.Eval(Inside("!document.querySelector('[data-context-input=Score]')")))!.GetValue<bool>(),"Bound object still mounted manual fields");
         await p.Fill(Inside("document.querySelector('[data-context-binding=manual]')"),"");
         // Manual compound fields are separate from the auto-bound hidden group.
         await p.Fill(Inside("[...document.querySelectorAll('[data-context-input=Score]')].at(-1)"),"8");

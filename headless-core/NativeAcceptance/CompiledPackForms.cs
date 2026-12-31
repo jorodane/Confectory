@@ -33,8 +33,7 @@ sealed partial class Scenarios
         async Task<string> Open(Page page,string view,bool form=true)
         {
             var before=(await page.Eval("[...viewInstances.keys()]"))!.AsArray().Select(x=>x.S()).ToArray();
-            await page.Click("document.querySelector('#project-views')");
-            await page.Click("document.querySelector('[data-view-instance="+J(view)+"]')");
+            await BrowseView(page,view);
             await page.Wait("viewInstances.size==="+(before.Length+1));
             string id=(await page.Eval("[...viewInstances.keys()].find(id=>!"+J(before)+".includes(id))")).S();
             await page.Wait(form?Form(id)+"?.result?.provider==='Confectory.BaseUI'":Card(id)+"?.handle",120);
@@ -58,8 +57,7 @@ sealed partial class Scenarios
             await p.Open(obj);await q.Open(obj);await r.Open(obj);await p.Open(other);
             string canonical="windows.get("+J(obj)+")",primary="nativeFormViews.get("+canonical+")";
             await p.Eval("window.originalPackField="+Page.State(obj,"Count")+".input");
-            await p.Click("document.querySelector('#project-views')");
-            await p.Click("document.querySelector('[data-project-view="+J(grid)+"]')");
+            await BrowseView(p,grid,false);
             await p.Wait(primary+"?.result?.provider==='Confectory.BaseUI'");
             That((await p.Eval(Page.State(obj,"Count")+".input===window.originalPackField"))!.GetValue<bool>(),"Primary pack form replaced canonical controls");
             await p.Click(canonical+".viewToolbar.querySelector('[data-universal-view]')");

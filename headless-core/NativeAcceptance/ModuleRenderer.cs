@@ -194,8 +194,7 @@ sealed partial class Scenarios
         await page.Wait("editors.get('views')?.ready===true");
         await page.Wait(Inside(Mirror(Opening)+"?.input.value==='3'"));
         long offset=host.Trace is null?0:new FileInfo(host.Trace).Length;
-        await page.Click(Inside("document.querySelector('#project-views')"));
-        await page.Click(Inside("document.querySelector('[data-view-instance="+J(root)+"]')"));
+        await BrowseView(page,root,inside:Inside);
         await page.Wait(Inside(Mirror(Menu)+"?.input.value==='3'"));
         if(compiled)
         {

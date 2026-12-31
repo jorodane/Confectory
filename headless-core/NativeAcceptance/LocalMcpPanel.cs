@@ -1101,8 +1101,7 @@ sealed partial class Scenarios
                     var instance="[...viewInstances.values()].find(v=>v.instanceView==="+J(desk)+")";
                     string slot=instance+"?.compositionView?.slots.get("+J(publicView)+")";
                     string firstSlot=instance+"?.compositionView?.slots.get("+J(leaf)+")";
-                    await page.Click(Inside(Query("#project-views")));
-                    await page.Click(Inside(Query("[data-view-instance='"+desk+"']")));
+                    await BrowseView(page,desk,inside:Inside);
                     await page.Wait(Inside(slot+"?.mirrors.get('Spare')?.input.value==='15'&&"+firstSlot+"?.source.id==="+J(oneId)));
                     async Task Tap(string expression){
                         await page.Wait(Inside("(()=>{const e="+expression+";e.scrollIntoView({block:'nearest',inline:'nearest'});const b=e.getBoundingClientRect();return b.width>0&&e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()"));
@@ -1111,7 +1110,8 @@ sealed partial class Scenarios
                         That((await page.Eval("document.elementFromPoint("+pos["x"]!.ToJsonString()+","+pos["y"]!.ToJsonString()+")===document.querySelector('iframe[data-project=shared]')"))!.GetValue<bool>(),"Control outside the active frame");
                         await page.PointerClickAt(pos["x"].D(),pos["y"].D());
                     }
-                    await page.Eval(Inside("focusPanel("+instance+",true)"));
+                    That((await page.Eval(Inside(instance+".detached&&activePanel==="+instance+".id")))!.GetValue<bool>(),
+                        "New View must open above existing floating editors");
                     await page.Capture(Path.Combine(tools.Evidence,"group-open.png"));
                     await Tap(instance+".collapse");
                     await page.Wait(Inside(instance+".body.hidden&&activePanel==="+instance+".id"));
@@ -1134,8 +1134,7 @@ sealed partial class Scenarios
                     await page.Wait(Inside(instance+".compositionView.grid.querySelector('.composite-child').dataset.compositeChild==="+J(leaf)+"&&"+slot+".mirrors.get('Spare').input.value==='15'"));
                     That(Frames(store).Count==11,"Direct layout and inverse changed unrelated data");
                     Console.WriteLine("LAYOUT direct title + grid + order in one revision, grouped Undo and child draft 15");
-                    await page.Click(Inside(Query("#project-views")));
-                    await page.Click(Inside(Query("[data-view-instance='"+publicView+"']")));
+                    await BrowseView(page,publicView,inside:Inside);
                     await page.Wait(Inside("[...viewInstances.values()].some(v=>v.instanceView==="+J(publicView)+"&&v.mirrors.get('Spare')?.input.value==='15')"));
                     That((await page.Eval(Inside(spare+".saved.value===13&&"+spare+".dirty")))!.GetValue<bool>(),"Shared window overwrote private data");
                     await page.Eval(Inside(Page.OpenAction(publicView)));

@@ -29,8 +29,7 @@ sealed partial class Scenarios
         async Task Instance(Page page,string view)
         {
             if((await page.Eval(I("!!"+M(view))))!.GetValue<bool>())return;
-            await page.Click(I(E("project-views")));
-            await page.Click(I("document.querySelector('[data-view-instance=\"Example.PictureOnly::"+view+"\"]')"));
+            await BrowseView(page,"Example.PictureOnly::"+view,inside:I);
             await page.Wait(I(M(view)+"?.still"));
         }
         string Dialog(string selector)=>I("document.querySelector('.picture-source-dialog "+selector+"')");
@@ -64,7 +63,7 @@ sealed partial class Scenarios
             blue=(await p.Eval(model+".resourceDraft.id")).S();
             await p.Click(E("resource-import"));await p.Wait(model+".resources.revision===2&&!"+model+".resourceSending");
             await p.Click(E("resource-close"));
-            await p.Fill(I(E("catalog-group")),"feature");
+            await p.Click(I(E("finder-areas [data-area=feature]")));
             string drop=I("(()=>{const t=new DataTransfer();t.items.add(new File([new Uint8Array(524289)],'large.png'));t.items.add(new File(['text'],'note.txt'));t.items.add(new File([Uint8Array.from(atob("+J(Convert.ToBase64String(PicturePng(255,0,0)))+"),c=>c.charCodeAt(0))],'same.png',{type:'image/png'}));document.querySelector('#finder').dispatchEvent(new DragEvent('drop',{dataTransfer:t,bubbles:true,cancelable:true}))})()");
             await p.Eval(drop);await p.Wait(model+".resourceDraft?.remaining.length===1&&"+model+".resourceDraft.parent===null");
             await p.Click(E("resource-cancel"));That((await p.Eval(model+".resources.revision===2&&"+model+".resourceFolder==="+J(folder)))!.GetValue<bool>(),"Cancel changed folder or resource revision");

@@ -133,8 +133,7 @@ sealed partial class Scenarios
             await FillForm(p,view,"$view-settings","[data-part='view-name']","Counter dashboard 한글");
             await p.Click(Inside("project",Page.State(view,"$view-settings")+".save"));
             await p.Wait(Inside("project","availableProjectViews().some(v=>v.id==="+J(view)+"&&v.title==='Counter dashboard 한글')"));
-            await p.Click(Inside("project",E("project-views")));
-            await p.Click(Inside("project","document.querySelector("+J("[data-view-instance='"+view+"']")+")"));
+            await BrowseView(p,view,inside:x=>Inside("project",x));
             await p.Wait(Inside("project","viewInstances.size===1"));
             string mirror="[...viewInstances.values()][0].mirrors.get('Count')";
             await p.Fill(Inside("project",mirror+".input"),"10");

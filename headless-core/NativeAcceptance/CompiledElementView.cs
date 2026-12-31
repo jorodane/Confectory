@@ -43,8 +43,7 @@ sealed partial class Scenarios
         async Task<string> OpenView(Page page,string view)
         {
             var before=(await page.Eval("[...viewInstances.keys()]"))!.AsArray().Select(item=>item.S()).ToArray();
-            await page.Click("document.querySelector('#project-views')");
-            await page.Click("document.querySelector('[data-view-instance="+J(view)+"]')");
+            await BrowseView(page,view);
             await page.Wait("viewInstances.size==="+(before.Length+1));
             string result=(await page.Eval("[...viewInstances.keys()].find(id=>!"+J(before)+".includes(id))")).S();
             await page.Wait(Native(result)+"?.handle&&"+Native(result)+".panel.dataset.nativeView",120);
@@ -105,8 +104,7 @@ sealed partial class Scenarios
             // Primary project View uses the same compiled provider and
             // canonical field input; explicit Universal fallback closes
             // only its native handle without touching the aliases.
-            await p.Click("document.querySelector('#project-views')");
-            await p.Click("document.querySelector('[data-project-view="+J(card)+"]')");
+            await BrowseView(p,card,false);
             string primary="nativeElementViews.get(windows.get("+J(obj)+"))";
             await p.Wait(primary+"?.handle&&"+primary+".panel.textContent.includes('Count = 28')");
             await p.Click("windows.get("+J(obj)+").viewToolbar.querySelector('[data-universal-view]')");
@@ -168,8 +166,14 @@ sealed partial class Scenarios
             await p.Login(server.Token("writerA"));
             await p.Wait("viewInstances.size===3&&nativeElementViewRuntime&&nativeViewCall('stats').views===3",120);
             await AssertText(p,first,"Count = 28","clean");await AssertText(p,third,"Count = 89","clean");
-            await p.Eval("rememberLayout()");
+            // Use the normal close path. Never navigate away from an
+            // active session while restored documents are still loading.
+            await p.Wait("!closeNeedsWarning()&&!unsettled()");
+            await p.Click("document.querySelector('#disconnect')");
+            await p.Wait("!connected&&document.querySelector('#workspace').hidden");
+            Console.WriteLine("Compiled View session closed with three restored presentations");
             await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
+            Console.WriteLine("Compiled View workspace reopened");
             await p.Wait("viewInstances.size===3&&nativeElementViewRuntime&&nativeViewCall('stats').views===3",120);
             await AssertText(p,first,"Count = 28","clean");await AssertText(p,secondInstance,"Count = 28","clean");await AssertText(p,third,"Count = 89","clean");
             That((await p.Eval("[...viewInstances.values()].filter(v=>v.source.id==="+J(obj)+").every(v=>v.source===documents.get("+J(obj)+"))"))!.GetValue<bool>(),"'Restore' duplicated canonical data");

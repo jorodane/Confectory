@@ -35,12 +35,20 @@ sealed partial class Scenarios
             await p.Wait(Inside("!!document.querySelector('[data-context-for="+J(obj)+"]')"));
             await p.Click(Inside("document.querySelector('[data-context-for="+J(obj)+"]')"));
             await p.Click(Inside("document.querySelector('[data-action-id="+J(feature)+"]')"));
-            await p.Click(Inside(E("context-compare-enable")));
-            string Input(string panel,string name)=>Inside("document.querySelector('#context-case-"+panel+" [data-context-input="+name+"]')");
-            await p.Fill(Input("a","n"),"4");await p.Fill(Input("a","doubled"),"true");
-            await p.Fill(Input("b","n"),"9");await p.Fill(Input("b","doubled"),"false");
+            await p.Wait(Inside("document.querySelector('#context-invoke')!==null"));
+            That((await p.Eval(Inside("!document.querySelector('#context-compare-enable')&&document.querySelectorAll('#context-arguments [data-context-input]').length===2")))!.GetValue<bool>(),"Experiment controls leaked into ordinary function inputs");
+            await p.Escape();
+            // A/B is an isolated host test. Obtain the admitted signature from the
+            // same authenticated catalog and exercise the actual approval protocol.
+            var signature=(await p.Eval(Inside("contextActions.find(a=>a.owner==="+J(owner)+"&&a.function==="+J(feature)+").signature"))).S();
+            object Case(int n,bool doubled)=>new{selected=obj,selectedObjects=new[]{obj},owner,function=feature,provider,signature,args=new object[]{n,doubled}};
+            async Task Compare(object first,object second)
+            {
+                var body=J(new{id="experiment",revision=0,target="portable",execute=true,context=first,compareWith=second});
+                await p.Eval("request('/home/run',"+body+")");
+            }
             That(host.Results==0&&Frames(store).Count==0,"Experiment input became a save or execution");
-            await p.Click(Inside(E("context-compare")));
+            await Compare(Case(4,true),Case(9,false));
             await p.Wait(model+".jobs.some(j=>j.kind==='experiment'&&j.state==='awaiting-approval')",120);
             string id=(await p.Eval(model+".jobs.find(j=>j.kind==='experiment').id")).S();var review=await host.Review(id);
             That(review["revision"].I()==0&&review["context"]!["args"]![0].I()==4&&review["compareWith"]!["args"]![0].I()==9&&host.Results==0,"Exact A/B values not host-approved together");
@@ -59,19 +67,14 @@ sealed partial class Scenarios
             That(receipt["compilerInvocations"].I()==1&&receipt["caseA"]!["value"].I()==8&&receipt["caseB"]!["value"].I()==9&&
                 receipt["caseA"]!["artifact"].S()==receipt["caseB"]!["artifact"].S()&&receipt["caseA"]!["processId"].I()!=receipt["caseB"]!["processId"].I(),"Comparison did not run one compiled function in separate processes");
             string artifact=receipt["artifact"].S();
-            async Task<(string Id,JsonNode Review)> Next(string n,string priorId)
+            async Task<(string Id,JsonNode Review)> Next(int n,string priorId)
             {
-                await p.Click(Inside("document.querySelector('[data-context-for="+J(obj)+"]')"));
-                await p.Click(Inside("document.querySelector('[data-action-id="+J(feature)+"]')"));
-                await p.Click(Inside(E("context-compare-enable")));
-                await p.Fill(Input("a","n"),n);await p.Fill(Input("a","doubled"),"true");
-                await p.Fill(Input("b","n"),n);await p.Fill(Input("b","doubled"),"true");
-                await p.Click(Inside(E("context-compare")));
+                await Compare(Case(n,true),Case(n,true));
                 await p.Wait(model+".jobs.some(j=>j.kind==='experiment'&&j.id!=="+J(priorId)+"&&j.state==='awaiting-approval')",120);
                 string nextId=(await p.Eval(model+".jobs.find(j=>j.kind==='experiment'&&j.state==='awaiting-approval').id")).S();
                 return(nextId,await host.Review(nextId));
             }
-            var next=await Next("11",id);
+            var next=await Next(11,id);
             That(next.Review["reuseArtifact"].S()==artifact&&next.Review["context"]!["args"]![0].I()==11&&host.Results==1,"Repeated input failed to bind prior exact artifact");
             await host.Command("approve "+next.Id+" "+next.Review["approval"].S());
             await p.Wait(model+".jobs.some(j=>j.id==="+J(next.Id)+"&&['completed','failed'].includes(j.state))",120);

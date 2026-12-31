@@ -2618,7 +2618,7 @@ const platformPlans=(()=>{
         editor.target=target.value;renderProject(editor);
         if(editor.target!==target.value)throw Error('현재 타깃을 다시 확인하세요.');
         toggleSettings();
-        void requestRun(c.execute,null,false,c.export,null,null,false,null,false,{plan,c,resourceRevision:catalog.resourceRevision},adopt?null:event);
+        void requestRun(c.execute,{runtimeExport:c.export,profile:{plan,c,resourceRevision:catalog.resourceRevision},gesture:adopt?null:event});
       }catch(error){$('platform-feedback').textContent=error.message}
     };
   }
@@ -6300,9 +6300,12 @@ $('helper-send').onclick=()=>{
   if(!editor?.helperOpen||!mayPinOwner(editor,actor))return;
   const action=$('helper-action').value,text=$('helper-text').value;
   if(action==='assign'){
-    const lease=editor.helperState.runtime.leases[actor];
-    if(!lease?.connected||lease.controller!==actor)return status('현재 감독자가 맡고 있는 작업입니다.');
-    return sendAssignment(editor,{action,actor,team:actor,epoch:lease.epoch,task:$('helper-task').value,text});
+    const {leases,tasks}=editor.helperState.runtime,lease=leases[actor];
+    // The worker-tasks pack creates the team's first lease on assignment.
+    // Never treat an existing team with missing control data as a new team.
+    if(lease?(!lease.connected||lease.controller!==actor):tasks.some(t=>t.ownerHelper===actor))
+      return status('현재 감독자가 맡고 있는 작업입니다.');
+    return sendAssignment(editor,{action,actor,team:actor,epoch:lease?lease.epoch:1,task:$('helper-task').value,text});
   }
   if(action==='remember-project')return sendHelperCommand(editor,{action,actor,other:$('helper-other').value,text});
   if(actor!=='chief')return;
@@ -6396,7 +6399,7 @@ function renderAugment(editor){
           action('review','변경 검토 / 확정 내역 확인',()=>openWorkerReview(task.task));
           if(editor.workerReview?.task===task.task&&editor.workerReview.confirmedRevision!=null){
             if(plan&&!editor.jobs.some(j=>j.nodeTask===task.task&&j.state==='completed'&&j.revision===editor.info.revision))
-              action('node-check','확정 셀 독립 컴파일 요청 · 호스트 승인 필요',()=>requestRun(false,null,false,false,null,null,false,task.task));
+              action('node-check','확정 셀 독립 컴파일 요청 · 호스트 승인 필요',()=>requestRun(false,{nodeTask:task.task}));
             else action('verify-proposal','확정 r'+editor.workerReview.confirmedRevision+(plan?' · 컴파일 확인 및 목표 달성 승인':' 구현 검증'));
           }
         }
@@ -7694,8 +7697,8 @@ $('scene-experiment-import').onchange=async()=>{const editor=editors.get(selecte
   if(plan.schemaVersion!==1||plan.basis!==c.basis||plan.revision!==c.revision||!Array.isArray(plan.inputs)||!['a','b'].every(k=>c.objects.some(o=>o.id===plan[k]?.objectId&&o.fields.every(f=>Object.hasOwn(plan[k].values||{},f.name)))))throw Error('현재 승인된 실험 기준과 일치하는 계획 필요');
   editor.scenePlan=plan;editor.sceneFormEpoch=(editor.sceneFormEpoch||0)+1;editor.sceneMessage='계획 로컬 복원 · 실행/내보내기에서 서버가 재검증';renderSceneExperiment(editor);
 }catch(error){editor.sceneMessage=error.message;renderSceneExperiment(editor)}finally{$('scene-experiment-import').value=''}};
-$('scene-experiment-run').onclick=()=>{const editor=editors.get(selected);if(editor?.scenePlan)void requestRun(true,null,false,false,null,structuredClone(editor.scenePlan))};
-$('scene-experiment-export').onclick=()=>{const editor=editors.get(selected);if(editor?.scenePlan)void requestRun(false,null,false,true,null,structuredClone(editor.scenePlan))};
+$('scene-experiment-run').onclick=()=>{const editor=editors.get(selected);if(editor?.scenePlan)void requestRun(true,{scene:structuredClone(editor.scenePlan)})};
+$('scene-experiment-export').onclick=()=>{const editor=editors.get(selected);if(editor?.scenePlan)void requestRun(false,{runtimeExport:true,scene:structuredClone(editor.scenePlan)})};
 // Reserve a window only in a direct click. The ticket is produced by the
 // approved execution child and can only be exchanged once, on its own origin.
 async function handOffPlayer(popup,job){
@@ -7740,7 +7743,7 @@ const ownerClick=(()=>{
     };
   };
 })();
-async function requestRun(execute,context=null,interactiveStage=false,runtimeExport=false,compareWith=null,scene=null,sourcePackage=false,nodeTask=null,preview=false,profile=null,gesture=null){
+async function requestRun(execute,{context=null,interactiveStage=false,runtimeExport=false,scene=null,sourcePackage=false,nodeTask=null,preview=false,profile=null,gesture=null}={}){
   const editor=editors.get(selected);if(!editor||editor.requesting||activeJob(editor))return;
   const id=editor.id,revision=editor.info.revision,target=sourcePackage||nodeTask?'portable':$('run-target').value;
   const functionBuild=profile?profile.c.function:!nodeTask&&editor.developmentFunctionBuild&&editor.buildProfile==='function'&&!context&&!scene&&!interactiveStage&&!runtimeExport&&!sourcePackage;
@@ -7748,7 +7751,7 @@ async function requestRun(execute,context=null,interactiveStage=false,runtimeExp
   const modsEnabled=profile?profile.c.mods:!!editor.modsEnabled&&['portable','windows','linux'].includes(target)&&!nodeTask&&!functionBuild&&!context&&!scene&&!interactiveStage&&!runtimeExport&&!sourcePackage;
   const includeResources=profile?false:!nodeTask&&editor.includeResourcesAvailable&&editor.includeResources&&!context&&!scene&&!interactiveStage&&!runtimeExport&&!sourcePackage&&!functionBuild;
   const playerWindow=!!(execute&&editor.playerAvailable&&!context&&!interactiveStage&&!scene&&!preview);
-  const direct=!context&&!compareWith&&!scene&&!sourcePackage&&!nodeTask&&!interactiveStage&&!runtimeExport&&
+  const direct=!context&&!scene&&!sourcePackage&&!nodeTask&&!interactiveStage&&!runtimeExport&&
     !functionBuild&&!fixedApplication&&!modsEnabled&&!includeResources&&
     ownerClick(gesture,{project:id,revision,target,execute,playerWindow,plan:profile?.plan??null});
   const buildClick=performance.now();
@@ -7765,13 +7768,13 @@ async function requestRun(execute,context=null,interactiveStage=false,runtimeExp
   $('logs').scrollTop=0;
   editor.jobEpoch++;editor.requesting=true;showJobLog(editor);renderProject(editor);
   try{const resourceRevision=profile?profile.resourceRevision:runtimeExport||includeResources||sourcePackage?(await request('/home/resources?id='+encodeURIComponent(id))).revision:null;
-    const result=await request('/home/run',{id,revision,target,execute,...(profile?{plan:profile.plan}:{}),...(playerWindow?{playerWindow}:{}),...(modsEnabled?{modsEnabled}:{}),...(fixedApplication?{fixedApplication}:{}),...(nodeTask?{nodeTask}:{}),...(runtimeExport||includeResources||sourcePackage?{resourceRevision}:{}),...(sourcePackage?{sourcePackage:true}:{}),...(includeResources?{includeResources:true}:{}),...(context?{context}:{}),...(compareWith?{compareWith}:{}),...(scene?{scene}:{}),...(interactiveStage?{interactiveStage:true}:{}),...(functionBuild?{functionBuild:true}:{})});
+    const result=await request('/home/run',{id,revision,target,execute,...(profile?{plan:profile.plan}:{}),...(playerWindow?{playerWindow}:{}),...(modsEnabled?{modsEnabled}:{}),...(fixedApplication?{fixedApplication}:{}),...(nodeTask?{nodeTask}:{}),...(runtimeExport||includeResources||sourcePackage?{resourceRevision}:{}),...(sourcePackage?{sourcePackage:true}:{}),...(includeResources?{includeResources:true}:{}),...(context?{context}:{}),...(scene?{scene}:{}),...(interactiveStage?{interactiveStage:true}:{}),...(functionBuild?{functionBuild:true}:{})});
     rememberBuildStart(result.id,buildClick);
     if(direct)direct(result);
     if(popup)void handOffPlayer(popup,result.id);
     // A status read may already include the new job. Never duplicate it
     // or replace its exact requested revision with a later projection.
-    if(!editor.jobs.some(job=>job.id===result.id))editor.jobs.push({id:result.id,state:'preparing',revision,target,execute,playerWindow,functionBuild,modsEnabled,fixedApplication,kind:sourcePackage?'source-export':runtimeExport?'export':compareWith?'experiment':context?'context':interactiveStage?'stage':execute&&editor.frameEnabled?'frame':'build',sceneExperiment:!!scene,message:'확정 스냅샷 준비 중'});
+    if(!editor.jobs.some(job=>job.id===result.id))editor.jobs.push({id:result.id,state:'preparing',revision,target,execute,playerWindow,functionBuild,modsEnabled,fixedApplication,kind:sourcePackage?'source-export':runtimeExport?'export':context?'context':interactiveStage?'stage':execute&&editor.frameEnabled?'frame':'build',sceneExperiment:!!scene,message:'확정 스냅샷 준비 중'});
     if(selected===id)status(direct?'확정본 r'+revision+' · '+target+' · '+(execute?'Run':'Build')+' 요청을 보냈습니다.':'호스트 승인 요청을 만들었습니다.');
   }catch(error){if(direct)direct(null);popup?.close();if(selected===id)status(error.message)}
   finally{editor.jobEpoch++;editor.requesting=false;updateTabJobs();scheduleBackgroundStatus();renderProject(editor)}
@@ -7820,9 +7823,9 @@ $('build-profile').onchange=()=>{const editor=editors.get(selected);if(editor?.d
 $('run-target').onchange=()=>{const editor=editors.get(selected);if(editor){editor.target=$('run-target').value;rememberTarget(editor);renderProject(editor)}};
 $('include-resources').onchange=()=>{const editor=editors.get(selected);if(editor)editor.includeResources=$('include-resources').checked};
 for(const id of ['build','run','run-preview']){
-  $(id).onclick=event=>requestRun(id!=='build',null,false,false,null,null,false,null,id==='run-preview',null,event);
+  $(id).onclick=event=>requestRun(id!=='build',{preview:id==='run-preview',gesture:event});
 }
-$('stage-run').onclick=()=>requestRun(true,null,true);$('runtime-export').onclick=()=>requestRun(false,null,false,true);$('source-export').onclick=()=>requestRun(false,null,false,false,null,null,true);
+$('stage-run').onclick=()=>requestRun(true,{interactiveStage:true});$('runtime-export').onclick=()=>requestRun(false,{runtimeExport:true});$('source-export').onclick=()=>requestRun(false,{sourcePackage:true});
 $('logs-toggle').onclick=()=>{
   const editor=editors.get(selected);if(!editor?.ready)return;
   const panel=editor.conversation;panel.open=!panel.open;
@@ -8060,9 +8063,8 @@ window.addEventListener('message',async event=>{
       return status('실행 타깃이 바뀌었습니다. 함수 설정에서 호출 대상을 다시 확인하세요.');
     if(event.data.referenceRevision!==undefined&&event.data.referenceRevision!==editor.info.revision)
       return status('확정 리비전이 바뀌었습니다. 참조 대상을 다시 선택하세요.');
-    requestRun(true,event.data.context);
+    requestRun(true,{context:event.data.context});
   }
-  if(event.data.kind==='home-comparison-request'&&selected===editor.id)requestRun(true,event.data.context,false,false,event.data.compareWith);
   if(event.data.kind==='home-editor-close'){
     if(event.data.closed===true){if(editor.mcpAvailable)void request('/home/mcp/revoke',{id:editor.id}).catch(error=>status('MCP 범위 해제 확인 필요: '+error.message));clearTimeout(editor.helperTimer);closeHelperHover();if(helperFormEditor===editor.id){helperFormEditor=null;helperRosterKey='';$('helper-chat-input').removeAttribute('data-owner')}editor.frame.remove();editors.delete(editor.id);helperCompanions.update();homePacks.forget(editor.id);if(selected===editor.id)showHome();else renderTabs();status('프로젝트 창 닫힘')}
     else status('미저장 초안 또는 진행 중 작업이 있습니다. 저장 또는 취소 후 닫으세요.');

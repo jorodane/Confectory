@@ -55,7 +55,7 @@ sealed partial class Scenarios
             await p.Open(newView);await q.Open(newView);
             await p.Confirm(newView,"$view-target",Settings);
             That((await p.Eval("availableProjectViews().some(v=>v.id==="+J(newView)+"&&v.template==="+J(template)+")"))!.GetValue<bool>(),"Created template View not published");
-            await p.Click("document.querySelector('#project-views')");await p.Click("document.querySelector('[data-view-instance="+J(newView)+"]')");
+            await BrowseView(p,newView);
             await p.Wait("viewInstances.size===1");
             string oldInstance=(await p.Eval("[...viewInstances.keys()][0]")).S();
             await p.Fill("viewInstances.get("+J(oldInstance)+").mirrors.get('Count').input","33");

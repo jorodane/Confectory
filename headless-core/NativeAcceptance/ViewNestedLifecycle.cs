@@ -41,7 +41,7 @@ sealed partial class Scenarios
             await p.Wait(activeOuter);
             // Two genuinely independent local composition windows include
             // nested leaf controls borrowing exactly one canonical draft.
-            for(int i=0;i<2;i++){await p.Click("document.querySelector('#project-views')");await p.Click("document.querySelector('[data-view-instance="+J(outer)+"]')");await p.Wait("viewInstances.size==="+(i+1));}
+            for(int i=0;i<2;i++){await BrowseView(p,outer);await p.Wait("viewInstances.size==="+(i+1));}
             var instances=(await p.Eval("[...viewInstances.keys()]"))!.AsArray().Select(x=>x.S()).ToArray();
             string m1=Mirror(Instance(instances[0])),m2=Mirror(Instance(instances[1]));
             await p.Wait(m1+"?.input&&"+m2+"?.input");

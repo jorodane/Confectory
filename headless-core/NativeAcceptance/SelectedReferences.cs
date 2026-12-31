@@ -87,13 +87,13 @@ sealed partial class Scenarios
             await p.Click(Inside(invoke));
             await p.Wait(Inside(E("#context-arguments [role=status]")+".textContent.includes('참조')"));
             var select=E("[data-context-reference=ordered]");
-            var append="[...document.querySelectorAll('#context-case-a button')].find(b=>b.textContent==='순서대로 추가')";
+            var append="[...document.querySelectorAll('#context-arguments button')].find(b=>b.textContent==='순서대로 추가')";
             foreach(var provider in new[]{"Supply","Another","Supply","Another"}){
                 var option=(await p.Eval(Inside("[..."+select+".options].find(o=>o.textContent.endsWith("+J(n+provider)+")).value"))).S();
                 await p.Fill(Inside(select),option);
                 await p.Click(Inside(append));
             }
-            await p.Click(Inside(E("#context-case-a ol li button")));
+            await p.Click(Inside(E("#context-arguments ol li button")));
             await p.Fill(Inside(E("[data-context-input=weights]")),"[8,1,8]");
             await p.Click(Inside(invoke));
             string pending=editor+".jobs.find(j=>j.kind==='context'&&j.state==='awaiting-approval')";
@@ -119,8 +119,12 @@ sealed partial class Scenarios
         await p.Wait(E("#helper-entry-list")+".textContent.includes("+J(fn)+")");
         foreach(var (name,value) in new[]{("action","assign"),("task","inspect"),("text","Inspect the selected contracts")})
             await p.Fill(E("#helper-"+name),value);
+        That((await p.Eval("!"+state+".runtime.leases.chief&&!"+state+".runtime.tasks.length"))!.GetValue<bool>(),
+            "Initial assignment must exercise a team with no existing lease");
         await p.Click(E("#helper-send"));
         await p.Wait(state+".sequence===1&&"+state+".pending===null&&"+state+".runtime.accepted");
+        That((await p.Eval(state+".runtime.leases.chief?.controller==='chief'&&"+state+".runtime.leases.chief.epoch===1"))!.GetValue<bool>(),
+            "The first assignment did not establish the chief lease");
         var tasks=Parse(File.ReadAllText(Path.Combine(store,"supervision","tasks","tasks.json")))["tasks"]!;
         var spec=tasks["inspect"]!["specification"]!;
         var rows=spec["recommendedEntryPoints"]!["entries"]!.AsArray();

@@ -3,6 +3,27 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    // Use the same filtered catalog and contextual command as an editor.
+    async Task BrowseView(Page page,string id,bool separate=true,Func<string,string>? inside=null)
+    {
+        string Frame(string expression)=>inside?.Invoke(expression)??expression;
+        string Element(string selector)=>Frame("document.querySelector("+J(selector)+")");
+        if(inside is not null&&(await page.Eval(Element("#catalog-group")+".value")).S()!="")
+            await page.Click(Element("#finder-areas [data-area='']"));
+        await page.Fill(Element("#catalog-search"),id);
+        if(inside is null)await page.PointerContextMenu(Element("[data-browse-id='"+id+"']"));
+        else await page.Click(Element("[data-context-for='"+id+"']"));
+        string item=Element("#context-menu [data-"+(separate?"view-instance":"project-view")+"='"+id+"']");
+        await page.Wait(item+"!=null");
+        if(inside is null){
+            if(!separate&&!File.Exists(Path.Combine(tools.Evidence,"view-menu.png")))
+                await page.Capture(Path.Combine(tools.Evidence,"view-menu.png"));
+            await page.PointerClick(item);
+        }
+        else await page.Click(item);
+        await page.Fill(Element("#catalog-search"),"");
+    }
+
     public async Task ProjectViews()
     {
         string source=Path.Combine(tools.Root,"project-views"),store=source+"-store",other=source+"-other",otherStore=other+"-store";
@@ -41,11 +62,7 @@ sealed partial class Scenarios
         var original=Snapshot(source);var otherOriginal=Snapshot(other);
         var (digest,_)=await tools.Inspect(source,store);var (otherDigest,_)=await tools.Inspect(other,otherStore);
         string Mode(string id)=>"windows.get("+J(id)+")?.properties.dataset.viewLayout";
-        string ViewButton(string id)=>"document.querySelector('[data-project-view="+J(id)+"]')";
-        async Task Menu(Page page,string id)
-        {
-            await page.Click("document.querySelector('#project-views')");await page.Click(ViewButton(id));
-        }
+        Task Menu(Page page,string id)=>BrowseView(page,id,false);
         int port;await using var p=await browser.NewPage("about:blank");
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
@@ -54,11 +71,14 @@ sealed partial class Scenarios
             await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
             await p.Wait(Mode(obj)+"==='element-view-card'");await q.Wait(Mode(obj)+"==='element-view-card'");await r.Wait(Mode(obj)+"==='element-view-card'");
             That((await p.Eval("windows.get("+J(obj)+").viewToolbar.textContent.includes('Project dashboard 한글')"))!.GetValue<bool>(),"Inherited native View opening title lost");
-            That((await limited.Eval("document.querySelector('#project-views').hidden&&projectViews.length===0"))!.GetValue<bool>(),"Unauthorized View/target metadata granted");
+            That((await limited.Eval("!document.querySelector('[data-project-view],[data-view-instance]')&&availableProjectViews().length===0&&projectViews.length===0"))!.GetValue<bool>(),"Unauthorized View/target metadata granted");
             That((await p.Eval("availableProjectViews().some(v=>v.id==="+J(dashboard)+"&&v.template==="+J(template)+")&&!availableProjectViews().some(v=>v.id==="+J(Id("Unsupportedview"))+")"))!.GetValue<bool>(),"Pack template or unsupported renderer boundary");
             await p.Open(independent);await p.Input(independent,"Count","89");await p.Input(obj,"Count","15");
             await p.Eval("window.retainedViewInput="+Page.State(obj,"Count")+".input");
             await Monitor(p);
+            await p.Fill("document.querySelector('#catalog-search')","Project dashboard 한글");
+            await p.Wait("!!document.querySelector('[data-context-for="+J(dashboard)+"]')");
+            That((await p.Eval("!document.querySelector('#project-views,#project-view-menu')"))!.GetValue<bool>(),"Duplicate menu");
             await Menu(p,dashboard);await p.Wait(Mode(obj)+"==='element-view-table'");
             That((await p.Eval(Page.State(obj,"Count")+".input===window.retainedViewInput&&window.retainedViewInput.value==='15'&&"+Page.State(obj,"Count")+".dirty&&recorded.length===0"))!.GetValue<bool>(),"View layout switch replaced draft or sent server state");
             // A second instance of the same pack layout borrows another
@@ -87,8 +107,7 @@ sealed partial class Scenarios
             async Task<string> NewInstance(string view)
             {
                 var before=(await p.Eval("[...viewInstances.keys()]"))!.AsArray().Select(x=>x.S()).ToHashSet();
-                await p.Click("document.querySelector('#project-views')");
-                await p.Click("document.querySelector('[data-view-instance="+J(view)+"]')");
+                await BrowseView(p,view);
                 await p.Wait("viewInstances.size==="+(before.Count+1));
                 return (await p.Eval("[...viewInstances.keys()].find(id=>!"+J(before.ToArray())+".includes(id))")).S();
             }

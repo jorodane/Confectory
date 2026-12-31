@@ -239,7 +239,10 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 .history-value{white-space:pre-wrap;overflow-wrap:anywhere}
 .history-entry{border-top:1px solid #658293;padding:.5rem 0}
 #context-menu,#context-arguments{position:fixed;z-index:2147483646;max-width:min(32rem,95vw);max-height:80vh;overflow:auto;background:var(--surface);border:1px solid var(--edge);border-radius:.5rem;padding:.7rem;box-shadow:0 6px 25px #0008}
-#context-arguments{left:50%;top:20%;transform:translateX(-50%)}
+#context-arguments{left:50%;top:50%;transform:translate(-50%,-50%);width:min(28rem,92vw);box-sizing:border-box;overflow-wrap:anywhere}
+#context-arguments :is(input,select,fieldset),#context-menu button{min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+#context-arguments label> :is(input:not([type=checkbox]),select){display:block;width:100%}
+#context-menu{box-sizing:border-box}
 #context-menu button,#context-arguments label,#finder-create-menu button{display:block;margin:.3rem 0}
 .function-sections{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:.2rem;background:#18212d;padding:.25rem;border-bottom:1px solid var(--edge)}
 .function-sections button{padding:.3rem .5rem;flex:1 0 auto}
@@ -251,8 +254,6 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 .panel-body[data-function-page]:not([data-function-page=flow])>:not(.function-sections,.function-page,.contract-summary),
 .panel-body[data-function-page]:not([data-function-page=flow],[data-function-page=settings])>.contract-summary{display:none!important}
 .function-document{border:1px solid var(--edge);padding:.6rem;margin:.5rem 0;border-radius:.4rem;overflow-wrap:anywhere}
-#project-view-menu{display:grid;gap:.2rem;margin:.3rem 0}
-#project-view-menu button{text-align:left;overflow-wrap:anywhere}
 .composite-view,.composite-child,.composite-child>div,.composition-picker{min-width:0;overflow-wrap:anywhere}
 .composition-picker select,.composite-child :is(input,select,textarea){min-width:0;max-width:100%;box-sizing:border-box}
 .composite-child:focus-within{outline:2px solid currentColor;outline-offset:-2px}
@@ -666,7 +667,11 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
   .workbench #workbench-tools .project-action-bubble{width:32px;height:32px;min-height:32px}
   .workbench #space-strip{flex-wrap:nowrap;overflow-x:auto;padding-block:2px}
   .workbench #space-tabs{min-width:7rem}
-  .workbench #workspace-surface[data-mode]{flex:1 0 0;height:auto}
+  /* Leave the header and its hit area above the horizontal scrollbar.
+     The panel container can scroll when Logs and the tab strip share a short frame. */
+  .workbench #workspace-surface[data-mode]{flex:1 0 0;min-height:5rem;height:auto;scrollbar-width:thin}
+  #conversation-tabs button{padding-block:2px}
+  .workbench>#status{padding-block:1px;max-height:1.6em;white-space:nowrap;scrollbar-width:thin}
 }
 .workbench dialog.find-placement[open]{width:min(39rem,95vw);padding:14px}
 .find-placement form,.find-placement .search-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -1178,7 +1183,6 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 
   <button id="project-guide" aria-haspopup="dialog" data-ui="백과사전">백과사전</button>
   <button id="finder-help" aria-haspopup="dialog" data-editor-term="browser">브라우저 용어 ↗</button>
-  <button id="project-views" hidden aria-expanded="false">≡ 프로젝트 창</button><div id="project-view-menu" hidden aria-label="프로젝트 창"></div>
   <div class="finder-controls">
     <label><span data-ui="탐색">영역</span> <select id="catalog-group"><option value="" data-ui="전체">전체</option><option value="concept" data-ui="개념">개념</option><option value="info" data-ui="정보">정보</option><option value="feature" data-ui="기능">기능</option><option value="module" data-ui="모듈">모듈</option></select></label>
     <label><span data-ui="검색">검색</span> <select id="catalog-search-mode"><option value="name" data-ui="이름" data-ui-suffix=" / ID">이름 / ID</option><option value="content" data-ui="확정 내용">확정 내용</option></select> <input id="catalog-search" data-ui-placeholder="검색" data-ui-aria="검색" type="search" maxlength="128" autocomplete="off"></label><button id="content-search-run" hidden data-ui="검색">검색</button><button id="content-search-more" hidden data-ui="다음 결과">다음 결과</button><small id="content-search-status" role="status"></small>
@@ -16394,7 +16398,7 @@ async function refreshDocument(row){
     row.schemas=new Map((response.schemas||(response.fields['object:new']?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]));
     if(response.entry)addCatalogObject(row.id,response.entry);renderSchemaPreview(row);
     renderFunctionDocument(row);
-    if(row.entry?.kind==='view'){const descriptor=availableProjectViews().find(view=>view.id===row.id&&view.renderer);if(descriptor)row.body.prepend(button('프로젝트 View 열기',()=>openProjectView(descriptor.id)))}
+
     renderNavigation(row,response.navigation);
     for(const [name,field] of [...row.fields]){
       const fresh=response.fields[name];
@@ -16561,7 +16565,7 @@ $('connect').onclick=async()=>{
     durableSession=response.durableSession===true;clearChat(sameIdentity&&(resuming||response.recovered===true||yogiState.scope===identity&&(yogiUnsent()||yogiCheckpoint?.failed)));chatAvailable=response.chatAvailable===true;chatParticipant=response.participant;$('shared-chat').hidden=!chatAvailable;$('chat-history').hidden=!response.chatArchive;
     if(chatAvailable)$('chat-scope').textContent=response.chatArchive?'호스트에 보관된 프로젝트 대화와 첨부를 볼 수 있습니다.':'호스트가 기록을 보관합니다. 현재 접속 중 받은 대화와 첨부만 볼 수 있습니다.';
     removalUndo=response.widgetRemoveUndo??null;widgetUndo=response.widgetCopyUndo??null;resetWidgetCopy();copyEnabled=!!response.copyEnabled;copyUndoRevision=response.copyUndo??null;clearCopyPreview();copyMessage('');
-    contextActions=response.contextActions||[];contextOwners=new Set(response.contextOwners||[]);projectViews=response.projectViews||[];renderProjectViewMenu();$('finder-create').hidden=!canWrite;
+    contextActions=response.contextActions||[];contextOwners=new Set(response.contextOwners||[]);projectViews=response.projectViews||[];refreshProjectViews();$('finder-create').hidden=!canWrite;
     layoutKey=response.integrated&&response.workspaceKey?'confectory-panel-layout-v1:'+response.workspaceKey+':'+response.participant:null;
     if(!resuming){
       // A browser-only session has no documents to resume. Restore its panels
@@ -16579,7 +16583,7 @@ $('connect').onclick=async()=>{
     $('sprite-open').hidden=!response.spriteBrowser;
     visualFinder.reset(response.visualDocuments);
     resetFinderData();sidebarLocations.clear();finderScroll.clear();finderPosition=null;callFinder.invalidate();browserReference.clear();catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('browse-sort').value='name';pendingCatalogIds.clear();$('catalog-kind').replaceChildren(new Option(appUI.t('전체'),''));$('catalog-search').value='';$('catalog-search-mode').value='name';clearFinderSearch();
-    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;renderIssues();void refreshIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
+    for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);refreshProjectViews();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;renderIssues();void refreshIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
     refreshVisit();$('workspace').hidden=false;$('disconnect').hidden=false;status(embeddedWorkspace?'':(response.recovered?'접속 복구 · ':'접속 완료 · ')+response.participant);
@@ -16599,7 +16603,7 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
   if(officeState.view&&!officeState.view.checkpoint()){status('개인 배치 저장 실패 · 3D 화면에서 재시도 후 종료하세요.');return}
   if(definitionVisit)closeLayoutPreview();
-  document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());sourceDialog?.close();rememberLayout();saveTableLayout();closeMemoWorkspace();clearFinderSearch();resetTable();resetFinderData();dropRouteMemory();resetMap();resetOffice();stopNativeViewPreparation();resetNativeViews();nativeElementViewAvailable=false;connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];contextOwners.clear();contextRequest++;projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());sourceDialog?.close();rememberLayout();saveTableLayout();closeMemoWorkspace();clearFinderSearch();resetTable();resetFinderData();dropRouteMemory();resetMap();resetOffice();stopNativeViewPreparation();resetNativeViews();nativeElementViewAvailable=false;connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];contextOwners.clear();contextRequest++;projectViews=[];refreshProjectViews();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   $('create-linked-definition')?.refreshLocation(true);
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
@@ -17984,6 +17988,7 @@ function matchesCatalogQuery(entry,query,area,kind,calls=true){
   if(!query)return true;
   const {id}=entry,byName=embeddedWorkspace&&area==='visual'&&!query.includes('::')&&!query.includes('.');
   const fields=[byName?shortName(id):id,entry.displayName,conceptSummary(entry),
+    entry.kind==='view'?projectViews.find(view=>view.id===id)?.title:null,
     ...(byName?[visualFinder.variantName(id)]:[entry.document?.signature,entry.description,entry.schema,kindName(entry.kind)])];
   return finderFold(fields.filter(Boolean).join(' ')).includes(query)||
     calls&&callFinder.hits(query,id).some(h=>kind||area||h.c.id===id||h.pin)||visualFinder.jointMatches(id,query).length;
@@ -18359,10 +18364,10 @@ function renderCategoryFinder(row,updateTree=true,reveal=null){
     });
     open.className='browse-open';open.dataset.finderOpen=id;
     if(entry.kind==='category')bindFolderMenu(row,open,id);
-    else if(!$('map-open').hidden)open.oncontextmenu=event=>{
+    else if(projectViewFor(id)||homeProjectId&&entry.kind==='object'||!$('map-open').hidden)open.oncontextmenu=event=>{
       if(!current())return;
       event.preventDefault();event.stopPropagation();closeWindowPopup();focusPanel(row);
-      popupOwner=row;popupAnchor=open;mapCommand($('window-popup'),id,()=>closeWindowPopup());positionWindowPopup(open);
+      void openContextMenu(id,event,f.selection);
     };
     if(allowsPlacement(entry))bindObjectPlacement(open,id,{finder:row});
     describeBrowserItem(entry,open,call);
@@ -19029,7 +19034,9 @@ function bindObjectPlacement(open,id,{sheetOnly=false,finder=null}={}){
 function browserGlyph(icon,entry){showPresentationIcon(icon,entry.icon,({category:'▰',object:'◇',concept:'◇',schema:'▤',function:'ƒ',implementation:'{ }',blueprint:'▦',module:'▣',enum:'≡',view:'▧'})[entry.kind]||'◻');}
 function describeBrowserItem(entry,open,call){
   const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');browserGlyph(icon,entry);browserReference.attach(open,entry);open.append(icon);
-  const name=document.createElement('strong');name.textContent=call?.c.label||entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
+  const name=document.createElement('strong');
+  const view=entry.kind==='view'&&projectViews.find(v=>v.id===entry.id);
+  name.textContent=call?.c.label||view?.title||entry.displayName||shortName(entry.id);open.append(name);
   const localized=conceptSummary(entry);
   if(localized){const hint=document.createElement('small');hint.dataset.conceptDisplay='';conceptSummary(entry,hint);open.append(hint)}
   if(entry.responsibleHelper||helperAssignments.has(entry.id))open.append(helperBadge(entry.id,entry));
@@ -19075,7 +19082,7 @@ function browserEntry(entry,mode,density,parents,scoped){
       }
       const mark=document.createElement('input');mark.type='checkbox';mark.checked=finderSelection.has(entry.id);mark.dataset.selectId=entry.id;mark.setAttribute('aria-label',shortName(entry.id)+' 선택');mark.onchange=()=>{if(mark.checked){if(finderSelection.size>=32){mark.checked=false;status('최대 32개 선택');return}finderSelection.add(entry.id)}else finderSelection.delete(entry.id);renderSelection()};row.append(mark,open);
       if(!$('map-open').hidden)open.oncontextmenu=event=>{event.preventDefault();openContextMenu(entry.id,event)};
-      if(homeProjectId&&(entry.kind==='category'||entry.kind==='object'&&(contextActions.length||contextOwners.has(entry.id)||embeddedWorkspace&&canWrite)||eligibleCopy([entry.id]))){
+      if(projectViewFor(entry.id)||homeProjectId&&(entry.kind==='category'||entry.kind==='object'&&(contextActions.length||contextOwners.has(entry.id)||embeddedWorkspace&&canWrite)||eligibleCopy([entry.id]))){
         const menu=button(entry.kind==='object'?'기능…':'작업…',event=>openContextMenu(entry.id,event));menu.dataset.contextFor=entry.id;row.append(menu);
         open.oncontextmenu=event=>{event.preventDefault();openContextMenu(entry.id,event)};
       }
@@ -19503,19 +19510,30 @@ function availableProjectViews(){
     const next=new Set([...path,view.id]);return view.children.every(id=>allowed(byId.get(id),next))};
   return projectViews.filter(view=>allowed(view));
 }
-function renderProjectViewMenu(){
-  const list=$('project-view-menu'),views=availableProjectViews().filter(view=>view.renderer);
-  $('project-views').hidden=!views.length;list.replaceChildren();
-  if(!views.length){list.hidden=true;$('project-views').setAttribute('aria-expanded','false')}
-  for(const view of views){
-    const item=button(viewCaption(view,views),()=>{list.hidden=true;$('project-views').setAttribute('aria-expanded','false');openProjectView(view.id,false)});
-    item.dataset.projectView=view.id;item.title=view.id+(view.template?' · '+view.template:'');list.append(item);
-    const separate=button('독립 창 · '+(views.some(v=>v.id!==view.id&&v.title===view.title)?viewCaption(view,views):view.title),()=>{list.hidden=true;$('project-views').setAttribute('aria-expanded','false');openViewInstance(view.id)});
-    separate.dataset.viewInstance=view.id;separate.title=item.title;list.append(separate);
-  }
-  if(!$('workspace').hidden)prepareNativeViews();
+// A View is a declaration in the admitted catalog. Recheck the target,
+// template, module and child grants when using a previously opened menu.
+function projectViewFor(id){
+  if(catalogEntries.get(id)?.kind!=='view')return null;
+  return availableProjectViews().find(v=>v.id===id&&v.renderer);
 }
-$('project-views').onclick=()=>{renderProjectViewMenu();const list=$('project-view-menu');list.hidden=!list.hidden;$('project-views').setAttribute('aria-expanded',String(!list.hidden))};
+function appendViewCommands(box,id,close){
+  const view=projectViewFor(id);if(!view)return;
+  for(const separate of [false,true]){
+    const item=button(separate?'새 창으로 열기':'패널로 배치',()=>{
+      close();
+      if(view!==projectViewFor(id))return status('편집창 정의가 바뀌었습니다. 다시 선택하세요.');
+      if(separate)void openViewInstance(id);
+      else void openProjectView(id);
+    });
+    item.dataset[separate?'viewInstance':'projectView']=id;
+    item.title=viewCaption(view,projectViews)+' · '+id;
+    box.append(item);
+  }
+}
+function refreshProjectViews(){
+  if(!$('workspace').hidden)prepareNativeViews();
+  if($('context-menu').querySelector('[data-project-view]'))$('context-menu').hidden=true;
+}
 function applyProjectView(row,selection){
   const view=selection&&availableProjectViews().find(item=>item.id===selection.id&&item.target===row.id);
   const renderer=view&&(selection.opening===true?view.opening:view.renderer);
@@ -19531,7 +19549,7 @@ function applyProjectView(row,selection){
   const identity=document.createElement('small');identity.textContent=viewRendererLabel(renderer);identity.title=view.id+(view.template?' · '+view.template:'');
   const inspect=button('View 선언',()=>openObject(view.id));
   const fallback=button('Universal',()=>{applyProjectView(row,null);rememberLayout()});fallback.dataset.universalView='true';
-  const separate=button('독립 View 창',()=>openViewInstance(view.id));separate.dataset.newViewInstance='true';separate.disabled=!view.renderer;toolbar.append(title,identity,inspect,fallback,separate);row.properties.prepend(toolbar);row.viewToolbar=toolbar;
+  toolbar.append(title,identity,inspect,fallback);row.properties.prepend(toolbar);row.viewToolbar=toolbar;
   row.propertyTitle.textContent='공유 객체 · 같은 초안과 확정 값';syncNativeView(row,row,renderer);return true;
 }
 async function openProjectView(id,opening=false){
@@ -19781,7 +19799,9 @@ function mountPresentation(source,view=null,restoredId=null,opening=false,helper
   if(view)tools.append(button('View 선언',()=>openObject(view.id)));
   row.instanceStatus=document.createElement('small');row.properties=document.createElement('div');row.properties.className='property-grid';
   row.body.append(tools,row.instanceStatus,row.properties);
-  viewInstances.set(id,row);showRow(row,true);pruneCache();return row;
+  // An explicit new View window belongs to the same floating layer as
+  // other new windows. Restored and startup placements keep their layout.
+  viewInstances.set(id,row);showRow(row,true,false,!!view&&!restoredId&&!opening);pruneCache();return row;
 }
 function renderViewInstance(row){
   const source=row.source,view=row.propertyPlacement?null:availableProjectViews().find(item=>item.id===row.instanceView&&item.target===source.id&&item.renderer);
@@ -20306,14 +20326,14 @@ $('finder-create').onclick=()=>{
   }
   if(!menu.childElementCount)menu.textContent='생성 가능한 선언 없음';
 };
-async function openContextMenu(selected,event){
+async function openContextMenu(selected,event,selectionSet=finderSelection){
   const request=++contextRequest;
-  const forCopy=finderSelection.has(selected)?[...finderSelection]:[selected];
+  const forCopy=selectionSet.has(selected)?[...selectionSet]:[selected];
   const selection=forCopy.filter(id=>catalogEntries.get(id)?.kind==='object');
   const dataOwner=catalogEntries.get(selected)?.kind==='object';
-  const box=$('context-menu');box.replaceChildren();box.hidden=false;box.style.left=Math.max(8,Math.min(event.clientX,innerWidth-270))+'px';box.style.top=Math.max(8,Math.min(event.clientY,innerHeight-180))+'px';
-  let actions=dataOwner?contextActions:[];
-  if(dataOwner&&(contextOwners.has(selected)||actions.some(a=>a.hasReferences)&&selection.some(id=>contextOwners.has(id)))){
+  const box=$('context-menu');box.replaceChildren();box.hidden=false;box.scrollTop=0;box.style.left=Math.max(8,Math.min(event.clientX,innerWidth-270))+'px';box.style.top=Math.max(8,Math.min(event.clientY,innerHeight-180))+'px';
+  let actions=[];
+  if(homeProjectId&&dataOwner&&(contextActions.length||contextOwners.has(selected))){
     box.textContent='확정된 함수 확인 중…';
     try{
       const response=await call('/api/context-functions',{id:selected,selectedObjects:selection});
@@ -20321,6 +20341,7 @@ async function openContextMenu(selected,event){
       actions=response.functions.map(action=>({...action,revision:response.revision}));box.replaceChildren();
     }catch(error){if(request===contextRequest)box.textContent=error.message;return}
   }
+  appendViewCommands(box,selected,()=>box.hidden=true);
   mapCommand(box,selected,()=>box.hidden=true);
   if(eligibleCopy(forCopy)){
     box.append(button(dataOwner?'객체 복제':'선택 복제',()=>{box.hidden=true;finderSelection.clear();for(const id of forCopy)finderSelection.add(id);renderSelection();scheduleBrowser();previewCopies(forCopy)}));
@@ -20338,51 +20359,42 @@ async function openContextMenu(selected,event){
     const choices=await route('')('list').catch(()=>[]);
     if(!current())return;
     for(const choice of choices){
-      if(choice.workshop){
-        const open=button('작업실 · '+choice.title+' …',async()=>{
-          if(!current()||open.disabled)return;
-          open.disabled=true;
-          try{
-            const query=route(choice.viewId),config=await query('open');
-            if(!current())return;
-            box.hidden=true;
-            await openHelperEditor(selected,config,query);
-          }catch(error){if(ticket===session)status(error.message)}
-          finally{open.disabled=false}
-        });
-        open.dataset.workshopMenu=choice.viewId;
-        open.title=choice.function+' · '+choice.target+' r'+choice.revision+' → '+choice.output+' 초안';
-        box.append(open);continue;
-      }
-      const menu=choice.menu;
-      if(!menu)continue;
-      const item=button('개인 · '+menu.actor+' · '+menu.label+' …',async()=>{
+      const menu=choice.workshop?null:choice.menu;
+      if(!menu&&!choice.workshop)continue;
+      const label=menu?'개인 · '+menu.actor+' · '+menu.label:'작업실 · '+choice.title;
+      const item=button(label+' …',async()=>{
         if(!current()||item.disabled)return;
         item.disabled=true;
         try{
-          const query=(op,args)=>route(choice.viewId)(op,{...args,menuTicket:menu.ticket});
+          // Personal menu tickets remain bound to this grant, never to
+          // the project definition or another Helper's editor.
+          const access=route(choice.viewId);
+          const query=menu?(op,args)=>access(op,{...args,menuTicket:menu.ticket}):access;
           const config=await query('open');
           if(!current())return;
           box.hidden=true;
           await openHelperEditor(selected,config,query,menu);
-        }catch(error){if(ticket===session)status(error.message)}
+        }catch(error){if(ticket===session&&homeActive&&request===contextRequest)status(error.message)}
         finally{item.disabled=false}
       });
-      item.dataset.personalMenu=choice.viewId;
-      item.title=choice.function+' · '+choice.title+' → '+choice.output+' 초안';
+      item.dataset[menu?'personalMenu':'workshopMenu']=choice.viewId;
+      item.title=choice.function+' · '+(menu?choice.title:choice.target+' r'+choice.revision)+' → '+choice.output+' 초안';
       box.append(item);
     }
   }
   if(!actions.length&&!box.childElementCount)box.textContent='이 객체에서 사용할 수 있는 등록 함수가 없습니다.';
   for(const action of actions){
-    const item=button(action.label+' · '+shortName(action.function),()=>{box.hidden=true;openContextInputs(selected,action,selection)});
+    const item=button(action.label+' · '+shortName(action.function),()=>{
+      if(request!==contextRequest||box.hidden||!connected||!homeActive)return;
+      box.hidden=true;openContextInputs(selected,action,selection);
+    });
     item.dataset.actionId=action.function;item.dataset.actionOwner=action.owner;item.disabled=!action.supported;item.title=action.reason||action.signature;box.append(item);
   }
   box.append(button('닫기',()=>box.hidden=true));
   box.style.left=Math.max(8,Math.min(event.clientX,innerWidth-box.offsetWidth-8))+'px';box.style.top=Math.max(8,Math.min(event.clientY,innerHeight-box.offsetHeight-8))+'px';
 }
 function openContextInputs(selected,action,selection){
-  const box=$('context-arguments');box.replaceChildren();box.hidden=false;
+  const active=session,box=$('context-arguments');box.replaceChildren();box.hidden=false;box.scrollTop=0;
   const title=document.createElement('h4');title.textContent=action.label+' · '+shortName(action.function);box.append(title);
   const origin=document.createElement('small');origin.textContent=action.owner+' · '+action.signature+' · 선택 '+selection.map(shortName).join(', ');box.append(origin);
   function applies(id,information){
@@ -20428,15 +20440,25 @@ function openContextInputs(selected,action,selection){
     }
     if(contract.isValueObject){
       const choices=selection.filter(id=>applies(id,contract.information));
+      const group=document.createElement('fieldset');parent.append(group);
+      let parts;
+      const manual=()=>{
+        parts??=(contract.members||[]).map(m=>[m.name,field(group,m.name,m.contract,false)]);
+        group.hidden=false;
+      };
+      const readManual=()=>Object.fromEntries(parts.map(([key,get])=>[key,get()]));
+      if(!choices.length){manual();return readManual}
       const mode=document.createElement('select');mode.append(new Option('직접 입력',''));
       if(choices.length>1)mode.append(new Option('선택 객체 지정…','?'));
       for(const id of choices)mode.append(new Option(shortName(id)+' · '+namespaceOf(id)+' · 확정 값',id));
-      if(top&&choices.length===1)mode.value=choices[0];else if(top&&choices.length>1)mode.value='?';
+      if(top)mode.value=choices.length===1?choices[0]:'?';
       mode.dataset.contextBinding=name;label.append(mode);
-      const group=document.createElement('fieldset');parent.append(group);
-      const parts=(contract.members||[]).map(member=>[member.name,field(group,member.name,member.contract,false)]);
-      const update=()=>group.hidden=mode.value!=='';mode.onchange=update;update();
-      return ()=>{if(mode.value==='?')throw Error('동일 타입 객체를 명시적으로 선택하세요.');return mode.value?{$object:mode.value}:Object.fromEntries(parts.map(([key,get])=>[key,get()]))};
+      mode.onchange=()=>{if(mode.value)group.hidden=true;else manual()};
+      mode.onchange();
+      return ()=>{
+        if(mode.value==='?')throw Error('동일 타입 객체를 명시적으로 선택하세요.');
+        return mode.value?{$object:mode.value}:readManual();
+      };
     }
     const type=contract.type,input=contract.enumIds||type==='bool'?document.createElement('select'):document.createElement('input');
     if(contract.enumIds)for(const id of contract.enumIds)input.append(new Option(id||'선택 없음',id));
@@ -20448,31 +20470,17 @@ function openContextInputs(selected,action,selection){
       if(type==='long'){if(!/^-?\d+$/.test(value)||BigInt(value)<-9223372036854775808n||BigInt(value)>9223372036854775807n)throw Error('long 범위');return value}
       const number=Number(value);if(!value.trim()||!Number.isFinite(number)||type==='int'&&(!Number.isInteger(number)||number<-2147483648||number>2147483647))throw Error('숫자 범위');return number;};
   }
-  const first=document.createElement('section');first.id='context-case-a';box.append(first);
-  const controls=action.inputs.map((parameter,i)=>field(first,parameter.name,action.contracts?.[i]||{type:parameter.type},true));
-  const note=document.createElement('p');note.textContent=action.hasReferences?'참조 입력은 선택한 제공 함수가 반환한 실제 객체를 사용합니다. 같은 객체는 한 번만 요청합니다. 값 입력은 확정 값의 복사입니다. 호스트 승인 후에만 호출하며 결과를 저장하지 않습니다.':'선택 객체 연결은 확정 정보 값의 복사입니다. 런타임 참조나 미저장 초안이 아닙니다. 별도 호스트 승인 후 호출하며 결과는 저장하지 않습니다.';box.append(note);
+  const controls=action.inputs.map((parameter,i)=>field(box,parameter.name,action.contracts?.[i]||{type:parameter.type},true));
+  const note=document.createElement('p');note.textContent=action.hasReferences?'참조 입력은 선택한 제공 함수가 반환한 실제 객체를 사용합니다. 같은 객체는 한 번만 요청합니다. 값 입력은 확정 값의 복사입니다. 호스트 승인 후에만 호출하며 결과를 저장하지 않습니다.':(action.contracts?.some(c=>c.isValueObject)?'선택 객체의 확정값을 복사합니다. ':'')+'호스트 승인 후 호출하며 결과는 저장하지 않습니다.';box.append(note);
   const error=document.createElement('p');error.setAttribute('role','status');box.append(error);
   const invoke=button('호출 요청',()=>{
     try{
+      if(!connected||session!==active||!homeActive||!box.contains(invoke)||box.hidden)return;
       const args=controls.map(get=>get());
       window.parent.postMessage({kind:'home-context-request',id:homeProjectId,referenceRevision:action.revision,callTarget:action.callTarget,context:{selected,selectedObjects:selection,owner:action.owner,function:action.function,provider:action.provider,signature:action.signature,args}},location.origin);box.hidden=true;
     }catch(e){error.textContent=e.message}
   });invoke.id='context-invoke';box.append(invoke);
-  let comparisonControls=null;
-  const prepare=button('Experiment A/B 입력',()=>{
-    if(comparisonControls)return;
-    const group=document.createElement('fieldset');group.id='context-case-b';
-    const caption=document.createElement('legend');caption.textContent='B · 독립 입력';group.append(caption);
-    comparisonControls=action.inputs.map((parameter,i)=>field(group,parameter.name,action.contracts?.[i]||{type:parameter.type},true));
-    box.insertBefore(group,note);prepare.disabled=true;invoke.hidden=true;
-    const compare=button('A/B 비교 실행 요청',()=>{
-      try{
-        const basis={selected,selectedObjects:selection,owner:action.owner,function:action.function,provider:action.provider,signature:action.signature};
-        window.parent.postMessage({kind:'home-comparison-request',id:homeProjectId,context:{...basis,args:controls.map(get=>get())},compareWith:{...basis,args:comparisonControls.map(get=>get())}},location.origin);box.hidden=true;
-      }catch(e){error.textContent=e.message}
-    });compare.id='context-compare';box.insertBefore(compare,cancel);
-  });prepare.id='context-compare-enable';
-  const cancel=button('취소',()=>box.hidden=true);if(!action.hasReferences)box.append(prepare);box.append(cancel);
+  box.append(button('취소',()=>box.hidden=true));
 }
 document.addEventListener('pointerdown',event=>{if(!$('context-menu').contains(event.target)&&!event.target.closest('[data-context-for]'))$('context-menu').hidden=true});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'){ $('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true; }});
@@ -20530,7 +20538,7 @@ function addCatalogObject(id,entry){
       // The local copy receipt can select an ID before its catalog delta arrives.
       if(finderSelection.has(id))renderSelection();
       for(const row of documents.values())if(row.semanticGroup)refreshNativeGroupAdditional(row);
-      scheduleOfficeRefresh();if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();if(projectViews.some(view=>view.id===id||view.target===id||view.template===id))renderProjectViewMenu();}
+      scheduleOfficeRefresh();if($('catalog-kind').value||$('catalog-group').value||$('catalog-search').value)applyCatalogFilter();else scheduleBrowser();if(projectViews.some(view=>view.id===id||view.target===id||view.template===id))refreshProjectViews();}
   }
   if(entry?.kind&&priorPin!==JSON.stringify(entry.pinPresentation??null)){
     const invokes=graph=>graph?.nodes?.some(node=>node.kind==='call'&&node.feature===id||invokes(node.graph))===true;
@@ -20578,7 +20586,7 @@ function removeCatalogObject(id){
     renderSheet(panel);rememberLayout();
   }
   if(conceptState?.loaded&&catalogEntries.get(id)?.kind==='category')updateConceptLabels();
-  const wasViewTarget=catalogEntries.get(id)?.viewTarget;browserReference.track(id,null);catalogEntries.delete(id);scheduleOfficeRefresh();if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();if(tableState.open&&(tableState.ids.includes(id)||tableState.relatedIds.has(id)))renderInstantTable();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
+  const wasViewTarget=catalogEntries.get(id)?.viewTarget;browserReference.track(id,null);catalogEntries.delete(id);scheduleOfficeRefresh();if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();if(tableState.open&&(tableState.ids.includes(id)||tableState.relatedIds.has(id)))renderInstantTable();refreshProjectViews();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
   for(const panel of windows.values())if(panel.sheet?.words?.has(id))renderSheet(panel);
   pendingCatalogIds.delete(id);
   scheduleBrowser();
@@ -20979,7 +20987,7 @@ function handle(event){
     const row=documents.get(event.id);if(row){row.semanticRetired=!event.present;for(const item of event.fields||[]){const field=row.fields.get(item.name);if(field)field.canWrite=item.canWrite}renderRow(row)}return;
   }
   if(event.kind==='project-views-updated'){
-    projectViews=event.views||[];renderProjectViewMenu();scheduleBrowser();refreshViewTargetControls();
+    projectViews=event.views||[];refreshProjectViews();scheduleBrowser();refreshViewTargetControls();
     for(const row of documents.values())if(row.viewSelection)applyProjectView(row,row.viewSelection);
     refreshViewInstances();return;
   }
