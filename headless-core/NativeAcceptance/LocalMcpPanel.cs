@@ -2891,9 +2891,11 @@ sealed partial class Scenarios
             if(firstSchema){
                 var rosterField=Page.State(ns+"Beta","Members");
                 await p.Eval(Inside(Page.OpenAction(ns+"Beta")));
-                var select=Page.Field(ns+"Beta","Members")+".querySelector('[data-append-reference]')";
-                await p.Wait(Inside(select+"?.options.length>=3"));
+                await p.Click(Inside(rosterField+".section.querySelector('[data-add-reference]')"));
+                const string select="document.querySelector('[data-member-picker] select')";
+                await p.Wait(Inside(select+"?.options.length>=2"));
                 await p.Fill(Inside(select),ns+"First");
+                await p.Click(Inside("document.querySelector('[data-member-connect]')"));
                 await p.Wait(Inside(rosterField+".dirty&&!"+rosterField+".save.disabled"));
                 await p.Click(Inside(rosterField+".save"));await p.Wait(model+".info.revision===20");
                 That(Frames(store).Last().Commit["WorkerOrigin"]==null&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==1,"Owner list Save scope");

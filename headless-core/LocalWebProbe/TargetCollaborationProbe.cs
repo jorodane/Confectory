@@ -2226,7 +2226,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     isGroup=true,related=Related(target).Select(item=>item.FieldId).ToArray(),previousValue=typedData.Previous(target),graph=(object?)null};
                 return (object)new {saved.Version,saved.Value,revision=journal.Revision,type=TypedDataCatalog.Type,canWrite=(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id))&&semantic?.TypedTransfer?.Destination(input.Id) is null&&field.Writable&&typedData.Available(target,journal.Get),
                     dataPath=typedData.DataPath(typed),dataSchemaOrigin=session.Role.Read.Contains(typed.Contract.Origin)?typed.Contract.Origin:null,dataField=typedData.PathCaption(target)??typed.Field,dataKind=typed.Contract.Kind,dataCardinality=typed.Contract.Cardinality,dataType=typed.Contract.Type,isDefault=typed.IsDefault,dataContract=typedData.Visual(typed),
-                    isPath=typedData.IsPath(target),isGroup=typedData.IsGroup(target),related=Related(target).Select(item=>item.FieldId).ToArray(),
+                    isPath=typedData.IsPath(target),isGroup=typedData.IsGroup(target),referenceList=ListField(target),related=Related(target).Select(item=>item.FieldId).ToArray(),
                     datumOrigin=TypedDataCatalog.Local(saved.Value)?target.ObjectId:readableOrigin,fallbackOrigin=readableOrigin,
                     canInherit=typed.CanInherit,fallback=typed.Fallback,previousValue=typedData.Previous(target),graph=(object?)null};
             }
@@ -3607,7 +3607,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
     // root basis, then ask the existing planner to prove a single-leaf edit.
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record MemberReferenceRequest([property:JsonRequired] TargetBasis Target,
-        [property:JsonRequired] TargetBasis[] Basis,[property:JsonRequired] string Member,string? Candidate=null);
+        [property:JsonRequired] TargetBasis[] Basis,[property:JsonRequired] string Member,string? Candidate=null,string? Query=null);
     static Dictionary<string,string> ReferenceValue(string id)=>new(){{"$ref",id}};
     bool AllowedMemberReference(Role role,RevisionTarget path,string id)=>
         VisibleReference(role,id)&&typedData!.CapturedObject(id)&&
@@ -3617,6 +3617,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         var role=author.Role;
         if(!integrated||!FullRole(role)||!role.Write||typedData is null)return Results.StatusCode(403);
         IResult Refuse()=>Results.Conflict(new{error="참조 위치나 대상이 변경되었거나 사용할 수 없습니다."});
+        if(request.Member==""&&request.Target is {Id:{Length:>0},Field:{Length:>0}} list)
+            return ListReferences(author,request,new(list.Id,list.Field));
         if(request.Target is not {} item||string.IsNullOrEmpty(item.Id)||
             item.Field?.StartsWith(TypedDataCatalog.Prefix,StringComparison.Ordinal)!=true||
             request.Basis is not {Length:>0 and <64}||string.IsNullOrEmpty(request.Member))return Refuse();

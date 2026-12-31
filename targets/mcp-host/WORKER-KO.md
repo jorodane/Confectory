@@ -291,7 +291,7 @@ workspace_read에서 proposalKind가 reference-order이고 collection.canReorder
 ### 확정된 참조 목록에 객체 연결 또는 해제
 
 1. workspace_read로 대상 객체의 목록 필드를 읽는다. collection.canEditMembers가 참일 때만 직접 설정한 목록의 현재 version과 원소의 schema를 사용한다. 이 단계에는 실행 권한이나 Build가 필요하지 않다.
-2. 이름은 workspace_list의 objectName으로만 찾는다. workspace_inspect에서 id에 목록 소유자, relationshipTarget에 후보 객체 ID를 넣어 referenceLists의 호환 필드·버전·현재 위치(0부터)·canAdd·canRemove를 확인한다. 대상 객체를 id로 넣고 referenceImpact를 조회하면 읽을 수 있는 현재 사용처와 직전 위치 이력이 구분된다. 이 이력은 삭제 허가가 아니다.
+2. 변경 가능한 목록의 collection.choices는 접근 가능한 호환 후보를 최대 64개까지 이름과 ID로 제공한다. 읽기 전용이거나 변경할 수 없으면 후보를 제공하지 않는다. 이름이 같으면 ID로 구분하고, 더 찾으려면 workspace_list의 objectName을 사용한다. workspace_inspect에서 id에 목록 소유자, relationshipTarget에 후보 객체 ID를 넣어 referenceLists의 호환 필드·버전·현재 위치(0부터)·canAdd·canRemove를 확인한다. 대상 객체를 id로 넣고 referenceImpact를 조회하면 읽을 수 있는 현재 사용처와 직전 위치 이력이 구분된다. 이 이력은 삭제 허가가 아니다.
 3. workspace_inspect에 소유자 id와 referenceList={"field":"$data:Members","version":0,"items":[{"$ref":"Example::A"},{"$ref":"Example::A"}]}를 보낸다. 예시는 실제 필드, 버전, 순서 및 ID로 바꾼다. 명시된 전체 순서를 검사하고 changes에서 from과 to, 증감 개수, 이 필드의 마지막 연결 제거 여부를 확인한다. 빈 배열은 모든 항목을 해제한다. 원본 객체는 남는다.
 4. 같은 id, field, version과 응답의 value를 workspace_stage의 changes 한 건에 쓴다. 소유자가 Home에서 승인해야 적용된다. 최대 128개이며 동시 변경과 Undo는 필드 전체가 한 단위다. 원소별 병합이나 중복 제거를 하지 않는다. 순서만 바꾸는 기존 배열 형식도 유지된다.
 5. 객체를 연결해도 실행 공급 함수나 권한은 생기지 않는다. 호출이 필요하면 별도 승인 Build 및 현재 세션의 명시적 공급자 선택이 필요하다.

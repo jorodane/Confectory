@@ -54,6 +54,7 @@ sealed partial class Scenarios
         {
             await host.ParticipantReply("owner shared "+secret,true);
             var p=await browser.NewPage(host.Url);
+            if(supplied)await p.Viewport(1780,1100);
             await p.Fill(Q("#home-token"),host.Token);await p.Click(Q("#home-connect"));await p.Wait("!"+Q("#catalog")+".hidden");
             await p.Click(Q("#project-list [data-open-project=shared]"));await p.Wait(m+"?.ready===true");
             await p.Click(Q("#mcp-toggle"));await p.Wait(m+".mcpState!==null");
@@ -121,7 +122,7 @@ sealed partial class Scenarios
                 var list=(await Pair(two))["referenceLists"]!.AsArray().Single(x=>x!["field"].S()==members)!;
                 That(!list["canRemove"]!.GetValue<bool>()&&!list["canAdd"]!.GetValue<bool>()&&list["positions"]!.ToJsonString()=="[0,2]","Read-only rights");
             }
-            if(chain)That(!(await Read(members))["collection"]!["canReorder"]!.GetValue<bool>(),"Read-only offered reorder");
+            if(chain)That((await Read(members))["collection"]!["choices"]==null&&!(await Read(members))["collection"]!["canReorder"]!.GetValue<bool>(),"Read-only offered reorder");
             That(!(await Read())["collection"]!["canReplace"]!.GetValue<bool>(),"Read-only offered edit");
             await p.Click(Q("#mcp-revoke"));await p.Wait("!"+m+".mcpState.active");
             await p.Click(Q("#mcp-readonly"));await p.Click(Q("#mcp-share-status"));await p.Click(Q("#mcp-actions"));
@@ -187,6 +188,53 @@ sealed partial class Scenarios
                 var back=await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Links"});
                 That(back["value"]!.ToJsonString()==J(order)&&back["version"].I()==v+2,"Approved list Undo");
                 Console.WriteLine("SUPPLY approved clear r2, stale list and old invocation contract rejected, exact owner Undo r3");
+                var rosterIds=back["collection"]!["choices"]!.AsArray().Select(x=>x!["id"].S()).ToArray();
+                That(rosterIds.Contains(one)&&rosterIds.Contains(two)&&!rosterIds.Contains(sample),"Schema filtering");
+                if((await p.Eval(m+".mcpOpen"))!.GetValue<bool>())await p.Click(Q("#mcp-toggle"));
+                string Frame(string css)=>Inner(Q(css));
+                if((await p.Eval(Inner(Q("#finder")+".hidden")))!.GetValue<bool>())await p.Click(Frame("#finder-toggle"));
+                await p.Fill(Frame("#catalog-search"),"Team");
+                await p.Click(Frame("[data-select-id='"+owner+"']"));await p.Click(Frame("#sheet-new"));
+                const string edit="[data-table-field=Links] [data-table-action=edit]";
+                if((await p.Eval(Q("#logs-toggle")+".getAttribute('aria-expanded')==='true'"))!.GetValue<bool>())await p.Click(Q("#logs-toggle"));
+                await p.Wait(Frame(edit)+"?.getClientRects().length>0");await p.Capture(Path.Combine(tools.Evidence,"roster-table.png"));
+                await p.Viewport(800,510);
+                await p.Click(Frame("#finder-toggle"));
+                await FlowPointer(p,Frame(edit),"table to property");
+                string Slot(string css)=>Inner(direct+".section.querySelector("+J(css)+")");
+                await p.Wait(Inner("activePanel==="+J(owner)+"&&"+direct+".input.hidden&&"+direct+".section.querySelectorAll('[data-reference-slot]').length===3"));
+                await p.Capture(Path.Combine(tools.Evidence,"roster-field.png"));
+                await FlowPointer(p,Slot("[data-reference-slot='0'] button"),"choose slot");
+                await p.Capture(Path.Combine(tools.Evidence,"roster-compact.png"));
+                await p.Viewport(1780,1100);
+                const string sel="[data-member-picker] select";
+                await p.Wait(Frame(sel)+"?.options.length>=2");
+                await p.Fill(Frame("[data-member-picker] input"),"Monster");
+                await p.Wait("!"+Frame(sel)+".disabled&&"+Frame(sel)+".options.length===1&&"+Frame(sel)+".options[0].value==="+J(one));
+                await p.Fill(Frame(sel),one);
+                await p.Capture(Path.Combine(tools.Evidence,"roster-picker.png"));
+                await FlowPointer(p,Frame("[data-member-inspect]"),"inspect");
+                await FlowPointer(p,Frame("[data-member-back]"),"return");
+                await p.Wait("!"+Frame("[data-member-connect]")+".disabled");
+                await FlowPointer(p,Frame("[data-member-connect]"),"replace");
+                await p.Wait(Inner(direct+".dirty"));
+                await FlowPointer(p,Slot("[data-reference-slot='1'] [data-remove-reference]"),"unlink");
+                await FlowPointer(p,Slot("[data-add-reference]"),"append");
+                await p.Wait(Frame(sel)+"?.options.length>=2");await p.Fill(Frame(sel),one);
+                await FlowPointer(p,Frame("[data-member-connect]"),"append duplicate");
+                await p.Wait(Slot("[data-reference-slot='2']"));
+                await p.Eval(Slot("[data-reference-slot='2']")+".focus()");
+                await p.KeyPress("ArrowUp","ArrowUp",38,0);
+                var revised=J(new[]{Link(one),Link(one),Link(two)});
+                await p.Wait(Inner(direct+".input.value==="+J(revised)));
+                await p.Capture(Path.Combine(tools.Evidence,"roster.png"));
+                await FlowPointer(p,Inner(direct+".save"),"owner save");
+                await p.Wait(m+".info.revision===4");
+                That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Links"}))["value"]!.ToJsonString()==revised,"List Save order");
+                await FlowPointer(p,Inner(direct+".dataUndo"),"owner undo");
+                await p.Wait(m+".info.revision===5");
+                That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Links"}))["value"]!.ToJsonString()==J(order),"List Undo order");
+                Console.WriteLine("ROSTER table, filtered picker, inspect and return, replace, unlink, duplicate, move, direct Save r4 and Undo r5");
                 Same(source,original);
                 return;
             }
@@ -362,11 +410,12 @@ sealed partial class Scenarios
                 if(chain){
                     await p.Wait(Inner(obj+".querySelector('[data-reference-field]')?.textContent.includes('Members')"));
                     var link=Page.State(sample,members);
-                    await p.Fill(Inner(link+".input"),"[]");
+                    await p.Eval(Inner(Page.OpenAction(sample)));
+                    await p.Click(Inner(link+".section.querySelector('[data-remove-reference]')"));
                     await p.Wait(Inner(link+".dirty"));
                     await p.Click(Inner(obj+".querySelector('[data-helper-run]')"));
                     await p.Wait(Inner(obj+".textContent.includes('초안 또는 변경')"));
-                    await p.Fill(Inner(link+".input"),(await p.Eval(Inner(link+".saved.value.text"))).S());
+                    await p.Click(Inner(link+".reset"));
                     await p.Wait(Inner("!"+link+".dirty"));
                     Console.WriteLine("CHAIN linked private change blocks View without submitting it");
                 }

@@ -87,15 +87,61 @@ internal sealed partial class TargetCollaborationProbe
         return ids.Distinct(StringComparer.Ordinal).All(id=>AvailableMember(role,id,schema)&&!PendingPresence(id))?prior:null;
     }
 
-    bool CanEditMembers(RevisionTarget t)
+    bool CanEditMembers(RevisionTarget t)=>ListField(t)&&McpMetadataBase(t)&&LocalList(McpRole(),t);
+
+    bool LocalList(Role role,RevisionTarget t)
     {
-        if(!ListField(t)||journal.IsUncertain||!McpMetadataBase(t)||typedData==null||(!typedData.CapturedObject(t.ObjectId)&&AuthoredList(t)==null)||
-           !typedData.LocalMember(t.ObjectId)||PendingPresence(t.ObjectId))return false;
-        var role=McpRole();
+        if(journal.IsUncertain||typedData==null||(!typedData.CapturedObject(t.ObjectId)&&AuthoredList(t)==null)||
+           !typedData.LocalMember(t.ObjectId)||!ActiveEntry(role,t.ObjectId)||PendingPresence(t.ObjectId))return false;
         var schema=ListSchema(t);
         return typedData.LocalMember(schema)&&ActiveEntry(role,schema)&&!PendingPresence(schema)&&
             ListValue(t) is {} array&&ReferenceIds(array) is {} ids&&
             ids.Distinct(StringComparer.Ordinal).All(id=>AvailableMember(role,id,schema));
+    }
+
+    bool SelectableMember(Role role,string schema,string id)=>
+        role.Read.Contains(id)&&AvailableMember(role,id,schema)&&!PendingPresence(id);
+
+    // Filter before returning any identity, including for a direct candidate check.
+    // Repeated slots are intentional. No draft, lease or proposal is created here.
+    bool ListCandidate(Role role,RevisionTarget t,string schema,string id)
+    {
+        if(!ActiveEntry(role,id)||PendingPresence(id))return false;
+        // A captured field may override an inherited list or refer to an
+        // imported declaration. Use its actual value contract, not the
+        // narrower local-only MCP proposal scope.
+        if(typedData!.Find(t) is not null)
+            return typedData.CapturedObject(id)&&Describe(role,id) is {Kind:"object",Ownership:not "approved-candidate"}&&
+                typedData.Valid(t,TypedDataCatalog.Envelope(true,JsonSerializer.Serialize(new[]{ReferenceValue(id)})));
+        return AvailableMember(role,id,schema);
+    }
+
+    IEnumerable<object> MemberChoices(Role role,RevisionTarget t,string query,bool localOnly=false)
+    {
+        var schema=ListSchema(t);
+        foreach(var id in role.Read.Order(StringComparer.Ordinal))
+        {
+            if((localOnly&&!SelectableMember(role,schema,id))||!ListCandidate(role,t,schema,id))continue;
+            var name=Describe(role,id).DisplayName??id.Split("::")[^1];
+            if(id.Contains(query,StringComparison.OrdinalIgnoreCase)||name.Contains(query,StringComparison.OrdinalIgnoreCase))
+                yield return new{id,name};
+        }
+    }
+
+    IResult ListReferences(Session author,MemberReferenceRequest request,RevisionTarget t)
+    {
+        var role=author.Role;
+        if(request.Basis is not {Length:0}||request.Query is {Length:>128}||!journal.Contains(t)||
+           !descriptors.TryGetValue(t,out var field)||!field.Writable||!CanReceive(role,t)||!MayWrite(author,t)||
+           !ReadableReference(role,t)||!ListField(t)||journal.IsUncertain||Version(t)!=request.Target.Version||
+           PendingPresence(t.ObjectId)||!ActiveEntry(role,ListSchema(t))||PendingPresence(ListSchema(t))||
+           Basis(t).Length!=0||Affected(t).Length!=0||creation?.BlockReason(t,journal)!=null||
+           (AuthoredList(t)!=null?!LocalList(role,t):!typedData!.Available(t,journal.Get)))
+            return Results.Conflict();
+        if(request.Candidate is {} id)
+            return ListCandidate(role,t,ListSchema(t),id)?Results.Json(new{id}):Results.Conflict();
+        var options=MemberChoices(role,t,request.Query?.Trim()??"").Take(129).ToArray();
+        return Results.Json(new{options=options.Take(128),more=options.Length>128});
     }
 
     bool MemberChange(RevisionTarget t,JsonElement items,out JsonElement envelope)
@@ -106,7 +152,7 @@ internal sealed partial class TargetCollaborationProbe
         var role=McpRole();
         var saved=ListValue(t)!.Value;
         if(JsonElement.DeepEquals(saved,items)||next.Distinct(StringComparer.Ordinal).Any(id=>
-            !AvailableMember(role,id,schema)||PendingPresence(id)))return false;
+            !SelectableMember(role,schema,id)))return false;
         envelope=AuthoredList(t)!=null?JsonSerializer.SerializeToElement(JsonSerializer.Serialize(items)):
             TypedDataCatalog.Envelope(true,JsonSerializer.Serialize(items));
         return Valid(t,envelope)&&creation?.Lifetime?.Valid([new RevisionChange(t,Version(t),envelope)],creation)!=false;

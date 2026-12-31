@@ -71,8 +71,9 @@ internal sealed partial class TargetCollaborationProbe
     }
     object? CollectionInfo(RevisionTarget t,bool readOnly,bool read=false)
     {
+        object[]? Choices()=>read&&!readOnly&&CanEditMembers(t)?MemberChoices(McpRole(),t,"",localOnly:true).Take(64).ToArray():null;
         if(AuthoredList(t) is {} schema&&VisibleList(McpRole(),t))
-            return new{kind="stable-references",schema,ordered=true,duplicates=true,local=true,limit=CollectionLimit,
+            return new{kind="stable-references",choices=Choices(),schema,ordered=true,duplicates=true,local=true,limit=CollectionLimit,
                 unit="whole-field",canReplace=false,canEditMembers=!readOnly&&CanEditMembers(t),canReorder=false,
                 canInvoke=false,items=read?ListValue(t):null,next="Inspect referenceList with field, version and proposed items. For approved public suppliers use collectionInput with listOwner after Build."};
         if(typedData?.Find(t) is {Contract:{Kind:"reference",Cardinality:"multiple"} contract})
@@ -80,7 +81,7 @@ internal sealed partial class TargetCollaborationProbe
             var value=journal.Get(t).Value;
             bool direct=TypedDataCatalog.Local(value)&&t.FieldId.StartsWith(TypedDataCatalog.Prefix,StringComparison.Ordinal)&&
                 !typedData.IsPath(t)&&!typedData.IsGrouped(t);
-            return new{kind="stable-references",unit="whole-field",canReplace=false,canEditMembers=!readOnly&&CanEditMembers(t),canReorder=!readOnly&&ReferenceOrder(t),canInvoke=false,ordered=true,duplicates=true,
+            return new{kind="stable-references",choices=Choices(),unit="whole-field",canReplace=false,canEditMembers=!readOnly&&CanEditMembers(t),canReorder=!readOnly&&ReferenceOrder(t),canInvoke=false,ordered=true,duplicates=true,
                 schema=contract.Type,limit=CollectionLimit,local=direct,items=read&&direct?TypedDataCatalog.EffectiveNative(value):null,
                 next=direct?"To edit membership inspect referenceList with field, version and proposed items. After Build select the owner and all members. Query workspace_changes with referenceOwner, selection, revision, target. Match exact referenceArray schema, then choose explicit suppliers for $collection.":"An explicit direct field is required."};
         }

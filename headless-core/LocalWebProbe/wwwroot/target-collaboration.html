@@ -233,6 +233,10 @@ dialog[data-logic-preview]>p{margin:.2rem 0}
 
 .field{border-top:1px solid #658293;padding:.65rem 0}
 .field input{display:block;width:90%;margin:.4rem 0}
+[data-reference-slot]{display:flex;align-items:center;gap:.25rem;cursor:grab}
+[data-reference-slot] button:first-child{min-width:0;overflow-wrap:anywhere;flex:1}
+[data-reference-slot]:focus{outline:2px solid currentColor}
+.typed-tree[tabindex]{min-width:0;max-width:100%}
 .typed-child{margin:.3rem 0 .3rem .7rem;padding-left:.5rem;border-left:1px solid #658293}.typed-tree button{margin:.2rem}.typed-node input{width:85%}
 small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 #history{border:1px solid #658293;border-radius:.5rem;padding:1rem;margin:.6rem 0}
@@ -552,6 +556,18 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 #space-tabs button[aria-current=true],.find-placement [aria-current=true]{color:#ffda99;background:#433522;border-color:#826849}
 #space-strip #find-placement{margin-left:auto}
 .workbench:has(.reading-tab,#office-host:not([hidden])) :is(#desk-zoom,label:has(#workspace-mode),#desk-note,#desk-group,#desk-remove,#desk-undo){display:none}
+@media(max-height:460px){
+  /* Wrapped schema and author metadata must leave a reachable body.
+     The heading already scrolls, so retain its full accessible content. */
+  .workbench #floating-windows .window:not([data-collapsed=true])>.panel-heading{max-height:3rem}
+  dialog[data-member-picker] select{max-height:21dvh}
+  dialog[data-member-picker] :is(h3,p){margin:.25rem 0}
+}
+/* Keep the collapsed collection tray clear of the primary document
+   when a short workbench has no explorer gutter. */
+@media (min-width:680px) and (max-height:460px){
+  .workbench:has(#finder[hidden]) #yogi-box:not([open]){left:auto;right:.8rem}
+}
 .workbench:has(#yogi-box:not([hidden])) #finder{padding-bottom:5rem;scroll-padding-bottom:5rem}
 .workbench #window-popup{overflow:auto;max-height:calc(100dvh - 16px);background:#252525;border-color:#89734e}
 .workbench dialog:is(#space-editor,.find-placement){width:min(25rem,90vw);border:1px solid #79654a;border-radius:10px;background:var(--surface);color:inherit;box-shadow:0 10px 42px #0009}
@@ -5863,7 +5879,7 @@ function render(field){
   if(field.typedForm){
     field.typedForm.mode.disabled=field.input.disabled;
     field.input.disabled=field.input.disabled||field.typedForm.mode.value!=='local';
-    renderTypedTree(field);
+    if(!field.references)renderTypedTree(field);
   }
   if(field.referenceOpen){field.referenceOpen.disabled=!connected||field.row.reloading;field.referenceOpen.textContent='확정 참조 열기 · '+shortName(field.saved.value['$ref']);field.referenceOpen.title=field.saved.value['$ref']}
   if(field.callPicker){
@@ -5921,6 +5937,7 @@ function render(field){
     field.confirmed.textContent='저장된 호출 · '+shortName(field.saved.value.$ref)+' · '+field.saved.value.signature;
   if(field.compoundForm&&installedCall(field.saved.value))renderCallLink(field);
   if(field.typedForm)field.confirmed.textContent=(field.saved.value.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(field.saved.value.text??'(미설정)');
+  if(field.references&&!field.removed)renderReferenceList(field);
   if(field.name==='$graph'&&field.saved.graph){
     if(field.renderedGraph!==field.saved.graph){field.input.value=JSON.stringify(field.saved.graph,null,2);field.renderedGraph=field.saved.graph;}
     field.confirmed.textContent='그래프 리비전 '+field.saved.graphRevision;
@@ -7583,26 +7600,107 @@ function cleanCompoundBasis(f){
 // Navigation is local to one placement. The reference ID stays in this
 // dialog until a second, versioned check authorizes staging a root draft.
 let memberPicker=null;
-function pickMemberReference(anchor,field,member,batch=null){
+function listReferences(text){
+  try{
+    const rows=JSON.parse(text);
+    if(Array.isArray(rows)&&rows.every(x=>x&&typeof x.$ref==='string'&&x.$ref&&Object.keys(x).length===1))return rows;
+  }catch{}
+  return null;
+}
+function referenceName(id){
+  const entry=catalogEntries.get(id);
+  if(!entry||entry.kind!=='object'||documents.get(id)?.deleted||documents.get(id)?.semanticRetired)return '사용 불가';
+  const name=entry.displayName||shortName(id);
+  return name===shortName(id)?name:name+' · '+shortName(id);
+}
+function referenceSummary(text){
+  const items=listReferences(text);
+  return !items?'목록 확인 필요':items.length?items.map(x=>referenceName(x.$ref)).join(' → '):'빈 목록';
+}
+async function editReferenceList(field){
+  const owner=session,row=field.row;
+  await visitCatalogItem(row.id,{accept:panel=>panel===row});
+  if(owner!==session||windows.get(row.id)!==row||row.fields.get(field.name)!==field||!available(field))return;
+  focusPanel(row,true);
+  const control=field.references.querySelector('button:enabled')||field.references;
+  control.scrollIntoView({block:'center',inline:'nearest'});control.focus({preventScroll:true});
+}
+function renderReferenceList(field){
+  const {input,references:root,saved,typedForm}=field;
+  const value=input.value,version=saved.version,items=listReferences(value);
+  const locked=input.disabled||input.readOnly;
+  const names=items?.map(x=>referenceName(x.$ref));
+  field.confirmed.textContent=(typedForm&&!saved.value.local?'확정 상속 / 미설정 · ':'확정 · ')+referenceSummary(typedForm?saved.value.text:saved.value);
+  const stamp=JSON.stringify([version,value,locked,names]);
+  if(root.stamp===stamp)return;
+  root.stamp=stamp;root.replaceChildren();
+  // Old malformed text drafts stay available for recovery, never coerced to [].
+  input.hidden=!!items||!value;
+  if(!items&&value){root.textContent='목록 형식이 아닌 초안입니다. 원문을 보존했습니다.';return}
+  if(!items&&locked)return;
+  const valid=()=>field.references===root&&root.isConnected&&root.stamp===stamp&&input.value===value&&
+    field.saved.version===version&&!input.disabled&&!input.readOnly&&!field.pending&&!field.incoming;
+  function change(next,index){
+    if(!valid())return;
+    const text=JSON.stringify(next);
+    if(text.length>16384||next.length>128){status('목록 크기 한도를 초과했습니다. 기존 초안을 유지합니다.');return}
+    input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));
+    (root.querySelector('[data-reference-slot="'+index+'"]')||root.querySelector('[data-add-reference]'))?.focus();
+  }
+  function choose(anchor,index){
+    const original=items?.[index]?.$ref||'';
+    pickMemberReference(anchor,field,'',null,{valid,original,index,apply(id){
+      const next=(items||[]).slice();next[index]={$ref:id};change(next,index);
+    }});
+  }
+  function move(from,to){
+    if(from===to||to<0||to>=items.length)return;
+    const next=items.slice();next.splice(to,0,...next.splice(from,1));change(next,to);
+  }
+  let moving=null;
+  for(const [index,item] of (items||[]).entries()){
+    const line=document.createElement('div');line.dataset.referenceSlot=index;line.tabIndex=0;line.draggable=!locked;
+    line.title='드래그 또는 ↑ ↓ 순서 변경';
+    line.onkeydown=e=>{
+      if(locked||e.target!==line||!['ArrowUp','ArrowDown'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();move(index,index+(e.key==='ArrowUp'?-1:1));
+    };
+    line.ondragstart=e=>{moving=index;e.stopPropagation();e.dataTransfer.effectAllowed='move'};
+    line.ondragend=()=>moving=null;
+    line.ondragover=e=>{if(moving!==null){e.preventDefault();e.stopPropagation()}};
+    line.ondrop=e=>{if(moving!==null){e.preventDefault();e.stopPropagation();move(moving,index);moving=null}};
+    const pick=button(names[index],()=>choose(pick,index));
+    const remove=button('×',()=>change(items.filter((_,i)=>i!==index),index));
+    remove.dataset.removeReference='';remove.setAttribute('aria-label',names[index]+' 연결 해제');
+    pick.disabled=remove.disabled=locked;
+    line.append(String(index+1),pick,remove);root.append(line);
+  }
+  const add=button('＋ 값',()=>choose(add,items?.length||0));
+  add.dataset.addReference='';add.disabled=locked||items?.length>=128;root.append(add);
+}
+function pickMemberReference(anchor,field,member,batch=null,slot=null){
   const panel=windows.get(anchor.closest('.window')?.dataset.id);
   const owner=session,project=homeProjectId,stamp=cleanCompoundBasis(field)?.stamp;
   const key=tableKey(field),path=nativeTablePath(field);
   const ready=()=>homeActive&&connected&&session===owner&&project===homeProjectId&&panel&&windows.get(panel.id)===panel&&(!batch||batch.current())&&
-    anchor.isConnected&&panel.card.contains(anchor)&&!anchor.disabled&&tableGroupAllowed&&!tableGroup&&!tableState.undoLoading&&
-    tableDirectField(field.row.id,key)===field&&stamp&&cleanCompoundBasis(field)?.stamp===stamp;
+    anchor.isConnected&&panel.card.contains(anchor)&&!anchor.disabled&&!tableGroup&&!tableState.undoLoading&&
+    (slot?slot.valid()&&field.row.fields.get(field.name)===field:
+      tableGroupAllowed&&tableDirectField(field.row.id,key)===field&&stamp&&cleanCompoundBasis(field)?.stamp===stamp);
   const reason='직접 지정한 구조의 미저장 변경과 참조 권한을 확인하세요. 기존 초안은 유지했습니다.';
-  if(!ready()||path?.length!==1){status(reason);return}
+  if(!ready()||!slot&&path?.length!==1){status(reason);return}
   memberPicker?.close();
   const body={target:target(field,field.saved.version),basis:currentBasis(field),member};
   const dialog=document.createElement('dialog'),title=document.createElement('h3'),search=document.createElement('input');
   const list=document.createElement('select'),description=document.createElement('p'),info=document.createElement('p');
-  dialog.dataset.memberPicker='';title.textContent=path[0]+' / '+member+' · 참조 대상'+(batch?' · '+batch.size+'개 행 비교':'');
+  dialog.dataset.memberPicker='';title.textContent=(path?.[0]||field.name)+' / '+(slot?slot.index+1:member)+' · 참조 대상'+(batch?' · '+batch.size+'개 행 비교':'');
   dialog.setAttribute('aria-label',title.textContent);info.setAttribute('role','status');
   search.type='search';search.placeholder='이름 또는 팩 검색';search.setAttribute('aria-label','참조 대상 검색');
   list.size=7;list.setAttribute('aria-label','호환 객체');list.style.cssText='display:block;width:100%;height:auto';
-  let options=[],original='',selected='',source=null,back=null,busy=false;
+  let options=[],original=slot?.original||'',selected=original,source=null,back=null,busy=false;
+  let request=0,more=false;
+  search.maxLength=128;
   const visible=id=>catalogEntries.get(id)?.kind==='object'&&!documents.get(id)?.deleted&&!documents.get(id)?.semanticRetired;
-  const caption=o=>(o.name||shortName(o.id))+' · '+namespaceOf(o.id)+' / '+shortName(o.id);
+  const caption=o=>slot?referenceName(o.id)+' · '+namespaceOf(o.id):(o.name||shortName(o.id))+' · '+namespaceOf(o.id)+' / '+shortName(o.id);
   const find=id=>options.find(o=>o.id===id&&visible(id));
   const picker={close,leaving(row){if(row===panel)close(false);else if(row===source)restore()},refresh(){
     if((original&&!visible(original))||(selected&&!visible(selected)))fail();
@@ -7625,25 +7723,32 @@ function pickMemberReference(anchor,field,member,batch=null){
   }
   function render(){
     const q=search.value.trim().toLocaleLowerCase();
-    if(!find(original))return fail();
-    const shown=options.filter(o=>visible(o.id)&&caption(o).toLocaleLowerCase().includes(q));
+    if(!slot&&!find(original))return fail();
+    const shown=options.filter(o=>visible(o.id)&&(slot||caption(o).toLocaleLowerCase().includes(q)));
     list.replaceChildren(...shown.map(o=>new Option(caption(o)+(o.id===original?' · 현재':''),o.id)));
     list.value=selected;
     if(list.selectedIndex<0)selected='';
-    info.textContent=shown.length?(batch?'기준 행 '+field.row.id+' · ':'')+'현재 연결 · '+caption(find(original))+
-      ' · 후보 '+shown.length+'개 · '+(batch?'기준 행도 포함해 비교합니다.':'연결은 초안만 변경합니다.'):'일치하는 객체가 없습니다.';
+    info.textContent=shown.length?(batch?'기준 행 '+field.row.id+' · ':'')+(original?'현재 연결 · '+(slot?referenceName(original):caption(find(original))):'추가')+
+      ' · 후보 '+shown.length+(more?'개 이상 · 검색으로 좁히세요 · ':'개 · ')+(batch?'기준 행도 포함해 비교합니다.':'연결은 초안만 변경합니다.'):'일치하는 객체가 없습니다.';
     controls();
   }
   async function load(){
-    busy=true;controls();info.textContent='참조 권한과 스키마 확인 중…';
+    const ticket=++request;
+    busy=true;controls();if(slot)search.disabled=false;
+    info.textContent='참조 권한과 스키마 확인 중…';
     try{
-      const data=await call('/api/member-references',body);
-      if(memberPicker!==picker)return;
+      const data=await call('/api/member-references',slot?{...body,query:search.value}:body);
+      if(memberPicker!==picker||ticket!==request)return;
+      if(slot){
+        if(!ready()||!livePanel(panel))return fail();
+        options=data.options;more=data.more;busy=false;render();
+        if(ticket===1)search.focus();return;
+      }
       if(!ready()||!livePanel(panel)||!visible(data.current)||original&&
          (original!==data.current||selected&&!data.options.some(o=>o.id===selected&&visible(o.id))))return fail();
       if(!original)selected=data.current;
       original=data.current;options=data.options;busy=false;render();search.focus();
-    }catch{fail()}
+    }catch{if(ticket===request)fail()}
   }
   function restore(){
     if(memberPicker!==picker)return;
@@ -7659,15 +7764,18 @@ function pickMemberReference(anchor,field,member,batch=null){
     try{
       const data=await call('/api/member-references',{...body,candidate:id});
       if(memberPicker!==picker)return;
-      if(!ready()||!livePanel(panel)||data.id!==id||data.current!==original||!find(id))return fail();
+      if(!ready()||!livePanel(panel)||data.id!==id||!slot&&data.current!==original||!find(id))return fail();
       if(!open){
+        if(slot){close(false);return slot.apply(id)}
         if(batch){close(false);return batch.preview(id)}
         if(!data.text||id===original)return fail();
         close(false);
         field.input.value=data.text;field.input.dispatchEvent(new Event('input',{bubbles:true}));
         status('참조 연결 초안 · 저장 전에 변경 내용을 확인하세요.');return;
       }
-      dialog.close();await openObject(id);
+      dialog.close();
+      if(slot)await visitCatalogItem(id,{accept:panel=>panel===documents.get(id)});
+      else await openObject(id);
       if(memberPicker!==picker)return;
       source=windows.get(id);
       if(!ready()||!source||!visible(id)||source.entry?.kind!=='object')return fail();
@@ -7677,7 +7785,7 @@ function pickMemberReference(anchor,field,member,batch=null){
   }
   const inspect=button('원본 열기',()=>act(true)),apply=button(batch?'선택 행 검증':'초안에 연결',()=>act(false)),cancel=button('취소',()=>close());
   inspect.dataset.memberInspect='';apply.dataset.memberConnect='';cancel.dataset.memberDismiss='';
-  search.oninput=render;list.onchange=()=>{selected=list.value;controls()};
+  search.oninput=slot?load:render;list.onchange=()=>{selected=list.value;controls()};
   dialog.oncancel=e=>{e.preventDefault();close()};
   dialog.onkeydown=e=>{
     e.stopPropagation();
@@ -8723,7 +8831,6 @@ function clean(field){
     }else if(field.name==='Action')field.input.title='';
   }
   else field.input.value=String(['insert-code','target-body','target-graph','provider-create'].includes(field.type)?(field.saved.value??''):field.saved.value);
-  field.input.refreshReferences?.();
 }
 function isOlderTypedProjection(field,saved){
   return (Boolean(field.typedForm)||field.isTypedGroup)&&field.related.length>0&&(saved.version<field.saved.version||
@@ -8806,7 +8913,7 @@ function addField(row,name,saved){
   if(name==='$editor-folder')label.textContent='분류 위치 (빈 값 = 최상위)';
   if(name==='$graph')label.textContent='Blueprint 그래프 (확정 구조)';
   if(name==='$serial-group')label.textContent='직렬 부수 효과 셀 그룹';
-  if((saved.type.startsWith('fixed:')||saved.type.startsWith('native:')))label.textContent=name+' · 네이티브 JSON 값';
+  if((saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))&&!saved.type.startsWith('native:multiple:reference:'))label.textContent=name+' · 네이티브 JSON 값';
   if(name.startsWith('$body-presence:'))label.textContent='타깃 전용 구현 제거 / Undo · '+name.slice('$body-presence:'.length)+' (확정 본문 보존)';
   if(saved.type==='private-owner-structure')label.textContent='새 소유 속성 + 상속 + Module (private 복사와 묶음 저장)';
   if(name.startsWith('$private-owner-value:'))label.textContent=name.slice('$private-owner-value:'.length);
@@ -8826,6 +8933,7 @@ function addField(row,name,saved){
   let bindingForm=null,typedForm=null,viewForm=null;
   if(saved.type==='typed-data'){
     label.textContent=(saved.isDefault?'기본값 · ':saved.isPath?'독립 멤버 · ':saved.isGroup?'전체 구조 · ':'')+saved.dataField+' · '+saved.dataCardinality+' '+saved.dataKind+' '+saved.dataType;
+    if(saved.referenceList)label.textContent=saved.dataField;
     const mode=document.createElement('select');mode.dataset.part='typed-mode';
     mode.append(new Option(saved.isDefault?'기본값 정의':'직접 값 / 명시적 오버라이드','local'));
     if(saved.canInherit||!saved.value.local||saved.isPath){
@@ -9060,53 +9168,6 @@ function addField(row,name,saved){
     label.textContent='';input.type='hidden';input.value=JSON.stringify(saved.value);
   }
   label.append(input);
-  if(saved.type.startsWith('native:multiple:reference:')){
-    const schema=saved.type.slice('native:multiple:reference:'.length);
-    const choices=document.createElement('select'),items=document.createElement('ol');
-    choices.dataset.appendReference=name;
-    choices.setAttribute('aria-label',name+' 참조 추가');
-    const refresh=()=>{
-      choices.replaceChildren(new Option('목록에 추가 · 중복 허용',''));
-      for(const id of helperSubjects(schema))choices.append(new Option((catalogEntries.get(id)?.displayName||shortName(id))+' · '+id,id));
-    };
-    function current(){
-      try{
-        const v=JSON.parse(input.value);
-        if(Array.isArray(v)&&v.every(x=>x&&typeof x.$ref==='string'&&Object.keys(x).length===1))return v;
-      }catch{}
-      return null;
-    }
-    function edit(fn){
-      const v=current();
-      if(!v||input.disabled||input.readOnly)return;
-      fn(v);input.value=JSON.stringify(v);input.dispatchEvent(new Event('input',{bubbles:true}));
-    }
-    function renderList(){
-      const v=current();items.replaceChildren();
-      if(!v)return;
-      for(const [i,x] of v.entries()){
-        const li=document.createElement('li');
-        li.textContent=(catalogEntries.get(x.$ref)?.displayName||shortName(x.$ref))+' · '+x.$ref+' ';
-        for(const [label,offset] of [['위',-1],['아래',1],['연결 해제',0]]){
-          const b=document.createElement('button');b.type='button';b.textContent=label;
-          b.disabled=i+offset<0||i+offset>=v.length;
-          b.onclick=()=>edit(a=>{
-            if(JSON.stringify(a)!==JSON.stringify(v))return;
-            if(!offset)a.splice(i,1);else [a[i],a[i+offset]]=[a[i+offset],a[i]];
-          });li.append(b);
-        }
-        items.append(li);
-      }
-    }
-    choices.onfocus=refresh;
-    choices.onchange=()=>{
-      const id=choices.value;choices.value='';
-      if(id&&helperSubjects(schema).includes(id))edit(a=>{if(a.length<128)a.push({$ref:id})});
-    };
-    input.addEventListener('input',renderList);
-    input.refreshReferences=renderList;
-    refresh();renderList();label.append(choices,items);
-  }
   if(saved.type.startsWith('native:single:reference:')){
     const schema=saved.type.slice('native:single:reference:'.length);
     const choice=document.createElement('select');
@@ -9175,6 +9236,11 @@ function addField(row,name,saved){
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
   const field={row,name,section,input,schema,objectForm,functionForm,semanticForm,kindCreateForm,contractForm,compoundForm,bindingForm,bindingOwner:saved.bindingOwner,bindingName:saved.bindingName,bindingLabel:label,typedForm,viewForm,isTypedGroup:!!saved.isGroup,confirmed,state,saved,type:saved.type,canWrite:saved.canWrite,bodyGroupOwner:saved.bodyGroupOwner??null,related:saved.related||[],slotGuards:saved.guards||[],baseBasis:[],base:saved.version,baseValue:saved.value,dirty:false,pending:null,incoming:null};
+  if(saved.referenceList||saved.type.startsWith('native:multiple:reference:')){
+    field.references=typedForm?.visual||document.createElement('div');
+    field.references.className='typed-tree';field.references.tabIndex=-1;
+    if(!field.references.parentNode)label.append(field.references);
+  }
   field.callKey=saved.callKey;field.canRelink=saved.canRelink;
   field.checkpointProof=draftProof(field,saved);
   mountCompositionPicker(field);
@@ -17274,6 +17340,8 @@ function writePropertyType(node,saved){
   if(typeof label==='string')node.prepend(appUI.label(document.createElement('span'),label),' · ')
 }
 function propertyType(saved){
+  if(saved.referenceList||saved.type?.startsWith('native:multiple:reference:'))
+    return '참조 목록 · '+shortName(saved.dataType||saved.type.slice('native:multiple:reference:'.length));
   if(saved.dataContract)return [saved.dataContract.cardinality,saved.dataContract.kind,shortName(saved.dataContract.type)].join(' · ');
   if(saved.referenceSchema)return '참조 · '+(saved.value?.signature&&Array.isArray(saved.value.arguments)?saved.value.signature:shortName(saved.referenceSchema));
   if(saved.enumId)return 'Kind · '+shortName(saved.enumId);
@@ -19787,7 +19855,7 @@ function renderViewInstance(row){
     if(sessionView&&field.name!==sessionView.output)continue;
     if(bodyOnly?!sourceBody(field)&&!cell:!isPropertyField(source,field))continue;
     wanted.add(field.name);
-    const editable=bodyOnly||(['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type)&&!field.bindingForm&&!field.compoundForm);
+    const editable=bodyOnly||(!field.references&&['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type)&&!field.bindingForm&&!field.compoundForm);
     let mirror=row.mirrors.get(field.name);
     if(!mirror||mirror.field!==field){
       mirror?.section.remove();
@@ -19826,7 +19894,7 @@ function renderViewInstance(row){
             field[key].click();
           });control.dataset.mirrorAction=key;actions.set(key,control);section.append(control);
         }
-      }else section.append(button('Universal에서 편집',()=>openObject(source.id)));
+      }else section.append(field.references?button('편집',()=>editReferenceList(field)):button('Universal에서 편집',()=>openObject(source.id)));
       section.append(state);(cell?row.nativeFields:row.properties).append(section);mirror={name:field.name,field,section,input,confirmed,state,actions,typedMirror,still};row.mirrors.set(field.name,mirror);if(cell)row.blueprintNeedsLayout=true;
     }
     const {section,input,confirmed,state,actions}=mirror;
@@ -22356,6 +22424,7 @@ function nativeTablePath(field){
 }
 function nativeTableValue(field){
   const value=field.saved.value;
+  if(field.references&&!field.typedForm)return value;
   if(field.typedForm)return typeof value?.text==='string'?value.text:'null';
   if(['long','float','double'].includes(field.type))return typeof value==='string'?value:null;
   return value===undefined?null:JSON.stringify(value);
@@ -22377,12 +22446,14 @@ function tableOrigin(field,path){
 function nativeTableField(field,path){
   const descriptor=tableDescriptor(field),schema=field.row.schema||field.row.entry?.schema;
   const origin=tableOrigin(field,path);
-  const contract=field.typedForm?.contract;
+  const contract=field.typedForm?.contract||(field.references?{kind:'reference',
+    cardinality:'multiple',type:field.type.slice('native:multiple:reference:'.length)}:null);
   // Only known canonical metadata; don't manufacture a source origin or
   // claim that a local projection hash proves physical persistence.
-  const kind=field.typedForm?contract?.kind:field.type==='reference'?(descriptor.referenceKind==='function'?'function':'reference'):field.type==='enum'?'enum':'general';
-  const type=field.typedForm?contract?.type:descriptor.referenceSchema||descriptor.enumId||field.type;
-  const cardinality=field.typedForm?contract?.cardinality:'single';
+  if(field.typedForm&&!contract)return null;
+  const kind=contract?contract.kind:field.type==='reference'?(descriptor.referenceKind==='function'?'function':'reference'):field.type==='enum'?'enum':'general';
+  const type=contract?contract.type:descriptor.referenceSchema||descriptor.enumId||field.type;
+  const cardinality=contract?contract.cardinality:'single';
   const valueJson=nativeTableValue(field);
   if(!kind||!type||!cardinality||valueJson===null||valueJson.length>16384)return null;
   const valueOrigin=field.typedForm?(field.saved.value?.local?field.row.id:descriptor.fallbackOrigin??(descriptor.datumOrigin!==field.row.id?descriptor.datumOrigin:null)):null;
@@ -22909,7 +22980,7 @@ function configureSheet(row,stored,tools){
   }
   s.bindFill=mirror=>{
     const {field,td,logicalRow:id}=mirror;
-    if(!field||field.row.id!==id)return;
+    if(!field||field.references||field.row.id!==id)return;
     const key=td.dataset.tableColumn,contract=field.typedForm?.contract;
     let members=[null];
     if(contract?.kind==='compound'&&contract.cardinality==='single'&&field.isTypedGroup&&field.name.startsWith('$data:')){
@@ -23320,7 +23391,7 @@ function renderSheet(row){
     const mirrors=cols.map(col=>col.locale?sheetLanguageCell(row,item,id,col,translations.get(id)?.get(col.key)):tableMirror(id,col,s.mirrors,s));
     // Filter the authorized local document, including its private draft.
     // A matching cell must not disappear under the caret during typing.
-    const match=!query||item.parts?.some(part=>part.contains(document.activeElement))||[item.open.textContent,shortName(id),entry?.description,...mirrors.map(m=>m.text??m.field?.input.value)]
+    const match=!query||item.parts?.some(part=>part.contains(document.activeElement))||[item.open.textContent,shortName(id),entry?.description,...mirrors.map(m=>m.text??(m.edit?referenceSummary(m.field.input.value):m.field?.input.value))]
       .join(' ').toLocaleLowerCase().includes(query);
     if(match)s.visible.push(id);
     item.parts=[item.th,...mirrors.map(m=>{renderTableMirror(m);m.td.style.width='';s.bindFill(m);return m.td})];
@@ -23512,7 +23583,10 @@ async function createSheet(roots,stored=null,validate=null){
   s.ask.append(s.question,s.accept,button('취소',()=>{s.pending=null;s.ask.hidden=true}));
   tools.append(s.flip,s.filter,schemaLabel,copy,s.add,s.undo);configureSheet(row,stored,tools);tools.append(s.message,s.more);scroll.append(table);row.body.append(tools,s.ask,scroll);
   s.lookup=mountSheetLookup(row);
-  showRow(row,true);pruneCache();return row;
+  // A new sheet opened from a floating document belongs to the same
+  // foreground layer. Raising a canvas panel cannot cross that boundary.
+  const floating=!stored&&embeddedWorkspace&&workspaceMode==='floating'&&[...windows.values()].some(w=>w.detached&&livePanel(w));
+  showRow(row,true,false,floating);pruneCache();return row;
 }
 $('sheet-new').onclick=()=>createSheet([...finderSelection]);
 
@@ -23559,7 +23633,7 @@ function tableKey(field){
 function tableEligible(row,field){
   if(field.name==='SourceImage'&&widgetKind(row?.id)==='sprite')return false;
   return row&&isPropertyField(row,field)&&!field.bindingForm&&!field.compoundForm&&
-    ['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type);
+    (!!field.references||['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type));
 }
 function tableDocument(id){
   const row=documents.get(id);
@@ -23687,7 +23761,8 @@ function compareTableRows(left,right,key){
   const a=tableField(left,key),b=tableField(right,key);
   if(!a||!b)return a? -1:b?1:left.localeCompare(right);
   const x=a.saved.value,y=b.saved.value;let cmp=0;
-  if(a.type==='long')try{const i=BigInt(x),j=BigInt(y);cmp=i<j?-1:i>j?1:0}catch{cmp=String(x).localeCompare(String(y))}
+  if(a.references&&b.references)cmp=referenceSummary(a.typedForm?x?.text:x).localeCompare(referenceSummary(b.typedForm?y?.text:y));
+  else if(a.type==='long')try{const i=BigInt(x),j=BigInt(y);cmp=i<j?-1:i>j?1:0}catch{cmp=String(x).localeCompare(String(y))}
   else if(['int','float','double'].includes(a.type)){const i=Number(x),j=Number(y);cmp=i<j?-1:i>j?1:0}
   else if(a.type==='bool')cmp=Number(x)-Number(y);
   else if(a.type==='typed-data')cmp=String(x?.text??'').localeCompare(String(y?.text??''));
@@ -23698,7 +23773,9 @@ function compareTableRows(left,right,key){
 function tableVisibleRows(){
   const query=tableState.query.trim().toLocaleLowerCase();
   const ids=tableState.ids.filter(id=>!query||((catalogEntries.get(id)?.displayName||'')+' '+id).toLocaleLowerCase().includes(query)||
-    tableState.valueFilter&&tableState.columns.some(column=>{const field=tableField(id,column.key),cell=field&&nativeTableCell(field,column.key,id);return !!cell&&cell.state==='present'&&cell.searchText.includes(query)}));
+    tableState.valueFilter&&tableState.columns.some(column=>{const field=tableField(id,column.key),cell=field&&nativeTableCell(field,column.key,id);
+      if(field?.references)return referenceSummary(field.typedForm?field.saved.value.text:field.saved.value).toLocaleLowerCase().includes(query);
+      return !!cell&&cell.state==='present'&&cell.searchText.includes(query)}));
   if(tableState.sort)ids.sort((a,b)=>compareTableRows(a,b,tableState.sort.key)*(tableState.sort.descending?-1:1));
   return ids;
 }
@@ -23770,6 +23847,11 @@ function tableMirror(id,column,cache=tableState.mirrors,sheet=null){
   td.dataset.tableField=field.name;td.dataset.tableOwner=field.row.id;
   if(field.row.id!==id){const owner=document.createElement('small');owner.textContent='참조 대상 · '+(catalogEntries.get(field.row.id)?.displayName||shortName(field.row.id));owner.title=field.row.id;td.append(owner,button('객체 열기',()=>{if(tableField(id,column.key)===field)openObject(field.row.id)}));}
   const confirmed=document.createElement('small');confirmed.className='table-confirmed';td.append(confirmed);
+  if(field.references){
+    const edit=button('편집',()=>{if(tableField(id,column.key)===field)void editReferenceList(field)});
+    edit.dataset.tableAction='edit';td.append(edit);
+    mirror={field,td,confirmed,edit};cache.set(key,mirror);return mirror;
+  }
   const input=field.input.cloneNode(true);input.removeAttribute('id');input.removeAttribute('name');input.setAttribute('aria-label',shortName(id)+' '+field.name);
   input.oninput=()=>{
     if(tableField(id,column.key)!==field||field.input.disabled)return;
@@ -23797,7 +23879,12 @@ function tableMirror(id,column,cache=tableState.mirrors,sheet=null){
 function renderTableMirror(mirror){
   if(!mirror.field)return;
   const {field,td,input,confirmed,state,actions}=mirror;
-  td.dataset.dirty=String(field.dirty);const cell=mirror.nativeKey&&nativeTableCell(field,mirror.nativeKey,mirror.logicalRow);
+  td.dataset.dirty=String(field.dirty);
+  if(mirror.edit){
+    confirmed.textContent=field.dirty?'초안 · '+referenceSummary(field.input.value):field.confirmed.textContent;
+    mirror.edit.disabled=!available(field);return;
+  }
+  const cell=mirror.nativeKey&&nativeTableCell(field,mirror.nativeKey,mirror.logicalRow);
   if(cell){td.dataset.nativeTableCell=cell.state;confirmed.textContent=field.typedForm?((field.saved.value?.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(cell.state==='unset'?'(미설정)':cell.valueJson)):'확정값 '+cell.valueJson;confirmed.title=[cell.schemaOrigin,cell.valueOrigin].filter(Boolean).join(' · ')}
   else{delete td.dataset.nativeTableCell;confirmed.textContent=field.confirmed.textContent;confirmed.removeAttribute('title')}
   state.textContent=field.state.textContent;

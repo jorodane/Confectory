@@ -3123,3 +3123,11 @@ v923의 `dist/blueprint.js` 619–623, 1929–1935, 1995–2007행에서는 변�
 - 프로젝트 브라우저 → 기능 → Movement → Walk → 논리 코드에서 입력을 ‘n개의 정수’로 지정했다. 출력 탭에 정수와 조건을 추가하고 입력 탭으로 돌아와 복수 설정을 확인했다. app.js의 functionSignatureFields 및 serializeFunctionSignature와 function-document.js의 selectSection, 호출 입력 구성(960~965행)을 대조했다. 이 시험은 목업의 선언과 탭 동작을 확인한다. 목업에서 실제 팩을 실행하거나 도우미에게 권한을 부여한 것은 아니다.
 - 제품은 일반 호출 인자, 컨텍스트와 도우미의 객체 창 및 대화 도구에서 function-inputs.js를 공유한다. 등록 가능한 입력 타입과 표시 방식은 NativeContextAction의 계약으로 검사한다. 값 목록에는 순서와 중복을 유지한다. 행 이동이나 편집만으로 저장, 승인, 공유, 실행하지 않는다. 입력한 결과는 각 호스트의 기존 저장·호출 검사를 거친다.
 - 회귀 시험은 finder-context, selected-references, local-mcp-array, local-mcp-array-types, local-mcp-vector, local-mcp-workshop, local-mcp-extraction이다. 참조 공급자 선택과 값 편집을 구분하며 일반 함수의 여러 출력 선언을 객체의 여러 필드에 자동 쓰는 근거로 사용하지 않는다.
+
+## 객체 참조 목록과 표의 편집 위치
+
+- 원본 dist/app.js의 propertyReferenceChoices와 choosePropertyReference에서 타입에 따라 후보를 고른다. Chromium에서 Monster 유형의 여러 값을 허용하고 Slime의 HP에 PoisonSlime을 선택했다. 표의 HP 셀에서 편집을 누르면 Slime 문서가 열렸다. 열 제목의 구현 위치로 이동은 별개이며 tableDefinitionLocations가 찾은 선언을 연다.
+- 기존 객체의 직접 속성과 새 스키마로 만든 객체의 참조 목록은 같은 순서 편집기를 쓴다. 표와 추가 View에서는 편집을 눌러 원본 객체의 해당 속성으로 이동한다. 기존 창이 열려 있으면 그 초안을 이어 쓴다. 일반 셀의 채우기나 원소별 병합을 참조 목록에 적용하지 않는다.
+- 값 추가와 교체는 기존 구조 멤버 선택기에서 이름과 팩으로 검색하고 원본을 열어 구분한다. ×는 그 위치의 연결만 지운다. 행의 ↑와 ↓ 또는 끌기로 순서를 바꾼다. 같은 객체를 여러 번 참조해도 위치는 구별한다. 기존 저장 형식을 유지하며 잘못된 이전 초안은 자동 초기화하지 않는다.
+- local-mcp-supplied에서 일반 표 → 속성 → 두 후보 중 이름 검색 → 원본 확인 및 복귀 → 교체·해제·중복 추가·순서 변경 → 소유자 저장과 Undo를 확인한다. local-mcp-chain은 기존 속성의 개인 초안과 읽기 전용을, local-mcp-schema는 재시작한 문서의 빈 목록을 확인한다.
+- 원본의 카테고리 자체를 일반 객체 참조로 변환하지 않는다. 프로젝트의 실제 선언, 상속·접근 범위와 저장 검증이 기준이다. 중첩 구조의 임의 경로, 스키마 정의의 기본값 전체, 모듈 구현 전환 및 자동 출력 적용은 이 항목의 검증 범위에 포함하지 않는다.
