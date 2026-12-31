@@ -73,7 +73,7 @@ internal sealed partial class TargetCollaborationProbe
                 chatNext="Use chat controls with setChat and an explicit resultSource after owner pairing. Use the binding and version from workspace_changes(actionId)."};
         }
     }
-    internal ViewField[] ViewFields(HelperEditor view,string id,HelperAction tool,bool checkOnly=false)
+    internal ViewField[] ViewFields(HelperEditor view,string id,HelperAction tool,bool checkOnly=false,bool forClient=false)
     {
         lock(gate)
         {
@@ -85,6 +85,7 @@ internal sealed partial class TargetCollaborationProbe
             void Add(string name,string type)
             {
                 var key=new RevisionTarget(id,name);
+                if(forClient&&!McpTargetVisible(role,key))throw new InvalidOperationException("Field unavailable");
                 if(ValueArrayContract.Supports(type)&&ArrayField(key)==type)
                 {
                     var entry=journal.Get(key);
@@ -168,8 +169,7 @@ internal sealed partial class LocalMcpBridge
         // window keeps its local draft but cannot invoke or apply a stale result.
         if(replace!=null){
             if(!s.Editors.TryGetValue(replace,out var old)||old.ActionId!=(previous??r).Id||old.Schema!=view.Schema||
-               old.Example!=view.Example||s.EditorRuns.Values.Any(run=>run.View==replace&&
-                   run.Call.Result.Status is "preparing" or "awaiting-approval" or "executing"))
+               old.Example!=view.Example||EditorBusy(s,replace))
                 throw new McpRefusal("view_changed_or_busy");
         }
         return new(r,view,replace==null?null:s.Editors[replace]);
@@ -185,7 +185,7 @@ internal sealed partial class LocalMcpBridge
         if(preview)return plans.Select(p=>p.Impact()).ToArray();
         var result=plans.Select(p=>p.View.Describe(p.Owner.Tool)).ToArray();
         foreach(var p in plans){
-            if(p.Previous!=null)s.Editors.Remove(p.Previous.ViewId);
+            if(p.Previous!=null)RetireView(s,p.Previous.ViewId);
             s.Editors.Add(p.View.ViewId,p.View);
         }
         return result;
@@ -279,7 +279,7 @@ internal sealed partial class LocalMcpBridge
         var page=matches.Skip(skip).Take(6).ToArray();
         return new{example=id,schema,revision,fieldsTruncated=truncated,matches=page,
             startAt=skip+page.Length<matches.Count?skip+page.Length:(int?)null,
-            next="Choose only your active Action or send one registration unchanged to workspace_stage(action). Inspect workspace_changes(actionId,example) for typed ports. Reuse views or preview explicit adaptView links for templates. Calls require approval."};
+            next="Choose only your active Action or send one registration unchanged to workspace_stage(action). Inspect workspace_changes(actionId,example) for typed ports. For a matching view use workspace_changes(actionId,viewId,example) to call with confirmed fields, or preview explicit adaptView links for templates. Calls require approval."};
     }
 
     // Home-only. Browser inputs and output from UI jobs are not MCP call receipts.

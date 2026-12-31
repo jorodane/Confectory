@@ -6,19 +6,25 @@ internal sealed partial class LocalMcpBridge
 {
     // Use the live registration's existing admission rules. A successful check is
     // neither a capability nor a reservation. Every actual submission checks again.
-    static ContextInvocation PlanInvocation(Scope s,Registration r,JsonObject action)
+    static (ContextInvocation Context,ViewOrigin? Origin) PlanInvocation(Scope s,Registration r,JsonObject action)
     {
+        if(Text(action,"operation",16)=="invokeView")return PlanViewInvocation(s,r,action);
         Shape(action,"operation","actionId","inputs");
-        if(!Live(s,r)||action["inputs"] is not JsonObject inputs||s.Invocations.Count>=16)
+        if(action["inputs"] is not JsonObject inputs)throw new McpRefusal("operation_refused");
+        return (ValidateInvocation(s,r,inputs),null);
+    }
+    static ContextInvocation ValidateInvocation(Scope s,Registration r,JsonObject inputs)
+    {
+        if(!Live(s,r)||s.Invocations.Count>=16)
             throw new McpRefusal("operation_refused");
         return s.State.ValidateHomeContext(r.Tool.Bind(inputs),r.Tool.Revision,r.Tool);
     }
 
     static object PreviewInvocation(Scope s,Registration r,JsonObject action)
     {
-        _=PlanInvocation(s,r,action);
+        var (_,viewSource)=PlanInvocation(s,r,action);
         var d=r.Tool.Declaration;
-        return new{effect="queue_invocation",requires=new[]{"owner_forward","host_execution_approval"},
+        return new{effect="queue_invocation",viewSource,requires=new[]{"owner_forward","host_execution_approval"},
             inputs=d.Inputs.Select(p=>new{p.Name,p.Type}).ToArray(),d.ReturnType,
             outputs=d.Outputs.Select(p=>new{p.Name,p.Type}).ToArray(),
             sideEffects=r.Tool.SentenceProgram!=null?"approved_context_provider":r.Tool.References!=null?"selected_providers_may_have_effects":r.Tool.Blueprint?"compiled_calls_may_have_effects":r.Tool.Declaration.Outputs.Length>0?"typed_output_expressions":"single_return_expression"};
@@ -36,7 +42,7 @@ internal sealed partial class LocalMcpBridge
                 "setChat" or "removeChat"=>ChangeChat(s,r.Client,candidate,true),
                 "requestChat"=>RequestPanel(s,r.Client,candidate,true),
                 "linkInputs"=>ConnectResults(s,r.Client,candidate,true),
-                "invoke"=>PreviewInvocation(s,r,candidate),
+                "invoke" or "invokeView"=>PreviewInvocation(s,r,candidate),
                 "stageOutputs"=>StageOutputs(s,r.Client,candidate,true),
                 _=>throw new McpRefusal("unsupported_preview")
             };
@@ -63,6 +69,7 @@ internal sealed partial class LocalMcpBridge
                 _=>op switch{
                     "adaptView" or "removeView" or "registerView" or "rebindView"=>"Check the current view ID, direct schema, inputs and result type with workspace_changes(actionId,example).",
                     "stageOutputs"=>"Use one completed headless call, distinct current field versions and exact result names.",
+                    "invokeView"=>"Refresh workspace_changes(actionId, viewId, example). Fill only manual inputs and preserve all confirmed versions.",
                     "invoke"=>"Check named arguments against spec.inputSchema and the current execution grant.",
                     _=>"Check exact input controls, selected result, current binding and version. Without a binding use requestChat."
                 }

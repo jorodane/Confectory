@@ -24,7 +24,7 @@ internal sealed record HelperAction(string Owner,string Function,string Provider
     internal static object? ArraySpec(string type)=>ValueArrayContract.Supports(type)
         ?new{kind="values",elementType=type[..^2],ordered=true,duplicates=true,empty=true,required=true,
             limit=ValueArrayContract.Limit,contextBytes=16384,unit="whole-field",referenceItems=false}:null;
-    static object Schema(string type)=>type switch
+    internal static object Schema(string type)=>type switch
     {
         "bool"=>new{type="boolean"},
         "int"=>new{type="integer",minimum=int.MinValue,maximum=int.MaxValue},
@@ -200,6 +200,7 @@ internal sealed partial class LocalMcpBridge
         internal string Id=>id;
         internal string Client=>client;
         internal int? CallNumber{get;init;}
+        internal ViewOrigin? ViewSource{get;init;}
         readonly CancellationTokenSource detached=new();
         internal void Detach()=>detached.Cancel();
         internal CancellationTokenSource? Watch(CancellationTokenSource job){
@@ -266,7 +267,7 @@ internal sealed partial class LocalMcpBridge
             if(resultSource==null&&Tool.Declaration.Outputs.Length!=0&&scalar is {} bundle){
                 scalar=bundle.GetProperty("value");outputs=bundle.GetProperty("outputs");
             }
-            return new{requestId=Id,CallNumber,ActionId,Tool.Owner,Tool.Function,Tool.Provider,Tool.Target,Tool.Revision,Tool.Signature,
+            return new{requestId=Id,CallNumber,ViewSource,ActionId,Tool.Owner,Tool.Function,Tool.Provider,Tool.Target,Tool.Revision,Tool.Signature,
                 referenceFields=Tool.References?.Fields,inputLinks=Tool.Linked?.Labels(),inputs=(Tool.References?.Full??Tool.Linked?.Full??Tool.Declaration).Inputs.Select((p,i)=>new{p.Name,p.Type,value=Context.Args[i]}).ToArray(),
                 returnType=resultSource==null?Tool.Declaration.ReturnType:Tool.Declaration.ResultType(resultSource),resultSource,outcome.Status,termination=Current?Termination:null,value=scalar,outputs,
                 readouts=scalar!=null&&outcome.Status=="completed"&&Current?displayed:null};
@@ -297,6 +298,7 @@ internal sealed partial class LocalMcpBridge
     static object ActionStatus(Scope s,string client,JsonObject args)
     {
         var registration=Require(s,client,Text(args,"actionId",32));
+        if(args.ContainsKey("viewId"))return ViewContract(s,registration,args);
         if(args.ContainsKey("checkAddition"))return AdditionImpact(s,registration,args);
         Shape(args,"scopeId","projectId","actionId","requestId","example","preview");
         if(args.ContainsKey("preview")){
@@ -408,14 +410,14 @@ internal sealed partial class LocalMcpBridge
             case "registerView":
                 reply=RegisterEditor(s,client,action);break;
             case "stageOutputs":reply=StageOutputs(s,client,action);break;
+            case "invokeView":
             case "invoke":
-                Shape(action,"operation","actionId","inputs");
                 var r=Require(s,client,Text(action,"actionId",32));
-                var context=PlanInvocation(s,r,action);
+                var (context,origin)=PlanInvocation(s,r,action);
                 var item=new Invocation(r.Client,Guid.NewGuid().ToString("N"),r.Id,r.Tool,context,()=>Live(s,r),r.Revoked,identity:ShelfIdentity(s,r)){
                     // The scope retains all requests until it closes. Count this
                     // client's submissions under the gate, including rejections.
-                    CallNumber=1+s.Invocations.Values.Count(i=>i.Client==client)};
+                    ViewSource=origin,CallNumber=1+s.Invocations.Values.Count(i=>i.Client==client)};
                 s.Invocations.Add(item.Id,item);
                 reply=item.View();break;
             default:throw new McpRefusal("operation_refused");
@@ -459,12 +461,15 @@ internal sealed partial class LocalMcpBridge
         status["description"]+=" With pairCode alone, discover only tools explicitly restored for this client and the static wiring plan explicitly shared by its owner. The plan has zero-based call positions and named ports, no prior arguments or results.";
         filters["checkAddition"]=AdditionShape();
         status["description"]+=" With actionId and example add checkAddition={name,type,value} for indexed project + own binding impact at that Action revision. Preview rebindView before changing only selected fields.";
-        filters["preview"]=new JsonObject{["type"]="object",["description"]="For stageOutputs.bindings omit every requestId to check signatures and permissions before execution. Otherwise submit the exact workspace_stage action for registerView, adaptView, rebindView, removeView, requestChat, setChat, removeChat, invoke or stageOutputs. Validation only. No grant, invocation or project writes."};
+        filters["preview"]=new JsonObject{["type"]="object",["description"]="For stageOutputs.bindings omit every requestId to check signatures and permissions before execution. Otherwise submit the exact workspace_stage action for registerView, adaptView, rebindView, removeView, requestChat, setChat, removeChat, invoke, invokeView or stageOutputs. Validation only. No grant, invocation or project writes."};
         filters["query"]=String(128);
         filters["startAt"]=new JsonObject{["type"]="integer",["minimum"]=0};
         status["description"]+=" Start from workspace_list(objectName). With example=object ID alone find compatible own Views, templates, Actions and approved registrations. Optional query (pack, function, port or title), target, startAt.";
+        filters["viewId"]=String(32);
+        status["description"]+=" With actionId, viewId and example=exact object ID, obtain the invokeView action template, confirmed field versions and manual input schemas without values.";
         filters["example"]=String(512);filters["actionId"]=String(32);filters["requestId"]=String(32);
         var stage=list.Single(t=>t["name"]!.GetValue<string>()=="workspace_stage");
+        stage["description"]+=" Use invokeView with the returned action template from workspace_changes(actionId,viewId,example). Fill only manual inputs. Confirmed field inputs are read by version. Same approvals and headless results as invoke. Never reads browser drafts or writes fields.";
         stage["description"]+=" Use linkInputs with destination actionId and links[{input,actionId,requestId,source}] from your completed approved headless calls at the same target and revision. Select an exact output name or $return. Creates a new session action with the remaining inputs. No automatic calls. Use that actionId with invoke, registerView or chat.";
         stage["description"]+=" Or send action instead of changes. Register one offered task binding, then invoke with exact named inputs per inputSchema. Invocation queues a request only. Owner and host approval required. registerView binds a tool to a direct object schema. Read workspace_changes(actionId) for the contract. For external pack options after an approved button rebind, supply the exact packVersion and signature on register. The button owner identifies the grant only. Calls use explicit inputs, never the screen state. One control per input, field for confirmed object property or omit for local input. At least one property. Optional caption is a string field. View is session-only, not an execution grant. After a reviewed same-contract body change and approved build, register the new Action. Only Home can review and refresh an existing saved implementation before fresh pairing. No automatic grant or transfer of private settings. Use requestChat without binding/version to ask for one fixed panel. When the owner instead pairs this Action for ongoing edits in Helper chat, workspace_changes(actionId).chat gives binding and version for setChat or removeChat. Use integer for int, choice or toggle for bool and the declared array type for ordered value inputs. Only explicitly published controls and results are readable, never messages. For a multi-output tool, pass resultSource on registerView and setChat: an exact spec.outputs name or $return. output is the destination object field. Optional readouts [{source,label}] on registerView, requestChat or setChat display distinct other result ports in order from the same approved invocation without extra writes or calls. Headless calls receive value and named outputs together. callNumber labels a request only within this client and session. Use the exact completed requestId for linkInputs. For a completed headless request, stageOutputs maps explicit source names ($return or named output) to object fields by id, schema and current field versions for one owner review. Never re-executes.";
         stage["description"]+=" rebindView uses actionId, current viewId, links:[{port,field}]. Select exact free input names on the new variant, $result (field and optional source=exact output name or $return) or $caption. Optional readouts:[{source,label}] replaces all extra displays in order ([] clears, omitted keeps). Use field:null to release an input to manual entry (keep a confirmed field). inputActionId switches the entire completed result set to an existing linkInputs variant or back to its exact destination. Freed pins default to manual. Use links:[] for display or variant edits. Optional also:[{actionId,viewId,links,readouts?}] updates up to 7 more distinct views on the same client, target and revision atomically. Session only. requestPair returns a session pairCode. Give it to the owner for manual reconnection in their Helper's personal tools after a fresh approved build. No library listing or disk writes.";
@@ -493,6 +498,10 @@ internal sealed partial class LocalMcpBridge
             Choice("stageOutputs",new(){["actionId"]=String(32),["requestId"]=String(32),["id"]=String(512),
                 ["schema"]=String(512),["fields"]=FieldArray(true)}),
             Choice("stageOutputs",new(){["actionId"]=String(32),["bindings"]=ResultBindings()}),
+            Choice("invokeView",new(){["actionId"]=String(32),["viewId"]=String(32),["objectId"]=String(512),
+                ["revision"]=new JsonObject{["type"]="integer",["minimum"]=0},
+                ["versions"]=new JsonObject{["type"]="object",["additionalProperties"]=new JsonObject{["type"]="integer",["minimum"]=0}},
+                ["inputs"]=new JsonObject{["type"]="object"}}),
             Choice("invoke",new(){["actionId"]=String(32),["inputs"]=new JsonObject{["type"]="object"}}))};
         if(context)schema["properties"]!["action"]!["oneOf"]!.AsArray().Add(Choice("registerContext",new(){
             ["owner"]=String(512),["function"]=String(512),["provider"]=String(512),["signature"]=String(2048),

@@ -99,12 +99,11 @@ internal sealed partial class LocalMcpBridge
 
     static object RemoveEditor(Scope s,Registration r,HelperEditor view,bool preview=false)
     {
-        if(view.ActionId!=r.Id||!Live(s,r)||s.EditorRuns.Values.Any(run=>run.View==view.ViewId&&
-              run.Call.Result.Status is "preparing" or "awaiting-approval" or "executing"))
+        if(view.ActionId!=r.Id||!Live(s,r)||EditorBusy(s,view.ViewId))
             throw new McpRefusal("view_changed_or_busy");
         var report=new{effect="remove_session_view",view.ViewId,view.Schema,view.Title,
             removed=!preview,otherViewsChanged=false,chatChanged=false,shelfChanged=false,projectChanged=false};
-        if(!preview)s.Editors.Remove(view.ViewId);
+        if(!preview)RetireView(s,view.ViewId);
         return report;
     }
     static object RemoveEditor(Scope s,string client,JsonObject args,bool preview=false)

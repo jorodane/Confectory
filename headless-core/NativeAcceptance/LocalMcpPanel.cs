@@ -625,8 +625,16 @@ sealed partial class Scenarios
                 await Act(omitted,true);
                 var copyId=(await Act(Adapt()))["viewId"].S();
                 object Retire(string handle)=>new{operation="removeView",actionId=tool,viewId=handle};
+                var bound=(await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,example=twoId,viewId=copyId}))["action"]!.AsObject();
+                bound["inputs"]!["delta"]=1;
+                var waiting=(await Act(bound))["requestId"].S();
                 var swap=new{operation="rebindView",actionId=tool,viewId=copyId,links=new[]{new{port="$result",field="Spare"}}};
                 var freshId=(await Act(swap))["viewId"].S();await Act(swap,true);await Act(Retire(copyId),true);
+                await Act(bound,true);
+                var retiredCall=await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,requestId=waiting});
+                That(retiredCall["status"].S()=="stale"&&retiredCall["value"]==null&&(await p.Eval(model+".jobs.length")).I()==1,
+                    "Pending object call survived rebind");
+                Console.WriteLine("VIEW queued call invalidated on rebind without starting a job");
                 That((await CurrentView())["views"]!.AsArray().Count==2,"Lost original view");
                 var usable=await FindViews(secondObject,"Measure");
                 var exact=usable["matches"]!.AsArray().Single()!;
@@ -1668,11 +1676,82 @@ sealed partial class Scenarios
                 await p.Wait(Inside(count+".dirty&&"+count+".input.value==='9'"));
                 That(Frames(store).Count==3,"View auto-saved");
                 Console.WriteLine("EXPR approved chat active=false bonus=15 return=0, object bonus=9 return=-3 no active, Count draft only");
+                var changeFields=(await client.Descriptor("workspace_changes"))["inputSchema"]!["properties"]!;
+                var actionChoices=(await client.Descriptor("workspace_stage"))["inputSchema"]!["properties"]!["action"]!["oneOf"]!.AsArray();
+                That(changeFields["viewId"]!=null&&actionChoices.Any(o=>o!["properties"]!["operation"]!["const"]!.GetValue<string>()=="invokeView"),
+                    "Missing MCP call descriptor");
+                var viewPlan=await client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,example,viewId=editor});
+                var command=viewPlan["action"]!.AsObject();
+                var pin=viewPlan["source"]!["pins"]!.AsArray().Single()!;
+                var manual=viewPlan["manual"]!.AsArray().Single()!;
+                That(command["operation"].S()=="invokeView"&&pin["field"].S()=="Count"&&pin["name"].S()=="n"&&
+                    pin["value"]==null&&manual["name"].S()=="delta"&&manual["schema"]!["type"].S()==(arrays?"array":"integer")&&
+                    command["inputs"]!.AsObject().Count==0&&!viewPlan.ToJsonString().Contains("987654"),"Wrong object contract");
+                command["inputs"]!["delta"]=arrays?JsonNode.Parse("[1,-1]"):JsonValue.Create(-1);
+                Task<JsonNode> PreviewCall(object preview)=>client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,preview});
+                foreach(string failure in new[]{"override","missing","wrongType","oldVersion","wrongId","wrongRevision","extra"}){
+                    var bad=command.DeepClone();
+                    switch(failure){
+                        case "override":bad["inputs"]!["n"]=9;break;
+                        case "missing":bad["inputs"]!.AsObject().Remove("delta");break;
+                        case "wrongType":bad["inputs"]!["delta"]=true;break;
+                        case "oldVersion":bad["versions"]!["n"]=pin["version"].I()+1;break;
+                        case "wrongId":bad["objectId"]=body;break;
+                        case "wrongRevision":bad["revision"]=2;break;
+                        case "extra":bad["write"]=true;break;
+                    }
+                    That(!(await PreviewCall(bad))["valid"]!.GetValue<bool>(),"Bad view call "+failure);
+                    await Act(bad,true);
+                }
+                var previewCall=await PreviewCall(command);
+                That(previewCall["valid"]!.GetValue<bool>()&&!previewCall["executed"]!.GetValue<bool>()&&
+                    previewCall["impact"]!["viewSource"]!["objectId"].S()==example&&previewCall["impact"]!["inputs"]![0]!["value"]==null,
+                    "Preview executed or disclosed state");
+                var request=(await Act(command))["requestId"].S();
+                Task<JsonNode> Receipt(string requestId)=>client.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,requestId});
+                await using(var guest=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:env))){
+                    await guest.Initialize();await guest.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
+                    await guest.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,example,viewId=editor},true);
+                    await guest.Tool("workspace_stage",new{scopeId,projectId=project,action=command},true);
+                    await guest.Tool("workspace_changes",new{scopeId,projectId=project,actionId=tool,requestId=request},true);
+                }
+                string Row(string key)=>"[data-action-request='"+key+"']";
+                if(!(await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(UI("mcp-toggle"));
+                var provenance=Q(Row(request)+" [data-view-source='"+editor+"']");
+                await p.Wait(provenance+"?.textContent.includes("+J(example)+") && "+provenance+".textContent.includes('n ← 확정 Count v')");
+                That((await Receipt(request))["status"].S()=="pending"&&(await p.Eval(model+".jobs.length")).I()==4,
+                    "Preflight or submission caused automatic execution");
+                await p.Click(Q(Row(request)+" [data-accept=false]"));
+                await p.Wait(Q(Row(request))+"?.textContent.includes('rejected')");
+                That((await Receipt(request))["status"].S()=="rejected","Owner rejection ignored");
+                var accepted=(await Act(command))["requestId"].S();
+                var allow=Q(Row(accepted)+" [data-accept=true]");
+                await p.Wait(Q(Row(accepted))+"?.textContent.includes('모든 공개 출력')");
+                await p.Wait(allow);await p.Hover(allow);
+                await p.Wait("(()=>{const e="+allow+",b=e.getBoundingClientRect();return b.height>0&&e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()");
+                await p.Capture(Path.Combine(tools.Evidence,"helper-confirmed-call.png"));
+                await p.PointerClick(allow);
+                await p.Wait(model+".jobs.some(j=>j.kind==='context'&&j.state==='awaiting-approval')",100);
+                await Act(new{operation="removeView",actionId=tool,viewId=editor},true);
+                await Job(host,p,"context");
+                var receipt=await Receipt(accepted);
+                That(receipt["value"].I()==1&&receipt["outputs"]!["bonus"].I()==5&&receipt["outputs"]!["active"]!.GetValue<bool>()&&
+                    receipt["inputs"]![0]!["value"].I()==2&&receipt["viewSource"]!["objectId"].S()==example&&
+                    (await p.Eval(Inside(count+".dirty&&"+count+".input.value==='9'")))!.GetValue<bool>()&&Frames(store).Count==3,
+                    "View call did not isolate confirmed inputs, local draft and outputs");
+                var enabled=await client.Tool("workspace_read",new{scopeId,projectId=project,id=example,field="Enabled"});
+                var proposal=await PreviewCall(new{operation="stageOutputs",actionId=tool,bindings=new[]{
+                    new{actionId=tool,requestId=accepted,source="bonus",id=example,schema=fields["schema"].S(),field="Count",version=pin["version"].I()},
+                    new{actionId=tool,requestId=accepted,source="active",id=example,schema=fields["schema"].S(),field="Enabled",version=enabled["version"].I()}}});
+                That(proposal["valid"]!.GetValue<bool>()&&proposal["impact"]!["calls"].I()==1&&Frames(store).Count==3,
+                    "Receipt unavailable to grouped output review "+proposal);
+                Console.WriteLine("VIEW CALL confirmed Count 2 (draft 9 retained), result 1, bonus 5, active true. Rejected forged and foreign inputs. Two-field review preview only.");
                 await p.Eval(Inside(Page.OpenAction(body)));var edit=Page.State(body,field);
                 await p.Wait(Inside(edit+"?.saved.value==="+J(updated)));
                 await p.Fill(Inside(edit+".input"),updated.Replace("n * 2","n * 3"));
                 await p.Click(Inside(edit+".save"));await p.Wait(model+".info.revision===4");
-                await Act(invoke,true);
+                await Act(invoke,true);await Act(command,true);
+                That((await Receipt(accepted))["status"].S()=="stale","Previous revision usable after owner Save");
                 await p.Wait(Inside("!"+edit+".bodyUndo.disabled"));await p.Click(Inside(edit+".bodyUndo"));
                 await p.Wait(Inside(edit+".dirty&&"+edit+".input.value==="+J(updated)));
                 await p.Click(Inside(edit+".save"));await p.Wait(model+".info.revision===5");
@@ -1985,7 +2064,7 @@ sealed partial class Scenarios
             var commit=Frames(store).Last().Commit;
             That(commit["WorkerOrigin"]!["Helper"].S()=="local-mcp"&&commit["Changes"]!.AsArray().Count==(widgets?60:9)&&
                 !(await Status(stale))[0]!["review"]!["current"]!.GetValue<bool>()&&
-                (await Status(task))[0]!["actionOptions"]!.AsArray().Count==0&&(await p.Eval(model+".jobs.length")).I()==(named?4:firstTool?2:0),"Atomic receipt mismatch");
+                (await Status(task))[0]!["actionOptions"]!.AsArray().Count==0&&(await p.Eval(model+".jobs.length")).I()==(named?5:firstTool?2:0),"Atomic receipt mismatch");
             await Stage(revision:1,name:"Extra",other:"Other");
             That((await client.Tool("workspace_list",new{scopeId,projectId=project}))["blankPanel"]==null,"Not blank anymore");
             foreach(string name in new[]{"Boost",editableInput?"Reset":"Triple"}){

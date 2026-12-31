@@ -21,6 +21,11 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
    project side panel while resize and scroll observations catch up. */
 #agent-panel{position:relative;z-index:130}
 #helper-panel,#participant-panel,#mcp-panel{position:fixed;right:1rem;top:var(--local-panel-top,8rem);z-index:120;width:min(34rem,calc(100vw - 2rem));max-height:calc(100vh - var(--local-panel-top,8rem) - 1rem);box-shadow:0 8px 28px #0008;margin:0}
+#mcp-invocations .view-call{border-inline-start:3px solid var(--line);margin:.6rem 0;padding:.4rem .65rem;overflow-wrap:anywhere}
+#mcp-invocations .view-call.pending{border-color:var(--mint);background:var(--panel)}
+#mcp-invocations .view-call p{margin:.3rem 0}
+#mcp-invocations .view-call strong{color:var(--mint)}
+#mcp-invocations .view-call button{margin:.35rem .3rem 0 0}
 #channel-wizard,#codex-panel{margin:.65rem 0;padding:.6rem .75rem;border-inline-start:3px solid #5bb7ae;background:#172932;overflow-wrap:anywhere}
 #channel-wizard ol{padding-left:1.2rem}#channel-wizard li{margin:.42rem 0}
 #channel-wizard code,#codex-receipts{display:block;white-space:pre-wrap;font-size:.9em;color:#b7ddd9}
@@ -6555,8 +6560,22 @@ function renderMcpPanel(editor){
       const origins=Object.entries(call.referenceFields||{}).map(([n,f])=>n+' ← 확정 '+(f.listOwner?f.listOwner+' / ':'')+f.field+' v'+f.version).join(', ');
       summary.textContent='호출 '+call.callNumber+' · '+(call.inputLinks?selectedSuppliers(call)+' · ':'')+(origins?origins+' · ':'')+call.owner+' · '+call.function+' → '+call.provider+' ('+args+') → '+call.returnType+
         ' · '+call.target+' r'+call.revision+' · '+call.status+(call.status==='completed'?' · 반환값 '+call.value+(call.outputs?' · '+Object.entries(call.outputs).map(([name,v])=>name+' = '+v).join(' · '):''):'');
+      if(call.viewSource){
+        const source=call.viewSource,from=document.createElement('p'),heading=document.createElement('strong');
+        row.className=call.status==='pending'?'view-call pending':'view-call';
+        heading.textContent='개인 편집창 · '+source.title;
+        from.dataset.viewSource=source.viewId;
+        from.textContent=source.objectId+' ('+source.schema+') · '+
+          source.pins.map(p=>p.name+' ← 확정 '+p.field+' v'+p.version).join(' · ');
+        row.append(heading,from);
+      }
       row.append(summary);
       if(call.status==='pending'){
+        if(call.viewSource){
+          const notice=document.createElement('small');
+          notice.textContent='실행하면 모든 공개 출력이 요청한 도우미에게 전달됩니다. 객체에 자동 저장되지는 않습니다.';
+          row.append(notice,document.createElement('br'));
+        }
         for(const accept of [true,false]){
           const button=document.createElement('button');
           button.textContent=accept?'인수 확인 · 호스트 실행 승인 요청':'호출 거절';
