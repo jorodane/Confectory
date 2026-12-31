@@ -7903,6 +7903,32 @@ function callStateOptions(select,spec,type){
   for(const s of spec.states.filter(s=>s.type===type))
     select.append(new Option(s.name+' · 확정 초기값 '+JSON.stringify(s.initial)+' · '+s.id,s.id));
 }
+// The individual pin and the complete binding dialog edit the same typed
+// argument. In particular, interval constraints apply at both entry points.
+function callArgumentEditor(spec,fn,arg,name,source,prior){
+  callStateOptions(source,spec,arg.type);
+  source.append(new Option('직접 입력','literal'));
+  const interval=fn.frame?.intervalInputs?.includes(arg.name);
+  const fixed=arg.type.endsWith('[]')?arrayPin(arg,prior?.literal):document.createElement(arg.type==='bool'?'select':'input');
+  fixed.setAttribute('aria-label',name+' 직접 입력');
+  if(arg.type==='bool')fixed.append(new Option('선택하세요',''),new Option('참','true'),new Option('거짓','false'));
+  if(arg.type==='int')fixed.placeholder=interval?'0 ~ 2147483647':'−2147483648 ~ 2147483647';
+  if(arg.type==='string')fixed.placeholder='빈 값 허용 · 최대 32자';
+  if(prior||fixed.readArray)source.value=prior?.source??'literal';
+  if(prior&&!prior.source&&!fixed.readArray)fixed.value=String(prior.literal);
+  source.onchange=()=>{fixed.hidden=source.value!=='literal'};source.onchange();
+  function read(){
+    const binding=readCallArgument(arg,source,fixed,name);
+    if(interval&&binding.literal<0)throw Error(name+'은 0 이상이어야 합니다.');
+    return binding;
+  }
+  return {fixed,read};
+}
+function validateCallWrites(result,outputs){
+  if(!result)throw Error('결과를 쓸 상태를 선택하세요.');
+  if(outputs.some(pin=>!pin.state))throw Error('각 출력에 상태를 선택하세요.');
+  if(new Set([result,...outputs.map(pin=>pin.state)]).size!==outputs.length+1)throw Error('같은 상태에 여러 결과를 저장할 수 없습니다.');
+}
 function arrayPin(arg,initial){
   const box=document.createElement('fieldset'),values=structuredClone(initial||[]);
   box.tabIndex=-1;
@@ -7983,12 +8009,11 @@ async function revealExecution(chain,key,origin){
   const active=session,failed='실행선 또는 접근 권한이 바뀌었습니다. 다시 확인하세요.';
   const valid=()=>connected&&canWrite&&active===session&&callFinder.body(chain.body)===chain;
   if(!valid()||!chain.cells.some(c=>c.id===key)&&!executionPaths(chain).has(key))return status(failed);
-  await openObject(chain.body);
-  const row=documents.get(chain.body);
-  if(!valid()||!row||!exactExecution(chain,graphField(row)))return status(failed);
-  focusPanel(row,true);
+  const row=await visitCatalogItem(chain.body,{valid,accept:r=>
+    (!r.source||!!r.flowFields)&&exactExecution(chain,graphField(r.source||r))});
+  if(!valid()||!row||!exactExecution(chain,graphField(row.source||row)))return status(failed);
   if(row.pages&&row.pages.current!=='flow')selectFunctionSection(row,'flow');
-  setBlueprintMode(row,'cells');
+  if(!row.source)setBlueprintMode(row,'cells');
   const ui=row.blueprintUI,item=ui?.containers.get('node:'+key);
   if(!item?.select?.isConnected)return status(failed);
   revealCellAncestors(row,item.select);selectBlueprintCell(row,key);
@@ -7996,20 +8021,20 @@ async function revealExecution(chain,key,origin){
   if(!origin)return;
   ui.eventBack?.remove();
   const back=button('호출한 곳으로 · '+origin.label,()=>{
-    if(session!==active||!connected||documents.get(origin.row.id)!==origin.row||!origin.el.isConnected)
+    if(session!==active||!connected||windows.get(origin.row.id)!==origin.row||!origin.row.card.contains(origin.el)||!origin.el.isConnected)
       return status('호출한 창이 바뀌었습니다.');
     focusPanel(origin.row,true);origin.el.scrollIntoView({block:'center'});origin.el.focus({preventScroll:true});
     back.remove();
   });
   back.dataset.executionBack=origin.row.id;ui.toolbar.append(back);ui.eventBack=back;
 }
-function eventExecution(box,f,hit,fn,locked){
+function eventExecution(box,f,hit,fn,locked,row){
   const {c,spec}=hit,chain=spec.byFunction.get(fn.id);
   const active=session,current=()=>active===session&&callFinder.confirmed(c.id)===hit&&!f.input.disabled&&
     f.saved.version===c.version&&!f.dirty&&box.isConnected&&documents.get(c.id)?.fields.get('Action')===f;
   if(chain&&chain.signature===fn.signature){
     const jump=button('수직 셀 열기 · '+chain.cells.length+'개 호출',()=>{
-      if(current())void revealExecution(chain,chain.cells.some(c=>c.id===chain.execution.entry)?chain.execution.entry:chain.cellOrder[0],{row:f.row,el:jump,label:c.label});
+      if(current())void revealExecution(chain,chain.cells.some(c=>c.id===chain.execution.entry)?chain.execution.entry:chain.cellOrder[0],{row,el:jump,label:c.label});
     });
     jump.dataset.executionBody=chain.body;jump.disabled=locked||f.dirty;box.append(jump);
     const info=document.createElement('small');
@@ -8017,15 +8042,16 @@ function eventExecution(box,f,hit,fn,locked){
     box.append(info);
   }
 }
-function eventCommands(row,popup){
-  const f=row.fields?.get('Action'),hit=callFinder.confirmed(row.id);
+function eventCommands(host,popup){
+  if(host.source&&(!generalPlacement(host)||!documentUnit(host,'Action')))return;
+  const row=host.source||host,f=row.fields?.get('Action'),hit=callFinder.confirmed(row.id);
   if(!hit||!f||f.input.disabled||f.dirty)return;
   const edit=button('동작 편집…',()=>{closeWindowPopup();void editWidgetCall(f,hit.c.screen)});
   edit.setAttribute('role','menuitem');popup.append(edit);
   if(!f.saved.value?.signature)return;
   const {c,spec}=hit,fn=spec.functions.find(x=>x.id===c.action&&x.signature===c.binding.signature);
   if(!fn||!spec.editable||c.managed||f.saved.version!==c.version||!sameWidgetCall(f.saved.value,c.binding))return;
-  const active=session,current=()=>active===session&&connected&&canWrite&&callFinder.confirmed(c.id)===hit&&
+  const active=session,current=()=>active===session&&connected&&canWrite&&windows.get(host.id)===host&&callFinder.confirmed(c.id)===hit&&
     !f.input.disabled&&!f.dirty&&f.saved.version===c.version&&documents.get(c.id)===row&&row.fields.get('Action')===f;
   // A new definition never implicitly rebinds the selected event.
   const outs=fn.outputs||[],args=[...fn.inputs,...outs];
@@ -8042,8 +8068,9 @@ function eventCommands(row,popup){
 // Only expose controls for a confirmed, matching composition. Authored
 // native calls keep their own field editor and their own permission checks.
 function executionControls(row,ui,chain){
-  if(!ui.chain||row.flowFields)return;
-  const available=canWrite&&ui.mode==='cells'&&exactExecution(chain,graphField(row));
+  if(!ui.chain)return;
+  const source=row.source||row;
+  const available=canWrite&&(!row.source||generalPlacement(row))&&ui.mode==='cells'&&exactExecution(chain,graphField(source));
   ui.chain.hidden=!available;
   const writes=new Map(),paths=executionPaths(available?chain:null,writes);
   for(const [id,item] of ui.containers){
@@ -8090,6 +8117,14 @@ function executionControls(row,ui,chain){
     }
   }
 }
+function visibleCallFields(){
+  const fields=new Set();
+  for(const box of document.querySelectorAll('[data-event-call]')){
+    const field=documents.get(box.dataset.eventCall)?.fields.get('Action');
+    if(field?.eventCall)fields.add(field);
+  }
+  return fields;
+}
 function mountEventCall(f){
   const id=f.row.id,box=document.createElement('section');
   box.className='blueprint-cell';box.dataset.eventCall=id;box.dataset.kind='call';box.hidden=true;
@@ -8125,7 +8160,7 @@ function mountEventCall(f){
   function report(message,revision){
     if(!current())return;
     if(revision)receipt={revision,version:f.saved.version};
-    f.state.textContent=message;rendered=null;refresh();
+    f.state.textContent=message;rendered=null;refresh();refreshViewInstances(f.row);
   }
   async function undo(){
     const saved=receipt,active=session;
@@ -8154,28 +8189,22 @@ function mountEventCall(f){
     const dialog=document.createElement('dialog'),heading=document.createElement('h3'),source=document.createElement('select');
     dialog.dataset.callPort=arg.name;heading.textContent=(input?'입력 · ':'출력 · ')+name;
     dialog.setAttribute('aria-label',heading.textContent);source.setAttribute('aria-label',name+(input?' 원본':' 저장 위치'));
-    callStateOptions(source,hit.spec,arg.type);
-    const old=input?v.arguments.find(a=>a.name===arg.name):null;
-    const fixed=arg.type.endsWith('[]')?arrayPin(arg,old?.literal):document.createElement(arg.type==='bool'?'select':'input');
-    fixed.setAttribute('aria-label',name+' 직접 입력');
-    if(arg.type==='bool')fixed.append(new Option('선택하세요',''),new Option('참','true'),new Option('거짓','false'));
-    if(input){
-      source.append(new Option('직접 입력','literal'));source.value=old.source??'literal';
-      if(!old.source&&!fixed.readArray)fixed.value=String(old.literal);
-    }else source.value=returned?v.result:v.outputs.find(o=>o.name===arg.name).state;
-    source.onchange=()=>{fixed.hidden=!input||source.value!=='literal'};source.onchange();
+    const editor=input?callArgumentEditor(hit.spec,rendered.fn,arg,name,source,v.arguments.find(a=>a.name===arg.name)):null;
+    if(!input){
+      callStateOptions(source,hit.spec,arg.type);
+      source.value=returned?v.result:v.outputs.find(o=>o.name===arg.name).state;
+    }
     const alert=document.createElement('output');alert.setAttribute('role','alert');
     function next(){
       const copy=structuredClone(v);
       if(input){
-        const mapped=readCallArgument(arg,source,fixed,name);
+        const mapped=editor.read();
         copy.arguments=copy.arguments.map(a=>a.name===arg.name?mapped:a);
       }else{
         if(!source.value)throw Error('저장 위치를 선택하세요.');
         if(returned)copy.result=source.value;
         else copy.outputs.find(o=>o.name===arg.name).state=source.value;
-        const writes=[copy.result,...(copy.outputs??[]).map(o=>o.state)];
-        if(new Set(writes).size!==writes.length)throw Error('각 출력에 서로 다른 상태를 선택하세요.');
+        validateCallWrites(copy.result,copy.outputs??[]);
       }
       return copy;
     }
@@ -8194,9 +8223,11 @@ function mountEventCall(f){
         if(!sameWidgetCall(v,value))widgetCallDraft(f,value,revision);
       }catch{alert.textContent='호출 또는 권한이 바뀌었습니다. 초안을 유지하고 다시 확인하세요.'}
     });
-    dialog.append(heading,source,fixed,alert,button('취소',()=>dialog.close()),apply);
+    dialog.append(heading,source);
+    if(editor)dialog.append(editor.fixed);
+    dialog.append(alert,button('취소',()=>dialog.close()),apply);
     dialog.onkeydown=e=>e.stopPropagation();dialog.onclose=()=>dialog.remove();
-    document.body.append(dialog);dialog.showModal();(fixed.hidden?source:fixed).focus();
+    document.body.append(dialog);dialog.showModal();(editor&&!editor.fixed.hidden?editor.fixed:source).focus();
   }
   function refresh(){
     const v=draftCandidate(f);
@@ -8215,14 +8246,34 @@ function mountEventCall(f){
     const stale=f.gameCall?.revision!=null&&f.gameCall.revision!==hit.revision;
     const locked=f.input.disabled||stale;
     if(stale)f.save.disabled=true;
-    if(rendered?.hit===hit&&rendered.locked===locked&&sameWidgetCall(rendered.value,v)&&
+    if(rendered?.hit===hit&&rendered.locked===locked&&rendered.stale===stale&&sameWidgetCall(rendered.value,v)&&
        rendered.options===f.input.options.length)return;
     choices(hit,v,fn);
-    rendered={hit,value:v,locked,options:f.input.options.length};box.hidden=false;box.replaceChildren();
+    rendered={hit,value:v,locked,stale,fn,options:f.input.options.length};box.hidden=false;
+    draw(box,f.row,fn);
+  }
+  // Each placement owns its DOM. The binding, session, permissions, edit
+  // transaction and Undo receipt are owned by the original field.
+  function present(row,unit){
+    if(!unit.callBox){
+      unit.callBox=document.createElement('section');
+      unit.callBox.className=box.className;
+      unit.callBox.dataset.eventCall=id;unit.callBox.dataset.kind='call';
+      unit.section.insertBefore(unit.callBox,unit.confirmed);
+    }
+    unit.callBox.hidden=box.hidden;
+    if(unit.callRender===rendered)return;
+    unit.callRender=rendered;
+    if(!rendered){unit.callBox.replaceChildren();return}
+    draw(unit.callBox,row,rendered.fn);
+  }
+  function draw(box,row,fn){
+    const {hit,value:v,locked,stale}=rendered,{c,spec}=hit;
+    box.replaceChildren();
     const add=(where,tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;where.append(el);return el};
     add(box,'small','',c.label+' · '+PressInput.summary(c.key)+(v.enabledWhen?' · 조건 '+v.enabledWhen:''));
     const head=add(box,'div','blueprint-cell-title','');
-    const open=button(shortName(fn.id),()=>openObject(fn.id));open.className='blueprint-cell-select';open.title=fn.id;open.disabled=!catalogEntries.has(fn.id);head.append(open);
+    const open=button(shortName(fn.id),()=>visitCatalogItem(fn.id));open.className='blueprint-cell-select';open.title=fn.id;open.disabled=!catalogEntries.has(fn.id);head.append(open);
     add(head,'small','',f.dirty?'호출 · 개인 초안':'호출 · 확정');
     add(box,'small','',fn.signature+(v.packVersion?' · '+v.packVersion:''));
     if(stale)add(box,'p','','확정 기준이 변경되었습니다. 초안을 유지했습니다. 현재 연결을 다시 확인하세요.');
@@ -8250,13 +8301,13 @@ function mountEventCall(f){
         edge.disabled=locked;box.append(edge);
       }
     }
-    eventExecution(box,f,hit,fn,locked);
+    eventExecution(box,f,hit,fn,locked,row);
     if(receipt?.version===f.saved.version){
       const reverse=button('호출 셀 Undo',undo);reverse.disabled=locked||f.dirty;box.append(reverse);
     }
   }
   const linksSaved=()=>!box.hidden&&rendered?.value.$ref===f.saved.value.$ref&&catalogEntries.has(f.saved.value.$ref);
-  return {refresh,report,rebind,linksSaved};
+  return {refresh,report,rebind,linksSaved,present};
 }
 async function editWidgetCall(f,root){
   const active=session,serial=layoutState.serial,id=f.row.id,version=f.saved.version,original=draftCandidate(f);
@@ -8264,7 +8315,7 @@ async function editWidgetCall(f,root){
   const layout=layoutState.open;
   const current=()=>connected&&canWrite&&session===active&&layoutState.open===layout&&layoutState.serial===serial&&
     (layout?layoutState.selected.has(id)&&layoutState.gameCalls?.controls.some(c=>c.id===id&&c.screen===root):
-      windows.has(id)&&callFinder.confirmed(id)?.c.screen===root)&&documents.get(id)?.fields.get('Action')===f&&
+      !!latestLocation(f.row,row=>!!documentUnit(row,'Action'))&&callFinder.confirmed(id)?.c.screen===root)&&documents.get(id)?.fields.get('Action')===f&&
     !f.input.disabled&&!f.row.reloading&&!f.pending&&!f.workerGroupLock&&!f.incoming&&f.saved.version===version&&
     sameWidgetCall(original,draftCandidate(f));
   const stale='화면이나 권한이 바뀌었습니다. 기존 초안을 유지합니다. 다시 열어 확인하세요.';
@@ -8347,25 +8398,10 @@ async function editWidgetCall(f,root){
       const interval=fn.frame?.intervalInputs?.includes(arg.name);
       const row=add(body,'div'),name=arg.name+' · '+types[arg.type]+(interval?' · 반복 사이 간격 (ms)':'');
       const source=add(add(row,'label',name),'select');source.dataset.callInput=arg.name;
-      states(source,arg.type);source.append(new Option('직접 입력','literal'));
-      const fixed=arg.type.endsWith('[]')?arrayPin(arg,selected?original.arguments?.[index]?.literal:null):add(row,arg.type==='bool'?'select':'input');
-      if(fixed.readArray){row.append(fixed);source.value='literal'}
-      fixed.dataset.callLiteral=arg.name;fixed.setAttribute('aria-label',name+' 직접 입력');
-      if(arg.type==='bool')fixed.append(new Option('선택하세요',''),new Option('참','true'),new Option('거짓','false'));
-      if(arg.type==='int')fixed.placeholder='−2147483648 ~ 2147483647';
-      if(arg.type==='string')fixed.placeholder='빈 값 허용 · 최대 32자';
       const prior=selected?(original.arguments?.[index]??{source:ctrl.defaultState}):null;
-      if(prior){
-        source.value=prior.source??'literal';
-        if(!prior.source&&!fixed.readArray)fixed.value=String(prior.literal);
-      }
-      source.onchange=()=>{fixed.hidden=source.value!=='literal'};source.onchange();
-      if(interval)fixed.placeholder='0 ~ 2147483647';
-      return ()=>{
-        const binding=readCallArgument(arg,source,fixed,name);
-        if(interval&&binding?.literal<0)throw new Error(name+'은 0 이상이어야 합니다.');
-        return binding;
-      };
+      const {fixed,read}=callArgumentEditor(spec,fn,arg,name,source,prior);
+      fixed.dataset.callLiteral=arg.name;row.append(fixed);
+      return read;
     });
     const output=add(add(body,'label','결과를 쓸 상태 · '+types[fn.result]),'select');
     output.id='widget-call-result';states(output,fn.result);
@@ -8451,10 +8487,8 @@ async function editWidgetCall(f,root){
       if(enable.selectedOptions[0]?.disabled||next.value&&test.selectedOptions[0]?.disabled)
         throw Error('현재 함수와 상태에 맞는 조건을 선택하세요.');
       const args=fields.map(read=>read());
-      if(!output.value)throw Error('결과를 쓸 상태를 선택하세요.');
       const outputs=writes.map(read=>read());
-      if(outputs.some(pin=>!pin.state))throw Error('각 출력에 상태를 선택하세요.');
-      if(new Set([output.value,...outputs.map(pin=>pin.state)]).size!==outputs.length+1)throw Error('같은 상태에 여러 결과를 저장할 수 없습니다.');
+      validateCallWrites(output.value,outputs);
       if(deadline&&(deadline.validity.badInput||deadline.value!==''&&(!deadline.validity.valid||!Number.isInteger(deadline.valueAsNumber))))throw Error('취소 요청 시간에 양의 정수 밀리초를 입력하세요.');
       const ms=Math.round(wait.valueAsNumber*1000);
       if(!/^\d+(?:\.\d{1,3})?$/.test(wait.value)||ms>2147483647)throw Error('대기는 0~2147483.647초 사이에서 소수점 아래 세 자리까지 입력하세요.');
@@ -9201,7 +9235,7 @@ function addField(row,name,saved){
     });
     section.append(field.parentUndo);
   }
-  if(saved.type==='reference'){field.referenceOpen=button('확정 참조 열기',()=>openObject(field.saved.value['$ref']));field.referenceOpen.dataset.part='reference-open';section.append(field.referenceOpen)}
+  if(saved.type==='reference'){field.referenceOpen=button('확정 참조 열기',()=>visitCatalogItem(field.saved.value['$ref']));field.referenceOpen.dataset.part='reference-open';section.append(field.referenceOpen)}
   if(saved.type==='compound'&&name!=='$serial-group'&&!name.startsWith('cell:presence:')){
     field.graph=document.createElement('pre');field.graph.className='compound-graph';
     field.graph.style.cssText='max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
@@ -10194,8 +10228,8 @@ function showFunctionSection(row){
   function contractLink(){
     if(source.id!==doc.function&&catalogEntries.has(doc.function)){
       const open=button('함수 선언 열기',async()=>{
-        await openObject(doc.function);
-        const target=windows.get(doc.function);if(target){selectFunctionSection(target,key);focusPanel(target,true)}
+        const target=await visitCatalogItem(doc.function);
+        if(target)selectFunctionSection(target,key);
       });
       open.dataset.documentContract=doc.function;items.push(open);
     }
@@ -13479,12 +13513,14 @@ function mergeFlow(base,mine,live,choose,path='본문'){
   });
 }
 
-async function editComposition(row,focus={}){
+async function editComposition(host,focus={}){
+  const row=host?.source||host;
   const creating=!row,shared=!!row?.sharedFlow,root=uiCatalog?.root,serial=layoutState.serial;
   const active=session,field=row&&graphField(row),graph=field?.saved.graph;
   const current=()=>connected&&canWrite&&session===active&&(creating?
     (focus.seed?focus.current():layoutState.open&&uiCatalog.root===root&&layoutState.serial===serial):
-    documents.get(row.id)===row&&field?.saved.graph===graph&&(!focus.chain||callFinder.body(row.id)===focus.chain));
+    documents.get(row.id)===row&&(!host.source||generalPlacement(host)&&windows.get(host.id)===host&&livePanel(host))&&
+    field?.saved.graph===graph&&(!focus.chain||callFinder.body(row.id)===focus.chain));
   if(!current()||$('chain-editor'))return;
   const dialog=document.createElement('dialog');
   dialog.id='chain-editor';if(shared)dialog.dataset.shared='true';
@@ -15280,10 +15316,12 @@ function renderBlueprint(row,force=false){
     arrangeChildren(ui.documentView,nodes);
     for(const [key,item] of ui.containers)if(!usedContainers.has(key)){item.box.remove();ui.containers.delete(key);}
     ui.documentView.hidden=false;
-    if(embeddedWorkspace&&canWrite&&!row.flowFields&&graph.nodes.some(n=>n.kind==='call')){
-      executionControls(row,ui,callFinder.body(row.id));
+    if(embeddedWorkspace&&canWrite&&graph.nodes.some(n=>n.kind==='call')){
+      const source=row.source||row;
+      executionControls(row,ui,callFinder.body(source.id));
       callFinder.read()?.then(()=>{
-        if(documents.get(row.id)===row&&ui.graph===graph)executionControls(row,ui,callFinder.body(row.id));
+        if(documents.get(source.id)===source&&ui.graph===graph&&(!row.source||windows.get(row.id)===row))
+          executionControls(row,ui,callFinder.body(source.id));
       });
     }
     if(ui.inner&&!ui.inner.valid())ui.inner.clear();
@@ -15944,9 +15982,21 @@ function openWindowPopup(row){
     }
     help.dataset.guideOwner=owner;help.setAttribute('role','menuitem');popup.append(help);
   }
-  for(const [label,action] of [[row.collapsed?'펼치기':'접기',()=>setCollapsed(row,!row.collapsed)],[row.wide?'기본 폭':'넓게',()=>setWide(row,!row.wide)],['창 위치 초기화',()=>{row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout()}],['닫기',()=>hideRow(row)]]){
-    const item=button(label,()=>{closeWindowPopup();action()});item.setAttribute('role','menuitem');popup.append(item);
-    if(row.asTab&&label!=='닫기')item.hidden=true;
+  if(!row.asTab){
+    if(embeddedWorkspace){
+      // There is only one set of size/order commands. A tab has neither
+      // canvas bounds nor a panel stacking order.
+      const order=orderedPanels().filter(placedHere),index=order.indexOf(row);
+      if(index>0)popup.append(row.earlier);
+      if(index>=0&&index+1<order.length)popup.append(row.later);
+      popup.append(row.width);
+    }
+    if(workspaceMode==='floating'){
+      const reset=button('창 위치 초기화',()=>{
+        closeWindowPopup();row.geometry=validGeometry(null,row);applyGeometry(row);sizeCanvas();rememberLayout();
+      });
+      reset.setAttribute('role','menuitem');popup.append(reset);
+    }
   }
   privateViewMenu(row,popup);
   if(row.entry?.kind==='object'&&availableProjectViews().some(view=>view.target===row.id)){
@@ -16033,15 +16083,15 @@ function renderWindowBar(){
   if(embeddedWorkspace)workTabs.render();
 }
 function movePanel(row,delta){
-  const list=orderedPanels().filter(panel=>!embeddedWorkspace||panel.asTab||placedHere(panel)),i=list.indexOf(row),other=list[i+delta];if(!other)return;
+  const list=orderedPanels().filter(panel=>!embeddedWorkspace||placedHere(panel)),i=list.indexOf(row),other=list[i+delta];if(i<0||!other)return;
   [row.order,other.order]=[other.order,row.order];row.card.style.order=row.order;other.card.style.order=other.order;
   renderWindowBar();rememberLayout();
 }
-function showRow(row,keepOrder=false){
+function showRow(row,keepOrder=false,asTab=false){
   if(!row||windows.has(row.id))return;
   if(embeddedWorkspace){
-    row.space=currentSpace;row.asTab=false;row.card.hidden=false;row.parkedScroll=null;
-    row.width.hidden=row.collapse.hidden=false;row.card.classList.remove('document-tab');
+    row.space=currentSpace;row.asTab=asTab;row.card.hidden=false;row.parkedScroll=null;
+    row.width.hidden=row.collapse.hidden=asTab;row.card.classList.toggle('document-tab',asTab);
   }
   if(!keepOrder)row.order=nextPanelOrder++;row.card.style.order=row.order;
   windows.set(row.id,row);$('grid').append(row.card);applyGeometry(row);sizeCanvas();renderRow(row);renderWindowBar();
@@ -16200,7 +16250,7 @@ function renderNavigation(row,edges){
       const navigation=document.createElement('nav');navigation.className='semantic-navigation';navigation.setAttribute('aria-label','선언 관계');
       const caption=document.createElement('small');caption.textContent='선언 관계 (분류 · 상속 · 참조 · 포함 별도)';navigation.append(caption);
       for(const edge of edges){
-        const link=button((relationNames[edge.relationKind]||edge.relationKind)+' · '+shortName(edge.id),()=>openObject(edge.id));
+        const link=button((relationNames[edge.relationKind]||edge.relationKind)+' · '+shortName(edge.id),()=>visitCatalogItem(edge.id));
         link.dataset.relation=edge.relationKind;link.dataset.navId=edge.id;link.title=edge.id;navigation.append(link);
       }
       row.body.append(navigation);
@@ -16310,20 +16360,7 @@ async function loadObject(id,presentationOnly=false){
     if(response.entry){card.dataset.kind=response.entry.kind;const kind=document.createElement('small');kind.className='declaration-kind';kind.textContent=' · '+kindName(response.entry.kind)+(response.entry.ownership==='registered-pack'?' · 읽기 전용 팩':response.entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'')+(response.entry.inherited?' · 상속':'');title.append(kind);addCatalogObject(id,response.entry)}
     if(response.schema){const schemaLabel=document.createElement('small');schemaLabel.className='schema-id';schemaLabel.textContent='스키마 · '+shortName(response.schema);schemaLabel.title=response.schema;title.append(schemaLabel)}
     const row={id,card,order,titleElement:title,snapshotCursor:response.eventCursor,lastEventCursor:response.eventCursor,optionalSchemaVersion:response.optionalSchemaVersion??0,optionalSchema:response.optionalSchema,semanticRetired:response.entry?.kind?.startsWith('retired-')||false,schema:response.schema,entry:response.entry,callCatalog:response.callCatalog||[],kindCatalog:response.kindCatalog||[],fieldCatalog:response.fieldCatalog||[],callInputs:response.callInputs||[],localChoices:response.localChoices||[],fields:new Map(),schemas:new Map((response.schemas||(response.fields["object:new"]?[...schemaEditBootstrap.values()]:[])).map(schema=>[schema.name,schema]))};
-    const header=document.createElement('header');header.className='panel-heading';row.header=header;
-    const actions=document.createElement('div');actions.className='panel-actions';
-    row.panelState=document.createElement('small');row.panelState.className='panel-state';
-    row.body=document.createElement('div');row.body.className='panel-body';row.body.addEventListener('scroll',scheduleLayoutScroll,{passive:true});
-    row.width=button('넓게',()=>setWide(row,!row.wide));
-    row.collapse=button('접기',()=>setCollapsed(row,!row.collapsed));row.collapse.setAttribute('aria-expanded','true');
-    const earlier=button('앞으로',()=>movePanel(row,-1)),later=button('뒤로',()=>movePanel(row,1));
-    earlier.title='작업 창 순서를 앞으로 이동';later.title='작업 창 순서를 뒤로 이동';
-    card.addEventListener('pointerdown',()=>{if(activePanel!==row.id)focusPanel(row)});card.addEventListener('focusin',()=>{if(activePanel!==row.id)focusPanel(row)});
-    bindWindowGesture(header,row,'move');header.append(title,actions,row.panelState);
-    row.menu=button('⋯',()=>openWindowPopup(row));row.menu.title='창 메뉴';row.menu.setAttribute('aria-haspopup','menu');
-    actions.append(earlier,later,row.width,row.collapse,row.menu,button('닫기',()=>hideRow(row)));
-    row.resize=button('',()=>{});row.resize.className='window-resize';row.resize.title='창 크기 조절';row.resize.setAttribute('aria-label','창 크기 조절');bindWindowGesture(row.resize,row,'resize');
-    card.append(header,row.body,row.resize);
+    const actions=mountPanelFrame(row);
     row.properties=document.createElement('div');row.properties.className='property-grid';row.properties.hidden=true;
     const propertyTitle=document.createElement('h4');propertyTitle.textContent='데이터 · 스키마 속성';row.propertyTitle=propertyTitle;row.properties.append(propertyTitle);
     row.body.append(row.properties);
@@ -17717,9 +17754,8 @@ const callFinder=(()=>{
       cache=result;
       // A subsequent catalogue delta may already have invalidated an older
       // in-flight read. Only the winning projection refreshes open call sites.
-      for(const box of document.querySelectorAll('[data-event-call]')){
-        const field=documents.get(box.dataset.eventCall)?.fields.get('Action');
-        if(field?.eventCall&&field.section.contains(box))render(field);
+      for(const field of visibleCallFields()){
+        render(field);refreshViewInstances(field.row);
       }
     }).catch(()=>{}).finally(()=>{if(token===epoch)loading=null});
     return loading;
@@ -17743,8 +17779,8 @@ const callFinder=(()=>{
         const pin=hit.pin,valid=()=>active===session&&token===epoch&&allowed()&&present(pin.id)&&!layoutState.open;
         const now=await scriptIndex();
         if(!valid()||now.revision!==hit.revision||!now.pins.some(p=>p.id===pin.id&&p.field===pin.field&&p.version===pin.version))return status(failed);
-        await openObject(pin.id,true);
-        const row=documents.get(pin.id),field=row?.fields.get(pin.field);
+        const row=await visitCatalogItem(pin.id,{valid,accept:r=>!r.source&&r.fields.get(pin.field)?.saved.version===pin.version});
+        const field=row?.fields.get(pin.field);
         if(!valid()||!field?.bindingForm||field.removed||field.reconnectBlocked||field.saved.version!==pin.version||!row.blueprintUI)
           return status(failed);
         focusPanel(row,true);
@@ -17775,18 +17811,22 @@ const callFinder=(()=>{
              x.c.version===c.version&&x.c.label===c.label&&sameWidgetCall(x.c.binding,c.binding)))return status(failed);
       }
       if(hit.graph)return revealExecution(hit.graph,hit.cell.id);
-      await openObject(c.id);
-      const field=windows.get(c.id)?.fields.get('Action');
-      if(active!==session||!allowed()||!present(c.id)||!field||field.saved.version!==c.version||
-         !sameWidgetCall(field.saved.value,c.binding)||field.removed||field.reconnectBlocked)return status(failed);
-      focusPanel(field.row,true);
+      const current=()=>active===session&&allowed()&&present(c.id)&&!layoutState.open&&layoutState.serial===serial;
+      const row=await visitCatalogItem(c.id,{valid:current,accept:r=>{
+        const f=(r.source||r).fields.get('Action');
+        return !!documentUnit(r,'Action')&&f.saved.version===c.version&&sameWidgetCall(f.saved.value,c.binding);
+      }});
+      if(!current()||!row)return status(failed);
+      const field=(row.source||row).fields.get('Action'),unit=documentUnit(row,'Action');
+      if(!unit||field.saved.version!==c.version||!sameWidgetCall(field.saved.value,c.binding))return status(failed);
       field.eventCall?.refresh();
-      field.section.scrollIntoView({block:'center',inline:'nearest'});
+      if(row.source)field.eventCall?.present(row,unit);
+      unit.section.scrollIntoView({block:'center',inline:'nearest'});
       const query=finderFold(term),binding=draftCandidate(field);
       const matches=(binding?.arguments??[]).filter(a=>finderFold(a.name)===query||
         a.source&&hit.spec.states.some(s=>s.id===a.source&&(finderFold(s.name)===query||finderFold(s.id)===query)));
-      const pin=matches.length===1&&[...field.section.querySelectorAll('[data-input-pin]')].find(el=>el.dataset.inputPin===matches[0].name);
-      (pin||field.input).focus({preventScroll:true});
+      const pin=matches.length===1&&[...unit.section.querySelectorAll('[data-input-pin]')].find(el=>el.dataset.inputPin===matches[0].name);
+      (pin||unit.input).focus({preventScroll:true});
     }catch{status(failed)}
   }
   function append(host,id,term,own){
@@ -18421,7 +18461,7 @@ async function reopenPlacement(target,id){
   if(canMirror(source))return mountPresentation(source,null,id);
 }
 function notePlacementAccess(row){
-  if(!embeddedWorkspace||changingSpace||restoring||!row||(!row.propertyPlacement&&!allowsPlacement(row.entry)))return;
+  if(!embeddedWorkspace||changingSpace||restoring||!row||(!generalPlacement(row)&&!allowsPlacement(row.entry)))return;
   row.access=1+Math.max(0,...[...windows.values()].map(other=>other.access||0));
 }
 // Home may list titles in this open editor. Do not export field values or credentials.
@@ -18647,19 +18687,54 @@ async function checkHomePackEntry(project,owner,id){
 }
 async function openHomePackEntry(project,owner,id){
   if(!editablePackEntry(project,owner,catalogEntries.get(id)))return;
-  if(windows.has(id))visitCatalogItem(id);
-  else await openObject(id);
+  return visitCatalogItem(id,{valid:()=>editablePackEntry(project,owner,catalogEntries.get(id))});
 }
-function visitCatalogItem(id){
-  let row=windows.get(id);
-  if(embeddedWorkspace)for(const other of viewInstances.values())
-    if(other.propertyPlacement&&other.source.id===id&&(!row||(row.access||0)<(other.access||0)))row=other;
-  if(!row){openObject(id);return}
-  if(!embeddedWorkspace||row.asTab||workspaceMode!=='floating'){focusPanel(row,true);return}
+// v923 content-navigation: ordinary visits resolve a logical document to
+// its last used location. Only explicit placement creates a second host.
+// A filtered personal or pack View is not a general object editor.
+function generalPlacement(row){
+  return row.propertyPlacement&&!row.helper;
+}
+function documentUnit(row,name){
+  const field=(row.source||row).fields.get(name);
+  const unit=row.source?row.mirrors?.get(name):field;
+  if(!field||field.removed||field.reconnectBlocked||!unit||row.source&&unit.field!==field||
+     !row.card.contains(unit.section)||unit.section.hidden)return;
+  return unit;
+}
+function latestLocation(source,accept){
+  let best;
+  for(const row of windows.values()){
+    if(row!==source&&(!generalPlacement(row)||row.source!==source))continue;
+    if(!accept(row))continue;
+    if(!best||(row.access||0)>(best.access||0)||
+       (row.access||0)===(best.access||0)&&row.id===documentTab)best=row;
+  }
+  return best;
+}
+async function visitCatalogItem(id,{accept=()=>true,valid=()=>true}={}){
+  if(!embeddedWorkspace){await openObject(id);return windows.get(id)}
+  const active=session,space=currentSpace,tab=documentTab;
+  const current=()=>connected&&homeActive&&session===active&&catalogEntries.has(id)&&valid();
+  if(!current())return;
+  if(!documents.has(id)){
+    await openObject(id,true);
+    if(!current()||space!==currentSpace||tab!==documentTab)return;
+  }
+  const source=documents.get(id);
+  if(!source||source.deleted||source.reconnectBlocked)return;
+  const row=latestLocation(source,accept);
+  if(!row){
+    if(windows.has(id)||!accept(source))return;
+    if($('workspace-surface').hidden)showPanels();
+    showRow(source,true,!!tab||compactWorkspace.matches);
+    pruneCache();
+    return source;
+  }
   if($('workspace-surface').hidden)showPanels();
-  focusPanel(row);
-  if(row.collapsed)setCollapsed(row,false);
-  deskCamera.reveal([row],false);
+  focusPanel(row,true);
+  if(!row.asTab&&workspaceMode==='floating')deskCamera.reveal([row],false);
+  return row;
 }
 function bindObjectPlacement(open,id,{sheetOnly=false,finder=null}={}){
   let suppressClick=false;
@@ -19306,17 +19381,42 @@ async function openViewInstance(viewId,restoredId=null,opening=false){
 function mountPanelFrame(row){
   const {card}=row;
   const header=document.createElement('header');header.className='panel-heading';row.header=header;
-  const title=document.createElement('h3');row.title=title;row.titleElement=title;title.textContent=row.viewTitle;
+  if(!row.titleElement){
+    row.title=row.titleElement=document.createElement('h3');
+    row.title.textContent=row.viewTitle;
+  }
   const actions=document.createElement('div');actions.className='panel-actions';
   row.panelState=document.createElement('small');row.panelState.className='panel-state';
   row.body=document.createElement('div');row.body.className='panel-body';row.body.addEventListener('scroll',scheduleLayoutScroll,{passive:true});
-  row.width=button('넓게',()=>setWide(row,!row.wide));row.collapse=button('접기',()=>setCollapsed(row,!row.collapsed));row.collapse.setAttribute('aria-expanded','true');
-  row.menu=button('⋯',()=>openWindowPopup(row));row.menu.setAttribute('aria-haspopup','menu');
-  actions.append(button('앞으로',()=>movePanel(row,-1)),button('뒤로',()=>movePanel(row,1)),row.width,row.collapse,row.menu,button('닫기',()=>hideRow(row)));
-  header.append(title,actions,row.panelState);bindWindowGesture(header,row,'move');
+  function arrangement(label,action){
+    const command=button(label,()=>{
+      if(windows.get(row.id)!==row||row.asTab)return;
+      closeWindowPopup();action();
+    });
+    if(embeddedWorkspace)command.setAttribute('role','menuitem');
+    else actions.append(command);
+    return command;
+  }
+  row.earlier=arrangement('앞으로',()=>movePanel(row,-1));row.earlier.title='작업 창 순서를 앞으로 이동';
+  row.later=arrangement('뒤로',()=>movePanel(row,1));row.later.title='작업 창 순서를 뒤로 이동';
+  row.width=arrangement('넓게',()=>{
+    setWide(row,!row.wide);
+    if(embeddedWorkspace&&row.wide&&workspaceMode==='floating')
+      row.card.scrollIntoView({block:'nearest',inline:'nearest'});
+  });
+  row.collapse=button('접기',()=>setCollapsed(row,!row.collapsed));row.collapse.setAttribute('aria-expanded','true');
+  row.menu=button('⋯',()=>openWindowPopup(row));row.menu.title='창 메뉴';row.menu.setAttribute('aria-haspopup','menu');
+  actions.append(row.collapse,row.menu,button('닫기',()=>hideRow(row)));
+  header.oncontextmenu=event=>{
+    if(event.target.closest('button,input,textarea,select,a,[contenteditable]'))return;
+    event.preventDefault();event.stopPropagation();openWindowPopup(row);
+  };
+  header.append(row.titleElement,actions,row.panelState);bindWindowGesture(header,row,'move');
   card.addEventListener('pointerdown',()=>{if(activePanel!==row.id)focusPanel(row)});card.addEventListener('focusin',()=>{if(activePanel!==row.id)focusPanel(row)});
   row.resize=button('',()=>{});row.resize.className='window-resize';row.resize.setAttribute('aria-label','창 크기 조절');bindWindowGesture(row.resize,row,'resize');
+  row.resize.title='창 크기 조절';
   card.append(header,row.body,row.resize);
+  return actions;
 }
 // Owner-only renderer for a validated session declaration. No control values
 // or window IDs are posted to the helper. Its Action works without a window.
@@ -19571,6 +19671,7 @@ function renderViewInstance(row){
       section.append(state);(cell?row.nativeFields:row.properties).append(section);mirror={name:field.name,field,section,input,confirmed,state,actions,typedMirror,still};row.mirrors.set(field.name,mirror);if(cell)row.blueprintNeedsLayout=true;
     }
     const {section,input,confirmed,state,actions}=mirror;
+    if(generalPlacement(row))field.eventCall?.present(row,mirror);
     if(mirror.still)syncSourceButton(field,mirror.still);
     section.dataset.dirty=String(field.dirty);
     if(input){
@@ -19991,17 +20092,25 @@ function renderFunctionDocument(row){
   const signature=document.createElement('code');signature.textContent=doc.signature;box.append(signature);
   const labels=catalogEntries.get(doc.function)?.pinPresentation;
   const types=document.createElement('p');types.textContent='입력: '+(doc.inputs||[]).map(p=>[p.mode,p.type,p.name].filter(Boolean).join(' ')+(Object.hasOwn(labels?.argumentNames||{},p.name)?' ('+labels.argumentNames[p.name]+')':'')).join(', ')+' · 반환: '+doc.returnType+(doc.returnType!=='void'&&labels?' ('+labels.returnName+')':'');box.append(types);
-  for(const id of new Set([doc.function,doc.provider,doc.implementation].filter(Boolean)))if(id!==row.id)box.append(button(shortName(id)+' 열기',()=>openObject(id)));
+  for(const id of new Set([doc.function,doc.provider,doc.implementation].filter(Boolean)))if(id!==(row.source||row).id)box.append(button(shortName(id)+' 열기',()=>visitCatalogItem(id)));
   const variants=document.createElement('p');variants.textContent=(doc.variants||[]).map(v=>v.target+' · '+v.sourceKind+(v.owner&&v.owner!==(doc.implementation||doc.provider)?' · 상속 '+shortName(v.owner):'')).join(' / ')||'표시할 구현 없음';box.append(variants);
   const implementation=doc.implementation||doc.provider;
   if(implementation)for(const variant of doc.variants||[])if(['blueprint','csharp'].includes(variant.sourceKind)){
     const edit=button(variant.target+' · '+(variant.sourceKind==='blueprint'?'논리 코드 편집':'네이티브 코드 편집'),async()=>{
       const nativeOwner=variant.owner||implementation, scopeId=nativeOwner+"#blueprint-"+variant.target;
       const owner=variant.sourceKind==="blueprint"&&catalogEntries.has(scopeId)?scopeId:nativeOwner;
-      await openObject(owner);const target=documents.get(owner);if(!target)return;
-      focusPanel(target,true);selectFunctionSection(target,'flow');
-      if(variant.sourceKind==='blueprint'&&graphField(target)){setBlueprintMode(target,'cells');target.blueprintUI?.toolbar.scrollIntoView({block:'nearest'});}
-      else{const field=target.fields.get('body:'+variant.target);if(field){field.section.scrollIntoView({block:'nearest'});if(!field.input.disabled)field.input.focus()}}
+      const graph=variant.sourceKind==='blueprint',name='body:'+variant.target;
+      const target=await visitCatalogItem(owner,{valid:()=>box.contains(edit)&&edit.isConnected&&
+        (row.source||row).entry?.document===doc,accept:r=>!r.source||(graph?!!r.flowFields:!!documentUnit(r,name))});
+      if(!target)return;
+      selectFunctionSection(target,'flow');
+      if(graph&&graphField(target.source||target)){
+        if(!target.source)setBlueprintMode(target,'cells');
+        target.blueprintUI?.toolbar.scrollIntoView({block:'nearest'});
+      }else{
+        const field=documentUnit(target,name);
+        if(field){field.section.scrollIntoView({block:'nearest'});if(!field.input.disabled)field.input.focus()}
+      }
     });edit.dataset.openImplementation=variant.target;edit.dataset.bodyOwner=variant.owner||implementation;box.append(edit);
   }
   const projection=document.createElement('section');projection.className='public-projection';
@@ -20472,11 +20581,12 @@ function handle(event){
   if(event.kind==='committed'||event.kind.endsWith('-committed')||['catalog-entry','object-removed','navigation-updated','scope-refresh','schema-updated'].includes(event.kind)){
     markMapStale();callFinder.invalidate();
     queueMicrotask(()=>{
-      for(const box of document.querySelectorAll('[data-event-call]'))
-        documents.get(box.dataset.eventCall)?.fields.get('Action')?.eventCall?.refresh();
-      const open=[...windows.values()].filter(r=>r.blueprintUI?.chain&&!r.flowFields&&r.blueprintUI.graph?.nodes.some(n=>n.kind==='call'));
+      for(const field of visibleCallFields()){
+        field.eventCall.refresh();refreshViewInstances(field.row);
+      }
+      const open=[...windows.values()].filter(r=>r.blueprintUI?.chain&&r.blueprintUI.graph?.nodes.some(n=>n.kind==='call'));
       if(open.length)Promise.resolve(callFinder.read()).then(()=>{
-        for(const row of open)if(documents.get(row.id)===row)executionControls(row,row.blueprintUI,callFinder.body(row.id));
+        for(const row of open)if(windows.get(row.id)===row)executionControls(row,row.blueprintUI,callFinder.body((row.source||row).id));
       });
     });
     if($('catalog-search').value.trim())queueMicrotask(applyCatalogFilter);
@@ -33981,12 +34091,7 @@ const deskFind=(()=>{
     if(name.startsWith('$'))return '정의';
     return name;
   }
-  function parts(row,field){
-    const mirror=row.source?row.mirrors?.get(field.name):null;
-    const unit=row.source?mirror:field;
-    if(field.removed||field.reconnectBlocked||!unit||!row.card.contains(unit.section)||unit.section.hidden)return;
-    return unit;
-  }
+  function parts(row,field){return documentUnit(row,field.name)}
   function searchable(field){
     return field.type==='source'&&/^(body:|node:|node-helper:)/.test(field.name)||
       !field.name.startsWith('$')&&['int','long','float','double','bool','string','enum','reference'].includes(field.type);
@@ -34415,12 +34520,9 @@ const deskFind=(()=>{
       }
       let row=item.row;
       if(!row){
-        await openObject(item.id,true);
-        if(!valid()||!permitted(item.id)||!assigned())return false;
-        const doc=documents.get(item.id);
-        if(!doc||doc.deleted||doc.reconnectBlocked)return false;
-        if(!windows.has(item.id))showRow(doc);
-        row=windows.get(item.id);
+        const current=()=>valid()&&permitted(item.id)&&assigned();
+        row=await visitCatalogItem(item.id,{valid:current,accept:r=>!item.field||!!documentUnit(r,item.field)});
+        if(!current())return false;
       }
       if(!row||!live(row))return false;
       focusPanel(row,true);

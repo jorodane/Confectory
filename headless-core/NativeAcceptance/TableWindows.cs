@@ -227,7 +227,8 @@ sealed partial class Scenarios
             await p.Fill(Score(2,right),"2");
             await p.Click(Sort(2));
             await p.Click(Part(2,"[data-sheet-flip]"));
-            await p.Click(In("[..."+Sheet(2)+".querySelectorAll('header button')].find(b=>b.textContent==='넓게')"));
+            await p.Click(In(Sheet(2)+".querySelector('header button[aria-haspopup=menu]')"));
+            await p.Click(In("[...document.querySelectorAll('#window-popup [role=menuitem]')].find(b=>b.textContent==='넓게')"));
             await p.Wait(FlipHead(left)+".cellIndex===1&&"+FlipHead(right)+".cellIndex===2");
             await p.ProjectPointer(Source(2),Part(2,"[data-sheet-member='"+right+"'][data-table-field=Score] [data-table-fill]"),cancel:true);
             await p.Wait(Flipped(right)+".value==='2'&&"+Score(1,left)+".value==='71'&&!"+Part(2,".sheet-fill-target"));

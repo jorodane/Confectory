@@ -218,13 +218,29 @@ sealed partial class Scenarios
         await Binding(2);
         if(extraPacks){
             await p.Click(Find("#layout-close"));
+            await p.Viewport(1440,1020);
             await p.Fill(Find("#catalog-search"),"획득");
             var opener=Find("#browse-list [data-browse-id='"+gainId+"']");
-            await p.Wait(opener);await p.Click(opener);
+            await FlowPointer(p,Find("#catalog-search"),"search catalogue");
+            await FlowPointer(p,opener,"open event document");
             var cell=Find("[data-event-call='"+gainId+"']");
             var pin=cell+".querySelector('[data-input-pin=step]')";
             await p.Wait(cell+"?.getClientRects().length&&"+pin+"?.textContent.includes('2')");
-            await p.Click(pin);
+            // Place a second copy exclusively through Finder. Returning by
+            // a call hit must keep that location, including when it is a tab.
+            await p.ProjectPointer(opener,Find("#workspace-surface"),destinationY:31);
+            const string placed="[data-property-placement] ";
+            string copy=Find(placed+"[data-event-call='"+gainId+"'] [data-input-pin=step]");
+            string menu=Find(placed+".panel-actions [aria-haspopup=menu]");
+            await p.Wait(copy+"?.textContent.includes('2')");
+            await FlowPointer(p,menu,"placed document menu");
+            await FlowPointer(p,Find("#window-popup [data-location=tab]"),"placed document tab");
+            await p.Wait(Inside("windows.get(documentTab)?.source===documents.get("+J(gainId)+")"));
+            await p.Fill(Find("#catalog-search"),"step");
+            await p.Wait(opener+"?.textContent.includes('획득')");
+            await FlowPointer(p,opener,"return to call in tab");
+            await p.Wait(Inside("document.activeElement===document.querySelector('[data-property-placement] [data-input-pin=step]')"));
+            await FlowPointer(p,copy,"placed event input");
             var literal=Find("dialog[data-call-port=step] input");
             await p.Wait(literal+"?.value==='2'");
             await FlowPointer(p,literal,"event literal");
@@ -233,10 +249,18 @@ sealed partial class Scenarios
             That((await p.Eval(Inside("!document.querySelector('dialog[data-call-port]')")))!.GetValue<bool>(),"Port refused "+await p.Eval(Inside("document.querySelector('dialog[data-call-port] output')?.textContent")));
             await p.Wait(pin+".textContent.includes('3')");
             await Binding(2);
-            var save=Inside("[...document.querySelector('[data-event-call=\\\""+gainId+"\\\"]').closest('.field').querySelectorAll('button')].find(b=>b.textContent==='저장')");
-            await p.Click(save);
+            await p.Wait(copy+".textContent.includes('3')");
+            That(Frames(store).Count==3,"Switching host saved an event");
+            var save=Find(placed+"[data-mirror-field=Action] [data-mirror-action=save]");
+            await FlowPointer(p,save,"save placed draft");
             await p.Wait(model+".info.revision===4");
             await Binding(3);
+            await FlowPointer(p,menu,"return to canvas");
+            await FlowPointer(p,Find("#window-popup [data-location=place]"),"place document");
+            await p.Wait(Inside("!documentTab&&document.querySelectorAll('[data-event-call=\\\""+gainId+"\\\"] [data-input-pin=step]').length===2"));
+            await FlowPointer(p,Find(placed+".panel-actions button:last-child"),"close second placement");
+            await p.Wait(Inside("!document.querySelector('[data-property-placement]')"));
+            await p.Fill(Find("#catalog-search"),"획득");
             Console.WriteLine("CELL confirmed caller > step pin > draft, user Save, MCP reads 3");
         }else{await Change(4);await p.Click(Find("#layout-close"));}
         await Propose(before,1,4,true);

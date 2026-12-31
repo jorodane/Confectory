@@ -69,7 +69,7 @@ sealed partial class Scenarios
             await p.Wait("!document.querySelector('#window-popup').hidden&&popupOwner?.id==="+J(obj));
             That((await p.Eval("(()=>{const e=document.querySelector('#window-popup'),b=e.getBoundingClientRect();return e.contains(document.elementFromPoint(b.left+10,b.top+10))})()"))!.GetValue<bool>(),"Popup obscured by active panel");
             await p.Escape();await p.Wait("document.querySelector('#window-popup').hidden");
-            await p.PointerClick(Row(obj)+".menu");await p.PointerClick("Array.from(document.querySelectorAll('#window-popup [role=menuitem]')).find(item=>item.textContent==='접기')");
+            await p.PointerClick(Row(obj)+".collapse");
             await p.Wait(Row(obj)+".collapsed&&document.querySelector('#window-popup').hidden");
             await p.PointerClick(Tab(obj));await p.Wait("!"+Row(obj)+".collapsed");
             savedGeometry=(await p.Eval("JSON.stringify("+Row(obj)+".geometry)")).S();
