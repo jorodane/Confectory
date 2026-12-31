@@ -226,6 +226,15 @@ sealed partial class Scenarios
             var cell=Find("[data-event-call='"+gainId+"']");
             var pin=cell+".querySelector('[data-input-pin=step]')";
             await p.Wait(cell+"?.getClientRects().length&&"+pin+"?.textContent.includes('2')");
+            // Earlier visits can leave other drafts above the tab. Use the
+            // title menu in stacking order, retaining each document and draft.
+            var floating=await p.Eval(Inside("[...windows.values()].filter(r=>r.detached&&livePanel(r)).sort((a,b)=>b.z-a.z).map(r=>r.id)"));
+            foreach(var panel in floating!.AsArray()){
+                string window="windows.get("+J(panel.S())+")";
+                await FlowPointer(p,Inside(window+".menu"),"floating document menu");
+                await FlowPointer(p,Find("#window-popup [data-location=place]"),"place document on canvas");
+                await p.Wait(Inside("!documentTab&&placedHere("+window+")"));
+            }
             // Place a second copy exclusively through Finder. Returning by
             // a call hit must keep that location, including when it is a tab.
             await p.ProjectPointer(opener,Find("#workspace-surface"),destinationY:31);
@@ -236,7 +245,7 @@ sealed partial class Scenarios
             await FlowPointer(p,menu,"placed document menu");
             await FlowPointer(p,Find("#window-popup [data-location=tab]"),"placed document tab");
             await p.Wait(Inside("windows.get(documentTab)?.source===documents.get("+J(gainId)+")"));
-            await p.Fill(Find("#catalog-search"),"step");
+            await p.Fill(Find("#catalog-search"),"Step");
             await p.Wait(opener+"?.textContent.includes('획득')");
             await FlowPointer(p,opener,"return to call in tab");
             await p.Wait(Inside("document.activeElement===document.querySelector('[data-property-placement] [data-input-pin=step]')"));
@@ -250,6 +259,14 @@ sealed partial class Scenarios
             await p.Wait(pin+".textContent.includes('3')");
             await Binding(2);
             await p.Wait(copy+".textContent.includes('3')");
+            // Dragging from a document detaches the existing editor. Its
+            // draft and command target must survive the trip to the canvas.
+            var activeTab=Find(".space-slot [data-document=true][aria-current=true]");
+            await p.ProjectPointer(activeTab,Find("#workspace-surface"),cancel:true,destinationY:31);
+            await p.Wait(Inside("!!documentTab&&!document.querySelector('#floating-windows .window')"));
+            await p.ProjectPointer(activeTab,Find("#workspace-surface"),destinationY:31);
+            await p.Wait(Inside("!documentTab&&document.querySelector('#floating-windows [data-property-placement] [data-input-pin=step]')?.textContent.includes('3')"));
+            await Binding(2);
             That(Frames(store).Count==3,"Switching host saved an event");
             var save=Find(placed+"[data-mirror-field=Action] [data-mirror-action=save]");
             await FlowPointer(p,save,"save placed draft");
@@ -272,6 +289,9 @@ sealed partial class Scenarios
         await review(task,true);await Binding(3);
         await p.Click("document.getElementById('worker-approve')");await p.Wait(model+".info.revision===5");
         await Binding(4);
+        // Home's revision and the editor's subscription advance independently.
+        // Observe the approved value in the actual document before Undo.
+        if(extraPacks)await p.Wait(Find("[data-event-call='"+gainId+"'] [data-input-pin=step]")+"?.textContent.includes('4')");
         await p.Click(Find("#history-toggle"));await p.Wait(Find("[data-call-undo='5']"));await p.Click(Find("[data-call-undo='5']"));
         await p.Wait(model+".info.revision===6");await Binding(3);
         That(Frames(store).Skip(1).All(x=>x.Commit["Changes"]!.AsArray().Single()!["Target"]!["ObjectId"].S()==gainId)&&

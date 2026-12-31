@@ -266,14 +266,21 @@ sealed partial class Scenarios
                 await p.Fill(Workbench("document.querySelector('#catalog-search')"),subject.Split("::")[1]);
                 string link="document.querySelector("+J("[data-browse-id='"+subject+"']")+")";
                 await p.Wait(Workbench(link+"?.getClientRects().length>0"));
-                await p.Click(Workbench(link));await p.Wait(Workbench("activePanel==="+J(subject)));
+                await FlowPointer(p,Workbench(link),"open Finder result");await p.Wait(Workbench("activePanel==="+J(subject)));
             }
+            if((await p.Eval(Workbench("document.querySelector('#finder').hidden")))!.GetValue<bool>())
+                await FlowPointer(p,Workbench("document.querySelector('#finder-toggle')"),"expand Finder from the studio");
             await p.Wait(Workbench("document.querySelector('#finder-areas')?.getClientRects().length>0"));
             That((await p.Eval(Workbench("!document.querySelector('#token').getClientRects().length")))!.GetValue<bool>(),"Home displayed session controls");
             await FindAndOpen(graph);await FindAndOpen(obj);
-            await p.Click(Workbench("document.querySelector('#visit-back')"));
+            // A real pointer visits the Finder between documents in both directions.
+            await FlowPointer(p,Workbench("document.querySelector('#visit-back')"),"visit back");
+            await p.Wait(Workbench("visits[visitIndex]?.surface==='finder'&&!document.querySelector('#finder').hidden"));
+            await FlowPointer(p,Workbench("document.querySelector('#visit-back')"),"visit back");
             await p.Wait(Workbench("activePanel==="+J(graph)));
-            await p.Click(Workbench("document.querySelector('#visit-forward')"));
+            await FlowPointer(p,Workbench("document.querySelector('#visit-forward')"),"visit forward");
+            await p.Wait(Workbench("visits[visitIndex]?.surface==='finder'&&!document.querySelector('#finder').hidden"));
+            await FlowPointer(p,Workbench("document.querySelector('#visit-forward')"),"visit forward");
             await p.Wait(Workbench("activePanel==="+J(obj)+"&&windows.size===2"));
             await p.Click(Workbench("document.querySelector('#finder-toggle')"));
             await p.Wait(Workbench("document.querySelector('#finder').hidden"));

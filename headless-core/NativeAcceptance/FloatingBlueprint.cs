@@ -22,6 +22,12 @@ sealed partial class Scenarios
             await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
             await q.Viewport(1600,1000);
             const string surface="document.querySelector('#workspace-surface')";
+            // Fresh participants can start in the 3D room when its pack is installed.
+            foreach(var page in new[]{p,q,r}){
+                if((await page.Eval(surface+".hidden"))!.GetValue<bool>())
+                    await page.PointerClick("document.querySelector('#office-panels')");
+                await page.Wait("!"+surface+".hidden");
+            }
             string entry="document.querySelector("+J("[data-browse-id=\""+obj+"\"]")+")";
             await q.Fill("document.querySelector('#catalog-search')","Anchorone");
             await q.Wait(entry+"!==null");

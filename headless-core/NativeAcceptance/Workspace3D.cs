@@ -610,7 +610,8 @@ sealed partial class Scenarios
         }
         async Task Tracked(string worker)
         {
-            await p.Wait(E(active+"&&document.querySelector('.office-radial-name')?.textContent.includes("+J(Label(worker))+")"));
+            var currentLabel=E("officeSource().helpers.flatMap(h=>h.workers).find(w=>w.id==="+J(worker)+")?.label");
+            await p.Wait(E(active)+"&&"+Q(".office-radial-name")+"?.textContent.includes("+currentLabel+")");
             await p.Wait(Q(follow)+"?.getAttribute('aria-pressed')==='true'&&"+Q(follow)+".getAnimations().every(a=>a.playState==='finished')");
             // Actor labels have the full native ID. Their projected x must track
             // the centre of the viewport, independently of room or activity.
@@ -676,7 +677,9 @@ sealed partial class Scenarios
         var before=(await p.Eval(E(camera))).S();
         await p.Eval("priorHit.click()");await p.Wait(E("!"+active));
         That((await p.Eval(E(camera))).S()==before,"Retired worker result moved camera");
-        await p.Escape();await Search(Label(first));await Click(result);await Tracked(first);
+        // The surviving worker can also be renumbered by the new observation.
+        // Find its original assignment and check the live label and native ID.
+        await p.Escape();await Search("Anchorone");await Click(result);await Tracked(first);
         await Command("close");
         await p.Wait(E("!"+active+"&&!document.querySelector('.office-worker-label')"));
         await p.Click(Home("#helper-panel-close"));await Search("");

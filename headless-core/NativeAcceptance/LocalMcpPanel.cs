@@ -138,7 +138,12 @@ sealed partial class Scenarios
             var p=await browser.NewPage(host.Url);
             await p.Fill(UI("home-token"),host.Token);await p.Click(UI("home-connect"));await p.Wait("!"+UI("catalog")+".hidden");
             await p.Click("document.querySelector('#project-list [data-open-project=shared]')");
-            await p.Wait(model+"?.ready===true");await p.Fill(UI("run-target"),target);return p;
+            await p.Wait(model+"?.ready===true");await p.Fill(UI("run-target"),target);
+            // The display pack can be present on a fresh desktop or after
+            // another acceptance section. Enter the panel through its UI.
+            if(!(await p.Eval(Inside(UI("office-host")+".hidden")))!.GetValue<bool>())
+                await p.Click(Inside(UI("office-panels")));
+            return p;
         }
         List<string> observedJobs=[];
         Task<string> Job(HomeHost host,Page p,string kind)=>VerifyJob(host,p,kind,false);
@@ -2553,19 +2558,21 @@ sealed partial class Scenarios
                     await p.Click(UI("mcp-toggle"));
                     Console.WriteLine("DISCOVERY restart read-only, preview refused, grant revoked");
                 }
-                // The player-facing caption is enough to find the saved literal.
+                // Search by the parameter and follow its caller, independently of the initial workspace.
                 string gain=Inside("[...document.querySelectorAll('#browse-list .browse-open')].find(b=>b.textContent.includes('획득')&&b.textContent.includes('Enter'))");
                 string step=LayoutElement("dialog[data-call-port=step] input");
                 string action=Page.State(gainId,"Action");
                 async Task FindStep(int expected){
-                    await p.Fill(Inside(UI("catalog-search")),"획득");
+                    if((await p.Eval(Inside(UI("finder")+".hidden")))!.GetValue<bool>())
+                        await p.Click(Inside(UI("finder-toggle")));
+                    await p.Fill(Inside(UI("catalog-search")),"Step");
                     await p.Wait(gain+"?.textContent.includes('step = "+expected+"')");
                     await p.Click(gain);
                     await p.Click(LayoutElement("[data-event-call='"+gainId+"'] [data-input-pin=step]"));
                     await p.Wait(step+"?.value==='"+expected+"'&&"+Inside("!layoutState.open"));
                 }
                 await FindStep(3);
-                Console.WriteLine("LITERAL restart via Browser > 획득 > step = 3, no layout or catalog ID entry");
+                Console.WriteLine("LITERAL restart via Browser > Step > 획득 > step = 3, no layout or catalog ID entry");
                 await p.Click(LayoutElement("dialog[data-call-port=step] button:first-of-type"));
                 await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
                 if(extractFlow){

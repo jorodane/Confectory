@@ -109,11 +109,11 @@ input,button,select{font:inherit;padding:.45rem} button{margin:.25rem}
 .window{border:1px solid #658293;border-radius:.5rem;padding:1rem;background:#21333e}
 #workspace-surface[data-mode="floating"]{height:clamp(460px,75vh,900px);overflow:auto;position:relative;border:1px solid #415d69;border-radius:.55rem;background:#14232b}
 #workspace-surface[data-mode="floating"] #grid{display:block;position:relative;min-width:100%;min-height:100%;isolation:isolate}
-#workspace-surface[data-mode="floating"] .window{position:absolute;display:flex;flex-direction:column;min-width:320px;padding:.65rem;box-shadow:0 8px 26px #0006;overflow:hidden}
-#workspace-surface[data-mode="floating"] .window[data-collapsed="true"]{height:auto!important}
-#workspace-surface[data-mode="floating"] .panel-heading{flex-shrink:0;cursor:move;touch-action:none;user-select:none;min-height:2rem;max-height:14rem;overflow:auto}
-#workspace-surface[data-mode="floating"] .panel-body{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
-#workspace-surface[data-mode="floating"] .window-resize{display:block;position:absolute;right:0;bottom:0;width:24px;height:24px;border:0;background:linear-gradient(135deg,transparent 45%,#92ddc9 47%,transparent 53%,#92ddc9 55%,transparent 61%);cursor:nwse-resize;touch-action:none;margin:0;padding:0}
+:is(#workspace-surface[data-mode="floating"],#floating-windows) .window{position:absolute;display:flex;flex-direction:column;min-width:320px;padding:.65rem;box-shadow:0 8px 26px #0006;overflow:hidden}
+:is(#workspace-surface[data-mode="floating"],#floating-windows) .window[data-collapsed="true"]{height:auto!important}
+:is(#workspace-surface[data-mode="floating"],#floating-windows) .panel-heading{flex-shrink:0;cursor:move;touch-action:none;user-select:none;min-height:2rem;max-height:14rem;overflow:auto}
+:is(#workspace-surface[data-mode="floating"],#floating-windows) .panel-body{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain}
+:is(#workspace-surface[data-mode="floating"],#floating-windows) .window-resize{display:block;position:absolute;right:0;bottom:0;width:24px;height:24px;border:0;background:linear-gradient(135deg,transparent 45%,#92ddc9 47%,transparent 53%,#92ddc9 55%,transparent 61%);cursor:nwse-resize;touch-action:none;margin:0;padding:0}
 .window-resize{display:none}
 .window[data-collapsed="true"] .window-resize{display:none!important}
 #workspace-surface[data-mode="floating"] .window[data-active="true"] .panel-heading{background:#294653;border-radius:.3rem}
@@ -296,6 +296,7 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 #table-fill-input{min-width:12rem;max-width:100%;font-family:monospace}
 #semantic-map{border:1px solid #658293;border-radius:.45rem;background:#182b35;padding:.55rem;margin:.5rem 0}
 #office-host{position:relative;height:clamp(360px,65vh,760px);min-width:0;border:1px solid #658293;border-radius:.45rem;background:#171c20;overflow:hidden}
+.workbench #office-host{flex:1 0 min(360px,100%);height:auto;border:0;border-radius:0}
 #office-host>header{height:38px;display:flex;align-items:center;gap:.4rem;padding:0 .4rem}
 #office-host[data-office-status=loading]{min-height:180px}
 #office-host>header{overflow-x:auto;white-space:nowrap}
@@ -453,8 +454,6 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 #workbench-toolbar,#workbench-tools,#finder-areas{display:flex;align-items:center;gap:4px}
 #workbench-toolbar,#workbench-tools{background:#1e1e1e;border-bottom:1px solid var(--edge);padding:4px 8px;flex:none;white-space:nowrap;overflow:auto;scrollbar-width:thin}
 #workbench-toolbar>* ,#workbench-tools>*{flex:none}
-#workbench-toolbar #window-bar{flex:1 0 8rem;min-width:0;flex-wrap:nowrap;overflow:auto;margin:0;scrollbar-width:thin}
-#workbench-toolbar #window-bar>*{flex:none}
 #workbench-tools #project-actions{margin:0 0 0 auto}
 #workbench-tools label{margin:0}
 #workbench-toolbar button,#workbench-tools button:not(.project-action-bubble),#finder-areas button{padding:5px 9px}
@@ -483,7 +482,7 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 .workbench .window[data-resizing]{outline:2px solid var(--accent);outline-offset:-2px}
 #resize-feedback{position:fixed;z-index:2147483646;pointer-events:none;background:#ffda99;color:#20190d;border-radius:6px;font-weight:bold;padding:5px 10px;white-space:nowrap}
 .window-edge{display:none;position:absolute;touch-action:none;z-index:3}
-#workspace-surface[data-mode=floating] .window:not([data-collapsed=true])>.window-edge{display:block}
+:is(#workspace-surface[data-mode=floating],#floating-windows) .window:not([data-collapsed=true])>.window-edge{display:block}
 .window-edge:is([data-edge=n],[data-edge=s]){left:14px;right:24px;height:7px;cursor:ns-resize}
 .window-edge:is([data-edge=w],[data-edge=e]){top:14px;bottom:24px;width:7px;cursor:ew-resize}
 .window-edge[data-edge^=n]{top:0}.window-edge[data-edge^=s]{bottom:0}
@@ -522,7 +521,8 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 #space-strip button{font-size:13px;flex:none;padding:4px 9px;max-width:16rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #space-tabs button[aria-current=true],.find-placement [aria-current=true]{color:#ffda99;background:#433522;border-color:#826849}
 #space-strip #find-placement{margin-left:auto}
-#window-bar .panel-tab[data-document=true]::before{content:"▤ ";color:#ffda99}
+.workbench:has(.reading-tab,#office-host:not([hidden])) :is(#desk-zoom,label:has(#workspace-mode),#desk-note,#desk-group,#desk-remove,#desk-undo){display:none}
+.workbench:has(#yogi-box:not([hidden])) #finder{padding-bottom:5rem;scroll-padding-bottom:5rem}
 .workbench #window-popup{overflow:auto;max-height:calc(100dvh - 16px);background:#252525;border-color:#89734e}
 .workbench dialog:is(#space-editor,.find-placement){width:min(25rem,90vw);border:1px solid #79654a;border-radius:10px;background:var(--surface);color:inherit;box-shadow:0 10px 42px #0009}
 .workbench dialog::backdrop{background:#0007}
@@ -531,6 +531,9 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 #space-error{color:#ffbf99}
 .find-placement>div{display:grid;gap:6px;overflow:auto;max-height:55vh;margin-top:12px}
 .find-placement button{text-align:left}
+/* Document floats stay in screen coordinates, outside the scaled canvas. */
+#floating-windows{position:sticky;left:0;top:0;height:0;width:100%;z-index:10;pointer-events:none}
+#floating-windows>.window{pointer-events:auto;min-width:0}
 #workspace-surface.reading-tab #grid{display:block;width:100%!important;height:100%!important}
 #workspace-surface.reading-tab #grid .document-tab{display:flex;flex-direction:column;position:relative;inset:auto!important;width:100%!important;height:100%!important;min-width:0;overflow:hidden}
 #workspace-surface.reading-tab .document-tab .panel-body{flex:1;min-height:0;overflow:auto}
@@ -1254,7 +1257,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
   <button type="button" class="workspace-map-toggle" id="office-map-toggle" aria-controls="office-map"><span aria-hidden="true"></span></button>
 </div>
 </section>
-<div id="workspace-surface" data-mode="floating"><div id="grid"></div></div>
+<div id="workspace-surface" data-mode="floating"><div id="floating-windows"></div><div id="grid"></div></div>
 </div></div></main>
 <div id="context-menu" hidden aria-label="등록 기능"></div><div id="context-arguments" hidden aria-label="함수 입력"></div><div id="window-popup" role="menu" hidden></div>
 <script src="press-input.js"></script>
@@ -15350,7 +15353,16 @@ function validGeometry(value,row){
   const height=bounded(value?.height,MinPanel.height,1200,embeddedWorkspace?Math.max(MinPanel.height,Math.min(520,surface.clientHeight-24)):520);
   return {x:bounded(value?.x,8,CanvasLimit-width-8,originX),y:bounded(value?.y,8,CanvasLimit-height-8,12+offset),width,height};
 }
+// Detached windows share their document and gestures with the canvas, but
+// client pixels belong to the viewport and must never inherit its camera.
+function floatingBounds(g){
+  const surface=$('workspace-surface'),w=surface.clientWidth,h=surface.clientHeight;
+  if(!w||!h)return g;
+  const width=Math.min(g.width,Math.max(1,w-16)),height=Math.min(g.height,Math.max(1,h-16));
+  return {width,height,x:Math.max(8,Math.min(g.x,w-width-8)),y:Math.max(8,Math.min(g.y,h-height-8))};
+}
 function panelRect(row){
+  if(row.detached)return floatingBounds(row.geometry);
   const g=row.geometry;
   if(!row.wide)return g;
   return {...g,width:Math.min(CanvasLimit-g.x-8,Math.max(g.width,$('workspace-surface').clientWidth/deskCamera.scale()-16))};
@@ -15358,7 +15370,7 @@ function panelRect(row){
 function applyGeometry(row){
   if(!row.geometry)row.geometry=validGeometry(null,row);
   row.card.style.zIndex=String(row.z||1);
-  if(workspaceMode==='floating'){
+  if(row.detached||workspaceMode==='floating'){
     const g=panelRect(row);
     Object.assign(row.card.style,{left:g.x+'px',top:g.y+'px',width:g.width+'px',height:g.height+'px'});
   }else for(const name of ['left','top','width','height','zIndex'])row.card.style[name]='';
@@ -15375,7 +15387,7 @@ function sizeCanvas(){
     deskCanvas.schedule();
   }
   for(const row of windows.values()){
-    if(!livePanel(row))continue;
+    if(!livePanel(row)||row.detached)continue;
     const g=panelRect(row);right=Math.max(right,g.x+g.width+32);bottom=Math.max(bottom,g.y+(row.collapsed?row.card.offsetHeight:g.height)+32);
   }
   $('grid').style.width=Math.min(CanvasLimit,right)+'px';$('grid').style.height=Math.min(CanvasLimit,bottom)+'px';
@@ -15405,15 +15417,15 @@ function snapMove(row,g,gesture){
   return validGeometry({...g,x:nearest(g.x,xs),y:nearest(g.y,ys)},row);
 }
 function startWindowGesture(event,row,kind){
-  if(row.asTab||workspaceMode!=='floating'||event.button!==0||windowGesture||(kind!=='move'&&row.collapsed))return;
+  if(row.asTab||!row.detached&&workspaceMode!=='floating'||event.button!==0||windowGesture||(kind!=='move'&&row.collapsed))return;
   if(kind==='move'&&event.target.closest('button,input,select,textarea,a,[contenteditable]'))return;
-  if(embeddedWorkspace&&kind==='move'&&deskCanvas.beforeMove(event,row))return;
+  if(embeddedWorkspace&&!row.detached&&kind==='move'&&deskCanvas.beforeMove(event,row))return;
   event.preventDefault();focusPanel(row);closeWindowPopup();
   const surface=$('workspace-surface'),handle=event.currentTarget;
   windowGesture={row,kind,handle,pointer:event.pointerId,clientX:event.clientX,clientY:event.clientY,scrollX:surface.scrollLeft,scrollY:surface.scrollTop,
     original:{...row.geometry},wide:!!row.wide,base:{...panelRect(row)},
     viewportWidth:surface.clientWidth/deskCamera.scale(),viewportHeight:surface.clientHeight/deskCamera.scale(),visualHeight:row.collapsed?row.card.offsetHeight:row.geometry.height,
-    neighbors:[...windows.values()].filter(panel=>panel!==row&&livePanel(panel)).map(panel=>({...panelRect(panel),height:panel.collapsed?panel.card.offsetHeight:panelRect(panel).height}))};
+    neighbors:[...windows.values()].filter(panel=>panel!==row&&livePanel(panel)&&!!row.detached===!!panel.detached).map(panel=>({...panelRect(panel),height:panel.collapsed?panel.card.offsetHeight:panelRect(panel).height}))};
   if(row.wide){row.wide=false;row.card.dataset.wide='false';row.width.textContent='넓게';row.geometry={...windowGesture.base};}
   try{handle.setPointerCapture(event.pointerId)}catch{endWindowGesture(true);return}
   row.card.dataset.moving='true';
@@ -15425,12 +15437,14 @@ function startWindowGesture(event,row,kind){
 }
 function moveWindowGesture(event){
   const gesture=windowGesture;if(!gesture||gesture.pointer!==event.pointerId)return;
-  const surface=$('workspace-surface'),dx=(event.clientX-gesture.clientX+surface.scrollLeft-gesture.scrollX)/deskCamera.scale(),
-    dy=(event.clientY-gesture.clientY+surface.scrollTop-gesture.scrollY)/deskCamera.scale(),base=gesture.base;
-  const candidate=gesture.kind==='move'?snapMove(gesture.row,{...base,x:base.x+dx,y:base.y+dy},gesture):
+  const surface=$('workspace-surface'),floating=gesture.row.detached,base=gesture.base;
+  const dx=floating?event.clientX-gesture.clientX:(event.clientX-gesture.clientX+surface.scrollLeft-gesture.scrollX)/deskCamera.scale();
+  const dy=floating?event.clientY-gesture.clientY:(event.clientY-gesture.clientY+surface.scrollTop-gesture.scrollY)/deskCamera.scale();
+  const moved={...base,x:base.x+dx,y:base.y+dy};
+  const candidate=gesture.kind==='move'?(floating?moved:snapMove(gesture.row,moved,gesture)):
     resizePanel(gesture,dx,dy);
-  gesture.row.geometry=candidate;applyGeometry(gesture.row);
-  if(embeddedWorkspace){
+  gesture.row.geometry=floating?floatingBounds(candidate):candidate;applyGeometry(gesture.row);
+  if(embeddedWorkspace&&!floating){
     deskCanvas.schedule();
     if(gesture.kind==='move'){
       gesture.target?.el.classList.remove('desk-target');
@@ -15438,7 +15452,7 @@ function moveWindowGesture(event){
       gesture.target?.el.classList.add('desk-target');
     }
   }
-  if(gesture.hint)showSizeHint(gesture,event,candidate);
+  if(gesture.hint)showSizeHint(gesture,event,gesture.row.geometry);
 }
 function endWindowGesture(cancel=false){
   const gesture=windowGesture;if(!gesture)return;windowGesture=null;
@@ -15982,13 +15996,13 @@ function openWindowPopup(row){
     }
     help.dataset.guideOwner=owner;help.setAttribute('role','menuitem');popup.append(help);
   }
-  if(!row.asTab){
+  if(onCanvas(row)){
     if(embeddedWorkspace){
       // There is only one set of size/order commands. A tab has neither
       // canvas bounds nor a panel stacking order.
       const order=orderedPanels().filter(placedHere),index=order.indexOf(row);
-      if(index>0)popup.append(row.earlier);
-      if(index>=0&&index+1<order.length)popup.append(row.later);
+      if(workspaceMode==='grid'&&index>0)popup.append(row.earlier);
+      if(workspaceMode==='grid'&&index>=0&&index+1<order.length)popup.append(row.later);
       popup.append(row.width);
     }
     if(workspaceMode==='floating'){
@@ -16044,7 +16058,7 @@ function focusPanel(row,scroll=false){
   if(embeddedWorkspace&&!restoring&&!livePanel(row))
     changeLocation(row.asTab?currentSpace:row.space,row.asTab?row.id:null);
   activePanel=row.id;raisePanel(row);notePlacementAccess(row);visitPanel(row);
-  for(const panel of windows.values()){panel.card.dataset.active=String(panel===row);panel.tab?.setAttribute('aria-current',String(panel===row));}
+  for(const panel of windows.values()){panel.card.dataset.active=String(panel===row);panel.tab?.setAttribute('aria-current',String(panel.asTab?documentTab===panel.id:panel===row));}
   if(scroll){
     const surface=$('workspace-surface');
     if(embeddedWorkspace&&surface.hidden)showPanels();
@@ -16052,13 +16066,8 @@ function focusPanel(row,scroll=false){
     row.header.scrollIntoView({block:'nearest',inline:'nearest'});
     // The header is inset. On a narrow viewport expose the actual left resize
     // handle of a wide desktop window without rewriting its saved geometry.
-    if(embeddedWorkspace&&compactWorkspace.matches&&workspaceMode==='floating'&&!documentTab&&deskCamera.scale()===1)
+    if(embeddedWorkspace&&onCanvas(row)&&compactWorkspace.matches&&workspaceMode==='floating'&&!documentTab&&deskCamera.scale()===1)
       surface.scrollLeft=Math.max(0,row.card.offsetLeft-8);
-  }
-  if(embeddedWorkspace&&!restoring&&row.tab&&!row.asTab){
-    const bar=$('window-bar'),outer=bar.getBoundingClientRect(),inner=row.tab.getBoundingClientRect();
-    if(inner.left<outer.left)bar.scrollLeft+=inner.left-outer.left;
-    else if(inner.right>outer.right)bar.scrollLeft+=inner.right-outer.right;
   }
   rememberLayout();
 }
@@ -16071,9 +16080,9 @@ function setCollapsed(row,value){
   sizeCanvas();rememberLayout();
 }
 function renderWindowBar(){
-  const bar=$('window-bar');bar.replaceChildren();
+  const bar=$('window-bar');bar?.replaceChildren();
   for(const row of orderedPanels()){
-    if(embeddedWorkspace&&!row.asTab&&!placedHere(row)){row.tab=null;continue}
+    if(embeddedWorkspace&&!row.asTab){row.tab=null;continue}
     const tab=button(row.viewTitle||row.entry?.displayName||shortName(row.id),()=>focusPanel(row,true));tab.className='panel-tab';tab.dataset.document=String(!!row.asTab);tab.dataset.panelId=row.id;tab.title=embeddedWorkspace?tab.textContent:row.id;
     tab.setAttribute('aria-current',String(activePanel===row.id));row.tab=tab;
     if(!row.asTab)bar.append(tab);
@@ -16087,14 +16096,25 @@ function movePanel(row,delta){
   [row.order,other.order]=[other.order,row.order];row.card.style.order=row.order;other.card.style.order=other.order;
   renderWindowBar();rememberLayout();
 }
-function showRow(row,keepOrder=false,asTab=false){
+function hostPanel(row){
+  const parent=row.detached?$('floating-windows'):$('grid');
+  // A popover may have just restored focus to the title. Transfer the
+  // original controls without carrying an active popover focus chain.
+  if(row.card.parentElement!==parent)parent.append(row.card);
+}
+function showRow(row,keepOrder=false,asTab=false,detach=false){
   if(!row||windows.has(row.id))return;
   if(embeddedWorkspace){
-    row.space=currentSpace;row.asTab=asTab;row.card.hidden=false;row.parkedScroll=null;
+    row.space=currentSpace;row.asTab=asTab;row.detached=detach&&!asTab;row.card.hidden=false;row.parkedScroll=null;
+    if(row.detached){
+      const depth=[...windows.values()].filter(r=>r.detached&&r.space===currentSpace).length%7;
+      row.geometry=validGeometry({...row.geometry,x:16+depth*32,y:16+depth*24},row);
+      setWide(row,false);
+    }
     row.width.hidden=row.collapse.hidden=asTab;row.card.classList.toggle('document-tab',asTab);
   }
   if(!keepOrder)row.order=nextPanelOrder++;row.card.style.order=row.order;
-  windows.set(row.id,row);$('grid').append(row.card);applyGeometry(row);sizeCanvas();renderRow(row);renderWindowBar();
+  windows.set(row.id,row);hostPanel(row);applyGeometry(row);sizeCanvas();renderRow(row);renderWindowBar();
   if(!restoring&&row.pages)restoreFunctionLocation(row,row.pages);
   if(!restoring)focusPanel(row,embeddedWorkspace&&!row.collapsed);
   for(const view of row.fields.get('document')?.rigEditor?.views??[])view.reopen?.();
@@ -16149,7 +16169,7 @@ function unsettled(){return Boolean(tableState.fill)||Boolean(workerGroup)||Bool
 function rememberLayout(){
   if(!layoutKey||restoring||changingSpace||embeddedWorkspace&&(deskCanvas.dragging()||deskTouch.busy()||windowGesture))return;
   try{
-    const panels=orderedPanels().filter(row=>!row.helper).map(row=>({id:row.id,...sheetLayout(row),...finderLayout(row),collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',blueprintPresentation:saveBlueprintPresentation(row),functionLocation:saveFunctionLocation(row),viewSelection:row.viewSelection||null,viewInstance:row.source?{placement:!!row.propertyPlacement,view:row.instanceView,target:row.source.id,opening:row.openingInstance===true}:null,scroll:localScroll(row),space:row.space,asTab:row.asTab,access:row.access}));
+    const panels=orderedPanels().filter(row=>!row.helper).map(row=>({id:row.id,...sheetLayout(row),...finderLayout(row),collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',blueprintPresentation:saveBlueprintPresentation(row),functionLocation:saveFunctionLocation(row),viewSelection:row.viewSelection||null,viewInstance:row.source?{placement:!!row.propertyPlacement,view:row.instanceView,target:row.source.id,opening:row.openingInstance===true}:null,scroll:localScroll(row),space:row.space,asTab:row.asTab,detached:!!row.detached,access:row.access}));
     sessionStorage.setItem(layoutKey,JSON.stringify({panels:panels.slice(0,MaxLayoutPanels),active:activePanel,mode:workspaceMode,
       ...(embeddedWorkspace?spaceSnapshot():{}),surfaceScroll:{x:$('workspace-surface').scrollLeft,y:$('workspace-surface').scrollTop}}));
     if(panels.length>MaxLayoutPanels)status('창 복원 목록은 처음 '+MaxLayoutPanels+'개까지 보관됩니다.');
@@ -16158,7 +16178,7 @@ function rememberLayout(){
 }
 async function restoreLayout(){
   if(!layoutKey)return;
-  let previous=[],active=null,surfaceScroll=null,stored=false,selection;
+  let previous=[],active=null,surfaceScroll=null,stored=false,selection,background;
   try{
     const raw=sessionStorage.getItem(layoutKey);stored=raw!==null;const value=JSON.parse(raw||'[]');
     const entries=Array.isArray(value)?value.map(id=>({id})):value?.panels;
@@ -16167,7 +16187,7 @@ async function restoreLayout(){
       previous=entries.filter(entry=>typeof entry?.id==='string'&&!seen.has(entry.id)&&seen.add(entry.id)).slice(0,MaxLayoutPanels);
     }
     if(typeof value?.active==='string')active=value.active;
-    selection=value?.selection;restoreNavigation(value);surfaceScroll=value?.surfaceScroll;setWorkspaceMode(value?.mode,false);
+    selection=value?.selection;background=value?.tabs?.document;restoreNavigation(value);surfaceScroll=value?.surfaceScroll;setWorkspaceMode(value?.mode,false);
   }catch{}
   const authorized=catalogIds();
   const selected=previous.filter(entry=>{
@@ -16190,7 +16210,7 @@ async function restoreLayout(){
     $('workspace-surface').scrollLeft=bounded(surfaceScroll?.x,0,5*CanvasLimit,0);
     $('workspace-surface').scrollTop=bounded(surfaceScroll?.y,0,5*CanvasLimit,0);
   };
-  if(!previous.length){if(embeddedWorkspace){deskCanvas.pruneLinks();projectLocations();restoreSurface()}if(!stored){const opening=projectViews.find(view=>view.opening);if(opening)await openProjectView(opening.id,true)}return}
+  if(!previous.length){if(embeddedWorkspace){deskCanvas.pruneLinks();projectLocations();restoreSurface()}if(!stored){const opening=projectViews.find(view=>view.opening);if(opening)await openProjectView(opening.id,true)}return !stored}
   restoring=true;
   try{
     await Promise.all(selected.filter(entry=>!entry.viewInstance&&!entry.sheet&&!entry.finder).map(entry=>openObject(entry.id)));
@@ -16203,10 +16223,11 @@ async function restoreLayout(){
     }
     for(const entry of previous.filter(entry=>entry.viewInstance&&!selected.includes(entry)&&catalogEntries.get(entry.viewInstance.target)?.kind==='object'))
       if(!windows.has(entry.viewInstance.target))await openObject(entry.viewInstance.target);
-    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;if(embeddedWorkspace){row.space=spaces.has(entry.space)?entry.space:'root';row.asTab=entry.asTab===true;row.access=bounded(entry.access,0,Number.MAX_SAFE_INTEGER/2,0)}row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';row.blueprintPresentation=restoreBlueprintPresentation(entry.blueprintPresentation);if(!row.source&&!row.sheet&&!row.finder){renderBlueprint(row,true);applyProjectView(row,entry.viewSelection);}else if(row.flowFields)renderBlueprint(row,true);restoreFunctionLocation(row,entry.functionLocation);setCollapsed(row,entry.collapsed===true);setWide(row,entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
+    selected.forEach((entry,index)=>{const row=windows.get(entry.id);if(row){row.order=index;if(embeddedWorkspace){row.space=spaces.has(entry.space)?entry.space:'root';row.asTab=entry.asTab===true;row.detached=!row.asTab&&entry.detached===true;row.access=bounded(entry.access,0,Number.MAX_SAFE_INTEGER/2,0)}row.card.style.order=index;row.geometry=validGeometry(entry.geometry,row);row.z=bounded(entry.z,0,10000,index+1);nextZ=Math.max(nextZ,row.z);row.blueprintMode=entry.blueprintMode==='native'?'native':'cells';row.blueprintPresentation=restoreBlueprintPresentation(entry.blueprintPresentation);if(!row.source&&!row.sheet&&!row.finder){renderBlueprint(row,true);applyProjectView(row,entry.viewSelection);}else if(row.flowFields)renderBlueprint(row,true);restoreFunctionLocation(row,entry.functionLocation);setCollapsed(row,entry.collapsed===true);setWide(row,!row.detached&&entry.wide===true);const scroll=bounded(entry.scroll,0,1000000,0);if(row.collapsed)row.collapsedScroll=scroll;else row.body.scrollTop=scroll;}});
     nextPanelOrder=Math.max(nextPanelOrder,selected.length);
     if(embeddedWorkspace){
-      deskCanvas.pruneLinks();if(!workTabs.note(documentTab))documentTab=windows.get(active)?.asTab?active:null;
+      deskCanvas.pruneLinks();
+      if(!workTabs.note(documentTab))documentTab=windows.get(background)?.asTab?background:windows.get(active)?.asTab?active:null;
       projectLocations();
     }else renderWindowBar();
     focusPanel(orderedPanels().find(row=>row.id===active&&livePanel(row))||orderedPanels().find(livePanel));
@@ -16473,7 +16494,7 @@ $('connect').onclick=async()=>{
       const retained=[...documents.values()].filter(row=>windows.has(row.id)||tableState.open&&(tableState.ids.includes(row.id)||tableState.relatedIds.has(row.id))||busy(row)||[...windows.values()].some(parent=>viewContainsSource(parent,row)));
       for(const [id,row] of documents)if(!retained.includes(row))documents.delete(id);
       await Promise.all(retained.map(row=>refreshDocument(row)));for(const row of retained)if(row.viewSelection)applyProjectView(row,row.viewSelection);refreshViewInstances();if(tableState.open){await loadTableReferences();renderInstantTable()}updateClosedDrafts();updateCheckpointStatus();poll();restoreOfficeChoice();
-    }else {await startPrivateSave(response);poll();if(embeddedWorkspace)await workTabs.notesReady;await restoreLayout();await restoreTableLayout();restoreOfficeChoice()}
+    }else {await startPrivateSave(response);poll();if(embeddedWorkspace)await workTabs.notesReady;const firstVisit=await restoreLayout();await restoreTableLayout();restoreOfficeChoice(firstVisit)}
   }catch(error){connected=false;showParticipantMode(null);status(error.message);$('connect').disabled=false}
 };
 $('disconnect').onclick=async(keepDrafts=false)=>{
@@ -16488,7 +16509,7 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
   privateSave?.Close();privateSave=null;parkedDrafts.clear();checkpointCandidates=[];checkpointProblem='';updateCheckpointStatus();
-  flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();
+  flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();$('floating-windows').replaceChildren();
   schemaBootstrap.clear();schemaEditBootstrap.clear();callFinder.invalidate();browserReference.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();pendingCatalogIds.clear();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;refreshVisit();status(message);
 };
@@ -18727,13 +18748,13 @@ async function visitCatalogItem(id,{accept=()=>true,valid=()=>true}={}){
   if(!row){
     if(windows.has(id)||!accept(source))return;
     if($('workspace-surface').hidden)showPanels();
-    showRow(source,true,!!tab||compactWorkspace.matches);
+    showRow(source,true,!!tab||compactWorkspace.matches,workspaceMode==='floating');
     pruneCache();
     return source;
   }
   if($('workspace-surface').hidden)showPanels();
   focusPanel(row,true);
-  if(!row.asTab&&workspaceMode==='floating')deskCamera.reveal([row],false);
+  if(onCanvas(row)&&workspaceMode==='floating')deskCamera.reveal([row],false);
   return row;
 }
 function bindObjectPlacement(open,id,{sheetOnly=false,finder=null}={}){
@@ -21376,7 +21397,7 @@ async function poll(){
         $('workspace').hidden=true;callFinder.invalidate();browserReference.clear();catalogEntries.clear();schemaBootstrap.clear();schemaEditBootstrap.clear();contextActions=[];projectViews=[];
         nominalAuthoringChoices=[];functionTypeChoices=[];moduleChoices=[];moduleIds=[];resetHistory();finderSelection.clear();
         for(const [id,row] of documents)if(!busy(row))documents.delete(id);
-        windows.clear();viewInstances.clear();$('grid').replaceChildren();
+        windows.clear();viewInstances.clear();$('grid').replaceChildren();$('floating-windows').replaceChildren();
         // Already delivered information cannot be recalled; dirty drafts remain locally parked.
         pendingCatalogIds.clear();
       }
@@ -21639,7 +21660,12 @@ async function showOffice(){
     view.checkpoint();renderOfficeWork();
   }catch(error){if(active())officeFailure()}
 }
-function restoreOfficeChoice(){if(officeState.available&&officeLayout()?.enabled===true)void showOffice()}
+function restoreOfficeChoice(firstVisit=false){
+  if(!officeState.available)return;
+  const saved=officeLayout();
+  if(saved?.enabled===true||firstVisit&&saved&&saved.enabled===undefined&&!windows.size&&!documentTab)
+    void showOffice();
+}
 $('office-folder-return').onclick=showOffice;$('office-open').onclick=showOffice;$('office-panels').onclick=()=>{captureRoute();showPanels();recordVisit(activePanel)};
 $('office-retry-private').onclick=()=>officeState.view?.checkpoint();
 $('office-zoom').onclick=()=>officeState.view?.zoom($('office-zoom'));$('office-map').onclick=()=>officeState.view?.map();$('office-fit').onclick=()=>officeState.view?.fit();
@@ -32682,7 +32708,7 @@ const compactWorkspace=matchMedia('(max-width:760px)');
 let officeFoldedFinder=false;
 function fitOfficeFinder(){
   if(!embeddedWorkspace||!$('finder-toggle'))return;
-  if(compactWorkspace.matches&&!$('office-host').hidden){
+  if(!$('office-host').hidden){
     if(!$('finder').hidden){useFinder(false);officeFoldedFinder=true}
   }else if(officeFoldedFinder)useFinder(true);
 }
@@ -32719,8 +32745,9 @@ const spaces=new Map();
 let currentSpace='root',documentTab=null,changingSpace=false,pendingFinder=null;
 const spaceState=()=>spaces.get(currentSpace);
 const panelName=row=>row.viewTitle||row.entry?.displayName||shortName(row.id);
-const placedHere=row=>!row.asTab&&row.space===currentSpace;
-const livePanel=row=>!embeddedWorkspace||(!documentTab?placedHere(row):row.id===documentTab);
+const onCanvas=row=>!row.asTab&&!row.detached;
+const placedHere=row=>onCanvas(row)&&row.space===currentSpace;
+const livePanel=row=>!embeddedWorkspace||(row.detached?row.space===currentSpace:documentTab?row.id===documentTab:placedHere(row));
 const workspaceFields=['catalog-group','visual-kind','catalog-kind','catalog-search-mode','browse-mode','browse-sort','browse-density'];
 // A layout node identifies a placement, never a project relationship. Only
 // the session layout holds the notes, portals and directed movement links.
@@ -32780,7 +32807,7 @@ const deskCamera=(()=>{
   function setup(toolbar){
     zoom=document.createElement('button');zoom.textContent='100%';
     zoom.id='desk-zoom';zoom.setAttribute('aria-label','작업실 배율');zoom.setAttribute('aria-haspopup','dialog');
-    toolbar.insertBefore(zoom,$('window-bar'));
+    toolbar.append(zoom);
     menu=document.createElement('section');menu.id='desk-zoom-menu';menu.popover='auto';menu.setAttribute('role','dialog');
     menu.innerHTML='<label>배율 <input type="text" inputmode="decimal" aria-label="배율 직접 입력"> %</label><input type="range" min="3.125" max="500" step="any" aria-label="배율 조절"><div></div>';
     document.body.append(menu);
@@ -32822,7 +32849,7 @@ const deskCamera=(()=>{
   // tabs here are siblings of the scrollport, already outside its usable box.
   function reveal(rows,placement){
     if(!visible()||restoring||!surface.clientWidth||!surface.clientHeight)return;
-    const cards=rows.filter(row=>row&&!row.asTab&&livePanel(row)&&row.card.isConnected&&!row.card.hidden);
+    const cards=rows.filter(row=>row&&onCanvas(row)&&livePanel(row)&&row.card.isConnected&&!row.card.hidden);
     if(!cards.length)return;
     const area=surface.getBoundingClientRect(),o=origin();
     const boxes=cards.map(row=>row.card.getBoundingClientRect()).filter(b=>b.width>0&&b.height>0);
@@ -32990,7 +33017,7 @@ const deskTouch=(()=>{
   }
   function setup(toolbar){
     const tools=button('터치',()=>{prefs.issue.textContent='';help.showModal()});
-    tools.id='desk-touch-tools';tools.setAttribute('aria-label','모바일 조작 안내');toolbar.insertBefore(tools,$('window-bar'));
+    tools.id='desk-touch-tools';tools.setAttribute('aria-label','모바일 조작 안내');toolbar.append(tools);
     help=document.createElement('dialog');help.id='desk-touch-help';
     help.innerHTML='<h3>모바일 조작 안내</h3><p>탐색에서 객체나 C# 구현 이름을 길게 누른 뒤 작업실에 놓으세요. 문서 탭을 길게 누르면 순서를 바꾸거나 창으로 놓을 수 있습니다.</p>'+
       '<p>빈 곳을 밀어 이동하고 두 손가락으로 확대·축소합니다. 빈 곳을 길게 눌러 메모나 그룹을 추가할 수 있습니다.</p>'+
@@ -33052,7 +33079,7 @@ const workTabs=(()=>{
     return [{key:root,label:'작업실',space:spaces.get('root')},{key:settings,label:'프로젝트 설정'},...entries()];
   }
   function save(){
-    return {order:entries().map(e=>e.key),note:note(documentTab)?documentTab:null};
+    return {order:entries().map(e=>e.key),note:note(documentTab)?documentTab:null,document:windows.get(documentTab)?.asTab?documentTab:null};
   }
   function restore(value){
     cancel();order=Array.isArray(value?.order)?value.order.filter(k=>typeof k==='string'):[];
@@ -33343,7 +33370,13 @@ const workTabs=(()=>{
     window.addEventListener('blur',()=>cancel());
     document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()});
   }
-  return {setup,render,openNote,styleTitle,format,composer,restore,save,note,schedule,notesReady,reorder,
+  function behind(row){
+    if(documentTab!==row.id)return documentTab;
+    const list=entries().filter(e=>e.row||e.item),i=list.findIndex(e=>e.row===row);
+    const next=list[i+1]||list[i-1];
+    return next?.row?.id??next?.key??null;
+  }
+  return {setup,render,behind,openNote,styleTitle,format,composer,restore,save,note,schedule,notesReady,reorder,
     deactivate(){cancel();menu.hidePopover()},
     settings(open){if(open!==settingsOpen){settingsOpen=open;render()}}};
 })();
@@ -33405,12 +33438,12 @@ const deskCanvas=(()=>{
   function pruneLinks(){
     for(const space of spaces.values()){
       const known=new Set(space.items.map(i=>i.id));
-      for(const row of windows.values())if(!row.asTab&&row.space===space.id)known.add(panelKey(row));
+      for(const row of windows.values())if(onCanvas(row)&&row.space===space.id)known.add(panelKey(row));
       space.links=space.links.filter(l=>known.has(l.parent)&&known.has(l.child));
     }
   }
   function forget(row){
-    if(!embeddedWorkspace||row.asTab)return;
+    if(!embeddedWorkspace||!onCanvas(row))return;
     cancel();row.card.classList.remove('desk-selected');
     const key=panelKey(row),s=spaces.get(row.space);
     if(s)detach(s,new Set([key]));
@@ -33659,13 +33692,13 @@ const deskCanvas=(()=>{
     for(const s of spaces.values())if(s.parent&&(sub.has(s.parent)||s.parent===state.id&&keys.has(s.id)))sub.set(s.id,s);
     const perform=()=>{
       if(state!==spaceState()||!enabled())return;
-      const rows=orderedPanels().filter(r=>!r.asTab&&(sub.has(r.space)||placedHere(r)&&keys.has(panelKey(r))));
+      const rows=orderedPanels().filter(r=>onCanvas(r)&&(sub.has(r.space)||placedHere(r)&&keys.has(panelKey(r))));
       // Keep placement metadata only. No snapshot of a field, draft or source.
       removed={state,items,sub,links:detach(state,keys),panels:rows.map(r=>({id:r.id,space:r.space,
         placement:r.propertyPlacement,view:r.instanceView,target:r.source?.id,access:r.access,geometry:{...r.geometry},collapsed:r.collapsed,wide:r.wide,scroll:localScroll(r)}))};
       state.items=state.items.filter(i=>!keys.has(i.id));
       for(const row of rows)hideRow(row);
-      for(const row of windows.values())if(row.asTab&&sub.has(row.space))row.space=state.id;
+      for(const row of windows.values())if(!onCanvas(row)&&sub.has(row.space))row.space=state.id;
       for(const id of sub.keys())spaces.delete(id);
       render();projectLocations();rememberLayout();$('desk-undo').focus({preventScroll:true});
     };
@@ -33692,7 +33725,7 @@ const deskCanvas=(()=>{
       row.space=entry.space;row.access=entry.access;row.geometry=entry.geometry;setWide(row,entry.wide);setCollapsed(row,entry.collapsed);
       if(entry.collapsed)row.collapsedScroll=entry.scroll;else row.body.scrollTop=entry.scroll;
     }
-    const valid=(s,k)=>s.items.some(i=>i.id===k)||[...windows.values()].some(r=>!r.asTab&&r.space===s.id&&panelKey(r)===k);
+    const valid=(s,k)=>s.items.some(i=>i.id===k)||[...windows.values()].some(r=>onCanvas(r)&&r.space===s.id&&panelKey(r)===k);
     for(const s of [cut.state,...cut.sub.values()]){
       if(s===cut.state)for(const l of cut.links)if(!s.links.some(other=>other.child===l.child))attach(s,l.parent,l.child);
       s.links=s.links.filter(l=>valid(s,l.parent)&&valid(s,l.child));
@@ -33876,12 +33909,14 @@ function restoreSpaces(value){
   loadFinder();renderSpaces();deskCanvas.render();
 }
 function revealLocation(row){
+  hostPanel(row);
   const visible=livePanel(row);
   if(!visible&&!row.card.hidden){
     row.parkedScroll??=localScroll(row);
     for(const field of row.fields.values())stopRigField(field);
   }
   row.card.hidden=!visible;
+  applyGeometry(row);
   if(visible&&row.parkedScroll!=null&&!row.collapsed){
     row.body.scrollTop=row.parkedScroll;row.parkedScroll=null;
   }
@@ -33929,21 +33964,21 @@ function switchSpace(target,preferred=null){
   try{
     changeLocation(target,null);
     const last=windows.get(preferred||spaceState().last);
-    const row=last&&placedHere(last)?last:orderedPanels().filter(placedHere).sort((a,b)=>b.z-a.z)[0];
+    const row=last&&livePanel(last)?last:orderedPanels().filter(livePanel).sort((a,b)=>b.z-a.z)[0];
     if(row)focusPanel(row);
     else{activePanel=null;recordVisit(null)}
   }finally{changingSpace=false;rememberLayout()}
 }
 function showAsDocument(row){
   if(!windows.has(row.id)||row.asTab)return;
-  deskCanvas.forget(row);rememberSurface();row.asTab=true;
+  deskCanvas.forget(row);rememberSurface();row.detached=false;row.asTab=true;
   focusPanel(row,true);
 }
 function placeOnDesk(row,target,explicit=true){
   if(!windows.has(row.id)||!spaces.has(target))return;
   const moved=row.space!==target;
   if(moved)deskCanvas.forget(row);
-  row.asTab=false;row.space=target;
+  row.asTab=false;row.detached=false;row.space=target;
   if(moved)row.geometry=validGeometry({x:12,y:12,width:row.geometry.width,height:row.geometry.height},row);
   switchSpace(target,row.id);
   applyGeometry(row);sizeCanvas();focusPanel(row);
@@ -33952,19 +33987,33 @@ function placeOnDesk(row,target,explicit=true){
 // A tab can be dragged back onto the current canvas. Use local pointer
 // capture, not a transferable document payload or a second editor.
 function bindTabPlacement(tab,row){
-  tab.title+=row?' · 작업실에 끌어 놓기':' · 순서 변경';
+  tab.title+=row?' · 탭 순서 변경 또는 끌어 놓기':' · 순서 변경';
   let dragged=false;
   tab.addEventListener('click',event=>{if(dragged&&event.detail)event.stopImmediatePropagation()},true);
-  const surface=$('workspace-surface'),space=currentSpace;
+  const surface=$('workspace-surface'),space=currentSpace,background=documentTab;
   const locate=event=>{
     const rect=surface.getBoundingClientRect();
-    if(!row||workspaceMode!=='floating'||!connected||space!==currentSpace||row.tab!==tab||!row.asTab||surface.hidden||
+    if(!row||(!background&&workspaceMode!=='floating')||!connected||space!==currentSpace||background!==documentTab||row.tab!==tab||!row.asTab||surface.hidden||
         !surface.contains(document.elementFromPoint(event.clientX,event.clientY)))return null;
+    if(background){
+      if(compactWorkspace.matches)return null;
+      const g=floatingBounds(row.geometry);
+      const bounds=floatingBounds({...g,x:event.clientX-rect.left-g.width/2,y:event.clientY-rect.top-16});
+      return {left:rect.left+bounds.x,top:rect.top+bounds.y,width:bounds.width,height:bounds.height,bounds};
+    }
     const scale=deskCamera.clamp(spaceState().scale),width=row.geometry.width*scale,height=row.geometry.height*scale;
     return {left:Math.max(rect.left+8,Math.min(event.clientX-width/2,rect.right-width-8)),
       top:Math.max(rect.top+8,Math.min(event.clientY-16,rect.bottom-height-8)),width,height};
   };
   const place=point=>{
+    if(point.bounds){
+      const behind=workTabs.behind(row);
+      row.asTab=false;row.detached=true;row.space=space;row.geometry=point.bounds;
+      setWide(row,false);
+      changeLocation(space,behind);
+      focusPanel(row,true);rememberLayout();
+      return;
+    }
     placeOnDesk(row,space,false);
     row.wide=false;row.width.textContent='넓게';row.card.dataset.wide='false';
     const origin=deskCamera.origin();
@@ -34002,7 +34051,7 @@ function bindTabPlacement(tab,row){
         dragged=true;
       }
       workTabs.reorder(tab,event,false);point=locate(event);ghost.hidden=!point;
-      if(point)for(const [key,value] of Object.entries(point))ghost.style[key]=value+'px';
+      if(point)for(const key of ['left','top','width','height'])ghost.style[key]=point[key]+'px';
     },opts);
     window.addEventListener('pointerup',event=>{
       if(event.pointerId!==start.pointerId)return;
@@ -34018,8 +34067,8 @@ function panelLocations(row,popup){
     const item=button(label,()=>{closeWindowPopup();action()});
     item.dataset.location=key;item.setAttribute('role','menuitem');popup.append(item);
   };
-  if(!row.asTab)add('문서 탭으로 열기',()=>showAsDocument(row),'tab');
-  else add('현재 작업실에 배치',()=>placeOnDesk(row,currentSpace),'place');
+  if(!onCanvas(row))add('패널로 배치',()=>placeOnDesk(row,currentSpace),'place');
+  if(!row.asTab)add('탭으로 열기',()=>showAsDocument(row),'tab');
   for(const space of spaces.values())if(space.id!==currentSpace)
     add(spaceName(space)+'에 배치',()=>placeOnDesk(row,space.id),space.id);
 }
@@ -35097,7 +35146,7 @@ function navigateVisit(index){
     // An empty workspace may have acquired a placement since the visit.
     // Resolve the location before navigation so Forward isn't discarded.
     const state=spaces.get(v.space),last=windows.get(state.last);
-    const placed=row=>row&&!row.asTab&&row.space===state.id;
+    const placed=row=>row&&onCanvas(row)&&row.space===state.id;
     const row=placed(last)?last:orderedPanels().filter(placed).sort((a,b)=>b.z-a.z)[0];
     if(row)v.id=row.id;
     switchSpace(v.space,v.id);return;
@@ -35138,7 +35187,8 @@ function setupWorkbench(){
   menu.onchange=()=>{if(menu.value!=='')navigateVisit(Number(menu.value))};
   const current=appUI.label(document.createElement('strong'),'작업실');
   appUI.label(toggle,'탐색','☰ ');
-  toolbar.append(toggle,back,forward,menu,current,$('window-bar'));
+  $('window-bar').remove();
+  toolbar.append(toggle,back,forward,menu,current);
   tools.append($('workspace-mode').parentElement,$('memo-toggle'),$('mixed-save-open'),$('project-actions'));
   const head=document.createElement('div');head.id='workbench-head';
   head.append(toolbar,tools);$('workspace').prepend(head);
@@ -35183,7 +35233,10 @@ function setupWorkbench(){
     canvasResizePending=true;
     requestAnimationFrame(()=>{
       canvasResizePending=false;
-      if(!$('workspace-surface').hidden&&!$('workspace').hidden)sizeCanvas();
+      if(!$('workspace-surface').hidden&&!$('workspace').hidden){
+        for(const row of windows.values())if(row.detached)applyGeometry(row);
+        sizeCanvas();
+      }
     });
   }).observe($('workspace-surface'));
   window.addEventListener('blur',()=>endWindowGesture(true));
