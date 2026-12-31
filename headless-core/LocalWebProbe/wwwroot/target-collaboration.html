@@ -8607,6 +8607,10 @@ function setSaved(field,saved){
   if(isOlderTypedProjection(field,saved)||saved.version<field.saved.version||(field.type==='compound'||field.name==='$graph')&&
     (saved.graphRevision??0)<(field.saved.graphRevision??0))return;
   if(field.name==='$cell-relocate'){
+    // A same-version acknowledgement carries the value only. Keep its
+    // matching projection, never borrow ports from another revision.
+    if(!saved.replacements&&field.saved.version===saved.version&&saved.canWrite!==false)
+      saved={...saved,replacements:field.saved.replacements};
     if(saved.regions)field.row.regionSites=saved.regions;
     field.row.blueprintNeedsLayout=true;
   }
@@ -9983,7 +9987,7 @@ function entrySettings(row,field){
 }
 // Home owns the Build target. Selection never copies the fallback text
 // into a child slot or opens a different provider by display name.
-let homeBodyTarget='';
+let homeBodyTarget='',homeBodyOptions=[];
 async function showBuildBody(row){
   const panel=row.pages?.panel,doc=row.entry?.document,active=session,target=homeBodyTarget;
   const box=panel?.querySelector('[data-build-body]');
@@ -10011,6 +10015,22 @@ async function showBuildBody(row){
     const scope=document.createElement('div');
     scope.textContent=info.function+' · '+info.signature+' · 구현 '+info.provider;
     box.append(heading,scope);
+    const available=(info.targets||[]).filter(t=>homeBodyOptions.includes(t.name));
+    if(available.length>1){
+      const select=document.createElement('select');select.style.maxWidth='100%';select.dataset.documentTarget='';select.setAttribute('aria-label','구현을 확인할 Home 타깃');
+      for(const {name,body} of available){
+        const caption=body?[body.target==='common'?'공통':'전용',body.sourceKind,body.owner].join(' · '):'본문 없음';
+        select.add(new Option(name+' · '+caption,name));
+      }
+      select.value=target;
+      const send=kind=>{
+        if(valid())parent.postMessage({kind,id:homeProjectId,target:select.value,from:target,
+          revision:info.revision},location.origin);
+      };
+      const change=button('Home 타깃 전환',()=>send('home-function-target'));change.dataset.switchTarget='';
+      const compare=button('타깃별 프로젝트 실행 결과 비교',()=>send('home-target-results'));compare.dataset.compareTargets='';
+      box.append(select,change,compare);
+    }
     function item(kind,title,body){
       const line=document.createElement('div'),{owner,target:region}=body;
       const name='body:'+region;
@@ -10059,7 +10079,7 @@ async function showBuildBody(row){
     if(info.common&&info.selected?.target!=='common')item('common','공통 원본',info.common);
     if(info.create)item('create','새 전용 본문',{owner:info.provider,target,sourceKind:'csharp',create:true,version:0});
     const note=document.createElement('small');
-    note.textContent='상단 타깃으로 전환합니다. 공통·상속 원본을 편집하면 그 원본을 쓰는 다른 대상에도 적용됩니다. 빌드는 저장된 본문만 사용합니다.';
+    note.textContent='전환 후 실행하려면 Home에서 Run을 누르세요. 공통·상속 원본을 편집하면 그 원본을 쓰는 다른 대상에도 적용됩니다. 빌드는 저장된 본문만 사용합니다.';
     box.append(note);
   }catch(error){blocked(error.message)}
 }
@@ -14637,11 +14657,12 @@ function regionCommands(field){
     if(o.disabled)return [];
     try{
       const c=JSON.parse(o.value);
-      return ['extract','invoke','undo'].includes(c.op)&&c.version===field.saved.version?[c]:[];
+      return ['extract','invoke','replace','undo'].includes(c.op)&&c.version===field.saved.version?[c]:[];
     }catch{return []}
   });
 }
 function regionLabel(c){
+  if(c.op==='replace')return '교체 · '+c.from+' → '+c.source+' · 입력 '+c.inputs.join(', ')+' · 출력 '+c.outputs.join(', ');
   if(c.op==='extract')return '지역 함수 추출 · '+c.source+' → '+c.from+' · '+c.to;
   if(c.op==='invoke')return '지역 함수 호출 · '+c.source+' · '+c.from+' → '+c.to+' · '+(c.input?'직전 반환 → '+c.input:'같은 입력');
 }
@@ -14650,12 +14671,12 @@ function editRegions(row,mode,start){
   const options=regionCommands(field).filter(c=>c.op===mode&&(!start||c.source===start));
   if(!options.length||!field.canWrite||field.pending)return;
   const dialog=document.createElement('dialog');
-  dialog.style.cssText='max-width:min(40rem,90vw);max-height:80vh;overflow:auto;color:inherit;background:Canvas;color:CanvasText';
-  const extract=mode==='extract';
+  dialog.style.cssText='max-width:min(40rem,90vw);max-height:80vh;overflow:auto;background:Canvas;color:CanvasText;border:1px solid #789;border-radius:10px;padding:1.25rem';
+  const extract=mode==='extract',replace=mode==='replace';
   dialog.dataset.regionEditor=mode;
   const title=document.createElement('h3'),description=document.createElement('p'),preview=document.createElement('pre');
-  title.textContent=extract?'연속 셀을 지역 함수로 추출':'기존 지역 함수 호출';
-  description.textContent=extract?'시작 셀과 마지막 셀을 고르세요. 기존 실행과 외부 연결은 유지됩니다.':
+  title.textContent=replace?'셀을 지역 함수 호출로 교체':extract?'연속 셀을 지역 함수로 추출':'기존 지역 함수 호출';
+  description.textContent=replace?'기존 셀의 실행 위치를 유지합니다. 교체할 셀의 인자 또는 앞에서 계산한 결과를 연결하고 기존 반환과 출력에 각각 다른 결과를 지정하세요.':extract?'시작 셀과 마지막 셀을 고르세요. 기존 실행과 외부 연결은 유지됩니다.':
     '선택한 실행선에 호출을 삽입합니다. 이후 연결과 반환은 새 호출의 대응 출력으로 이어집니다. 본문은 원래 셀에서 함께 편집합니다.';
   preview.style.whiteSpace='pre-wrap';
   dialog.append(title,description);
@@ -14664,14 +14685,37 @@ function editRegions(row,mode,start){
     line.style.display='block';line.append(label+' ',el);dialog.append(line);el.dataset.region=id;return el;
   }
   const source=control('select',extract?'시작 셀':'함수','source');
-  const end=control('select',extract?'마지막 셀':'위치 및 입력','end');
+  const end=control('select',extract?'마지막 셀':replace?'교체할 셀':'위치 및 입력','end');
   const name=extract?control('input','새 이름','name'):null;
   const feedback=document.createElement('output');
   if(name){name.maxLength=48;name.value=options[0].to}
   for(const key of new Set(options.map(c=>c.source)))source.add(new Option(key,key));
   const chosen=()=>options[Number(end.value)];
+  const bindings=document.createElement('div');dialog.append(bindings);
+  feedback.setAttribute('aria-live','polite');
+  feedback.style.display='block';
+  bindings.onchange=()=>{feedback.textContent=''};
   function show(){
     const c=chosen(),members=[];
+    if(replace){
+      bindings.replaceChildren();feedback.textContent='';
+      const ports=field.saved.replacements?.find(p=>p.name===c.source&&p.cell===c.from);
+      if(!ports){feedback.textContent='확정 연결을 다시 확인하세요.';return}
+      for(const [side,pins,choices] of [['inputs',ports.inputs,ports.sources],['outputs',ports.outputs,ports.results]]){
+        const title=document.createElement('h4');title.textContent=side==='inputs'?'지역 함수에 넘길 값':'기존 출력의 새 연결';bindings.append(title);
+        for(const [i,pin] of pins.entries()){
+          const row=document.createElement('label'),pick=document.createElement('select');
+          row.style.display='block';
+          pick.dataset.regionPin=side;pick.dataset.port=pin.key;row.style.marginBlock='.35rem';
+          for(const source of choices.filter(p=>p.type===pin.type)){
+            const caption=side==='outputs'?'새 호출 결과 · ':source.key.startsWith(c.from+'.')?'기존 인자 · ':'앞선 결과 · ';
+            pick.add(new Option(caption+source.key,source.key));
+          }
+          pick.value=c[side][i];row.append(pin.key+' · '+pin.type+' ← ',pick);bindings.append(row);
+        }
+      }
+      preview.textContent='실행 순서 · '+c.from+' 자리에 '+c.source+' → '+c.to;return;
+    }
     let id=c.source;
     if(extract)for(let i=0;i<8;i++){
       const n=graph.nodes.find(n=>n.id===id);
@@ -14685,11 +14729,11 @@ function editRegions(row,mode,start){
   }
   source.onchange=()=>{
     end.replaceChildren();
-    options.forEach((c,i)=>{if(c.source===source.value)end.add(new Option(extract?c.from:regionLabel(c),String(i)))});
+    options.forEach((c,i)=>{if(c.source===source.value)end.add(new Option(extract||replace?c.from:regionLabel(c),String(i)))});
     show();
   };
   end.onchange=show;source.onchange();
-  const save=button(extract?'추출 저장':'호출 저장',()=>{
+  const save=button(extract?'추출 저장':replace?'교체 저장':'호출 저장',()=>{
     const c={...chosen()};
     if(!field.canWrite||field.pending||field.dirty||field.incoming||field.input.disabled||
         graphField(row)?.saved.graph!==graph||field.saved.version!==c.version){
@@ -14698,6 +14742,17 @@ function editRegions(row,mode,start){
     if(name){
       c.to=name.value.trim();
       if(!/^[\p{L}\p{Nd}_ -]{1,48}$/u.test(c.to)){feedback.textContent='문자와 숫자, 공백, 밑줄과 하이픈으로 이름을 입력하세요.';return}
+    }
+    if(replace){
+      if(!field.saved.replacements?.some(p=>p.name===c.source&&p.cell===c.from)){
+        feedback.textContent='확정 연결을 다시 확인하세요.';return
+      }
+      for(const side of ['inputs','outputs']){
+        const pins=Array.from(bindings.querySelectorAll('[data-region-pin='+side+']'),el=>el.value);
+        if(pins.length!==c[side].length||pins.some(key=>!key)){feedback.textContent='모든 연결을 확인하세요.';return}
+        c[side]=pins;
+      }
+      if(new Set(c.outputs).size!==c.outputs.length){feedback.textContent='서로 다른 출력을 선택하세요.';return}
     }
     const value=JSON.stringify(c);
     if(!Array.from(field.input.options).some(o=>o.value===value))field.input.add(new Option(regionLabel(c),value));
@@ -14722,16 +14777,19 @@ function renderBlueprint(row,force=false){
   if(!ui.extract){
     ui.extract=button('지역 함수 추출',()=>editRegions(row,'extract'));ui.extract.dataset.region='extract';
     ui.invoke=button('지역 함수 호출',()=>editRegions(row,'invoke'));ui.invoke.dataset.region='invoke';
+    ui.replaceRegion=button('지역 함수로 교체',()=>editRegions(row,'replace'));ui.replaceRegion.dataset.region='replace';
+    ui.replaceRegion.title='완료 경로가 없는 동기 코드와 호출에서 타입이 맞는 입력·출력만 선택할 수 있습니다.';
     ui.regionUndo=button('실행선 묶음 Undo',()=>{
       const f=row.fields.get('$cell-relocate');
       const command=regionCommands(f).find(c=>c.op==='undo');
       if(!command||f.dirty||f.input.disabled||f.pending||f.incoming)return;
       f.input.value=JSON.stringify(command);f.input.dispatchEvent(new Event('input',{bubbles:true}));f.save.click();
     });ui.regionUndo.dataset.region='undo';
-    ui.toolbar.append(ui.extract,ui.invoke,ui.regionUndo);
+    ui.toolbar.append(ui.extract,ui.invoke,ui.replaceRegion,ui.regionUndo);
   }
   ui.extract.hidden=mode!=='cells'||!regions.some(c=>c.op==='extract');
   ui.invoke.hidden=mode!=='cells'||!regions.some(c=>c.op==='invoke');
+  ui.replaceRegion.hidden=mode!=='cells'||!regions.some(c=>c.op==='replace');
   ui.regionUndo.hidden=mode!=='cells'||!regions.some(c=>c.op==='undo');
   ui.place.hidden=mode!=='cells'||!row.callCatalog?.length||![...fields.values()].some(f=>f.callPicker&&f.canWrite&&!f.callPicker.hidden);
   if(ui.place.hidden||ui.graph!==graph)row.callPlacement?.stop();
@@ -16354,7 +16412,7 @@ if(homeProjectId&&window.parent!==window){
     }
     if(event.data.kind==='home-resolutions')layoutPreviews.accept(event.data);
     if(event.data.kind==='home-body-target'&&connected&&typeof event.data.target==='string'){
-      homeBodyTarget=event.data.target;
+      homeBodyTarget=event.data.target;homeBodyOptions=event.data.targets||[];
       for(const row of windows.values())if(row.pages?.current==='settings')showBuildBody(row);
     }
     if(event.data.kind==='home-settings-state'&&embeddedWorkspace)workTabs.settings(event.data.open===true);

@@ -1488,7 +1488,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         var candidate=new RevisionTarget(provider,"body:"+target);
         bool create=targetBodies?.Available(candidate,journal)==true&&!descriptors.ContainsKey(candidate)&&
             !blueprints.TargetGraphs.ConflictingBody(candidate)&&MayWrite(session,candidate);
-        return Results.Json(new{target,builder=mapping.Id,doc.Function,doc.Signature,provider,
+        var targets=CurrentHomeTargets().Where(name=>homeSettings.Targets.Any(t=>t.Name==name))
+            .Select(name=>new{name,body=Link(all.Variants.SingleOrDefault(v=>v.Target==name)??common)}).ToArray();
+        return Results.Json(new{target,targets,revision=journal.Revision,builder=mapping.Id,doc.Function,doc.Signature,provider,
             selected=Link(selected),common=Link(common),create});
     }
     IResult PreviousBody(Session session,string implementation,string? region)
@@ -2843,7 +2845,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         var value=insertion.RelocationValue(journal);
         return new {field=BlueprintRelocation.Field,value.Version,value.Value,type=BlueprintRouteEditor.Type,
             canWrite=canWrite&&insertion.RelocationAllowed(journal)&&blueprints.Available(insertion.Relocation.Target,journal),
-            active=insertion.Relocation.Active,regions=insertion.Relocation.SequenceSites(),choices=insertion.RelocationChoices(journal),
+            active=insertion.Relocation.Active,regions=insertion.Relocation.SequenceSites(),
+            replacements=canWrite&&insertion.RelocationAllowed(journal)&&insertion.Relocation.HasRegions?
+                insertion.Relocation.Replacements(insertion.Relocation.View(t=>journal.Contains(t)?journal.Get(t):null)).ToArray():[],
+            choices=insertion.RelocationChoices(journal),
             related=Related(insertion.Relocation.Target).Select(item=>item.FieldId).ToArray(),graph=(object?)null};
     }
     object RouteField(BlueprintRouteEditor editor,BlueprintRouteEditor.Route route,bool canWrite)

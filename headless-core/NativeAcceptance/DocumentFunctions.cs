@@ -8,10 +8,12 @@ sealed partial class Scenarios
     public Task DocumentCallInsertion()=>DocumentFunctions(true);
     public Task FirstDocumentCall()=>DocumentFunctions(true,true);
     public Task DocumentRegions()=>DocumentFunctions(false,regions:true);
-    async Task DocumentFunctions(bool insert,bool joint=false,bool regions=false)
+    public Task DocumentMapping()=>DocumentFunctions(false,mapping:true);
+    async Task DocumentFunctions(bool insert,bool joint=false,bool regions=false,bool mapping=false)
     {
-        string source=Path.Combine(tools.Root,regions?"regions":joint?"first-document-call":insert?"document-call-insertion":"document-functions"),store=source+"-store",config=source+".json";
-        await tools.Emit(source,"--emit-overlay-local-actions-fixture");
+        string source=Path.Combine(tools.Root,mapping?"document-mapping":regions?"regions":joint?"first-document-call":insert?"document-call-insertion":"document-functions"),store=source+"-store",config=source+".json";
+        if(mapping)await MappingFixture(source);
+        else await tools.Emit(source,"--emit-overlay-local-actions-fixture");
         if(insert)
         {
             foreach(var path in new[]{"bonus.celem","bonus-body.celem","start-body.celem"})
@@ -84,6 +86,10 @@ sealed partial class Scenarios
             if(insert&&revision==14)That(proof.Out.ReplaceLineEndings("\n").Split('\n').Where(l=>l.StartsWith("branch=")).SequenceEqual(["branch=7","branch=7"]),"Wrong branch data");
             Console.WriteLine("Approved r"+revision+" "+proof.Out.Trim());
             Same(source,original);That(Frames(store).Count==revision,"Build wrote a revision");
+        }
+        if(mapping){
+            await MappingHome(source,store,config,Open,Find);
+            Same(source,original);return;
         }
         if(regions){
             await RegionHome(source,store,config,graph,Open,Find,Run);

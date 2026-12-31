@@ -120,13 +120,18 @@ internal sealed partial class TargetCollaborationProbe
                         Basis(local.Relocation.Target).All(t=>CanReceive(role,Key(t)))){
                         var graph=scope.View(journal);
                         long version=Version(local.Relocation.Target);
+                        var replacements=local.Relocation.Replacements(graph).ToDictionary(p=>(p.Name,p.Cell));
                         foreach(string command in local.RelocationChoices(journal)){
                             var value=JsonSerializer.SerializeToElement(command);
                             if(local.Relocation.SequenceContract(value,version,graph) is not {} contract)continue;
-                            var label=BlueprintRelocation.SequenceTitle(value);
+                            using var details=JsonDocument.Parse(command);
+                            var fields=details.RootElement;
+                            var ports=fields.GetProperty("op").GetString()=="replace"?
+                                replacements.GetValueOrDefault((fields.GetProperty("source").GetString()!,fields.GetProperty("from").GetString()!)):null;
+                            var label=BlueprintRelocation.SequenceTitle(value,ports);
                             if(!Match(scope.Id+" region 지역 함수 "+label+" "+command+" "+contract))continue;
                             var change=new{id=scope.Id,field=BlueprintRelocation.Field,version=Version(local.Relocation.Target),value};
-                            yield return new{kind="region",id=scope.Id,label,contract,proposal=new{revision=journal.Revision,changes=new[]{change}}};
+                            yield return new{kind="region",id=scope.Id,label,contract,ports,proposal=new{revision=journal.Revision,changes=new[]{change}}};
                         }
                     }
                     foreach(var slot in blueprints.Slots(scope.Id,journal).Where(slot=>!journal.Contains(slot.Target)&&

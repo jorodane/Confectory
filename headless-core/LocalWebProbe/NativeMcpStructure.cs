@@ -41,7 +41,7 @@ internal sealed partial class TargetCollaborationProbe
                     !blueprints.Available(target,journal)||blueprints.Plan(target,value,journal) is not [var regionEdit])return null;
                 changes=[regionEdit];targets=[BasisOf(regionEdit)];basis=Basis(target);affected=Affected(target);
                 if(!affected.All(t=>CanReceive(role,Key(t))))return null;
-                subject=scope.Id+" · "+BlueprintRelocation.SequenceTitle(value);
+                subject=scope.Id+" · "+scope.Insertion!.Relocation.ReviewTitle(value,scope.View(journal));
                 break;
             }
             case "script-field":{

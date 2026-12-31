@@ -26,7 +26,9 @@ internal sealed partial class BlueprintRelocation
     public JsonObject? CurrentPresentation()=>current;
     sealed record Command(string Op,string Source,string From,string To,long Version,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Scope=null,
-        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Input=null);
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Input=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Inputs=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? Outputs=null);
     sealed record Prepared(Guid Id,JsonObject Graph,bool Undo,BlueprintInsertion.SourceRecord[] Records,Library Next);
     Prepared? prepared;
     public RevisionTarget Target=>new(observed.ScopeId,Field);
@@ -55,10 +57,19 @@ internal sealed partial class BlueprintRelocation
             var names=element.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal).ToArray();
             bool cross=names.SequenceEqual(new[]{"from","op","scope","source","to","version"});
             bool pin=names.SequenceEqual(new[]{"from","input","op","source","to","version"});
-            if(!pin&&!cross&&!names.SequenceEqual(new[]{"from","op","source","to","version"}))return null;
+            bool replace=names.SequenceEqual(new[]{"from","inputs","op","outputs","source","to","version"});
+            if(!replace&&!pin&&!cross&&!names.SequenceEqual(new[]{"from","op","source","to","version"}))return null;
+            if(replace){
+                if(element.GetProperty("op").GetString()!="replace")return null;
+                foreach(string name in new[]{"inputs","outputs"}){
+                    var pins=element.GetProperty(name);
+                    if(pins.ValueKind!=JsonValueKind.Array||pins.GetArrayLength()>16||pins.EnumerateArray().Any(p=>p.ValueKind!=JsonValueKind.String))return null;
+                }
+            }
             var command=new Command(element.GetProperty("op").GetString()!,element.GetProperty("source").GetString()!,element.GetProperty("from").GetString()!,
-                element.GetProperty("to").GetString()!,element.GetProperty("version").GetInt64(),cross?element.GetProperty("scope").GetString():null,pin?element.GetProperty("input").GetString():null);
-            return command.Op is "move" or "copy" or "undo" or "extract" or "invoke"&&(!pin||command.Op=="invoke"&&command.Input!=null)&&command.Version>=0&&command.Source is not null&&command.From is not null&&command.To is not null&&(!cross||command.Scope is not null&&command.Op=="copy")?command:null;
+                element.GetProperty("to").GetString()!,element.GetProperty("version").GetInt64(),cross?element.GetProperty("scope").GetString():null,pin?element.GetProperty("input").GetString():null,
+                replace?element.GetProperty("inputs").Deserialize<string[]>():null,replace?element.GetProperty("outputs").Deserialize<string[]>():null);
+            return (replace||command.Op is "move" or "copy" or "undo" or "extract" or "invoke")&&(!pin||command.Op=="invoke"&&command.Input!=null)&&command.Version>=0&&command.Source is not null&&command.From is not null&&command.To is not null&&(!cross||command.Scope is not null&&command.Op=="copy")?command:null;
         }
         catch(Exception error) when(error is JsonException or InvalidOperationException or FormatException){return null;}
     }
@@ -97,7 +108,8 @@ internal sealed partial class BlueprintRelocation
     {
         var graph=Graph(get);long version=get(Target)?.Version??0;
         return LegacyChoices(get,graph,version)
-            .Concat(SequenceChoices(graph,version,get).Select(Text)).Distinct(StringComparer.Ordinal).ToArray();
+            .Concat(SequenceChoices(graph,version,get).Select(Text))
+            .Concat(Replacements(graph).Select(p=>Text(DefaultReplacement(p,version))).Where(c=>c.Length<=4096)).Distinct(StringComparer.Ordinal).ToArray();
     }
     string[] LegacyChoices(Func<RevisionTarget,RevisionValue?> get,JsonObject graph,long version)
     {

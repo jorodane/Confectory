@@ -1738,10 +1738,10 @@ function renderProject(editor){
   }
   editor.target=options.includes(editor.target)?editor.target:editor.frameEnabled&&options.includes(editor.frameTarget)?editor.frameTarget:options.includes('portable')?'portable':options[0]||'';
   if($('run-target').value!==editor.target)$('run-target').value=editor.target;
-  const bodyTargetKey=JSON.stringify([editor.target,editor.info.configurationVersion]);
+  const bodyTargetKey=JSON.stringify([editor.target,options,editor.info.configurationVersion,editor.info.revision]);
   if(editor.ready&&editor.bodyTargetKey!==bodyTargetKey){
     editor.bodyTargetKey=bodyTargetKey;
-    editor.frame.contentWindow.postMessage({kind:'home-body-target',id:editor.id,target:editor.target},location.origin);
+    editor.frame.contentWindow.postMessage({kind:'home-body-target',id:editor.id,target:editor.target,targets:options},location.origin);
   }
   $('build-profile-label').hidden=!editor.developmentFunctionBuild;$('build-profile').value=editor.buildProfile||'pack';
   if(editor.settingsOpen&&editor.settings?.configurationVersion!==editor.info.configurationVersion){renderSettings(editor);loadSettings(editor)}
@@ -7368,8 +7368,59 @@ $('stop').onclick=async()=>{const editor=editors.get(selected),active=editor?.jo
   stoppingOutput=active.id;clearRunOutput();try{await request('/home/stop',{job:active.id});status('실행 중지 요청')}catch(error){stoppingOutput=null;status(error.message)}};
 $('project-close').onclick=()=>{clearRunOutput();const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft||editor?.resourceContentDraft){status('자료 선택을 보관하거나 취소한 후 닫으세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id},location.origin)};
 $('project-checkpoint-close').onclick=()=>{clearRunOutput();const editor=editors.get(selected);if(editor?.resourceDraft||editor?.resourceLayoutDraft||editor?.resourceContentDraft){status('자료 선택은 초안 저널 대상이 아닙니다. 보관하거나 취소하세요.');return}if(editor)editor.frame.contentWindow.postMessage({kind:'home-close',id:editor.id,keepDrafts:true},location.origin)};
+// Only the Home origin renders run output. An editor frame may request
+// a comparison, never supply its result, a job id, or a launch command.
+function compareTargetRuns(editor,available,right){
+  const revision=editor.info.revision;
+  document.getElementById('target-results')?.remove();
+  const dialog=document.createElement('dialog');dialog.id='target-results';
+  dialog.style.cssText='width:min(54rem,90vw);max-height:82vh;overflow:auto;color:inherit;background:Canvas;border:1px solid #789;border-radius:10px;padding:1.25rem';
+  const title=document.createElement('h2'),hint=document.createElement('p'),cols=document.createElement('div'),note=document.createElement('p'),close=document.createElement('button');
+  title.textContent=editor.label+' · 프로젝트 실행 결과 · r'+revision;
+  hint.textContent='각 타깃에서 이 버전으로 마지막에 완료한 일반 Run의 표준 출력을 비교합니다. 함수 입출력이나 게임 화면 자체는 비교하지 않습니다.';
+  cols.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1rem';
+  const sides=[editor.target,right===editor.target?available.find(t=>t!==right):right].map((id,i)=>{
+    const col=document.createElement('section'),select=document.createElement('select'),out=document.createElement('pre');
+    select.setAttribute('aria-label',i?'비교 타깃':'기준 타깃');
+    for(const t of available)select.add(new Option(t,t));
+    select.value=id;select.onchange=render;
+    out.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto';
+    col.append(select,out);cols.append(col);return {select,out};
+  });
+  function render(){
+    const values=sides.map(({select,out})=>{
+      const job=editor.jobs.findLast(j=>j.kind==='build'&&j.execute&&j.revision===revision&&j.target===select.value&&
+         j.state==='completed'&&!j.functionBuild&&!j.modsEnabled&&!j.fixedApplication&&!j.includeResources&&!j.plan&&!j.sceneExperiment&&!j.helperAction);
+      const value=job&&finalJobLogs.has(job.id)?jobLogs.get(job.id):undefined;
+      out.textContent=value===undefined?'이 버전의 결과가 없습니다. 타깃을 전환하고 Run을 완료하세요.':value||'출력 없음';
+      return value;
+    });
+    if(sides[0].select.value===sides[1].select.value){note.textContent='서로 다른 타깃을 선택하세요.';return}
+    if(values.includes(undefined)){note.textContent='두 실행이 모두 필요합니다.';return}
+    if(values.some(v=>v.endsWith('[output truncated]'))){note.textContent='긴 출력이 잘려 전체 비교를 생략했습니다.';return}
+    if(values[0]===values[1]){note.textContent='두 표준 출력이 같습니다.';return}
+    const [left,right]=values.map(v=>v.split('\n'));
+    let line=0;
+    while(left[line]===right[line])line++;
+    note.textContent='처음 다른 줄 · '+(line+1);
+  }
+  close.textContent='닫기';close.onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+  dialog.append(title,hint,cols,note,close);document.body.append(dialog);render();dialog.showModal();
+}
 window.addEventListener('message',async event=>{
   if(event.origin!==location.origin)return;const editor=editors.get(event.data?.id);if(!editor||event.source!==editor.frame.contentWindow)return;
+  if(['home-function-target','home-target-results'].includes(event.data.kind)){
+    const targets=editor.info?.runnableTargets||editor.info?.targets||[];
+    if(!editor.ready||selected!==editor.id||editor.target!==event.data.from||!targets.includes(event.data.target)||
+        editor.info.revision!==event.data.revision||activeJob(editor)||editor.requesting)
+      return status('실행 중이거나 확정 버전이 바뀌었습니다. 대상과 실행 완료 여부를 확인하세요.');
+    if(event.data.kind==='home-target-results'){
+      if(targets.length>=2)compareTargetRuns(editor,targets,event.data.target);
+    }else{
+      editor.target=event.data.target;rememberTarget(editor);renderProject(editor);
+    }
+    return;
+  }
   if(event.data.kind==='home-after-refresh'&&editor.ready&&selected===editor.id){
     editor.returnHome=true;return;
   }

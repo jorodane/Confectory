@@ -25,7 +25,7 @@ internal sealed partial class BlueprintRelocation
     static string Id(JsonNode n)=>n["id"]!.GetValue<string>();
     // Follow execution edges, not file order. A completion lane belongs to its
     // await site and cannot be extracted or entered independently.
-    static IEnumerable<List<JsonObject>> Lanes(JsonObject graph)
+    static IEnumerable<List<JsonObject>> Lanes(JsonObject graph,bool single=false)
     {
         var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().Where(n=>n["branchOwner"]==null).ToDictionary(Id);
         var edges=graph["edges"]!.AsArray().OfType<JsonObject>().ToArray();
@@ -39,13 +39,18 @@ internal sealed partial class BlueprintRelocation
                 if(outgoing.Length!=1)break;
                 chain.Add(node);id=outgoing[0]["to"]!.ToString();
             }
-            if(chain.Count>=2)yield return chain;
+            if(chain.Count>=(single?1:2))yield return chain;
         }
     }
-    static bool Sequence(Command c)=>c.Op is "extract" or "invoke";
-    internal static string SequenceTitle(JsonElement value)
+    static bool Sequence(Command c)=>c.Op is "extract" or "invoke" or "replace";
+    internal static string SequenceTitle(JsonElement value,Replacement? plan=null)
     {
         var c=Read(value)!;
+        if(c.Op=="replace"){
+            static string Pairs(Port[]? pins,string[] keys)=>string.Join(", ",pins==null?keys:
+                pins.Zip(keys,(pin,key)=>pin.Key+" ← "+key));
+            return "교체 · "+c.From+" → "+c.Source+" · 입력 "+Pairs(plan?.Inputs,c.Inputs!)+" · 출력 "+Pairs(plan?.Outputs,c.Outputs!);
+        }
         return c.Op=="extract"?"추출 · "+c.Source+" → "+c.From+" · "+c.To:
             "호출 · "+c.Source+" · "+c.From+" → "+c.To+" · "+(c.Input==null?"같은 입력":"직전 반환 → "+c.Input);
     }
@@ -54,6 +59,7 @@ internal sealed partial class BlueprintRelocation
     internal string? SequenceContract(JsonElement value,long version,JsonObject graph)
     {
         if(Read(value) is not {} cmd||cmd.Version!=version||!Sequence(cmd))return null;
+        if(cmd.Op=="replace")return observed.BodyTarget+" · "+cmd.From+" → "+cmd.Source;
         var chain=Lanes(graph).SingleOrDefault(l=>l.Any(n=>Id(n)==cmd.From));
         if(chain==null)return null;
         var keys=cmd.Op=="extract"?Members(chain,cmd):library.Items.Single(r=>r.Name==cmd.Source).Members;
@@ -134,9 +140,10 @@ internal sealed partial class BlueprintRelocation
         Func<RevisionTarget,RevisionValue?> get,Func<string,bool> reserved,out Library next)
     {
         next=library;
-        if(!SequenceChoices(root,cmd.Version,get).Any(option=>option==cmd||
+        var replacement=cmd.Op=="replace"?Replacements(root).SingleOrDefault(p=>Fits(p,cmd)):null;
+        if(cmd.Op=="replace"?replacement==null:!SequenceChoices(root,cmd.Version,get).Any(option=>option==cmd||
             cmd.Op=="extract"&&option with{To=cmd.To}==cmd&&NameAllowed(cmd.To)))return false;
-        var chain=Lanes(root).Single(lane=>lane.Any(n=>Id(n)==cmd.From));
+        var chain=Lanes(root,true).Single(lane=>lane.Any(n=>Id(n)==cmd.From));
         if(cmd.Op=="extract"){
             if(library.Items.Any(r=>r.Name.Equals(cmd.To,StringComparison.OrdinalIgnoreCase)))return false;
             var members=Members(chain,cmd);
@@ -189,18 +196,23 @@ internal sealed partial class BlueprintRelocation
             else return false;
             edges.Add(copy);
         }
-        destination["to"]=map[region.Members[0]];
-        var outputs=region.Latest.Zip(region.Members).ToDictionary(x=>x.First,x=>map[x.Second]);
-        // Include both arms of later splits and nested completion lanes,
-        // without touching consumers between the old site and the new one.
-        var downstream=new HashSet<string>{cmd.To};
-        var queue=new Queue<string>(downstream);
-        var nextEdges=edges.OfType<JsonObject>().ToLookup(e=>e["from"]!.ToString(),e=>e["to"]!.ToString());
-        while(queue.TryDequeue(out var id))
-            foreach(var to in nextEdges[id])if(downstream.Add(to))queue.Enqueue(to);
-        foreach(var consumer in all.Where(n=>downstream.Contains(Id(n))))RemapBindings(consumer["arguments"],outputs);
-        RemapBindings(root["exits"],outputs);
-        int index=nodes.IndexOf(all.Single(n=>Id(n)==cmd.From))+1;
+        int index=nodes.IndexOf(all.Single(n=>Id(n)==cmd.From));
+        if(replacement!=null){
+            ReplaceSite(root,replacement,cmd,map,fresh,map[region.Members[0]]);
+        }else{
+            destination["to"]=map[region.Members[0]];
+            var outputs=region.Latest.Zip(region.Members).ToDictionary(x=>x.First,x=>map[x.Second]);
+            // Include both arms of later splits and nested completion lanes,
+            // without touching consumers between the old site and the new one.
+            var downstream=new HashSet<string>{cmd.To};
+            var queue=new Queue<string>(downstream);
+            var nextEdges=edges.OfType<JsonObject>().ToLookup(e=>e["from"]!.ToString(),e=>e["to"]!.ToString());
+            while(queue.TryDequeue(out var id))
+                foreach(var to in nextEdges[id])if(downstream.Add(to))queue.Enqueue(to);
+            foreach(var consumer in all.Where(n=>downstream.Contains(Id(n))))RemapBindings(consumer["arguments"],outputs);
+            RemapBindings(root["exits"],outputs);
+            index++;
+        }
         foreach(var n in fresh)nodes.Insert(index++,n);
         var defs=definitions(root);
         if(defs["state"]?.ToString()!="node-definitions")return false;
@@ -211,7 +223,7 @@ internal sealed partial class BlueprintRelocation
             sources.Add(p.Key,record.Record(get(p.Source)!.Value.GetString()!));links.Add(record);
         }
         var updated=region with{Latest=region.Members.Select(k=>map[k]).ToArray()};
-        next=new(library.Items.Select(r=>r==region?updated:r).ToArray(),[..library.Links,..links],[..library.Sites,new(region.Name,updated.Latest,region.Members)]);
+        next=new(library.Items.Select(r=>replacement==null&&r==region?updated:r).ToArray(),[..library.Links,..links],[..library.Sites,new(region.Name,updated.Latest,region.Members)]);
         return true;
     }
 }
