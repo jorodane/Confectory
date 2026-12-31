@@ -65,13 +65,18 @@ sealed partial class Scenarios
         async Task<JsonNode> Current()=> (await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
         JsonNode Button(JsonNode spec)=>spec["controls"]!.AsArray().Single(b=>b!["id"].S()==gainId)!;
         var spec=await Current();var before=Button(spec)["binding"]!.DeepClone();
-        await p.Eval(ChainInside(Page.OpenAction(gainId)));
-        var create=Control("[data-sequence-from]");
-        await p.Click(create);
+        await p.Fill(Item("catalog-search"),"획득");
+        await p.Click(ChainInside("[...document.querySelectorAll('#browse-list .browse-open')].find(b=>b.textContent.includes('획득'))"));
+        async Task Create(){
+            await p.Wait(Control("[data-input-pin=step]"));
+            await p.Click(ChainInside(Field()+".row.menu"));
+            await p.Click(LayoutElement("#window-popup [data-sequence-from]"));
+        }
+        await Create();
         await p.Wait(Item("linear-source-step_1-step")+"?.value==='input:step'");
         await p.Click(Item("chain-cancel"));await p.Wait("!"+Item("chain-editor"));
         That(Frames(store).Count==6,"Opening event flow saved data");
-        await p.Click(create);await p.Wait(Item("linear-name"));
+        await Create();await p.Wait(Item("linear-name"));
         await p.Fill(Item("linear-name"),"Twosteps");
         await p.Fill(Item("linear-fn-step_2"),before["$ref"].S());
         await p.Fill(Item("linear-source-step_2-amount"),"node:step_1");
@@ -83,10 +88,9 @@ sealed partial class Scenarios
         var plan=ready["compositions"]!.AsArray().Single(c=>c!["id"].S()==flow)!;
         That(JsonNode.DeepEquals(Button(ready),Button(spec))&&plan["uses"]!.AsArray().Count==0&&
             plan["execution"]!["entry"].S()=="step_1"&&plan["cells"]![1]!["pins"]!["amount"]!["node"].S()=="step_1","Unexpected event migration");
-        var pick=Control("select[aria-label='동일 서명의 실행 흐름']");
-        await p.Wait(pick+"?.options.length===2");
-        await p.Fill(pick,flow);
-        await p.Click(pick+".nextElementSibling");await p.Wait(ChainInside(Field()+".dirty"));
+        var pick=ChainInside(Field()+".input");
+        await p.Wait("[..."+pick+".options].some(o=>o.value==="+J(flow)+")");
+        await p.Fill(pick,flow);await p.Wait(ChainInside(Field()+".dirty"));
         That(Frames(store).Count==7,"Rebinding auto-saved");
         await p.Click(ChainInside(Field()+".save"));await p.Wait(model+".info.revision===8");
         var bound=await Current();before["$ref"]=flow;
@@ -171,13 +175,7 @@ sealed partial class Scenarios
         var before=await Binding(2);
         // Exercise the caption-only route when unrelated packs are present.
         // The platform/control ID is used only to assert the journal target.
-        async Task VisibleGain()
-        {
-            await p.Click(Find("#game-inputs"));
-            var visible=Inside("[...document.querySelectorAll('#game-input-picker section button')].find(b=>b.textContent.startsWith('획득 · Enter'))");
-            await p.Wait(visible+"?.textContent.includes('step = 2')");
-            await p.Click(visible);
-        }
+        const string noLayout="!layoutState.open&&!document.querySelector('#widget-call-editor')";
         if(extraPacks){
             // The human search path must work before any layout is open.
             await ReviewPanel(p,false);
@@ -186,20 +184,18 @@ sealed partial class Scenarios
             string caller=Inside("[...document.querySelectorAll('.find-placement [data-finder-call]')].find(b=>b.textContent.includes('획득')&&b.textContent.includes('step = 2'))");
             await p.Wait(caller+"?.dataset.finderCall==="+J(gainId));
             await FlowPointer(p,caller,"Step Finder");
-            await p.Wait(Inside("document.activeElement?.dataset.callLiteral==='step'&&document.activeElement.value==='2'"));
-            await p.Click(Find("#widget-call-cancel"));await p.Click(Find("#layout-close"));
+            await p.Wait(Inside(noLayout+"&&document.activeElement?.dataset.inputPin==='step'&&document.activeElement.textContent.includes('2')"));
             That(Frames(store).Count==1,"Searching wrote to the journal");
             Console.WriteLine("FINDER Step > confirmed caller > focused literal 2, cancel unchanged");
             await p.Click(Find("#find-placement"));
             await p.Fill(Find(".find-placement input"),"Points");
             await p.Wait(caller+"?.dataset.finderCall==="+J(gainId));
             await FlowPointer(p,caller,"Points Finder");
-            await p.Wait(Inside("document.activeElement?.dataset.callInput==='amount'"));
-            await p.Click(Find("#widget-call-cancel"));await p.Click(Find("#layout-close"));
+            await p.Wait(Inside(noLayout+"&&document.activeElement?.dataset.inputPin==='amount'"));
             That(Frames(store).Count==1,"Inspecting a state use saved the call");
             Console.WriteLine("FINDER Points > matching caller > focused amount input, cancel unchanged");
-            await VisibleGain();
-        }else await OpenInputButton(p,2);
+        }
+        await OpenInputButton(p,2);
         string input=Find(extraPacks?"#widget-call-editor [data-call-literal]:not([hidden])":"[data-call-literal=step]");
         await p.Wait(input+"?.value==='2'&&"+input+".getAttribute('aria-label').includes('step')");
         await p.Fill(input,"2147483648");await p.Click(Find("#widget-call-apply"));
@@ -207,8 +203,7 @@ sealed partial class Scenarios
         await p.Fill(input,"3");await p.Click(Find("#widget-call-cancel"));
         await p.Wait(Inside("!$('widget-call-editor')&&!layoutDirty().length"));
         async Task Change(int revision){
-            if(extraPacks){await p.Click(Find("#layout-close"));await VisibleGain();}
-            else await p.Click(Find("[data-call-edit='"+gainId+"']"));
+            await p.Click(Find("[data-call-edit='"+gainId+"']"));
             await p.Wait(input+"?.value==='2'");
             await p.Fill(input,"3");await p.Click(Find("#widget-call-apply"));
             await p.Wait(Inside("layoutDirty().length===1&&!$('layout-save').disabled"));
@@ -234,7 +229,9 @@ sealed partial class Scenarios
             await p.Wait(literal+"?.value==='2'");
             await FlowPointer(p,literal,"event literal");
             await p.Fill(literal,"3");await p.Click(Find("dialog[data-call-port=step] button:last-child"));
-            await p.Wait(pin+".textContent.includes('3')&&!"+Find("dialog[data-call-port]"));
+            await p.Wait(Inside("!document.querySelector('dialog[data-call-port]')||!!document.querySelector('dialog[data-call-port] output')?.textContent"));
+            That((await p.Eval(Inside("!document.querySelector('dialog[data-call-port]')")))!.GetValue<bool>(),"Port refused "+await p.Eval(Inside("document.querySelector('dialog[data-call-port] output')?.textContent")));
+            await p.Wait(pin+".textContent.includes('3')");
             await Binding(2);
             var save=Inside("[...document.querySelector('[data-event-call=\\\""+gainId+"\\\"]').closest('.field').querySelectorAll('button')].find(b=>b.textContent==='저장')");
             await p.Click(save);
@@ -255,6 +252,6 @@ sealed partial class Scenarios
         await p.Wait(model+".info.revision===6");await Binding(3);
         That(Frames(store).Skip(1).All(x=>x.Commit["Changes"]!.AsArray().Single()!["Target"]!["ObjectId"].S()==gainId)&&
             (await p.Eval(Inside(draft+".dirty&&"+draft+".input.value==='return 987654;'")))!.GetValue<bool>(),"Other changes or draft lost");
-        Console.WriteLine("LITERAL "+(extraPacks?"게임 버튼 편집 > 획득 > step":"Finder > UIOrder > Action")+" : cancel, Save 3, Undo 2, Save 3; MCP stale refused, re-read, approved 4, Undo 3; only one button changed");
+        Console.WriteLine("LITERAL "+(extraPacks?"탐색 > 획득 > step":"Finder > UIOrder > Action")+" : cancel, Save 3, Undo 2, Save 3; MCP stale refused, re-read, approved 4, Undo 3; only one button changed");
     }
 }

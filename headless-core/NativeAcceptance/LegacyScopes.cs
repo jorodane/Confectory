@@ -74,7 +74,7 @@ sealed partial class Scenarios
     }
     static async Task Initial(Page page,string anchor,string name,string value)=>await page.Fill(Page.Field(anchor,"object:new")+".querySelector("+J("[data-initial-field=\""+name+"\"]")+")",value);
     static async Task FormReady(Page page,string anchor)=>await page.Wait("!"+Page.State(anchor,"object:new")+".pending&&!"+Page.State(anchor,"object:new")+".dirty");
-    static string Listed(string id)=>"[...document.querySelector('#objects').options].some(o=>o.value==="+J(id)+")";
+    static string Listed(string id)=>"catalogIds().has("+J(id)+")";
 
     async Task LegacyPackReceipt(JsonNode receipt,string expected)
     {

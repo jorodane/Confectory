@@ -204,7 +204,7 @@ sealed partial class Scenarios
         // use direct same-origin DOM references inside the expression.
         async Task OpenDocument(Page page,string id,string subject)
         {
-            await page.Wait(Inside(id,"[...document.querySelector('#objects').options].some(o=>o.value==="+J(subject)+")"));
+            await page.Wait(Inside(id,"catalogIds().has("+J(subject)+")"));
             await page.Eval(Inside(id,Page.OpenAction(subject)));await page.Wait(Inside(id,"windows.has("+J(subject)+")"));
         }
         async Task Input(Page page,string id,string subject,string field,string text)=>await page.Fill(Inside(id,Page.State(subject,field)+".input"),text);

@@ -68,7 +68,7 @@ sealed partial class Scenarios
                 "Missing exact late-plan HTTP rejection");
             That(Frames(store).Count==before&&
                 (await p.Eval(Page.State(feature,form)+".dirty&&"+Page.State(secondFeature,form)+".dirty&&"+Page.State(owner,root)+".dirty"))!.GetValue<bool>()&&
-                !(await p.Eval("[...document.querySelector('#objects').options].some(o=>o.value==="+J(copy)+"||o.value==="+J(secondCopy)+")"))!.GetValue<bool>(),"Invalid last copy was partially published");
+                !(await p.Eval("catalogIds().has("+J(copy)+")||catalogIds().has("+J(secondCopy)+")"))!.GetValue<bool>(),"Invalid last copy was partially published");
             await Choose(p);await MixedClick(p);await MixedDone(p,before+1);
             await r.Confirm(owner,slot,copy);await r.Confirm(owner,secondSlot,secondCopy);await r.Confirm(owner,root,Datum(true,changed));await r.Confirm(owner,leaf,Datum(false,null));
             var receipt=Frames(store).Last().Commit["Changes"]!.AsArray();

@@ -92,7 +92,7 @@ sealed partial class Scenarios
             var first=await p.Timed(firstReady,Page.OpenAction(ids[0]));Add("first_editable_ms",first["ms"].D());Add("first_read_response_bytes",(await Resources(p,first["start"].D(),"/api/read")).Single()["bytes"].D());
             await p.Input(ids[0],"Count","42");await p.Input(ids[0],"Count","0");await p.Close(ids[0]);
             string allReady=J(ids)+".every(id=>windows.get(id)?.fields.has('Count')&&!windows.get(id).fields.get('Count').input.disabled)";
-            string openAll="for(const id of "+J(ids)+"){document.querySelector('#objects').value=id;document.querySelector('#open').click()}";
+            string openAll="for(const id of "+J(ids)+"){visitCatalogItem(id)}";
             Add("six_parallel_editable_ms",(await p.Timed(allReady,openAll))["ms"].D());
             for(int i=0;i<saves;i++)
             {

@@ -2554,14 +2554,19 @@ sealed partial class Scenarios
                     Console.WriteLine("DISCOVERY restart read-only, preview refused, grant revoked");
                 }
                 // The player-facing caption is enough to find the saved literal.
-                await p.Click(Inside(UI("game-inputs")));
-                string gain=Inside("[...document.querySelectorAll('#game-input-picker section button')].find(b=>b.textContent.startsWith('획득 · Enter'))");
-                await p.Wait(gain+"?.textContent.includes('step = 3')");
-                await p.Click(gain);
-                await p.Wait(LayoutElement("[data-call-literal=step]")+"?.value==='3'&&"+
-                    Inside("layoutState.selected.size===1&&layoutState.selected.has("+J(gainId)+")"));
-                Console.WriteLine("LITERAL restart via 게임 버튼 편집 > 획득 > step = 3, no catalog ID entry");
-                await p.Click(Inside(UI("widget-call-cancel")));await p.Click(Inside(UI("layout-close")));
+                string gain=Inside("[...document.querySelectorAll('#browse-list .browse-open')].find(b=>b.textContent.includes('획득')&&b.textContent.includes('Enter'))");
+                string step=LayoutElement("dialog[data-call-port=step] input");
+                string action=Page.State(gainId,"Action");
+                async Task FindStep(int expected){
+                    await p.Fill(Inside(UI("catalog-search")),"획득");
+                    await p.Wait(gain+"?.textContent.includes('step = "+expected+"')");
+                    await p.Click(gain);
+                    await p.Click(LayoutElement("[data-event-call='"+gainId+"'] [data-input-pin=step]"));
+                    await p.Wait(step+"?.value==='"+expected+"'&&"+Inside("!layoutState.open"));
+                }
+                await FindStep(3);
+                Console.WriteLine("LITERAL restart via Browser > 획득 > step = 3, no layout or catalog ID entry");
+                await p.Click(LayoutElement("dialog[data-call-port=step] button:first-of-type"));
                 await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
                 if(extractFlow){
                     string[] Published(int value){
@@ -2572,13 +2577,12 @@ sealed partial class Scenarios
                     }
                     var binaries=Published(3);
                     foreach(int value in new[]{4,3}){
-                        await p.Click(Inside(UI("game-inputs")));await p.Wait(gain);await p.Click(gain);
-                        string step=LayoutElement("[data-call-literal=step]");
-                        await p.Wait(step);await p.Fill(step,value.ToString());await p.Click(Inside(UI("widget-call-apply")));
-                        await p.Wait(Inside("layoutDirty().length===1&&!$('layout-save').disabled"));
-                        await p.Click(Inside(UI("layout-save")));revisionExpected++;
-                        await p.Wait(model+".info.revision==="+revisionExpected+"&&"+Inside("!layoutDirty().length"));
-                        await p.Click(Inside(UI("layout-close")));
+                        await FindStep(value==4?3:4);
+                        await p.Fill(step,value.ToString());
+                        await p.Click(LayoutElement("dialog[data-call-port=step] button:last-child"));
+                        await p.Wait(Inside(action+".dirty&&!layoutState.open"));
+                        await p.Click(Inside(action+".save"));revisionExpected++;
+                        await p.Wait(model+".info.revision==="+revisionExpected+"&&"+Inside("!"+action+".dirty"));
                         await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
                         var timing=host.ViewBuildTiming().Last();
                         That(timing["Revision"].I()==revisionExpected&&timing["compiled"].I()==0&&Published(value).SequenceEqual(binaries),

@@ -29,7 +29,7 @@ sealed partial class Scenarios
         }
         async Task Open(Page p,string id)
         {
-            await p.Wait(Inside("[...document.querySelector('#objects').options].some(o=>o.value==="+J(id)+")"));
+            await p.Wait(Inside("catalogIds().has("+J(id)+")"));
             await p.Eval(Inside(Page.OpenAction(id)));await p.Wait(Inside("windows.has("+J(id)+")"));
         }
         async Task<JsonNode> Call(Page p,string path,object? body=null)=>(await p.Eval(Inside("call("+J(path)+(body is null?"":","+J(body))+")")))!;

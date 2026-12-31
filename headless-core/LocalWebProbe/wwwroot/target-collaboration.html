@@ -80,7 +80,7 @@ button:disabled{opacity:.5}
 .finder-data-table td[data-dirty=true]{border-color:#ffd898}
 .browse-variation{font-size:.8rem}
 
-#finder[data-office-folder] :is(#finder-areas,#office-open,.finder-controls label:has(#browse-mode),.finder-controls label:has(#catalog-group),#catalog-search-mode,#objects-panel){display:none}
+#finder[data-office-folder] :is(#finder-areas,#office-open,.finder-controls label:has(#browse-mode),.finder-controls label:has(#catalog-group),#catalog-search-mode){display:none}
 #office-folder-return{margin:6px 0;padding:6px}
 #browse-path{font-size:.85rem;overflow-wrap:anywhere;color:var(--accent)}
 #browse-count{font-size:.82rem;color:#b7c8cd}
@@ -499,6 +499,11 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 }
 .workbench #finder-areas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 .workbench #catalog-search-mode{width:auto}
+.browser-options{grid-column:1/-1}
+.browser-options summary{font-size:13px;cursor:pointer;padding:5px;color:#d8d3ca}
+.browser-options>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:5px}
+.workbench #finder .browse-open strong{overflow-wrap:anywhere}
+.workbench .field:has([data-event-call]:not([hidden])) .blueprint-pin:focus{outline:2px solid var(--accent);outline-offset:2px}
 .workbench .finder-controls label:has(#catalog-search){font-size:0;display:flex;gap:4px}
 .workbench .finder-controls #catalog-search{margin:0;min-width:0}
 .workbench #content-search-status:empty,.workbench #selection-bar:has(#selection-open:disabled) :is(#selection-clear,#selection-open,#table-open,#selection-count),.workbench #table-reopen:disabled{display:none}
@@ -979,13 +984,7 @@ dialog[data-rig-variant] select{max-width:100%}
 #layout-tree [data-tree-drop=inside]{outline:2px solid #f6c574;outline-offset:-2px}
 #layout-tree [data-tree-drop=before]{box-shadow:inset 0 3px #f6c574}
 #layout-tree [data-tree-drop=after]{box-shadow:inset 0 -3px #f6c574}
-#game-input-picker::backdrop{background:#08142399}
-#game-input-picker>button{float:right}
-#game-input-picker h3{margin:.2em 0}
-#game-input-picker h4{margin:1em 0 .2em;color:#9de2da}
-#game-input-picker small{color:#afc9df;overflow-wrap:anywhere}
-#game-input-picker section button{display:block;width:100%;margin:6px 0;padding:10px;text-align:left;white-space:normal}
-#game-input-picker section span{display:block;color:#b7ddff;margin-top:4px}
+
 #status-editor label{display:block;margin:.45em 0}
 #status-editor input,#status-editor select{max-width:96%;margin-left:.5em}
 #status-editor output{display:block;color:#ffba95;margin:.5em}
@@ -1019,7 +1018,7 @@ dialog[data-rig-variant] select{max-width:100%}
 #chain-editor.linear [data-flow-grip]{user-select:none}
 .flow-panes pre{overflow-wrap:anywhere}
 @media(max-width:600px),(max-height:500px){#chain-editor.linear{font-size:12px}#chain-editor.linear .flow-bar strong{max-width:10rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
-#status-editor,#game-input-picker,#chain-editor,#membership-editor,#widget-call-editor{width:min(540px,86vw);max-height:84vh;overflow:auto;border:1px solid #71869c;border-radius:10px;padding:20px;color:#ebf2f8;background:#172231}
+#status-editor,#chain-editor,#membership-editor,#widget-call-editor{width:min(540px,86vw);max-height:84vh;overflow:auto;border:1px solid #71869c;border-radius:10px;padding:20px;color:#ebf2f8;background:#172231}
 #widget-call-editor::backdrop{background:#08142399}
 #widget-call-editor label,#widget-call-editor small,#widget-call-editor output{display:block;margin:10px 0;overflow-wrap:anywhere}
 #widget-call-editor small{color:#afc9df}
@@ -1143,7 +1142,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <aside id="finder" data-ui-aria="프로젝트 탐색" aria-label="프로젝트 탐색">
   <h2 data-ui="프로젝트 탐색">프로젝트 탐색</h2>
   <button type="button" id="app-language" aria-haspopup="dialog" aria-controls="language-preferences" hidden>◎</button>
-  <button id="game-inputs" aria-haspopup="dialog" hidden>게임 버튼 편집</button>
+
   <button id="project-guide" aria-haspopup="dialog" data-ui="백과사전">백과사전</button>
   <button id="finder-help" aria-haspopup="dialog" data-editor-term="browser">브라우저 용어 ↗</button>
   <button id="project-views" hidden aria-expanded="false">≡ 프로젝트 창</button><div id="project-view-menu" hidden aria-label="프로젝트 창"></div>
@@ -1159,10 +1158,10 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
     <button id="new-root-rig" hidden>새 원본 뼈대</button>
     <small id="visual-notice" role="status"></small></div>
   <section id="peer-media" hidden></section>
-  <button id="sprite-open" hidden>시각 · 스프라이트</button><button id="language-open" hidden><span data-ui="정의">정의</span> · <span data-ui="문장">문장</span> / <span data-ui="단어">단어</span></button><button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="selection-copy" hidden>선택 복제</button> <button id="copy-undo" hidden title="마지막 복제 직후에만 가능">복제 묶음 되돌리기</button> <button id="table-open" disabled>선택 객체 표</button> <button id="sheet-new" title="선택한 데이터로 새 창 열기 · 선택이 없으면 빈 표">새 표 창</button> <button id="table-reopen" disabled>표 다시 열기</button> <button id="map-open" hidden>개념 맵</button> <button id="office-open" hidden>3D Workspace</button> <button id="layout-open" disabled>UIOrder 배치</button></div><div id="copy-status" role="status"></div><div id="copy-options" hidden><div id="copy-list"></div><button id="copy-confirm">복제 저장</button> <button id="copy-cancel">취소</button></div><button id="office-folder-return" hidden>← 3D 작업실로 복귀</button><p id="browse-path" role="status" tabindex="-1"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
+  <button id="sprite-open" hidden>시각 · 스프라이트</button><button id="language-open" hidden><span data-ui="정의">정의</span> · <span data-ui="문장">문장</span> / <span data-ui="단어">단어</span></button><button id="finder-create" hidden>새 선언…</button><div id="finder-create-menu" hidden></div><div id="selection-bar"><span id="selection-count">선택 0개</span> <button id="selection-open" disabled>선택 창 열기</button> <button id="selection-clear" disabled>선택 해제</button> <button id="selection-copy" hidden>선택 복제</button> <button id="copy-undo" hidden title="마지막 복제 직후에만 가능">복제 묶음 되돌리기</button> <button id="table-open" disabled>선택 객체 표</button> <button id="sheet-new" title="선택한 데이터로 새 창 열기 · 선택이 없으면 빈 표">새 표 창</button> <button id="table-reopen" disabled>표 다시 열기</button> <button id="map-open" hidden>개념 맵</button> <button id="office-open" hidden>3D Workspace</button> <button id="layout-open" disabled>화면 배치</button></div><div id="copy-status" role="status"></div><div id="copy-options" hidden><div id="copy-list"></div><button id="copy-confirm">복제 저장</button> <button id="copy-cancel">취소</button></div><button id="office-folder-return" hidden>← 3D 작업실로 복귀</button><p id="browse-path" role="status" tabindex="-1"></p><button id="browse-up" hidden>상위</button><button id="browse-root" hidden>최상위</button>
   <div id="browse-list" class="browse-results" aria-label="선언 목록"></div>
   <div><button id="browse-prev" disabled data-ui="이전">이전</button><span id="browse-count" role="status"></span><button id="browse-next" disabled data-ui="다음">다음</button></div>
-  <details id="objects-panel" open><summary>직접 ID 선택 / 일괄 열기</summary><label>선언 <select id="objects"></select></label><button id="open">창 열기</button><button id="open-six">전체 창 열기</button></details>
+
 </aside>
 <div id="panel-workspace">
 <label>창 배치 <select id="workspace-mode"><option value="floating">자유 배치</option><option value="grid">격자</option></select></label>
@@ -1186,7 +1185,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
   <p id="history-status" role="status"></p><div id="history-entries"></div>
 </aside>
 <aside id="draft-checkpoint" hidden aria-label="개인 Save 초안">
-  <strong>개인 Save · 브라우저 전용</strong><span id="checkpoint-status" role="status"></span>
+  <strong>개인 초안</strong><span id="checkpoint-status" role="status"></span>
   <button id="checkpoint-refresh">보관 목록 갱신</button><button id="checkpoint-retry">현재 보관 다시 시도</button>
   <div id="checkpoint-list"></div><div id="checkpoint-parked"></div>
 </aside>
@@ -1329,7 +1328,8 @@ const yogiState={recipientEpoch:0,available:false,deliveryAvailable:false,scope:
 let chatAvailable=false,chatRequest=null,durableSession=false,chatHistoryBefore=null;const chatObserved=new Set();let chatUnread=0,chatParticipant="",homeActive=window.parent===window;const helperAssignments=new Map();
 let layoutKey=null,restoring=false,nextPanelOrder=0,activePanel=null;
 let workspaceMode="floating",nextZ=0,windowGesture=null,popupOwner=null,popupAnchor=null,popupBinding=null,layoutScrollTimer=null;
-const catalogEntries=new Map(),finderSelection=new Set();
+const catalogEntries=new Map(),finderSelection=new Set(),pendingCatalogIds=new Set();
+function catalogIds(){return new Set([...catalogEntries.keys(),...pendingCatalogIds])}
 // The visible declaration catalogue is the boundary for both directions.
 // Keep just an index of parent edges here. Never fetch unreadable ancestors.
 const browserReference=(()=>{
@@ -5792,6 +5792,11 @@ function render(field){
   if(field.dataUndo)field.dataUndo.disabled=!field.canWrite||field.dirty||locked||!connected||!active||(field.name===conceptTarget?typeof field.saved.previousValue!=='string':!field.saved.previousValue);
   if(field.parentUndo)field.parentUndo.disabled=!field.canWrite||field.dirty||locked||!connected||!active||typeof field.saved.previousParent!=='string';
   field.reset.disabled=!field.dirty||locked||!connected;
+  if(embeddedWorkspace&&field.row.entry?.kind==='object'&&!field.name.startsWith('$')&&
+     ['int','bool','string','enum','reference'].includes(field.type)){
+    field.reset.hidden=field.save.hidden=!field.dirty&&!field.pending&&!field.incoming;
+    field.confirmed.hidden=!field.dirty&&!field.incoming;
+  }
   field.rebase.hidden=!((field.related.length||field.restored)&&field.dirty&&active&&(staleBasis(field)||field.base!==field.saved.version));
   field.rebase.disabled=locked||!connected||!field.canWrite||!active;
   field.availability.textContent=field.saved.blockedByTransfer||!active&&field.row.relocationActive?'이동/복사 이력 활성 · 혼합 구조 편집 전 그룹 Undo 필요 · 초안 보존':active?'':field.row.semanticRetired?'삭제된 선언 · 확정 내용 및 초안 보존':field.removed?'필드 제거됨 · 미저장 초안 보존':field.type==='schema-add'?'필드와 초기 값 확정 · 이 추가 대상은 완료됨':field.row.fields.has('$serial-group')?'부수 효과 셀/그룹 비활성 · 초안 및 확정 본문 보존':'복합 셀 제거됨 · 초안 및 확정 본문 보존';
@@ -5801,6 +5806,9 @@ function render(field){
   field.approve.disabled=field.deny.disabled=!connected||field.row.reloading;
   field.confirmed.textContent=field.removed?'필드 제거됨':field.name==='$serial-group'?(field.saved.value?'부수 효과 셀 그룹 포함':'부수 효과 셀 그룹 제거'):field.type==='cell-presence'?(field.saved.value?'셀 포함':'셀 제거'):field.type==='compound'
     ? (field.saved.value?'복합 셀 포함':'복합 셀 제거') : '확정값 '+JSON.stringify(field.saved.value);
+  if(field.eventCall&&field.referenceOpen)field.referenceOpen.hidden=field.eventCall.linksSaved();
+  if(field.eventCall&&field.saved.value?.signature)
+    field.confirmed.textContent='저장된 호출 · '+shortName(field.saved.value.$ref)+' · '+field.saved.value.signature;
   if(field.compoundForm&&installedCall(field.saved.value))renderCallLink(field);
   if(field.typedForm)field.confirmed.textContent=(field.saved.value.local?'확정 직접 값: ':'확정 상속 / 미설정: ')+(field.saved.value.text??'(미설정)');
   if(field.name==='$graph'&&field.saved.graph){
@@ -7826,7 +7834,7 @@ async function editStatusLabels(f){
 }
 
 function widgetCallOption(f,v){
-  for(const o of [...f.input.options])if(o.dataset.route)o.remove();
+  for(const o of [...f.input.options])if(o.dataset.route||o.dataset.rebind)o.remove();
   if((v.signature||v.navigate)&&![...f.input.options].some(o=>o.value===v.$ref)){
     const o=new Option(v.navigate?'화면 이동 · '+v.$ref:shortName(v.$ref)+' · '+v.signature,v.$ref);
     o.dataset.route='true';f.input.append(o);
@@ -8008,37 +8016,28 @@ function eventExecution(box,f,hit,fn,locked){
     info.textContent='공유 본문 · 화면 연결 '+chain.uses.length+'곳 · 상위 호출 '+chain.callers.length+'곳';
     box.append(info);
   }
-  if(c.managed||!spec.editable||locked||f.dirty)return;
-  // Start a separate definition. Creation and rebinding remain two explicit
-  // saves so a call is never silently redirected to a newly published graph.
+}
+function eventCommands(row,popup){
+  const f=row.fields?.get('Action'),hit=callFinder.confirmed(row.id);
+  if(!hit||!f||f.input.disabled||f.dirty)return;
+  const edit=button('동작 편집…',()=>{closeWindowPopup();void editWidgetCall(f,hit.c.screen)});
+  edit.setAttribute('role','menuitem');popup.append(edit);
+  if(!f.saved.value?.signature)return;
+  const {c,spec}=hit,fn=spec.functions.find(x=>x.id===c.action&&x.signature===c.binding.signature);
+  if(!fn||!spec.editable||c.managed||f.saved.version!==c.version||!sameWidgetCall(f.saved.value,c.binding))return;
+  const active=session,current=()=>active===session&&connected&&canWrite&&callFinder.confirmed(c.id)===hit&&
+    !f.input.disabled&&!f.dirty&&f.saved.version===c.version&&documents.get(c.id)===row&&row.fields.get('Action')===f;
+  // A new definition never implicitly rebinds the selected event.
   const outs=fn.outputs||[],args=[...fn.inputs,...outs];
-  // The sequence editor declares trailing out parameters only. Never silently
-  // reorder an interleaved pack ABI when creating an event-compatible wrapper.
   const shape='('+[...fn.inputs.map(p=>p.type+' '+p.name),...outs.map(p=>'out '+p.type+' '+p.name)].join(', ')+') -> '+fn.result;
   if(fn.inputs.length&&args.length<=4&&shape===fn.signature&&
      args.every(a=>['int','bool','string'].includes(a.type)&&/^[a-z][a-zA-Z0-9_]{0,31}$/.test(a.name)&&a.name!=='calls')){
-    const create=button('이 호출로 새 순차 함수 작성',()=>{
+    const create=button('호출에서 새 함수 만들기…',()=>{
+      closeWindowPopup();
       if(current())void editComposition(null,{seed:fn,current});
     });
-    create.dataset.sequenceFrom=c.id;box.append(create);
+    create.dataset.sequenceFrom=c.id;create.setAttribute('role','menuitem');popup.append(create);
   }
-  const compatible=spec.functions.filter(t=>t.id!==fn.id&&t.signature===fn.signature&&spec.byFunction.has(t.id));
-  if(!compatible.length)return;
-  const pick=document.createElement('select');
-  pick.setAttribute('aria-label','동일 서명의 실행 흐름');pick.add(new Option('공개 입력과 출력이 같은 함수 선택',''));
-  for(const t of compatible)pick.add(new Option(t.id+' · '+t.signature,t.id));
-  const connect=button('이 이벤트만 연결 · 초안',async()=>{
-    const id=pick.value;
-    if(!id||!current())return;
-    const data=await call('/api/layout-hierarchy',{panels:[c.screen]}).catch(()=>null);
-    const next=data?.gameCalls?.compositions?.find(x=>x.id===id&&x.signature===fn.signature);
-    if(!current()||!pick.isConnected||id!==pick.value||data?.revision!==hit.revision||!next||
-       !data.gameCalls.controls.some(x=>x.id===c.id&&x.version===c.version&&sameWidgetCall(x.binding,c.binding)))
-      return status('확정 연결이 변경되었습니다. 다시 선택하세요.');
-    const v=structuredClone(c.binding);v.$ref=id;delete v.packVersion;
-    widgetCallDraft(f,v,hit.revision);
-  });
-  connect.disabled=true;pick.onchange=()=>{connect.disabled=!pick.value};box.append(pick,connect);
 }
 // Only expose controls for a confirmed, matching composition. Authored
 // native calls keep their own field editor and their own permission checks.
@@ -8095,7 +8094,33 @@ function mountEventCall(f){
   const id=f.row.id,box=document.createElement('section');
   box.className='blueprint-cell';box.dataset.eventCall=id;box.dataset.kind='call';box.hidden=true;
   f.section.insertBefore(box,f.confirmed);
-  let rendered,waiting,receipt;
+  let rendered,receipt;
+  function choices(hit,v,fn){
+    const select=f.input;
+    widgetCallOption(f,v);
+    if(hit.spec.editable&&!hit.c.managed){
+      for(const choice of hit.spec.functions){
+        if(choice.id===v.$ref||choice.signature!==fn.signature||choice.managed||
+           !hit.spec.byFunction.has(choice.id)||!catalogEntries.has(choice.id)||
+           (choice.frame?.contract??null)!==(fn.frame?.contract??null))continue;
+        const o=new Option(shortName(choice.id)+' · '+choice.signature,choice.id);
+        o.dataset.rebind='true';o.title=choice.id;select.append(o);
+      }
+    }
+    select.value=v.$ref;
+  }
+  function rebind(){
+    if(f.input.value===f.gameCall?.value.$ref||!f.input.selectedOptions[0]?.dataset.rebind)return false;
+    const next=f.input.value,hit=callFinder.confirmed(id),v=rendered?.value;
+    f.input.value=v?.$ref??f.saved.value.$ref;
+    if(!hit||!v||hit!==rendered.hit||!current()||f.input.disabled||f.saved.version!==hit.c.version||
+       !sameWidgetCall(draftCandidate(f),v)||!catalogEntries.has(next)||
+       !hit.spec.byFunction.has(next)||!hit.spec.functions.some(x=>x.id===next&&x.signature===v.signature&&!x.managed)){
+      status('함수 또는 권한이 변경되었습니다. 호출을 다시 확인하세요.');return true;
+    }
+    const value=structuredClone(v);value.$ref=next;delete value.packVersion;
+    widgetCallDraft(f,value,hit.revision);return true;
+  }
   const current=()=>connected&&canWrite&&f.row.fields.get(f.name)===f&&!f.removed;
   function report(message,revision){
     if(!current())return;
@@ -8119,8 +8144,12 @@ function mountEventCall(f){
   function edit(hit,v,pin,arg,side){
     if(f.input.disabled||!pin.isConnected||pin.disabled||!current())return;
     const active=session,revision=hit.revision,version=f.saved.version;
+    // The owner receipt and its collaboration echo can invalidate the search index
+    // twice. The authoritative read below pins the scope, revision and binding.
     const valid=()=>current()&&session===active&&!f.input.disabled&&f.saved.version===version&&
-      callFinder.confirmed(id)===hit&&sameWidgetCall(v,draftCandidate(f))&&(!f.gameCall||f.gameCall.revision===revision);
+      documents.get(id)===f.row&&catalogEntries.has(id)&&catalogEntries.has(hit.c.screen)&&
+      sameWidgetCall(f.saved.value,hit.c.binding)&&sameWidgetCall(v,draftCandidate(f))&&
+      (!f.gameCall||f.gameCall.revision===revision);
     const input=side==='input',returned=side==='return',name=arg.name+' · '+arg.type;
     const dialog=document.createElement('dialog'),heading=document.createElement('h3'),source=document.createElement('select');
     dialog.dataset.callPort=arg.name;heading.textContent=(input?'입력 · ':'출력 · ')+name;
@@ -8158,6 +8187,8 @@ function mountEventCall(f){
         const live=await call('/api/layout-hierarchy',{panels:[hit.c.screen]});
         if(!dialog.open)return;
         if(!valid()||live.revision!==revision||!sameWidgetCall(value,next())||
+           ![...live.gameCalls?.functions??[],...live.gameCalls?.outputFunctions??[]].some(fn=>
+             fn.id===value.$ref&&fn.signature===value.signature&&(fn.packVersion??null)===(value.packVersion??null))||
            !live.gameCalls?.controls.some(c=>c.id===id&&c.screen===hit.c.screen&&c.version===version&&sameWidgetCall(c.binding,hit.c.binding)))throw Error();
         dialog.close();
         if(!sameWidgetCall(v,value))widgetCallDraft(f,value,revision);
@@ -8169,16 +8200,12 @@ function mountEventCall(f){
   }
   function refresh(){
     const v=draftCandidate(f);
-    if(!current()||!v?.signature||!Array.isArray(v.arguments)){box.hidden=true;rendered=null;return}
+    if(!current()||!f.row.fields.has('KeyCode')&&!v?.signature&&!v?.navigate){box.hidden=true;rendered=null;return}
     const hit=callFinder.confirmed(id);
     if(!hit){
-      box.hidden=true;rendered=null;
-      if(!waiting){
-        waiting=callFinder.read();
-        waiting?.finally(()=>{waiting=null;if(callFinder.confirmed(id))refresh()});
-      }
-      return;
+      box.hidden=true;rendered=null;callFinder.read();return;
     }
+    if(!v?.signature||!Array.isArray(v.arguments)){box.hidden=true;rendered=null;return}
     const {c,spec}=hit,fn=spec.functions.find(x=>x.id===v.$ref&&x.signature===v.signature&&(x.packVersion??null)===(v.packVersion??null));
     if(!fn||c.version!==f.saved.version||!sameWidgetCall(c.binding,f.saved.value)||
        fn.inputs.length!==v.arguments.length||fn.inputs.some((a,i)=>a.name!==v.arguments[i].name)||
@@ -8188,8 +8215,10 @@ function mountEventCall(f){
     const stale=f.gameCall?.revision!=null&&f.gameCall.revision!==hit.revision;
     const locked=f.input.disabled||stale;
     if(stale)f.save.disabled=true;
-    if(rendered?.hit===hit&&rendered.locked===locked&&sameWidgetCall(rendered.value,v))return;
-    rendered={hit,value:v,locked};box.hidden=false;box.replaceChildren();
+    if(rendered?.hit===hit&&rendered.locked===locked&&sameWidgetCall(rendered.value,v)&&
+       rendered.options===f.input.options.length)return;
+    choices(hit,v,fn);
+    rendered={hit,value:v,locked,options:f.input.options.length};box.hidden=false;box.replaceChildren();
     const add=(where,tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;where.append(el);return el};
     add(box,'small','',c.label+' · '+PressInput.summary(c.key)+(v.enabledWhen?' · 조건 '+v.enabledWhen:''));
     const head=add(box,'div','blueprint-cell-title','');
@@ -8226,22 +8255,24 @@ function mountEventCall(f){
       const reverse=button('호출 셀 Undo',undo);reverse.disabled=locked||f.dirty;box.append(reverse);
     }
   }
-  return {refresh,report};
+  const linksSaved=()=>!box.hidden&&rendered?.value.$ref===f.saved.value.$ref&&catalogEntries.has(f.saved.value.$ref);
+  return {refresh,report,rebind,linksSaved};
 }
 async function editWidgetCall(f,root){
   const active=session,serial=layoutState.serial,id=f.row.id,version=f.saved.version,original=draftCandidate(f);
   const snapshot=()=>call('/api/layout-hierarchy',{panels:[root]});
-  const current=()=>connected&&canWrite&&session===active&&layoutState.open&&layoutState.serial===serial&&
-    layoutState.selected.has(id)&&layoutState.gameCalls?.controls.some(c=>c.id===id&&c.screen===root)&&documents.get(id)?.fields.get('Action')===f&&
+  const layout=layoutState.open;
+  const current=()=>connected&&canWrite&&session===active&&layoutState.open===layout&&layoutState.serial===serial&&
+    (layout?layoutState.selected.has(id)&&layoutState.gameCalls?.controls.some(c=>c.id===id&&c.screen===root):
+      windows.has(id)&&callFinder.confirmed(id)?.c.screen===root)&&documents.get(id)?.fields.get('Action')===f&&
     !f.input.disabled&&!f.row.reloading&&!f.pending&&!f.workerGroupLock&&!f.incoming&&f.saved.version===version&&
     sameWidgetCall(original,draftCandidate(f));
   const stale='화면이나 권한이 바뀌었습니다. 기존 초안을 유지합니다. 다시 열어 확인하세요.';
+  const warn=()=>{if(layout)$('layout-status').textContent=stale;else status(stale)};
   let data;
-  try{data=await snapshot()}catch{$('layout-status').textContent=stale;return}
+  try{data=await snapshot()}catch{return warn()}
   const spec=data.gameCalls,ctrl=spec?.controls.find(c=>c.id===id);
-  if(!current()||ctrl?.screen!==root||ctrl?.version!==version||!sameWidgetCall(ctrl.binding,f.saved.value)||$('widget-call-editor')){
-    $('layout-status').textContent=stale;return;
-  }
+  if(!current()||ctrl?.screen!==root||ctrl?.version!==version||!sameWidgetCall(ctrl.binding,f.saved.value)||$('widget-call-editor'))return warn();
   const dialog=document.createElement('dialog');dialog.id='widget-call-editor';
   dialog.setAttribute('aria-labelledby','widget-call-title');
   function add(parent,tag,text){
@@ -8280,7 +8311,7 @@ async function editWidgetCall(f,root){
   if(spec.screens.some(s=>s.id!==root))choose.append(new Option('화면 이동 · 호출 없음','@move'));
   choose.value=original.navigate?'@move':original.$ref;
   const identity=add(dialog,'small'),body=add(dialog,'div');
-  add(dialog,'p','상태는 버튼을 누를 때 읽습니다. 직접 입력한 값은 고정됩니다. 적용 후 배치 변경 저장으로 확정하세요.');
+  add(dialog,'p','상태는 버튼을 누를 때 읽습니다. 직접 입력한 값은 고정됩니다. '+(layout?'배치 변경 저장으로 확정하세요.':'객체에서 저장하세요.'));
   const alert=add(dialog,'output');alert.setAttribute('role','alert');
   const cancel=button('취소',()=>dialog.close()),apply=button('초안에 적용',commit);
   apply.id='widget-call-apply';cancel.id='widget-call-cancel';dialog.append(cancel,apply);
@@ -8443,7 +8474,7 @@ async function editWidgetCall(f,root){
       const latest=await snapshot();
       if(!dialog.open)return;
       if(!current()||latest.revision!==data.revision||!latest.gameCalls||JSON.stringify(collect())!==JSON.stringify(next))throw Error();
-      dialog.close();widgetCallDraft(f,next,data.revision);scheduleLayoutPreview();
+      dialog.close();widgetCallDraft(f,next,data.revision);if(layout)scheduleLayoutPreview();
     }catch{alert.textContent=stale}
   }
   choose.onchange=render;render();
@@ -9060,12 +9091,13 @@ function addField(row,name,saved){
     field.state.textContent='현재 확정 기준으로 초안 유지';renderAffected(field);
   });
   if(field.name==='StatusLabels'&&row.id.includes('::Widget__')){
-    input.readOnly=true;input.title='게임 버튼 편집 → 상태 표시 편집';
+    input.readOnly=true;input.title='화면을 선택한 뒤 배치에서 상태 표시 편집';
   }
   field.availability=document.createElement('small');
   field.approve=button('승인',()=>vote(field,true));
   field.deny=button('반박',()=>vote(field,false));
   input.oninput=event=>{
+    if(field.eventCall?.rebind())return;
     if(functionForm&&!field.publicCall)section.querySelector('[data-call-creation]')?.remove();
     if(event?.target===input)field.localCreation?.native();
     if(field.gameCall&&input.value!==field.gameCall.value.$ref){
@@ -9310,7 +9342,10 @@ function restoreCheckpointInput(field,d){
   return true;
 }
 function updateCheckpointStatus(){
-  const panel=$('draft-checkpoint');panel.hidden=!privateSave&&!checkpointProblem;
+  const panel=$('draft-checkpoint');
+  panel.hidden=!checkpointProblem&&(!privateSave||embeddedWorkspace&&!privateSave.failed&&!privateSave.entries.size&&!parkedDrafts.size&&!checkpointCandidates.length);
+  $('checkpoint-retry').hidden=!privateSave?.failed;
+  $('checkpoint-refresh').hidden=embeddedWorkspace&&!checkpointCandidates.length&&!checkpointProblem;
   $('checkpoint-close').hidden=!privateSave||!connected;
   $('checkpoint-status').textContent=checkpointProblem||(!privateSave?'':privateSave.failed?' · 보관 실패 · 초안 유지 및 재시도 필요':
     ' · '+privateSave.entries.size+'개 로컬 변경 보관'+(parkedDrafts.size?' · '+parkedDrafts.size+'개 별도 확인 필요':''));
@@ -15893,7 +15928,7 @@ function privateViewMenu(row,popup){
 function openWindowPopup(row){
   closeWindowPopup();focusPanel(row);popupOwner=row;popupAnchor=row.menu;
   const popup=$('window-popup');
-  if(embeddedWorkspace)panelLocations(row,popup);
+  if(embeddedWorkspace){panelLocations(row,popup);eventCommands(row,popup)}
   const owner=(row.source||row).id;
   const subject=catalogEntries.get(owner),schema=subject?.kind==='schema'?owner:subject?.schema;
   if(schema&&[...schemaEditBootstrap.values()].some(s=>s.id===schema&&!s.fixed&&(!s.addOnly&&!s.retirementOnly||s.deletable?.includes(shortName(owner))))){
@@ -16084,7 +16119,7 @@ async function restoreLayout(){
     if(typeof value?.active==='string')active=value.active;
     selection=value?.selection;restoreNavigation(value);surfaceScroll=value?.surfaceScroll;setWorkspaceMode(value?.mode,false);
   }catch{}
-  const authorized=new Set([...$('objects').options].map(option=>option.value));
+  const authorized=catalogIds();
   const selected=previous.filter(entry=>{
     if(entry.finder!==undefined){
       const f=entry.finder;
@@ -16241,7 +16276,7 @@ function loseConnection(message){
   finderCatalogChanged=true;scheduleBrowser();
   clearEditorGuide();
   deskFind.stop();
-  clearFinderSearch();closeLayoutPreview();stopRigPreviews();  stopNativeViewPreparation();resetNativeViews();resetOffice();document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());$('game-input-picker')?.close();resetFinderData();connected=false;resetMap();if(tableGroup)finishTableGroup(tableGroup,"연결 끊김 · 확정 다시 확인 · 초안 보존");showParticipantMode(null);clearChat(true);$('connect').disabled=false;
+  clearFinderSearch();closeLayoutPreview();stopRigPreviews();  stopNativeViewPreparation();resetNativeViews();resetOffice();document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());resetFinderData();connected=false;resetMap();if(tableGroup)finishTableGroup(tableGroup,"연결 끊김 · 확정 다시 확인 · 초안 보존");showParticipantMode(null);clearChat(true);$('connect').disabled=false;
   $('create-linked-definition')?.refreshLocation(true);
   incomingProposals.clear();deferred.length=0;openingIds.clear();openingDocuments.clear();
   for(const row of documents.values()){
@@ -16389,7 +16424,7 @@ $('connect').onclick=async()=>{
     $('language-open').hidden=!response.languageBrowser;
     $('sprite-open').hidden=!response.spriteBrowser;
     visualFinder.reset(response.visualDocuments);
-    resetFinderData();finderScroll.clear();finderPosition=null;callFinder.invalidate();browserReference.clear();catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('browse-sort').value='name';$('objects').replaceChildren();$('catalog-kind').replaceChildren(new Option(appUI.t('전체'),''));$('catalog-search').value='';$('catalog-search-mode').value='name';clearFinderSearch();
+    resetFinderData();finderScroll.clear();finderPosition=null;callFinder.invalidate();browserReference.clear();catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('browse-sort').value='name';pendingCatalogIds.clear();$('catalog-kind').replaceChildren(new Option(appUI.t('전체'),''));$('catalog-search').value='';$('catalog-search-mode').value='name';clearFinderSearch();
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;renderIssues();void refreshIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
@@ -16410,14 +16445,14 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
   if(checkpointStarting||restoringDrafts||openingIds.size||unsettled()&&!(keepDrafts===true&&!closeNeedsWarning())){status('초안을 먼저 저장 또는 취소하고 창 작업 완료를 기다리세요.');return}
   if(officeState.view&&!officeState.view.checkpoint()){status('개인 배치 저장 실패 · 3D 화면에서 재시도 후 종료하세요.');return}
   if(definitionVisit)closeLayoutPreview();
-  document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());$('game-input-picker')?.close();sourceDialog?.close();rememberLayout();saveTableLayout();closeMemoWorkspace();clearFinderSearch();resetTable();resetFinderData();dropRouteMemory();resetMap();resetOffice();stopNativeViewPreparation();resetNativeViews();nativeElementViewAvailable=false;connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];contextOwners.clear();contextRequest++;projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
+  document.querySelectorAll('dialog[data-shared=true]').forEach(d=>d.close());sourceDialog?.close();rememberLayout();saveTableLayout();closeMemoWorkspace();clearFinderSearch();resetTable();resetFinderData();dropRouteMemory();resetMap();resetOffice();stopNativeViewPreparation();resetNativeViews();nativeElementViewAvailable=false;connected=false;showParticipantMode(null);participantMode=null;clearChat();contextActions=[];contextOwners.clear();contextRequest++;projectViews=[];renderProjectViewMenu();$('context-menu').hidden=true;$('context-arguments').hidden=true;$('finder-create-menu').hidden=true;$('disconnect').disabled=true;
   $('create-linked-definition')?.refreshLocation(true);
   for(const row of documents.values())renderRow(row);
   let message='접속 종료 · 창 목록 보관';
   try{await call('/api/disconnect',{})}catch(e){message='접속 종료 확인 불가 · 이전 세션 만료까지 대기할 수 있습니다.'}
   privateSave?.Close();privateSave=null;parkedDrafts.clear();checkpointCandidates=[];checkpointProblem='';updateCheckpointStatus();
   flowDrafts.clear();clearEditorGuide();deskFind.stop();sentenceClip=null;session='';token='';layoutKey=null;showSharedHelpers([]);displayMedia(null);$('mixed-save-panel').hidden=true;$('mixed-save-revision').value='';$('mixed-save-choices').replaceChildren();resetHistory();deferred.length=0;windows.clear();viewInstances.clear();openingDocuments.clear();documents.clear();dirtyObjects.clear();dirtyClaims.clear();dirtySchemaUses.clear();dirtySemanticRefs.clear();incomingProposals.clear();sessionIdentity=null;updateClosedDrafts();$('grid').replaceChildren();
-  schemaBootstrap.clear();schemaEditBootstrap.clear();callFinder.invalidate();browserReference.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();$('objects').replaceChildren();$('token').value='';
+  schemaBootstrap.clear();schemaEditBootstrap.clear();callFinder.invalidate();browserReference.clear();catalogEntries.clear();activePanel=null;closeWindowPopup();endWindowGesture(true);clearTimeout(layoutScrollTimer);layoutScrollTimer=null;renderWindowBar();sizeCanvas();scheduleBrowser();pendingCatalogIds.clear();$('token').value='';
   $('workspace').hidden=true;$('disconnect').hidden=true;$('disconnect').disabled=false;$('connect').disabled=false;refreshVisit();status(message);
 };
 $('checkpoint-close').onclick=async()=>{await $('disconnect').onclick(true);if(homeProjectId&&window.parent!==window&&!connected)
@@ -16514,8 +16549,7 @@ window.addEventListener('beforeunload',event=>{if(closeNeedsWarning()){event.pre
 window.addEventListener('pagehide',event=>{
   if(session&&!event.persisted)fetch(apiBase+'/api/disconnect',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Target-Session':session},keepalive:true}).catch(()=>{});
 });
-$('open').onclick=()=>openObject($('objects').value);
-$('open-six').onclick=async()=>{for(const option of $('objects').options)await openObject(option.value)};
+
 function workerGroupMessage(message){window.parent.postMessage({kind:'worker-review-result',id:homeProjectId,message},location.origin)}
 function endWorkerGroup(group,message){
   if(workerGroup!==group)return;
@@ -17557,7 +17591,17 @@ const callFinder=(()=>{
     const ports={states:spec.states,functions:[...functions.values()],byFunction,editable:!!spec.editComposition};
     for(const c of spec.controls){
       const action=c.binding,fn=functions.get(c.action);
-      if(!action||!fn||action.$ref!==c.action||c.navigate||!present(c.id)||!present(c.screen)||
+      if(!action||!present(c.id)||!present(c.screen))continue;
+      if(c.navigate||action.navigate){
+        const dest=spec.screens.find(s=>s.id===action.$ref);
+        if(dest&&present(dest.id)){
+          const title=c.label+' · '+PressInput.summary(c.key)+' → '+dest.title;
+          const hit={title,summary:'화면 이동 → '+dest.title,detail:dest.title,text:finderFold(title),c,spec:ports,revision:data.revision};
+          calls.push(hit);byId.set(c.id,[...(byId.get(c.id)||[]),hit]);
+        }
+        continue;
+      }
+      if(!fn||action.$ref!==c.action||
          action.signature&&action.signature!==fn.signature||action.packVersion&&action.packVersion!==fn.packVersion)continue;
       const screen=spec.screens.find(s=>s.id===c.screen);
       if(!screen)continue;
@@ -17572,12 +17616,13 @@ const callFinder=(()=>{
         a.source?' ← '+[stateName.get(a.source),a.source].filter(Boolean).join(' · '):' · 자료'));
       if(c.result)links.push('반환 → '+c.result);
       for(const out of action.outputs||[])links.push(out.name+' → '+out.state);
-      const title=c.label+' · '+PressInput.summary(c.key)+' → '+shortName(c.action)+' · 입력·결과 편집';
+      const title=c.label+' · '+PressInput.summary(c.key)+' → '+shortName(c.action);
       const dispatch=dispatchTrace(fn);
       for(const row of dispatch)for(const id of row.ids)if(present(id))ids.add(id);
       const detail=[...links,...dispatch.map(r=>r.caption),screen.title,c.id,c.action,fn.signature].filter(Boolean).join(' · ');
       const text=finderFold([title,detail,...(PressInput.read(c.key)?.bindings.map(x=>x.code)??[]),...ids].join(' '));
-      const hit={title,detail,text,c,spec:ports,revision:data.revision};
+      const hit={title,detail,text,c,spec:ports,revision:data.revision,
+        summary:[screen.title,...args.map(a=>a.name+(a.source?' ← '+(stateName.get(a.source)||shortName(a.source)):Object.hasOwn(a,'literal')?' = '+JSON.stringify(a.literal):' · 자료'))].join(' · ')};
       calls.push(hit);
       for(const id of ids){
         if(!byId.has(id))byId.set(id,[]);
@@ -17681,6 +17726,12 @@ const callFinder=(()=>{
       const result=index(data||{});
       if(scripts&&(!data||data.revision===scripts.revision))addScriptPins(result,scripts);
       cache=result;
+      // A subsequent catalogue delta may already have invalidated an older
+      // in-flight read. Only the winning projection refreshes open call sites.
+      for(const box of document.querySelectorAll('[data-event-call]')){
+        const field=documents.get(box.dataset.eventCall)?.fields.get('Action');
+        if(field?.eventCall&&field.section.contains(box))render(field);
+      }
     }).catch(()=>{}).finally(()=>{if(token===epoch)loading=null});
     return loading;
   }
@@ -17735,14 +17786,27 @@ const callFinder=(()=>{
              x.c.version===c.version&&x.c.label===c.label&&sameWidgetCall(x.c.binding,c.binding)))return status(failed);
       }
       if(hit.graph)return revealExecution(hit.graph,hit.cell.id);
-      await openConfirmedCall(c,active,failed,term);
+      await openObject(c.id);
+      const field=windows.get(c.id)?.fields.get('Action');
+      if(active!==session||!allowed()||!present(c.id)||!field||field.saved.version!==c.version||
+         !sameWidgetCall(field.saved.value,c.binding)||field.removed||field.reconnectBlocked)return status(failed);
+      focusPanel(field.row,true);
+      field.eventCall?.refresh();
+      field.section.scrollIntoView({block:'center',inline:'nearest'});
+      const query=finderFold(term),binding=draftCandidate(field);
+      const matches=(binding?.arguments??[]).filter(a=>finderFold(a.name)===query||
+        a.source&&hit.spec.states.some(s=>s.id===a.source&&(finderFold(s.name)===query||finderFold(s.id)===query)));
+      const pin=matches.length===1&&[...field.section.querySelectorAll('[data-input-pin]')].find(el=>el.dataset.inputPin===matches[0].name);
+      (pin||field.input).focus({preventScroll:true});
     }catch{status(failed)}
   }
-  function append(host,id,term){
+  function append(host,id,term,own){
+    const unfiltered=own!==undefined&&!$('catalog-kind').value&&!$('catalog-group').value;
     for(const h of hits(term,id)){
+      if(h===own||unfiltered&&h.c.id!==id&&!h.pin)continue;
       const b=button(h.title,()=>visit(h,term));b.dataset.finderCall=h.c.id;
       if(h.pin)b.dataset.scriptPin=h.pin.field;
-      const detail=document.createElement('small');detail.textContent=h.detail;detail.style.display='block';b.append(detail);
+      const detail=document.createElement('small');detail.textContent=h.graph?h.detail:h.summary||h.detail;detail.style.display='block';b.append(detail);
       b.style.cssText='flex:1 1 100%;white-space:normal;text-align:left;overflow-wrap:anywhere;min-width:0';
       host.append(b);
     }
@@ -17755,16 +17819,27 @@ const callFinder=(()=>{
 function applyCatalogFilter(){
   visualFinder.sync();
   if(embeddedWorkspace)for(const item of $('finder-areas').querySelectorAll('[data-area]'))item.setAttribute('aria-pressed',String(item.dataset.area===$('catalog-group').value));
-  const kind=$('catalog-kind').value,query=finderFold($('catalog-search').value.trim()),group=$('catalog-group').value,content=$('catalog-search-mode').value==='content';
-  const options=[...$('objects').options];
-  // A visual name search should not match every asset just because
-  // its package name contains the term. Qualified IDs still work.
-  if(query&&!content)callFinder.read()?.then(()=>{if($('catalog-search').value.trim()&&callFinder.hits('').length)applyCatalogFilter()});
-  const byName=embeddedWorkspace&&group==='visual'&&!query.includes('::')&&!query.includes('.');
-  for(const option of options)option.hidden=Boolean(kind&&option.dataset.kind!==kind||group&&!areaMatches(option,group)||
-    query&&(content?finderSearch.query!==$('catalog-search').value.trim()||!finderSearch.rows.has(option.value):!callFinder.hits(query,option.value).length&&!visualFinder.jointMatches(option.value,query).length&&!finderFold((byName?shortName(option.value):option.value)+' '+(catalogEntries.get(option.value)?.displayName||'')+' '+conceptSummary(catalogEntries.get(option.value))+(byName?' '+visualFinder.variantName(option.value):' '+[catalogEntries.get(option.value)?.document?.signature,catalogEntries.get(option.value)?.description,catalogEntries.get(option.value)?.schema,kindName(option.dataset.kind)].filter(Boolean).join(' '))).includes(query)));
-  if(!$('objects').selectedOptions[0]||$('objects').selectedOptions[0].hidden)$('objects').value=options.find(option=>!option.hidden)?.value||'';
+  const query=$('catalog-search').value.trim();
+  updateBrowserOptions();
+  if(query&&$('catalog-search-mode').value!=='content')callFinder.read()?.then(()=>{
+    if($('catalog-search').value.trim()&&callFinder.hits('').length)scheduleBrowser()
+  });
   browserPage=0;scheduleBrowser();
+}
+function browserEntries(term){
+  const kind=$('catalog-kind').value,group=$('catalog-group').value,query=finderFold(term);
+  const content=$('catalog-search-mode').value==='content';
+  const byName=embeddedWorkspace&&group==='visual'&&!query.includes('::')&&!query.includes('.');
+  return [...catalogIds()].map(id=>catalogEntries.get(id)||{id}).filter(entry=>{
+    const {id}=entry;
+    if(kind&&entry.kind!==kind)return false;
+    if(group&&!areaMatches(entry,group))return false;
+    if(!query)return true;
+    if(content)return finderSearch.query===term&&finderSearch.rows.has(id);
+    const fields=[byName?shortName(id):id,entry.displayName,conceptSummary(entry),
+      ...(byName?[visualFinder.variantName(id)]:[entry.document?.signature,entry.description,entry.schema,kindName(entry.kind)])];
+    return finderFold(fields.filter(Boolean).join(' ')).includes(query)||callFinder.hits(query,id).some(h=>kind||group||h.c.id===id||h.pin)||visualFinder.jointMatches(id,query).length;
+  });
 }
 function scheduleBrowser(){if(browserScheduled)return;browserScheduled=true;queueMicrotask(()=>{browserScheduled=false;renderBrowser()})}
 function setBrowserRoot(id){
@@ -18291,7 +18366,6 @@ function createCategoryFinder(stored){
 
 let finderCatalogChanged=false;
 function renderBrowser(){
-  $('game-inputs').hidden=!connected||!canWrite||!gameControlRoots().length;
   if(finderCatalogChanged){
     finderCatalogChanged=false;memberPicker?.refresh();referenceVisit?.refresh();
     for(const row of windows.values()){
@@ -18299,12 +18373,13 @@ function renderBrowser(){
       if(row.sheet){row.sheet.lookup.refresh();renderSheet(row)}
     }
   }
+  updateBrowserOptions();
   const mode=$('browse-mode').value,density=$('browse-density').value,sort=$('browse-sort').value,query=$('catalog-search').value.trim(),list=$('browse-list');
   // An office visit is rooted at the admitted room, even after deltas.
   // Never reinterpret an unavailable folder as a top-level search.
   const location=officeFolder&&officeFolderLocation(officeFolder,browserRoot);
   if(!officeFolder&&browserRoot&&mode!=='namespace'&&!catalogEntries.has(browserRoot))browserRoot='';
-  const entries=[...$('objects').options].filter(option=>!option.hidden).map(option=>catalogEntries.get(option.value)||{id:option.value})
+  const entries=browserEntries(query)
     .sort((a,b)=>compareCatalog(a,b,sort));
   if(query&&!officeFolder)entries.sort((a,b)=>Number(callFinder.hits(query,b.id).some(h=>h.c.id===b.id))-Number(callFinder.hits(query,a.id).some(h=>h.c.id===a.id)));
   const visibleRelation=mode==='folder'?'folder':'parent';
@@ -18735,16 +18810,20 @@ function browserEntry(entry,mode,density,parents){
           const matches=finderSearch.rows.get(entry.id);
           const part=event.target.closest('[data-content-match]')?.dataset.contentMatch;
           deskFind.fromFinder(entry.id,term,matches,matches?.find(m=>m.field===part));
+        }else if(call&&term&&!layoutState.open&&callFinder.hits(term,entry.id).includes(call)){
+          void callFinder.visit(call,term);
         }else visitCatalogItem(entry.id);
       });
       open.className='browse-open';open.dataset.browseId=entry.id;open.title=embeddedWorkspace?entry.displayName||shortName(entry.id):entry.id;
       if(allowsPlacement(entry)||embeddedWorkspace&&entry.kind==='category')bindObjectPlacement(open,entry.id);
       const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');browserGlyph(icon,entry);browserReference.attach(open,entry);open.append(icon);
-      const name=document.createElement('strong');name.textContent=entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
+      const call=$('catalog-search').value.trim()?callFinder.confirmed(entry.id):null;
+      const name=document.createElement('strong');name.textContent=call?.c.label||entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
       const localized=conceptSummary(entry);
       if(localized){const hint=document.createElement('small');hint.dataset.conceptDisplay='';conceptSummary(entry,hint);open.append(hint)}
       if(entry.responsibleHelper||helperAssignments.has(entry.id))open.append(helperBadge(entry.id,entry));
       const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+namespaceOf(entry.id)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='managed-pack'?' · 관리 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');open.append(sub);
+      if(call){sub.textContent=PressInput.summary(call.c.key)+' · '+(call.c.action?shortName(call.c.action)+' · ':'')+call.summary;open.title=entry.id}
       visualFinder.decorate(entry,open,sub);
       if($('catalog-search-mode').value==='content'&&finderSearch.query===$('catalog-search').value.trim()){
         for(const match of finderSearch.rows.get(entry.id)||[]){const snippet=document.createElement('small');snippet.dataset.contentMatch=match.field;const text=deskFind.fieldName(match.field)+' · '+match.snippet;
@@ -18774,7 +18853,7 @@ function browserEntry(entry,mode,density,parents){
       if(open.dataset.visualSource)visualFinder.addJoints(row,entry.id);
       const term=$('catalog-search').value.trim();
       if(term&&callFinder.hits(term,entry.id).length){
-        row.style.flexWrap='wrap';callFinder.append(row,entry.id,term);
+        row.style.flexWrap='wrap';callFinder.append(row,entry.id,term,call||null);
       }
     }
     return row
@@ -20159,9 +20238,10 @@ function addCatalogObject(id,entry){
   const priorIcons=JSON.stringify(catalogEntries.get(id)?.fieldIcons??null);
   const priorTarget=!!catalogEntries.get(id)?.viewTarget;
   if(id){
-    let changed=false;let option=[...$('objects').options].find(o=>o.value===id);
-    if(!option){option=new Option(shortName(id)+' · '+namespaceOf(id),id);$('objects').append(option);changed=true}
-    if(entry?.kind&&JSON.stringify(catalogEntries.get(id))!==JSON.stringify(entry)){changed=true;browserReference.track(id,entry);catalogEntries.set(id,entry);option.textContent=(entry.displayName||shortName(id))+' · '+namespaceOf(id);option.dataset.kind=entry.kind;option.dataset.group=entry.browserGroup||'';option.title=embeddedWorkspace?kindName(entry.kind):entry.kind+' · '+(entry.operations||[]).join(', ');
+    let changed=!catalogEntries.has(id)&&!pendingCatalogIds.has(id);
+    if(changed&&!entry?.kind)pendingCatalogIds.add(id);
+    if(entry?.kind&&JSON.stringify(catalogEntries.get(id))!==JSON.stringify(entry)){
+      changed=true;browserReference.track(id,entry);catalogEntries.set(id,entry);pendingCatalogIds.delete(id);
       if(![...$('catalog-kind').options].some(o=>o.value===entry.kind))$('catalog-kind').append(new Option(kindName(entry.kind),entry.kind));
     }
     if(changed){
@@ -20224,7 +20304,7 @@ function removeCatalogObject(id){
   if(conceptState?.loaded&&catalogEntries.get(id)?.kind==='category')updateConceptLabels();
   const wasViewTarget=catalogEntries.get(id)?.viewTarget;browserReference.track(id,null);catalogEntries.delete(id);scheduleOfficeRefresh();if(wasViewTarget)refreshViewTargetControls();finderSelection.delete(id);renderSelection();if(tableState.open&&(tableState.ids.includes(id)||tableState.relatedIds.has(id)))renderInstantTable();renderProjectViewMenu();for(const row of documents.values())if(row.viewSelection&&!availableProjectViews().some(view=>view.id===row.viewSelection.id))applyProjectView(row,null);refreshViewInstances();
   for(const panel of windows.values())if(panel.sheet?.words?.has(id))renderSheet(panel);
-  for(const option of [...$('objects').options])if(option.value===id)option.remove();
+  pendingCatalogIds.delete(id);
   scheduleBrowser();
   const row=documents.get(id);
   if(row&&!row.deleted){
@@ -21199,7 +21279,7 @@ async function poll(){
         for(const [id,row] of documents)if(!busy(row))documents.delete(id);
         windows.clear();viewInstances.clear();$('grid').replaceChildren();
         // Already delivered information cannot be recalled; dirty drafts remain locally parked.
-        $('objects').replaceChildren();
+        pendingCatalogIds.clear();
       }
       break;
     }
@@ -21761,7 +21841,7 @@ function mapDetails(){
     const links=edges.filter(edge=>(reverse?edge.target:edge.source)===id);
     const h=document.createElement('h4');h.textContent=(reverse?'들어오는 연결 / 역참조':'나가는 연결')+' · '+links.length;detail.append(h);
     for(const edge of links){
-      const other=reverse?edge.source:edge.target,link=button('',()=>mapSelect(other,true));
+      const other=reverse?edge.source:edge.target,link=button('',()=>mapSelect(other,!m.nodes.has(other)));
       const text=document.createElement('span'),role=document.createElement('small');
       text.textContent=label(other);role.textContent=relationLabels[edge.relation]+(edge.field?' · '+edge.field:'');
       link.append(text,role);link.title=other;link.dataset.mapDirection=reverse?'incoming':'outgoing';
@@ -32422,96 +32502,6 @@ $('language-open').onclick=async()=>{
 };
 // Start at visible game labels. Reuse the existing layout document and Action draft.
 function gameControlRoots(){return [...catalogEntries.values()].filter(e=>e.operations?.includes('edit-game-controls')).map(e=>e.id)}
-async function openConfirmedCall(c,active,failed,term=''){
-  await openLayoutPreview(new Set([c.screen]));
-  if(!connected||session!==active||!canWrite||!layoutState.open||uiCatalog.root!==c.screen||
-     !layoutState.gameCalls?.controls.some(x=>x.id===c.id&&x.screen===c.screen&&x.version===c.version&&x.label===c.label))return status(failed);
-  const f=documents.get(c.id)?.fields.get('Action');
-  if(!f||f.saved.version!==c.version||!sameWidgetCall(f.saved.value,c.binding))return status(failed);
-  layoutState.selected=new Set([c.id]);renderLayoutPreview();
-  await editWidgetCall(f,c.screen);
-  const dialog=$('widget-call-editor');
-  if(term&&dialog&&connected&&active===session){
-    const choices=[...dialog.querySelectorAll('[data-call-input]')],query=finderFold(term);
-    let pins=choices.filter(el=>finderFold(el.dataset.callInput)===query);
-    if(!pins.length)pins=choices.filter(el=>{
-      const a=c.binding.arguments?.find(a=>a.name===el.dataset.callInput);
-      return a?.source&&layoutState.gameCalls.states.some(state=>state.id===a.source&&
-        (finderFold(state.name)===query||finderFold(state.id)===query));
-    });
-    if(pins.length===1){
-      const literal=[...dialog.querySelectorAll('[data-call-literal]')].find(el=>!el.hidden&&el.dataset.callLiteral===pins[0].dataset.callInput);
-      (literal||pins[0]).focus();
-    }
-  }
-}
-$('game-inputs').onclick=async()=>{
-  if(!connected||!canWrite||$('game-input-picker'))return;
-  if(layoutState.open){status('열려 있는 배치를 닫은 뒤 다른 버튼을 선택하세요.');return}
-  const active=session,serial=layoutState.serial;
-  const fresh=()=>connected&&canWrite&&session===active&&serial===layoutState.serial&&!layoutState.open;
-  const failed='버튼이나 권한이 바뀌었습니다. 게임 버튼 편집을 다시 열어 주세요.';
-  try{
-    const read=()=>call('/api/layout-hierarchy',{panels:gameControlRoots()});
-    const data=await read();
-    if(!fresh()||!data.gameCalls||$('game-input-picker'))return status(failed);
-    const dialog=document.createElement('dialog');dialog.id='game-input-picker';
-    dialog.setAttribute('aria-label','게임 버튼 편집');
-    const add=(parent,tag,text)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el};
-    dialog.append(button('닫기',()=>dialog.close()));
-    add(dialog,'h3','게임 버튼 편집');
-    add(dialog,'p','확정된 게임 화면에서 버튼을 선택하세요. 입력·결과 편집에서 초안에 적용한 뒤 배치 변경 저장을 누르세요.');
-    let pending=false;
-    for(const page of data.gameCalls.screens){
-      const section=add(dialog,'section','');
-      add(section,'h4',page.title);
-      add(section,'small',page.id);
-      section.append(button('상태 표시 편집 · '+page.title,async()=>{
-        if(pending)return;
-        pending=true;
-        try{
-          const live=await read();
-          if(!dialog.open)return;
-          dialog.close();
-          if(!fresh()||live.revision!==data.revision||!live.gameCalls?.screens.some(s=>s.id===page.id&&s.displayVersion===page.displayVersion))return status(failed);
-          await openLayoutPreview(new Set([page.id]));
-          if(!connected||!canWrite||session!==active||!layoutState.open||uiCatalog.root!==page.id)return status(failed);
-          const f=documents.get(page.id)?.fields.get('StatusLabels');
-          if(!f||f.saved.version!==page.displayVersion)return status(failed);
-          layoutState.selected=new Set([page.id]);renderLayoutPreview();await editStatusLabels(f);
-        }catch{dialog.close();status(failed)}
-      }));
-      for(const c of data.gameCalls.controls.filter(c=>c.screen===page.id).sort((a,b)=>a.y-b.y)){
-        const values=c.binding.arguments?.filter(a=>Object.hasOwn(a,'literal')).map(a=>a.name+' = '+JSON.stringify(a.literal))??[];
-        async function openEvent(documentMode){
-          if(pending)return;
-          pending=true;
-          try{
-            const current=await read();
-            if(!dialog.open)return;
-            dialog.close();
-            if(!fresh()||data.revision!==current.revision||!current.gameCalls?.controls.some(x=>
-                x.id===c.id&&x.screen===page.id&&x.version===c.version&&sameWidgetCall(x.binding,c.binding)))return status(failed);
-            if(!documentMode)return await openConfirmedCall(c,active,failed);
-            await openObject(c.id);
-            const field=windows.get(c.id)?.fields.get('Action');
-            if(!field||!fresh()||field.saved.version!==c.version)return status(failed);
-            focusPanel(field.row,true);
-            field.section.scrollIntoView({block:'center'});
-          }catch{dialog.close();status(failed)}
-        }
-        const select=button(c.label+' · '+PressInput.summary(c.key),()=>openEvent(false));
-        add(select,'span',c.binding.navigate?'화면 이동 → '+data.gameCalls.screens.find(s=>s.id===c.binding.$ref)?.title:values.length?'고정값  '+values.join(' · '):'상태 연결 · 고정값 없음');
-        select.title=c.id;section.append(select);
-        if(!c.binding.navigate&&catalogEntries.has(c.id)){
-          const open=button(c.label+' · 이벤트 호출과 수직 셀 편집',()=>openEvent(true));
-          open.dataset.eventDocument=c.id;section.append(open);
-        }
-      }
-    }
-    dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
-  }catch{status(failed)}
-};
 async function openLayoutPreview(selection=finderSelection){
   if(!connected||(!selection.size&&!(canWrite&&schemaEditBootstrap.has('Confectory.UIOrder/PanelLayout')))||[...selection].some(id=>!layoutKind(id)))return;
   const modes=new Set([...selection].map(id=>!!widgetKind(id)));
@@ -32577,9 +32567,9 @@ function useFinder(open){
   $('finder-toggle').setAttribute('aria-expanded',String(open));
   if(!$('workspace').hidden)sizeCanvas();
 }
-function areaMatches(option,area){
-  if(embeddedWorkspace&&area==='visual'&&$('visual-kind').value)return visualFinder.matches(option.value);
-  return catalogAreaMatches(option.value,option.dataset.group,area);
+function areaMatches(entry,area){
+  if(embeddedWorkspace&&area==='visual'&&$('visual-kind').value)return visualFinder.matches(entry.id);
+  return catalogAreaMatches(entry.id,entry.browserGroup,area);
 }
 // Independent panels share the admitted projections, never the sidebar's active subtype.
 function catalogAreaMatches(id,group,area){
@@ -34998,6 +34988,13 @@ function navigateVisit(index){
 function restoreNavigation(value){
   if(embeddedWorkspace)restoreSpaces(value);
 }
+function updateBrowserOptions(){
+  const summary=$('browser-options');
+  if(!summary)return;
+  const active=['catalog-kind','browse-mode','browse-sort','browse-density'].map(id=>$(id))
+    .filter(s=>s.selectedIndex>0).map(s=>s.selectedOptions[0].textContent);
+  summary.textContent=['필터 · 정렬',...active].join(' · ');
+}
 function setupWorkbench(){
   document.body.classList.add('workbench');
   const toolbar=document.createElement('div'),tools=document.createElement('div');
@@ -35017,6 +35014,13 @@ function setupWorkbench(){
   const areas=document.createElement('nav');areas.id='finder-areas';areas.setAttribute('aria-label','탐색 영역');
   $('finder').prepend(areas);
 
+  $('project-guide').remove();
+  const options=document.createElement('details'),summary=document.createElement('summary'),fields=document.createElement('div');
+  summary.id='browser-options';options.append(summary,fields);options.className='browser-options';
+  for(const id of ['catalog-kind','browse-mode','browse-sort','browse-density']){
+    const select=$(id);select.addEventListener('change',updateBrowserOptions);fields.append(select.closest('label'));
+  }
+  $('finder').querySelector('.finder-controls').append(options);updateBrowserOptions();
   const group=$('catalog-group');
   appUI.label(group.querySelector('[value=info]'),'정의');
   group.add(appUI.label(new Option('','visual'),'시각'));group.add(appUI.label(new Option('','io'),'입출력'));
@@ -35036,7 +35040,7 @@ function setupWorkbench(){
     if(last&&createCategoryFinder(last)){closedFinders.delete(space);updateFinderReopen()}
   });
   reopen.id='finder-reopen';reopen.hidden=true;areas.after(addFinder,reopen);
-  const more=$('objects').closest('details');more.open=false;more.querySelector('summary').textContent='목록에서 여러 창 열기';
+
   for(const [i,label] of ['목록','미리보기','속성'].entries())appUI.label($('browse-density').options[i],label);
   toggle.addEventListener('click',rememberLayout);
   deskCamera.setup(toolbar);deskTouch.setup(toolbar);setupSpaces(head);updateVisits();

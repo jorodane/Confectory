@@ -88,6 +88,7 @@ sealed partial class Scenarios
             await p.Wait("document.activeElement.dataset.glossaryTerm!=='Concept'&&document.activeElement.getAttribute('aria-current')==='true'");
             await p.Click(Q(close));await Enter(p,"shared");
             if((await p.Eval(E("#finder")+".hidden"))!.GetValue<bool>())await p.Click(E("#finder-toggle"));
+            await p.Click(E("#browser-options"));
             const string kindLink="#finder [data-ui=종류] [data-editor-term=Enum]";
             await p.Wait(E(kindLink)+"!==null");await p.Eval(E(kindLink)+".focus()");await p.KeyPress("Enter","Enter",13);
             await p.Wait(E("[data-glossary-term=Enum][aria-current=true]")+"!==null");

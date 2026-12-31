@@ -88,10 +88,10 @@ sealed partial class Scenarios
             await p.Click(E("build"));await p.Wait("editors.get('first').jobs.some(j=>j.state==='awaiting-approval')");
             string job=(await p.Eval("editors.get('first').jobs.find(j=>j.state==='awaiting-approval').id")).S();
             var review=await host.Review(job);That(review["revision"].I()==0,"Private draft entered confirmed build");
-            await p.Click(E("project-hide"));await p.Wait("selected===null&&!"+E("hidden-projects")+".hidden&&"+Hidden("first")+".textContent.includes('awaiting-approval')");
+            await p.Click(E("home-button"));await p.Wait("selected===null&&!"+E("hidden-projects")+".hidden&&"+Hidden("first")+".textContent.includes('awaiting-approval')");
             await host.Command("approve "+job+" "+review["approval"].S());
             await p.Wait(Hidden("first")+".textContent.includes('completed')",120);
-            await Open(p,"second");await Input(p,"second","82");await p.Click(E("project-hide"));
+            await Open(p,"second");await Input(p,"second","82");await p.Click(E("home-button"));
             await p.Wait(E("hidden-project-count")+".textContent==='(2)'&&"+Hidden("first")+"!==null&&"+Hidden("second")+"!==null");
             // Listing-only removal must be explicit, reversible and leave
             // the already opened project, drafts and jobs untouched.
@@ -107,8 +107,8 @@ sealed partial class Scenarios
             await q.Click(E("home-card-refresh"));await q.Wait("hostCards.get('first').value.omitted===true&&"+Card("first")+"===null&&"+E("home-omitted-count")+".textContent==='(1)'");
             await p.Click(Hidden("first"));await p.Wait("selected==='first'&&"+Frame("first")+"===heldFirstFrame");
             That((await p.Eval(Inside("first",field+".dirty&&"+field+".input===window.heldHomeCount&&"+field+".input.value==='81'")))!.GetValue<bool>(),"Hidden project reopened or lost draft");
-            await p.Click(E("project-hide"));await p.Click(Hidden("second"));await p.Wait("selected==='second'&&"+Inside("second",field+".dirty&&"+field+".input.value==='82'"));
-            await p.Click(E("project-hide"));
+            await p.Click(E("home-button"));await p.Click(Hidden("second"));await p.Wait("selected==='second'&&"+Inside("second",field+".dirty&&"+field+".input.value==='82'"));
+            await p.Click(E("home-button"));
             That(Frames(sa).Count==0&&Frames(sb).Count==0,"Hide/listing operations changed confirmed project history");
             // Restore the card without touching the live editor or the
             // confirmed project revision.

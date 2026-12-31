@@ -180,7 +180,8 @@ sealed partial class Scenarios
         await p.Eval(ChainInside(Page.OpenAction(left)));
         var jump=Event("[data-execution-body]");
         await p.Wait(jump+"?.dataset.executionBody==="+J(plan["body"].S()));
-        var seed=Event("[data-sequence-from]");
+        await p.Click(ChainInside(Page.State(left,"Action")+".row.menu"));
+        var seed=LayoutElement("#window-popup [data-sequence-from]");
         await p.Click(seed);
         await p.Wait(Element("linear-output-node-0")+"?.value==='step_1.bonus'&&"+Element("linear-output-node-1")+"?.value==='step_1.active'");
         await p.Click(Element("chain-cancel"));await p.Wait("!"+Element("chain-editor"));

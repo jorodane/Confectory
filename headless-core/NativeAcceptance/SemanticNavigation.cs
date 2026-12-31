@@ -58,8 +58,8 @@ sealed partial class Scenarios
             // distinctly, and link buttons open the native declaration IDs.
             await p.Fill("document.querySelector('#catalog-kind')","category");
             await p.Fill("document.querySelector('#catalog-search')","root");
-            That((await p.Eval("[...document.querySelector('#objects').options].filter(o=>!o.hidden).map(o=>o.value)"))!.AsArray().Select(x=>x.S()).SequenceEqual([root]),"Category filter");
-            await p.Click("document.querySelector('#open')");await p.Wait("windows.has("+J(root)+")");
+            That((await p.Eval("[...document.querySelectorAll('#browse-list [data-browse-id]')].map(o=>o.dataset.browseId)"))!.AsArray().Select(x=>x.S()).SequenceEqual([root]),"Category filter");
+            await p.Click("document.querySelector('#browse-list [data-browse-id]')");await p.Wait("windows.has("+J(root)+")");
             await p.Click(Nav(root,"contain",member));await p.Wait("windows.has("+J(member)+")");
             await p.Click(Nav(root,"classified-member",nested));await p.Wait("windows.has("+J(nested)+")");
             await p.Click(Nav(member,"extends",parent));await p.Wait("windows.has("+J(parent)+")");
@@ -141,7 +141,7 @@ sealed partial class Scenarios
             var layout=(await p.Eval("sessionStorage.getItem(layoutKey+':concept-map-v1')")).S();
             await p.Click(E("disconnect"));await p.Wait(E("workspace")+".hidden");
             await p.Navigate(server.Url);await p.Login(server.Token("writerA"));await Map(p);
-            That((await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))==="+J(movedPoint)+"&&JSON.stringify(mapState.camera)===JSON.stringify(JSON.parse("+J(layout)+").camera)"))!.GetValue<bool>(),"Local map layout not restored after same-tab reopen");
+            That((await p.Eval("JSON.stringify(mapState.positions.get("+J(baseId)+"))==="+J(movedPoint)+"&&JSON.stringify(mapState.camera)===JSON.stringify(JSON.parse("+J(layout)+").current)&&JSON.stringify(mapState.baseCamera)===JSON.stringify(JSON.parse("+J(layout)+").camera)"))!.GetValue<bool>(),"Local map layout not restored after same-tab reopen");
         }
         int revision=Frames(store).Count;That(revision==4,"Only valid reference/independent scalar changes should commit");
         Directory.Move(source,source+"-offline");

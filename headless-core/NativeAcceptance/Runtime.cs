@@ -398,6 +398,10 @@ sealed class Page(Browser browser,string session,string? context,string? persist
     }
     public async Task Click(string selector)
     {
+        const string menu="document.getElementById('project-menu')";
+        if(new[]{"settings-toggle","participants-toggle","project-close","project-checkpoint-close","run-preview"}.Any(selector.Contains)&&
+            (await Eval("(()=>{const menu="+menu+";if(!menu||menu.matches(':popover-open'))return false;try{return menu.contains("+selector+")}catch{return false}})()"))!.GetValue<bool>())
+            await Click("document.querySelector('[popovertarget=project-menu]')");
         await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.hidden&&el.offsetParent!==null&&!el.closest('[inert]')})()");
         await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
     }
@@ -685,8 +689,8 @@ sealed class Page(Browser browser,string session,string? context,string? persist
             throw new TimeoutException("Login did not reach workspace: "+state,error);
         }
     }
-    public static string OpenAction(string id)=>"document.querySelector('#objects').value="+Check.J(id)+";document.querySelector('#open').click()";
-    public async Task Open(string id){await Wait("[...document.querySelector('#objects').options].some(o=>o.value==="+Check.J(id)+")");await Eval(OpenAction(id));await Wait("windows.has("+Check.J(id)+")");}
+    public static string OpenAction(string id)=>"visitCatalogItem("+Check.J(id)+")";
+    public async Task Open(string id){await Wait("catalogIds().has("+Check.J(id)+")");await Eval(OpenAction(id));await Wait("windows.has("+Check.J(id)+")");}
     public async Task Close(string id){await Click("[...windows.get("+Check.J(id)+").card.querySelectorAll('button')].find(b=>b.textContent==='닫기')");await Wait("!windows.has("+Check.J(id)+")");}
     public async Task Confirm(string id,string field,object? value)=>await Wait(State(id,field)+"?.saved&&JSON.stringify("+State(id,field)+".saved.value)===JSON.stringify("+Check.J(value)+")");
     public async Task Input(string id,string field,string value)=>await Fill(State(id,field)+"?.input",value);

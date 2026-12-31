@@ -92,7 +92,7 @@ sealed partial class Scenarios
             That((await p.Eval("!"+Row(firstId)+"&&!!"+Row(secondId)+"&&"+model+".resourceDraft.id==="+J(draft)))!.GetValue<bool>(),"Wrong removal");
             await p.Click(E("settings-toggle"));await p.Click(E("resource-toggle"));await p.Click(E("resource-cancel"));
             Console.WriteLine("REF stale remove and malformed PNG refused, retire r3");
-            await q.Click(E("project-hide"));await Open(q,"other");await Settings(q,0);
+            await q.Click(E("home-button"));await Open(q,"other");await Settings(q,0);
             That((await q.Eval(list+".length===0"))!.GetValue<bool>()&&!File.Exists(Path.Combine(other+"-store","project-references.journal")),"Cross-project leak or journal created on read");
             That(host.Results==0&&Frames(store).Count==0,"Reference action saved declarations or started a job");
         }
