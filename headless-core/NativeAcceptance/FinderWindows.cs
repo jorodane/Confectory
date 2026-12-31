@@ -80,11 +80,12 @@ sealed partial class Scenarios
         string Fold(int i,string id)=>Part(i,"[data-finder-fold='"+id+"']");
         string Here(int i,string id)=>Route(i,id)+"?.getAttribute('aria-current')==='location'";
         string Search(int i)=>Part(i,"input[type=search]");
-        string Area(int i)=>Part(i,"[data-finder-area]");
+        string Area(int i)=>Part(i,".finder-groups [aria-pressed=true]");
+        string Group(int i,string name)=>Part(i,".finder-groups [data-area='"+name+"']");
         string Kind(int i)=>Part(i,"[data-finder-kind]");
         string Sort(int i)=>Part(i,"[data-finder-sort]");
         string Rows(int i)=>In("[..."+Panel(i)+".querySelectorAll('[data-finder-open]')].map(b=>b.dataset.finderOpen).join(',')");
-        string Filters(int i,string a,string k,string s)=>Area(i)+"?.value==="+J(a)+"&&"+Kind(i)+"?.value==="+J(k)+"&&"+Sort(i)+"?.value==="+J(s);
+        string Filters(int i,string a,string k,string s)=>Area(i)+"?.dataset.area==="+J(a)+"&&"+Kind(i)+"?.value==="+J(k)+"&&"+Sort(i)+"?.value==="+J(s);
         string Label(int i,string id)=>Part(i,"[data-finder-open='"+id+"']");
         string Mark(int i,string id)=>Part(i,"[data-finder-select='"+id+"']");
         string Cell(string id)=>E("[data-sheet] [data-table-row='"+id+"'] [data-table-field=Score] input");
@@ -116,9 +117,9 @@ sealed partial class Scenarios
         {
             await ClickInProject(p,E("#finder-new"));
             await p.Wait(In("document.activeElement==="+Panel(index)+".querySelector('input[type=search]')"));
-            await p.Wait(Filters(index,"","","original")+"&&"+Tree(index)+".getAttribute('aria-pressed')==='false'&&!"+Route(index,folder));
+            await p.Wait(Filters(index,"concept","","original")+"&&"+Tree(index)+".getAttribute('aria-pressed')==='true'&&"+Route(index,folder));
             if(project=="shared"){
-                await ClickInProject(p,Tree(index));
+                if(index==1)await ClickInProject(p,Group(index,""));
                 await p.Wait(Here(index,"")+"&&"+Route(index,folder)+".title.includes('Integrated.App')&&"+Route(index,lib)+".title.includes('Integrated.Lib')&&"+Route(index,inner)+"&&!"+Route(index,leaf));
             }
             if(project=="shared"){
@@ -130,10 +131,10 @@ sealed partial class Scenarios
                     await ClickInProject(p,Split(index));await p.Wait(TreeWidth(index)+"===0");
                     await p.KeyPress("Enter","Enter",13);await p.Wait(TreeWidth(index)+"===192");
                     await p.KeyPress("ArrowLeft","ArrowLeft",37);await p.Wait(TreeWidth(index)+"===176");
-                    await p.Fill(Area(index),"info");
+                    await p.Click(Group(index,"info"));
                     await p.Wait("!"+Route(index,folder)+"&&!"+Route(index,lib));await p.Fill(Kind(index),"schema");await p.Fill(Search(index),"Numbers");
                     await p.Wait(Filters(index,"info","schema","original")+"&&"+Label(index,Id("Numbers"))+"&&!"+Label(index,folder));
-                    await p.Fill(Area(index),"concept");
+                    await p.Click(Group(index,"concept"));
                     await p.Wait(Search(index)+".value===''&&!"+Label(index,Id("Numbers")));
                 }
                 if(index==1){
@@ -166,11 +167,11 @@ sealed partial class Scenarios
                 await p.Fill(Sort(index),"name-desc");
                 await p.Wait(Rows(index)+"==="+J(Id("Item10")+","+Id("Item2")));
                 await p.Fill(Search(index),"Ex");
-                await p.Fill(Area(index),"info");
+                await p.Click(Group(index,"info"));
                 await p.Wait(Filters(index,"info","schema","name-desc")+"&&"+Search(index)+".value==='Numbers'&&"+Label(index,Id("Numbers")));
-                await p.Fill(Area(index),"module");await p.Fill(Kind(index),"schema");
+                await p.Click(Group(index,"module"));await p.Fill(Kind(index),"schema");
                 await p.Wait(Filters(index,"module","schema","name-desc")+"&&"+Label(index,Id("Numbers")));
-                await p.Fill(Area(index),"concept");
+                await p.Click(Group(index,"concept"));
                 await p.Wait(Filters(index,"concept","object","name-desc")+"&&"+Search(index)+".value==='Ex'&&"+Label(index,one)+"&&!"+Label(index,peer));
             }
             await p.Fill(Search(index),search);await ClickInProject(p,Mark(index,id));
@@ -180,6 +181,26 @@ sealed partial class Scenarios
         {
             await host.ParticipantReply("owner shared "+secret,true);await host.ParticipantReply("owner other "+secret,true);
             await using var p=await browser.NewPage(host.Url);await p.Viewport(2048,1080);await Start(host,p);
+            // Project tabs and window browsers must agree on scope and owner.
+            string Main(string id)=>E("#browse-list [data-browse-id='"+id+"']");
+            async Task AreaClick(string group)=>await ClickInProject(p,E("#finder-areas [data-area='"+group+"']"));
+            await AreaClick("concept");
+            await p.Fill(E("#catalog-search"),"Books");
+            await p.Wait(Main(folder)+"&&"+Main(lib)+"&&!"+Main(leaf));
+            await ClickInProject(p,Main(folder));
+            await p.Wait(Main(shelf)+"&&"+Main(basis)+"&&!"+Main(branch)+"&&!"+Main(peer));
+            await p.Fill(E("#catalog-search"),"Sprout");
+            await p.Wait(Main(branch)+"&&!"+Main(twin));
+            await AreaClick("module");await p.Wait(Main(Id("Numbers"))+"&&!"+Main(branch));
+            await AreaClick("feature");await p.Wait(Main(Id("FirstBody"))+"&&!"+Main(Id("Numbers")));
+            await AreaClick("concept");
+            await p.Wait(Main(branch)+"&&!"+Main(twin)+"&&"+E("#catalog-search")+".value==='Sprout'");
+            await ClickInProject(p,E("#browse-up"));
+            await p.Wait(Main(folder)+"&&!"+Main(branch)+"&&!"+Main(peer));
+            await ClickInProject(p,Main(lib));
+            await p.Wait(Main(peer)+"?.textContent.includes('읽기 전용')&&!"+Main(one));
+            await AreaClick("");await p.Wait(In("documents.size===0"));
+            Console.WriteLine("BROWSER group return, direct folders, reachable variations and read-only pack names");
             await p.Fill(E("#catalog-search"),"Anchorone");
             await Browse(p,0,folder,"Ex",one);
             await ClickInProject(p,Fold(0,shelf));
@@ -203,6 +224,7 @@ sealed partial class Scenarios
             await p.Fill(Sort(0),"name-desc");
             // Browser-only layouts must survive before any document has been opened.
             await ClickInProject(p,E("#finder-new"));
+            await ClickInProject(p,Group(2,""));
             string body=Part(2,".panel-body");
             await p.Eval(body+".scrollTop=85");
             await p.Wait(body+".scrollTop===85&&"+Part(0,".panel-body")+".scrollTop===0");
@@ -275,7 +297,7 @@ sealed partial class Scenarios
             // Real admitted graph: Sprout belongs to Inner but extends Seed in Books.
             // The sibling pack owns a second Sprout. Neither name is a route key.
             await p.Fill(Kind(1),"concept");
-            await p.Wait(Label(1,branch)+"&&!"+Label(1,twin)+"&&"+Node(1,branch)+".title.includes('Integrated.App')&&"+Node(1,twin)+".title.includes('Integrated.Lib')");
+            await p.Wait(Here(1,inner)+"&&!"+Label(1,branch)+"&&!"+Label(1,twin)+"&&"+Node(1,branch)+".title.includes('Integrated.App')&&"+Node(1,twin)+".title.includes('Integrated.Lib')");
             await ClickInProject(p,Fold(1,basis));
             await p.Wait("!"+Node(1,branch)+"&&!"+Node(1,bud)+"&&"+Node(1,twin)+"&&"+Node(0,branch));
             await ClickInProject(p,Fold(1,basis));
@@ -298,13 +320,13 @@ sealed partial class Scenarios
             await p.Click(Back(branch));
             await p.Wait(Focus(Label(1,branch))+"&&"+Search(1)+".value==='Sprout'&&"+Mark(0,one)+".checked&&"+Search(0)+".value==='Ex'");
             await p.Click(Close("windows.get("+J(branch)+")"));
-            await p.Fill(Area(1),"info");await p.Fill(Kind(1),"schema");await p.Fill(Search(1),"Numbers");
+            await p.Click(Group(1,"info"));await p.Fill(Kind(1),"schema");await p.Fill(Search(1),"Numbers");
             await p.Wait(Node(1,Id("Numbers"))+"&&!"+Node(1,twin));
             await p.Click(Node(1,Id("Numbers")));await p.Wait(Focus(Label(1,Id("Numbers"))));
             await p.Click(Label(1,Id("Numbers")));await p.Wait(Back(Id("Numbers")));
             await p.Click(Back(Id("Numbers")));await p.Wait(Focus(Label(1,Id("Numbers"))));
             await p.Click(Close("windows.get("+J(Id("Numbers"))+")"));
-            await p.Fill(Area(1),"");await p.Wait(Search(1)+".value==='Sprout'&&"+Label(1,branch));
+            await p.Click(Group(1,""));await p.Wait(Search(1)+".value==='Sprout'&&"+Label(1,branch));
             await p.Click(Label(1,branch));await p.Wait(In(description+".input.value==='Edited without saving'&&"+description+".dirty"));
             await p.Click(Back(branch));await p.Click(Close("windows.get("+J(branch)+")"));
             await p.Fill(Kind(1),"object");
@@ -361,12 +383,12 @@ sealed partial class Scenarios
                 throw new InvalidOperationException("After grouped Undo "+savedWindows+" restored "+await p.Eval(diagnostic)+" cell "+await p.Eval(Cell(one)+"?.value"),error);
             }
             await p.Wait(pair+"&&"+Rows(0)+"==="+J(two+","+one));
-            await p.Fill(Area(0),"info");
+            await p.Click(Group(0,"info"));
             await p.Wait(Filters(0,"info","schema","name-desc")+"&&"+Search(0)+".value==='Numbers'&&"+Label(0,Id("Numbers"))+"&&"+Label(1,one));
-            await p.Fill(Area(0),"concept");
+            await p.Click(Group(0,"concept"));
             await p.Wait(pair+"&&!"+Mark(0,one)+".checked&&"+Search(0)+".value==='Ex'");
             await p.Click(Mark(0,one));
-            await p.Wait(Label(2,leaf)+"&&"+Here(2,inner)+"&&"+Search(2)+".value==='Page'&&!"+Route(2,lib)+"&&"+Area(2)+".disabled");
+            await p.Wait(Label(2,leaf)+"&&"+Here(2,inner)+"&&"+Search(2)+".value==='Page'&&!"+Route(2,lib)+"&&!"+Area(2));
             await p.Click(Part(2,"[data-finder-root]"));
             await p.Wait(Label(2,one)+"&&"+Here(2,folder)+"&&!"+Label(2,peer));
             Console.WriteLine("PASS Home sidebar child retained exact root, inner location and query on reload");

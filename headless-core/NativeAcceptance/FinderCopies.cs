@@ -253,11 +253,9 @@ sealed partial class Scenarios
             {
                 await p.Viewport(2700,1080);
                 await p.Click(Local("#finder-new"));
-                await p.Fill(Local("[data-finder-area]"),"concept");
                 await p.Fill(Local("[data-finder-kind]"),"object");
                 await p.Fill(Local("[data-finder-sort]"),"name-desc");
-                await p.Wait(Local("[data-finder-area]")+".value==='concept'&&"+Local("[data-finder-kind]")+".value==='object'");
-                await p.Click(Local("[data-finder-hierarchy]"));
+                await p.Wait(Local(".finder-groups [data-area=concept]")+".getAttribute('aria-pressed')==='true'&&"+Local("[data-finder-kind]")+".value==='object'");
                 await p.Wait("!!"+Local("[data-finder-folder='Integrated.App::Shelfcopy']")+"&&"+Local("[data-finder-folder='Integrated.App::Innercopy']"));
                 await p.Wait("!!"+Local("[data-finder-node='Integrated.App::Membercopy']"));
                 await p.Eval(Inside("window.oldMember=document.querySelector(\"[data-finder-node='Integrated.App::Membercopy']\");void 0"));

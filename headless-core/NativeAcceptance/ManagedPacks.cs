@@ -150,6 +150,8 @@ sealed partial class Scenarios
             await page.Click("document.querySelector('[data-open-project=sample]')");await page.Wait("editors.get('sample')?.ready===true");
             await page.Click("document.querySelector('#settings-toggle')");
             await page.Wait("editors.get('sample').settings?.managedPacks==='Integrated.Lib,Managed.Other'");
+            await page.Click("document.querySelector('#settings-packs')");
+            await page.Wait("document.querySelector('[data-pack]')!==null");
             That((await page.Eval("document.querySelector('[data-pack=\"Integrated.Lib\"]')?.textContent.includes('관리 팩')"))!.GetValue<bool>(),"Home did not expose exact management scope");
         }
         var receipt=await Build(store,revision,digest,"portable");

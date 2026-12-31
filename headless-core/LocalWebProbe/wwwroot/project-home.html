@@ -142,6 +142,23 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #home-pack-list button[aria-pressed=true],#catalog .helper-row button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
 #home-pack-detail{margin-top:1rem;overflow-wrap:anywhere}
 #home-pack-detail select{max-width:100%}
+#project-pack-browser #home-packs{display:grid;gap:.5rem;grid-template-columns:minmax(0,1fr)}
+#project-pack-browser #home-packs>p:first-child,#project-pack-browser #home-pack-connect{display:none}
+#project-pack-browser #home-pack-detail{margin:0;min-width:0}
+#project-pack-browser .helper-row{flex-wrap:wrap}
+#project-pack-browser button[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}
+#project-pack-browser #home-pack-list{grid-template-columns:1fr;min-width:0;align-content:start}
+@container (min-width:660px){
+  #project-pack-browser #home-packs{grid-template-columns:minmax(14rem,2fr) minmax(0,3fr)}
+  #project-pack-browser #home-packs>*{grid-column:1/-1}
+  #project-pack-browser #home-packs>#home-pack-list{grid-column:1;grid-row:5}
+  #project-pack-browser #home-packs>#home-pack-detail{grid-column:2;grid-row:5/7}
+  #project-pack-browser #home-pack-list+.helper-row{grid-column:1;grid-row:6}
+}
+#project-pack-browser{container-type:inline-size}
+#project-pack-browser :is(form,label,input,select){min-width:0;max-width:100%;box-sizing:border-box}
+#settings-content:has(#settings-pack-panel:not([hidden])){max-height:60dvh}
+#project-view:has(#project-settings:not([hidden]) #settings-pack-panel:not([hidden]))>#editor-frames{flex-basis:120px}
 #catalog>h2{font-size:25px;border-bottom:1px solid var(--line);margin:0;padding-bottom:12px}
 #catalog>p,#catalog small,#home-registration-help{color:#bbb}
 #catalog h3{font-size:16px;margin:22px 0 8px}
@@ -440,6 +457,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p>열린 프로젝트에서 확인한 팩입니다. 다른 프로젝트의 팩을 보려면 해당 프로젝트를 먼저 여세요.</p>
 <div id="home-pack-connect" class="helper-row"></div>
 <div class="helper-row">
+<button id="home-pack-installed" hidden aria-pressed="false">설치됨</button>
 <button id="home-pack-local" aria-pressed="true">로컬</button>
 <button id="home-pack-favorite" aria-pressed="false" title="이 브라우저에서 즐겨찾기에 추가한 등록 팩">즐겨찾기</button>
 <button id="home-pack-mine" aria-pressed="false" title="현재 프로젝트에서 편집 가능한 관리 팩">내 팩</button>
@@ -529,7 +547,7 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <p>현재 초안을 포함합니다. 대체 문구는 직접 번역에 포함되지 않습니다. 항목을 누르면 번역표의 해당 언어 칸으로 이동합니다.</p>
 <div id="language-rows"></div></section>
 <section role="tabpanel" tabindex="0" id="settings-pack-panel" aria-labelledby="settings-packs" hidden>
-<strong>승인된 팩</strong><p>호스트 콘솔에서 승인된 로컬 후보만 변경할 수 있습니다.</p>
+<div id="project-pack-browser"></div>
 <div id="settings-pack-list"></div></section>
 <section role="tabpanel" tabindex="0" id="settings-targets" aria-labelledby="settings-build" hidden>
 <strong>승인된 빌드 타깃</strong><p>타깃 선택은 이 브라우저에 저장됩니다. 설정 변경으로 Build/Run이 시작되지 않습니다.</p>
@@ -1392,18 +1410,42 @@ $('global-approve').onclick=()=>globalCommand('approve',{other:globalState.runti
 $('global-cancel').onclick=()=>globalCommand('cancel',{other:globalState.runtime.prepared.id});
 const homePacks=(()=>{
   const search=$('home-pack-search'),list=$('home-pack-list'),detail=$('home-pack-detail'),notice=$('home-pack-status');
-  const sort=$('home-pack-sort'),groups=['local','favorite','mine'];
+  const sort=$('home-pack-sort'),tabs=['installed','local','favorite','mine'];
+  const browser=$('home-packs'),dock=browser.parentNode,after=browser.nextSibling;
+  let manager=null,basis=null;
+  const groups=()=>manager?tabs:tabs.slice(1);
+  // The same browser moves between Home and the current project's settings.
+  // Keep only navigation hints per scope. Re-read rights and documents on every mount.
+  function leave(){
+    ++epoch;rows=[];loading=false;list.replaceChildren();inspect();notice.textContent='';
+    $('home-pack-connect').replaceChildren();browser.hidden=true;
+    if(manager)dock.insertBefore(browser,after);
+    manager=basis=null;$('home-pack-installed').hidden=true;
+  }
+  function manage(editor){
+    const settings=editor.settings;
+    if(!editor.ready||editor.settingsDenied||!editor.settingsOpen||editors.get(selected)!==editor||
+        editor.settingsView?.tab!=='packs'||!settings||settings.configurationVersion!==editor.info.configurationVersion){
+      if(manager)leave();
+      return;
+    }
+    if(manager===editor&&basis===settings)return;
+    leave();manager=editor;basis=settings;
+    $('project-pack-browser').append(browser);$('home-pack-installed').hidden=false;
+    browser.hidden=false;restore();void refresh();
+  }
   const views={},pageSize=6;
   let group='local',rows=[],epoch=0,loading=false,storageKey;
   // Only navigation hints survive a reload of this tab. Never restore pack data or rights.
   function restore(){
-    const key='confectory-home-packs-v1:'+homeCatalog.key;
+    const key=manager?'confectory-project-packs-v1:'+JSON.stringify([homeCatalog.key,manager.id]):'confectory-home-packs-v1:'+homeCatalog.key;
     if(storageKey!==key){
       storageKey=key;
+      for(const name of Object.keys(views))delete views[name];
       let saved;
       try{saved=JSON.parse(sessionStorage.getItem(key))}catch{}
-      group=groups.includes(saved?.group)?saved.group:'local';
-      for(const name of groups){
+      group=groups().includes(saved?.group)?saved.group:groups()[0];
+      for(const name of groups()){
         const v=saved?.views?.[name],text=x=>typeof x==='string'?x.slice(0,256):'';
         views[name]={input:text(v?.input),query:text(v?.query),sort:['name','version'].includes(v?.sort)?v.sort:'default',
           page:Number.isSafeInteger(v?.page)&&v.page>=0?v.page:0,key:typeof v?.key==='string'?v.key:null,
@@ -1411,7 +1453,7 @@ const homePacks=(()=>{
       }
     }
     search.value=views[group].input;sort.value=views[group].sort;
-    for(const name of groups)$('home-pack-'+name).setAttribute('aria-pressed',String(group===name));
+    for(const name of groups())$('home-pack-'+name).setAttribute('aria-pressed',String(group===name));
   }
   function projectOf(key){
     try{return JSON.parse(key)?.[0]}catch{return null}
@@ -1423,11 +1465,12 @@ const homePacks=(()=>{
     try{return row.registered&&localStorage.getItem(bookmarkKey(row))==='1'}catch{return false}
   }
   function belongs(row,name){
+    if(name==='installed')return row.registered&&row.used;
     if(name==='favorite')return starred(row);
     return name==='local'||row.entries.length||row.anchor;
   }
   function reconcile(){
-    for(const name of groups){
+    for(const name of groups()){
       const view=views[name];
       if(!view.key)continue;
       const row=rows.find(r=>r.key===view.key);
@@ -1443,7 +1486,7 @@ const homePacks=(()=>{
     try{sessionStorage.setItem(storageKey,JSON.stringify({group,views}))}catch{}
   }
   function panel(open){
-    ++epoch;
+    leave();
     $('home-packs').hidden=!open;$('home-project-cards').hidden=open;
     $('home-projects-tab').setAttribute('aria-pressed',String(!open));
     $('home-packs-tab').setAttribute('aria-pressed',String(open));
@@ -1456,7 +1499,11 @@ const homePacks=(()=>{
     return same.length<2?name:name+' · 프로젝트 '+(same.indexOf(p)+1);
   }
   async function collect(p,editor){
+    const scope=manager,settings=basis;
     const data=await request('/home/pack-list?id='+encodeURIComponent(p.id));
+    if(scope!==manager||settings!==basis||scope&&(scope!==editor||scope.id!==selected||
+       editor.settings!==settings||settings.configurationVersion!==data.configurationVersion||
+       editor.info.configurationVersion!==data.configurationVersion))throw Error();
     if(!editor.ready||editors.get(p.id)!==editor||!visible(p)||!editor.frame.contentWindow.homePackConnected(p.id))throw Error();
     const result=[];
     function add(kind,name,version,description,usage,entries=[],anchor=null,registered=false){
@@ -1468,7 +1515,10 @@ const homePacks=(()=>{
       const entries=pack.managed&&used?editor.frame.contentWindow.homePackDeclarations(p.id,pack.namespace,pack.canCreate):[];
       const usage=!pack.registered?'미등록 후보':!used?'호스트 등록만':pack.direct?'사용 중 · 직접':pack.required?'사용 중 · 의존성':'사용 중 · 타깃';
       const anchor=pack.firstPair?editor.frame.contentWindow.homeCreationAnchor(p.id,pack.namespace):null;
+      const meta=settings?.packs.find(p=>p.namespace===pack.namespace&&p.version===pack.version);
+      if(settings&&(!meta||meta.registered!==pack.registered))throw Error();
       add('manifest',pack.namespace,pack.version,pack.description,usage,entries,anchor,pack.registered===true);
+      Object.assign(result.at(-1),{used,meta,managed:pack.managed});
     }
     for(const id of data.local)add('local',id,'','','가져오기 후보 · 로컬');
     for(const id of data.reusable)add('reusable',id,'','','가져오기 후보 · 재사용');
@@ -1522,8 +1572,12 @@ const homePacks=(()=>{
         action.disabled=false;
         notice.textContent='다른 생성 초안이 있거나 팩 상태가 바뀌었습니다. 기존 초안은 유지됩니다.';return;
       }
-      showProject(row.project.id);
-      $('home-pack-return').hidden=false;
+      if(manager){
+        row.editor.settingsOpen=false;renderSettings(row.editor);
+      }else{
+        showProject(row.project.id);
+        $('home-pack-return').hidden=false;
+      }
       if(start)await frame.showHomeCreation(anchor);
       else await frame.openHomePackEntry(row.project.id,row.name,id);
     }catch(error){
@@ -1544,6 +1598,19 @@ const homePacks=(()=>{
     heading.textContent=row.name+' · '+row.label;
     info.textContent=[row.usage,row.description].filter(Boolean).join(' · ');
     detail.append(heading,info);
+    const meta=row.meta;
+    if(meta){
+      const facts=document.createElement('p');
+      facts.textContent=[
+        meta.sourceDigest?'승인된 로컬 복사본':'승인된 최초 등록',
+        row.managed?(basis.managedAuthoring?'관리 팩 / 기본값 및 지원 본문':'관리 팩 / 기본값'):'읽기 전용 팩',
+        meta.declarations.length&&'선언 · '+meta.declarations.map(item=>item.kind+' '+item.count).join(', '),
+        meta.dependencies.length&&'의존 · '+meta.dependencies.map(dep=>dep.namespace+' '+dep.version).join(', '),
+        meta.requiredBy?.length&&'사용 선언 · '+meta.requiredBy.join(', '),
+        meta.activeTargetMappings?.length&&'활성 타깃 매핑 · '+meta.activeTargetMappings.join(', ')
+      ].filter(Boolean).join(' · ');
+      detail.append(facts);
+    }
     if(group!=='mine'&&row.registered){
       const marked=starred(row);
       const star=button(marked?'★ 즐겨찾기 해제':'☆ 즐겨찾기 추가',()=>toggleFavorite(row,star,marked));
@@ -1617,6 +1684,10 @@ const homePacks=(()=>{
         view.key=row.key;render(true);
       });
       b.dataset.packProject=row.project.id;b.dataset.packKind=row.kind;b.dataset.packName=row.name;
+      if(manager&&row.meta){
+        b.dataset.pack=row.name;
+        b.textContent=row.name+' · v'+row.version+' · '+row.usage+(row.managed?' · 관리 팩':'');
+      }
       b.setAttribute('aria-pressed',String(view.key===row.key));list.append(b);
       if(view.key===row.key){chosen=row;if(focus)b.focus()}
     }
@@ -1629,7 +1700,7 @@ const homePacks=(()=>{
     if(focus&&!chosen)search.focus();
   }
   async function refresh(focus=false){
-    const ticket=++epoch,projects=homeCatalog.projects.filter(visible);
+    const ticket=++epoch,projects=homeCatalog.projects.filter(p=>visible(p)&&(!manager||p.id===manager.id));
     loading=true;rows=[];list.replaceChildren();inspect();
     $('home-pack-prev').disabled=$('home-pack-next').disabled=true;
     notice.textContent='팩 확인 중…';
@@ -1661,12 +1732,13 @@ const homePacks=(()=>{
     group=name;restore();navigate();
     (keyboard?$('home-pack-'+name):search).focus();
   }
-  for(const [i,name] of groups.entries()){
+  for(const name of tabs){
     const tab=$('home-pack-'+name);
     tab.onclick=()=>selectGroup(name,false);
     tab.onkeydown=e=>{
       if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
-      e.preventDefault();selectGroup(groups[(i+(e.key==='ArrowRight'?1:-1)+groups.length)%groups.length],true);
+      const order=groups(),i=order.indexOf(name);
+      if(i>=0){e.preventDefault();selectGroup(order[(i+(e.key==='ArrowRight'?1:-1)+order.length)%order.length],true)}
     };
   }
   function page(index){
@@ -1679,7 +1751,7 @@ const homePacks=(()=>{
   sort.onchange=()=>{views[group].sort=sort.value;page(0)};
   for(const [name,step] of [['prev',-1],['next',1]])$('home-pack-'+name).onclick=()=>page(views[group].page+step);
   window.addEventListener('storage',event=>{
-    if(!storageKey||loading||$('catalog').hidden||$('home-packs').hidden)return;
+    if(!storageKey||loading||browser.hidden)return;
     if(event.key===null||rows.some(r=>r.registered&&event.key===bookmarkKey(r))){reconcile();navigate()}
   });
   function forget(id){
@@ -1688,9 +1760,9 @@ const homePacks=(()=>{
       if(projectOf(view.key)===id){view.key='';view.declaration=null}
     }
     rememberView();
-    if(!$('catalog').hidden&&!$('home-packs').hidden)void refresh();
+    if(!browser.hidden)void refresh();
   }
-  return {close:()=>panel(false),open,forget};
+  return {close:()=>panel(false),open,forget,manage,leaveProject:()=>{if(manager)leave()}};
 })();
 function placeProjectMenu(){
   const menu=$('project-menu');
@@ -2524,6 +2596,7 @@ const settingsTabs=(()=>{
     local.positions[local.tab]=body.scrollTop;
     if(local.tab==='images'){linkedPictures.leave();projectPictures.leave()}
     if(local.tab==='languages')languageReview.leave();
+    homePacks.leaveProject();
   }
   function leave(){
     if(!owner)return;
@@ -2554,6 +2627,7 @@ const settingsTabs=(()=>{
       if(key(next)==='languages')void languageReview.refresh(editor);
       if(key(next)==='build')void platformPlans.refresh(editor);
     }
+    if(key(next)==='packs')homePacks.manage(editor);
     if(focus)next.focus({preventScroll:true});
   }
   for(const [index,b] of tabs.entries()){
@@ -2604,16 +2678,6 @@ function renderSettings(editor){
   for(const target of model.targets)row(target.name,target.id+(target.enabled?'':' · 비활성')+(target.availableOnHost?'':' · 이 호스트에서는 지원되지 않음'),'target',target.name);
   if(model.configurationPack)row('호스트 로컬 후보 · '+model.configurationPack,model.mode||'등록됨 / 미선택','configPack',model.configurationPack);
   row('팩 현황', '프로젝트 팩 1 · 등록 팩 '+model.packs.filter(p=>p.registered).length+' · 직접/전이 의존 '+model.packs.filter(p=>p.required).length+' · 미등록 승인 후보 '+model.packs.filter(p=>!p.registered).length+' · 최초 프로젝트 선언 '+model.capturedProjectDeclarations, 'packSummary','current');
-  for(const pack of model.packs)row(pack.namespace+' · '+pack.version,
-    (!pack.registered?'비등록 · 승인된 로컬 후보':pack.direct?'직접 의존':pack.required?'전이 의존':'등록 팩 / 의존 미확정')+
-    (pack.sourceDigest?' · 승인된 로컬 복사본':' · 승인된 최초 등록')+
-    (model.managedPacks?.split(',').includes(pack.namespace)?(model.managedAuthoring?' · 관리 팩 / 직접 기본값 및 지원 본문 편집':' · 관리 팩 / 직접 기본값 편집'):' · 읽기 전용 팩')+
-    (pack.description?' · '+pack.description:'')+
-    (pack.declarations.length?' · 선언: '+pack.declarations.map(item=>item.kind+' '+item.count).join(', '):'')+
-    (pack.dependencies.length?' · 의존: '+pack.dependencies.map(dep=>dep.namespace+' '+dep.version).join(', '):'')+
-    (pack.requiredBy?.length?' · 사용 선언: '+pack.requiredBy.join(', '):'')+
-    (pack.activeTargetMappings?.length?' · 활성 타깃 매핑: '+pack.activeTargetMappings.join(', '):''),
-    'pack',pack.namespace);
   if(model.canCreateManaged){
     const form=document.createElement('div');form.className='settings-row';form.dataset.managedPackCreate='true';
     const label=document.createElement('label');label.textContent='새 빈 관리 팩 namespace ';
@@ -2664,7 +2728,9 @@ function enterToSubmit(field,submit){
 enterToSubmit($('global-message'),$('global-send'));
 function notifyProjectVisibility(){
   helperCompanions.update();
-  for(const row of editors.values())row.frame.contentWindow?.postMessage({kind:'home-visibility',id:row.id,active:row.id===selected},location.origin);
+  // A pack visit resolves a document immediately after selecting its project.
+  // Apply visibility in the same turn. New frames receive it again on ready.
+  for(const row of editors.values())row.frame.contentWindow?.setHomeVisibility?.(row.id,row.id===selected);
 }
 function closeHelperHover(){clearTimeout(helperHoverTimer);helperHoverTimer=null;helperHoverAnchor=null;const card=$('helper-profile-hover');if(card.matches(':popover-open'))card.hidePopover();card.hidden=true}
 function leaveHelperHover(){clearTimeout(helperHoverTimer);helperHoverTimer=setTimeout(closeHelperHover,250)}
@@ -7827,6 +7893,7 @@ window.addEventListener('message',async event=>{
   if(event.data.kind==='home-chat-unread'){editor.chatUnread=Math.max(0,Number(event.data.count)||0);updateTabJobs()}
   if(event.data.kind==='home-editor-ready'){editor.ready=event.data.ready===true;editor.bodyTargetKey=null;
     if(!editor.ready)forgetResourceAccess(editor);
+    if(selected===editor.id&&editor.settingsOpen)homePacks.manage(editor);
     if(editor.ready&&!$('catalog').hidden&&!$('home-packs').hidden)homePacks.open(true);
     if(editor.returnHome){
       editor.returnHome=false;

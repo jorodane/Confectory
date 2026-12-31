@@ -118,8 +118,7 @@ sealed partial class Scenarios
                 That(Frames(store).Count==0,"Review/cancel wrote a definition");
                 Console.WriteLine("LANGUAGE_REVIEW snapshot only, app locale, no fallback vs fr empty with ko fallback, exact Twin cell, cancel, search and focus PASS");
                 await p.Click(E("#finder-new"));
-                await p.Click(E("[data-finder-hierarchy]"));
-                await p.Fill(E("[data-finder-area]"),"info");
+                await p.Click(E(".finder-groups [data-area=info]"));
                 string treeSearch=E("[data-finder-window] input[type=search]");
                 string Listing(string name)=>E($"[data-finder-open='{ns+name}']");
                 string Branch(string name)=>E($"[data-finder-node='{ns+name}']");

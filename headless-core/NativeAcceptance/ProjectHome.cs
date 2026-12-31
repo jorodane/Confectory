@@ -287,6 +287,7 @@ sealed partial class Scenarios
             await p.Click(Workbench("document.querySelector('#finder-toggle')"));
             await p.Fill(Workbench("document.querySelector('#catalog-search')"),"");
             await p.Click("document.querySelector('#settings-toggle')");
+            await p.PointerClick("document.querySelector('#settings-packs')");
             await p.Wait("document.querySelector('[data-pack=\"Integrated.Lib\"]')!==null&&document.querySelector('[data-target=windows]')!==null");
             That((await p.Eval("editors.get('existing').settings.namespace==='Integrated.App'&&editors.get('existing').settings.packs.some(p=>p.namespace==='Integrated.Lib'&&p.version==='1'&&p.direct)&&!JSON.stringify(editors.get('existing').settings).includes('pack.cpack')"))!.GetValue<bool>(),"Approved settings projection missing native pack identity or exposed source paths");
             var settingsRefusals=(await p.Eval("""
@@ -487,7 +488,9 @@ sealed partial class Scenarios
             That((await p.Eval("recentIds().includes('existing')&&recentIds().includes('fresh')&&JSON.parse(localStorage.getItem(recentKey())).every(id=>['existing','fresh'].includes(id))"))!.GetValue<bool>(),"Recent project IDs not restored or stored extra data");
             await OpenProject(p,"existing");await OpenDocument(p,"existing",graph);
             await p.Wait("document.querySelector('#run-target').value==='windows'");
-            await p.Click("document.querySelector('#settings-toggle')");await p.Wait("document.querySelector('[data-pack=\"Integrated.Lib\"]')!==null");
+            await p.Click("document.querySelector('#settings-toggle')");
+            await p.PointerClick("document.querySelector('#settings-packs')");
+            await p.Wait("document.querySelector('[data-pack=\"Integrated.Lib\"]')!==null");
             await p.Click("document.querySelector('#settings-toggle')");
             await p.Wait(Inside("existing",Page.State(graph,"node:before")+".saved.value==='return 43;'"));
             await p.Click("document.querySelector('#home-button')");await OpenProject(p,"fresh");await OpenDocument(p,"fresh",main);

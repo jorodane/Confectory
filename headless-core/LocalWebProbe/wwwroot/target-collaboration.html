@@ -35,6 +35,10 @@ button:disabled{opacity:.5}
 .finder-controls input,.finder-controls select{max-width:100%;width:100%}
 #finder select{max-width:100%}
 .browse-results{max-height:48vh;overflow:auto;display:grid;gap:.2rem}
+.finder-groups{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:.4rem}
+.finder-groups button{padding:.3rem .42rem}
+.finder-groups [aria-pressed=true]{color:var(--accent);background:#453625;border-color:#826849}
+.finder-cards .browse-row:has([data-finder-call]){flex-wrap:wrap}
 .finder-window-tools{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;margin-bottom:.5rem}
 .finder-window-tools input{min-width:9rem;flex:1}
 .finder-window-tools select{width:auto;min-width:0;max-width:100%;flex:1 1 7rem}
@@ -497,6 +501,7 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
  #workbench-toolbar strong{display:none}
 }
 .workbench #finder-areas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.workbench #finder-areas button{min-width:0;padding-inline:3px;overflow-wrap:anywhere}
 .workbench #catalog-search-mode{width:auto}
 .browser-options{grid-column:1/-1}
 .browser-options summary{font-size:13px;cursor:pointer;padding:5px;color:#d8d3ca}
@@ -16482,7 +16487,7 @@ $('connect').onclick=async()=>{
     $('language-open').hidden=!response.languageBrowser;
     $('sprite-open').hidden=!response.spriteBrowser;
     visualFinder.reset(response.visualDocuments);
-    resetFinderData();finderScroll.clear();finderPosition=null;callFinder.invalidate();browserReference.clear();catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('browse-sort').value='name';pendingCatalogIds.clear();$('catalog-kind').replaceChildren(new Option(appUI.t('전체'),''));$('catalog-search').value='';$('catalog-search-mode').value='name';clearFinderSearch();
+    resetFinderData();sidebarLocations.clear();finderScroll.clear();finderPosition=null;callFinder.invalidate();browserReference.clear();catalogEntries.clear();finderSelection.clear();renderSelection();browserRoot='';browserPage=0;$('catalog-group').value='';$('browse-mode').value='all';$('browse-sort').value='name';pendingCatalogIds.clear();$('catalog-kind').replaceChildren(new Option(appUI.t('전체'),''));$('catalog-search').value='';$('catalog-search-mode').value='name';clearFinderSearch();
     for(const entry of response.catalog||response.objects.map(id=>({id})))addCatalogObject(entry.id,entry);renderProjectViewMenu();await configureYogi(response);$('project-actions').hidden=false;$('issue-inbox').hidden=false;renderIssues();void refreshIssues();$('conflict-log').hidden=$('conflict-toggle').hidden=!response.integrated||!canWrite;
     if(response.projectOverlay)
       $('scope').textContent=response.projectName+' · 원본 읽기 전용 · 저장은 확정 변경 이력에 반영 · Build/Run은 명시 호스트 승인 경로';
@@ -16516,6 +16521,13 @@ $('disconnect').onclick=async(keepDrafts=false)=>{
 $('checkpoint-close').onclick=async()=>{await $('disconnect').onclick(true);if(homeProjectId&&window.parent!==window&&!connected)
   window.parent.postMessage({kind:'home-editor-close',id:homeProjectId,closed:true},location.origin)};
 // Browser closure is safe only after all local net edits have durable records.
+function setHomeVisibility(project,active){
+  if(!embeddedWorkspace||project!==homeProjectId)return;
+  const returning=!homeActive&&active===true;
+  homeActive=active===true;helperCompanions.update();
+  if(returning)for(const row of windows.values())if(row.pages?.current==='settings')showBuildBody(row);
+  if(!homeActive){$('language-target-picker')?.close();$('layout-editor').querySelector('[data-press-dialog][open]')?.close();if(popupOwner?.sheet)closeWindowPopup();for(const row of windows.values())row.callPlacement?.stop();activeCellFind?.close();activeLogicPreview?.close(false);referenceVisit?.dispose();memberPicker?.close(false);$('sentence-words')?.invalidateCompletion?.();nounContexts.invalidate();for(const row of windows.values()){row.branchDialog?.close();row.sheet?.cancel?.();row.sheet?.lookup.close()}clearEditorGuide();if(embeddedWorkspace){deskFind.stop();deskTouch.cancel();workTabs.deactivate()}stopRigPreviews();stopWavePreview()};markChatRead();officeState.view?.visible(homeActive&&!$('office-host').hidden)
+}
 if(homeProjectId&&window.parent!==window){
   bindFinderFiles($('finder'));
   window.addEventListener('message',async event=>{
@@ -16535,11 +16547,6 @@ if(homeProjectId&&window.parent!==window){
       for(const row of windows.values())if(row.pages?.current==='settings')showBuildBody(row);
     }
     if(event.data.kind==='home-settings-state'&&embeddedWorkspace)workTabs.settings(event.data.open===true);
-    if(event.data.kind==='home-visibility'){
-      const returning=!homeActive&&event.data.active===true;
-      homeActive=event.data.active===true;helperCompanions.update();
-      if(returning)for(const row of windows.values())if(row.pages?.current==='settings')showBuildBody(row);
-      if(!homeActive){$('language-target-picker')?.close();$('layout-editor').querySelector('[data-press-dialog][open]')?.close();if(popupOwner?.sheet)closeWindowPopup();for(const row of windows.values())row.callPlacement?.stop();activeCellFind?.close();activeLogicPreview?.close(false);referenceVisit?.dispose();memberPicker?.close(false);$('sentence-words')?.invalidateCompletion?.();nounContexts.invalidate();for(const row of windows.values()){row.branchDialog?.close();row.sheet?.cancel?.();row.sheet?.lookup.close()}clearEditorGuide();if(embeddedWorkspace){deskFind.stop();deskTouch.cancel();workTabs.deactivate()}stopRigPreviews();stopWavePreview()};markChatRead();officeState.view?.visible(homeActive&&!$('office-host').hidden)}
     if(event.data.kind==='home-game-audio'){gameAudioOn=event.data.active===true;if(gameAudioOn){stopWavePreview();sourceDialog?.checkWave?.()}scheduleLayoutPreview()}
     if(event.data.kind==='home-workspace-observation'){
       if(typeof event.data.characters==='boolean')officeState.characters=event.data.characters;
@@ -17850,8 +17857,8 @@ const callFinder=(()=>{
       (pin||unit.input).focus({preventScroll:true});
     }catch{status(failed)}
   }
-  function append(host,id,term,own){
-    const unfiltered=own!==undefined&&!$('catalog-kind').value&&!$('catalog-group').value;
+  function append(host,id,term,own,filtered=$('catalog-kind').value||$('catalog-group').value){
+    const unfiltered=own!==undefined&&!filtered;
     for(const h of hits(term,id)){
       if(h===own||unfiltered&&h.c.id!==id&&!h.pin)continue;
       const b=button(h.title,()=>visit(h,term));b.dataset.finderCall=h.c.id;
@@ -17868,7 +17875,7 @@ const callFinder=(()=>{
 })();
 function applyCatalogFilter(){
   visualFinder.sync();
-  if(embeddedWorkspace)for(const item of $('finder-areas').querySelectorAll('[data-area]'))item.setAttribute('aria-pressed',String(item.dataset.area===$('catalog-group').value));
+  if(embeddedWorkspace)paintBrowserGroups($('finder-areas'),$('catalog-group').value);
   const query=$('catalog-search').value.trim();
   updateBrowserOptions();
   if(query&&$('catalog-search-mode').value!=='content')callFinder.read()?.then(()=>{
@@ -17876,19 +17883,21 @@ function applyCatalogFilter(){
   });
   browserPage=0;scheduleBrowser();
 }
+function matchesCatalogQuery(entry,query,area,kind,calls=true){
+  if(!query)return true;
+  const {id}=entry,byName=embeddedWorkspace&&area==='visual'&&!query.includes('::')&&!query.includes('.');
+  const fields=[byName?shortName(id):id,entry.displayName,conceptSummary(entry),
+    ...(byName?[visualFinder.variantName(id)]:[entry.document?.signature,entry.description,entry.schema,kindName(entry.kind)])];
+  return finderFold(fields.filter(Boolean).join(' ')).includes(query)||
+    calls&&callFinder.hits(query,id).some(h=>kind||area||h.c.id===id||h.pin)||visualFinder.jointMatches(id,query).length;
+}
 function browserEntries(term){
   const kind=$('catalog-kind').value,group=$('catalog-group').value,query=finderFold(term);
   const content=$('catalog-search-mode').value==='content';
-  const byName=embeddedWorkspace&&group==='visual'&&!query.includes('::')&&!query.includes('.');
   return [...catalogIds()].map(id=>catalogEntries.get(id)||{id}).filter(entry=>{
-    const {id}=entry;
-    if(kind&&entry.kind!==kind)return false;
-    if(group&&!areaMatches(entry,group))return false;
-    if(!query)return true;
-    if(content)return finderSearch.query===term&&finderSearch.rows.has(id);
-    const fields=[byName?shortName(id):id,entry.displayName,conceptSummary(entry),
-      ...(byName?[visualFinder.variantName(id)]:[entry.document?.signature,entry.description,entry.schema,kindName(entry.kind)])];
-    return finderFold(fields.filter(Boolean).join(' ')).includes(query)||callFinder.hits(query,id).some(h=>kind||group||h.c.id===id||h.pin)||visualFinder.jointMatches(id,query).length;
+    if(kind&&entry.kind!==kind||group&&!areaMatches(entry,group))return false;
+    if(content&&query)return finderSearch.query===term&&finderSearch.rows.has(entry.id);
+    return matchesCatalogQuery(entry,query,group,kind);
   });
 }
 function scheduleBrowser(){if(browserScheduled)return;browserScheduled=true;queueMicrotask(()=>{browserScheduled=false;renderBrowser()})}
@@ -17913,16 +17922,16 @@ function updateFinderReopen(){
 function finderLayout(row){
   const f=row.finder;
   if(f)return {finder:{root:f.root,folder:f.folder,query:f.search.value,page:f.page,selection:[...f.selection],
-    area:f.area.value,kind:f.kind.value,sort:f.sort.value,locations:Object.fromEntries(f.locations),
+    area:f.area,kind:f.kind.value,sort:f.sort.value,locations:Object.fromEntries(f.locations),
     density:f.mode.value,previewStep:f.density.step(),hierarchyVisible:f.visible,closedFolders:[...f.closedFolders],treeWidth:f.width,treeRestoreWidth:f.restoreWidth}};
 }
 function finderStatus(row){
   const f=row.finder;
   const folder=f.folder&&catalogEntries.get(f.folder);
-  const title=!connected?'탐색 · 연결 종료':!f.folder?'탐색 · 최상위':
+  const title=!connected?'탐색 · 연결 종료':!f.folder?'프로젝트 · 최상위':
     folder?.kind==='concept'&&f.branches.parents.has(f.folder)?'변형 · '+(folder.displayName||shortName(folder.id))+' · '+namespaceOf(folder.id):
     folder?.kind==='category'&&f.branches.parents.has(f.folder)?
-    '탐색 · '+(folder.displayName||shortName(folder.id))+' · '+namespaceOf(folder.id):'탐색 · 분류 확인 필요';
+    (f.root?'분류':'프로젝트')+' · '+(folder.displayName||shortName(folder.id))+' · '+(sourcePack(folder)||namespaceOf(folder.id)):'탐색 · 분류 확인 필요';
   if(row.viewTitle!==title){
     row.title.textContent=row.viewTitle=title;row.card.setAttribute('aria-label',title);
     if(row.tab)row.tab.title=row.tab.textContent=title;
@@ -17941,8 +17950,8 @@ function finderKinds(entry,area){
   if(area==='info'&&sheetLanguageKind(entry.id))return [sheetLanguageKind(entry.id)];
   return [entry.kind];
 }
-function finderProjection(f,updateTree){
-  const area=f.area.value,ids=new Set(),kinds=new Set();
+function finderScope(area){
+  const ids=new Set();
   if(connected)for(const entry of catalogEntries.values()){
     if(area&&!catalogAreaMatches(entry.id,entry.browserGroup,area))continue;
     ids.add(entry.id);
@@ -17952,6 +17961,10 @@ function finderProjection(f,updateTree){
       ids.add(parent);parent=catalogEntries.get(parent).folder;
     }
   }
+  return ids;
+}
+function finderProjection(f,updateTree){
+  const area=f.area,ids=finderScope(area),kinds=new Set();
   if(updateTree){
     const graph=finderBranches(ids,area);
     if(f.root){
@@ -18020,9 +18033,9 @@ function finderBranches(scope,area,entries=catalogEntries){
   return {children,parents};
 }
 async function visitFinderDeclaration(row,id,fromTree){
-  const f=row.finder,owner=session,kind=finderBranchKind(catalogEntries.get(id),f.area.value);
+  const f=row.finder,owner=session,kind=finderBranchKind(catalogEntries.get(id),f.area);
   const current=()=>connected&&session===owner&&windows.get(row.id)===row;
-  const valid=()=>current()&&f.branches.parents.has(id)&&finderBranchKind(catalogEntries.get(id),f.area.value)===kind;
+  const valid=()=>current()&&f.branches.parents.has(id)&&finderBranchKind(catalogEntries.get(id),f.area)===kind;
   if(!kind||!valid())return;
   function restore(){
     if(!current())return;
@@ -18037,16 +18050,15 @@ async function visitFinderDeclaration(row,id,fromTree){
   }
   if(kind==='Noun'||kind==='Sentence')
     return visitTranslation(id,kind,()=>appUI.locale,valid,status,'탐색으로','finderDefinitionBack',restore);
-  await openObject(id);
-  const target=windows.get(id);
+  const target=await visitCatalogItem(id,{valid});
   if(!target||!valid()||target.entry?.kind!==kind)return;
   target.finderReturn?.remove();
   const back=button('← 탐색으로 돌아가기',()=>{
-    if(windows.get(id)!==target||target.finderReturn!==back)return;
+    if(windows.get(target.id)!==target||target.finderReturn!==back)return;
     back.remove();delete target.finderReturn;restore();
   });
   back.dataset.finderBack=row.id;target.finderReturn=back;target.body.prepend(back);
-  if(activePanel===id)back.focus({preventScroll:true});
+  if(activePanel===target.id)back.focus({preventScroll:true});
 }
 function renderFinderTree(row){
   const f=row.finder,tree=f.tree;
@@ -18082,7 +18094,7 @@ function renderFinderTree(row){
       if(!closed)for(let i=nested.length-1;i>=0;i--)pending.push([nested[i],depth+1]);
     }else line.append(document.createElement('span'));
     const open=button(name,()=>{if(live())f.go(id,true)});
-    const kind=finderBranchKind(entry,f.area.value);
+    const kind=finderBranchKind(entry,f.area);
     if(!id||kind==='category'){
       open.dataset.finderFolder=id;open.title=label;
       if(id)bindFolderMenu(row,open,id);
@@ -18097,7 +18109,7 @@ function renderFinderTree(row){
         if(event.detail>1)return;
         const reveal=()=>{
           if(!live()||!livePanel(row)||!f.visible||!f.width||event.detail&&document.activeElement!==open)return;
-          if(f.kind.value&&!finderKinds(entry,f.area.value).includes(f.kind.value)){
+          if(f.kind.value&&!finderKinds(entry,f.area).includes(f.kind.value)){
             status('현재 종류 필터에 없는 항목입니다. 종류를 바꾸거나 두 번 클릭해 여세요.');return;
           }
           f.go(parents.get(id),true,id);
@@ -18123,7 +18135,7 @@ function renderFinderTree(row){
 function mountFinderTree(row,pref){
   const f=row.finder,pane=document.createElement('div'),tree=document.createElement('nav'),handle=document.createElement('div');
   pane.className='finder-pane';tree.className='finder-tree';tree.setAttribute('aria-label','폴더 및 선언 계층');
-  f.tree=tree;f.divider=handle;f.visible=pref?.hierarchyVisible===true;
+  f.tree=tree;f.divider=handle;f.visible=pref?.hierarchyVisible??!f.root;
   f.closedFolders=new Set(Array.isArray(pref?.closedFolders)?pref.closedFolders.filter(id=>id===''||['category','concept'].includes(catalogEntries.get(id)?.kind)):[]);
   f.detail=button('계층',()=>{
     f.visible=!f.visible;
@@ -18177,33 +18189,40 @@ function mountFinderTree(row,pref){
   pane.append(tree,handle,f.list);paint(f.width);
   return pane;
 }
-function renderCategoryFinder(row,updateTree=true,reveal=null){
-  const f=row.finder,folder=f.folder&&catalogEntries.get(f.folder),scope=finderProjection(f,updateTree);
-  clearTimeout(f.click);
-  const q=f.search.value.trim().toLowerCase(),area=f.area.value,kind=f.kind.value;
-  if(updateTree)renderFinderTree(row);
-  const {parents,children}=f.branches;
-  const valid=connected&&(!f.folder&&!f.root||['category','concept'].includes(folder?.kind)&&parents.has(f.folder));
-  const variations=folder?.kind==='concept',related=new Set();
-  // Keep native folder rows. During search also include reachable variations
-  // of the concepts in this location, without following use/contain edges.
+function folderItems(scope,graph,area,root,folder,kind,term,order){
+  const {parents,children}=graph,variations=catalogEntries.get(folder)?.kind==='concept';
+  const valid=connected&&(!folder&&!root||parents.has(folder)&&(variations||catalogEntries.get(folder)?.kind==='category'));
+  const q=finderFold(term.trim()),related=new Set();
   if(valid&&q&&(!area||area==='concept')){
-    const pending=variations?[f.folder]:[...scope].filter(id=>{
-      const item=catalogEntries.get(id);
-      return item?.kind==='concept'&&(item.folder||'')===f.folder&&parents.has(id);
-    });
+    const pending=variations?[folder]:(children.get(folder)||[]).filter(id=>catalogEntries.get(id)?.kind==='concept');
     while(pending.length)for(const id of children.get(pending.pop())||[])
       if(parents.has(id)&&!related.has(id)){related.add(id);pending.push(id)}
   }
-  const matches=entry=>valid&&entry&&scope.has(entry.id)&&
-    (related.has(entry.id)||(variations?parents.get(entry.id)===f.folder:(entry.folder||'')===f.folder))&&
-    (!kind||entry.kind==='category'||finderKinds(entry,area).includes(kind))&&
-    (!q||(entry.id+' '+(entry.displayName||'')+' '+conceptSummary(entry)).toLowerCase().includes(q));
-  const name=entry=>entry.displayName||shortName(entry.id),order=f.sort.value;
+  function matches(entry){
+    if(!valid||!entry||!scope.has(entry.id))return false;
+    const parent=finderBranchKind(entry,area)?parents.get(entry.id):entry.folder||'';
+    if(parent!==folder&&!related.has(entry.id))return false;
+    if(kind&&entry.kind!=='category'&&!finderKinds(entry,area).includes(kind))return false;
+    return matchesCatalogQuery(entry,q,area,kind,!root);
+  }
+  const name=entry=>entry.displayName||shortName(entry.id);
   const entries=valid?[...catalogEntries.values()].filter(matches).sort((a,b)=>
-    Number(b.kind==='category')-Number(a.kind==='category')||(order==='original'?0:
+    Number(b.kind==='category')-Number(a.kind==='category')||(order==='original'?0:order==='source-pack'?compareCatalog(a,b,order):
       (order==='name-desc'?-1:1)*name(a).localeCompare(name(b),'ko',{numeric:true})||a.id.localeCompare(b.id))):[];
-  f.area.disabled=!connected||!!f.root;f.sort.disabled=f.kind.disabled=!valid;
+  return {valid,entries,matches,variations};
+}
+function renderCategoryFinder(row,updateTree=true,reveal=null){
+  const f=row.finder,scope=finderProjection(f,updateTree);
+  clearTimeout(f.click);
+  const term=f.search.value.trim(),area=f.area;
+  if(updateTree)renderFinderTree(row);
+  const {parents}=f.branches;
+  const {valid,entries,matches,variations}=folderItems(scope,f.branches,area,f.root,f.folder,f.kind.value,term,f.sort.value);
+  if(term&&!f.root)callFinder.read()?.then(()=>{
+    if(connected&&windows.get(row.id)===row&&term===f.search.value.trim()&&callFinder.hits(term).length)
+      renderCategoryFinder(row,false);
+  });
+  paintBrowserGroups(f.tabs,area);f.sort.disabled=f.kind.disabled=!valid;
   const ids=new Set(entries.map(entry=>entry.id));
   for(const id of f.selection)if(!ids.has(id))f.selection.delete(id);
   const size=48;
@@ -18226,18 +18245,20 @@ function renderCategoryFinder(row,updateTree=true,reveal=null){
     const item=document.createElement('div'),mark=document.createElement('input');
     item.className='browse-row';mark.type='checkbox';mark.checked=f.selection.has(id);
     mark.dataset.finderSelect=id;mark.setAttribute('aria-label',name+' · '+owner+' 선택');
-    const current=()=>connected&&windows.get(row.id)===row&&item.isConnected&&matches(catalogEntries.get(id));
+    const current=()=>connected&&windows.get(row.id)===row&&item.isConnected&&catalogEntries.get(id)===entry&&matches(entry);
     mark.onchange=()=>{
       if(!current())return;
       if(mark.checked&&f.selection.size>=32){mark.checked=false;status('최대 32개 선택');return}
       if(mark.checked)f.selection.add(id);else f.selection.delete(id);
       finderStatus(row);rememberLayout();
     };
+    const call=term&&!f.root?callFinder.confirmed(id):null;
     const open=button('',()=>{
       if(!current())return;
-      if(entry.kind==='category')f.go(id);
+      if(call&&!layoutState.open&&callFinder.hits(term,id).includes(call))void callFinder.visit(call,term);
+      else if(entry.kind==='category')f.go(id);
       else if(parents.has(id))void visitFinderDeclaration(row,id,false);
-      else visitCatalogItem(id);
+      else visitCatalogItem(id,{valid:()=>connected&&windows.get(row.id)===row&&catalogEntries.get(id)===entry});
     });
     open.className='browse-open';open.dataset.finderOpen=id;
     if(entry.kind==='category')bindFolderMenu(row,open,id);
@@ -18246,14 +18267,10 @@ function renderCategoryFinder(row,updateTree=true,reveal=null){
       event.preventDefault();event.stopPropagation();closeWindowPopup();focusPanel(row);
       popupOwner=row;popupAnchor=open;mapCommand($('window-popup'),id,()=>closeWindowPopup());positionWindowPopup(open);
     };
-    if(entry.kind==='object'){
-      open.title='클릭하여 열기 · 표로 끌어 비교하기';
-      bindObjectPlacement(open,id,{finder:row});
-    }
-    const label=document.createElement('strong'),detail=document.createElement('small');
-    label.textContent=name;detail.textContent=kindName(entry.kind)+' · '+owner+(!entry.canWrite?' · 읽기 전용':'');
-    const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');browserGlyph(icon,entry);
-    open.append(icon,label,detail);item.append(mark,open);browserReference.attach(open,entry);
+    if(allowsPlacement(entry))bindObjectPlacement(open,id,{finder:row});
+    describeBrowserItem(entry,open,call);
+    item.append(mark,open);
+    if(!f.root&&term)callFinder.append(item,id,term,call,!!area||!!f.kind.value);
     if(reveal===id||prior?.dataset.finderOpen===id)restore=open;
     if(prior?.dataset.finderSelect===id)restore=mark;
     return item;
@@ -18268,7 +18285,7 @@ function folderCommands(box,entry,anchor,event,owner,close){
   const ticket=session,space=currentSpace,tab=documentTab;
   const {id}=entry,bounds=anchor.getBoundingClientRect();
   const x=event.clientX||bounds.left,y=event.clientY||bounds.bottom;
-  const area=owner?.finder.area.value||entry.browserGroup||'';
+  const area=(owner?owner.finder.area:$('catalog-group').value)||entry.browserGroup||'';
   for(const [label,place] of [['새 창으로 열기',false],['자식 브라우저 배치',true]]){
     const action=button(label,()=>{
       if(!action.isConnected||box.hidden)return;
@@ -18312,8 +18329,8 @@ function bindFolderMenu(row,anchor,id){
     clearTimeout(row.finder.click);closeWindowPopup();focusPanel(row);
     popupOwner=row;popupAnchor=anchor;
     const menu=$('window-popup');
-    mapCommand(menu,id,()=>closeWindowPopup());
     folderCommands(menu,entry,anchor,event,row,()=>closeWindowPopup());
+    mapCommand(menu,id,()=>closeWindowPopup());
     positionWindowPopup(anchor);
   };
 }
@@ -18344,6 +18361,34 @@ function bindFinderFiles(card,id=null){
       window.parent.postMessage({kind:'home-resource-drop',id:homeProjectId,finder:id,files:[...event.dataTransfer.files]},location.origin);
   });
 }
+function browserGroups(host,choose){
+  for(const option of $('catalog-group').options){
+    const item=button(option.text,()=>{if(connected)choose(option.value)});
+    item.dataset.area=option.value;host.append(appUI.label(item,option.dataset.ui));
+  }
+  host.append(appUI.label(button('',()=>window.parent.postMessage({kind:'home-resources',id:homeProjectId},location.origin)),'자료'));
+}
+function paintBrowserGroups(host,area){
+  for(const item of host.children){
+    item.disabled=!connected;
+    if(item.dataset.area!==undefined)item.setAttribute('aria-pressed',String(item.dataset.area===area));
+  }
+}
+function browserLocations(saved){
+  const locations=new Map();
+  for(const option of $('catalog-group').options){
+    const v=saved?.[option.value];
+    if(typeof v?.folder==='string'&&v.folder.length<=512&&typeof v.query==='string'&&v.query.length<=128)
+      locations.set(option.value,{folder:v.folder,query:v.query,kind:typeof v.kind==='string'&&v.kind.length<=80?v.kind:'',
+        mode:typeof v.mode==='string'&&[...$('browse-mode').options].some(o=>o.value===v.mode)?v.mode:undefined});
+  }
+  return locations;
+}
+function switchBrowserGroup(locations,area,next,location,restore){
+  if(area===next||!connected||![...$('catalog-group').options].some(o=>o.value===next))return;
+  locations.set(area,location);
+  restore(locations.get(next)||{folder:'',query:'',kind:''});
+}
 function createCategoryFinder(stored){
   if(!connected||!embeddedWorkspace||windows.size>=MaxLayoutPanels){status('연결과 열 수 있는 창 수를 확인하세요.');return}
   const id=stored?.id||'finder:'+crypto.randomUUID(),pref=stored?.finder;
@@ -18351,7 +18396,7 @@ function createCategoryFinder(stored){
   const card=document.createElement('section'),tools=document.createElement('div');
   card.className='window';card.dataset.id=id;card.dataset.finderWindow=id;bindFinderFiles(card,id);
   const root=typeof pref?.root==='string'?pref.root:'';
-  const f={root,folder:pref?(pref.folder||root):($('browse-mode').value==='folder'&&catalogEntries.get(browserRoot)?.kind==='category'?browserRoot:''),
+  const f={root,folder:pref?.folder||root,
     page:bounded(pref?.page,0,catalogEntries.size,0),selection:new Set(pref?.selection||[]),
     search:document.createElement('input'),list:document.createElement('div'),count:document.createElement('small')};
   const row={id,card,fields:new Map(),order:nextPanelOrder++,viewTitle:'탐색',finder:f};
@@ -18373,26 +18418,17 @@ function createCategoryFinder(stored){
     if([...el.options].some(o=>o.value===value))el.value=value;
     return el;
   };
-  f.area=select('area','영역',[...$('catalog-group').options].map(o=>[o.value,o.text]),pref?.area);
+  f.area=!pref?'concept':[...$('catalog-group').options].some(o=>o.value===pref.area)?pref.area:'';
+  f.tabs=document.createElement('nav');f.tabs.className='finder-groups';f.tabs.setAttribute('aria-label','탐색 영역');
   f.kind=select('kind','종류',[]);
   f.sort=select('sort','정렬 방법',[['original','기본 순서'],['name','이름 오름차순'],['name-desc','이름 내림차순']],pref?.sort??(pref?'name':'original'));
-  f.locations=new Map();
-  const storedKind=value=>typeof value==='string'&&value.length<=80?value:'';
-  for(const option of f.area.options){
-    const loc=pref?.locations?.[option.value];
-    if(typeof loc?.folder==='string'&&typeof loc.query==='string'&&loc.query.length<=128)
-      f.locations.set(option.value,{folder:loc.folder,query:loc.query,kind:storedKind(loc.kind)});
-  }
-  f.pendingKind=storedKind(pref?.kind);
-  let area=f.area.value;
-  f.area.onchange=()=>{
-    if(!connected||f.root||area===f.area.value)return;
-    f.locations.set(area,{folder:f.folder,query:f.search.value,kind:f.kind.value});
-    area=f.area.value;
-    const loc=f.locations.get(area);
-    f.folder=loc?.folder||'';f.search.value=loc?.query||'';f.pendingKind=loc?.kind||'';
-    f.selection.clear();refresh(0,true);
-  };
+  f.locations=browserLocations(pref?.locations);
+  f.pendingKind=typeof pref?.kind==='string'?pref.kind.slice(0,80):'';
+  if(!root)browserGroups(f.tabs,next=>switchBrowserGroup(f.locations,f.area,next,
+    {folder:f.folder,query:f.search.value,kind:f.kind.value},loc=>{
+      f.area=next;f.folder=loc.folder;f.search.value=loc.query;f.pendingKind=loc.kind;
+      f.selection.clear();refresh(0,true);
+    }));
   f.kind.onchange=f.sort.onchange=()=>refresh(0);
   f.top=button('최상위',()=>f.go(f.root));f.top.dataset.finderRoot='';
   f.up=button('상위 분류',()=>{if(f.folder!==f.root&&f.branches.parents.has(f.folder))f.go(f.branches.parents.get(f.folder))});
@@ -18401,12 +18437,14 @@ function createCategoryFinder(stored){
   f.clear=button('선택 해제',()=>{f.selection.clear();renderCategoryFinder(row);rememberLayout()});
   f.table=button('새 표 창',()=>{if(!f.table.disabled&&connected&&windows.get(id)===row)void createSheet([...f.selection])});
   f.table.dataset.finderTable='';f.count.setAttribute('role','status');
-  tools.className='finder-window-tools';tools.append(f.area,f.kind,f.sort,f.detail,f.top,f.up,f.search,f.clear,f.table,f.prev,f.count,f.next);
+  tools.className='finder-window-tools';tools.append(f.search,f.kind,f.sort,f.detail,f.top,f.up,f.clear,f.table,f.prev,f.count,f.next);
+  if(!root)row.body.append(f.tabs);
   row.body.append(tools,pane);
   f.list.className='finder-cards';
   f.mode={value:['data','preview'].includes(pref?.density)?pref.density:'compact'};
   const sync=()=>{f.list.dataset.density=f.mode.value};
   f.density=browserDensity(f.list,row.body,f.mode,sync);f.density.restore(pref?.previewStep);sync();
+  if(!restoring&&$('workspace-surface').hidden)showPanels();
   if(!restoring&&documentTab)changeLocation(currentSpace,null);
   if(!restoring&&stored?.geometry)row.geometry=validGeometry(stored.geometry,row);
   showRow(row,true);
@@ -18428,33 +18466,41 @@ function renderBrowser(){
   // An office visit is rooted at the admitted room, even after deltas.
   // Never reinterpret an unavailable folder as a top-level search.
   const location=officeFolder&&officeFolderLocation(officeFolder,browserRoot);
-  if(!officeFolder&&browserRoot&&mode!=='namespace'&&!catalogEntries.has(browserRoot))browserRoot='';
-  const entries=browserEntries(query)
-    .sort((a,b)=>compareCatalog(a,b,sort));
+  const area=$('catalog-group').value;
+  const scoped=embeddedWorkspace&&!officeFolder&&mode==='folder'&&['concept','info','feature','module'].includes(area)&&$('catalog-search-mode').value!=='content';
+  if(!officeFolder&&!scoped&&browserRoot&&mode!=='namespace'&&!catalogEntries.has(browserRoot))browserRoot='';
+  const scope=scoped&&finderScope(area),graph=scoped&&finderBranches(scope,area);
+  const locationItems=scoped&&folderItems(scope,graph,area,'',browserRoot,$('catalog-kind').value,query,sort);
+  const entries=scoped?locationItems.entries:browserEntries(query).sort((a,b)=>compareCatalog(a,b,sort));
   if(query&&!officeFolder)entries.sort((a,b)=>Number(callFinder.hits(query,b.id).some(h=>h.c.id===b.id))-Number(callFinder.hits(query,a.id).some(h=>h.c.id===a.id)));
   const visibleRelation=mode==='folder'?'folder':'parent';
   let rows=entries;
   // Search spans the chosen kind/group. With no search, navigate only
   // observed direct classification or inheritance edges, never containment.
   if(officeFolder)rows=location?entries.filter(entry=>location.children.has(entry.id)):[];
-  else if(!query&&['folder','parent'].includes(mode))
+  else if(!scoped&&!query&&['folder','parent'].includes(mode))
     rows=entries.filter(entry=>(entry[visibleRelation]&&catalogEntries.has(entry[visibleRelation])?entry[visibleRelation]:'')===browserRoot);
   if(!officeFolder&&!query&&mode==='namespace')rows=browserRoot?entries.filter(e=>namespaceOf(e.id)===browserRoot):
     [...new Set(entries.map(e=>namespaceOf(e.id)))].sort().map(id=>({id,namespace:true}));
-  $('browse-path').textContent=officeFolder?(location?.title||officeFolderUnavailable):(mode==='folder'?'분류 위치':mode==='parent'?'상속 관계':mode==='namespace'?'네임스페이스':'전체 선언')+
+  if(scoped){
+    const path=[];
+    for(let id=browserRoot;graph.parents.has(id);id=graph.parents.get(id))path.unshift(catalogEntries.get(id).displayName||shortName(id));
+    $('browse-path').textContent=locationItems.valid?[$('catalog-group').selectedOptions[0].textContent,...path].join(' / '):'분류를 확인할 수 없습니다.';
+  }else $('browse-path').textContent=officeFolder?(location?.title||officeFolderUnavailable):(mode==='folder'?'분류 위치':mode==='parent'?'상속 관계':mode==='namespace'?'네임스페이스':'전체 선언')+
     (query?' · 전체 검색':browserRoot?' · '+shortName(browserRoot):' · 최상위');
   $('browse-up').hidden=$('browse-root').hidden=officeFolder?(!location||browserRoot===officeFolder.root):!browserRoot;
+  $('browse-up').disabled=scoped&&!locationItems.valid;
   $('browse-root').textContent=officeFolder?'처음 분류':'최상위';
   const size=48;browserPage=Math.max(0,Math.min(browserPage,Math.max(0,Math.ceil(rows.length/size)-1)));
   const start=browserPage*size,visible=rows.slice(start,start+size);
-  const parents=new Set(entries.map(entry=>entry[visibleRelation]).filter(Boolean));
+  const parents=scoped?new Set(graph.children.keys()):new Set(entries.map(entry=>entry[visibleRelation]).filter(Boolean));
   const position=JSON.stringify([mode,browserRoot,query,browserPage,density,finderDensity.paint(),sort,$('catalog-group').value,$('visual-kind').value,$('catalog-kind').value]);
   const changed=finderPosition!==position;
   if(changed&&finderPosition!==null){finderScroll.set(finderPosition,{x:list.scrollLeft,y:list.scrollTop});if(finderScroll.size>128)finderScroll.delete(finderScroll.keys().next().value)}
   finderPosition=position;list.dataset.density=density;
-  if(density==='data'&&$('catalog-search-mode').value!=='content')renderFinderData(visible,mode,parents);
+  if(density==='data'&&$('catalog-search-mode').value!=='content')renderFinderData(visible,mode,parents,scoped);
   else{
-    resetFinderData();list.replaceChildren(...visible.map(entry=>browserEntry(entry,mode,density,parents)));pruneCache()
+    resetFinderData();list.replaceChildren(...visible.map(entry=>browserEntry(entry,mode,density,parents,scoped)));pruneCache()
   }
   if(changed){const prior=finderScroll.get(position);list.scrollLeft=prior?.x||0;list.scrollTop=prior?.y||0}
   if(pendingFinder)restoreFinderScroll();
@@ -18884,12 +18930,27 @@ function bindObjectPlacement(open,id,{sheetOnly=false,finder=null}={}){
   });
 }
 function browserGlyph(icon,entry){showPresentationIcon(icon,entry.icon,({category:'▰',object:'◇',concept:'◇',schema:'▤',function:'ƒ',implementation:'{ }',blueprint:'▦',module:'▣',enum:'≡',view:'▧'})[entry.kind]||'◻');}
-function browserEntry(entry,mode,density,parents){
+function describeBrowserItem(entry,open,call){
+  const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');browserGlyph(icon,entry);browserReference.attach(open,entry);open.append(icon);
+  const name=document.createElement('strong');name.textContent=call?.c.label||entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
+  const localized=conceptSummary(entry);
+  if(localized){const hint=document.createElement('small');hint.dataset.conceptDisplay='';conceptSummary(entry,hint);open.append(hint)}
+  if(entry.responsibleHelper||helperAssignments.has(entry.id))open.append(helperBadge(entry.id,entry));
+  const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+(sourcePack(entry)||namespaceOf(entry.id))+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='managed-pack'?' · 관리 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');
+  if(call){sub.textContent=PressInput.summary(call.c.key)+' · '+(call.c.action?shortName(call.c.action)+' · ':'')+call.summary;open.title=entry.id}
+  if(entry.canWrite===false&&entry.ownership!=='registered-pack')sub.textContent+=' · 읽기 전용';
+  open.append(sub);
+  return sub;
+}
+function browserEntry(entry,mode,density,parents,scoped){
     const row=document.createElement('div');row.className='browse-row';
     if(entry.namespace){
       const nav=button(entry.id,()=>setBrowserRoot(entry.id));nav.className='browse-open';nav.dataset.namespace=entry.id;row.append(nav);
     }else{
+      const enter=()=>{$('catalog-search').value='';setBrowserRoot(entry.id);rememberLayout()};
       const open=button('',event=>{
+        if(!open.isConnected||!connected)return;
+        if(scoped&&entry.kind==='category')return enter();
         const term=$('catalog-search').value.trim();
         if(embeddedWorkspace&&$('catalog-search-mode').value==='content'&&finderSearch.query===term&&finderSearch.rows.get(entry.id)?.length){
           const matches=finderSearch.rows.get(entry.id);
@@ -18901,14 +18962,8 @@ function browserEntry(entry,mode,density,parents){
       });
       open.className='browse-open';open.dataset.browseId=entry.id;open.title=embeddedWorkspace?entry.displayName||shortName(entry.id):entry.id;
       if(allowsPlacement(entry)||embeddedWorkspace&&entry.kind==='category')bindObjectPlacement(open,entry.id);
-      const icon=document.createElement('span');icon.className='semantic-icon';icon.setAttribute('aria-hidden','true');browserGlyph(icon,entry);browserReference.attach(open,entry);open.append(icon);
       const call=$('catalog-search').value.trim()?callFinder.confirmed(entry.id):null;
-      const name=document.createElement('strong');name.textContent=call?.c.label||entry.displayName||projectViews.find(view=>view.id===entry.id)?.title||shortName(entry.id);open.append(name);
-      const localized=conceptSummary(entry);
-      if(localized){const hint=document.createElement('small');hint.dataset.conceptDisplay='';conceptSummary(entry,hint);open.append(hint)}
-      if(entry.responsibleHelper||helperAssignments.has(entry.id))open.append(helperBadge(entry.id,entry));
-      const sub=document.createElement('small');sub.textContent=kindName(entry.kind)+' · '+namespaceOf(entry.id)+(entry.ownership==='registered-pack'?' · 읽기 전용 팩':entry.ownership==='managed-pack'?' · 관리 팩':entry.ownership==='approved-candidate'?' · 비등록 로컬 후보':'');open.append(sub);
-      if(call){sub.textContent=PressInput.summary(call.c.key)+' · '+(call.c.action?shortName(call.c.action)+' · ':'')+call.summary;open.title=entry.id}
+      const sub=describeBrowserItem(entry,open,call);
       visualFinder.decorate(entry,open,sub);
       if($('catalog-search-mode').value==='content'&&finderSearch.query===$('catalog-search').value.trim()){
         for(const match of finderSearch.rows.get(entry.id)||[]){const snippet=document.createElement('small');snippet.dataset.contentMatch=match.field;const text=deskFind.fieldName(match.field)+' · '+match.snippet;
@@ -18928,10 +18983,10 @@ function browserEntry(entry,mode,density,parents){
         open.oncontextmenu=event=>{event.preventDefault();openContextMenu(entry.id,event)};
       }
       const hasChildren=['folder','parent'].includes(mode)&&parents.has(entry.id);
-      if(hasChildren||mode==='folder'&&entry.kind==='category'){
-        const drill=button('›',()=>{$('catalog-search').value='';applyCatalogFilter();setBrowserRoot(entry.id)});drill.className='browse-drill';drill.dataset.browseInto=entry.id;drill.title=mode==='folder'?'분류 안으로':'상속 자식';drill.setAttribute('aria-label',drill.title+' · '+shortName(entry.id));row.append(drill);
+      if(scoped?hasChildren&&entry.kind==='concept':hasChildren||mode==='folder'&&entry.kind==='category'){
+        const drill=button('›',enter);drill.className='browse-drill';drill.dataset.browseInto=entry.id;drill.title=mode==='folder'?'분류 안으로':'상속 자식';drill.setAttribute('aria-label',drill.title+' · '+shortName(entry.id));row.append(drill);
       }
-      if(!officeFolder&&mode!=='parent'&&entry.kind!=='category'&&[...catalogEntries.values()].some(candidate=>candidate.parent===entry.id)){
+      if(!scoped&&!officeFolder&&mode!=='parent'&&entry.kind!=='category'&&[...catalogEntries.values()].some(candidate=>candidate.parent===entry.id)){
         const variation=button('↳ 상속',()=>{$('browse-mode').value='parent';$('catalog-search').value='';applyCatalogFilter();setBrowserRoot(entry.id)});
         variation.className='browse-variation';variation.dataset.browseVariation=entry.id;row.append(variation)
       }
@@ -18947,7 +19002,7 @@ function resetFinderData(){
   if(!finderData.key&&!finderData.table)return;
   finderData.epoch++;finderData.key='';finderData.ids=[];finderData.loading=false;finderData.attempted.clear();finderData.table?.remove();finderData.mirrors.clear();finderData.rows.clear();finderData.table=null;finderData.head=null;finderData.body=null
 }
-function renderFinderData(entries,mode,parents){
+function renderFinderData(entries,mode,parents,scoped){
   const list=$('browse-list'),ids=entries.filter(entry=>entry.kind==='object'&&catalogEntries.has(entry.id)).map(entry=>entry.id);
   const key=JSON.stringify(entries.map(entry=>entry.id));
   if(finderData.key!==key){
@@ -18969,7 +19024,7 @@ function renderFinderData(entries,mode,parents){
   const rendered=entries.map(entry=>{
     let row=finderData.rows.get(entry.id);
     if(!row){const tr=document.createElement('tr');tr.dataset.finderRow=entry.id;const heading=document.createElement('th'),pack=document.createElement('td');pack.dataset.sourcePack='';tr.append(heading,pack);row={tr,heading,pack};finderData.rows.set(entry.id,row)}
-    row.heading.replaceChildren(browserEntry(entry,mode,'data',parents));
+    row.heading.replaceChildren(browserEntry(entry,mode,'data',parents,scoped));
     const owner=sourcePack(entry);row.pack.dataset.sourcePack=owner;row.pack.textContent=owner||'—';row.pack.title=owner?((entry.ownership==='registered-pack'?'읽기 전용 팩 · ':entry.ownership==='managed-pack'?'관리 팩 · ':entry.ownership==='local'?'프로젝트 팩 · ':'')+owner):'확인된 소유 팩 없음';
     row.mirrors=visible.map(col=>tableMirror(entry.id,col,finderData.mirrors));const cells=row.mirrors.map(mirror=>{renderTableMirror(mirror);return mirror.td});
     if(entry.kind==='object'&&!documents.has(entry.id)){const td=document.createElement('td');td.textContent=finderData.loading?'데이터 확인 중…':'데이터 확인 필요';td.colSpan=Math.max(1,visible.length);return (arrangeChildren(row.tr,[row.heading,row.pack,td]),row.tr)}
@@ -19107,8 +19162,13 @@ function browserDensity(list,host,mode,trigger,main=false){
 const finderDensity=browserDensity($('browse-list'),$('finder'),$('browse-density'),scheduleBrowser,true);
 $('browse-mode').onchange=()=>setBrowserRoot('');$('browse-density').onchange=()=>{finderDensity.paint();scheduleBrowser();rememberLayout()};
 $('browse-sort').onchange=()=>{browserPage=0;scheduleBrowser()};
-$('browse-up').onclick=()=>setBrowserRoot(catalogEntries.get(browserRoot)?.[$('browse-mode').value==='folder'?'folder':'parent']||'');
-$('browse-root').onclick=()=>setBrowserRoot('');
+$('browse-up').onclick=()=>{
+  const entry=catalogEntries.get(browserRoot);
+  const inherited=embeddedWorkspace&&!officeFolder&&$('catalog-group').value==='concept'&&entry?.kind==='concept'&&entry.parent;
+  $('catalog-search').value='';clearFinderSearch();
+  setBrowserRoot(inherited||entry?.[$('browse-mode').value==='folder'?'folder':'parent']||'');
+};
+$('browse-root').onclick=()=>{$('catalog-search').value='';clearFinderSearch();setBrowserRoot('')};
 $('browse-prev').onclick=()=>{browserPage--;scheduleBrowser()};$('browse-next').onclick=()=>{browserPage++;scheduleBrowser()};
 // The prebuilt native ElementView module runs inside this browser iframe.
 // The local canonical document remains the only draft. No View lifecycle,
@@ -33838,15 +33898,17 @@ function saveFinder(){
   const state=spaceState();if(!state||pendingFinder||!connected)return;
   state.finder=finderPreferences();
 }
+let sidebarLocations=new Map();
 function finderPreferences(){
   const list=$('browse-list');
   return {
-    previewStep:finderDensity.step(),filters:Object.fromEntries(workspaceFields.map(key=>[key,$(key).value])),
+    locations:Object.fromEntries(sidebarLocations),previewStep:finderDensity.step(),filters:Object.fromEntries(workspaceFields.map(key=>[key,$(key).value])),
     text:$('catalog-search').value,root:browserRoot,page:browserPage,open:!$('finder').hidden,
     visualSource:spaceState()?.visualSource,top:$('finder').scrollTop,x:list.scrollLeft,y:list.scrollTop,selection:[...finderSelection]
   };
 }
 function loadFinder(pref=spaceState()?.finder||{}){
+  sidebarLocations=browserLocations(pref.locations);
   if(officeFolder)releaseOfficeFolder();
   if(spaceState())spaceState().visualSource=catalogEntries.has(pref.visualSource)?pref.visualSource:null;
   finderScroll.clear();finderPosition=null;
@@ -33860,8 +33922,8 @@ function loadFinder(pref=spaceState()?.finder||{}){
   if($('catalog-search-mode').value==='content'&&$('catalog-search').value)
     $('content-search-status').textContent='검색을 누르면 최신 확정본을 조회합니다.';
   const root=pref.root;
-  browserRoot=typeof root==='string'&&($('browse-mode').value==='namespace'?
-    [...catalogEntries.keys()].some(id=>namespaceOf(id)===root):catalogEntries.has(root))?root:'';
+  browserRoot=typeof root==='string'&&($('browse-mode').value==='folder'&&['concept','info','feature','module'].includes($('catalog-group').value)||$('browse-mode').value==='namespace'&&
+    [...catalogEntries.keys()].some(id=>namespaceOf(id)===root)||catalogEntries.has(root))?root:'';
   finderSelection.clear();
   if(Array.isArray(pref.selection))for(const id of pref.selection)if(catalogEntries.has(id))finderSelection.add(id);
   renderSelection();if(embeddedWorkspace)useFinder(pref.open!==false);
@@ -35007,10 +35069,8 @@ function captureRoute(){
 function returnFolder(row,point){
   const f=row.finder,s=point.folder;
   if(!s||!f||s.root!==f.root||s.folder&&!catalogEntries.has(s.folder))return;
-  if(!f.root&&f.area.value!==s.area&&[...f.area.options].some(o=>o.value===s.area)){
-    f.area.value=s.area;f.area.onchange()
-  }
-  f.locations=new Map(Object.entries(s.locations));f.folder=s.folder;f.page=s.page;
+  if(!f.root&&[...$('catalog-group').options].some(o=>o.value===s.area))f.area=s.area;
+  f.locations=browserLocations(s.locations);f.folder=s.folder;f.page=s.page;
   f.pendingKind=s.kind;f.sort.value=s.sort;f.search.value=s.query;
   f.mode.value=s.density;f.density.restore(s.previewStep);f.list.dataset.density=f.mode.value;
   f.closedFolders=new Set(s.closedFolders);f.visible=s.hierarchyVisible;
@@ -35205,16 +35265,16 @@ function setupWorkbench(){
   const group=$('catalog-group');
   appUI.label(group.querySelector('[value=info]'),'정의');
   group.add(appUI.label(new Option('','visual'),'시각'));group.add(appUI.label(new Option('','io'),'입출력'));
-  for(const option of group.options){
-    const item=button(option.text,()=>{
-      if(group.value===option.value)return;
-      group.value=option.value;$('catalog-kind').value='';$('catalog-search').value='';
-      group.onchange();rememberLayout();
-    });
-    item.dataset.area=option.value;areas.append(appUI.label(item,option.dataset.ui));
-  }
-  areas.append(appUI.label(button('',()=>window.parent.postMessage({kind:'home-resources',id:homeProjectId},location.origin)),'자료'));
-  const addFinder=button('새 탐색 창',()=>createCategoryFinder());
+  browserGroups(areas,next=>{
+    if(officeFolder)return;
+    switchBrowserGroup(sidebarLocations,group.value,next,
+      {folder:browserRoot,query:$('catalog-search').value,kind:$('catalog-kind').value,mode:$('browse-mode').value},loc=>{
+        group.value=next;$('catalog-kind').value=loc.kind;$('catalog-search').value=loc.query;
+        $('browse-mode').value=loc.mode||(['concept','feature','module','info'].includes(next)?'folder':'all');
+        browserRoot=loc.folder;clearFinderSearch();applyCatalogFilter();rememberLayout();
+      });
+  });
+  const addFinder=button('프로젝트 브라우저',()=>createCategoryFinder());
   addFinder.id='finder-new';
   const reopen=button('닫은 탐색 창 다시 열기',()=>{
     const space=spaceState(),last=closedFinders.get(space);

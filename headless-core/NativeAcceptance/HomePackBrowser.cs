@@ -85,6 +85,8 @@ sealed partial class Scenarios
                 !Directory.Exists(Store("alpha")),"Cold pack search initialized an editor or disclosed a protected slot");
             await p.Click(Q("#home-projects-tab"));await p.Click(Q("#project-list [data-open-project=origin]"));
             await p.Wait("editors.get('origin')?.ready");
+            if((await p.Eval(Inside("origin","$('finder').hidden")))!.GetValue<bool>())
+                await FlowPointer(p,Inside("origin","$('finder-toggle')"),"open Finder");
             string parked=Id("Anchortwo"),parkedField=Page.State(parked,"Count");
             await p.Fill(Inside("origin",Q("#catalog-search")),"Anchortwo");
             await p.Click(Inside("origin",Q("[data-browse-id='"+parked+"']")));
@@ -128,6 +130,23 @@ sealed partial class Scenarios
             await p.Fill(Q("#home-pack-search"),"favorite pending");
             string favoritePage=favoriteTab+"&&"+picked+"&&"+marked+"&&$('home-pack-page').textContent==='2 / 2'&&$('home-pack-declaration').value==="+J(body)+"&&$('home-pack-search').value==='favorite pending'&&$('home-pack-status').textContent.includes('Twin')&&$('home-pack-sort').value==='name'";
             await p.Click(Q("#home-pack-edit"));await p.Wait("selected==='beta'&&"+Beta("activePanel==="+J(body)));
+            // Settings borrows the same browser, with no other open project's
+            // same-name rows or unapplied Home search and no implicit writes.
+            await p.PointerClick(Q("#project-title"));await p.PointerClick(Q("#settings-toggle"));
+            await p.PointerClick(Q("#settings-packs"));
+            await p.Wait(Item("beta")+"&&$('home-pack-installed').getAttribute('aria-pressed')==='true'");
+            await CheckView(p,"$('project-pack-browser').contains($('home-packs'))&&!"+Item("origin")+"&&!"+Item("alpha")+"&&!"+Item("beta","Idle.Lib")+"&&!$('home-pack-search').value","Installed list crossed scopes");
+            await p.PointerClick(Q("#home-pack-local"));await p.Wait(Item("beta","Idle.Lib")+"!==null");
+            await p.PointerClick(Item("beta","Idle.Lib"));
+            await CheckView(p,"!$('home-pack-edit')","Unused pack became editable");
+            await p.PointerClick(Q("#home-pack-favorite"));await Search(p,ns);
+            await p.PointerClick(Item("beta"));await p.Fill(Q("#home-pack-declaration"),body);
+            await p.Capture(Path.Combine(tools.Evidence,"pack-settings.png"));
+            await p.Eval(Beta("window.managedInput="+field+".input"));
+            await p.PointerClick(Q("#home-pack-edit"));
+            await p.Wait("$('project-settings').hidden&&"+Beta("activePanel==="+J(body)+"&&managedInput==="+field+".input"));
+            await p.Capture(Path.Combine(tools.Evidence,"pack-document.png"));
+            Console.WriteLine("PACK one browser, project-only installed/unused/favorite, live managed document retained");
             await p.Click(Q("#home-pack-return"));await p.Wait(picked);
             await CheckView(p,favoritePage+"&&document.activeElement==="+Item("beta"),"Favorite did not return to exact pack, declaration and page");
             await p.Click(Q("#home-projects-tab"));await p.Click(Q("#home-packs-tab"));await p.Wait(picked);
