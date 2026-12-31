@@ -225,7 +225,7 @@ internal sealed partial class FunctionCreation
             string.Concat(conditions.Select(x=>" + \"|\" + ButtonEnabled("+x.i+")")));
     }
 
-    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false)
+    static string EmitPlayer(string spec,string count,string top,string height,string draw,string gauge,string inputKeys,string layoutKey,string legend="string.Join(\" | \",labels)",string mask="",string status="Text(Caption(),h/6-12);",int[]? waits=null,string starts="",bool packed=false,string? normalize=null,bool ownedLoop=false,int[]? interruptible=null)
     {
         static string Q(string s)=>JsonSerializer.Serialize(s);
         string hit=mask.Length==0?"i":"ButtonEnabled(i)?i:-2";
@@ -342,6 +342,27 @@ internal sealed partial class FunctionCreation
             return true;
         }
         """;
+        // Only an explicitly opted-in, currently running cooperative call
+        // consumes a second press. Do not enqueue it as another activation.
+        bool manual=interruptible is {Length:>0};
+        if(manual){
+            if(!asyncFrame)throw new InvalidDataException("Cancellation requires a frame call");
+            lifetimeCode+="\n"+$$"""
+            bool CanInterrupt(int index)=>index is {{string.Join(" or ",interruptible!)}};
+            string FrameLabel(int index)=>index==activeButton&&CanInterrupt(index)
+                ?(cancelling==null?"[실행 중 · 다시 눌러 취소] ":"[취소 요청 중] ")+Label(index):Label(index);
+            bool Interrupt(int index){
+                if(index<0||activeButton!=index||activePage!=page||activeCall!=generation||
+                    !CanInterrupt(index)||lifetime==null||outstanding==null)return false;
+                if(cancelling==null&&!outstanding.IsCompleted){
+                    cancelling=lifetime.CancelAsync();
+                    Console.WriteLine("FrameCall "+activeCall+" cancel-requested");
+                }
+                return true;
+            }
+            """;
+            layoutKey+="+ \"|\" + activeCall + \"|\" + (cancelling!=null)";
+        }
         string schedule=waits==null?"" :lifetimeCode+"\n"+$$"""
         var scratch=Array.Empty<{{(packed?"int":"byte")}}>();
         var profile=Environment.GetEnvironmentVariable("CONFECTORY_FRAME_TIMING");
@@ -364,7 +385,7 @@ internal sealed partial class FunctionCreation
             long now=System.Environment.TickCount64;
             if(k.Length>0){
                 int index=ButtonFor(k);
-                if(index>=0)scheduled.Enqueue((index,now+waits[index]));
+                if(index>=0{{(manual?"&&!Interrupt(index)":"")}})scheduled.Enqueue((index,now+waits[index]));
             }
             {{(asyncFrame?"if(outstanding!=null){if(!JoinFrame(out bool changed)||!changed)return false;}else":"")}}
             {
@@ -406,6 +427,8 @@ internal sealed partial class FunctionCreation
         string terminal=waits==null?"Press":"ConsoleInput";
         string take=waits==null?"calls.TakeInput.Invoke(loop)":"scheduled.Count<16?calls.TakeInput.Invoke(loop):\"{}\"";
         string pressed=waits==null?"if(key.Length>0)Press(key);":"bool advanced=AdvanceInput(key);";
+        if(manual)pressed="long priorCall=activeCall;bool priorCancel=cancelling!=null;"+pressed+
+            "advanced|=priorCall!=activeCall||priorCancel!=(cancelling!=null);";
         // Only the dedicated Play pipe carries EOF. Neither user input
         // nor a disconnected frame observer ends the independent game.
         string end=ownedLoop?"""

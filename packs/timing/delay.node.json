@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "node": "delay",
+  "definitionHash": "c92be14c6b9bd10c4cd78b385ff1923767376cdf4a22612fd97ab7fb575eeae6",
+  "source": "if (milliseconds \u003C 0) throw new global::System.ArgumentOutOfRangeException(nameof(milliseconds));\nawait global::System.Threading.Tasks.Task.Delay(milliseconds, __frameCancellation);\nreturn amount;"
+}

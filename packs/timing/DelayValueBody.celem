@@ -1,0 +1,3 @@
+implementation Confectory.Timing::DelayValueBody for Confectory.Timing::DelayValue (int amount, int milliseconds) -> int {
+  blueprint common "delay.graph.json";
+}

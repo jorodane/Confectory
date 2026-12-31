@@ -26,7 +26,7 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool paced=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
     {
         const string project="shared",model="editors.get('shared')",ns="Blank.Panel::",entry=ns+"Entry",
             function=ns+"Boost",provider=function+"_Body",field="body:common";
@@ -51,6 +51,12 @@ sealed partial class Scenarios
             // Select the pack's presence-only provider. No states or screen definitions.
             Write(source,"Start.celem",File.ReadAllText(Path.Combine(blank,"Start.celem")).Replace("}",
                 "provide Confectory.MultiPlay::Handle with Confectory.RoomControls::Lobby; }"));
+        }
+        if(paced){
+            string folder=Path.Combine(source,"packs","timing");Directory.CreateDirectory(folder);
+            foreach(string file in Directory.GetFiles(Path.Combine(tools.Repo,"packs","timing")).Where(path=>Path.GetExtension(path) is ".celem" or ".cpack" or ".json"))
+                HostTools.WriteFixture(Path.Combine(folder,Path.GetFileName(file)),File.ReadAllBytes(file));
+            manifest=manifest.Replace("element Start ","registry Confectory.Timing \"packs/timing/pack.cpack\"; dependency Confectory.Timing version \"0.1.0\"; element Start ");
         }
         if(viewReuse){
             foreach(var (pack,version,layout) in new[]{("Left","1","element-view-card"),("Right","2","element-view-table")}){
@@ -150,6 +156,10 @@ sealed partial class Scenarios
                 var routes=review["authored"]!["packImports"]!.AsArray();
                 That(routes.Count==3&&routes.All(r=>r!["id"].S().StartsWith("Confectory.RoomControls::")&&r["version"].S()=="0.1.0"),
                     "Approval missing room imports");
+            }
+            else if(paced){
+                var authored=review["authored"]!.ToJsonString();
+                That(authored.Contains("DelayValue")&&authored.Contains("Paced")&&!authored.Contains("987654"),"Incorrect timed approval");
             }
             else if(suppliers&&kind=="context")That(review["context"]!["function"].S()==ns+"Compare","Wrong reference approval");
             else if(arrayTypes){
@@ -323,6 +333,7 @@ sealed partial class Scenarios
                 await game.KeyPress("Enter","Enter",13);await State(13,0);
                 Console.WriteLine("ROOM Play open, invite, accept, close, reopen, missing ticket, new invitation, restored seat, close");
             }
+            else if(paced)await PlayPaced(game,State);
             else if(editableInput){
                 int increment=revisionExpected==1?2:eventFlow?4:3;
                 await game.KeyPress("Enter","Enter",13);await State(1,increment);
@@ -2166,6 +2177,13 @@ sealed partial class Scenarios
                 That(choices.Any(x=>x!["id"].S()==MathId),"Eligible dependency absent: "+choices.ToJsonString());
             }
             Console.WriteLine("PANEL approved atomic bundle in r"+revisionExpected+"; two new public declarations and providers, no automatic job");
+            if(paced){
+                revisionExpected=await AuthorPaced(p,client,scopeId,store,Review);
+                await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
+                await Play(host,p,0);Same(source,original);await host.GracefulQuit();
+                pass("Public timed group, owner edit + Undo, live cancellation and successful state publication in detached Play");
+                return;
+            }
             if(editableInput){
                 await p.Click(UI("build"));artifact=await host.Artifact(await Job(host,p,"build"));
                 var registered=await client.Tool("workspace_stage",new{scopeId,projectId=project,

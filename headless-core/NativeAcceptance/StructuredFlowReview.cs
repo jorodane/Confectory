@@ -48,14 +48,37 @@ sealed partial class Scenarios
             await p.Wait(model+".info.revision==="+n+"&&"+ChainInside("!$('chain-editor')&&"+graph+".saved.version==="+(n-7)));
             That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==2&&Frames(store).Last().Commit["WorkerOrigin"]==null,"Not a direct pair");
         }
+        async Task Pin(string id,string value)=>await p.Fill(Element(id),value);
         await ReviewPanel(p,false);
+        await Open();
+        await p.Click(Element("linear-repeat-step_1"));
+        await Pin("linear-iteration-step_1","count");
+        await Pin("linear-value-step_1-count","3");
+        await Pin("linear-source-step_1-step","index:step_1");
+        await Pin("linear-carry-step_1","amount");
+        await p.Click(Element("linear-expand-loop-step_1"));
+        await p.Wait(Element("linear-source-step_1-amount")+".value==='node:in_group_1.seed'&&"+
+            Element("linear-source-step_1-step")+".value==='node:loop_group_1.item'&&"+
+            Element("linear-source-step_2-amount")+".value==='node:group_1'&&"+
+            Element("linear-value-group_1-count")+".value==='3'");
+        await p.Click(Element("linear-add-step_1"));
+        await Pin("linear-fn-step_3",boost);
+        await Pin("linear-source-step_3-amount","node:step_1");
+        await Pin("linear-source-step_3-step","constant");
+        await Pin("linear-value-step_3-step","1");
+        await p.Wait("!"+Element("chain-save")+".disabled");
+        await p.Click(Element("linear-remove-group_1"));
+        await p.Wait(ChainInside("!$('linear-fn-step_1')&&!$('linear-fn-step_3')&&$('chain-save').disabled"));
+        await p.Click(ChainInside("document.querySelector('[data-restore-sequence]')"));
+        await p.Wait(ChainInside("$('linear-fn-step_1')&&$('linear-fn-step_3')&&!$('chain-save').disabled"));
+        Console.WriteLine("BLOCKS expanded single iteration and inserted a second call, retaining index, seed and consumer");
+        await p.Click(Element("chain-cancel"));await p.Wait("!"+Element("chain-editor"));
         await Open();
         await p.Click(Element("linear-pair-step_1"));
         await p.Wait(Element("linear-ungroup-group_1"));await p.Click(Element("linear-ungroup-group_1"));
         await p.Click(Element("chain-cancel"));await p.Wait("!"+Element("chain-editor"));
         await Open();
         await FlowPointer(p,Element("linear-group-step_1"),"group");await FlowPointer(p,Element("linear-if-group_1"),"branch");
-        async Task Pin(string id,string value)=>await p.Fill(Element(id),value);
         await p.Click(Element("port-add-group_1-inputs"));
         await Pin("port-name-group_1-inputs-0","basevalue");
         await Pin("linear-source-group_1-inputs-0-value","input:amount");

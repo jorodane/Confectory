@@ -177,6 +177,8 @@ internal sealed partial class FunctionCreation
         var display=DisplayCode(docs,read);
         int[]? waits=buttons.Select(b=>read(b.id,"Action").TryGetProperty("waitMilliseconds",out var ms)?ms.GetInt32():0).ToArray();
         if(starts.Length==0&&!waits.Any(ms=>ms>0))waits=null;
+        var interruptible=buttons.Select((b,i)=>(b.id,i)).Where(b=>read(b.id,"Action").TryGetProperty("cancelOnRepeat",out var flag)&&flag.ValueKind==JsonValueKind.True)
+            .Select(b=>b.i).ToArray();
         var codeText=$$"""
         // widget-document-v1 compiled
         {{vars}}{{guard.Source}}int page=0;
@@ -203,7 +205,8 @@ internal sealed partial class FunctionCreation
         }
         """;
         string top="(owners[i]==page?positions[i]*(h-54)/246:-500)";
+        string buttonLabel=interruptible.Length==0?"Label(i)":"FrameLabel(i)";
         return codeText.ReplaceLineEndings("\n")+"\n"+EmitPlayer(spec,"keys.Length",top,"heights[i]",
-            "if(owners[i]==page)Text(Label(i),"+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true);
+            "if(owners[i]==page)Text("+buttonLabel+","+top+"+(heights[i]-24)/2);","Current()","enabled","+ \"|\" + page","Legend()",guard.Mask,display.Render,waits,starts.ToString(),WordSurface,normalize,ownedLoop:true,interruptible:interruptible);
     }
 }

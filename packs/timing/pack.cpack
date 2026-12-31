@@ -1,0 +1,5 @@
+pack Confectory.Timing version "0.1.0" {
+  standalone false;
+  element DelayValue function "DelayValue.celem";
+  element DelayValueBody implementation "DelayValueBody.celem";
+}

@@ -7834,7 +7834,7 @@ function widgetCallDraft(f,value,revision){
   f.gameCall={value,revision};f.input.value=value.$ref;f.input.oninput();
 }
 function sameWidgetCall(a,b){
-  if(!a||!b||a.$ref!==b.$ref||a.navigate!==b.navigate||a.signature!==b.signature||a.packVersion!==b.packVersion||a.result!==b.result||a.next!==b.next||a.enabledWhen!==b.enabledWhen||a.frameContract!==b.frameContract||a.cancelAfterMilliseconds!==b.cancelAfterMilliseconds||a.waitMilliseconds!==b.waitMilliseconds||a.nextWhen!==b.nextWhen||a.nextElse!==b.nextElse||a.onFault!==b.onFault||a.onCanceled!==b.onCanceled)return false;
+  if(!a||!b||a.$ref!==b.$ref||a.navigate!==b.navigate||a.signature!==b.signature||a.packVersion!==b.packVersion||a.result!==b.result||a.next!==b.next||a.enabledWhen!==b.enabledWhen||a.frameContract!==b.frameContract||a.cancelOnRepeat!==b.cancelOnRepeat||a.cancelAfterMilliseconds!==b.cancelAfterMilliseconds||a.waitMilliseconds!==b.waitMilliseconds||a.nextWhen!==b.nextWhen||a.nextElse!==b.nextElse||a.onFault!==b.onFault||a.onCanceled!==b.onCanceled)return false;
   if(!a.signature)return true;
   if(a.outputs?.length!==b.outputs?.length||a.outputs?.some((x,i)=>x.name!==b.outputs[i].name||x.state!==b.outputs[i].state))return false;
   return a.arguments.length===b.arguments.length&&a.arguments.every((x,i)=>{
@@ -7856,7 +7856,7 @@ function widgetCallSummary(f,spec,ctrl){
   const args=v.arguments?.map(a=>a.name+' ← '+(a.source?state(a.source):a.resource?a.resource.format+" · "+a.resource.id:JSON.stringify(a.literal)))??[state(ctrl.defaultState)];
   return (f.dirty?'개인 초안':'확정')+' · '+(v.packVersion?v.$ref+' v'+v.packVersion:shortName(v.$ref))+' ('+args.join(', ')+') → '+state(v.result??ctrl.defaultState)+
     (v.outputs??[]).map(pin=>' · '+pin.name+' → '+state(pin.state)).join('')+
-    (v.frameContract?' · 비동기 완료 후 반영'+(v.cancelAfterMilliseconds?' · '+v.cancelAfterMilliseconds+'ms 뒤 취소 요청':''):'')+
+    (v.frameContract?' · 비동기 완료 후 반영'+(v.cancelOnRepeat?' · 실행 중 다시 누르면 취소 요청':'')+(v.cancelAfterMilliseconds?' · '+v.cancelAfterMilliseconds+'ms 뒤 취소 요청':''):'')+
     (v.waitMilliseconds?' · 실행 전 대기 '+v.waitMilliseconds/1000+'초':'')+
     (v.enabledWhen?' · 활성 조건 '+state(v.enabledWhen):'')+
     (v.nextWhen?' · 전환 조건 '+(v.nextWhen==='$result'?'이번 반환값':state(v.nextWhen)):'')+
@@ -8358,10 +8358,14 @@ async function editWidgetCall(f,root){
     const wait=add(add(body,'label','실행 전 대기 (초)'),'input');
     Object.assign(wait,{id:'widget-call-wait',type:'number',min:'0',step:'0.001',max:'2147483.647',value:waitText});
     wait.oninput=()=>waitText=wait.value;
-    let deadline;
+    let deadline,interrupt;
     if(fn.frame){
       add(body,'p','완료선 '+fn.frame.completion+' · 다음 입력은 계속 접수하고 결과를 순서대로 반영합니다.');
       if(fn.frame.mode==='cooperative'){
+        const repeat=add(body,'label','실행 중 같은 버튼을 다시 누르면 취소 요청');
+        interrupt=add(repeat,'input');
+        Object.assign(interrupt,{id:'widget-call-interrupt',type:'checkbox',checked:selected&&original.cancelOnRepeat===true});
+        add(body,'small','취소가 확인되면 결과를 기록하지 않습니다. 대기열에 이미 접수된 다른 입력은 유지됩니다.');
         deadline=add(add(body,'label','호출 시작 후 취소 요청 (ms, 비우면 제한 없음)'),'input');
         Object.assign(deadline,{id:'widget-call-deadline',type:'number',min:'1',max:'2147483647',step:'1',value:selected?String(original.cancelAfterMilliseconds??''):''});
         add(body,'small','팩의 작업이 실제로 끝나야 다음 호출을 시작합니다.');
@@ -8422,7 +8426,7 @@ async function editWidgetCall(f,root){
       if(!/^\d+(?:\.\d{1,3})?$/.test(wait.value)||ms>2147483647)throw Error('대기는 0~2147483.647초 사이에서 소수점 아래 세 자리까지 입력하세요.');
       if(!ms&&!enable.value&&!next.value&&selected&&!original.signature&&args.length===1&&args[0].source===ctrl.defaultState&&output.value===ctrl.defaultState)return original;
       return {$ref:fn.id,signature:fn.signature,...(fn.origin==='pack'?{packVersion:fn.packVersion}:{}),arguments:args,result:output.value,...(outputs.length?{outputs}:{}),
-        ...(fn.frame?{frameContract:fn.frame.contract}:{}),...(deadline?.value?{cancelAfterMilliseconds:deadline.valueAsNumber}:{}),
+        ...(fn.frame?{frameContract:fn.frame.contract}:{}),...(interrupt?.checked?{cancelOnRepeat:true}:{}),...(deadline?.value?{cancelAfterMilliseconds:deadline.valueAsNumber}:{}),
         ...(ms?{waitMilliseconds:ms}:{}),...(enable.value?{enabledWhen:enable.value}:{}),
         ...(next.value?{next:next.value,...(test.value?{nextWhen:test.value}:{})}:{}),...(elseId?{nextElse:elseId}:{}),
         ...(fn.frame&&faultId?{onFault:faultId}:{}),...(fn.frame&&cancelId?{onCanceled:cancelId}:{})};
@@ -12455,16 +12459,29 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   function repeatControls(frame,key,t,scope,f,fixed,block){
           const array=!!t.items,bound=typeof t.count==='object'&&t.count!==null;
           if(block&&steps.some(c=>fn(c.id)?.frame)){
+            const source=picker(frame,'linear-gap-source-'+key,'회차 간격 원본');
+            source.add(new Option('직접 지정 (ms)',''));
+            for(const p of parameters)if(p.name&&p.type==='int')source.add(new Option('공개 입력 · '+p.name,p.name));
+            source.value=t.intervalMilliseconds?.input||'';
+            source.onchange=()=>mutate(()=>{
+              if(source.value)t.intervalMilliseconds={input:source.value};
+              else delete t.intervalMilliseconds;
+            });
             const label=document.createElement('label'),gap=document.createElement('input');
+            label.hidden=!!t.intervalMilliseconds?.input;
             label.textContent='회차 사이 대기 (ms) · 마지막 회차 뒤에는 대기하지 않음';
             Object.assign(gap,{type:'number',min:'0',max:'2147483647',step:'1',id:'linear-gap-'+key,
               value:t.intervalMilliseconds?.constant??'' ,placeholder:'대기 없음'});
             gap.oninput=()=>{
+              capture();
               if(gap.value===''&&!gap.validity.badInput)delete t.intervalMilliseconds;
               else t.intervalMilliseconds={constant:gap.valueAsNumber};
               check();
             };
             label.append(gap);frame.append(label);
+            const help=document.createElement('small');
+            help.textContent='회차 간격은 0 이상의 밀리초입니다. 공개 간격 입력은 저장 후 함수 계약에 포함됩니다.';
+            frame.append(help);
           }
           const mode=picker(frame,'linear-iteration-'+key,'반복 원본');
           if(fixed&&!t.carry)mode.add(new Option('고정 횟수','fixed'));
@@ -12552,6 +12569,29 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       const f=fn(steps.find(c=>c.cell===key)?.id);
       list[i]={repeat:key,itemType:f?.inputs[0]?.type||'int',items:{constant:[]}};
     },!!fn(steps.find(c=>c.cell===key)?.id)?.outputs?.length);
+    if(repeated(item)){
+      const step=steps.find(c=>c.cell===key),f=fn(step.id);
+      const canCarry=item.carry&&f?.inputs.some(p=>p.name===item.carry&&p.type===f.result);
+      action('expand-loop','복합 반복으로 확장',()=>{
+        const seed=step.arguments[item.carry];
+        const {repeat,...loop}=item;
+        wrap(1);
+        const block=list[i];
+        block.children=[key];
+        block.inputs=[{name:'seed',type:f.result,value:seed}];
+        block.loop={...loop,carry:'seed'};
+        for(const v of Object.values(step.arguments))visitInputs(v,leaf=>{
+          const field=item.items?'item':'index';
+          if(leaf[field]===key){delete leaf[field];leaf.node='loop_'+block.group+'.item'}
+        });
+        step.arguments[item.carry]={node:'in_'+block.group+'.seed'};
+        for(const [from,to] of [['$count',block.group+':$count'],[item.carry,'in_'+block.group+'.seed:value']]){
+          const old=key+':'+from;
+          if(raw.has(old)){raw.set(to,raw.get(old));raw.delete(old)}
+        }
+      },depth>=rules.maxDepth||!canCarry);
+      if(!canCarry)host.lastChild.title='배열 또는 입력 횟수와 반환을 전달할 누적 입력을 선택하세요.';
+    }
     if(repeated(item))action('unrepeat','반복 해제',()=>{
       list[i]=key;
       const args=steps.find(c=>c.cell===key).arguments;
@@ -12996,8 +13036,8 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         if(typeof item==='object'&&(item.guard||item.repeat)&&steps.some(c=>fn(c.id)?.frame))throw Error('비동기에는 복합 셀 반복과 완료선을 사용하세요.');
         if(item.loop){
           if(item.loop.intervalMilliseconds){
-            const ms=item.loop.intervalMilliseconds.constant;
-            if(!steps.every(c=>fn(c.id)?.frame)||!Number.isInteger(ms)||ms<0||ms>2147483647)throw Error(item.group+' · 비동기 회차 간격은 0~2147483647ms 정수입니다.');
+            const {constant:ms,input}=item.loop.intervalMilliseconds;
+            if(!steps.every(c=>fn(c.id)?.frame)||(input? !parameters.some(p=>p.name===input&&p.type==='int') : !Number.isInteger(ms)||ms<0||ms>2147483647))throw Error(item.group+' · 비동기 회차 간격은 0~2147483647ms 정수입니다.');
           }
           loopItems.push('loop_'+item.group+'.item');
           const taken=new Set([item.loop.carry]);
@@ -13045,6 +13085,18 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }
     }
     countNodes(layout);
+    if(chain&&!scope&&signature?.frame){
+      const gaps=new Set();
+      function collect(rows){
+        for(const t of rows)if(t.group){
+          if(t.loop?.intervalMilliseconds?.input)gaps.add(t.loop.intervalMilliseconds.input);
+          collect(t.children);
+        }
+      }
+      collect(layout);
+      if(!flowEqual([...gaps].sort(),[...(signature.frame.intervalInputs||[])].sort()))
+        throw Error('공개 간격 입력을 유지하세요. 간격 입력 계약을 변경하려면 새 함수를 만드세요.');
+    }
     if(localCount>rules.maxLocals||expanded+storeCount+1+exports.length>rules.maxNodes)
       throw Error('저장과 내보내기를 포함해 노드 '+rules.maxNodes+'개, 지역변수 '+rules.maxLocals+'개까지입니다.');
     if(steps.length<rules.minCalls)throw Error('호출이 두 개 이상 필요합니다.');
@@ -13185,6 +13237,43 @@ function mergeFlow(base,mine,live,choose,path='본문'){
     const a=new Map(m.map(t=>[t[key],t])),c=new Map(l.map(t=>[t[key],t]));
     return b.map(x=>visit(x,a.get(x[key]),c.get(x[key]),scope+' / '+x[key]));
   }
+  // Keep a changed layout atomic. Only merge sources when every lexical
+  // cell, port, carry and enclosing path still has the same identity.
+  function layoutSources(rows){
+    const shape=structuredClone(rows),pins=new Map();
+    function take(owner,field,label){
+      const value=owner[field];
+      pins.set(label,{value,apply(v){if(v===undefined)delete owner[field];else owner[field]=v}});
+      owner[field]=null;
+    }
+    function walk(items){
+      for(const cell of items){
+        if(typeof cell==='string')continue;
+        const id=cell.group||cell.guard||cell.repeat||cell.set;
+        if(cell.set)take(cell,'value',id+' · 저장값');
+        const loop=cell.loop||(cell.repeat?cell:null);
+        if(loop){
+          if(loop.items)take(loop,'items',id+' · 배열');
+          else if(typeof loop.count==='object')take(loop,'count',id+' · 횟수');
+          if(cell.loop)take(loop,'intervalMilliseconds',id+' · 간격');
+        }
+        for(const side of ['inputs','outputs'])for(const pin of cell[side]||[])
+          for(const field of ['value','yes','no'])if(Object.hasOwn(pin,field))
+            take(pin,field,id+' · '+side+'.'+pin.name+'.'+field);
+        if(cell.group)walk(cell.children);
+        if(cell.guard){walk(cell.yes);walk(cell.no)}
+      }
+    }
+    walk(shape);return {shape,pins};
+  }
+  function layout(b,m,l,label){
+    if(![b,m,l].every(Array.isArray))return leaf(b,m,l,label);
+    const [base,mine,live]=[b,m,l].map(layoutSources);
+    if(!flowEqual(base.shape,mine.shape)||!flowEqual(base.shape,live.shape))return leaf(b,m,l,label);
+    for(const [key,pin] of live.pins)
+      pin.apply(leaf(base.pins.get(key).value,mine.pins.get(key).value,pin.value,label+' / '+key));
+    return live.shape;
+  }
   function local(b,m,l,label){
     const signature=({calls,...header})=>header;
     if(!flowEqual(signature(b),signature(m))||!flowEqual(signature(b),signature(l)))return leaf(b,m,l,label);
@@ -13198,7 +13287,7 @@ function mergeFlow(base,mine,live,choose,path='본문'){
       next.arguments[pin]=leaf(b.arguments[pin],m.arguments[pin],l.arguments[pin],label+' · '+pin);
     for(const key of ['locals','layout','exports','localFunctions']){
       const v=key==='localFunctions'?list(b[key],m[key],l[key],label+' · 지역 함수','id',local):
-        leaf(b[key],m[key],l[key],label+' · '+key);
+        (key==='layout'?layout:leaf)(b[key],m[key],l[key],label+' · '+key);
       if(v===undefined)delete next[key];else next[key]=v;
     }
     return next;

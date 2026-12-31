@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "profile": "async-acyclic-switch-v1",
+  "entry": "delay",
+  "nodes": [
+    {
+      "id": "delay",
+      "kind": "code",
+      "intent": "Wait and pass through the supplied value",
+      "control": "next",
+      "implementation": "delay.node.json",
+      "arguments": {
+        "amount": {
+          "input": "amount"
+        },
+        "milliseconds": {
+          "input": "milliseconds"
+        }
+      },
+      "async": true,
+      "signature": {
+        "args": [
+          {
+            "type": "int",
+            "name": "amount"
+          },
+          {
+            "type": "int",
+            "name": "milliseconds"
+          }
+        ],
+        "return": "int"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "delay",
+      "port": "next",
+      "to": "exit:return"
+    }
+  ],
+  "exits": {
+    "return": {
+      "node": "delay"
+    }
+  },
+  "feature": "Confectory.Timing::DelayValue",
+  "contractHash": "71aa0104335995939deb7d0f9857e09b0ded7045caf829f4b606fad837abbb6a"
+}

@@ -18,8 +18,14 @@ internal sealed partial class FunctionCreation
     // grants no synchronous private Action or additional pack rights.
     readonly Dictionary<string,PackCall> frameFunctions=new(StringComparer.Ordinal);
     static bool InitialDelay(JsonElement value)=>value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out var number)&&number>=0;
-    static string FrameClause(Composition? chain)=>chain?.Mode is {} mode?
-        "value blueprintAsync = "+JsonSerializer.Serialize(JsonSerializer.Serialize(new{schema=2,completion="done",frame=mode}))+"; ":"";
+    static string FrameClause(Composition? chain)
+    {
+        if(chain?.Mode is not {} mode)return "";
+        var contract=chain.Layout?.IntervalInputs is {Length:>0} intervals
+            ?JsonSerializer.Serialize(new{schema=3,completion="done",frame=mode,intervalInputs=intervals})
+            :JsonSerializer.Serialize(new{schema=2,completion="done",frame=mode});
+        return "value blueprintAsync = "+JsonSerializer.Serialize(contract)+"; ";
+    }
 
     void ObserveImports(RevisionCommit commit)
     {
@@ -39,7 +45,8 @@ internal sealed partial class FunctionCreation
                         var source=FeatureSource(name,sig,chain:chain);
                         var declaration=new Parser(source,"<frame-composition>").ParseElement();
                         frameFunctions.Add(Qualified(name),new(Qualified(name),"",name,sig,Qualified(name+"_Body"),
-                            new(StringComparer.Ordinal),new("done",mode,FeatureBlueprint.ContractHash(declaration))));
+                            new(StringComparer.Ordinal),new("done",mode,FeatureBlueprint.ContractHash(declaration),
+                                chain.Layout?.IntervalInputs is {Length:>0} intervals?intervals:null)));
                     }
                     composed.Add(Qualified(name),calls.Clone());
                 }
@@ -68,7 +75,7 @@ internal sealed partial class FunctionCreation
         return Extra(id) is {Source:null} owner&&owner.Type==type?owner.State:null;
     }
     static string? StringAt(JsonElement item,string key)=>item.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
-    sealed record Call(string Function,string Destination,string[] Arguments,string? Enabled,string? NextCondition,string[] Outputs,PackCall? Async=null,int CancelAfter=0)
+    sealed record Call(string Function,string Destination,string[] Arguments,string? Enabled,string? NextCondition,string[] Outputs,PackCall? Async=null,int CancelAfter=0,bool CancelOnRepeat=false)
     {
         // Bind the exact async contract emitted by Core. A synchronous
         // import is never called or waited on in this adapter.
@@ -120,7 +127,7 @@ internal sealed partial class FunctionCreation
             fields.Add("next");
         }
         PackCall? asynchronous=null;
-        int cancelAfter=0;
+        int cancelAfter=0;bool cancelOnRepeat=false;
         (string Name,FunctionSignature Signature) f;
         if(candidate is {} symbol&&id==Qualified(symbol.Name))f=symbol;
         else if(!widgetFunctions.TryGetValue(id,out f)){
@@ -136,6 +143,10 @@ internal sealed partial class FunctionCreation
                         if(StringAt(value,route) is not {} page||!IsGameRoot(page))return null;
                         fields.Add(route);
                     }
+                if(value.TryGetProperty("cancelOnRepeat",out var repeat)){
+                    if(frame.Mode!="cooperative"||repeat.ValueKind!=JsonValueKind.True)return null;
+                    cancelOnRepeat=true;fields.Add("cancelOnRepeat");
+                }
                 if(value.TryGetProperty("cancelAfterMilliseconds",out var timeout)){
                     if(frame.Mode!="cooperative"||timeout.ValueKind!=JsonValueKind.Number||
                         !timeout.TryGetInt32(out cancelAfter)||cancelAfter<=0)return null;
@@ -213,7 +224,7 @@ internal sealed partial class FunctionCreation
                 inputs.Add(a.Type=="int"?literal.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture):JsonSerializer.Serialize(literal));
             else return null;
         }
-        return new(f.Name,destination,inputs.ToArray(),enabled,after,destinations.ToArray(),asynchronous,cancelAfter);
+        return new(f.Name,destination,inputs.ToArray(),enabled,after,destinations.ToArray(),asynchronous,cancelAfter,cancelOnRepeat);
     }
     internal bool CanRoute(JsonElement value,Func<RevisionTarget,bool> visible,bool media=false)=>
         Navigation(value) is {} screen?visible(new(screen,"DocumentTitle")):IsManagedCall(value)==media&&ResolveCall(value)!=null&&

@@ -21,6 +21,9 @@ internal sealed partial class FunctionCreation
         readonly Dictionary<string,int> repeats=new(StringComparer.Ordinal);
         readonly Dictionary<string,JsonObject> iterations=new(StringComparer.Ordinal);
         readonly Dictionary<string,JsonObject> repeatBlocks=new(StringComparer.Ordinal);
+        internal string[] IntervalInputs=>repeatBlocks.Values
+            .Select(block=>block["intervalMilliseconds"]?["input"]?.ToString()).OfType<string>()
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         readonly Dictionary<string,string> blockItems=new(StringComparer.Ordinal);
         static string Iteration(string cell,int i)=>i==0?cell:"iter_"+i.ToString(System.Globalization.CultureInfo.InvariantCulture)+"_"+cell;
         string entry="",result="",returnType="";
@@ -384,7 +387,8 @@ internal sealed partial class FunctionCreation
                             if(!(Block(loopSpec,["count","carry"],"intervalMilliseconds")||
                                  Block(loopSpec,["items","itemType","carry"],"intervalMilliseconds"))||
                                 loopSpec.TryGetProperty("intervalMilliseconds",out var gap)&&
-                                (!frame||!Shape(gap,"constant")||!InitialDelay(gap.GetProperty("constant")))||
+                                (!frame||!(Shape(gap,"constant")&&InitialDelay(gap.GetProperty("constant"))||
+                                    Shape(gap,"input")&&Source(gap,"int",scope)))||
                                 StringAt(loopSpec,"carry") is not {} carryName)return null;
                             seed=Alias("in_"+group,carryName);
                             if(!input.Any(pin=>pin.Slot==seed))return null;

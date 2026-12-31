@@ -1,0 +1,4 @@
+function Confectory.Timing::DelayValue (int amount, int milliseconds) -> int {
+  value blueprintAsync = "{\"schema\":2,\"completion\":\"done\",\"frame\":\"cooperative\"}";
+  provide Confectory.Timing::DelayValue with Confectory.Timing::DelayValueBody;
+}

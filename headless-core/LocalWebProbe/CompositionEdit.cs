@@ -50,7 +50,9 @@ internal sealed partial class FunctionCreation
         // coordinated pair of substitutions could hide a changed inner type.
         static bool Compatible(Callee a,Callee b)=>a.Signature.Return==b.Signature.Return&&
             a.Signature.Args.Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null)).SequenceEqual(b.Signature.Args.Select(p=>(p.Type,p.Mode,p.IsOut?p.Name:null)));
-        if(before.Chain!.Mode!=after.Chain!.Mode)return null;
+        // Interval input names are part of the public frame contract. A body
+        // edit must not silently change a button's pinned cancellation ABI.
+        if(before.Chain!.Mode!=after.Chain!.Mode||FrameClause(before.Chain)!=FrameClause(after.Chain))return null;
         // A public module supplier must stay independent through every import,
         // including a transitive body being edited behind a different caller.
         if(moduleContracts!=null&&moduleContracts.Overrides.Values.Any(root=>
