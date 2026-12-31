@@ -146,7 +146,7 @@ internal sealed partial class LocalMcpBridge
     }
     static (ToolProof Destination,Wiring Layout)? DescribeWiring(Scope s,Registration? registration)
     {
-        if(registration?.Tool.Linked is not {} map||!Live(s,registration))return null;
+        if(registration?.Tool.Linked is not {} map||registration.Roots?.Any(r=>r.Tool.WorkshopCopy)==true||!Live(s,registration))return null;
         var client=registration.Client;
         ToolProof Prove(string id){
             var r=Require(s,client,id);

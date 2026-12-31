@@ -21,6 +21,12 @@ button:enabled:hover{border-color:var(--mint)}button:disabled{opacity:.5}main{pa
    project side panel while resize and scroll observations catch up. */
 #agent-panel{position:relative;z-index:130}
 #helper-panel,#participant-panel,#mcp-panel{position:fixed;right:1rem;top:var(--local-panel-top,8rem);z-index:120;width:min(34rem,calc(100vw - 2rem));max-height:calc(100vh - var(--local-panel-top,8rem) - 1rem);box-shadow:0 8px 28px #0008;margin:0}
+#workshop-list article{margin:.6rem 0;padding:.55rem .75rem;border-inline-start:3px solid var(--mint);background:var(--panel);overflow-wrap:anywhere}
+#workshop-list article.pending{border-color:#e1a657}
+#workshop-list p{margin:.35rem 0}
+#workshop-list button,#workshop-list select,#workshop-list input{max-width:100%;margin:.25rem .35rem .25rem 0}
+#workshop-list small{display:block;white-space:pre-wrap}
+#workshop input[type=search]{width:min(20em,80%)}
 #mcp-invocations .view-call{border-inline-start:3px solid var(--line);margin:.6rem 0;padding:.4rem .65rem;overflow-wrap:anywhere}
 #mcp-invocations .view-call.pending{border-color:var(--mint);background:var(--panel)}
 #mcp-invocations .view-call p{margin:.3rem 0}
@@ -581,6 +587,11 @@ dialog.org-assignment,dialog#team-box{box-sizing:border-box;width:min(540px,95vw
 <button id="media-permit-pin" disabled>이 항목만 변경 제안 허용</button>
 <button id="media-clear">자료와 항목 권한 모두 회수</button>
 <p role="status" id="media-status"></p></details>
+<section class="card" id="workshop" hidden aria-label="작업실 도구">
+<strong>작업실 도구</strong> <span id="workshop-count"></span>
+<p>현재 프로젝트의 이 연결과 확정 버전에서만 사용합니다. Finder에서 같은 유형의 객체를 선택하고 기능 메뉴를 여세요.</p>
+<label>도구 찾기 <input type="search" id="workshop-filter" placeholder="이름, 함수, 스키마, 속성"></label>
+<div id="workshop-list"></div><p role="status" id="workshop-message"></p></section>
 <div id="mcp-object-views"></div>
 <div id="mcp-invocations"></div>
 <label>허용 시간 <select id="mcp-minutes"><option value="15">15분</option><option value="1">1분</option></select></label>
@@ -6305,6 +6316,91 @@ function helperViewQuery(editor,frame,objectId,viewId){
         return result;
       }
 }
+function filterWorkshop(){
+  const words=$('workshop-filter').value.normalize().toLowerCase().split(/\s+/);
+  let count=0;
+  for(const row of $('workshop-list').children){
+    row.hidden=!words.every(w=>row.dataset.search.includes(w));
+    if(!row.hidden)count++;
+  }
+  $('workshop-count').textContent=count+' / '+$('workshop-list').childElementCount;
+}
+$('workshop-filter').oninput=filterWorkshop;
+function showWorkshop(editor,workshop){
+  const box=$('workshop-list'),filter=$('workshop-filter'),msg=$('workshop-message');
+  const scope=JSON.stringify([editor.id,editor.mcpState?.scopeVersion]),stamp=JSON.stringify([scope,workshop]);
+  if(box.dataset.stamp===stamp)return;
+  if(box.dataset.scope!==scope){filter.value='';msg.textContent=''}
+  box.dataset.scope=scope;box.dataset.stamp=stamp;
+  const names={owner:'나만',one:'지정한 연결 한 곳',helpers:'현재 허용한 모든 도우미'};
+  const keep=new Map([...box.children].map(row=>[row.dataset.ticket,row]));
+  const rows=[];
+  for(const item of [...(workshop?.pending||[]),...(workshop?.items||[])]){
+    const row=keep.get(item.key)||document.createElement('article');rows.push(row);
+    if(keep.has(item.key))continue;
+    const spec=item.spec,pending=!item.audience;
+    row.dataset.ticket=item.key;
+    const line=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;row.append(e);return e};
+    if(pending)row.className='pending';
+    line('strong',(pending?'설치 제안':'사용 중 · '+names[item.audience])+' · '+spec.label);
+    line('p',spec.function+' '+spec.signature+' · '+spec.target+' r'+spec.revision);
+    line('small','소유 객체 '+spec.owner+' · 구현 '+spec.provider+'\n'+spec.schema+' · 예시 '+item.example);
+    line('p',spec.inputs.map(c=>c.name+' ('+c.type+') ← '+(c.field||'직접 입력')).join(' / '));
+    line('small','전체 반환 '+spec.returnType+(spec.outputs||[]).map(c=>' · '+c.name+' ('+c.type+')').join('')+
+      (spec.effects==='compiled_calls_may_have_effects'?' · 다른 함수 호출과 부수 효과가 있을 수 있습니다.':''));
+    line('p',(spec.resultSource||'반환값')+' ('+spec.resultType+') → '+spec.output+' 개인 초안'+readoutPorts(spec));
+    row.dataset.search=row.textContent.normalize().toLowerCase();
+    async function decide(op,inputs){
+      if(selected!==editor.id||!row.isConnected||row.dataset.busy)return;
+      row.dataset.busy='1';msg.textContent='';
+      try{
+        await request('/home/mcp/view',{id:editor.id,objectId:item.example,viewId:item.key,operation:'workshop-'+op,inputs});
+        if(selected===editor.id&&box.dataset.scope===scope)msg.textContent=op==='approve'?'Finder의 기능 메뉴에 설치했습니다.':op==='withdraw'?'메뉴와 이 도구에서 가져간 실행 권한을 회수했습니다.':'제안을 거절했습니다.';
+      }catch{if(selected===editor.id&&box.dataset.scope===scope)msg.textContent='대상이나 권한이 바뀌었습니다. 현재 제안과 연결 코드를 확인하세요.'}
+      finally{delete row.dataset.busy;await refreshMcp(editor)}
+    }
+    if(pending){
+      const audience=document.createElement('select'),pair=document.createElement('input');
+      audience.setAttribute('aria-label','사용 범위');audience.dataset.audience='';
+      for(const [id,name] of Object.entries(names))audience.add(new Option(name,id));
+      pair.hidden=true;pair.placeholder='도우미 연결 코드';pair.setAttribute('aria-label',pair.placeholder);
+      pair.type='password';pair.autocomplete='off';pair.maxLength=32;pair.dataset.recipient='';
+      const note=document.createElement('small');
+      const approve=button('설치',()=>decide('approve',audience.value==='one'?{audience:'one',pairCode:pair.value}:{audience:audience.value}));
+      approve.dataset.workshopApprove='';
+      const decline=button('거절',()=>decide('decline'));decline.dataset.workshopDecline='';
+      const sync=()=>{
+        pair.hidden=audience.value!=='one';
+        if(pair.hidden)pair.value='';
+        approve.disabled=!pair.hidden&&!/^[a-f0-9]{32}$/.test(pair.value);
+        approve.textContent=audience.value==='owner'?'내 메뉴에 설치':'설치 및 공유';
+        note.textContent=audience.value==='owner'?'내 메뉴에만 표시됩니다.':
+          '선택한 도우미도 함수 전체와 입출력 연결을 사용하고 자신의 창과 대화를 만들 수 있습니다. 실행마다 별도 승인이 필요합니다. 개인 대화, 실제 값, 실행 기록은 복사되지 않습니다.';
+      };
+      audience.onchange=pair.oninput=sync;sync();row.append(audience,pair,note,approve,decline);
+    }else{
+      const frame=editor.frame.contentWindow,pick=document.createElement('select');
+      pick.setAttribute('aria-label','작업실 도구 적용 객체');pick.dataset.workshopObject='';
+      const objects=new Set([item.example,...(frame.helperSubjects?.(spec.schema)||[])]);
+      for(const id of objects)pick.add(new Option(id,id));
+      const feedback=line('small','같은 스키마의 대상 · 열 때 속성과 접근 권한을 확인합니다.');
+      const open=button('선택한 객체에서 열기',async()=>{
+        const objectId=pick.value;open.disabled=true;pick.disabled=true;
+        try{
+          const query=objectToolAccess(frame,editor.id,objectId)(item.key);
+          const config=await query('open');
+          if(!editor.mcpOpen||!row.isConnected)return;
+          await frame.openHelperEditor(objectId,config,query);
+          if(selected===editor.id&&editor.mcpOpen)$('mcp-panel-close').click();
+        }catch{if(selected===editor.id)feedback.textContent='같은 팩의 직접 객체와 연결된 속성, 확정 버전과 권한을 확인하세요.'}
+        finally{open.disabled=false;pick.disabled=false}
+      });
+      const withdraw=button('메뉴 해제 및 권한 회수',()=>decide('withdraw'));withdraw.dataset.workshopWithdraw='';
+      row.append(pick,open,withdraw);
+    }
+  }
+  box.replaceChildren(...rows);$('workshop').hidden=!rows.length;filterWorkshop();
+}
 function showObjectEditors(editor,views){
   const area=$('mcp-object-views'),frame=editor.frame.contentWindow;
   const options=views.map(v=>v.referencePins?[v.example]:[...new Set([v.example,...(frame.helperSubjects?.(v.schema)||[])])]);
@@ -6619,6 +6715,7 @@ function renderMcpPanel(editor){
   $('media-panel').hidden=!value?.active||value.readOnly;
   renderMediaRequests(editor,value);
   renderPackUse(editor,value?.packUse);
+  showWorkshop(editor,value?.workshop);
   showObjectEditors(editor,value?.objectViews||[]);
   const box=$('mcp-invocations'),calls=value?.invocations||[],stamp=JSON.stringify([editor.id,calls]);
   if(box.dataset.stamp!==stamp){

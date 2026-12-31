@@ -12,6 +12,7 @@ sealed partial class Scenarios
     public Task LocalMcpArray()=>PanelScenario(false,named:true,arrays:true);
     public Task LocalMcpViewReuse()=>PanelScenario(false,named:true,viewReuse:true);
     public Task LocalMcpLinked()=>PanelScenario(false,named:true,linkedResults:true,arrays:true);
+    public Task LocalMcpWorkshop()=>PanelScenario(false,named:true,workshop:true);
     public Task LocalMcpNamedBody()=>PanelScenario(false,named:true);
     public Task LocalMcpDeclare()=>PanelScenario(false,firstTool:true);
     public Task LocalMcpRoom()=>PanelScenario(true,roomControls:true);
@@ -26,7 +27,7 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null)
     {
         const string project="shared",model="editors.get('shared')",ns="Blank.Panel::",entry=ns+"Entry",
             function=ns+"Boost",provider=function+"_Body",field="body:common";
@@ -1655,6 +1656,12 @@ sealed partial class Scenarios
                     await Act(Panel(invalid),true);
                 var editor=(await Act(new{operation="registerView",actionId=tool,example,schema=fields["schema"].S(),title="계산",layout="element-view-card",
                     button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{sumPin with{label="기본값"}}}))["viewId"].S();
+                if(workshop){
+                    await Workshop(host,p,Job,client,instances,scopeId,tool,editor,example,store);
+                    Same(source,original);
+                    pass("Shared workshop commands, private adoption, chat review, Finder and revocation");
+                    return;
+                }
                 await Act(Panel(new[]{bonusPin,sumPin}));
                 if((await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(UI("mcp-toggle"));
                 await p.Click(UI("helper-toggle"));await p.Click(UI("helper-start"));

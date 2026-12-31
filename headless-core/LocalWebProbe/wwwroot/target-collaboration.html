@@ -15885,7 +15885,7 @@ function privateViewMenu(row,popup){
     positionWindowPopup(row.menu);popup.scrollTop=0;
   }
   async function list(node){
-    const views=await route('')('list');
+    const views=(await route('')('list')).filter(v=>!v.workshop);
     if(current(node))show(views);
   }
   command('개인 편집창',list).dataset.privateViews=row.id;
@@ -19983,6 +19983,22 @@ async function openContextMenu(selected,event){
     const choices=await route('')('list').catch(()=>[]);
     if(!current())return;
     for(const choice of choices){
+      if(choice.workshop){
+        const open=button('작업실 · '+choice.title+' …',async()=>{
+          if(!current()||open.disabled)return;
+          open.disabled=true;
+          try{
+            const query=route(choice.viewId),config=await query('open');
+            if(!current())return;
+            box.hidden=true;
+            await openHelperEditor(selected,config,query);
+          }catch(error){if(ticket===session)status(error.message)}
+          finally{open.disabled=false}
+        });
+        open.dataset.workshopMenu=choice.viewId;
+        open.title=choice.function+' · '+choice.target+' r'+choice.revision+' → '+choice.output+' 초안';
+        box.append(open);continue;
+      }
       const menu=choice.menu;
       if(!menu)continue;
       const item=button('개인 · '+menu.actor+' · '+menu.label+' …',async()=>{

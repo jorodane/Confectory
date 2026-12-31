@@ -41,6 +41,8 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
         public Dictionary<string,OfferedWiring> WiringOffers{get;}=new(StringComparer.Ordinal);
         public Dictionary<string,string> PairCodes{get;}=new(StringComparer.Ordinal);
         public Dictionary<string,ApprovedReceipt> Builds{get;}=new(StringComparer.Ordinal);
+        public Dictionary<string,WorkshopOffer> WorkshopOffers{get;}=new();
+        public Dictionary<string,WorkshopItem> Workshop{get;}=new();
         public Dictionary<string,ChatBinding> Chats{get;}=new(StringComparer.Ordinal);
         public Dictionary<string,EditorChange> EditorChanges{get;}=new(StringComparer.Ordinal);
         public Dictionary<string,HelperEditor> Editors{get;}=new(StringComparer.Ordinal);
@@ -219,6 +221,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
         if(scope is null)return;
         scope.Channel?.LaunchStop?.Cancel();scope.Closed=true;scope.Channel?.Pulse();
         foreach(var action in scope.Actions.Values)action.Disconnect();
+        foreach(var item in scope.Workshop.Values)item.Owner.Disconnect();
         foreach(var proposal in scope.Proposals.Values)scope.State.WithdrawWorkerReviews(proposal.Task);
         scope=null;scopeVersion++;
     }
@@ -245,7 +248,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
     object HostStatusLocked(string project)
     {
         var current=scope?.Project==project?scope:null;
-        return new{instance,buildSuggestion=PendingPlatform(current),mediaRequests=OwnerAccessStatus(current),packUse=OwnerPackStatus(current),helperChannel=current?.Channel!=null,objectViews=OwnerEditors(current),context=current?.Context,additional=current?.Additional,allowActions=current?.AllowActions??false,
+        return new{instance,buildSuggestion=PendingPlatform(current),mediaRequests=OwnerAccessStatus(current),packUse=OwnerPackStatus(current),helperChannel=current?.Channel!=null,workshop=OwnerWorkshop(current),objectViews=OwnerEditors(current),context=current?.Context,additional=current?.Additional,allowActions=current?.AllowActions??false,
             invocations=current?.Invocations.Values.Select(item=>item.View(owner:true)).ToArray(),shareStatus=current?.ShareStatus??false,active=current is not null,readOnly=current?.ReadOnly??true,expiresAt=current?.Expires.ToUnixTimeMilliseconds(),scopeVersion,
             proposals=current?.Proposals.Values.Select(p=>new{task=p.Task,count=p.Native?.Changes.Length??p.Deltas.Length,rejected=current.Rejected.Contains(p.Task),
                 confirmedRevision=p.Delta.Projection is null&&p.Native?.Site is null&&p.Native?.Panel is null&&p.Native?.Binding is null&&p.Native?.Kind is not ("script-region" or "script-field" or "script-batch" or "script-pin" or "motion" or "language" or "composition-edit" or "composition-batch" or "widget-presence" or "widget-button" or "widget-screen" or "widget-state" or "widget-function" or "reference-function" or "widget-call")?null:current.State.McpConfirmed(p),approvedResult=current.Receipts.GetValueOrDefault(p.Task),

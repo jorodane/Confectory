@@ -577,3 +577,13 @@ source는 공개된 명명 출력과 대소문자까지 맞추거나 기본 반�
 5. 편집창의 호출은 호스트 승인을 거친다. 결과 적용은 개인 초안까지만 바꾼다. 저장은 소유자가 따로 한다. 도우미가 직접 호출할 때는 기존 `invokeView`와 소유자 검토를 사용한다.
 
 한 대화 연결에 활성 메뉴 하나와 교체 제안 하나를 둘 수 있다. 메뉴는 세션 전용이며 공용 팩과 개인 보관함에 기록하지 않는다. 연결된 편집창이나 대화 패널을 교체하면 이전 메뉴 승인이 사라진다. 새 창을 다시 제안해야 한다. 메뉴를 해제해도 별도로 등록된 창과 함수는 유지된다.
+
+### 작업실에서 승인한 도구 함께 쓰기
+
+1. 팩이나 프로젝트의 확정 함수를 빌드한 다음 이번 연결에서 직접 등록한다. `workspace_changes(example)`로 호환되는 Action과 객체를 찾는다. `workspace_changes(actionId, example)`에서 입력과 출력 후보를 읽어 `registerView`로 직접 속성을 연결한다.
+2. `operation="requestWorkshop"`, `actionId`, `viewId`, `label`로 action을 만든다. `workspace_changes(actionId, preview: action)`의 declaration에서 공유할 이름과 함수, 필드 연결을 확인한다. 민감한 정보를 label에 넣지 않는다. `workspace_stage(action)`은 소유자에게 설치만 제안한다. 모든 요청에서 scopeId와 projectId를 그대로 사용한다.
+3. Home의 **MCP Review → 작업실 도구**에서 소유자가 제안을 검토한다. ‘나만’이 기본값이다. 한 연결만 지정하려면 받을 도우미가 `workspace_stage(action={operation:"requestPair"})`로 얻은 pairCode를 소유자에게 전달한다. 소유자가 ‘지정한 연결 한 곳’을 선택하고 코드를 입력한다. ‘현재 허용한 모든 도우미’는 이 프로젝트의 같은 권한 범위에서 Action을 사용할 수 있는 클라이언트 전체에 적용된다.
+4. 받는 도우미는 `workspace_changes(example, query, target)`의 `workshop`에서 찾는다. query와 target은 선택 사항이다. 호환되는 직접 객체 하나를 선택하고 검색 결과의 registration을 변경 없이 `workspace_stage`의 action에 넣는다. 새 actionId와 viewId는 이 연결에만 속한다. 편집은 이 사본에서 한다. `chatProposal`을 그대로 또는 수정해 따로 제안하면 자신의 대화에 설치할 수 있다. 대화 연결과 매 호출의 승인은 각각 필요하다.
+5. `workspace_changes(actionId, viewId, example)`에서 얻은 invokeView 명세에는 사용자가 직접 입력할 항목만 채운다. 승인된 결과는 이 연결의 requestId로 확인한다. 소유자는 Finder에서 해당 객체의 **기능… → 작업실**로 같은 도구를 실행한다. 결과를 적용해도 소유자가 저장하기 전까지는 개인 초안이다.
+
+공유하는 범위는 공개 함수의 전체 호출 계약과 편집창의 속성 연결이다. 직접 인자 호출도 요청할 수 있다. 기존 대화의 값·기록, 개인 창 제목·버튼명·표시 이름, 보관함과 기존 실행 승인은 전달되지 않는다. 고정 참조, 기존 결과를 입력으로 쓰는 연결, 보관함 복원본 또는 공유받은 사본을 다시 배포할 수 없다. 이 메뉴는 현재 연결의 확정 리비전에서만 동작한다. 권한 회수나 재시작 뒤에는 다시 검토한다.

@@ -1,0 +1,97 @@
+using System.Text.Json.Nodes;
+using static Check;
+
+sealed partial class Scenarios
+{
+    async Task Workshop(HomeHost host,Page p,Func<HomeHost,Page,string,Task<string>> job,NativeMcpClient author,
+        string instances,string scopeId,string tool,string editor,string example,string store)
+    {
+        const string projectId="shared",model="editors.get('shared')";
+        string Q(string css)=>"document.querySelector("+J(css)+")";
+        string Frame(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
+        string adapter=Path.Combine(tools.Repo,"targets/mcp-host/bin/Release/net10.0/Confectory.Mcp.dll");
+        await using var peer=new NativeMcpClient(tools.Start(tools.Dotnet,[adapter,"--instances",instances],useTemp:true,interactive:true,environment:McpEnvironment()));
+        await peer.Initialize();var engines=await peer.Tool("confectory_instances",new{});
+        await peer.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
+        Task<JsonNode> Stage(NativeMcpClient client,object action,bool fail=false)=>client.Tool("workspace_stage",new{scopeId,projectId,action},fail);
+        async Task<JsonArray> Find(NativeMcpClient client,string query="작업실")=>
+            (await client.Tool("workspace_changes",new{scopeId,projectId,example,query}))["workshop"]!.AsArray();
+        var proposal=new{operation="requestWorkshop",actionId=tool,viewId=editor,label="작업실 합산"};
+        var preview=await author.Tool("workspace_changes",new{scopeId,projectId,actionId=tool,preview=proposal});
+        That(preview["valid"]!.GetValue<bool>()&&(await Find(peer)).Count==0,"Preview published a command");
+        await Stage(peer,proposal,true);
+        if(!(await p.Eval(model+".mcpOpen"))!.GetValue<bool>())await p.Click(Q("#mcp-toggle"));
+        string approve=Q("[data-workshop-approve]"),remove=Q("[data-workshop-withdraw]");
+        await Stage(author,proposal);await p.Wait(approve);
+        await Stage(author,proposal,true);
+        await p.PointerClick(Q("[data-workshop-decline]"));await p.Wait("!"+approve);
+        That((await Find(peer)).Count==0,"Rejected command visible");
+        await Stage(author,proposal);await p.Wait(approve);
+        await p.PointerClick(approve);await p.Wait(remove);
+        That((await Find(peer)).Count==0,"Owner-only command visible");
+        await p.PointerClick(remove);await p.Wait("!"+remove);
+        var code=(await Stage(peer,new{operation="requestPair"}))["pairCode"].S();
+        await Stage(author,proposal);await p.Wait(approve);
+        await p.Fill(Q("[data-audience]"),"one");
+        await p.Fill(Q("[data-recipient]"),code);
+        await p.Wait("!"+approve+".disabled");
+        await p.PointerClick(approve);await p.Wait(remove);
+        await p.Fill(Q("#workshop-filter"),"other");await p.Wait(Q("#workshop-list article")+".hidden");
+        await p.Fill(Q("#workshop-filter"),"Measure Count");await p.Wait("!"+Q("#workshop-list article")+".hidden");
+        await p.Hover(remove);await p.Capture(Path.Combine(tools.Evidence,"workshop-review.png"));
+        var catalog=await Find(peer,"Measure Count");
+        That(catalog.Count==1&&(await Find(author)).Count==0&&(await Find(peer,"absent")).Count==0,"Audience or search mismatch");
+        var row=catalog.Single()!;
+        That(row["registration"]!["example"].S()==example&&row["declaration"]!["example"]==null,"Unexpected object exposure");
+        foreach(var hidden in new[]{editor,tool,"기본값","계산","987654",code})
+            That(!catalog.ToJsonString(System.Text.Json.JsonSerializerOptions.Web).Contains(hidden),"Private editor data disclosed");
+        var install=row["registration"]!.AsObject();
+        await Stage(author,install,true);
+        var stale=install.DeepClone();stale["revision"]=2;await Stage(peer,stale,true);
+        var copy=await Stage(peer,install);
+        string actionId=copy["actionId"].S(),viewId=copy["viewId"].S();
+        That(actionId!=tool&&viewId!=editor,"Borrowed a private handle");
+        await author.Tool("workspace_changes",new{scopeId,projectId,actionId},true);
+        await Stage(peer,proposal with{actionId=actionId,viewId=viewId},true);
+        var chat=copy["chatProposal"]!;
+        That(!(await Stage(peer,chat))["installed"]!.GetValue<bool>(),"Panel auto-installed");
+        await p.Click(Q("#mcp-panel-close"));await p.Click(Q("#helper-toggle"));await p.Click(Q("#helper-start"));
+        var panel=Q("[data-chat-command=approve-panel]");
+        await p.Wait(panel,120);await p.PointerClick(panel);await p.Wait(Q("[data-chat-field=n]"));
+        await p.Fill(Q("[data-chat-field=n]"),"987654");
+        await p.Click(Q("#helper-panel-close"));
+        Console.WriteLine("WORKSHOP separate recipient, private form and approved chat, owner-only excluded");
+        await p.Fill(Frame(Q("#catalog-search")),example);
+        string button=Q("[data-context-for='"+example+"']");
+        await p.Wait(Frame("!!"+button));await p.Click(Frame(button));
+        var menu=Q("[data-workshop-menu]");
+        await p.Wait(Frame(menu+"?.textContent.includes('작업실 합산')"));
+        await p.Capture(Path.Combine(tools.Evidence,"workshop-finder.png"));
+        await FlowPointer(p,Frame(menu),"workshop command");
+        var obj=Q("[data-helper-object='"+example+"']");
+        await p.Wait(Frame(obj+"!=null"));
+        That(!(await p.Eval(Frame("!!"+obj+".querySelector('[data-review-chat]')")))!.GetValue<bool>(),"Leaked cross-chat handoff");
+        await p.Fill(Frame(obj+".querySelector('[data-helper-input=delta]')"),"-5");
+        await p.Click(Frame(obj+".querySelector('[data-helper-run]')"));await job(host,p,"context");
+        await p.Wait(Frame(obj+".textContent.includes('bonus · 반환값 9')"));
+        await p.Click(Frame(obj+".querySelector('[data-helper-apply]')"));
+        string count="documents.get("+J(example)+").fields.get('Count')";
+        await p.Wait(Frame(count+".dirty&&"+count+".input.value==='9'"));
+        var cmd=(await peer.Tool("workspace_changes",new{scopeId,projectId,actionId,viewId,example}))["action"]!;
+        cmd["inputs"]!["delta"]=-1;
+        var call=(await Stage(peer,cmd))["requestId"].S();
+        Task<JsonNode> Receipt()=>peer.Tool("workspace_changes",new{scopeId,projectId,actionId,requestId=call});
+        That((await Receipt())["status"].S()=="pending","Skipped operator review");
+        await p.Click(Q("#mcp-toggle"));
+        var accept=Q("[data-action-request='"+call+"'] [data-accept=true]");
+        await p.Wait(accept);await p.PointerClick(accept);await job(host,p,"context");
+        var result=await Receipt();
+        That(result["value"].I()==1&&result["outputs"]!["bonus"].I()==5&&result["inputs"]![0]!["value"].I()==2,"Draft read by peer");
+        await p.Wait(remove);await p.PointerClick(remove);await p.Wait("!"+remove);
+        await Stage(peer,cmd,true);await Stage(peer,install,true);
+        await peer.Tool("workspace_changes",new{scopeId,projectId,actionId},true);
+        That((await Find(peer)).Count==0,"Revoked editor stayed live");
+        That((await p.Eval(Frame(count+".dirty&&"+count+".input.value==='9'")))!.GetValue<bool>()&&Frames(store).Count==3,"Lost draft or wrote project");
+        Console.WriteLine("WORKSHOP Finder bonus=9 draft, peer confirmed 2 -> 1/5, grant withdrawn, no revision");
+    }
+}

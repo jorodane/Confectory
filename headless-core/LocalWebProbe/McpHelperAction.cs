@@ -20,7 +20,8 @@ internal sealed record HelperAction(string Owner,string Function,string Provider
     internal string? SentenceProgram {get;init;}
     internal bool ExistingContext {get;init;}
     internal LinkedInputs? Linked {get;init;}
-    internal bool SessionOnly=>Linked!=null||ExistingContext||References!=null||SentenceProgram!=null;
+    internal bool WorkshopCopy {get;init;}
+    internal bool SessionOnly=>WorkshopCopy||Linked!=null||ExistingContext||References!=null||SentenceProgram!=null;
     internal static object? ArraySpec(string type)=>ValueArrayContract.Supports(type)
         ?new{kind="values",elementType=type[..^2],ordered=true,duplicates=true,empty=true,required=true,
             limit=ValueArrayContract.Limit,contextBytes=16384,unit="whole-field",referenceItems=false}:null;
@@ -191,6 +192,7 @@ internal sealed partial class LocalMcpBridge
     sealed record Registration(string Id,string Client,string Task,WorkerScalarProposal? Proposal,HelperAction Tool,
         SavedTool? Saved=null,Func<bool>? Active=null)
     {
+        public string? WorkshopKey {get;init;}
         public Registration[]? Roots {get;init;}
         public PanelOffer? PanelRequest;
         readonly CancellationTokenSource revoked=new();
@@ -384,7 +386,7 @@ internal sealed partial class LocalMcpBridge
            !Built()||s.State.LoanedContext(pick,target) is not {} declaration)throw new McpRefusal("current_approved_context_required");
         // Exact immutable owner choices per grant. No borrowed proposal, shelf
         // proof, prior receipts or invocation authority.
-        var existing=s.Actions.Values.FirstOrDefault(r=>r.Client==client&&r.Tool.ExistingContext&&r.Tool.Linked==null&&r.Tool.Owner==pick.Owner&&
+        var existing=s.Actions.Values.FirstOrDefault(r=>r.Client==client&&!r.Tool.WorkshopCopy&&r.Tool.ExistingContext&&r.Tool.Linked==null&&r.Tool.Owner==pick.Owner&&
             r.Tool.Function==pick.Function&&r.Tool.Provider==pick.Provider&&r.Tool.Signature==pick.Signature&&r.Tool.Target==target&&Live(s,r));
         if(existing!=null)return Registered(s,existing);
         var tool=new HelperAction(pick.Owner,pick.Function,pick.Provider,pick.Signature,pick.Revision,target,declaration,s.State.ContextGraph(declaration)){ExistingContext=true};
@@ -431,6 +433,8 @@ internal sealed partial class LocalMcpBridge
                     s.Actions.Add(registration.Id,registration);
                 }
                 reply=Registered(s,registration);break;
+            case "requestWorkshop":reply=RequestWorkshop(s,client,action);break;
+            case "useWorkshop":reply=UseWorkshop(s,client,action);break;
             case "requestMenu":reply=RequestMenu(s,client,action);break;
             case "requestChat":reply=RequestPanel(s,client,action);break;
             case "setChat":
@@ -495,10 +499,10 @@ internal sealed partial class LocalMcpBridge
         status["description"]+=" With pairCode alone, discover only tools explicitly restored for this client and the static wiring plan explicitly shared by its owner. The plan has zero-based call positions and named ports, no prior arguments or results.";
         filters["checkAddition"]=AdditionShape();
         status["description"]+=" With actionId and example add checkAddition={name,type,value} for indexed project + own binding impact at that Action revision. Preview rebindView before changing only selected fields.";
-        filters["preview"]=new JsonObject{["type"]="object",["description"]="For stageOutputs.bindings omit every requestId to check signatures and permissions before execution. Otherwise submit the exact workspace_stage action for registerView, adaptView, rebindView, removeView, requestMenu, requestChat, setChat, removeChat, invoke, invokeView or stageOutputs. Validation only. No grant, invocation or project writes."};
+        filters["preview"]=new JsonObject{["type"]="object",["description"]="For stageOutputs.bindings omit every requestId to check signatures and permissions before execution. Otherwise submit the exact workspace_stage action for registerView, adaptView, rebindView, removeView, requestWorkshop, requestMenu, requestChat, setChat, removeChat, invoke, invokeView or stageOutputs. Validation only. No grant, invocation or project writes."};
         filters["query"]=String(128);
         filters["startAt"]=new JsonObject{["type"]="integer",["minimum"]=0};
-        status["description"]+=" Start from workspace_list(objectName). With example=object ID alone find compatible own Views, templates, Actions and approved registrations. Optional query (pack, function, port or title), target, startAt.";
+        status["description"]+=" Start from workspace_list(objectName). With example=object ID alone find compatible own Views, templates, Actions and approved registrations. Optional query (pack, function, port or title), target, startAt. workshop[] lists shared declarations for this grant. Send its registration unchanged for a private Action, editable View and optional chatProposal. To offer your own direct editor preview then stage requestWorkshop(actionId,viewId,label). Only the owner selects who may use it.";
         filters["viewId"]=String(32);
         status["description"]+=" With actionId, viewId and example=exact object ID, obtain the invokeView action template, confirmed field versions and manual input schemas without values.";
         filters["example"]=String(512);filters["actionId"]=String(32);filters["requestId"]=String(32);
@@ -529,6 +533,8 @@ internal sealed partial class LocalMcpBridge
                 ["owner"]=String(512),["function"]=String(512),["provider"]=String(512),["packVersion"]=String(80),["signature"]=String(512)}),
             Choice("registerView",EditorSchema()),Choice("rebindView",RebindSchema()),
             Choice("adaptView",AdaptSchema()),Choice("removeView",new(){["actionId"]=String(32),["viewId"]=String(32)}),
+            Choice("requestWorkshop",WorkshopSchema()),
+            Choice("useWorkshop",new(){["key"]=String(32),["example"]=String(512),["revision"]=new JsonObject{["type"]="integer"}}),
             Choice("requestMenu",MenuSchema()),Choice("requestChat",PanelRequestSchema()),Choice("setChat",ChatSchema(true)),Choice("removeChat",ChatSchema(false)),
             Choice("stageOutputs",new(){["actionId"]=String(32),["requestId"]=String(32),["id"]=String(512),
                 ["schema"]=String(512),["fields"]=FieldArray(true)}),

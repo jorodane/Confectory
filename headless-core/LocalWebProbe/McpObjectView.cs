@@ -276,8 +276,9 @@ internal sealed partial class LocalMcpBridge
             }
         if(s.State.ToolRevision!=revision||s.Closed||s.Expires<=DateTimeOffset.UtcNow)
             throw new McpRefusal("direct_view_unavailable");
+        var workshop=WorkshopMatches(s,client,id,words,target).ToArray();
         var page=matches.Skip(skip).Take(6).ToArray();
-        return new{example=id,schema,revision,fieldsTruncated=truncated,matches=page,
+        return new{example=id,schema,revision,fieldsTruncated=truncated,matches=page,workshop,
             startAt=skip+page.Length<matches.Count?skip+page.Length:(int?)null,
             next="Choose only your active Action or send one registration unchanged to workspace_stage(action). Inspect workspace_changes(actionId,example) for typed ports. For a matching view use workspace_changes(actionId,viewId,example) to call with confirmed fields, or preview explicit adaptView links for templates. Calls require approval."};
     }
@@ -290,10 +291,16 @@ internal sealed partial class LocalMcpBridge
             Expire();
             if(disposed||scope is not {AllowActions:true} s||s.Project!=request.Id||
                 request.ViewId is null||request.ObjectId is not {Length:>0 and <=512})return Results.Conflict();
+            if(request.Operation?.StartsWith("workshop-",StringComparison.Ordinal)==true)return DecideWorkshop(s,request);
             if(request.Operation=="list"&&request.ViewId==""&&request.Inputs==null&&request.RequestId==null){
                 // Resolve only current session declarations (bounded by the existing
                 // editor limit). Never send example IDs, fields or private values.
                 var choices=new List<object>();
+                foreach(var item in s.Workshop.Values){
+                    if(!FitsWorkshop(s,item,request.ObjectId))continue;
+                    var t=item.Owner.Tool;var command=item.View;
+                    choices.Add(new{command.ViewId,command.Title,workshop=true,t.Function,t.Target,t.Revision,command.Output});
+                }
                 foreach(var group in s.Editors.Values.GroupBy(v=>v.ActionId)){
                     if(!s.Actions.TryGetValue(group.Key,out var registration)||!Live(s,registration))continue;
                     var tool=registration.Tool;
@@ -312,7 +319,13 @@ internal sealed partial class LocalMcpBridge
                 }
                 return Results.Json(choices);
             }
-            if(!s.Editors.TryGetValue(request.ViewId,out var view)||!s.Actions.TryGetValue(view.ActionId,out var r)||!Live(s,r))
+            HelperEditor? view;
+            Registration? r;
+            if(s.Workshop.TryGetValue(request.ViewId,out var shared)){
+                if(request.MenuTicket!=null||request.Operation is not ("open" or "invoke" or "result")||
+                   !FitsWorkshop(s,shared,request.ObjectId))return Results.Conflict();
+                view=shared.View;r=shared.Owner;
+            }else if(!s.Editors.TryGetValue(request.ViewId,out view)||!s.Actions.TryGetValue(view.ActionId,out r)||!Live(s,r))
                 return Results.Conflict();
             var menuOwner=request.MenuTicket==null?null:MenuOwner(s,r,view);
             if(request.MenuTicket is {} ticket&&(request.Operation is not ("open" or "invoke" or "result")||
