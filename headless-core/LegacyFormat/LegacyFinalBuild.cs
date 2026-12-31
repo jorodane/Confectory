@@ -9,6 +9,9 @@ namespace Confectory.Headless.Legacy;
 public static class LegacyFinalBuild
 {
     public static JsonObject Build(string source, string target, string expectedRevision)
+        => Build(source, target, expectedRevision, modsEnabled: false);
+
+    public static JsonObject Build(string source, string target, string expectedRevision, bool modsEnabled)
     {
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("Explicit final Build is verified only on Linux");
@@ -60,7 +63,7 @@ public static class LegacyFinalBuild
         // executable packaging remain the legacy implementation and report.
         // Empty presentation-tool argument explicitly disables the optional
         // desktop editor preview resource path.
-        var report = new Builder(manifest, target).Build("");
+        var report = new Builder(manifest, target).Build(modsEnabled, editorPresentationTool: "");
         LinuxSourceFiles.VerifyLease(leasePath, lease);
         // The original BlueprintCompilation owns graph traversal, node
         // ownership, definition hashes, missing-node behavior and lowering.

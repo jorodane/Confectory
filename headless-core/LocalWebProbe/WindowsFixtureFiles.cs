@@ -54,7 +54,7 @@ internal static class WindowsFixtureFiles
         SafeFileHandle handle;
         using (SaveTiming.Measure(timing, FileOpen))
         {
-            handle = CreateFileW(path, attributesOnly || directory && !pinDirectory ? 0 : ReadAccess | (requireWrite ? 0x40000000u : 0), share, IntPtr.Zero, OpenExisting,
+            handle = CreateFileW(WindowsLocalPath.Native(path), attributesOnly || directory && !pinDirectory ? 0 : ReadAccess | (requireWrite ? 0x40000000u : 0), share, IntPtr.Zero, OpenExisting,
                 OpenReparse | (directory ? BackupSemantics : 0), IntPtr.Zero);
             if (handle.IsInvalid) { var error = Error("Cannot open Windows source"); handle.Dispose(); throw error; }
         }
@@ -140,7 +140,7 @@ internal static class WindowsFixtureFiles
 
     internal static void CreateFreshDirectory(string path, IntPtr security = default)
     {
-        if (!CreateDirectoryW(path, security)) throw Error("Fresh Windows fixture directory required");
+        if (!CreateDirectoryW(WindowsLocalPath.Native(path), security)) throw Error("Fresh Windows fixture directory required");
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -95,6 +95,92 @@ public sealed class IntegrationTests : TestCase
         Equal(2, catalog["elements"]!.AsArray().Single(e => Text(e!, "id") == "App::Shape")!["schemaFields"]!.AsObject().Count);
     }
 
+    public void test_mod_policy_is_local_typed_and_does_not_waive_dependencies()
+    {
+        f.Add("App", "object", "Bad", "object App::Bad { value externalModInheritanceAllowed = \"true\"; }");
+        f.Always.Add("App::Bad"); f.Sync();
+        Error("MOD_INHERITANCE_POLICY", () => new Builder(f.Project,"portable").Validate());
+        Error("MOD_INHERITANCE_POLICY", () => new Builder(f.Project,"portable").Build(modsEnabled:true));
+        f.Add("App", "object", "Bad", "object App::Bad { value externalModInheritanceAllowed = 1; }");
+        Error("MOD_INHERITANCE_POLICY", () => Build());
+        f.Add("App", "object", "Bad", "object App::Bad {}");
+        f.Main("value externalModInheritanceAllowed = true;");
+        Error("MOD_INHERITANCE_POLICY", () => f.Plan());
+        f.Main("provide Api::Value with Provider::ValueBody;");
+        f.Add("Unused","object","Parent","object Unused::Parent { value externalModInheritanceAllowed = true; }");
+        f.Add("App","object","Bad","object App::Bad extends Unused::Parent {}");
+        f.Sync();
+        Error("UNDECLARED_DEPENDENCY", () => new Builder(f.Project,"portable").Build(modsEnabled:true));
+    }
+
+    public void test_mod_policy_final_catalog_and_link_reuse()
+    {
+        const string flag = "externalModInheritanceAllowed";
+        string open = f.Add("Api","object","Open","object Api::Open { value externalModInheritanceAllowed = true; value ordinary = 7; }");
+        f.Add("Api","object","Closed","object Api::Closed { value externalModInheritanceAllowed = false; }");
+        f.Add("App","object","Child","object App::Child extends Api::Open {}");
+        f.Add("App","object","Own","object App::Own extends Api::Closed { value externalModInheritanceAllowed = true; }");
+        f.Always.AddRange(["App::Child","App::Own"]);
+        f.Body("App","main.csbody","""
+            var file = System.IO.File.ReadAllBytes(System.IO.Path.Combine(System.AppContext.BaseDirectory,"public-linkage.json"));
+            using var catalog = System.Text.Json.JsonDocument.Parse(file);
+            Console.WriteLine((catalog.RootElement.GetProperty("modsEnabled").GetBoolean() ? "on:" : "off:") + calls.Value.Invoke(2));
+            return 0;
+            """);
+        f.Sync();
+        JsonNode Catalog(JsonObject report, bool enabled, bool openAllowed, string body)
+        {
+            Output(report,(enabled?"on:":"off:")+(body=="linux"?"32":"5"));
+            Sequence(File.ReadAllBytes(Path.Combine(Text(report,"output"),"sources","public-linkage.json")),
+                File.ReadAllBytes(Text(report,"publicCatalog")));
+            var json=File.ReadAllText(Text(report,"publicCatalog"));
+            True(!json.Contains(f.Root,StringComparison.Ordinal));
+            var catalog=JsonNode.Parse(json)!;
+            Equal(enabled,report["modsEnabled"]!.GetValue<bool>());
+            Equal(enabled,catalog["modsEnabled"]!.GetValue<bool>());
+            True(!catalog["coreProvidesRuntimeModLoader"]!.GetValue<bool>());
+            Equal(Text(report,"target"),Text(catalog,"target"));
+            JsonNode Row(string table,string id)=>catalog[table]!.AsArray().Single(row=>Text(row!,"id")==id)!;
+            JsonNode Item(string id)=>Row("elements",id);
+            Equal(openAllowed,Item("Api::Open")[flag]!.GetValue<bool>());
+            True(!Item("Api::Closed")[flag]!.GetValue<bool>() && !Item("App::Child")[flag]!.GetValue<bool>());
+            True(Item("App::Own")[flag]!.GetValue<bool>());
+            Equal("Api::Closed",Text(Item("App::Own"),"parent"));
+            Equal("Api::Open",Text(Item("App::Child"),"metadataValues","ordinary","origin"));
+            True(Item("App::Child")["metadataValues"]![flag] is null && Item("App::Main")[flag] is null);
+            True(!catalog["elements"]!.AsArray().Any(row=>Text(row!,"id")=="Unused::Dormant"));
+            var contract=Row("functions","Api::Value");
+            Equal("int",Text(contract,"contract","return"));
+            True(Text(contract,"interfaceType").Length>0 && Text(contract,"assembly").EndsWith(".dll",StringComparison.Ordinal));
+            var binding=catalog["bindings"]!.AsArray().Single(row=>Text(row!,"function")=="Api::Value")!;
+            Equal("App::Main",Text(binding,"owner"));
+            Equal("Provider::ValueBody",Text(binding,"implementation"));
+            var impl=Row("implementations",Text(binding,"implementation"));
+            Equal(body,Text(impl,"bodySelection")); Equal("Api::Value",Text(impl,"function"));
+            return catalog;
+        }
+        static void LinkOnly(JsonObject report)
+        {
+            Equal(0,Strings(report,"statistics","compiledPacks").Length);
+            Equal(0,Strings(report,"statistics","compiledContracts").Length);
+            Equal(1,report["statistics"]!["targetInvocations"]!["link"]!.GetValue<int>());
+        }
+        var off=Build();var baseline=Catalog(off,false,true,"common");
+        var on=new Builder(f.Project,"portable").Build(modsEnabled:true);
+        LinkOnly(on);True(Text(off,"key")!=Text(on,"key"));
+        baseline["modsEnabled"]=true;
+        True(JsonNode.DeepEquals(baseline,Catalog(on,true,true,"common")));
+        var warm=new Builder(f.Project,"portable").Build(modsEnabled:true);
+        Equal(1,warm["statistics"]!["reusedFinalLinks"]!.GetValue<int>()); Catalog(warm,true,true,"common");
+        var explicitOff=new Builder(f.Project,"portable").Build(modsEnabled:false);
+        Equal(Text(off,"key"),Text(explicitOff,"key")); Catalog(explicitOff,false,true,"common");
+        if(OperatingSystem.IsLinux())Catalog(new Builder(f.Project,"linux").Build(modsEnabled:true),true,true,"linux");
+        File.WriteAllText(open,File.ReadAllText(open).Replace("= true;","= false;",StringComparison.Ordinal));
+        var revised=new Builder(f.Project,"portable").Build(modsEnabled:true);
+        LinkOnly(revised);True(Text(on,"key")!=Text(revised,"key"));Catalog(revised,true,false,"common");
+        Catalog(on,true,true,"common");
+    }
+
     public void test_actual_linked_output_and_public_catalog()
     {
         var report = Build(); Output(report, "5"); Sequence(["App", "Provider"], Strings(report, "statistics", "compiledPacks"));

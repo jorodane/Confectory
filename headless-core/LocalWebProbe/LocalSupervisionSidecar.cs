@@ -57,6 +57,14 @@ internal static class LocalSupervisionSidecar
             body=body.Replace("body common \"MainBody.csbody\";", $"import Confectory.Augment::{call.Function} as {call.Alias} {call.Signature};\nbody common \"MainBody.csbody\";");
             bindings.Add($"provide Confectory.Augment::{call.Function} with Confectory.Augment::{call.Function}Body;");
         }
+        // Only the transient, unbound capture lifecycle. No package persistence or delivery.
+        body=body.Replace("body common \"MainBody.csbody\";",
+            "import Confectory.YogiBox::Create as YogiCreate () -> string;\n"+
+            "import Confectory.YogiBox::Snapshot as YogiSnapshot (string) -> string;\n"+
+            "import Confectory.YogiBox::Discard as YogiDiscard (string) -> void;\n"+
+            "import Confectory.WorkerTasks::CancelReady as WorkerTasksCancelReady (string,string,long,string,string) -> void;\nbody common \"MainBody.csbody\";");
+        foreach(string function in new[]{"Exactly","Create","Snapshot","Discard"})
+            bindings.Add($"provide Confectory.YogiBox::{function} with Confectory.YogiBox::{function}Body;");
         foreach(string function in new[]{"Context","CancelReady"})bindings.Add($"provide Confectory.WorkerTasks::{function} with Confectory.WorkerTasks::{function}Body;");
         foreach(var provider in NativeAugmentProjection.Providers)
         {
@@ -73,11 +81,69 @@ internal static class LocalSupervisionSidecar
         // local Helper conversation response added. No external IO.
         var fixtureProvider=Text("Supervision.fixture.Provider.csbody").Replace(
             "var chunks=request[\"chunks\"]", "if(request[\"kind\"]?.GetValue<string>()==\"helper-chat\"){if((int)state[1]>0)return \"{\\\"kind\\\":\\\"completed\\\"}\";state[1]=1;return new System.Text.Json.Nodes.JsonObject{[\"kind\"]=\"delta\",[\"text\"]=\"Local mock reply: \"+request[\"message\"]!.GetValue<string>()+\" [project entries: \"+request[\"context\"]![\"memory\"]!.AsArray().Count+\"]\"}.ToJsonString();}var chunks=request[\"chunks\"]");
+        // Execute the scoped transformation in the Worker provider. No
+        // pre-filled chunks, expected answer, source code or file access.
+        fixtureProvider=fixtureProvider.Replace("var chunks=request[", """
+            if(request["bindingEdit"] is {} edit){
+              if((int)state[1]>0)return "{\"kind\":\"completed\"}";
+              if(edit["fields"] is {} rows){
+                var changes=new System.Text.Json.Nodes.JsonArray();
+                var seen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                foreach(var item in rows.AsArray()){
+                  string name=item!["field"]!.GetValue<string>();
+                  var value=item["value"]!;
+                  if(!seen.Add(name)||System.Text.Json.Nodes.JsonNode.DeepEquals(value,item["before"]))throw new InvalidOperationException();
+                  switch(item["type"]!.GetValue<string>()){
+                    case "int": _=value.GetValue<int>();break;
+                    case "bool": _=value.GetValue<bool>();break;
+                    case "string": _=value.GetValue<string>();break;
+                    default:throw new InvalidOperationException();
+                  }
+                  changes.Add(new System.Text.Json.Nodes.JsonObject{["id"]=edit["id"]!.DeepClone(),["field"]=name,
+                    ["version"]=item["version"]!.DeepClone(),["value"]=value.DeepClone()});
+                }
+                state[1]=1;
+                return new System.Text.Json.Nodes.JsonObject{["kind"]="delta",["text"]=changes.ToJsonString()}.ToJsonString();
+              }
+              var action=edit["binding"]!.DeepClone();
+              var pin=System.Linq.Enumerable.Single(action["arguments"]!.AsArray(),p=>p!["name"]!.GetValue<string>()==edit["name"]!.GetValue<string>())!;
+              if(pin["literal"] is null||pin["source"] is not null)throw new InvalidOperationException();
+              var literal=edit["literal"]!.DeepClone();
+              switch(edit["type"]!.GetValue<string>()){
+                case "int": _=literal.GetValue<int>();break;
+                case "bool": _=literal.GetValue<bool>();break;
+                case "string": _=literal.GetValue<string>();break;
+                default:throw new InvalidOperationException();
+              }
+              pin["literal"]=literal;
+              var delta=new System.Text.Json.Nodes.JsonObject{["id"]=edit["id"]!.DeepClone(),["field"]="Action",
+                ["version"]=edit["version"]!.DeepClone(),["value"]=action};
+              state[1]=1;
+              return new System.Text.Json.Nodes.JsonObject{["kind"]="delta",["text"]=delta.ToJsonString()}.ToJsonString();
+            }
+            var chunks=request[
+            """);
         Write(root,"Provider.csbody",fixtureProvider);
         Write(root,"Policy.csbody",Text("Supervision.fixture.Policy.csbody").Replace("10000","120000"));
         string verify=Text("Supervision.fixture.Verifier.csbody");
         Write(root,"Verifier.csbody","""
             var spec=System.Text.Json.Nodes.JsonNode.Parse(specification)!;
+            if(spec["bindingEdit"] is not null)return evidence=="checked binding delta"&&
+                AppDomain.CurrentDomain.GetData("BindingExpected") is string expected&&
+                System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(expected),System.Text.Json.Nodes.JsonNode.Parse(progress));
+            if(spec["blueprintNode"] is { } plan){
+              var proof=System.Text.Json.Nodes.JsonNode.Parse(evidence)!;var check=proof["check"]!;
+              var delta=System.Text.Json.Nodes.JsonNode.Parse(progress)!;var cell=delta["target"]!;
+              return proof["mode"]?.ToString()=="independent-node"&&proof["executed"]?.GetValue<bool>()==false&&
+                proof["compilerIdentity"] is not null&&proof["artifactKey"]?.ToString().Length==64&&
+                proof["assemblySha256"]?.ToString().Length==64&&proof["referenceSha256"]?.ToString().Length==64&&
+                check["definitionHash"]!.ToString()==plan["assignment"]!["definitionHash"]!.ToString()&&
+                check["sourceHash"]!.ToString().Length==64&&check["assignmentHash"]!.ToString()==plan["assignmentHash"]!.ToString()&&
+                check["version"]!.GetValue<long>()==plan["sourceRevision"]!.GetValue<long>()+1&&
+                check["confirmedRevision"]!.GetValue<long>()>0&&check["buildRevision"]!.GetValue<long>()>=check["confirmedRevision"]!.GetValue<long>()&&
+                System.Text.Json.Nodes.JsonNode.DeepEquals(cell["nodePlan"],plan)&&delta["after"] is not null&&
+                System.Linq.Enumerable.All(new[]{"id","field"},key=>check[key]!.ToString()==spec["location"]![key]!.ToString()&&cell[key]!.ToString()==check[key]!.ToString());
+            }
             if(spec["completion"]?.ToString()=="exact confirmed worker group delta"){
               if(!evidence.StartsWith("confirmed:",StringComparison.Ordinal)||!long.TryParse(evidence.Substring(10),out long r)||r<=0)return false;
               var deltas=System.Text.Json.Nodes.JsonNode.Parse(progress)?.AsArray();var targets=spec["workerTargets"]!.AsArray();
@@ -226,7 +292,7 @@ internal static class LocalSupervisionSidecar
         using var identity=WindowsIdentity.GetCurrent();var user=identity.User??throw new IOException("Current owner required");
         if(!Directory.Exists(path))WindowsFixtureFiles.CreatePrivateDirectory(path,user);
         using var handle=WindowsFixtureFiles.Open(path,true,pinDirectory:true);
-        var acl=new DirectoryInfo(path).GetAccessControl();var rules=acl.GetAccessRules(true,true,typeof(SecurityIdentifier));
+        var acl=new DirectoryInfo(WindowsLocalPath.Native(path)).GetAccessControl();var rules=acl.GetAccessRules(true,true,typeof(SecurityIdentifier));
         if(!Equals(acl.GetOwner(typeof(SecurityIdentifier)),user)||!acl.AreAccessRulesProtected||rules.Count!=1||
             rules[0] is not FileSystemAccessRule {AccessControlType:AccessControlType.Allow} rule||!Equals(rule.IdentityReference,user))
             throw new IOException("Private supervision ACL required");

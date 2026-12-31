@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using static DotNetToolEnvironment;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -11,6 +12,18 @@ using System.Text.Json.Nodes;
 // exchanges protocol-1 JSON requests with this executable.
 try
 {
+    if(args is ["--compile-session"])
+    {
+        Console.InputEncoding=Console.OutputEncoding=new UTF8Encoding(false);
+        Target.Session=true;
+        while(Console.ReadLine() is {} line)
+        {
+            var item=JsonNode.Parse(line)?.AsObject()??throw new InvalidDataException("Expected compile request");
+            if(item["operation"]?.ToString() is not ("compile-contract" or "compile-pack" or "fingerprint"))throw new InvalidOperationException("Expected library compilation or identity check");
+            Console.WriteLine(Target.Run(item).ToJsonString());
+        }
+        return 0;
+    }
     var request = JsonNode.Parse(Console.In.ReadToEnd())?.AsObject() ?? throw new InvalidOperationException("Expected a JSON request");
     Console.WriteLine(Target.Run(request).ToJsonString()); return 0;
 }
@@ -21,58 +34,46 @@ catch (Exception ex)
 
 internal static class Target
 {
-    private sealed record Sdk(string DotNet, string Compiler, string[] Framework, string Runtime);
-    private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+    private const string FixedLayout = "dotnet-fixed-application-v1";
     private static string Required(JsonObject request, string key) => request[key]?.GetValue<string>() ?? throw new InvalidOperationException($"Missing {key}");
     private static string[] Strings(JsonObject request, string key) => request[key]?.AsArray().Select(x => x!.GetValue<string>()).ToArray() ?? [];
-    private static Version VersionKey(string path) => Version.TryParse(Path.GetFileName(path), out var value) ? value : new Version(0, 0);
-    private static string Resolve(string path)
-    {
-        var file = new FileInfo(Path.GetFullPath(path)); return file.ResolveLinkTarget(true)?.FullName ?? file.FullName;
-    }
-    private static Sdk FindSdk()
-    {
-        string? executable = Environment.GetEnvironmentVariable("CONFECTORY_DOTNET");
-        if (string.IsNullOrEmpty(executable) && Environment.ProcessPath is string process && Path.GetFileNameWithoutExtension(process) == "dotnet") executable = process;
-        if (string.IsNullOrEmpty(executable))
-        {
-            string filename = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
-            string? rootHint = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-            executable = rootHint is not null && File.Exists(Path.Combine(rootHint, filename)) ? Path.Combine(rootHint, filename) : null;
-            executable ??= (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(p => Path.Combine(p, filename)).FirstOrDefault(File.Exists);
-        }
-        if (string.IsNullOrEmpty(executable) || !File.Exists(executable)) throw new InvalidOperationException("Install the .NET 10 SDK or set CONFECTORY_DOTNET to its dotnet executable");
-        string dotnet = Resolve(executable), root = Path.GetDirectoryName(dotnet)!;
-        string sdkRoot = Path.Combine(root, "sdk");
-        string? sdk = Directory.Exists(sdkRoot) ? Directory.EnumerateDirectories(sdkRoot, "10.*").Where(p => File.Exists(Path.Combine(p, "Roslyn", "bincore", "csc.dll"))).OrderBy(VersionKey).LastOrDefault() : null;
-        if (sdk is null) throw new InvalidOperationException("The target pack requires an installed .NET 10 SDK, not only a runtime");
-        string refsRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref");
-        string? refs = Directory.Exists(refsRoot) ? Directory.EnumerateDirectories(refsRoot, "10.*").OrderBy(VersionKey).LastOrDefault() : null;
-        if (refs is null) throw new InvalidOperationException("The SDK has no .NET 10 reference pack");
-        string[] framework = Directory.GetFiles(Path.Combine(refs, "ref", "net10.0"), "*.dll").Order(StringComparer.Ordinal).ToArray();
-        string runtimeRoot = Path.Combine(root, "shared", "Microsoft.NETCore.App");
-        string? runtime = Directory.Exists(runtimeRoot) ? Directory.EnumerateDirectories(runtimeRoot, "10.*").OrderBy(VersionKey).LastOrDefault() : null;
-        if (framework.Length == 0 || runtime is null) throw new InvalidOperationException("The SDK has no complete .NET 10 references/runtime");
-        return new(dotnet, Path.Combine(sdk, "Roslyn", "bincore", "csc.dll"), framework, runtime);
-    }
-    private static object[] FileHashes(IEnumerable<string> paths) => paths.Select(p => (object)new[] { Path.GetFileName(p), Hash(p) }).ToArray();
     public static JsonObject Run(JsonObject request)
     {
         if (request["protocol"]?.GetValue<int>() != 1) throw new InvalidOperationException("Unsupported target-tool protocol");
         var sdk = FindSdk(); string operation = Required(request, "operation"), mode = request["options"]?["mode"]?.GetValue<string>() ?? "portable";
         if (operation == "fingerprint")
         {
+            var toolchain=Stamp(sdk);
             var identity = new
             {
-                version = 1, compiler = FileHashes(Directory.GetFiles(Path.GetDirectoryName(sdk.Compiler)!, "*.dll").Order(StringComparer.Ordinal)), framework = FileHashes(sdk.Framework),
-                hostBinary = Hash(sdk.DotNet), runtime = new[] { Path.GetFileName(sdk.Runtime), Hash(Path.Combine(sdk.Runtime, "System.Private.CoreLib.dll")) },
-                options = request["options"], flags = "C#12/deterministic/nullable/warnings-as-errors", host = mode == "linux" ? Environment.OSVersion.Platform.ToString() : "portable"
+                toolchain, options = request["options"], flags = "C#12/deterministic/nullable/warnings-as-errors", host = mode == "linux" ? Environment.OSVersion.Platform.ToString() : "portable"
             };
             string fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(identity))).ToLowerInvariant();
-            return JsonSerializer.SerializeToNode(new { protocol = 1, ok = true, fingerprint, sdk = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(sdk.Compiler)))), framework = "net10.0", blueprintProfile = "sync-acyclic-v1", blueprintProfiles = new[]{"sync-acyclic-v1","sync-acyclic-implicit-v1","sync-acyclic-implicit-out-v1","sync-acyclic-locals-v1","sync-acyclic-ref-nodes-v1","sync-acyclic-ref-v1","sync-acyclic-alias-locals-v1","sync-acyclic-nested-v1","sync-acyclic-property-v1","sync-acyclic-methods-v1","sync-acyclic-switch-v1","sync-acyclic-property-set-v1","sync-acyclic-property-ref-v1","async-acyclic-switch-v1"}, compiler = sdk.Compiler, mode, dotnet = sdk.DotNet, linkReuse = "dotnet-relocatable-v1" })!.AsObject();
+            return JsonSerializer.SerializeToNode(new { protocol = 1, ok = true, fingerprint, toolchain, compileSession="json-lines-v1", fingerprintSession="fresh-v1", sdk = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(sdk.Compiler)))), framework = "net10.0", blueprintProfile = "sync-acyclic-v1", blueprintProfiles = new[]{"sync-acyclic-v1","sync-acyclic-implicit-v1","sync-acyclic-implicit-out-v1","sync-acyclic-locals-v1","sync-acyclic-ref-nodes-v1","sync-acyclic-ref-v1","sync-acyclic-alias-locals-v1","sync-acyclic-nested-v1","sync-acyclic-property-v1","sync-acyclic-methods-v1","sync-acyclic-switch-v1","sync-acyclic-property-set-v1","sync-acyclic-property-ref-v1","async-acyclic-switch-v1","frame-dispatch-v1"}, compiler = sdk.Compiler, mode, dotnet = sdk.DotNet, fixedLayout = FixedLayout, linkReuse = "dotnet-relocatable-v1" })!.AsObject();
         }
         if (operation is not ("compile-contract" or "compile-pack" or "link")) throw new InvalidOperationException($"Unknown tool operation {operation}");
         return Compile(request, sdk, mode);
+    }
+    internal static bool Session;
+    private static Dictionary<string,PortableExecutableReference>? framework;
+    // Same generated response, language, diagnostics and refout contract as
+    // the CLI. Only immutable SDK references live across requests. Project
+    // references and syntax trees are local to each library compilation.
+    private static void CompileLibrary(Sdk sdk,string responsePath,string assembly,string reference)
+    {
+        var parsed=CSharpCommandLineParser.Default.Parse(new[]{"@"+responsePath},Environment.CurrentDirectory,null,null);
+        if(parsed.Errors.Any(e=>e.Severity==DiagnosticSeverity.Error)||parsed.CompilationOptions.OutputKind!=OutputKind.DynamicallyLinkedLibrary||
+            parsed.OutputRefFilePath!=reference||parsed.OutputFileName!=Path.GetFileName(assembly))
+            throw new InvalidDataException("Invalid compiler response: "+string.Join("\n",parsed.Errors));
+        framework??=sdk.Framework.ToDictionary(p=>p,p=>MetadataReference.CreateFromFile(p),StringComparer.Ordinal);
+        var refs=parsed.MetadataReferences.Select(r=>framework.TryGetValue(r.Reference,out var shared)
+            ?shared:MetadataReference.CreateFromFile(r.Reference,r.Properties));
+        var trees=parsed.SourceFiles.Select(f=>CSharpSyntaxTree.ParseText(File.ReadAllText(f.Path),parsed.ParseOptions,f.Path,Encoding.UTF8));
+        var library=CSharpCompilation.Create(parsed.CompilationName,trees,refs,parsed.CompilationOptions);
+        using var output=new FileStream(assembly,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        using var metadata=new FileStream(reference,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        var emitted=library.Emit(output,metadataPEStream:metadata,options:parsed.EmitOptions.WithIncludePrivateMembers(false));
+        if(!emitted.Success)throw new InvalidOperationException(string.Join("\n",emitted.Diagnostics.Where(e=>e.Severity==DiagnosticSeverity.Error)));
     }
     private static JsonObject Compile(JsonObject request, Sdk sdk, string mode)
     {
@@ -111,6 +112,38 @@ internal static class Target
         if (!final) compilerArguments.Add("-refout:" + reference);
         foreach (string path in sdk.Framework.Concat(references)) compilerArguments.Add("-reference:" + path);
         foreach (string source in Strings(request, "sources")) compilerArguments.Add(source);
+        // A fixed link includes the exact public object data inside the app as
+        // well as the usual public sidecar. Keep the original modular ABI.
+        bool bake = request["fixedLayout"] is not null;
+        string? resourceBase = null;
+        if (bake)
+        {
+            if (!final || request["fixedLayout"]!.ToString() != FixedLayout || references.Length != 0)
+                throw new InvalidOperationException("A fixed link requires all pack definitions as source");
+            var catalog = request["resources"]!.AsArray().Single(r => r?["name"]?.ToString() == "public-linkage.json");
+            string path = Path.GetFullPath(catalog!["path"]!.GetValue<string>());
+            if (path != Path.Combine(output, "sources", "public-linkage.json"))
+                throw new InvalidOperationException("Missing fixed catalog in the approved link input");
+            // The hash-named link directory can exceed the Windows process
+            // working-directory limit. Keep it out of CreateProcess. Roslyn
+            // treats commas as resource delimiters even inside a quoted arg.
+            string resource = path;
+            if (path.Contains(','))
+            {
+                resource = Path.GetRelativePath(Environment.CurrentDirectory, path);
+                if (resource.Contains(','))
+                {
+                    // A separate target pack can be outside the comma-bearing
+                    // tree. Use only the necessary ancestor as the base.
+                    int split = path.IndexOf(Path.DirectorySeparatorChar, path.LastIndexOf(','));
+                    resourceBase = path[..split];
+                    resource = path[(split + 1)..];
+                }
+                if (Path.GetFullPath(resource, resourceBase ?? Environment.CurrentDirectory) != path)
+                    throw new InvalidOperationException("Fixed catalog resource path differs");
+            }
+            compilerArguments.Add("-resource:" + resource + ",public-linkage.json");
+        }
         // Unlike the legacy public catalogue sidecar, this optional generated
         // read model is authenticated by being part of the linked application.
         // A path that cannot be represented in Roslyn's resource argument
@@ -137,18 +170,24 @@ internal static class Target
         try
         {
             File.WriteAllLines(responsePath, compilerArguments.Select(QuoteResponse), new UTF8Encoding(false));
-            var start = new ProcessStartInfo(sdk.DotNet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            if(Session)CompileLibrary(sdk,responsePath,assembly,reference);
+            else
+            {
+            var start = new ProcessStartInfo(sdk.DotNet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+            if (resourceBase is not null) start.WorkingDirectory = resourceBase;
             start.ArgumentList.Add(sdk.Compiler); start.ArgumentList.Add("-noconfig"); start.ArgumentList.Add("@" + responsePath);
             using var compiler = Process.Start(start) ?? throw new IOException("Could not start C# compiler");
             var stdout = compiler.StandardOutput.ReadToEndAsync(); var stderr = compiler.StandardError.ReadToEndAsync();
             if (!compiler.WaitForExit(90_000)) { compiler.Kill(true); compiler.WaitForExit(); throw new TimeoutException("C# compilation exceeded 90s"); }
             string compilerOutput = stdout.GetAwaiter().GetResult(), compilerError = stderr.GetAwaiter().GetResult();
             if (compiler.ExitCode != 0) throw new InvalidOperationException(compilerOutput.Trim() + "\n" + compilerError.Trim());
+            }
         }
         finally { if (File.Exists(responsePath)) File.Delete(responsePath); }
         var artifacts = new JsonObject();
         if (final) artifacts["application"] = assembly; else { artifacts["assembly"] = assembly; artifacts["reference"] = reference; }
         var result = new JsonObject { ["protocol"] = 1, ["ok"] = true, ["artifacts"] = artifacts, ["compilerTransport"] = new JsonObject { ["mode"] = "response-file", ["arguments"] = compilerArguments.Count, ["frameworkReferences"] = sdk.Framework.Length, ["projectReferences"] = references.Length, ["sources"] = Strings(request,"sources").Length, ["expandedCommandCharacters"] = expandedCharacters, ["launchCommandCharacters"] = launchCharacters, ["responseRemoved"] = !File.Exists(responsePath) } };
+        if (bake) result["fixedLayout"] = FixedLayout;
         if (!final) return result;
         foreach (string dependency in references)
         {

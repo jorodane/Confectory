@@ -1,0 +1,1 @@
+function Confectory.RunSurface::PresentWords (string owner,int width,int height,int[] rgba,string layoutHash,long basis) -> long { provide Confectory.RunSurface::PresentWords with Confectory.RunSurface::PresentWordsBody; }

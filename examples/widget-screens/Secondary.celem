@@ -1,0 +1,12 @@
+object Sample.Screens::Secondary {
+  use schema Confectory.UIOrder::PressedBinding;
+  data Button = Sample.Screens::Back;
+  data KeyCode = "Space";
+  data Sound = "";
+  data Volume = 100;
+  data TrimStartSample = 0;
+  data TrimEndSample = 0;
+  data Loop = false;
+  data StandardCaptions = "";
+  data ClosedCaptions = "";
+}

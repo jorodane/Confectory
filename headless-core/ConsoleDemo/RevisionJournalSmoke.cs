@@ -67,6 +67,47 @@ internal static class RevisionJournalSmoke
             journal.Commit(Guid.NewGuid(),"writer",changes);
             if(applied!=1||journal.Revision!=1)throw new Exception("Valid retry did not update observer");
         }
-        Console.WriteLine("PASS compound transaction validation, durable group recovery, idempotent retry, applied index callback and atomic frame limit");
+        // Journal dependencies remain state-backed by default. Only a host
+        // proof for an exact absent, version-zero target may substitute; a
+        // materialized value always uses its actual version.
+        string virtualPath=Path.Combine(directory,"worker-virtual-dependency.journal");
+        RevisionTarget icon=new(parent.ObjectId,"Icon"),unknown=new(parent.ObjectId,"Unknown");
+        bool Virtual(RevisionCommit commit,RevisionWorkerDependency dependency)=>
+            commit.Changes is [var change]&&change.Target==parent&&!change.Value.GetBoolean()&&
+            dependency.Target==icon&&dependency.Version==0;
+        RevisionWorkerOrigin Worker(RevisionTarget target,long version)=>new("task",Guid.NewGuid().ToString("N"),"helper",Guid.NewGuid().ToString("N"),Dependencies:[new(target,version)]);
+        void Refuse(RevisionJournal journal,FileStream file,long revision,RevisionWorkerOrigin origin)
+        {
+            long before=file.Length;
+            try{journal.Commit(Guid.NewGuid(),"owner",[new(parent,journal.Get(parent).Version,removed)],origin);throw new Exception("Invalid Worker dependency accepted");}
+            catch(InvalidOperationException){}
+            if(file.Length!=before||journal.Revision!=revision||journal.IsUncertain)throw new Exception("Rejected Worker dependency changed journal");
+        }
+        using(var file=new FileStream(virtualPath,FileMode.CreateNew,FileAccess.ReadWrite))
+        {
+            var journal=new RevisionJournal(file,true,"virtual-worker-smoke",initial,Valid,()=>{},
+                createTarget:(target,value)=>target==icon&&Valid(target,value),validateUnmaterializedWorkerDependency:Virtual);
+            Refuse(journal,file,0,Worker(unknown,0));Refuse(journal,file,0,Worker(icon,1));
+            journal.Commit(Guid.NewGuid(),"owner",[new(parent,1,removed)],Worker(icon,0));
+            if(journal.Contains(icon)||journal.Revision!=1)throw new Exception("Virtual dependency created an extra write");
+            journal.Commit(Guid.NewGuid(),"owner",[new(parent,2,JsonSerializer.SerializeToElement(true))]);
+            journal.Commit(Guid.NewGuid(),"owner",[new(icon,0,JsonSerializer.SerializeToElement(true))]);
+            Refuse(journal,file,3,Worker(icon,0));
+            journal.Commit(Guid.NewGuid(),"owner",[new(parent,3,removed)],Worker(icon,1));
+        }
+        using(var file=new FileStream(virtualPath,FileMode.Open,FileAccess.ReadWrite))
+        {
+            var journal=new RevisionJournal(file,false,"virtual-worker-smoke",initial,Valid,()=>{},
+                createTarget:(target,value)=>target==icon&&Valid(target,value),validateUnmaterializedWorkerDependency:Virtual);
+            if(journal.Revision!=4||journal.Get(parent).Value.GetBoolean()||journal.Get(icon).Version!=1)throw new Exception("Exact Worker dependency replay differs");
+        }
+        using(var file=new FileStream(virtualPath,FileMode.Open,FileAccess.ReadWrite))
+        {
+            long before=file.Length;
+            try{_=new RevisionJournal(file,false,"virtual-worker-smoke",initial,Valid,()=>{});throw new Exception("Unproved virtual dependency replay accepted");}
+            catch(InvalidDataException){}
+            if(file.Length!=before)throw new Exception("Refused replay changed existing journal");
+        }
+        Console.WriteLine("PASS compound transaction validation, durable group recovery, idempotent retry, applied index callback and atomic frame limit; exact virtual Worker dependency, default/unknown/stale refusal and materialized-version replay");
     }
 }

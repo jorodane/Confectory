@@ -15,8 +15,8 @@ internal static class AgentOfflineProbe
     internal sealed record Result(string State,string Detail,string? Version=null,bool FixtureProtocol=false);
     internal sealed class CleanupUncertainException() : IOException("Owned offline process cleanup uncertain");
     static readonly HashSet<string> TurnModes=new(["ready","turn-denied-target","turn-denied-tool","turn-invalid-draft","turn-slow","turn-hang"],StringComparer.Ordinal);
-    static readonly HashSet<string> FixtureModes=new(TurnModes.Concat(["mcp-enabled","unsupported-version","hang","bad-protocol"]),StringComparer.Ordinal);
-    internal static bool AuthFixture(Installation item)=>item.FixtureMode is { } mode&&TurnModes.Contains(mode);
+    static readonly HashSet<string> FixtureModes=new(TurnModes.Concat(["helper-chat","mcp-enabled","unsupported-version","hang","bad-protocol"]),StringComparer.Ordinal);
+    internal static bool AuthFixture(Installation item)=>item.FixtureMode is { } mode&&(mode=="helper-chat"||TurnModes.Contains(mode));
     static bool Hash(string? value)=>value is {Length:64}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     static bool Unlinked(string path)
     {
@@ -41,7 +41,15 @@ internal static class AgentOfflineProbe
         else if(!string.Equals(Path.GetFileName(path),OperatingSystem.IsWindows()?"codex.exe":"codex",OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal))
             throw new InvalidDataException("Explicit native Codex executable required");
     }
-    static FileStream Open(Installation item)
+    internal static FileStream Open(Installation item)=>Open(item,true,out _);
+    internal static Installation Identify(string id,string label,string path)
+    {
+        var selected=new Installation(id,label,path,new string('0',64));
+        Validate(selected);
+        using var pin=Open(selected,false,out string hash);
+        return selected with{Sha256=hash};
+    }
+    static FileStream Open(Installation item,bool compare,out string hash)
     {
         if(!Unlinked(item.Executable))throw new IOException("Installation path unavailable");
         // Windows sharing denies cooperating replacement/writes while checked;
@@ -49,7 +57,9 @@ internal static class AgentOfflineProbe
         var stream=new FileStream(item.Executable,FileMode.Open,FileAccess.Read,FileShare.Read);
         try
         {
-            if(stream.Length is <=0 or >536870912||Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()!=item.Sha256||!Unlinked(item.Executable))
+            if(stream.Length is <=0 or >536870912)throw new IOException("Invalid installation size");
+            hash=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            if(compare&&hash!=item.Sha256||!Unlinked(item.Executable))
                 throw new IOException("Installation bytes changed");
             if(item.FixtureMode is null&&OperatingSystem.IsLinux()&&(File.GetUnixFileMode(item.Executable)&(UnixFileMode.UserExecute|UnixFileMode.GroupExecute|UnixFileMode.OtherExecute))==0)
                 throw new IOException("Installation is not executable");
@@ -135,7 +145,8 @@ internal static class AgentOfflineProbe
             string home=Path.Combine(work,"empty-home");Directory.CreateDirectory(home);
             string version=await Run(item,work,home,"--version",async(process,ct)=>await ReadBounded(process.StandardOutput,ct),token);
             if(version!="codex-cli "+AgentConnectionDeclarations.SupportedCodexVersion)
-                return new("unsupported-version","Installed version does not match the recorded supported profile");
+                return new("unsupported-version","Installed version does not match the recorded supported profile",
+                    System.Text.RegularExpressions.Regex.Match(version,@"\Acodex-cli ([0-9][0-9A-Za-z.+-]{0,63})\z").Groups[1].Value);
             using(var current=Open(item)){}
             if(item.FixtureMode is null)
                 return new("installation-compatible","Version only; account, model, app-server policy, MCP and live authorization are not checked",AgentConnectionDeclarations.SupportedCodexVersion);
@@ -280,7 +291,11 @@ internal static class AgentOfflineProbe
             return result;
         }
         catch(CleanupUncertainException){uncertain=true;throw;}
-        catch(OperationCanceledException){throw new InvalidOperationException("Owned fixture turn interrupted or timed out");}
+        catch(OperationCanceledException)
+        {
+            throw new InvalidOperationException(token.IsCancellationRequested?
+                "Owned fixture turn cancelled or access withdrawn":"Owned fixture turn timed out");
+        }
         catch(Exception error) when(error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException or System.ComponentModel.Win32Exception or TimeoutException or BuildError)
         {throw new InvalidOperationException("Owned fixture turn refused");}
         finally
@@ -307,7 +322,7 @@ internal static class AgentOfflineProbe
             if(doc["method"]?.ToString()!=method)throw new InvalidDataException("Unexpected offline method");
             return doc;
         }
-        if(action=="auth"&&TurnModes.Contains(mode))
+        if(action=="auth"&&(mode=="helper-chat"||TurnModes.Contains(mode)))
         {
             var begin=await Next("account/login/start");
             if(begin["params"]?["type"]?.ToString()!="fixture-device")throw new InvalidDataException("Only synthetic device exchange");

@@ -35,9 +35,17 @@ public sealed partial class LegacyWorkspace : IDisposable
 
     public static LegacySnapshot InspectSource(string source) => LegacyRead.Inspect(source);
 
-    public LegacyWorkspace(string source, string workspace)
+    private readonly LegacyRead? actionSource;
+    public LegacyWorkspace(string source, string workspace) : this(new LegacyRead(source), workspace, null) { }
+
+    internal LegacyWorkspace(LegacyRead observed, string workspace, ActionUnits? units)
     {
-        var observed = new LegacyRead(source);
+        if (units is not null)
+        {
+            observed.RequireActionSource(units.ReadApproved);
+            actionSource = observed;
+            PrivateUnits = units;
+        }
         if (observed.Registry is null) throw new InvalidOperationException("Standalone pack inspection only; select a ProjectPack for edits");
         root = PackPaths.Resolve(workspace);
         foreach (var pack in observed.Snapshot.Packs)
@@ -58,6 +66,7 @@ public sealed partial class LegacyWorkspace : IDisposable
         {
             if (File.Exists(statePath))
             {
+                if (actionSource is not null) throw new IOException("Fresh private workspace required");
                 byte[] bytes = File.ReadAllBytes(statePath);
                 state = JsonSerializer.Deserialize<OverlayState>(bytes) ?? throw new InvalidDataException("Missing legacy workspace");
                 persistedHash = JsonData.HashBytes(bytes);
@@ -92,7 +101,14 @@ public sealed partial class LegacyWorkspace : IDisposable
         RequireUnlinked(statePath);
         if (persistedHash is not null && JsonData.HashBytes(File.ReadAllBytes(statePath)) != persistedHash)
             throw new IOException("Workspace changed outside this session; input retained");
-        var read = new LegacyRead(state.Source, state.Edits);
+        if (actionSource is not null)
+        {
+            if (state.Edits.Count != 0 || state.Source != actionSource.Source)
+                throw new IOException("Private source overlays are not permitted");
+            actionSource.Registry!.ValidateExactRegistration();
+            actionSource.VerifySources();
+        }
+        var read = actionSource ?? new LegacyRead(state.Source, state.Edits);
         if (read.Snapshot.SourceDigest != state.BaseDigest)
             throw new IOException("Source changed since workspace creation; input retained");
         LegacyScalarEdit.VerifyEdits(read, state.Edits);

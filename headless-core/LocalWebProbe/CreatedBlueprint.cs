@@ -8,7 +8,7 @@ using Confectory.Core;
 internal sealed record CreatedBlueprint(JsonObject Graph,string DefinitionHash)
 {
     public const string Node="result";
-    public static CreatedBlueprint Create(string featureSource,string implementationSource,string recordFile)
+    public static CreatedBlueprint Create(string featureSource,string implementationSource,string recordFile,string bodyTarget="common",FunctionCreation.Composition? chain=null)
     {
         var feature=new Parser(featureSource,"<created-blueprint-feature>").ParseElement();
         var implementation=new Parser(implementationSource,"<created-blueprint-implementation>").ParseElement();
@@ -44,13 +44,19 @@ internal sealed record CreatedBlueprint(JsonObject Graph,string DefinitionHash)
                 ["arguments"]=new JsonObject{["value"]=new JsonObject{["node"]=Node,["output"]=parameter.Name}}
             });
         }
+        chain?.Populate(graph);
+        // Node definitions alone do not validate the execution graph. For
+        // writable locals ask the core to check dominance and iteration
+        // boundaries before admitting a proposal. Only the terminal code
+        // record is still pending at this point. Describe also returns hashes.
+        bool validateFlow=chain?.Layout?.HasAssignments==true;
         var definitions=FeatureBlueprint.Execute(new JsonObject
         {
-            ["operation"]="featureBlueprintNodes",["featureSource"]=featureSource,["graph"]=graph.DeepClone(),
-            ["featureContracts"]=new JsonObject(),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
-            ["bodyTarget"]="common"
+            ["operation"]=validateFlow?"featureBlueprintDescribe":"featureBlueprintNodes",["featureSource"]=featureSource,["graph"]=graph.DeepClone(),
+            ["featureContracts"]=chain==null?new JsonObject():JsonSerializer.SerializeToNode(chain.Contracts),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
+            ["bodyTarget"]=bodyTarget
         });
-        if(definitions["state"]?.ToString()!="node-definitions"||definitions["nodes"] is not JsonArray nodes||
+        if(definitions["state"]?.ToString()!=(validateFlow?"needs-implementation":"node-definitions")||definitions["nodes"] is not JsonArray nodes||
             nodes.SingleOrDefault(node=>node?["id"]?.ToString()==Node)?["definitionHash"]?.GetValue<string>() is not { } hash)
             throw new InvalidDataException("Initial native Blueprint could not be admitted");
         return new(graph,hash);

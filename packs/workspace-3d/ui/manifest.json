@@ -1,7 +1,7 @@
 {
   "UPSTREAM.json": {
-    "size": 1279,
-    "sha256": "9453b07cd092ab01e583c29e28f037bf0b238130933045c9ad07181e9e0f36aa",
+    "size": 4682,
+    "sha256": "a5e67cd0d89c1d8b0e74a7fbab3d16dbaa821d39b90d39e51a52314e1827a247",
     "mime": "application/json"
   },
   "adapter.js": {
@@ -10,8 +10,8 @@
     "mime": "text/javascript"
   },
   "arrangement.js": {
-    "size": 376,
-    "sha256": "d46f8723ebb4e2160b9fe90b1377ee16c2c2b47a6274bc90c172fb6107f7560b",
+    "size": 3459,
+    "sha256": "1e8431c8b77c4a1175eca314cb0c93b437f09958dbc9e40cacddf1cb187e011e",
     "mime": "text/javascript"
   },
   "assets/three.module-0.160.1.js": {
@@ -19,39 +19,64 @@
     "sha256": "3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6",
     "mime": "text/javascript"
   },
-  "office-actors.js": {
-    "size": 28092,
-    "sha256": "a0d6a1baafcde5b60227fcbcc6c2ed35f5d73ee63c104106debbc16816132c20",
+  "finder.js": {
+    "size": 2918,
+    "sha256": "84b08aebb1bd0d961dcaa03fafe77e4cd5ae9818baf53e6ed1ad2dc571b9f1d6",
     "mime": "text/javascript"
   },
+  "office-actors.js": {
+    "size": 28215,
+    "sha256": "15bc95ba2a2eeb2b149b49fb575d1992f799c54555d29178e71fa85aec1e7bdb",
+    "mime": "text/javascript"
+  },
+  "office-furniture-model.js": {
+    "mime": "text/javascript",
+    "size": 10168,
+    "sha256": "77f6099281c6d8512a148c2feccf0d3070c02e1cf14856b29ac6f9721f9d9bbb"
+  },
+  "office-furniture.js": {
+    "mime": "text/javascript",
+    "size": 31561,
+    "sha256": "3bb64d2ed1f4daae3ab8dead5d7a123971bd15b117a81089dc8d20c1a0f12d6b"
+  },
   "office-world.js": {
-    "size": 74845,
-    "sha256": "b3e3385313136ee43fbec06a336247ea01a89f9d30183ddb3e4aefa1ef74d81d",
+    "size": 74982,
+    "sha256": "5f3026f5380a5b16cbf7aea6d884484ef2dcc353d3837544f740a15736942cfb",
     "mime": "text/javascript"
   },
   "office.css": {
-    "size": 40386,
-    "sha256": "7683159c8fa1cafe436ea5d6f19f48409c60e1c4d44ad49b1914645f1afaaac1",
+    "size": 59541,
+    "sha256": "7dd13e5d0b2991f629c87b33dad73c363f5e775b21a1c1a689a9ca1a4fc9aa73",
     "mime": "text/css"
   },
   "office.js": {
-    "size": 168097,
-    "sha256": "4209da42eab67860ddabe47fd71ebae6b27c53dfc47767f925bce9374da1eea3",
+    "size": 189718,
+    "sha256": "d3d10d7f9b9fe50754cccb64598469c6584b6a6844f9d8b98092441e007f6da9",
     "mime": "text/javascript"
   },
+  "voxel-character-model.js": {
+    "mime": "text/javascript",
+    "size": 16058,
+    "sha256": "0e94f48a5bc140d567a983e0a916a4630a04f1379cbc2ecc644e314f5fca114d"
+  },
   "voxel-character.js": {
-    "size": 28602,
-    "sha256": "089591c160cc5d2dcebb586fc747f1148f223a9eadf446070e1c0f02d6bbfd9b",
+    "size": 65911,
+    "sha256": "64cc69d8bc7ac7dbc2b27e4733cd6c362b15937d2e57b2608db2a73c1ea67bee",
     "mime": "text/javascript"
+  },
+  "voxel-grid.js": {
+    "mime": "text/javascript",
+    "size": 1522,
+    "sha256": "d8af51089235a9c5e9b47cca9b0310b4886d7cd9d90194936b37aba37c1654cd"
+  },
+  "wardrobe.js": {
+    "mime": "text/javascript",
+    "size": 28965,
+    "sha256": "e5b79ed116b176b8dd633d32345a7a493762859ddb9af695823e0f38b812193a"
   },
   "workers.js": {
     "size": 4269,
     "sha256": "ec8eb18707208e996fb5c5d485acf9d0380bd5560819a65b05aca36c1721f873",
-    "mime": "text/javascript"
-  },
-  "finder.js": {
-    "size": 2892,
-    "sha256": "295fb263714e7004d305d14cd47029c4599b42bc4b8b6e819550830399169838",
     "mime": "text/javascript"
   }
 }

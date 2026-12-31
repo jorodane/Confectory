@@ -11,12 +11,30 @@ public static class BlueprintAsync
     public const string Metadata = "blueprintAsync";
     public const string Profile = "async-acyclic-switch-v1", Generator = "feature-blueprint-source-v15-async";
     public static bool Has(Element function) => function.Values.ContainsKey(Metadata);
+    // Version 2 is an explicit assertion by the pack that its work can
+    // outlive a frame and requires no thread-affine imports. Version 1 is
+    // deliberately not a frame-capable or a cancellable contract.
+    public static string? Frame(Element fn)=>Read(fn)?["frame"]?.GetValue<string>();
+    public static bool Cooperative(Element fn)=>Frame(fn)=="cooperative";
+    public static string CancelInterface(string id)=>"global::Confectory.Contracts."+Generation.Symbol(id)+".ICancellableInvoke";
+    public const string Token="__frameCancellation";
+    public static string WithToken(string parameters)=>"global::System.Threading.CancellationToken "+Token+(parameters.Length==0?"":", "+parameters);
+    public static string WithArgument(string token,string arguments)=>token+(arguments.Length==0?"":", "+arguments);
     public static JsonObject? Read(Element function)
     {
         if (!function.Values.TryGetValue(Metadata, out var value)) return null;
         if (function.Kind != "function" || function.Parent is not null || function.Signature is not { } signature || signature.Args.Any(p => p.Mode is not (null or "out")))
             throw new ArgumentException("Explicit direct async contracts cannot take ref inputs; retain the source and change the input explicitly");
-        if (value.Value.ValueKind != JsonValueKind.String || JsonNode.Parse(value.Value.GetString()!) is not JsonObject document || document.Count != 2 || document.Any(p => p.Key is not ("schema" or "completion")) || document["schema"]?.GetValue<int>() != 1 || document["completion"] is not JsonValue id || !id.TryGetValue<string>(out var completion) || completion.Length > 128 || completion == "none" || !Regex.IsMatch(completion, @"\A[A-Za-z_][A-Za-z_0-9.-]*\z"))
+        if (value.Value.ValueKind != JsonValueKind.String || JsonNode.Parse(value.Value.GetString()!) is not JsonObject document || !(
+                document.Count==2 && document["schema"]?.GetValue<int>()==1 ||
+                (document.Count==3 && document["schema"]?.GetValue<int>()==2 ||
+                 document.Count==4 && document["schema"]?.GetValue<int>()==3 &&
+                 document["intervalInputs"] is JsonArray {Count:>0} gaps &&
+                 gaps.All(n=>n is JsonValue input && input.TryGetValue<string>(out var name)&&
+                    signature.Args.Any(a=>a.Mode==null&&a.Type=="int"&&a.Name==name)) &&
+                 gaps.Select(n=>n!.ToString()).Distinct(StringComparer.Ordinal).Count()==gaps.Count) &&
+                document["frame"]?.GetValue<string>() is "completion" or "cooperative" &&
+                signature.Args.All(p=>p.Name!=Token)) || document["completion"] is not JsonValue id || !id.TryGetValue<string>(out var completion) || completion.Length > 128 || completion == "none" || !Regex.IsMatch(completion, @"\A[A-Za-z_][A-Za-z_0-9.-]*\z"))
             throw new ArgumentException("Versioned async contract and stable completion ID required");
         if (BlueprintExecutionBranches.Read(function).Any(row => row!["id"]?.ToString() == completion || row["name"]?.ToString() == "완료 시"))
             throw new ArgumentException("Preserve result branches and distinguish them from async completion before conversion");
@@ -47,6 +65,7 @@ public static class BlueprintAsync
         var signature = function.Signature!;
         string fields = string.Join("\n", signature.Args.Where(p => p.IsOut).Select(p => "public " + p.Type + " " + p.Name + " { get; set; } = default!;"));
         string native = signature.Return == "void" ? "" : "public " + signature.Return + " " + ReturnName(signature) + " { get; set; } = default!;\n";
-        return "public sealed class " + ResultName(signature) + " {\npublic " + BlueprintExecutionBranches.Result(function.Id) + " " + BranchName(signature) + " { get; set; } = default!;\n" + native + fields + "\n}\npublic interface IAsyncInvoke : IInvoke { global::System.Threading.Tasks.Task<" + ResultName(signature) + "> InvokeAsync(" + InputParameters(signature) + "); }\n";
+        string cancellation=Cooperative(function)?"public interface ICancellableInvoke : IAsyncInvoke { global::System.Threading.Tasks.Task<"+ResultName(signature)+"> InvokeAsync("+WithToken(InputParameters(signature))+"); }\n":"";
+        return "public sealed class " + ResultName(signature) + " {\npublic " + BlueprintExecutionBranches.Result(function.Id) + " " + BranchName(signature) + " { get; set; } = default!;\n" + native + fields + "\n}\npublic interface IAsyncInvoke : IInvoke { global::System.Threading.Tasks.Task<" + ResultName(signature) + "> InvokeAsync(" + InputParameters(signature) + "); }\n"+cancellation;
     }
 }

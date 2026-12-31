@@ -1,0 +1,5 @@
+object Sample.Screens::SentenceTools {
+  value editorContextMenu = true;
+  value editorName = "문장 구성";
+  provide Confectory.Language::Format with Confectory.Language::FormatBody;
+}

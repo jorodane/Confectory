@@ -1,0 +1,5 @@
+pack Confectory.RuntimeCheckpoint version "0.1.0" {
+standalone false;
+dependency Confectory.FileStream version "0.1.0";
+element Access function "Access.celem"; element AccessBody implementation "AccessBody.celem";
+}

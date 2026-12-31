@@ -1,0 +1,4 @@
+implementation Confectory.RunAudio::DecodeRegionBody for Confectory.RunAudio::DecodeRegion (string wave,string sha256,int volume,int first,int end) -> string {
+  import Confectory.RunAudio::DecodeWave as Decode (string,string,int) -> string;
+  body common "DecodeRegion.csbody";
+}

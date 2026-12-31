@@ -1101,8 +1101,15 @@ Native Windows runtime is unverified.
   reconnect within lease with parked project draft and fenced prior
   session, durable identity and host-only archive after restart,
   project confirmed journal unchanged by chat and original bytes
-  unchanged. Physical LAN/native Windows runtime are separate gates.
-
+  unchanged. The participant port refuses the project and the console
+  refuses invitations until creator unlock on each start. A redeemed
+  invitation and an unused pre-restart invitation both fail. A scoped
+  TLS viewer sees the selected object's deltas without chat or write
+  rights. Holding both clients' outgoing votes proves two disjoint
+  proposals can be outstanding with no submitted values or journal
+  advance. Releasing both yields one commit per field. A closed TLS
+  draft can rebut the next overlapping proposal without losing either
+  input. The two confirmed values survive restart.
 
 - `local-supervision`: actual host browser owner-only participant
   roster and durable role audit, no credential digests; separately
@@ -1172,6 +1179,16 @@ Native Windows runtime is unverified.
   No actual installed external provider, account, model or network
   request is tested or authorized.
 
+- `agent-reconnect` opens Home without a project. It exercises saved
+  profile selection and the provider selector independently. After a
+  missing installation, incompatible version or Cancel, returning to
+  Codex must restore the method, installation, failure reason and
+  ability to retry with fresh offline approval. Two cancelled checks
+  precede successful owned protocol verification. The test also checks
+  unsaved model retention, exact request counts and no login. The
+  secondary profile uses the local deterministic fixture. Claude Code
+  is a profile label only. There is no Claude adapter in this catalog.
+
 - `agent-authorization`: owned fixture synthetic device authentication;
   missing approval, unverified installation and forged challenge refused;
   current authentication reuses prior consent; project binding separate
@@ -1191,7 +1208,11 @@ Native Windows runtime is unverified.
   refusal, current confirmed value despite local unsaved draft,
   single in-flight operation, same-target confirmed change makes
   result stale but disjoint Save survives, explicit cancel and scope
-  revoke, bounded timeout and guest denial. No candidate is a Worker
+  revoke, bounded timeout and guest denial. Replaying the first browser
+  cancel during a new turn with the same grant must return 409 and
+  preserve that turn's output. Switching provider disables the previous
+  read and draft controls. Restoring the saved profile or explicitly
+  retrying after timeout reuses its current scope. No candidate is a Worker
   task/receipt or persistent commit; human Save remains direct, both
   original files and unrelated confirmed data remain intact.
 
@@ -1234,8 +1255,15 @@ and hidden-reply unread routing, compact typed Worker review selection
 without a commit, per-Helper draft preservation, project-specific
 participant profile, peer chat unread across navigation, and
 Logs-independent chat draft/open state. The AI-free project and both
-original source trees stay unchanged. `global-helper` prepares through
-the same native keyboard path and still requires a separate approval.
+original source trees stay unchanged. `global-helper` uses Enter and
+the Send button for one-action conversation within the checked profile.
+It covers the common-memory confirmation, changed profile rejection
+and preservation of a newer identical draft. `agent-turns` counts the
+two turn requests when reusing a current read grant. `agent-connections`
+counts two project Send commands without additional approval. Set
+`CONFECTORY_TEST_AGENT_LEASE=1` for that section to additionally wait
+for real ten-minute expiry with both conversations open, checking
+dispatch refusal and retention of both inputs.
 The existing supervision/Worker/chat scenarios continue exercising
 native authority, persistence, review and project isolation.
 
@@ -1347,6 +1375,27 @@ mixed/overlapping structural transactions remain unsupported.
   observer denial, actual renderer fallback when WebGL is unavailable,
   original bytes and ordinary Save journal unchanged except intended
   edits. No Windows runtime, physical device or general renderer claim.
+- `workspace-wardrobe`: Home with real local supervision and a private
+  browser profile. Compares the approved Three.js scene and preview
+  geometry for distinct Helper IDs under duplicate labels. Exercises
+  slot-scoped search, duplicate labels, arrow and Tab traversal, focus
+  restoration, empty and withdrawn results, Chromium CDP composition
+  and synthetic cancel events (no hardware or OS IME claim),
+  private voxel authoring from a template and from a fitted part,
+  unchanged original geometry, same-name independent IDs, editor undo
+  and redo, per-Helper multi-slot fitting history, reset, keyboard undo,
+  redo branch invalidation, stale redo rejection, preview joint poses,
+  classic/slim arm offsets and skin/eye vertex colors after a body-only change,
+  v923 item download and file input (Chromium chooser via CDP), invalid file
+  rejection, re-export, cancellation and same-name import with a fresh ID,
+  private original edit with two saved wearers, changed head vertex colors,
+  unchanged outfit links, stale wearer and library rejection, fitting history,
+  fitted character file export/import, foreign ID isolation, missing reference,
+  atomic outfit and new parts on quota failure and restart,
+  separate library and outfit saves, cancellation, observation
+  withdrawal, host and browser restart, re-equipping, stale storage
+  and missing references. No account changes,
+  network sharing or updates to the project's confirmed data.
 - `local-supervision`: actual admitted native Worker task GUID and
   status projected into the original display pack; no invented activity
   or private helper memory transmitted.
@@ -1358,6 +1407,16 @@ mixed/overlapping structural transactions remain unsupported.
 
 ### Private Workspace3D arrangement and mixed native grouped plan extension
 
+- `workspace-3d`: Home read-only seat panel, same-name furniture, live placement
+  identity and transformed direction across turn, removal, room move, undo and restart.
+- `workspace-3d`: Home fixed seat selection, seated pose and arrow projected
+  into room space, live support feedback, preview isolation and cold reopen.
+- `workspace-3d`: Home bench and chair voxel edits, fixed seat attachments observed
+  across pending edits, cancellation, conflicts, Undo/Redo, save and cold restore.
+- `workspace-3d`: Home plant, long planter and café table edits, rotated placement,
+  radial reopening, cancellation, prototype and placement collisions, Undo/Redo and cold restore.
+- `workspace-3d`: Home wall clock and fountain prototype sampling, voxel edit,
+  collision refusal, cancellation, private checkpoint and cold restore.
 - `workspace-3d`: actual original furniture catalog and pointer placement,
   provisional geometry excluded from checkpoint, native Undo/Redo,
   cancel and confirm, injected browser storage refusal with retry,
@@ -1493,6 +1552,25 @@ never controls the color. No fixture-injected production incident.
   data. Linux ordinary Save syscall audit; not a native Windows
   execution or generic property structural editor.
 
+- `native-property-schema-migration`: actual captured direct primitive
+  schema with exact local consumers and native ObjectModel property
+  graphs, atomic schema add/rename/remove/archive restore with current
+  native descriptor and referenced node hash migration. Target-only
+  consent includes closed graph drafts. The current edited topology,
+  route identities and exact archived receiver/selection receipts are
+  revalidated without losing Undo. A live or archived property field cannot
+  be removed. Exact graph/authoring records and latest values preserved;
+  source-offline replay, new read insertion, nested property rename and
+  actual explicit Build/Run. Unknown source/dependency/structural
+  migrations refused; ordinary Save has no source reads or compiler.
+- `native-property-mixed-schema`: two directly owned consumers of
+  an actual native mixed schema, independent typed path/array/Kind edits,
+  same-ID inherited Information struct shape retained, primitive field
+  rename/add/remove/restore, exact unchanged native descriptors and
+  offline replay. Kind property read introduces a graph-only generated
+  type, verified in real explicit Build/Run. Ordinary Save accesses
+  no project source/compiler. Unproved nominal or ancestry mutation
+  remains refused.
 - `native-property-lifecycle`: actual original-native property graph,
   existing write-cell delete and exact Undo, existing consumed
   read/ref deletion refusal, new read/write/ref insertion at distinct
@@ -1569,7 +1647,9 @@ never controls the color. No fixture-injected production incident.
   original 300ms I/O budget; no physical 4K monitor or Windows claim.
 
 - `rig-workbench`: exact original inherited native Rig/Render document
-  pair and captured packs; actual controls for hierarchy, KeyPose
+  pair and captured packs. Concept expression and directional harness,
+  exact navigation to Motion, refusal of a mismatched bind, explicit local
+  Action import and sibling preservation. Actual controls for hierarchy, KeyPose
   translation, native duration/Bezier and resolved layers, independent
   front/side geometric projection and local playback; confirmed-only
   preview, local drafts and target-only proposal/rebuttal, invalid
@@ -1581,6 +1661,8 @@ never controls the color. No fixture-injected production incident.
 
 - `rig-picture-timeline`: actual Home-managed PNG imports in an exact
   original native Rig/Render pair and a distinct Render-only project.
+  A separate reference PNG is previewed, released on close and removable
+  after Save. The finished image path works with no Concept or Rig.
   Actual local picture/KeyPose track controls, no draft POST, target-only
   proposal and confirmed persistence; real browser-decoded red/blue pixels,
   simultaneous skeleton, exact boundary, endpoint and wrap; invalid
@@ -1652,7 +1734,7 @@ may emit multiple PASS records.
 | types | 10 | Nominal/wide/compound/reference types, inheritance and contract declarations |
 | functions | 10 | Target/dependency builds, source edits and contracts, pack and function DLL reuse |
 | blueprints | 14 | Nested/serial cells, movement/copy, native I/O/storage/control flow |
-| properties | 5 | Native property cell lifecycle, scope, values and references |
+| properties | 7 | Native property cell lifecycle, scope, values, references and proven mixed schema migration |
 | resources | 7 | Managed resources, source/runtime packages, rig and actual picture frames |
 | runtime | 9 | Local pack selection/dependencies, Stage/Frame/RunSurface/RunAudio and logs |
 | collaboration | 7 | Negotiation/archive, participants/chat/YogiBox, checkpoints and 15/405-object performance |
@@ -1786,3 +1868,1010 @@ Final Linux focused results:
 One earlier extended fixture timed out on an already-disabled clear
 selection after reconnect (empty Finder selection); the test now
 clears only when required, and the full focused rerun passed.
+
+### Recovery: admitted pack ownership and managed data
+
+- `managed-packs`: a real-format integrated project with two explicitly
+  approved direct dependency packs and an unapproved third pack. The sorted
+  exact pack list is part of the admission digest; invalid/project/engine/
+  duplicate/unordered names are refused. Two Chromium writers and reader/
+  scoped observer exercise primitive fields on separate native owners,
+  target-only proposal, rebut and consent, no lost draft, disjoint root
+  and pack saves, exact string/bool updates, ProjectPack default creation,
+  source/compile/project-DLL trace absence on Save, read-only outsider,
+  source-offline restart, Home settings and explicit native Build/Run. No
+  general pack authoring or reference-contract migration is implied.
+- `pack-configuration` and `local-pack-graph`: additionally verify
+  declared pack inventory, captured declaration kinds, exact active target
+  mapping, registered-versus-required state, transitive closure and reverse
+  dependency metadata of the accepted local graph. They retain the existing
+  actual native compilation, old/new runtime and source-offline checks.
+  Inventory is admitted metadata, not a computed DLL compilation plan.
+
+- Extended `managed-packs`: explicit separate managed-authoring
+  digest/flag; prior managed data-only server retains read-only external
+  body and default-only creation. Actual two independent browsers edit
+  managed common C# and native nested Blueprint code nodes, reject
+  read-only topology/reader, negotiate source overlap and preserve draft.
+  Simultaneous same local concept name in two different native pack
+  namespaces commits independent reservations. Managed description Save,
+  unauthorized destination refusal, exact replay/Home settings,
+  native execution results and private manifest reconstruction.
+  General function/Blueprint creation, structure/contract migration and
+  atomic pack transfer/Undo remain unimplemented in this slice.
+
+- `module-renderer` (workspace): exact native layout Module input digest,
+  wrong approval refusal, independently approved BrowserWasm geometry
+  provider, opaque frame and child lifetime, canonical composition Save,
+  peer receipt and source-offline approval withdrawal. Actual WASM is
+  conditional on the explicit approved fixed bundle environment and
+  installed official workload (or exact prebuilt custom fixture bundle).
+- `table-origin` (workspace): distinct derived schema types share only
+  the same canonical inherited field origin, same-name unrelated
+  declaration is separated, old local column migration is unambiguous
+  only, ordinary Save and restart. The approved fixed WASM bundle
+  additionally verifies origin-aware native projection cells.
+
+- `table-references` (workspace): explicit confirmed one-hop reference
+  columns, shared canonical item field in two different rows and object
+  editor, no draft POST, single actual Save and duplicate selected
+  alias fill/Save, confirmed retarget without transferring draft,
+  source-offline restart; with the approved fixed bundle the actual
+  native projection holds one owner cell receipt for both aliases.
+
+- `home-resource-edit` (resources): actual Home personal names/PNG/sort
+  and browser isolation; managed UTF-8 resource content save, exact
+  current hash and revision, idempotent replay, independent stale
+  drafts, rename-independent exact byte inverse, zero declaration
+  commits and source-offline restart/package export.
+
+- `home-cards` (workflow): explicit optional independent host-owned
+  card ledger, actual PNG/name/description/favorite and two browser
+  contexts, exact version and command replay, stale and locked/unknown/
+  unauthenticated refusals, no project creation, restart/reset.
+- `home-resource-edit` additionally covers original UTF-8 newline
+  convention and BOM-tagged UTF-16 BE, same-ID edit and exact inverse,
+  source-offline replay and package checks for both resources.
+
+- `managed-documents` (resources): original pinned PDF.js worker
+  actual page pixels/canvas disposal, reused DOCX/XLSX native DOM and
+  ZIP editor, protected Word fields and formula cells, exact current
+  resource revision and stale peer, byte-exact inverse/restart.
+
+- `home-registration-resources` (resources): portable host-selected folder
+  inspection and exact immutable catalog registration, duplicate/stale refusal,
+  no implicit opening, retained previous project and actual Home browser
+  open/restart; explicit resource-inclusive Build/Run on confirmed revision,
+  before/after native resource manifest consumption, earlier output immutable.
+  Original source and separate declaration journal unchanged. The Windows
+  graphical folder dialog is not automated by this test.
+  Final fixture also verifies unauthenticated and stale resource revision
+  Build refusal, successful Build without execution, and restart.
+  Final uninterrupted Linux resources group: 12 PASS lines, 434.5s,
+  all ten sections, no child process remaining or optional skips.
+
+- `typed-runtime-resources` (resources): real native ProjectResources
+  detached-runtime manifest/owner/handle lifetime via Home and exported
+  .NET project; four native kinds, stable kind across display rename,
+  exact ID/hash/bytes, cross-owner and retired handle refusal, independent
+  releases and close, relocation and changed-byte rejection.
+
+- `physics-experiment` (runtime): existing native Physics2D pack with
+  actual two independently owned scene objects, typed gravity/placement
+  edits, native circle/floor contact, real RunSurface pixel output, shared
+  fixed Pause/Step/Resume and revision-isolated subsequent execution,
+  finite native owner cleanup and ordinary Save isolation.
+
+- `experiment-comparison` (workspace): actual Finder context A/B form
+  and host approval, same exact function/selection/typed contract,
+  different inputs, wrong approval/forged B refusal, one real compiled
+  artifact and two fresh OS processes with process-global fixture state
+  isolation, separate visible results, no declaration Save and local
+  draft retained.
+
+- `scene-experiment` (runtime): actual Home pointer placement, same
+  confirmed object instantiated twice with different overrides, common
+  ordered logical input sequence, native Physics2D state and RunSurface
+  pixels, Pause/Step/Resume, invalid key refusal, exact plan export and
+  reopen, standalone exported execution, source and journal unchanged.
+
+- `runtime-inventory` (runtime): admitted real optional Inventory, Harvest
+  and Recipe packs, independently owned native instances, actual
+  insufficient-stock and batch atomicity, cooldown/regrowth/craft, exact
+  confirmed authoring input on next native run and host restart, no
+  runtime mutations in the authoring journal; source unchanged.
+
+- `scene-experiment` additionally checks exact session-local native artifact
+  reuse after changed detached placement and zero Linux compiler access;
+  rejects a same-size change to the private cached assembly. A separately
+  approved export includes the exact scene plan. The Windows build is not
+  Windows native execution evidence.
+
+- `runtime-multiplay` (runtime): actual native MultiPlay routine with two
+  independent loopback TCP sessions, explicit authored handler, different
+  input and same room state, reconnect/cleanup and new room after confirmed
+  editor setting change; distinct from editor collaboration or A/B input.
+  Both clients are in one native OS process.
+
+- `scene-experiment` also verifies real focused browser key and button
+  input, one actual shared Step acknowledgement for each key, unauthorized
+  logical key and stale input refusal, two independently owned native
+  Physics2D worlds, explicit selected local object Always roots and
+  actual optional schema pack exclusion/inclusion through Planner,
+  selection-dependent cache identity and existing export/reopen.
+
+- `runtime-checkpoint` (runtime): actual native optional checkpoint
+  pack with host-disjoint storage, exact hash CAS/contract identity,
+  three generations across fresh OS runtimes and Home restarts,
+  explicit native Stage transition/epoch fencing, independent owners,
+  foreign checkpoint refusal, no source or ordinary editor Save mutation.
+
+- Extended `runtime-checkpoint`: actual native stopped-boundary
+  checkpoint, independent second slot retained byte-exact across host
+  restarts, source-overlap and local root replacement after review
+  refusal, exact stale CAS and foreign data preservation.
+
+- Final `scene-experiment`: real focused running key pulses in addition
+  to paused Step, interrupted queued key after disconnect with no
+  replay, wrong-epoch and unauthenticated request refusal, native
+  minimal closure, reuse/export/reopen. Separate original desktop
+  `frame-runtime` had an unresolved concurrent Resume timeout at that
+  earlier checkpoint. A later isolated frame-path run passed (232.3s),
+  with a bounded pre-submit heartbeat re-observation and stale-basis
+  regression added; the original timeout cause remains unproved. See roadmap.
+
+## Current recovery full-run preparation
+
+The current executable dispatch table and `AcceptanceGroups.Validate`
+partition **134 named sections** into the following groups. These are
+section counts, not PASS-message counts.
+
+| Group | Sections |
+| --- | ---: |
+| workflow | 6 |
+| workspace | 17 |
+| data | 16 |
+| types | 10 |
+| functions | 11 |
+| blueprints | 14 |
+| properties | 5 |
+| resources | 11 |
+| runtime | 25 |
+| collaboration | 7 |
+| helpers | 12 |
+
+Full Linux/Windows command (from repository root; previously installed native
+.NET SDK and Chromium/Edge required; no actual project):
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers
+```
+Native Windows may also use `& .\headless-core\NativeAcceptance\Run-Windows.ps1`
+(without a Group/Section argument). The runner retains a fresh temp evidence
+directory and stops at the first failure. Use `-Group helpers` or
+`-Section local-mcp-creation` for shorter focused runs. For full optional
+coverage, prepare and approve the known local ElementView bundle with the
+existing `--prepare-element-view` and `--verify-element-view` commands,
+then set `CONFECTORY_ELEMENTVIEW_BUNDLE` and
+`CONFECTORY_ELEMENTVIEW_BUNDLE_DIGEST`; BrowserWasm export requires the
+installed WASM SDK. Without those prerequisites the cumulative runner
+records the affected sections as skipped, not passed. For an already
+installed WASM SDK, use the following explicit preparation with a fresh
+private disposable location (PowerShell):
+```powershell
+dotnet build headless-core/LocalWebProbe -c Release --disable-build-servers
+$probe = "headless-core/LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll"
+$bundle = Join-Path ([System.IO.Path]::GetTempPath()) ("confectory-elementview-" + [Guid]::NewGuid().ToString("N"))
+$receipt = dotnet $probe --prepare-element-view $bundle | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $receipt.prepared) { throw "ElementView preparation failed" }
+dotnet $probe --verify-element-view $bundle $receipt.digest
+if ($LASTEXITCODE -ne 0) { throw "ElementView verification failed" }
+$env:CONFECTORY_ELEMENTVIEW_BUNDLE = $bundle
+$env:CONFECTORY_ELEMENTVIEW_BUNDLE_DIGEST = $receipt.digest
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers
+```
+This is an explicit developer preparation of the repository-owned bundle,
+not an automatic editor Save or external package download.
+
+- `local-mcp-creation` (helpers): actual stdio MCP and Chromium, typed
+  reuse of an existing eligible confirmed ProjectPack schema including
+  nonzero schema-state revision, unknown/missing/wrong types and stale
+  refusal, exact new object namespace, peer closed-draft rebuttal,
+  reviewed exact native Category + Concept + containment eight-change
+  group (no partial approval), independent edit, explicit actual Build/Run,
+  restart/group Undo and no warm Save source/compiler/DLL access.
+  Linux focused run: 1 PASS, 76.1s.
+
+### Diagnostic continuation (not a substitute for uninterrupted acceptance)
+
+The full entry point remains the no-argument command above. Each actual
+section now writes its START and COMPLETE record and the final status
+contains the exact `completed_sections` array. If a long run stops at
+a failure, after fixing the cause a diagnostic suffix can be run from
+the exact named section (including that section):
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release --disable-build-servers -- --from-section=target-dependencies
+```
+
+This uses the same actual section delegates in original order and
+retains all assertions and optional prerequisite checks. Its status is
+explicitly labelled a diagnostic suffix, never a full run. Do not
+combine evidence across changed production source as if it were one
+uninterrupted success. For test-harness-only corrections, document
+the previous exact prefix, the failed section and the restarted suffix,
+and still distinguish a segmented result from a fresh full run.
+
+
+### Recovery follow-up: Android, Worker locations, and compound transfer
+
+The prior 155-section dispatch table is not recovered, so historical
+reports and the present 133 section names cannot be subtracted to
+determine an exact missing list. The three explicit restored workflows
+are covered by actual Chromium sections:
+
+| Section | Actual behavior asserted | Deliberate boundary |
+| --- | --- | --- |
+| android-source-export (runtime) | Home explicit target source export, wrong host approval and ordinary Run refusal, exact confirmed body and target specialization in managed compiled artifacts, file receipts, unsaved draft and source retained, restart and filtered project resources. Two Home-approved exports with different PNGs under one ID run A/B/A through the generated managed dispatcher offline. Cross-hash and payload swaps fail. Draft uploads, draft frames and unreferenced files stay out. Reject duplicate projects, stale pins, altered binding bytes and unknown slots | The section runs without an Android SDK. ARM64 APK checks are separate. No device or signing test |
+| pack-group-transfer (runtime) | Two-member Category/Concept closure, internal containment/use and incoming use remapped, reverse dependency refused, closed child draft rebut, one confirmed frame and one author-only inverse, native Build/Run both revisions, offline restart | No arbitrary typed Schema/Object/Information/Kind/Module migration or opaque ABI closure |
+| helper-workspace (helpers, extended) | Two actually active separate Workers, per-task status dot hover, exact task summary/semantic target and field (including unopened subject), current supervisor | No external provider, Worker direct chat, or panel-open tracking |
+
+Historical preexisting 131-section segmented regression remains separately
+recorded; this update adds two named sections and strengthens an existing
+section. It does not assert that the new 133-section suite has been run
+end-to-end or that all historical named cases have been recovered.
+
+
+### Captured native typed pack transfer
+
+`typed-pack-transfer` (runtime) exercises a six-declaration connected
+native type component: Schema, compound Information (native schema),
+Kind enum with stable numeric reservations, Module with an exact
+approved dependency provider, and two Object instances with mutual
+reference fields. The browser selects an admitted managed pack and
+negotiates the complete target set. The explicit Builder reconstructs
+the new native namespace IDs, exact typed data and manifest roots;
+the original author's group Undo restores the same graph and values
+after source-offline replay. The actual native module compiler and
+runtime dispatch are exercised in each revision. Closed-peer draft
+rebut, stale basis, direct partial marker refusal, destination name
+collision, exact inherited reference closure, unknown pack, independent
+primitive Save, and source-change proof invalidation are tested.
+
+The same section now extends admission proof for complete captured
+inheritance/reference closure, and incrementally derives isolated
+primitive schema/object groups from exact confirmed creation receipts.
+Additional known consumers and shared primitive field additions are
+added to the same component; newly added values remain editable after
+relocation and Undo. Destination
+IDs edit stable original journal handles with ownership-revision checks,
+local overlap, and verified direct scalar/Kind/internal reference values.
+Closed destination drafts can rebut Undo. No opaque authored reference
+rewrite, uncertain contract conversion, arbitrary nominal contract refactoring
+or general public ABI conversion is enabled. Ordinary Save remains
+independent of original files and compilation.
+
+The extended `typed-pack-transfer` scenario also creates Information, Kind,
+Module, compound and reference objects from actual native authoring receipts,
+moves and restores the complete component, and verifies native module
+dispatch. A moved isolated primitive schema uses the existing shared field
+editor to add, rename, remove, restore after restart and reverse-rename
+without losing the latest consumer values. Stale ownership revision,
+restricted role, open and closed local draft rebut, removal in actual built
+catalog, and traced ordinary Save isolation are covered.
+- `reusable-typed-pack-export`: exact confirmed managed pack source
+  closure includes native inherited Information, compound arrays,
+  Kind, references, Module default and inherited implementation,
+  external read-only property Blueprint and independently edited common
+  Blueprint. Exact source requirements for ObjectModel and RuntimeBase,
+  neither copied nor auto-installed. Fresh independent native project
+  registration verified against receipt and actual package/captured
+  bytes; actual Build/Run, stale source/receipt and native tamper refusal.
+- `reusable-async-pack-export`: native BaseUI -> RuntimeBase dependency
+  closure, exact version and SHA-256 source requirements, no copied
+  engine pack. Exact external async common/windows/linux graph and node
+  records, read-only editor boundary, confirmed scalar vs private draft,
+  stale inactive graph hash and native source substitution refusal.
+  Independent consumer registers and verifies the exported pack, runs
+  the existing async completion/continuation and target fallback, and
+  invokes the real BaseUI anchor layout/fallback contract. On Linux the
+  Windows logical target uses the portable compiler; native Windows
+  execution is a separate acceptance requirement.
+- `target-blueprint-variants`: direct local common/windows/linux serial
+  graph scopes with coincident native node IDs, actual function document
+  target opening, independent target-only proposals and source-free
+  public projection, compound insertion, peer child-draft rebuttal,
+  deletion and group Undo restoring the latest body across restart.
+  Explicit portable/Windows-logical/Linux target Build/Run observes
+  different confirmed outputs. Source unchanged. External, inherited,
+  property and shared-import variants remain outside editing scope.
+- `reusable-pack-pictures`: exact selected native RenderAuthoring
+  declaration and standalone managed PNG ID/hash closure, explicit
+  project/resource revision, unrelated resource excluded, source and
+  journal unchanged. Actual Home resource commits preserving an
+  explicitly supplied fixture ID through the existing import contract,
+  independently registered consumer ledger verified; native Resolve
+  reads the exported declaration from actual public linkage in Run.
+  Missing/stale and tampered resource rejection. No automatic import,
+  producer layout transfer, rig-coupled asset or runtime pixel claim.
+
+- Extended `reusable-pack-pictures`: host import preserves the exact
+  reusable PNG identity after the consumer's independent source
+  admission. Wrong receipt, changed package bytes and stale resource
+  revision refused, no resource ledger written by a refusal. Identical
+  reimport is a no-op; independent registration verification and
+  native Resolve/Build remain separate.
+- `reusable-rig-pack`: exact reachable native RigMotion and
+  RenderAuthoring requirements, a Rig declared in a separate dependency
+  pack, ordered KeyPose picture reference closure, two PNG assets in
+  one atomic resource frame, omitted unrelated asset, tamper and
+  identity collision refusal, no-op replay, reopened resource identity,
+  registered dependency deletion guard and missing-resource runtime
+  approval refusal. Actual native sample Build/Run observes red/blue
+  raster frames and projected skeleton in the RunSurface browser.
+  Source registration is explicitly host-selected, not a live package
+  installer.
+
+- `live-reusable-pack`: actual open, previously edited Home project;
+  exact host package inspection/approval, custom dependency and exact
+  native requirements, existing source and editable resource journal
+  unchanged, one atomic project registration for typed/nominal
+  declarations, Module, common Blueprint, native C# functions and PNG.
+  Stale revision and changed package refusal, local draft retention,
+  read-only catalog and actual graph, same-ID immutable asset and
+  removal refusal, live call catalog on an existing root graph,
+  native Build/Run sees imported typed public-linkage data, actual
+  dependency function and PNG snapshot, original and package offline
+  restart. Existing native own-project-only ReadDeclaredLong scope
+  remains unchanged; the fixture reads its actual linked typed data
+  instead. No native tool installation or live external execution.
+
+- `reusable-pack-lifecycle`: two native reusable source receipts, the
+  original first registration field and separate subsequent receipt
+  targets, ordinary prior scalar edit, exact host inspection/approval,
+  stale approval refusal, unregister and exact re-registration using
+  tombstones, selected pack removal from actual native Build. Two
+  Chromium clients see the correct catalog, distinct common/Windows/Linux
+  native graph IDs and function-document entry points; removal retains
+  a private unrelated draft and parks the exact local call draft to a
+  removed contract. A retained native call blocks removal of its
+  dependency while an independent receipt can still be removed and
+  restored. Opaque source blocks later unregister; actual authored
+  graph returns the newly registered target-specific value on explicit
+  Build/Run with both source and exported packages offline. No source
+  mutation, implicit build or public host path selection. Native
+  Windows runtime evaluation is separate from win-x64 compilation.
+
+#### Recovered Home source package and UIOrder authoring hierarchy
+
+`home-source-package` (workflow group) uses the real Home browser entry
+on a fresh project with an explicit empty managed native pack. It
+checks ProjectPack default ownership, alternate selected owner,
+namespace/collision refusal, confirmed data and resource source-only
+export (not a compiled runtime), exclusion of local unsaved draft,
+exact restore/no overwrite, a new managed pack in the independent
+restored source copy, reusable native export, and actual restored
+Build/Run. The owning browser and host review use the same Home
+protocol as explicit jobs.
+
+`ui-order-hierarchy` (runtime group) uses actual native UIOrder
+PanelLayout/ControlLayout, discovers children from one selected panel,
+creates native panel/control objects and exact typed event references,
+then changes the parent plus geometry in a group. It tests peer
+rebuttal and draft retention, successful atomic Save/Undo, target-only
+notices, Linux source/compiler isolation, read-only replay after
+restart and the actual native UIOrder Compose/Hit and bound Function
+execution. Existing `ui-order-layout` and optional
+`browser-runtime-export` remain independent regression scenarios.
+
+`live-managed-pack` (workflow group): start a real Home with an initially
+unmanaged native project and two independent browser sessions. Create
+two empty managed owners via the authenticated host console inspection
+and approval. Check stale, forged, duplicate/case and protected namespace
+refusals, local draft and ProjectPack default continuity, explicit owner
+creation of same-name schema/objects, Concept/Kind/Information and
+separate same-name unbound C# functions. Verify peer conflict and draft
+retention, target-only proposals, no original-source/compiler/DLL
+access in ordinary authoring, one journal frame per owner grant,
+checkpoint and source-offline reopening. Explicit Build/Run calls both
+functions through an actual root Blueprint and reconstructs each
+managed pack's data declaration. Export the exact confirmed reusable
+native owner without affecting source or history.
+
+The expanded `live-managed-pack` uses same-name directly authored native
+Blueprints inside both new managed owners, each calling its own eligible
+function; the already open sibling graph's catalog does not inherit the
+root's dependencies. Both execute through a root Blueprint after restart.
+
+`managed-blueprint-dependencies` (functions group) captures a real-format
+project with an approved managed owner, its direct dependency and a
+further transitive dependency. The editor creates a registered native
+Blueprint inside that managed owner, binds a typed call and return, and
+checks the same-owner/direct dependency rule in the actual writer and
+reader projections and normal submit validation. A root graph can call
+the managed function but not its transitive dependency. The native
+Builder executes the complete approved, indirect invocation chain after
+the original files have been moved offline. No automatic root import,
+project source mutation or compile on Save.
+
+`managed-target-ownership` (functions group): an actual registered
+managed pack with distinct native common/Windows/Linux Blueprint
+graphs and a captured C# implementation. Two writable clients and a
+reader exercise target-specific node edits, compound insertion, peer
+draft rebuttal, grouped removal/restoration, captured C# specialization
+and presence Undo, and a new managed common Blueprint with a C# target
+variant. Create a managed scoped function plus C# implementation, verify
+it enters the exact native Module provider catalog but not direct
+Blueprint calls, create a managed Module and attach an eligible object.
+Actual explicit portable/Windows/Linux target builds select the native
+bodies; native module compile and dispatch verify common/Windows
+provider values. Original bytes remain unchanged, restart can run with
+sources offline, ordinary saves contain target-only proposals.
+
+The expanded `managed-packs` verifies the explicit new managed topology
+scope on an existing imported managed common graph: group removal /
+restoration and native same-owner call insertion, while data-only and
+reader permissions do not gain authorship.
+
+
+#### Managed native target graph creation, extra providers and shared contracts
+
+`managed-target-graph-creation` (functions group) constructs actual
+native Windows/Linux graphs on a newly authored managed common
+Blueprint. It checks target slot exclusivity, distinct scopes, direct
+native calls with different canonical common/target imports, a peer
+child-draft rebuttal, retained read-only archived target and grouped
+restoration of last confirmed child bodies. Native portable, Windows
+and Linux-target Build/Run selects the archived fallback or restored
+variant. Ordinary Save has a Linux source/compiler trace assertion;
+confirmed source bytes also survive restart with original files offline.
+
+`managed-additional-provider` creates a second exact implementation
+of a newly authored managed abstract scoped function, with distinct
+same-owner name reservation, peer rebuttal, and actual C# target
+specialization. It tests native Module default selection and object
+override dispatch, reader catalog update, original bytes, and restart.
+It does not grant a new public default or execute on Save.
+
+`managed-inherited-implementations` admits actual same-owner managed
+C# and Blueprint ancestry, including parent/child/leaf, checks the
+native parent body/target ownership and fallback on independent scopes,
+rebuttal, target presence Undo, offline replay, and actual target
+Build/Run; no arbitrary cross-owner inference.
+
+`managed-shared-calls` uses a newly authored unbound managed C#
+function and closed-source proof, with root and same-owner native
+Blueprint consumers and an archived Windows native graph consumer.
+It exercises exact named binding reorder, peer local argument-draft
+rebuttal, grouped inverse migration across restart and restoration of
+the archived graph, and actual native target Build/Run. Captured
+unproved callers and target-specialized callee contract changes remain
+outside the acceptance scope.
+
+The reusable async export scenario separately uses two explicit
+admission stores for the same disposable original input: a data-only
+managed owner which may edit scalar data but is refused all three
+native graph source proposals and reusable export, and an explicitly
+managed-authoring owner which may edit the proven common/Windows/Linux
+graph sources. Its reader is refused the same source proposals. The
+authoring store exports the unchanged confirmed node records along
+with its confirmed scalar edit; unconfirmed data is excluded. This
+replaces the older assumption that even explicit managed authoring
+never grants captured native target-source authority.
+
+`home-browsing` (workflow group) verifies effective title/description
+search without a network request, personal query isolation and restart,
+original glyph picker and real local JPEG-to-128x128-WebP conversion,
+actual browser image decode and project header, server malformed icon
+and locked/uncreated listing refusal, explicit listing cancel/commit/
+stale peer refusal/restore, two live hidden editors preserving the
+same private input and a separately approved background Build, no
+confirmed project changes, no original/catalog writes and restart.
+The previous exact PNG, private sort and card CAS scenarios are retained.
+
+`view-composition-create` (workspace group) creates a native flat
+composition over an existing and a newly created active rendered leaf.
+It checks named child selection/order and declaration name reservation,
+target-only creation/peer rebuttal, independent canonical leaf drafts,
+read-only refusal, referenced-renderer disable refusal, explicit
+containment removal, incompatible Undo refusal, restoration and canonical
+Save from a projected child, offline original/restart and actual Build/Run.
+The optional developer-only `CONFECTORY_TEST_PREVIOUS_VIEW_REPO` comparison
+uses a separately built prior host, demonstrates historical unavailable
+renderer replay and explicit repair, and verifies that current Build
+refuses different approved tool bytes rather than bypassing approval.
+Normal acceptance does not require a prior checkout. The extended
+`module-renderer` scenario selects the exact already admitted custom
+Module for a new native composition, verifies independent renderer
+lifetimes for two declarations with actual WASM when enabled, and
+withdraws approval for both before offline restart/native reconstruction.
+The preceding flat-only scenarios do not cover nested compositions,
+composed-root retirement or multiple independent instances of the same
+composition; those have a dedicated scenario below. Arbitrary renderer
+ABI remains unsupported.
+
+`home-favorite-order` adds actual pointer drag for three approved
+favorite cards, local-only collapse; exact shared order CAS,
+locked/unauthorized/path payload refusal, search and restart, one
+Home receipt and no project source/store change. It verifies
+headless Linux folder refusal, not successful desktop GUI launch.
+
+`native-presentation-icons` exercises a captured direct declaration
+glyph/raster icon, the native individual Module input/out/return
+metadata contracts, an independently owned Blueprint action-cell
+icon, real peer rebuttal and independent edits, malformed image and
+read-only external refusal, local file decoding, exact materialization,
+offline restart and actual Build/Run. `native-set-output-icon`
+uses a real admitted Set with matching local/outputLocal and confirms
+its stored-output pin, not an action header, survives native
+reconstruction. No call/wrapper icon or inferred positional identity.
+`view-nested-lifecycle` uses two independently opened instances of
+the same nested composition, canonical child draft sharing, cycle
+and dependency refusal, peer draft rebuttal, single root retirement
+and inverse, independent close, offline restart and actual Build/Run.
+`module-renderer` also explicitly clears and rebinds an admitted
+custom Module role using the existing native metadata and approved
+BrowserWasm projection.
+
+The extended native-presentation-icons also saves a nested child
+icon, observes real peer rebuttal when its parent would be removed,
+refuses editing the absent node, and verifies the last confirmed
+icon in the restored native graph after one group Undo. The extended
+view-nested-lifecycle reloads the local browser layout (only the
+independently surviving instance restores), builds at the retired
+root revision to confirm the independently owned child remains, and
+then verifies the restored revision after another restart. Both
+extended sections and actual optional Module BrowserWasm passed on
+Linux on the unchanged final product. These are focused additions,
+not a claim of native Windows or a new full-suite pass.
+
+`dynamic-presentation` verifies actual newly created Category/Concept and
+function icon receipts and the native generated Blueprint's initial,
+inserted and copied action nodes. Real peer icon-only overlap rebuts a
+move/Undo, native copy takes the latest confirmed icon/clear for each
+remapped child, copied and original labels edit independently, the
+retired copy cannot be edited, and Build/Run plus offline restart retain
+the correct native graph and execution order. `managed-declarations`
+now also verifies same-local-name root/managed icon ownership, cached
+schema opening, new Information/Kind/Module icons and direct Module pin
+materialization. Existing `cross-private-copy` and `branch-transfer`
+verify copied or moved icon identity without changing the native scope
+transfer/body/Undo path.
+
+`function-pin-labels` verifies existing and newly authored function
+label identities, actual native value/out and fixed return display,
+confirmed positional projection to a real native generated call, exact
+native input/output target IDs and binding edit, local dirty caller
+binding preservation, independent label saves and same-target peer
+rebuttal, same-side collision refusal and opposite-side equality,
+explicit reset, safe signature addition and refusal of a lost named
+alias, restart and actual native CLR output. A pure projection check
+uses an independently cloned observed node to check differing positional
+names, collision and ABI mismatch; it does not claim arbitrary imported
+native call graph admission. The existing native authoring helper is
+built and queried separately. The extended confirmed-checkpoint scenario
+includes dynamic function labels, code-node and object icons in its
+full-versus-accelerated replay projection.
+
+### Native field and imported pin presentation / owned Information
+
+- `schema-field-icons` uses an admitted normal-format native property
+  graph, actual shared schema and two consumers. It checks the original
+  field glyph, one local shared draft vs the independent reader, overlap
+  rebuttal, independent scalar data, newly added field glyph, exact
+  property rename, stable icon target, removal/restore with a client
+  reconnecting while removed, private native Build of both revisions and
+  source byte preservation. It uses Linux ordinary-Save trace assertions;
+  no GUI-only claim. This is metadata, not a runtime field conversion.
+- `imported-call-presentation` admits an actual captured ordinary native
+  call with differently named caller inputs and out result, exact already
+  declared canonical typed import, and actual native consume node; it
+  checks an incompatible declaration refusal, confirmed display labels
+  on two browsers, retained independent label draft, read-only imported
+  call binding, native inherited schema icon display, external read-only
+  metadata and actual isolated execution. It does not grant general
+  imported graph/ABI structural authoring.
+- The existing `connected-contract-migration` now includes a saved
+  display-name target in the exact connected parameter rename,
+  client-local overlap, inverse and replay. No arbitrary C# correspondence
+  and no separate presentation receipt for a structural rename.
+- `owned-information` exercises the original exact
+  `editorOwnedDefinition` root/path marker and registered child IDs in
+  an actual captured project; valid active and detached paths, malformed
+  marker not asserted as a valid owner, public named versus private
+  type/consumer eligibility, schema navigation, independent native
+  compound member value deltas, target-only notices, restart and native
+  Build/Run. Child structural authoring, owner-tree creation and explicit
+  reset conversions remain separate work.
+
+### Same-Information direct function body group
+- `shared-information-bodies` (data group): admits an actual two-function
+  Information owner and native C# implementation argument aliases, plus a
+  distinct owner and merely included function. Verifies owner metadata and
+  cross-owner/permission refusal; no draft POST while editing, exact
+  target-only closed peer rebuttal, invalid final value HTTP 409 with no
+  partial commit, one direct two-body frame, stale basis and independent
+  third-body Save; source-offline restart, grouped inverse and real shared
+  caller output. Source/compiler isolation asserted on Linux. No
+  contract/ABI rewrite or proprietary declaration file write.
+
+- `explicit-return-migration` (functions): two actual ordinary native
+  Blueprint callers use the old int return of an unbound function with
+  existing out int/bool. Explicit replacement body and exact per-consumer
+  out mapping; no inferred conversion, invalid/missing/wrong binding and
+  body rejection, closed-peer target-only rebuttal, direct 7-target one
+  frame, source-offline Build/Run, replay, exact inverse/redo and stale
+  inverse refusal after a later binding edit. Native Windows not executed.
+
+- `explicit-wrapper-migration` (functions): actual already confirmed
+  forwarding calls in three private copied target graphs. Explicit
+  selected native After body and bounded static helper reapplication
+  with the exact existing value/ref mapping; missing/invalid wrapper
+  refusal, target-only closed peer rebuttal, default/explicit native
+  inverse, replay and actual target-specific execution. Does not grant
+  arbitrary captured wrapper or ordinary frame contract combinations.
+
+- `native-helper-regions` (functions): existing owned synchronous switch
+  leaf with explicit native source/helper regions, independent target-only
+  saves and same-helper rebuttal, reader restriction, source-offline restart,
+  real native Build/Run using both regions and exact text restoration.
+  No source files or generated declaration sections writable; no new region
+  automatically added to old node records.
+
+- `native-node-contract` (functions): existing direct synchronous switch
+  leaf; one explicit typed input with literal binding, preserved prior
+  contract/outputs, user-supplied C# text grouped with native definition
+  reapplication. Wrong value type, target-only draft rebuttal, one two-target
+  receipt, actual Build/Run, source-offline replay/Undo/redo and stale inverse
+  disabled after a later body edit. No helper-bearing contract migration,
+  graph-context/ref/out/nominal additions or inferred conversions.
+
+- `wide-private-owner` (functions): eight distinct explicit native
+  registered donor copies and an existing primitive owner value in one
+  confirmed workspace group, target-only closed owner draft rebuttal,
+  exact eight markers, preserved independent latest private body and
+  unrelated owner value, actual Build/Run and source-offline replay,
+  grouped inverse and redo. The global 64 target/basis cap is unchanged.
+  Newly authored owner fields/parent/module in the same group remain open.
+
+- `native-inner-flow` (functions): actual existing zero-input void
+  synchronous root leaf converted to a native retained-code inner graph
+  with original outer ID/edges, qualified separately editable child and
+  exact preserved original record. Target-only closed draft rebuttal,
+  one three-target frame, read-only original while wrapped, source-offline
+  Build/Run, restart, grouped inverse/redo and stale refusal after child
+  body change. Broader retained-code contexts and pre-Confirm preview open.
+
+- `native-public-return` (functions): real declared native public
+  execution branches and explicit existing root return selection
+  (failure/success/none), stable display labels and ordinary return data,
+  same-target rebuttal, invalid branch refusal, source-offline restart
+  and Undo. Actual native IExecutionInvoke output 13/7/0 and ordinary
+  IInvoke result 17. No new public declaration migration.
+- `native-async-node-edit` (functions): direct ordinary zero-input void
+  leaf in an already native async root, explicit selected Task transition
+  with user C# body and definition reapplication. Target-only rebuttal,
+  wrong source hash refusal, one two-target frame, native await order,
+  source-offline restart and exact grouped Undo/redo. No whole-function
+  conversion, arbitrary await inference or connected completion demotion.
+
+- `captured-information-returns` (data): exact captured same-Information
+  connected common C# long/double and native Kind return changes, including
+  all exact consuming authored bodies, named import/provider contracts, and
+  preserved out bindings. Wrong nominal identity and old return consumer
+  refused; closed peer draft target-only rebuttal, one grouped receipt,
+  independent data, source-offline restart and native Build/Run. The
+  actual Kind CLR identities differ even with the same member shape.
+  Unproved arbitrary C# and graph consumers are not migrated.
+- `captured-blueprint-wrapper` (workspace): actual captured ordinary
+  native Methods After with exact registered callee and one adjacent
+  authored frame. Explicit After/helper/frame source, contract and
+  frame hash checks, reader restriction, closed peer draft rebuttal,
+  one two-target receipt, independent data, source-offline Build/Run,
+  grouped Undo/redo and later independent frame edit refusing stale
+  inverse. No opaque call ABI migration or automatic body conversion.
+- `native-nested-ref-flow` (functions): captured native Switch-profile
+  existing private frame, retained ordinary int-returning ref/out leaf
+  wrapped again with exact caller storage and native return export.
+  Separate variables and same-variable aliases tested through real CLR
+  Build/Run before/after/Undo/redo, nested child source edits,
+  target-only closed peer rebuttal, one three-target receipt, source
+  offline replay and stale inverse refusal. No receiver-context or
+  selector conversion, raw source-file writes or inferred binding.
+- `native-root-async` (functions): exact directly owned captured
+  standalone root int contract, explicit completion ID and selected
+  Task body in one feature/graph/body receipt. Captured actual
+  synchronous caller blocks transition; target-only closed peer
+  rebuttal, invalid completion refusal, approved actual awaited CLR
+  Build/Run, source-offline replay, grouped exact inverse/redo.
+  No implicit caller conversion, arbitrary source inference or
+  connected completion adaptation.
+- `native-root-public` (functions): captured native public exit graph
+  and sole exact existing direct ordinary/IExecutionInvoke C# consumer.
+  Explicit new stable branch and return selection, retained branch
+  identity/value and ordinary data, target-only closed consumer
+  rebuttal, wrong old member value refusal, one two-target receipt,
+  source-offline replay and grouped inverse/redo. Actual CLR branch
+  7/21/7/21 and ordinary data 17. Unknown/multiple consumers and
+  ordinary-to-public initial declaration conversion are not migrated.
+
+- `private-owner-wide-structure` (data): two native private copy
+  markers plus a new owner-private primitive long field, compatible
+  same-schema local parent and one direct Module in a single confirmed
+  journal receipt. Closed peer draft target-only rebuttal, reader
+  write refusal, invalid final copy version rejects entire candidate,
+  exact field/slot/parent projection, independent parent/owner/body
+  edits, source-offline restart and explicit native Build/Run,
+  grouped exact Undo and redo, later long edit and stale inverse
+  refusal. Values above JS safe integer precision remain exact.
+  Original bytes unchanged; Linux ordinary Save trace excludes source
+  access/compiler. Multiple new definitions/modules and arbitrary
+  parent/ABI migrations are outside the verified scope.
+
+### Semantic entry recommendations and contextual Functions
+
+`--section=semantic-entry-points` in the workspace group opens an approved
+real-format fixture in project Home and joins another Chromium participant.
+The owner selects a child and an unrelated object, calls an inherited
+Function, accepts the unique top-level Information binding and explicitly
+binds a different schema inside a compound argument. The native independent
+invocation must read confirmed 6 and 3 even with an unsaved local 90371.
+Checks include child opt-out, wrong provider owner, wrong nominal type,
+unselected ID, and denial of participant access to the owner menu.
+
+The same fixture checks the exact Function signature on an explicit
+WorkerTasks dispatch, the native parent edge and a second independent
+entry, a real non-recommended proposal target, a task without recommendations,
+stale selection and implementation-ID refusal. Recommendations cannot
+become Worker presence or a project commit. No external model is contacted.
+The scenario uses the existing deterministic Helper sidecar. Existing
+`worker-scalar-proposal` covers human Review, peer veto, group commit and
+direct Save independently. This addition brings the list to 207 functional
+sections plus performance. The older 206-result receipt is kept separately.
+
+### Composed opening View and native runtime provider
+
+The extended `composite-views` section includes the opening layout in a
+real peer rebuttal and a confirmed title, ordering and layout edit. Undo,
+offline replay and materialization preserve the independent child values.
+An existing personal layout wins on reload. Another fresh workspace
+receives the new opening instance.
+
+The extended `module-renderer` section uses a registered custom pack and
+an imported composition explicitly providing both layout Functions. A
+second composition, created through the editor, selects a Module and an
+opening grid without creating runtime overrides. A half-pair is excluded
+from composition authoring and the explicit provider role is locked.
+The Home test checks two same-View instances, one startup and one menu,
+and edits through both. With the approved ElementView bundle configured,
+the test prepares or verifies the exact custom BrowserWasm bundle and
+requires its reversed geometry in real opaque frames. The same pack's
+scoped Grid import must return row positions 20 and 0 in the separately
+approved native executable.
+
+Home captures revision 5 at 51. The private input 52 is then saved as
+revision 6 and edited again to 53 before approval. The first Run must
+print 51 while the editor keeps 52 and 53. After stopping the host,
+withdrawing the custom browser bundle and moving the fixture source
+offline, the native Build/Run must print 52. The browser uses its
+fallback layout. Ordinary opening and Save are audited on Linux for
+project source, compiler and project DLL access. The existing standalone
+Module checks still cover wrong digest refusal, local close, rebind,
+target-only proposals and independent renderer lifetimes.
+
+### Optional mesh attachment and picture output
+
+`rig-mesh-attachment` joins the existing `resources` group. The cumulative
+list now has 208 functional sections and the separate performance section.
+This addition has its own focused evidence.
+
+The local Home fixture reuses the original rig-lab project, adds the
+MeshAuthoring, ProjectResources and FileStream dependencies and imports
+an asymmetric tetrahedron. The tool refuses anonymous enumeration,
+a material-library directive, a wrong asset hash, a missing joint and
+a stale Rig version. It compares the attachment origin with the sampled
+joint, checks changing world vertices at three times and compares two
+independently sampled planes. The fixed camera clips the last pose, so
+PNG staging must remain disabled until the user reframes the sample.
+The test compares four canvas modes, examines the world OBJ draft,
+checks transparent and solid PNG pixels, and explicitly confirms both
+copies. The ordinary Render Save references the PNG on the Open track.
+The test checks the project's single commit and Linux source/compiler
+trace, then moves the disposable source tree offline.
+
+On restart the test reads the confirmed KeyPose picture, approves a
+separate Build/Run with resource revision 4 and project revision 1,
+and compares three native frame geometries and decoded pixel hashes.
+The regular `rig-picture-timeline` case verifies the tool stays unavailable
+without the pack, including the project using pictures without a Rig.
+
+### Part hierarchy and shared motion
+
+The `resources` group also includes `rig-part-hierarchy`. The list contains
+209 functional sections plus performance. This case exercises the Home
+owner UI with two managed OBJ copies, two named Parts, a parent change
+and three independent rigid layers. The test changes only one layer's
+appearance and checks both the binding IDs and unaffected vertices.
+It explicitly selects the moving Open Action, checks three distinct
+orthographic raster outputs at one pose, stages a top PNG, and checks
+the combined OBJ face indices after restart with the source offline.
+
+The test checks invalid drafts, reference protection and trace isolation
+during ordinary Save. The separate approved CLR program loads the two
+exact managed assets, assembles the confirmed document at zero, half
+and one second and compares each complete result to Chromium. Neither
+staging operation is a resource commit. The existing picture-only and
+single-attachment tests remain separate.
+
+### Promotion, inverse history and synchronized Motion output
+
+The existing `rig-part-hierarchy` case now also selects a computed Open
+pose at 0.35 seconds and verifies an exact per-joint local copy. It
+checks the new consecutive delta endpoints and compares world matrices
+at 0.15, 0.35 and 0.75 seconds to an absolute tolerance of 0.00002 for
+the native single-precision rotations. It verifies no draft transmission,
+the ordinary proposal payload, Linux Save isolation, insertion Undo,
+stale-frame refusal, reapplication and direct editing of the inserted
+key. A restart with the source offline exercises edit Undo and reapply.
+
+Four confirmed samples supply both the rotatable 3D player and a
+1280 × 220 PNG strip. Chromium verifies frame differences and staging.
+A separately approved CLR process uses ProjectResources and
+RenderAuthoring to load and decode the confirmed strip, then compares
+the four ordered pixel hashes and all native assembled meshes with the
+browser. The disposable consumer explicitly supplies the same times.
+The PNG file does not embed a Motion or a timing manifest.
+
+`rig-picture-timeline` exercises refusal to split a motion with an
+exactly mapped picture track. It also checks the separate picture-only
+workflow without RigMotion or MeshAuthoring. The two sections remain
+part of the existing resources group.
+
+### Focused Helper and local participant checks
+
+Use the existing `--section=<name>` NativeAcceptance entry point.
+
+| Section | Assertions |
+|---|---|
+| helper-workspace | Navigate from an actual Worker dot to its field, close and revisit a dirty field, retain input after cancellation, open the waiting result for Review, switch projects and check unread chat. |
+| local-supervision | During replacement only the temporary supervisor shows the live Worker. The original team and exact Worker remain identifiable. Completion removes the dot and retains the task. Verify prior epoch refusal, handoff, restart and independent direct Save. |
+| worker-scalar-proposal | Two independent assigned fields on one card open one owner Review. Closed peer drafts can rebut or consent. Check atomic receipt, selectable subset, no guest Helper projection and no self-review on direct Save. |
+| worker-source-graph | Distinguish one compound target from its captured dependencies including virtual icons. Check Review, stale dependency refusal, closed peer rebuttal and confirmed function projection. |
+| semantic-entry-points | Finder recommendations remain independent of the actual assignment and carry no extra grant. |
+| local-participants | Creator proof, one-use invitations, scoped observer isolation, full guest live chat, role transition and revocation clear chat while local edits remain. |
+| local-chat-transport | Loopback TLS only. Host archive and attachment bytes survive restart. Previous guest sessions grant no history or attachment access. |
+
+## Short Windows collaboration check
+
+From the repository root in PowerShell, with .NET 10 and an installed
+Edge or Chrome, run only these two sections. Each prints its own
+evidence directory and should end with `COMPLETE: 1 PASS`.
+
+```powershell
+foreach ($section in 'local-participants','local-chat-transport') {
+    dotnet run --project headless-core/NativeAcceptance -c Release -- "--section=$section"
+    if ($LASTEXITCODE -ne 0) { throw "Failed $section" }
+}
+```
+
+Both use disposable projects and loopback endpoints. The TLS test
+pins the generated fixture certificate in the isolated client. It
+does not change system trust, firewall settings or interface bindings
+outside loopback. Reconnect here interrupts a browser poll and checks
+the subsequent server receipt. It does not simulate physical link loss.
+
+For the two-device gate see **Explicit private-LAN TLS participant
+listener** in [LocalWebProbe](../LocalWebProbe/README.md). Use an
+already authorized private subnet and an existing trusted host
+certificate. Verify the actual NIC and IP SAN, client trust without
+the fixture pin, subnet reachability, separate-device overlapping
+and disjoint edits, link loss, lease expiry, reconnect, revocation
+and host restart. Stop on certificate or network setup failure.
+The test flags for optional loopback-only tools do not establish
+their availability on a non-loopback client.
+
+#### Explicit Main Helper planning scopes
+
+Run from the repository root with the existing .NET 10 browser harness.
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-source-graph
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-scalar-proposal
+```
+
+The first section additionally checks an inspected common Blueprint cell,
+stale source and graph identity refusals, chief assignment, return to the
+parked nested draft and durable ready cancellation. The second verifies a
+single confirmed scalar in an unbound native ExactlyYogi receipt while a
+different local draft stays in the editor. Neither requires a live Agent.
+
+### Explicit selected Information references
+
+Run `dotnet run --project headless-core/NativeAcceptance -c Release -- --section=selected-references` from the repository root. The workspace group includes it.
+
+The Chromium test uses the actual Home, Finder, context controls, console
+approval, native ObjectModel pack and local supervision. One Function accepts
+three references to one nominal Information definition and an ordinary value
+of the same definition. The first two inputs select the same owner and
+supplier. The third selects a different object. Actual CLR identity comparison
+must be true and false respectively, and the value argument must be 999 while
+the private edit remains 90517. The fixture's approved suppliers provide
+their own runtime state. The editor does not initialize it from the selection.
+Missing selection, value substitution, changed provider and changed type are
+refused. A registered supplier returning a different owner of the right type
+must fail at the owner check before consumer invocation. The selected
+object's Worker recommendation must match the selected Function document
+and expose no source, private edit or grant. The journal remains empty.
+Adjacent sections cover unregistered references, role boundaries,
+inherited by-value binding and separate value-only experiments.
+
+#### One assigned cell through Worker implementation and acceptance
+
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-node-implementation`
+
+This section in the helpers group uses two Chromium clients. It checks
+direct Save without Worker origin, wrong-cell and assignment hash refusal,
+same-Task consent and Review, preservation of another graph's draft and
+closed-peer rebuttal and retry. A receipt alone and a pending compile job
+both fail verification. Host-approved portable independent compilation
+and explicit owner acceptance retain the compiler hashes through restart.
+A separate approved project Build/Run checks the actual returned value.
+On Linux the Home trace covers the interval from direct Save through
+confirmed Worker adoption before the explicit compiler job.
+
+### Object policy and explicit final Build/Run
+
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=mod-policy`
+
+Uses a generated native project and disposable stores. The first store
+exercises a reader, an unmanaged dependency and two writers with a
+target-only proposal, rebuttal, retained draft, retry and confirmed
+notification. The second goes through Home and the real host console
+approval seam. It inspects the linked catalog on disk for each job.
+
+| Revision | Operation | Mods | Expected local flags |
+| --- | --- | --- | --- |
+| 0 | Build with an unsaved checkbox | enabled | Base only |
+| 2 | Run after two ordinary saves | disabled | Anchorone only |
+| 2 | Build the same revision | enabled | Anchorone only |
+| 2 | Restart with the source directory offline and Run | enabled | Anchorone only |
+
+Child keeps its parent edge and no implicit grant. Both equally linked
+anchor objects remain visible in all four artifacts. On traced Linux
+runs the two direct Saves also exclude child process launch, source,
+project DLL and pack-cache access. No external mods are loaded.
+
+### Assigned Blueprint cell and selected human declarations
+
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-node-support`
+
+The helpers section uses a disposable admitted project and two Chromium
+clients. The host saves 31 directly. The function initially returns the
+constant 7. The human selects a draft binding to the assigned producer and
+a draft function return caption alongside the local Worker's 32. Another
+graph's parked text must stay out of the Task and journal. Wrong, partial
+and stale support selections must fail. A closed peer's return-caption
+draft rebuts the whole proposal, then approves a retry. The notice carries
+target identities and versions only. The test inspects the exact three
+changes, human provenance and the existing separate independent compiler
+approval. Restart and explicit Build/Run must produce 32. After a later
+human save in a sibling graph, the history button must restore all three
+targets in one inverse, reject a stale repeat and leave the sibling's 41
+intact. Build/Run must then produce 7 and 41. Source bytes stay unchanged.
+The Linux Home trace checks the ordinary Save interval separately from
+the approved compiler job. This section uses the deterministic local
+sidecar and never starts a live provider.
+
+### Physical desktop export comparison
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=fixed-runtime-export
+```
+
+The Home browser exports one confirmed revision twice. It checks the
+approval, leaves an unsaved code edit pending, closes Home and moves the
+original source offline. It inspects PE type definitions, references and
+embedded resources, compares the logical linkage and runs both relocated
+packages. It moves the fixed copy's public catalog aside before execution.
+A separate portable export checks the common provider and rejects a wrong
+source approval. Use `--section=mod-policy` for the distinct editor flags.
+Neither scenario loads an additional runtime mod.

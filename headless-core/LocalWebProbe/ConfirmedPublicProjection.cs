@@ -27,6 +27,10 @@ internal sealed class ConfirmedPublicProjection : IDisposable
     readonly Dictionary<string,HashSet<Key>> declarationTargets=new(StringComparer.Ordinal);
     readonly HashSet<Key> pending=[];
     readonly HashSet<Key> mockAuthoring=[];
+    readonly Dictionary<Key,McpFunctionExpression> expressions=[];
+    internal McpFunctionExpression? Expression(RevisionTarget target)=>
+        bodyTargets.TryGetValue(target,out var key)&&!unsupported.Contains(key)&&expressions.TryGetValue(key,out var rule)&&
+        rule.Accepts(inputs[key].Body)?rule:null;
     readonly Dictionary<Key,JsonElement> workerArtifacts=[];
     readonly HashSet<Key> unsupported=[];
     readonly TargetJournalDirectory directory;
@@ -96,6 +100,14 @@ internal sealed class ConfirmedPublicProjection : IDisposable
                 result.inputs.Add(key,new(key.Function,key.Implementation,key.Variant,feature.Text,text,field.Value.GetString()!,1,0));
                 result.bodyTargets.Add(target,key);
                 if(contract.Args.Count==0&&contract.Return=="int")result.mockAuthoring.Add(key);
+                if(feature.Local&&variant=="common"&&provider.Bodies.Count==1&&provider.Imports.Count==0&&
+                    provider.Options.Count==0&&feature.Element.Options.Count==0&&
+                    feature.Element.Provides.GetValueOrDefault(key.Function)?.Id==key.Implementation&&
+                    contract.Args.Count is >=1 and <=8&&contract.Return is "int" or "bool"&&
+                    contract.Args.All(a=>a.Mode is null&&a.Type is "int" or "bool")&&
+                    contract.Args.SequenceEqual(provider.Signature!.Args)&&
+                    contract.Args.DistinctBy(a=>a.Name).Count()==contract.Args.Count)
+                    result.expressions.Add(key,new(new(key.Function,key.Implementation,key.Variant,Hash(feature.Text),Hash(text)),contract));
                 result.publicCalls.Add(target,provider.Imports.Values.Select(import=>import.Id).ToHashSet(StringComparer.Ordinal));
                 foreach(string declaration in new[]{key.Function,key.Implementation})
                 {
@@ -174,6 +186,14 @@ internal sealed class ConfirmedPublicProjection : IDisposable
         if(authored.Length==0)return origin.Projection is null;
         if(authored.Length!=1||commit.Changes.Length!=1||origin.Projection is not { } artifact)return false;
         var change=authored[0];
+        // A pure expression has precisely the existing block/return outline.
+        // Re-check its syntax and input types on replay, never trust caller metadata.
+        if(origin.Helper=="local-mcp"&&Expression(change.Target) is {} rule&&
+            bodyTargets.TryGetValue(change.Target,out var source)&&inputs[source].Version==change.BaseVersion&&
+            change.Value.ValueKind==JsonValueKind.String&&change.Value.GetString() is {} body&&
+            body!=inputs[source].Body&&rule.Accepts(body))
+            return ValidArtifact(change.Target,artifact)&&JsonElement.DeepEquals(
+                WorkerSourceRecipe.Projection(rule.Proof,body,change.BaseVersion+1),artifact);
         if(WorkerProof(change.Target) is not { } proof||!bodyTargets.TryGetValue(change.Target,out var key))return false;
         var before=inputs[key];
         return before.Version==change.BaseVersion&&WorkerSourceRecipe.TryNext(before.Body,out var expected)&&
@@ -186,7 +206,7 @@ internal sealed class ConfirmedPublicProjection : IDisposable
         bool queued=false;
         foreach(var change in commit.Changes)
         {
-            if(change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)externalMetadataChanged=true;
+            if((change.Target.FieldId is ProjectConfiguration.Field or ProjectConfiguration.ImportField)||ProjectConfiguration.IsReusableField(change.Target.FieldId))externalMetadataChanged=true;
             if(bodyTargets.TryGetValue(change.Target,out var key))
             {
                 var prior=inputs[key];inputs[key]=prior with{Body=change.Value.GetString()!,Version=change.BaseVersion+1,Revision=commit.Revision};

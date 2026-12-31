@@ -22,6 +22,8 @@ sealed partial class Scenarios
             var compiled=await Build(store,Frames(store).Count,digest,"portable");
             try
             {
+                var native=JsonNode.Parse(File.ReadAllText(Path.Combine(compiled["output"].S(),"alpha","graph.json")))!;
+                That(Node(native,"yes")["icon"]!.S()=="★","Stable native branch move icon lost in reconstruction");
                 string output=compiled["stdout"].S();int a=output.IndexOf("switch-after",StringComparison.Ordinal),b=output.IndexOf("switch-yes",StringComparison.Ordinal);
                 That(a>=0&&!output.Contains("switch-no",StringComparison.Ordinal)&&(yes?(caseFirst?b>=0&&b<a:b>a):b<0),"Native transferred lane output: "+output);
             }
@@ -30,9 +32,10 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
-            await p.Viewport(1900,1800);
+            await p.Viewport(1900,2600);
             foreach(var page in new[]{p,q,r})await page.Open(graph);
             await p.Fill("document.querySelector('#workspace-mode')","grid");
+            await p.Save(graph,"$node-icon:yes","★","★");await r.Confirm(graph,"$node-icon:yes","★");
             await Monitor(p);await Monitor(q);
             long offset=server.Trace is null?0:new FileInfo(server.Trace).Length;
             string move=await TransferChoice(p,graph,"move","yes","root-after","after");
@@ -41,12 +44,15 @@ sealed partial class Scenarios
             await p.PointerDragTo(cell,dest);
             await p.Wait(Page.State(graph,marker)+".dirty&&"+Page.State(graph,marker)+".input.value==="+J(move));
             That(Frames(store).Count==before&&(await p.Eval("recorded.length===0"))!.GetValue<bool>(),"Drag sent data or committed");
+            await q.Fill(Page.State(graph,"$node-icon:yes")+".input","◆");
+            await Rebut(p,q,graph,marker,graph,marker,store);await q.Button(graph,"$node-icon:yes","초안 취소");
             await q.Input(graph,"node:yes",LogBody("private peer"));
             await Rebut(p,q,graph,marker,graph,marker,store);await q.Button(graph,"node:yes","초안 취소");
             var invalid=Parse(move).AsObject();invalid["source"]="choose";
             await RejectSubmit(p,graph,marker,invalid.ToJsonString(),store,"Native scope transfer is incompatible; draft retained",409);
             await p.Button(graph,marker);await r.Confirm(graph,marker,move);
             var native=await Graph(r,graph,"$graph",2);
+            await r.Confirm(graph,"$node-icon:yes","★");
             That(Node(native,"yes")["branchOwner"] is null&&native["edges"]!.AsArray().Any(e=>e?["from"].S()=="after"&&e["to"].S()=="yes"),"Root transfer lost original identity or exact execution edge");
             await ProposeRefusal(p,graph,marker,0,409);
             await p.Wait(Page.State(graph,"$route:choose:case:yes")+".input.disabled");
@@ -74,7 +80,7 @@ sealed partial class Scenarios
             undo=await TransferChoice(p,graph,"undo");await p.Save(graph,marker,undo,undo);
             await p.Wait(Page.State(graph,"$route:choose:case:yes")+".input.disabled===false");
             string other=await TransferChoice(p,graph,"move","yes","case:no","choose");
-            await p.Viewport(1900,1800);await p.Fill("document.querySelector('#workspace-mode')","grid");
+            await p.Viewport(1900,2600);await p.Fill("document.querySelector('#workspace-mode')","grid");
             string row="windows.get("+J(graph)+").card";
             string tab=row+".querySelector('[data-branch-port=\"case:no\"]')";
             string otherDest=row+".querySelector('[data-edge-from=choose][data-edge-to=no][data-port=\"case:no\"]')";
@@ -93,6 +99,6 @@ sealed partial class Scenarios
         }
         await Run(true,true);Same(source+"-offline",original);
         That(Frames(store).Where(frame=>frame.Commit["Changes"]![0]!["Target"]!["FieldId"].S()==marker).All(frame=>frame.Commit["Changes"]!.AsArray().Count==1),"Scope transfers and grouped Undo are single receipts");
-        pass("native root/case and case/case transfers, actual pointer drag local draft, stable body identity, dependency-authorized native rebind, peer rebuttal/stale and source-offline grouped Undo and Build");
+        pass("native root/case and case/case transfers, actual pointer drag local draft, stable body and icon identity, dependency-authorized native rebind, peer rebuttal/stale and source-offline grouped Undo and Build");
     }
 }

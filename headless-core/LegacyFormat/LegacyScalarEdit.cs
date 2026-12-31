@@ -6,10 +6,41 @@ namespace Confectory.Headless.Legacy;
 
 internal static class LegacyScalarEdit
 {
-    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string id, string field, JsonElement value, string? enumId = null)
+    internal static (string Path, byte[] Bytes) Prepare(LegacyRead read, string id, string field, JsonElement value, string? enumId = null,string? approvedOverlayObject=null)
+    {
+        var (path,bytes,text,start,length,replacement)=PrepareSpan(read,id,field,value,enumId,approvedOverlayObject);
+        string edited=text[..start]+replacement+text[(start+length)..];
+        return (path, LegacyRead.Encode(edited, LegacyRead.HasBom(bytes)));
+    }
+
+    // Prepare independent primitive tokens against one immutable observation.
+    // Keep references, managed owners and enum-sensitive proofs separate.
+    internal static Dictionary<string,byte[]> PrepareScalars(LegacyRead read,
+        IEnumerable<(string Id,string Field,JsonElement Value)> values)
+    {
+        var changes=new Dictionary<string,byte[]>(StringComparer.Ordinal);
+        var spans=values.Select(row=>PrepareSpan(read,row.Id,row.Field,row.Value,null,null));
+        foreach(var group in spans.GroupBy(span=>span.Path,StringComparer.Ordinal))
+        {
+            var source=group.First();
+            int end=source.Text.Length;
+            var edited=new System.Text.StringBuilder(source.Text);
+            foreach(var span in group.OrderByDescending(span=>span.Start))
+            {
+                if(span.Start+span.Length>end)throw new InvalidDataException("Overlapping scalar edits");
+                edited.Remove(span.Start,span.Length).Insert(span.Start,span.Token);
+                end=span.Start;
+            }
+            changes.Add(group.Key,LegacyRead.Encode(edited.ToString(),LegacyRead.HasBom(source.Bytes)));
+        }
+        return changes;
+    }
+
+    static (string Path,byte[] Bytes,string Text,int Start,int Length,string Token) PrepareSpan(
+        LegacyRead read,string id,string field,JsonElement value,string? enumId,string? approvedOverlayObject)
     {
         var registry = read.Registry ?? throw new InvalidOperationException("ProjectPack required for scalar Save");
-        if (PackPaths.Namespace(id) != registry.Project.Namespace)
+        if (PackPaths.Namespace(id) != registry.Project.Namespace && id!=approvedOverlayObject)
             throw new InvalidOperationException("Registered pack is read-only");
         var element = registry.Get(id, "object");
         if (!element.Data.TryGetValue(field, out var datum) || datum.Kind != "general" || datum.Scalar is null)
@@ -38,8 +69,7 @@ internal static class LegacyScalarEdit
         using (var parsed = JsonDocument.Parse(token.Value))
             if (!JsonElement.DeepEquals(parsed.RootElement, datum.Scalar.Value))
                 throw new InvalidDataException("Scalar token does not match parsed declaration");
-        string edited = text[..start] + value.GetRawText() + text[(start + token.Length)..];
-        return (path, LegacyRead.Encode(edited, LegacyRead.HasBom(bytes)));
+        return (path,bytes,text,start,token.Length,value.GetRawText());
     }
 
     // Enum opt-in is used only by explicit confirmed overlay reconstruction.

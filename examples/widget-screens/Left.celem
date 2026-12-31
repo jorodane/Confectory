@@ -1,0 +1,30 @@
+object Sample.Screens::Left {
+  use schema Confectory.UIOrder::CanvasLayout;
+  data Name = "Left";
+  data Id = 1;
+  data X = 0;
+  data Y = 0;
+  data Width = 120;
+  data Height = 100;
+  data Order = 1;
+  data AnchorX = 0;
+  data AnchorY = 50;
+  data PivotX = 0;
+  data PivotY = 50;
+  data AnchorMaxX = -1;
+  data AnchorMaxY = -1;
+  data MarginLeft = 0;
+  data MarginRight = 0;
+  data MarginTop = 0;
+  data MarginBottom = 0;
+  data ParentId = 0;
+  data Layout = "canvas";
+  data Gap = 0;
+  data GridColumns = 2;
+  data PaddingLeft = 0;
+  data PaddingRight = 0;
+  data PaddingTop = 0;
+  data PaddingBottom = 0;
+  data ScrollContentWidth = 0;
+  data ScrollContentHeight = 0;
+}

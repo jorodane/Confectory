@@ -1,0 +1,5 @@
+implementation Confectory.MeshAuthoring::AssembleBody for Confectory.MeshAuthoring::Assemble (string document, string pose, string sources) -> string {
+import Confectory.MeshAuthoring::Plan as Plan (string,string) -> string;
+import Confectory.MeshAuthoring::Attach as Attach (string,string,string) -> string;
+body common "Assemble.csbody";
+}

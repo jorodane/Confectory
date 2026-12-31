@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner)as object[]??throw new ObjectDisposedException("Software surface");
+if(state.Length<6)throw new InvalidOperationException("Interactive output provider unavailable");
+return ((Func<int,int,string,string,long>)state[5])(width,height,rgba,layoutHash);

@@ -7,7 +7,7 @@ internal sealed partial record ReconstructionInputs
 {
     // Disposable acceptance fixture only. Original ObjectModel source is
     // embedded byte-for-byte; the graph uses its actual CLR storage ABI.
-    public static void EmitPropertyFixture(bool nested=false)
+    public static void EmitPropertyFixture(bool nested=false,bool references=false)
     {
         const string n="Integrated.Property::",model="Confectory.ObjectModel::";
         var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
@@ -106,6 +106,45 @@ internal sealed partial record ReconstructionInputs
             Add(row.Key+".node.json",JsonSerializer.Serialize(new{schema=1,node=row.Key,definitionHash=hashValue,source=row.Value}));
         }
         Add("graph.json",graph.ToJsonString());
+        if(references)
+        {
+            void Extend(string path,string text)=>files[path]=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(files[path]).TrimEnd()[..^1]+text+" }");
+            Extend("project.cproj"," element Series schema \"series.celem\"; element Sample object \"sample.celem\";");
+            Add("series.celem",$"schema {n}Series {{ field total single general int; field CountList multiple general int; field Flags multiple general bool; field Notes multiple general string; field Members multiple reference {n}Vitals; field Vacant multiple reference {n}Vitals; }}");
+            Add("sample.celem",$"object {n}Sample {{ use schema {n}Series; value editorContextMenu = true; data total = 0; data Members = [{n}Other,{n}Monster,{n}Other]; data Vacant = []; data CountList = [3,1,3]; data Flags = [false,true]; data Notes = [\"x\",\"y\"]; }}");
+            string type=InformationReferences.Type(n+"Vitals");
+            string reference=Q(RuntimeObjectContracts.DescribeReference(registry,n+"Vitals").ToJsonString());
+            void Register(string path,string name,string parameters,string source,bool supplier)
+            {
+                string fn=n+name,provider=fn+"Body";
+                Extend("project.cproj",$" element {name} function \"{name}.celem\"; element {name}Body implementation \"{name}Body.celem\";");
+                Extend(path,$" provide {fn} with {provider};");
+                Add(name+".celem",$"function {fn} {parameters} {{ provide {fn} with {provider}; }}");
+                var dependency=supplier?Import(model+"Create","(string,string[],object[]) -> object","Create"):"";
+                Add(name+"Body.celem",$"implementation {provider} for {fn} {parameters} {{ {dependency} body common \"{name}.csbody\"; }}");
+                Add(name+".csbody",source);
+            }
+            foreach(var path in new[]{"monster.celem","other.celem"})Extend(path," value editorContextMenu = true;");
+            string Supply(JsonObject metadata)=>$$"""
+                var handle=calls.Create.Invoke({{Q(metadata.ToJsonString())}},new[]{ {{fieldId}} },new object[]{10});
+                return {{type}}.Bind(handle,{{reference}});
+                """;
+            Register("monster.celem","Supply","() -> "+type,Supply(contract),true);
+            Register("monster.celem","Mismatch","() -> "+type,Supply(other),true);
+            Register("other.celem","Another","() -> "+type,Supply(other),true);
+            Register("monster.celem","Measure",$"({type} first, int amount, {type} second, {type} third) -> int",
+                """return object.ReferenceEquals(first.Target,second.Target)&&!object.ReferenceEquals(first.Target,third.Target)?amount+7:-1;""",false);
+            Register("sample.celem","MeasureList",$"({type}[] ordered, int[] weights) -> int",
+                """
+                if(ordered.Length==0)return weights.Length;
+                if(ordered.Length!=3 || !object.ReferenceEquals(ordered[0].Target,ordered[2].Target) ||
+                   object.ReferenceEquals(ordered[0].Target,ordered[1].Target) ||
+                   ordered[0].Owner!="Integrated.Property::Other" || ordered[1].Owner!="Integrated.Property::Monster")return -1;
+                return weights.Length==3?weights[0]*100+weights[1]*10+weights[2]:-2;
+                """,false);
+            Register("monster.celem","Compare",$"({type} first, {type} second, {type} third, {InformationStructs.Type(n+"Vitals")} baseline) -> string",
+                """return first.Owner+"|"+third.Owner+"|"+object.ReferenceEquals(first.Target,second.Target)+"|"+object.ReferenceEquals(first.Target,third.Target)+"|"+baseline.health;""",false);
+        }
         Console.WriteLine(JsonSerializer.Serialize(files));
     }
 }

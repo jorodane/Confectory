@@ -1,0 +1,6 @@
+var args=Environment.GetCommandLineArgs();
+if(args.Length<2||args[1]!="--local-host")throw new InvalidOperationException("Dedicated host entry required.");
+if(!Console.IsInputRedirected||!Console.IsOutputRedirected)throw new InvalidOperationException();
+string options=Console.ReadLine()??"";
+if(options.Length>65536)throw new ArgumentException();
+return calls.Open.Invoke(room,inviteSeconds,options);

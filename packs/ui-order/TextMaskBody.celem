@@ -1,0 +1,4 @@
+implementation Confectory.UIOrder::TextMaskBody for Confectory.UIOrder::TextMask (string text, int width) -> string {
+  import Confectory.UIOrder::AlignedTextMask as AlignedTextMask (string,int,bool) -> string;
+  body common "TextMask.csbody";
+}

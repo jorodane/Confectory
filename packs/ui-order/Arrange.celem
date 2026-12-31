@@ -1,0 +1,3 @@
+function Confectory.UIOrder::Arrange (string elements, int[] viewport, string[] panels, string[] buttons) -> string {
+  provide Confectory.UIOrder::Arrange with Confectory.UIOrder::ArrangeBody;
+}

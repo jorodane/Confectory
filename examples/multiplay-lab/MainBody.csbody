@@ -1,0 +1,105 @@
+// This local runtime opts into MultiPlay; no project/editor state is shared.
+var catalog=System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"public-linkage.json")))!;
+int step=System.Linq.Enumerable.Single(catalog["elements"]!.AsArray(),r=>r!["id"]!.ToString()=="Example.MultiPlayLab::Room")!["typedData"]!["StepSize"]!["scalar"]!.GetValue<int>();
+if(step<1||step>100)throw new ArgumentException("Bounded room step required");
+string room=Guid.NewGuid().ToString("N"),server="",a="",b="",oldA="";
+var state=new object[]{new object(),new System.Collections.Generic.Dictionary<string,int>(StringComparer.Ordinal),new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal),step,0L};
+AppDomain.CurrentDomain.SetData("Example.MultiPlayLab.Room."+room,state);
+void Require(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
+System.Text.Json.Nodes.JsonNode Input(string client,string input)=>System.Text.Json.Nodes.JsonNode.Parse(calls.Exchange.Invoke(client,System.Text.Json.JsonSerializer.Serialize(new{input})))!;
+// Optional process entry for a local dedicated server or an independent
+// client. Tickets never go on the command line or into the editor journal.
+var args=Environment.GetCommandLineArgs();
+if(args.Length>=2&&args[1] is "--local-host" or "--local-client")
+{
+    if(!Console.IsInputRedirected||!Console.IsOutputRedirected)return 2;
+    bool hosting=args[1]=="--local-host";
+    int lifetime=300;
+    if(args.Length!=2&&(!hosting||args.Length!=3||!int.TryParse(args[2],out lifetime)))return 2;
+
+    if(hosting)
+    {
+        try
+        {
+            var opened=calls.Open.Invoke(room,lifetime);
+            server=opened[0];
+        }
+        catch{Console.WriteLine("refused");return 2;}
+    }
+    try
+    {
+        Console.WriteLine(hosting?"host":"client");
+        while(Console.ReadLine() is string line&&line.Length<=65536)
+        {
+            try
+            {
+                var request=System.Text.Json.Nodes.JsonNode.Parse(line)!;
+                string operation=request["op"]!.GetValue<string>();
+                if(operation=="stop")break;
+                string id=request["id"]?.GetValue<string>()??"";
+                if(hosting)
+                {
+                    Console.WriteLine(operation switch {
+                        "cursor"=>calls.Cursor.Invoke(server),
+                        "status"=>calls.Admission.Invoke(server,"status",""),
+                        "open" or "close"=>calls.Admission.Invoke(server,operation,request["version"]!.GetValue<string>()),
+                        "renew"=>calls.Admission.Invoke(server,"renew",id),
+                        "route"=>System.Text.Json.Nodes.JsonNode.Parse(calls.Admission.Invoke(server,"status",""))!["route"]!.ToJsonString(),
+                        "invite"=>calls.Invite.Invoke(server,id),
+                        "revoke"=>calls.Revoke.Invoke(server,id),
+                        _=>"refused"});
+                }
+                else if(operation=="join"&&a=="")
+                {
+                    string credential=request["endpoint"]!.ToJsonString();
+                    if(request["route"] is {} current)credential=calls.Rebind.Invoke(credential,current.ToJsonString());
+                    a=calls.Connect.Invoke(credential,id);
+                    Console.WriteLine(calls.Continuation.Invoke(a));
+                }
+                else if(operation=="leave"&&a!="")
+                {
+                    calls.Disconnect.Invoke(a);a="";
+                    Console.WriteLine("left");
+                }
+                else if(operation=="input"&&a!="")
+                    Console.WriteLine(Input(a,request["input"]!.GetValue<string>()).ToJsonString());
+                else Console.WriteLine("refused");
+            }
+            catch(Exception){Console.WriteLine("refused");}
+        }
+    }
+    finally
+    {
+        if(a!="")calls.Disconnect.Invoke(a);
+        if(hosting)calls.Close.Invoke(server);
+        AppDomain.CurrentDomain.SetData("Example.MultiPlayLab.Room."+room,null);
+    }
+    return 0;
+}
+try
+{
+ var endpoint=calls.Open.Invoke(room,300);server=endpoint[0];
+ calls.Admission.Invoke(server,"open",System.Text.Json.Nodes.JsonNode.Parse(calls.Admission.Invoke(server,"status",""))!["version"]!.GetValue<string>());
+ a=calls.Connect.Invoke(calls.Invite.Invoke(server,"A"),"A");
+ b=calls.Connect.Invoke(calls.Invite.Invoke(server,"B"),"B");
+ string next=calls.Continuation.Invoke(a);
+ Require(a!=b&&Input(a,"right")["position"]!.GetValue<int>()==step&&Input(b,"left")["position"]!.GetValue<int>()==-step,"Independent client input");
+ var observed=Input(a,"observe");
+ Require(observed["online"]!.GetValue<int>()==2&&observed["positions"]!["A"]!.GetValue<int>()==step&&observed["positions"]!["B"]!.GetValue<int>()==-step,"Shared authoritative room");
+ oldA=a;calls.Disconnect.Invoke(a);a="";
+ Require(Input(b,"observe")["online"]!.GetValue<int>()==1,"One client disconnect");
+ a=calls.Connect.Invoke(next,"A");
+ var restored=Input(a,"observe");
+ Require(a!=oldA&&restored["online"]!.GetValue<int>()==2&&restored["position"]!.GetValue<int>()==step,"Explicit room rejoin preserves authored position");
+ var final=Input(b,"right");
+ Require(final["position"]!.GetValue<int>()==0&&Input(b,"observe")["positions"]!["A"]!.GetValue<int>()==step,"Independent subsequent input");
+ calls.Disconnect.Invoke(a);a="";calls.Disconnect.Invoke(b);b="";
+ calls.Close.Invoke(server);server="";
+ lock(state[0])Require(((System.Collections.Generic.HashSet<string>)state[2]).Count==0,"Transport cleanup");
+ Console.WriteLine("MULTIPLAY_LAB "+System.Text.Json.JsonSerializer.Serialize(new{room,step,a=step,b=0,rejoined=true,closed=true}));
+}finally
+{
+ if(a!="")calls.Disconnect.Invoke(a);if(b!="")calls.Disconnect.Invoke(b);if(server!="")calls.Close.Invoke(server);
+ AppDomain.CurrentDomain.SetData("Example.MultiPlayLab.Room."+room,null);
+}
+return 0;

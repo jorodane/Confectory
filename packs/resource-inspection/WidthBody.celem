@@ -1,0 +1,6 @@
+implementation Confectory.ResourceInspection::WidthBody for Confectory.ResourceInspection::Width (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 asset) -> int {
+import Confectory.ResourceInspection::ReadWidth as Inspect (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795) -> int;
+body linux "linux.csbody";
+body windows "windows.csbody";
+body portable "portable.csbody";
+}

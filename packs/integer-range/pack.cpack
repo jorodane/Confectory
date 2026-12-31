@@ -1,0 +1,5 @@
+pack Confectory.IntegerRange version "1" {
+standalone false;
+element Saturate function "Saturate.celem";
+element Compute implementation "Compute.celem";
+}

@@ -29,13 +29,68 @@ export function editedXlsxXML(bytes,changes){
   if(!textType&&numeric.test(value.trim())&&Number.isFinite(Number(value))&&(!fresh||!/^0\d/.test(value.trim()))){cell.setAttribute('t','n');const v=xml.createElementNS(ns,'v');v.textContent=String(Number(value));cell.insertBefore(v,before);}else if(previousType==='b'&&/^(true|false)$/i.test(value.trim())){cell.setAttribute('t','b');const v=xml.createElementNS(ns,'v');v.textContent=value.trim().toLowerCase()==='true'?'1':'0';cell.insertBefore(v,before);}else{cell.setAttribute('t','inlineStr');const inline=xml.createElementNS(ns,'is'),text=xml.createElementNS(ns,'t');text.textContent=value;text.setAttributeNS(xmlNS,'xml:space','preserve');inline.append(text);cell.insertBefore(inline,before);}row.removeAttribute('spans');
  }
  if(!editedPaths.size)return null;const output=[];
- for(const[path,xml]of doc.documents)if(/^xl\/worksheets\/sheet\d+\.xml$/.test(path)){let hasFormula=false;for(const cell of all(xml,'c'))if(all(cell,'f').length){hasFormula=true;for(const v of children(cell,'v'))v.remove();}if(editedPaths.has(path)||hasFormula)output.push([path,serialize(xml)]);}
+ for(const[path,xml]of doc.documents)if(/^xl\/worksheets\/sheet\d+\.xml$/.test(path)){
+  // Invalidate cached results without rewriting untouched formula sheets
+  // that have no cached results in the first place.
+  let cleared=false;
+  for(const cell of all(xml,'c'))if(all(cell,'f').length){
+   for(const v of children(cell,'v')){v.remove();cleared=true}
+  }
+  if(editedPaths.has(path)||cleared)output.push([path,serialize(xml)]);
+ }
  let calc=children(doc.workbook.documentElement,'calcPr')[0];if(!calc){calc=doc.workbook.createElementNS(ns,'calcPr');const following=[...doc.workbook.documentElement.children].find(child=>['oleSize','customWorkbookViews','pivotCaches','smartTagPr','smartTagTypes','webPublishing','fileRecoveryPr','webPublishObjects','extLst'].includes(child.localName));doc.workbook.documentElement.insertBefore(calc,following||null);}calc.setAttribute('fullCalcOnLoad','1');calc.setAttribute('forceFullCalc','1');calc.setAttribute('calcMode','auto');output.push(['xl/workbook.xml',serialize(doc.workbook)]);return new TextEncoder().encode(JSON.stringify(output));
 }
-export function renderXlsxEditor(bytes,changes,onInput,{controls,status,active=()=>true}){
- const doc=xlsxDocument(bytes),root=document.createElement('div');root.className='resource-spreadsheet resource-sheet-editor';const select=document.createElement('select');select.setAttribute('aria-label','편집할 워크시트');select.dataset.resourceXlsxSheet='';doc.sheets.forEach((sheet,index)=>{const option=document.createElement('option');option.value=index;option.textContent=sheet.name;select.append(option);});controls.append(select);
+export function renderXlsxEditor(bytes,changes,onInput,{controls,status,active=()=>true,managed=false,readOnly=false,pane,position}){
+ // The managed host accepts changes to existing scalar cells only. The
+ // standalone editor has its own contract. Keep navigation out of changes.
+ let path,selectedCell;
+
+ const doc=xlsxDocument(bytes),root=document.createElement('div');root.className='resource-spreadsheet resource-sheet-editor';const select=document.createElement('select');select.setAttribute('aria-label',readOnly?'열람할 워크시트':'편집할 워크시트');select.dataset.resourceXlsxSheet='';doc.sheets.forEach((sheet,index)=>{const option=document.createElement('option');option.value=index;option.textContent=sheet.name;select.append(option);});controls.append(select);
+ if(position&&pane){
+  const initial=doc.sheets.findIndex(s=>s.path===position.path);
+  if(initial>=0)select.value=String(initial);
+  root.addEventListener('focusin',event=>{
+   if(event.target.dataset.sheet===path)selectedCell=event.target;
+  });
+  root.rememberSheet=()=>{
+   if(!path)return;
+   const cell=selectedCell;
+   position.path=path;
+   position.sheets.set(path,{x:pane.scrollLeft,y:pane.scrollTop,ref:cell?.dataset.cell,
+    start:cell?.selectionStart,end:cell?.selectionEnd,direction:cell?.selectionDirection});
+  };
+  root.restoreSheet=(focusFirst=false)=>{
+   if(!active()||!root.isConnected)return;
+   const saved=position.sheets.get(path);
+   const cell=saved?.ref&&[...root.querySelectorAll('textarea')].find(el=>el.dataset.cell===saved.ref);
+   if(cell){
+    cell.focus({preventScroll:true});
+    cell.setSelectionRange(saved.start,saved.end,saved.direction);
+   }else if(focusFirst)root.querySelector('textarea:not([readonly])')?.focus({preventScroll:true});
+   pane.scrollLeft=saved?.x||0;pane.scrollTop=saved?.y||0;
+  };
+ }
  const render=()=>{if(!active())return;const index=Number(select.value),sheet=doc.sheets[index],info=doc.sheetInfo(sheet.path),view=visible(info),table=document.createElement('table');let count=0,characters=0;const make=(tag,text)=>{if(++count>20000||(characters+=(text||'').length)>524288)throw Error('xlsx_dom_budget');const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};const head=make('tr');head.append(make('th',''));for(let column=0;column<view.columnCount;column++)head.append(make('th',columnName(column)));table.append(head);
-  for(const row of view.rows){const number=Number(row?.getAttribute('r')||1),tr=make('tr');tr.append(make('th',number));for(let column=0;column<view.columnCount;column++){const ref=columnName(column)+number,key='c:'+index+':'+ref,cell=row&&children(row,'c').find(c=>c.getAttribute('r')===ref),formula=cell&&all(cell,'f')[0],at={x:column,y:number},merged=info.merges.some(r=>covered(r,at)),formulaArea=info.formulaRanges.some(r=>at.x>=r.x&&at.x<=r.xx&&at.y>=r.y&&at.y<=r.yy),td=make('td'),input=make('textarea');input.rows=1;input.maxLength=98304;input.className='resource-sheet-cell';input.setAttribute('aria-label',sheet.name+' '+ref);input.dataset.cell=ref;input.dataset.sheet=sheet.path;input.dataset.resourceXlsxCell=key;input.readOnly=info.protectedSheet||!!formula||merged||formulaArea;if(formula||formulaArea)input.setAttribute('aria-description','수식 셀 · 읽기 전용');else if(merged)input.setAttribute('aria-description','병합된 셀');const original=valueOf(cell,doc.strings);input.value=Object.hasOwn(changes,key)?changes[key]:original;input.oninput=()=>{if(!input.readOnly)onInput(key,input.value);};td.append(input);tr.append(td);}table.append(tr);}
-  root.replaceChildren(table);root.dataset.resourceEditingStatus=info.protectedSheet?'보호된 워크시트는 읽기 전용입니다.':'셀 값만 수정합니다. 수식·병합 구조는 유지되며 수식 계산은 원본 프로그램에서 갱신됩니다.';status.textContent=root.dataset.resourceEditingStatus;
- };select.onchange=render;render();return root;
+  const blocked=info.protectedSheet||managed&&(info.merges.length>0||info.formulaRanges.length>0);
+  let writable=false;
+  for(const row of view.rows){const number=Number(row?.getAttribute('r')||1),tr=make('tr');tr.append(make('th',number));for(let column=0;column<view.columnCount;column++){const ref=columnName(column)+number,key='c:'+index+':'+ref,cell=row&&children(row,'c').find(c=>c.getAttribute('r')===ref),formula=cell&&all(cell,'f')[0],at={x:column,y:number},merged=info.merges.some(r=>covered(r,at)),formulaArea=info.formulaRanges.some(r=>at.x>=r.x&&at.x<=r.xx&&at.y>=r.y&&at.y<=r.yy),td=make('td'),input=make('textarea');input.rows=1;input.maxLength=98304;input.className='resource-sheet-cell';input.setAttribute('aria-label',sheet.name+' '+ref);input.dataset.cell=ref;input.dataset.sheet=sheet.path;input.dataset.resourceXlsxCell=key;const locked=blocked||!!formula||merged||formulaArea||managed&&!cell;
+   if(!locked)writable=true;
+   input.readOnly=readOnly||locked;
+   if(locked)input.dataset.protected='true';
+   if(formula||formulaArea)input.setAttribute('aria-description','수식 셀 · 읽기 전용');else if(merged)input.setAttribute('aria-description','병합된 셀');else if(locked)input.setAttribute('aria-description','읽기 전용');const original=valueOf(cell,doc.strings);input.value=Object.hasOwn(changes,key)?changes[key]:original;if(!input.readOnly)input.oninput=()=>{if(active())onInput(key,input.value);};td.append(input);tr.append(td);}table.append(tr);}
+  selectedCell=null;path=sheet.path;root.replaceChildren(table);
+  root.dataset.writable=String(writable);
+  root.dataset.resourceEditingStatus=blocked?(info.protectedSheet?'보호된 워크시트는 읽기 전용입니다.':'병합 또는 범위 수식이 있는 시트는 읽기 전용입니다.'):readOnly?'확정 값 열람 · 수식과 보호 셀은 수정할 수 없습니다.':'셀 값만 수정합니다. 수식·병합 구조는 유지되며 수식 계산은 원본 프로그램에서 갱신됩니다.';status.textContent=root.dataset.resourceEditingStatus;
+ };
+ select.onchange=()=>{
+  if(!active())return;
+  root.rememberSheet?.();
+  try{render()}catch(error){
+   select.value=String(doc.sheets.findIndex(s=>s.path===path));
+   status.textContent='시트를 표시할 수 없습니다. 이전 위치를 유지합니다.';
+   return;
+  }
+  root.restoreSheet?.();
+ };
+ render();return root;
 }

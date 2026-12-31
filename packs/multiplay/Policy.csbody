@@ -1,1 +1,1 @@
-return "{\"transport\":\"loopback-tcp\",\"topology\":\"local-star\",\"maxClients\":8,\"maxBytes\":65536,\"timeoutMs\":10000,\"idleMs\":600000}";
+return "{\"transport\":\"loopback-tcp\",\"optInTransport\":\"private-ipv4-tls\",\"topology\":\"local-star\",\"maxClients\":8,\"maxBytes\":65536,\"timeoutMs\":10000,\"idleMs\":600000}";

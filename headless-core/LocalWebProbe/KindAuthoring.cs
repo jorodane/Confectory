@@ -12,10 +12,14 @@ internal sealed class KindAuthoring
     public const string Form="kind:new",Type="kind-create",Members="$kind-members",MembersType="kind-members";
     const string Prefix="kind:create:",Claim="$declaration";
     readonly string ns;
+    ManagedDeclarationNames? managed;
+    internal void GrantEmptyManaged(LiveManagedPack pack)=>(managed??=new ManagedDeclarationNames(ns)).GrantEmptyManaged(pack);
+    public string[] ManagedOwners()=>managed?.Owners()??[];
     readonly HashSet<string> names,paths;
     readonly TypedDataCatalog typed;
     readonly bool additive;
     readonly Dictionary<string,Element> definitions=new(StringComparer.Ordinal);
+    readonly HashSet<string> captured=new(StringComparer.Ordinal);
     public string Anchor{get;}
     KindAuthoring(string ns,string anchor,IEnumerable<string> names,IEnumerable<string> paths,TypedDataCatalog typed,bool additive)
     {this.ns=ns;Anchor=anchor;this.names=names.ToHashSet(StringComparer.OrdinalIgnoreCase);this.paths=paths.ToHashSet(StringComparer.OrdinalIgnoreCase);this.typed=typed;this.additive=additive;}
@@ -26,12 +30,22 @@ internal sealed class KindAuthoring
         var project=new Parser(LegacyRead.Decode(inputs.Files[selection.Project]),selection.Project).ParseManifest();
         string directory=DeclarationInventory.DirectoryPart(selection.Project).Replace('\\','/');
         string prefix=directory.Length==0?"":directory+"/";
-        return new(project.Namespace,creation.Anchor,project.Elements.Keys,inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
-            .Select(path=>path[prefix.Length..].Split('/')[0]),typed,baseline.KindAdditive);
+        var result=new KindAuthoring(project.Namespace,creation.Anchor,project.Elements.Keys,inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+            .Select(path=>path[prefix.Length..].Split('/')[0]),typed,baseline.KindAdditive)
+            {managed=selection.ManagedAuthoring?ManagedDeclarationNames.Admit(inputs):null};
+        if(result.managed is not null)
+            foreach(var (pack,path) in inputs.CatalogManifests().Where(row=>result.ManagedOwners().Contains(row.Manifest.Namespace,StringComparer.Ordinal)))
+            foreach(var locator in pack.Elements.Values.Where(locator=>locator.Kind=="enum"))
+            {
+                var element=inputs.CatalogDeclaration(path,locator);
+                if(!ManagedCapturedContract.KindEligible(element,LegacyRead.Decode(inputs.Files[element.Loc.File])))continue;
+                result.definitions.Add(element.Id,element);result.captured.Add(element.Id);
+            }
+        return result;
     }
-    public string Id(string name)=>ns+"::"+name;
+    public string Id(string name)=>managed?.Id(name)??ns+"::"+name;
     static string FileName(string name)=>"overlay-kind-"+name+".celem";
-    bool CanName(string name)=>Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)&&!names.Contains(name)&&!paths.Contains(FileName(name));
+    bool CanName(string name)=>managed?.Available(name,FileName)==true||Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)&&!names.Contains(name)&&!paths.Contains(FileName(name));
     public string? Marker(RevisionTarget target)=>target.ObjectId==Anchor&&target.FieldId.StartsWith(Prefix,StringComparison.Ordinal)&&
         CanName(target.FieldId[Prefix.Length..])?target.FieldId[Prefix.Length..]:null;
     public bool Known(string id)=>definitions.ContainsKey(id);
@@ -58,8 +72,11 @@ internal sealed class KindAuthoring
     }
     public bool CanInitialize(RevisionTarget target,JsonElement value)
     {
+        if(captured.Contains(target.ObjectId)&&IsMemberTarget(target))return ValidEdit(target,value)&&
+            !JsonElement.DeepEquals(definitions[target.ObjectId].Values[EnumDefinition.MembersKey].Value,value);
         if(Marker(target) is { } name)return New(Id(name),value) is not null;
-        if(!target.ObjectId.StartsWith(ns+"::",StringComparison.Ordinal)||!CanName(target.ObjectId[(ns.Length+2)..]))return false;
+        string? key=managed?.Key(target.ObjectId)??(target.ObjectId.StartsWith(ns+"::",StringComparison.Ordinal)?target.ObjectId[(ns.Length+2)..]:null);
+        if(key is null||!CanName(key))return false;
         return target.FieldId==Claim&&value.ValueKind==JsonValueKind.String&&value.GetString()=="kind:enum"||
             target.FieldId==Members&&New(target.ObjectId,value) is not null;
     }
@@ -87,7 +104,7 @@ internal sealed class KindAuthoring
             var members=EnumDefinition.Validate(text);
             if(members.Count is <1 or >64||members.Any(row=>row!.AsObject().Count!=2))return null;
             var candidate=JsonData.Clone(current);EnumDefinition.SetMembers(candidate,text);
-            return PreservesMembers(current,candidate,additive)?candidate:null;
+            return PreservesMembers(current,candidate,additive&&!captured.Contains(current.Id))?candidate:null;
         }
         catch(Exception error) when(error is BuildError or JsonException or ArgumentException or InvalidOperationException){return null;}
     }
@@ -105,7 +122,7 @@ internal sealed class KindAuthoring
         if(IsMemberTarget(commit.Changes[0].Target))
         {
             var element=Edit(definitions[commit.Changes[0].Target.ObjectId],commit.Changes[0].Value)??throw new InvalidDataException("Confirmed Kind identity changed");
-            definitions[element.Id]=element;typed.UpdateKind(element,additive);
+            definitions[element.Id]=element;typed.UpdateKind(element,additive&&!captured.Contains(element.Id));
         }
     }
     public string[] Ids()=>definitions.Keys.Order(StringComparer.Ordinal).ToArray();
@@ -114,17 +131,31 @@ internal sealed class KindAuthoring
         var generated=InformationEnums.Generate(definitions[id]);
         return new {id,clrType=generated.ClrType,shapeHash=generated.ShapeHash,members=generated.Members};
     }
-    public TargetProjectField Descriptor(string id,RevisionJournal journal)=>new(Members,MembersType,true,journal.Get(new(id,Members)).Value);
+    public RevisionValue Value(string id,RevisionJournal journal)=>journal.Contains(new(id,Members))?journal.Get(new(id,Members)):
+        captured.Contains(id)?new(0,definitions[id].Values[EnumDefinition.MembersKey].Value):throw new InvalidDataException("Missing Kind receipt");
+    public TargetProjectField Descriptor(string id,RevisionJournal journal)=>new(Members,MembersType,true,Value(id,journal).Value);
+    internal Element TransferDeclaration(string id)=>definitions[id];
+    internal static string TransferSource(Element element)=>$"enum {element.Id} {{ "+string.Join(" ",element.Values.OrderBy(row=>row.Key,StringComparer.Ordinal).Select(row=>$"value {row.Key} = {row.Value.Value.GetRawText()};"))+" }\n";
     public Element[] Created()=>definitions.Values.OrderBy(row=>row.Id,StringComparer.Ordinal).ToArray();
     public static void Materialize(string manifest,Dictionary<string,byte[]> files,Element[] definitions)
     {
-        if(definitions.Length==0)return;
+        foreach(var group in definitions.GroupBy(element=>PackPaths.Namespace(element.Id),StringComparer.Ordinal))
+            MaterializeOwner(ManagedDeclarationNames.ManifestFor(manifest,files,group.Key),files,group.ToArray());
+    }
+    static void MaterializeOwner(string manifest,Dictionary<string,byte[]> files,Element[] definitions)
+    {
         byte[] prior=files[manifest];string text=LegacyRead.Decode(prior);
         foreach(var element in definitions)
         {
             string name=element.Id.Split("::")[1],path=Path.Combine(Path.GetDirectoryName(manifest)!,FileName(name));
-            string source=$"enum {element.Id} {{ "+string.Join(" ",element.Values.OrderBy(row=>row.Key,StringComparer.Ordinal)
-                .Select(row=>$"value {row.Key} = {row.Value.Value.GetRawText()};"))+" }\n";
+            var registered=new Parser(text,manifest).ParseManifest();
+            if(registered.Elements.TryGetValue(name,out var original))
+            {
+                if(original.Kind!="enum")throw new InvalidDataException("Captured Kind locator differs");
+                ManagedCapturedContract.MaterializeKind(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,original.Path)),files,element);
+                continue;
+            }
+            string source=TransferSource(element);
             var parsed=new Parser(source,path).ParseElement();
             if(InformationEnums.Generate(parsed).Source!=InformationEnums.Generate(element).Source||
                 !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(EnumDefinition.Members(parsed)),JsonSerializer.SerializeToElement(EnumDefinition.Members(element))))

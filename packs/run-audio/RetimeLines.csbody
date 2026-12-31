@@ -1,0 +1,14 @@
+// Both preloaded and per-event tracks use identical source-to-play sample rounding.
+if(!double.IsFinite(rate)||rate is <.25 or >4||samples is <1 or >262122||lines.Length>65536)
+    throw new ArgumentException("Invalid caption clock");
+int OutputIndex(int sourceIndex)=>(int)Math.Ceiling(sourceIndex/rate-1e-8);
+if(OutputIndex(samples)>262122)throw new ArgumentException("Clip length");
+var cues=System.Text.Json.Nodes.JsonNode.Parse(lines)!.AsArray();
+for(int i=cues.Count-1;i>=0;i--){
+    var cue=cues[i]!;
+    int start=cue["start"]!.GetValue<int>(),end=cue["end"]!.GetValue<int>();
+    if(start<0||start>=end||end>samples)throw new ArgumentException("Caption outside clip");
+    if(OutputIndex(start)==OutputIndex(end)){cues.RemoveAt(i);continue;}
+    cue["start"]=OutputIndex(start);cue["end"]=OutputIndex(end);
+}
+return cues.ToJsonString();

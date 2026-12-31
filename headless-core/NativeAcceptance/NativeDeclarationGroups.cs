@@ -49,9 +49,9 @@ sealed partial class Scenarios
         var(digest,_)=await tools.Inspect(source,store,scope);
         string Row(string id)=>"windows.get("+J(id)+")";
         string Control(string id,string part)=>Row(id)+".semanticGroup."+part;
-        async Task<JsonNode> Plan(Page p,string id,int status=200)
+        async Task<JsonNode> Plan(Page p,string id,int status=200,string? also=null)
         {
-            var result=await p.Eval("(async()=>{const r=await fetch('/api/semantic-group?subject='+encodeURIComponent("+J(id)+"),{headers:{Authorization:'Bearer '+token,'X-Target-Session':session}});return [r.status,await r.json().catch(()=>null)]})()");
+            var result=await p.Eval("(async()=>{const r=await fetch('/api/semantic-group?subject='+encodeURIComponent("+J(id)+")"+(also is null?"":"+'&also='+encodeURIComponent("+J(also)+")")+",{headers:{Authorization:'Bearer '+token,'X-Target-Session':session}});return [r.status,await r.json().catch(()=>null)]})()");
             That(result![0].I()==status,"Native bundle plan status: "+result);return result[1]?.DeepClone()??new JsonObject();
         }
         async Task Preview(Page p,string id,int count,bool restore=false)
@@ -146,6 +146,11 @@ sealed partial class Scenarios
             var partial=await ApiResult(p,"/api/propose",new{id=first["id"].S(),field=first["field"].S(),version=first["version"].I(),
                 saveGroup=targets.Take(2).ToArray(),basis=exact["basis"]});
             That(partial[0].I()==409,"Partial schema group accepted");
+            var combined=await Plan(p,schema,also:function);var combinedTargets=combined["targets"]!.AsArray();
+            That(combinedTargets.Count==5&&combined["values"]!.AsArray().All(row=>!row!.GetValue<bool>()),"Combined native group preview incomplete");
+            var partialCombined=await ApiResult(p,"/api/propose",new{id=first["id"].S(),field=first["field"].S(),version=first["version"].I(),
+                saveGroup=combinedTargets.Take(4).ToArray(),basis=combined["basis"]});
+            That(partialCombined[0].I()==409,"Partial combined group accepted");
             await q.Input(two,"Extra","99");await q.Close(two);
             await Preview(p,schema,3);await p.Click(Control(schema,"confirm"));
             await q.Wait("document.querySelector('#closed-drafts').textContent.includes('승인')");
@@ -193,6 +198,23 @@ sealed partial class Scenarios
             await q.Confirm(one,field,13);await q.Confirm(two,field,17);await q.Confirm(two,"Extra",24);await q.Confirm(Settings,field,78);
             await q.Confirm(implementation,presence,true);
             That(Frames(store).Count==removedRevision+3,"Independent followup or group restoration lost");
+            // Compound selection still uses the normal closed local draft
+            // negotiation. A draft in either bundle may rebut the union.
+            await q.Input(two,"Extra","96");await q.Close(two);
+            await p.Wait("[..."+Control(schema,"additional")+".options].some(option=>option.value==="+J(function)+")");
+            await p.Fill(Control(schema,"additional"),function);
+            await Preview(p,schema,5);int before=Frames(store).Count;
+            await p.Click(Control(schema,"confirm"));
+            await q.Wait("document.querySelector('#closed-drafts').textContent.includes('반박')");
+            await q.Click("[...document.querySelectorAll('#closed-drafts button')].find(b=>b.textContent==='반박')");
+            await p.Wait(Control(schema,"status")+".textContent.includes('반박')&&tableGroup===null");
+            That(Frames(store).Count==before,"Rebutted composite group wrote values");
+            await q.Open(two);await q.Button(two,"Extra","초안 취소");
+            await p.Fill(Control(schema,"additional"),function);
+            await Commit(p,schema,5);await q.Confirm(function,presence,false);await q.Confirm(two,presence,false);
+            await Plan(p,function,409);
+            await Commit(p,schema,5,true);await q.Confirm(two,"Extra",24);await q.Confirm(function,presence,true);
+            That(Frames(store).Count==before+2,"Composite group deletion and inverse did not use two exact frames");
         }
         // Reopen the same already-approved closed data project in its
         // normal Home. Archive both groups, make an independent edit,
@@ -220,20 +242,31 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config))
         {
             await using var p=await Owner(host);
-            await HomeCommit(p,schema,3,false);await HomeCommit(p,function,2,false);
+            await p.Fill(Inside(Control(schema,"additional")),function);
+            await HomeCommit(p,schema,5,false);
+            That(Frames(store)[^1].Commit["Changes"]!.AsArray().Count==5,"Compound declaration group split into multiple frames");
             await p.Fill(Inside(Page.State(Settings,field)+".input"),"79");await p.Click(Inside(Page.State(Settings,field)+".save"));
             await p.Wait(Inside(Page.State(Settings,field)+".saved.value===79"));
             checkpointRevision=Frames(store).Count;await p.Wait("editors.get('native').info.revision==="+checkpointRevision);
             await host.Checkpoint("checkpoint native "+checkpointRevision,true);
         }
+        var combinedRemoved=await Build(store,checkpointRevision,digest,"portable",authored:false);
+        try
+        {
+            string text=File.ReadAllText(Path.Combine(combinedRemoved["output"].S(),"project.cproj"));
+            foreach(string name in new[]{"SpareSchema","Spareone","Sparetwo","Sparefunc","Sparebody"})
+                That(!text.Contains("element "+name+" "),"Combined retirement retained "+name);
+            That(Element(combinedRemoved,Settings)["typedData"]![field]!["scalar"].I()==79,"Independent value lost on combined Build");
+        }
+        finally{DeleteBuild(combinedRemoved,tools.BuildTemp);}
         await using(var host=await StartHome(config))
         {
             await using var p=await Owner(host);
             await p.Wait("editors.get('native').info.checkpointReplay.status==='restored'");
-            await HomeCommit(p,schema,3,true);await HomeCommit(p,function,2,true);
+            await HomeCommit(p,schema,5,true);
             await p.Wait(Inside(Page.State(two,"Extra")+".saved.value===24&&"+Page.State(Settings,field)+".saved.value===79"));
-            That(Frames(store).Count==checkpointRevision+2,"Checkpoint lost native group inverses");
-            await p.Wait("editors.get('native').info.revision==="+(checkpointRevision+2));
+            That(Frames(store).Count==checkpointRevision+1,"Checkpoint lost combined native group inverse");
+            await p.Wait("editors.get('native').info.revision==="+(checkpointRevision+1));
         }
         var restored=await Build(store,Frames(store).Count,digest,"portable",authored:false);
         try
@@ -245,6 +278,6 @@ sealed partial class Scenarios
                 File.ReadAllText(Path.Combine(path,"spare.csbody"))=="return 19;","Restored exact native source/data differs");
             Same(source+"-offline",original);
         }finally{DeleteBuild(restored,tools.BuildTemp);}
-        pass("closed native schema and complete primitive consumers plus function/provider declaration groups, static and live View dependency refusal, closed consumer/schema drafts, exact atomic frames, independent Save, source-offline restart and Build/Undo");
+        pass("closed native schema consumers and function/provider groups, exact composite declaration group in one frame, partial/dependency refusal, checkpoint inverse, independent edits, source-offline native Build/Undo");
     }
 }

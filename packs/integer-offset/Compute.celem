@@ -1,0 +1,4 @@
+implementation Confectory.IntegerOffset::Compute for Confectory.IntegerOffset::Apply (int amount, int step) -> int {
+import Confectory.IntegerRange::Saturate as Limit (long) -> int;
+body common "Compute.csbody";
+}

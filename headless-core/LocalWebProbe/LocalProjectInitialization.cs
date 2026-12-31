@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 // never replaced. Ordinary Save still belongs to the confirmed overlay.
 internal static class LocalProjectInitialization
 {
-    public static void Create(string directory,string name,bool example=false,bool emit=true)
+    public static void Create(string directory,string name,bool example=false,bool emit=true,string? emptyPack=null)
     {
         if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))
             throw new ArgumentException("Project name must be a bounded identifier");
@@ -22,19 +22,21 @@ internal static class LocalProjectInitialization
             throw new IOException("Project directory name must be portable");
         string ns="Project."+name;
         var files=example?ReconstructionInputs.EditorExampleFiles(ns):ReconstructionInputs.InitialProjectFiles(ns);
+        if(emptyPack is not null)EmptyManagedPack.Add(files,ReconstructionInputs.ProjectFile,emptyPack);
         // Validate the fixed native declarations through the same approved
         // admission before creating anything. Never compile to initialize.
         _=ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
-            path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+            path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope,managedPacks:emptyPack,managedAuthoring:emptyPack is not null);
         string stage=Path.Combine(parent,".confectory-creating-"+Guid.NewGuid().ToString("N"));
-        if(OperatingSystem.IsLinux())CreateLinux(parent,root,stage,files);
+        if(emptyPack is not null)LocalEditorPackage.Publish(root,files);
+        else if(OperatingSystem.IsLinux())CreateLinux(parent,root,stage,files);
         else if(OperatingSystem.IsWindows())CreateWindows(root,stage,files);
         else throw new PlatformNotSupportedException("Project initialization requires Linux or Windows");
         if(emit)Console.WriteLine(JsonSerializer.Serialize(new {project=Path.Combine(root,ReconstructionInputs.ProjectFile),
             projectNamespace=ns,targets=new[]{"portable","windows","linux"}}));
     }
 
-    static string CreateWorkspace(string directory)
+    internal static string CreateWorkspace(string directory)
     {
         string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         string parent=Path.GetDirectoryName(root)??throw new IOException("Select a new example directory under an existing parent");
@@ -70,19 +72,20 @@ internal static class LocalProjectInitialization
         WriteLaunchCatalog(root,source,store,manifest,approval,baseline.Name);
     }
 
-    internal static void PrepareEditorNew(string directory,string name)
+    internal static void PrepareEditorNew(string directory,string name,string? emptyPack=null)
     {
         if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))throw new ArgumentException("Project name must be a bounded identifier");
+        if(emptyPack is not null){EmptyManagedPack.RequireName(emptyPack);if(emptyPack.Equals("Project."+name,StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Reusable pack namespace must differ from ProjectPack");}
         string root=CreateWorkspace(directory),source=Path.Combine(root,"project"),store=Path.Combine(root,"managed"),manifest=Path.Combine(source,ReconstructionInputs.ProjectFile);
-        Create(source,name,emit:false);
-        var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(TargetProjectBaseline.Import(source,manifest,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope))!;
-        WriteLaunchCatalog(root,source,store,manifest,baseline.Reconstruction!.Approval!,name);
+        Create(source,name,emit:false,emptyPack:emptyPack);
+        var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(TargetProjectBaseline.Import(source,manifest,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope,managedPacks:emptyPack,managedAuthoring:emptyPack is not null))!;
+        WriteLaunchCatalog(root,source,store,manifest,baseline.Reconstruction!.Approval!,name,emptyPack);
     }
 
-    static void WriteLaunchCatalog(string root,string source,string store,string manifest,string approval,string label)
+    static void WriteLaunchCatalog(string root,string source,string store,string manifest,string approval,string label,string? emptyPack=null)
     {
-        string output=CreateWorkspace(Path.Combine(root,"exports")),catalogPath=Path.Combine(root,"catalog.json");
-        var catalog=new LocalProjectHome.Catalog([new("project",label,source,store,manifest,approval,RuntimeExportRoot:output)]);
+        string output=CreateWorkspace(Path.Combine(root,"exports")),sourceOutput=CreateWorkspace(Path.Combine(root,"source-packages")),catalogPath=Path.Combine(root,"catalog.json");
+        var catalog=new LocalProjectHome.Catalog([new("project",label,source,store,manifest,approval,RuntimeExportRoot:output,SourceExportRoot:sourceOutput,ManagedPacks:emptyPack,ManagedAuthoring:emptyPack is not null)]);
         byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(catalog,new JsonSerializerOptions(JsonSerializerDefaults.Web){WriteIndented=true});
         using(var file=OperatingSystem.IsWindows()?WindowsOwnedFile.CreateNew(catalogPath):new FileStream(catalogPath,new FileStreamOptions{
             Mode=FileMode.CreateNew,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))

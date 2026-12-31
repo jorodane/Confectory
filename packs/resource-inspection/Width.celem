@@ -1,0 +1,6 @@
+function Confectory.ResourceInspection::Width (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 asset) -> int {
+description "Read the image width in pixels from a confirmed managed PNG reference.";
+value resourceFormat = "png";
+value resourceKind = "image";
+provide Confectory.ResourceInspection::Width with Confectory.ResourceInspection::WidthBody;
+}

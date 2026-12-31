@@ -1,5 +1,6 @@
 pack Confectory.RenderAuthoring version "0.1.0" {
 standalone false;
+element Sprite schema "Sprite.celem";
 element Command function "Command.celem";
 element CommandBody implementation "CommandBody.celem";
 element Validate function "Validate.celem";

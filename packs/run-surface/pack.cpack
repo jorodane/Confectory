@@ -9,6 +9,8 @@ element OpenProfile function "OpenProfile.celem";element OpenProfileBody impleme
 element OpenHD function "OpenHD.celem";element OpenHDBody implementation "OpenHDBody.celem";
 element OpenConfigured function "OpenConfigured.celem";element OpenConfiguredBody implementation "OpenConfiguredBody.celem";
 element Present function "Present.celem"; element PresentBody implementation "PresentBody.celem";
+element PresentInteractive function "PresentInteractive.celem";element PresentInteractiveBody implementation "PresentInteractiveBody.celem";
+element PresentWords function "PresentWords.celem";element PresentWordsBody implementation "PresentWordsBody.celem";
 element PresentBounds function "PresentBounds.celem";element PresentBoundsBody implementation "PresentBoundsBody.celem";
 element Close function "Close.celem"; element CloseBody implementation "CloseBody.celem";
 element ConfigureSize function "ConfigureSize.celem";element ConfigureSizeBody implementation "ConfigureSizeBody.celem";

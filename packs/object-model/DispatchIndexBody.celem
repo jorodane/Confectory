@@ -1,0 +1,1 @@
+implementation Confectory.ObjectModel::DispatchIndexBody for Confectory.ObjectModel::DispatchIndex (object target,string owner,string[] contracts) -> int { body common "DispatchIndex.csbody"; }

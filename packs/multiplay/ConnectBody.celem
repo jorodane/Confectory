@@ -1,3 +1,4 @@
 implementation Confectory.MultiPlay::ConnectBody for Confectory.MultiPlay::Connect (string endpoint, string participant) -> string {
+import Confectory.MultiPlay::Endpoint as Endpoint (string,string,string,string) -> bool;
 body common "Connect.csbody";
 }

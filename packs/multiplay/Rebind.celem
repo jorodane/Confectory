@@ -1,0 +1,4 @@
+function Confectory.MultiPlay::Rebind (string continuation,string route) -> string {
+description "Refresh only TLS coordinates from a matching durable server and session. Does not admit or cross to another scope.";
+provide Confectory.MultiPlay::Rebind with Confectory.MultiPlay::RebindBody;
+}

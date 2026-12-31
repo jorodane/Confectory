@@ -66,11 +66,11 @@ internal sealed record LocalPackSnapshot(string Namespace,string Version,string 
         var (snapshot,authority)=Observe(root,selected,destination,Parse);
         return new(snapshot,authority);
     }
-    internal static (T Value,string Authority) Observe<T>(string root,string selected,string destination,Func<string,Func<string,byte[]>,T> parse)
+    internal static (T Value,string Authority) Observe<T>(string root,string selected,string destination,Func<string,Func<string,byte[]>,T> parse,string extension=".cpack")
     {
         root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         selected=Path.GetFullPath(selected);destination=Path.GetFullPath(destination);
-        string leaf=Leaf(Path.GetRelativePath(root,selected),".cpack");
+        string leaf=Leaf(Path.GetRelativePath(root,selected),extension);
         static bool Contains(string parent,string child)
         {
             string relative=Path.GetRelativePath(parent,child);

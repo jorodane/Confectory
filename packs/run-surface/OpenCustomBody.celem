@@ -1,1 +1,1 @@
-implementation Confectory.RunSurface::OpenCustomBody for Confectory.RunSurface::OpenCustom (string frameOwner) -> string {import Confectory.RunSurface::OpenProfile as OpenProfile (string,int) -> string;body common "OpenCustom.csbody";}
+implementation Confectory.RunSurface::OpenCustomBody for Confectory.RunSurface::OpenCustom (string frameOwner) -> string {import Confectory.RunSurface::OpenProfile as OpenProfile (string,int) -> string;value runtimeCapability = "surface"; value surfaceMaxAxis = 8192; value surfaceMaxPixels = 8847360; body common "OpenCustom.csbody";}

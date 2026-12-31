@@ -27,6 +27,8 @@ sealed partial class Scenarios
             await CompoundDraft(p,graph,slot,LogBody("other A"),LogBody("other B"));
             await p.Button(graph,slot);await r.Confirm(graph,slot,CompoundValue(LogBody("other A"),LogBody("other B")));
             other=Order(await Graph(r,graph,"group",2))[^1];
+            await p.Save(graph,"$node-icon:after","★","★");await p.Save(graph,"$node-icon:group/inner","◆","◆");
+            await p.Save(graph,"$node-icon:group","◎","◎");
             string move=await CrossCopyChoice(p,graph,"after","group","inner","tail");
             await Monitor(p);long offset=server.Trace is null?0:new FileInfo(server.Trace).Length;
             string row="windows.get("+J(graph)+").card";
@@ -44,12 +46,15 @@ sealed partial class Scenarios
             clone=Order(Node(projected,"group")["graph"]!)[1];
             That(clone!="after"&&Order(projected).Contains("after"),"Cross-private copy replaced original");
             await p.Confirm(graph,"node:group/"+clone,LogBody("root marker"));
+            await r.Confirm(graph,"$node-icon:group/"+clone,"★");
+            await p.Save(graph,"$node-icon:group/"+clone,"🌿","🌿");await r.Confirm(graph,"$node-icon:group/"+clone,"🌿");
             await ProposeRefusal(p,graph,"group",1,409,"mixed_topology_active");
             string outOf=await CrossCopyChoice(p,graph,"group/inner","","after",other);
             await p.Save(graph,marker,outOf,outOf);
             projected=await Graph(r,graph,"group",4);
             string rootCopy=Order(projected)[3];
             await p.Confirm(graph,"node:"+rootCopy,LogBody("private marker"));
+            await r.Confirm(graph,"$node-icon:"+rootCopy,"◆");
             string whole=await CrossCopyChoice(p,graph,"group",other,"first","second");
             await p.Save(graph,marker,whole,whole);
             projected=await Graph(r,graph,"group",5);
@@ -57,6 +62,10 @@ sealed partial class Scenarios
             var copied=Node(child,nested)["graph"]!;var leaves=Order(copied);
             That(leaves.Length==3&&!leaves.Contains("inner")&&!leaves.Contains(clone),"Cross-private compound did not remap descendant identities");
             await p.Confirm(graph,"node:"+other+"/"+nested+"/"+leaves[1],LogBody("root marker"));
+            await r.Confirm(graph,"$node-icon:"+other+"/"+nested,"◎");
+            await r.Confirm(graph,"$node-icon:"+other+"/"+nested+"/"+leaves[0],"◆");
+            await r.Confirm(graph,"$node-icon:"+other+"/"+nested+"/"+leaves[1],"🌿");
+            await r.Confirm(graph,"$node-icon:after","★");
             await p.Save(graph,"node:"+other+"/"+nested+"/"+leaves[1],LogBody("nested latest"),LogBody("nested latest"));
             await TargetOnly(p);Same(source,original);
             if(server.Trace is { } trace)
@@ -88,10 +97,11 @@ sealed partial class Scenarios
                 await p.Save(graph,marker,undo,undo);await Graph(p,graph,"group",i);
             }
             var restored=await Graph(p,graph,"group",8);
+            await p.Confirm(graph,"$node-icon:after","★");await p.Confirm(graph,"$node-icon:group/inner","◆");
             That(Order(restored).SequenceEqual(["before","group","after",other])&&Order(Node(restored,"group")["graph"]!).SequenceEqual(["inner","tail"])&&
                 Order(Node(restored,other)["graph"]!).SequenceEqual(["first","second"]),"Grouped Undo failed to restore exact scopes");
         }
         await Run(false);Same(source+"-offline",original);
-        pass("native independent code copy into/out of private scope and compound copy into another private scope; actual local drag, typed boundary refusal, remapped descendants and grouped source-offline Undo/Build");
+        pass("native independent code copy and confirmed icon snapshot into/out of private scope and compound copy into another private scope; actual local drag, typed boundary refusal, remapped descendants and grouped source-offline Undo/Build");
     }
 }

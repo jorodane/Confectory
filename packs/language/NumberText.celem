@@ -1,0 +1,4 @@
+function Confectory.Language::NumberText (int number, string locale, out int length) -> string {
+  description "Localized integer and the resulting UTF-16 length.";
+  provide Confectory.Language::NumberText with Confectory.Language::NumberTextBody;
+}

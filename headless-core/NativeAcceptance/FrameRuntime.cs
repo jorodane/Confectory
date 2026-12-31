@@ -69,6 +69,17 @@ sealed partial class Scenarios
             That((await p.Eval("(async()=>{const r=await fetch('/home/frame',{method:'POST',headers:{Authorization:'Bearer '+homeToken,'Content-Type':'application/json'},body:JSON.stringify({job:"+J(id)+",operation:'pause',epoch:null,sequence:0,ack:0})});return r.status})()")).I()==409,"Frame control before approval");
             await host.Command("approve "+id+" "+review["approval"].S());return id;
         }
+        await p.Eval("""
+            (()=>{window.frameEvidence=[];const original=window.fetch;window.fetch=async function(path,options){
+              if(path!=='/home/frame')return original(path,options);
+              const req=JSON.parse(options.body||'{}'),row={operation:req.operation,sequence:req.sequence,ack:req.ack,start:performance.now()};
+              frameEvidence.push(row);if(frameEvidence.length>16)frameEvidence.shift();
+              if(window.frameStaleNext&&req.operation==='resume'){window.frameStaleNext=false;options={...options,body:JSON.stringify({...req,sequence:0,ack:0})};row.staleTest=true;}
+              try{const response=await original(path,options);row.status=response.status;
+                const r=await response.clone().json().catch(()=>null);if(r)row.reply={sequence:r.sequence,ack:r.ack,mode:r.mode,connected:r.connected,pending:r.pending,outcome:r.outcome,reason:r.reason,error:r.error};return response
+              }catch(e){row.error=e.message;throw e}
+            }})()
+            """);
         string id=await Prepare(0);
         string Job()=>"editors.get('frame').jobs.find(j=>j.id==="+J(id)+")";
         string Receipt()=>Job()+".frame";
@@ -106,7 +117,12 @@ sealed partial class Scenarios
         {
             string old=(await p.Eval(Receipt()+".frame")).S();int before=(await p.Eval(Receipt()+".ack")).I();
             await p.Click("document.querySelector('#frame-"+op+"')");
-            await p.Wait(Receipt()+".connected&&!"+Receipt()+".pending&&"+Receipt()+".ack==="+(before+1)+"&&"+Receipt()+".mode==="+J(mode));
+            try{await p.Wait(Receipt()+".connected&&!"+Receipt()+".pending&&"+Receipt()+".ack==="+(before+1)+"&&"+Receipt()+".mode==="+J(mode));}
+            catch(TimeoutException error)
+            {
+                var evidence=await p.Eval("({receipt:"+Receipt()+",calls:frameEvidence,frameStatus:document.querySelector('#frame-status').textContent})");
+                throw new InvalidOperationException("Actual frame command receipt after "+op+": "+evidence,error);
+            }
             if(op=="step")That(long.Parse((await p.Eval(Receipt()+".frame")).S())==long.Parse(old)+1,"Step was not one completed frame");
         }
         await Control("pause","paused");
@@ -135,6 +151,15 @@ sealed partial class Scenarios
             That(!text.Contains("execve(",StringComparison.Ordinal)&&!text.Contains("csc.dll",StringComparison.Ordinal)&&!text.Contains(source+Path.DirectorySeparatorChar,StringComparison.Ordinal)&&
                 !text.Split('\n').Any(line=>line.Contains(".dll",StringComparison.OrdinalIgnoreCase)&&line.Contains(tools.Root+Path.DirectorySeparatorChar,StringComparison.Ordinal)),"Ordinary Save accessed compiler, source or project DLL");
         }
+        // Exercise a stale observation at the real Resume button, not just
+        // the HTTP endpoint. Rejection must remain visible across status
+        // polling; no second command is sent before another explicit click.
+        int resumeBasis=(await p.Eval(Receipt()+".ack")).I();
+        await p.Eval("window.frameStaleNext=true");
+        await p.Click("document.querySelector('#frame-resume')");
+        await p.Wait("frameEvidence.some(row=>row.staleTest&&row.status===409)&&!editors.get('frame').frameSending&&document.querySelector('#frame-status').textContent.includes('Stale frame observation')");
+        await Task.Delay(1000);
+        That((await p.Eval(Receipt()+".ack==="+resumeBasis+"&&"+Receipt()+".mode==='paused'&&frameEvidence.filter(row=>row.operation==='resume'&&!row.staleTest&&row.status!==401).length===0&&document.querySelector('#frame-status').textContent.includes('Stale frame observation')"))!.GetValue<bool>(),"Rejected Resume was hidden/replayed");
         await Control("resume","running");
         await Score(1,0,long.Parse(stepped));
         native.Mouse(wb,true);await native.Paint(wb,0x1A3447);native.Mouse(wb,false);var clickedB=await Score(1,1,long.Parse(stepped));await Score(0,1,clickedB["frames"]!.GetValue<long>());

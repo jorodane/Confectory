@@ -21,7 +21,7 @@ internal abstract class TargetJournalDirectory : IDisposable
     public abstract FileStream OpenJournal(bool create,string name="confirmed.journal");
     public abstract (byte[] Bytes, Action Verify) OpenBaseline(byte[]? initial);
     public abstract void VerifyJournal(FileStream stream,string name="confirmed.journal");
-    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal" or "projection.journal" or "resources.journal" or "incidents.journal"?name:throw new ArgumentException("Unknown private journal");
+    protected static string JournalName(string name)=>name is "confirmed.journal" or "collaboration.journal" or "projection.journal" or "resources.journal" or ManagedResourceLedger.ReferenceName or "incidents.journal"?name:throw new ArgumentException("Unknown private journal");
     public bool JournalExists(string name)
     {
         VerifyDirectory();
@@ -157,7 +157,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
             var handle = WindowsFixtureFiles.Open(root, true, pinDirectory: true);
             directories.Add(handle);
             identity = WindowsFixtureFiles.DirectoryIdentity(handle);
-            var observed = new DirectoryInfo(root).GetAccessControl();
+            var observed = new DirectoryInfo(WindowsLocalPath.Native(root)).GetAccessControl();
             var rules = observed.GetAccessRules(true, true, typeof(SecurityIdentifier));
             if (!Equals(observed.GetOwner(typeof(SecurityIdentifier)), sid) ||
                 !observed.AreAccessRulesProtected || rules.Count != 1 ||
@@ -173,7 +173,7 @@ internal sealed class WindowsTargetJournalDirectory : TargetJournalDirectory
     {
         using var current = WindowsFixtureFiles.Open(root, true, pinDirectory: true);
         if (WindowsFixtureFiles.DirectoryIdentity(current) != identity ||
-            !new DirectoryInfo(root).GetAccessControl().GetSecurityDescriptorBinaryForm().AsSpan().SequenceEqual(security))
+            !new DirectoryInfo(WindowsLocalPath.Native(root)).GetAccessControl().GetSecurityDescriptorBinaryForm().AsSpan().SequenceEqual(security))
             throw new IOException("Private Windows fixture changed");
     }
 

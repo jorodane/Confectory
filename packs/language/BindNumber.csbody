@@ -1,0 +1,9 @@
+if(!Guid.TryParseExact(slotId,"N",out _)||values.Length>65536)throw new ArgumentException("Invalid sentence argument");
+using var stored=System.Text.Json.JsonDocument.Parse(values==""?"{}":values);
+var data=new System.Collections.Generic.Dictionary<string,object>(StringComparer.Ordinal);
+foreach(var p in stored.RootElement.EnumerateObject()){
+    if(!Guid.TryParseExact(p.Name,"N",out _)||data.Count>=319)throw new ArgumentException("Invalid argument set");
+    data.Add(p.Name,p.Value);
+}
+data.Add(slotId,value);
+return System.Text.Json.JsonSerializer.Serialize(data);

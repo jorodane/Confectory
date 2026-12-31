@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 // Adapter for the existing FrameControl v1 named-pipe contract. This is
 // not a renderer, scheduler, game model, or device-specific pack. The
@@ -41,10 +42,18 @@ internal sealed partial class OwnedFrameControl : IDisposable
     }
     string runtime="",sentAction="";
     long frame,requestedFrame;
-    int sent,ack;
+    int sent,ack,inputSent,inputAck;
     bool attached=true,disposed;
     JsonObject? latest;
     string reason="Awaiting an actual cooperative frame owner";
+    // Home allocates and later cleans up the private endpoint. Only the
+    // approved player child exchanges frames on it in separate-window mode.
+    internal OwnedFrameControl(IReadOnlyDictionary<string,string> launch)
+    {
+        pipe=launch["CONFECTORY_FRAME_PIPE"];
+        secret=launch["CONFECTORY_FRAME_SECRET"];
+        handle=launch["CONFECTORY_FRAME_HANDLE"];
+    }
     public OwnedFrameControl()
     {
         pipe="confectory-frame-"+Guid.NewGuid().ToString("N");
@@ -90,9 +99,11 @@ internal sealed partial class OwnedFrameControl : IDisposable
         return result;
     }
     static bool Id(string value)=>value.Length==32&&value.All(Uri.IsHexDigit);
-    object StatusLocked()=>new{available=latest is not null,connected=!disposed&&attached&&reason==""&&latest?["connected"]?.GetValue<bool>()==true,
+    object StatusLocked()=>new{privateTransfer=latest?["privateTransfer"]?.GetValue<bool>()==true,video=latest?["video"]?.GetValue<bool>()==true,available=latest is not null,connected=!disposed&&attached&&reason==""&&latest?["connected"]?.GetValue<bool>()==true,
         epoch=runtime==""?null:runtime,frame=frame.ToString(CultureInfo.InvariantCulture),sequence=sent,ack,pending=sent!=ack,
-        mode=latest?["mode"]?.ToString()??"unavailable",outcome=latest?["outcome"]?.ToString()??"",reason};
+        mode=latest?["mode"]?.ToString()??"unavailable",outcome=latest?["outcome"]?.ToString()??"",reason,
+        scrollEnabled=latest?["scrollEnabled"]?.GetValue<bool>()==true,tapEnabled=latest?["tapEnabled"]?.GetValue<bool>()==true,inputEnabled=latest?["inputEnabled"]?.GetValue<bool>()==true,inputSequence=inputSent,inputAck,inputPending=inputSent!=inputAck,
+        inputOutcome=latest?["inputOutcome"]?.ToString()??"",inputFrame=latest?["inputFrame"]?.ToString()??"0"};
     public object Status(){lock(gate)return StatusLocked();}
     public void Observe(CancellationToken cancel){lock(gate){if(surface.Transfer is { } transfer&&Stopwatch.GetElapsedTime(transfer.Started)>TimeSpan.FromSeconds(5))surface.Transfer=null;if(!disposed&&attached&&!cancel.IsCancellationRequested)Exchange("observe",cancel);}}
     public object Control(string operation,string? epoch,int sequence,int expectedAck,CancellationToken cancel)
@@ -104,15 +115,100 @@ internal sealed partial class OwnedFrameControl : IDisposable
             if(epoch!=(runtime==""?null:runtime)||sequence!=sent||expectedAck!=ack)throw new InvalidOperationException("Stale frame observation");
             if(operation=="disconnect"){surface.Transfer=null;attached=false;reason="Control detached; runtime lease pauses at its next cooperative boundary";return StatusLocked();}
             if(operation=="reconnect"){attached=true;Exchange("observe",cancel);return StatusLocked();}
+            // A heartbeat may have failed between the displayed receipt and
+            // the user's explicit click (e.g. during a concurrent Save).
+            // Re-observe once BEFORE sending, never replay a command. A
+            // different epoch/sequence/ack or changed operation basis still
+            // requires a new explicit click with the current receipt.
+            if(attached&&runtime!=""&&reason!=""&&sent==ack)
+            {
+                string? previousMode=latest?["mode"]?.ToString();
+                Exchange("observe",cancel);
+                if(epoch!=runtime||sequence!=sent||expectedAck!=ack||previousMode!=latest?["mode"]?.ToString())
+                    throw new InvalidOperationException("Frame state changed; inspect the current receipt before another command");
+            }
             if(!attached||runtime==""||reason!=""||latest?["connected"]?.GetValue<bool>()!=true||sent!=ack)
                 throw new InvalidOperationException("Observe the current frame owner before another command");
-            if(operation=="step"&&latest?["mode"]?.ToString()!="paused")throw new InvalidOperationException("Pause before stepping");
+            if((operation is "step" or "resume")&&latest?["mode"]?.ToString()!="paused")throw new InvalidOperationException("Pause before stepping or resuming");
+            if(operation=="pause"&&latest?["mode"]?.ToString()!="running")throw new InvalidOperationException("Frame owner is not running");
             Exchange(operation,cancel);return StatusLocked();
         }
     }
-    void Exchange(string operation,CancellationToken cancel)
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record Tap([property:JsonRequired]string Publisher,[property:JsonRequired]string Sha256,
+        [property:JsonRequired]int Resize,[property:JsonRequired]int Width,[property:JsonRequired]int Height,
+        [property:JsonRequired]int X,[property:JsonRequired]int Y,[property:JsonRequired]int UpX,[property:JsonRequired]int UpY,
+        int WheelX=0,int WheelY=0,string? Layout=null);
+
+    public object Input(string epoch,int sequence,int expectedAck,string? key,CancellationToken cancel,Tap? tap=null)
     {
-        bool command=operation!="observe";int sequence=command?checked(sent+1):0;string nonce=Guid.NewGuid().ToString("N");
+        lock(gate)
+        {
+            if(disposed||cancel.IsCancellationRequested||!attached||runtime!=epoch||reason!=""||
+                latest?["connected"]?.GetValue<bool>()!=true||latest?["inputEnabled"]?.GetValue<bool>()!=true||
+                sent!=ack||sequence!=inputSent||expectedAck!=inputAck||inputSent!=inputAck||inputSent>=1024)
+                throw new InvalidOperationException("Observe exact current logical input receipt");
+            if(tap is not null)
+            {
+                // Present may repeat identical pixels. Bind to the publisher, acknowledged
+                // viewport and verified image, not the polling cadence or a DOM target.
+                if(key is not null||latest["tapEnabled"]?.GetValue<bool>()!=true||latest["mode"]?.ToString()!="running"||
+                    surface.Transfer is not null||surface.ResizeUnobserved||surface.Publisher!=tap.Publisher||
+                    tap.Layout is not null&&(tap.Layout.Length!=64||tap.Layout!=surface.Layout)||
+                    surface.Hash!=tap.Sha256&&(tap.Layout is null||!surface.RecentPaint.Contains(tap.Sha256))||
+                    surface.Width!=tap.Width||surface.Height!=tap.Height||
+                    (surface.Resize?["sequence"]?.GetValue<int>()??0)!=tap.Resize||
+                    (surface.Resize?["ack"]?.GetValue<int>()??0)!=tap.Resize)
+                    throw new InvalidOperationException("Observe the current enabled surface before a tap");
+                if((tap.WheelX!=0||tap.WheelY!=0)&&(latest["scrollEnabled"]?.GetValue<bool>()!=true||
+                    tap.WheelX is < -16384 or >16384||tap.WheelY is < -16384 or >16384||
+                    tap.UpX!=tap.X||tap.UpY!=tap.Y))throw new ArgumentException("Invalid wheel input");
+                if(tap.X<0||tap.X>=tap.Width||tap.Y<0||tap.Y>=tap.Height||
+                    tap.UpX<0||tap.UpX>=tap.Width||tap.UpY<0||tap.UpY>=tap.Height)
+                    throw new ArgumentException("Tap outside displayed pixels");
+            }
+            else if(key is null||key.Length is <1 or >64||key.Any(char.IsControl))throw new ArgumentException("Bounded logical key required");
+            Exchange(tap is null?"input":"tap",cancel,key,tap);return StatusLocked();
+        }
+    }
+    // Wait for the owner to complete the actual frame, not for the next
+    // general Home refresh. No lock across waits and never replay an input.
+    public async Task<object> InputReceipt(string epoch,int expected,CancellationToken cancel,CancellationToken client)
+    {
+        long started=Stopwatch.GetTimestamp();
+        while(true)
+        {
+            lock(gate)
+            {
+                if(disposed||!attached||cancel.IsCancellationRequested||client.IsCancellationRequested||
+                    runtime!=epoch||reason!=""||sent!=ack||inputSent!=expected||inputAck>=expected||
+                    latest?["mode"]?.ToString()!="running"||Stopwatch.GetElapsedTime(started).TotalMilliseconds>=750)
+                    return StatusLocked();
+            }
+            await Task.Delay(15,client);
+            lock(gate)
+            {
+                if(!disposed&&attached&&!cancel.IsCancellationRequested&&runtime==epoch&&reason==""&&inputAck<expected&&inputSent==expected)
+                    Exchange("observe",cancel);
+            }
+        }
+    }
+    public JsonNode Transfer(string epoch,string verb,string data,CancellationToken cancel)
+    {
+        lock(gate)
+        {
+            if(epoch!=runtime||runtime==""||disposed||!attached||reason!=""||latest?["privateTransfer"]?.GetValue<bool>()!=true)
+                throw new InvalidOperationException("No live player");
+            JsonNode? answer=null;
+            Exchange("private-transfer",cancel,reply=>answer=reply,verb,data);
+            return answer??throw new InvalidOperationException("Check transfer status");
+        }
+    }
+    void Exchange(string operation,CancellationToken cancel,Action<JsonNode> receive,string verb,string data)
+        =>Exchange(operation,cancel,null,null,receive,verb,data);
+    void Exchange(string operation,CancellationToken cancel,string? inputKey=null,Tap? tap=null,Action<JsonNode>? receive=null,string? verb=null,string? data=null)
+    {
+        bool input=operation is "input" or "tap",command=operation!="observe"&&!input&&receive==null;int sequence=input?checked(inputSent+1):command?checked(sent+1):0;string nonce=Guid.NewGuid().ToString("N");
         try
         {
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancel);deadline.CancelAfter(300);
@@ -120,10 +216,15 @@ internal sealed partial class OwnedFrameControl : IDisposable
             client.ConnectAsync(deadline.Token).GetAwaiter().GetResult();
             var request=new JsonObject{["version"]=1,["handle"]=handle,["secret"]=secret,["runtime"]=runtime,["request"]=nonce,
                 ["sequence"]=sequence,["operation"]=operation};
+            if(receive!=null){request["verb"]=verb;request["data"]=data;}
+            if(input&&watching)request["receipt"]=true;
+            if(tap is not null)request["tap"]=JsonSerializer.SerializeToNode(tap,JsonSerializerOptions.Web);
+            else if(input)request["key"]=inputKey;
             byte[] bytes=Encoding.UTF8.GetBytes(request.ToJsonString()),header=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(header,bytes.Length);
             // Reserve before sending. A lost acknowledgement leaves an
             // uncertain pending command, never an automatic replay.
             if(command){sent=sequence;sentAction=operation;requestedFrame=frame;}
+            if(input)inputSent=sequence;
             client.WriteAsync(header,deadline.Token).AsTask().GetAwaiter().GetResult();client.WriteAsync(bytes,deadline.Token).AsTask().GetAwaiter().GetResult();
             client.FlushAsync(deadline.Token).GetAwaiter().GetResult();
             client.ReadExactlyAsync(header,deadline.Token).AsTask().GetAwaiter().GetResult();
@@ -143,7 +244,20 @@ internal sealed partial class OwnedFrameControl : IDisposable
                 nextAck>ack&&sentAction=="step"&&reply["outcome"]?.ToString()=="applied"&&(nextFrame!=requestedFrame+1||reply["mode"]?.ToString()!="paused"))
                 throw new InvalidDataException("Stale or foreign frame reply");
             if(!command&&pending==0&&nextAck<sent){sent=nextAck;reply["outcome"]="not-accepted";}
-            runtime=epoch;frame=nextFrame;ack=nextAck;latest=reply;reason="";
+            // The additive input receipt is independent of Step/control.
+            // Older owners advertise no input capability and remain valid.
+            bool enabled=reply["inputEnabled"]?.GetValue<bool>()==true;
+            int nextInputAck=reply["inputAck"]?.GetValue<int>()??0,
+                nextInputPending=reply["inputPending"]?.GetValue<int>()??0;
+            string inputOutcome=reply["inputOutcome"]?.GetValue<string>()??"",inputAt=reply["inputFrame"]?.GetValue<string>()??"0";
+            if(!long.TryParse(inputAt,NumberStyles.None,CultureInfo.InvariantCulture,out long inputAtFrame)||inputAtFrame>nextFrame||
+                nextInputAck<inputAck||nextInputAck>inputSent||nextInputPending!=0&&(nextInputPending!=inputSent||nextInputPending<=nextInputAck)||
+                nextInputAck>inputAck&&inputOutcome is not ("applied" or "interrupted")||
+                !enabled&&(inputSent!=0||nextInputPending!=0||nextInputAck!=0))
+                throw new InvalidDataException("Stale or foreign logical input receipt");
+            if(!input&&nextInputPending==0&&nextInputAck<inputSent){inputSent=nextInputAck;reply["inputOutcome"]="not-accepted";}
+            if(reply.Remove("privateReply",out var item)&&item!=null)receive?.Invoke(item);
+            runtime=epoch;frame=nextFrame;ack=nextAck;inputAck=nextInputAck;latest=reply;reason="";
         }
         catch(Exception error) when(error is IOException or OperationCanceledException or JsonException or InvalidOperationException or ArgumentException or FormatException or OverflowException)
         {reason="Frame observation uncertain; no command replay ("+error.GetType().Name+")";}

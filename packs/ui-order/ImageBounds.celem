@@ -1,0 +1,4 @@
+function Confectory.UIOrder::ImageBounds (int[] bounds, int[] original, string fit, int[] display, double scale) -> int[] {
+  description "Centered image paint rectangle inside a layout slot, before clipping. Only the image is scaled.";
+  provide Confectory.UIOrder::ImageBounds with Confectory.UIOrder::ImageBoundsBody;
+}

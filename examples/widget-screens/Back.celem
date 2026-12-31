@@ -1,0 +1,24 @@
+object Sample.Screens::Back {
+  use schema Confectory.UIOrder::ButtonLayout;
+  data Name = "Back";
+  data Id = 2;
+  data Panel = Sample.Screens::Right;
+  data Action = Sample.Screens::ActivateBody;
+  data X = 0;
+  data Y = 0;
+  data Width = 50;
+  data Height = 50;
+  data Order = 2;
+  data AnchorX = 50;
+  data AnchorY = 50;
+  data PivotX = 50;
+  data PivotY = 50;
+  data Image = "";
+  data Text = "";
+  data AnchorMaxX = -1;
+  data AnchorMaxY = -1;
+  data MarginLeft = 0;
+  data MarginRight = 0;
+  data MarginTop = 0;
+  data MarginBottom = 0;
+}

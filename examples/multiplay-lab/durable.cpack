@@ -1,0 +1,13 @@
+project Example.MultiPlayLab version "0.1.0" {
+standalone true; entry Example.MultiPlayLab::Main;
+registry Confectory.SessionCheckpoint "../../packs/session-checkpoint/pack.cpack"; dependency Confectory.SessionCheckpoint version "0.1.0";
+registry Confectory.RuntimeCheckpoint "../../packs/runtime-checkpoint/pack.cpack"; dependency Confectory.RuntimeCheckpoint version "0.1.0";
+registry Confectory.FileStream "../../packs/file-stream/pack.cpack"; dependency Confectory.FileStream version "0.1.0";
+registry Confectory.MultiPlay "../../packs/multiplay/pack.cpack"; dependency Confectory.MultiPlay version "0.1.0";
+registry Confectory.Build.DotNet "../../targets/dotnet/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+target portable Confectory.Build.DotNet::Portable; target linux Confectory.Build.DotNet::Linux; target windows Confectory.Build.DotNet::Portable;
+element Main function "DurableEntry.celem"; element MainBody implementation "DurableMain.celem";
+element Start function "Start.celem"; element StartBody implementation "StartBody.celem";
+element RoomBody implementation "RoomBody.celem";
+element Settings schema "Settings.celem"; element Room object "Room.celem"; always Example.MultiPlayLab::Room;
+}

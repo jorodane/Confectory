@@ -1,0 +1,1 @@
+function Golemancer.Dashboard::Start () -> int { provide Golemancer.Dashboard::Start with Golemancer.Dashboard::Entry; }

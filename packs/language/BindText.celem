@@ -1,0 +1,3 @@
+function Confectory.Language::BindText (string values,string slotId,string value) -> string {
+  provide Confectory.Language::BindText with Confectory.Language::BindTextBody;
+}

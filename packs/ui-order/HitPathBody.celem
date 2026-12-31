@@ -1,0 +1,4 @@
+implementation Confectory.UIOrder::HitPathBody for Confectory.UIOrder::HitPath (string frame, int x, int y) -> int[] {
+  import Confectory.UIOrder::Hit as Hit (string,int,int) -> int[];
+  body common "HitPath.csbody";
+}

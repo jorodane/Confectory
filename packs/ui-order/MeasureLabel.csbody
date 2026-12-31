@@ -1,0 +1,68 @@
+// Same single line, 16px desktop fonts, 4px insets and 24-row strip as
+// AlignedTextMask. Measure before the renderer limits width for ellipsis.
+if(text.Length>160||System.Linq.Enumerable.Any(text,char.IsControl)||text.IndexOfAny(new[]{'\u2028','\u2029'})>=0||
+    artwork.Length is not (0 or 2 or 4))throw new ArgumentException("Label content");
+var size=new[]{1,1};
+if(artwork.Length!=0){
+    for(int i=0;i<2;i++){
+        int n=artwork[i];
+        if(n is <1 or >8192)throw new ArgumentException("Label raster");
+        if(artwork.Length==4){
+            int pivot=artwork[i+2];
+            if(pivot<0||pivot>n)throw new ArgumentException("Label sprite origin");
+            // Button sprites are painted about the slot centre at their own pivot.
+            n=Math.Max(n,Math.Max(2*pivot,2*(n-pivot)-1));
+        }
+        size[i]=Math.Min(8192,n);
+    }
+}
+if(text.Length==0)return size;
+int advance;
+if(OperatingSystem.IsLinux()){
+    [System.Runtime.InteropServices.DllImport("libpangocairo-1.0.so.0")]static extern IntPtr pango_cairo_font_map_get_default();
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern IntPtr pango_font_map_create_context(IntPtr map);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern IntPtr pango_layout_new(IntPtr context);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_text(IntPtr layout,byte[] bytes,int length);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_get_pixel_size(IntPtr layout,out int w,out int h);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern IntPtr pango_font_description_from_string(string font);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_font_description_free(IntPtr font);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_font_description(IntPtr layout,IntPtr font);
+    [System.Runtime.InteropServices.DllImport("libgobject-2.0.so.0")]static extern void g_object_unref(IntPtr value);
+    IntPtr context=pango_font_map_create_context(pango_cairo_font_map_get_default()),layout=IntPtr.Zero,font=IntPtr.Zero;
+    try{
+        if(context==IntPtr.Zero)throw new InvalidOperationException("Text context unavailable");
+        layout=pango_layout_new(context);
+        font=pango_font_description_from_string("Sans 16px");
+        if(layout==IntPtr.Zero||font==IntPtr.Zero)throw new InvalidOperationException("Text layout unavailable");
+        pango_layout_set_font_description(layout,font);
+        var bytes=System.Text.Encoding.UTF8.GetBytes(text);
+        pango_layout_set_text(layout,bytes,bytes.Length);
+        pango_layout_get_pixel_size(layout,out advance,out _);
+    }finally{
+        if(font!=IntPtr.Zero)pango_font_description_free(font);
+        if(layout!=IntPtr.Zero)g_object_unref(layout);
+        if(context!=IntPtr.Zero)g_object_unref(context);
+    }
+}else if(OperatingSystem.IsWindows()){
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleDC(IntPtr unused);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern bool DeleteDC(IntPtr dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll",ExactSpelling=true,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]static extern IntPtr CreateFontW(int h,int w,int angle,int orientation,int weight,uint italic,uint underline,uint strike,uint charset,uint output,uint clip,uint quality,uint pitch,string family);
+    [System.Runtime.InteropServices.DllImport("user32.dll",ExactSpelling=true,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]static extern int DrawTextW(IntPtr dc,string s,int count,[System.Runtime.InteropServices.In, System.Runtime.InteropServices.Out]int[] rect,uint flags);
+    IntPtr dc=CreateCompatibleDC(IntPtr.Zero),font=IntPtr.Zero;
+    try{
+        font=CreateFontW(-16,0,0,0,400,0,0,0,1,0,0,4,0,"Segoe UI");
+        int[] rect=new int[4];
+        // DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE
+        if(dc==IntPtr.Zero||font==IntPtr.Zero||SelectObject(dc,font)==IntPtr.Zero||DrawTextW(dc,text,text.Length,rect,0xC20u)==0)
+            throw new InvalidOperationException("Text measurement unavailable");
+        advance=rect[2]-rect[0];
+    }finally{
+        if(dc!=IntPtr.Zero)DeleteDC(dc);
+        if(font!=IntPtr.Zero)DeleteObject(font);
+    }
+}else throw new PlatformNotSupportedException("UIOrder desktop text provider required");
+size[0]=Math.Max(size[0],Math.Clamp(advance+8,1,8192));
+size[1]=Math.Max(size[1],24);
+return size;

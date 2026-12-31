@@ -18,6 +18,7 @@ Func<int[]> requested=()=>{if(Environment.CurrentManagedThreadId!=thread)throw n
 // Hold one immutable encoded frame, and clone only bounded metadata for each part.
 System.Text.Json.Nodes.JsonObject Metadata(System.Text.Json.Nodes.JsonObject image){var copy=new System.Text.Json.Nodes.JsonObject();foreach(var field in image)if(field.Key!="pixels")copy[field.Key]=field.Value?.DeepClone();return copy;}
 System.Text.Json.Nodes.JsonObject? held=null;string heldPixels="";
+byte[]? committed=null;
 Func<string,string> read=cursor=>{if(cursor.Length>64)throw new ArgumentException("Surface cursor budget");lock(gate){
  if(closed||latest is null)return "{\"available\":false}";
  System.Text.Json.Nodes.JsonObject result;string encoded;int part=0;
@@ -26,19 +27,83 @@ Func<string,string> read=cursor=>{if(cursor.Length>64)throw new ArgumentExceptio
  }else{
   result=Metadata(latest);result["renderRate"]=Rate();if(sized)result["resize"]=Size();bool same=cursor==latest["cursor"]!.ToString();result["unchanged"]=same;
   if(same){result.Remove("pixels");return result.ToJsonString();}
-  held=null;heldPixels="";encoded=latest["pixels"]!.GetValue<string>();if(encoded.Length>1398102){if(!extended)throw new InvalidOperationException("HD output must be explicitly opened");held=result.DeepClone().AsObject();heldPixels=encoded;}
+  held=null;heldPixels="";encoded=latest["pixels"]?.GetValue<string>()??Convert.ToBase64String(committed!).TrimEnd('=').Replace('+','-').Replace('/','_');if(encoded.Length>1398102){if(!extended)throw new InvalidOperationException("HD output must be explicitly opened");held=result.DeepClone().AsObject();heldPixels=encoded;}
  }
  if(encoded.Length>1398102){int parts=(encoded.Length+1048575)/1048576;if(part>=parts)throw new ArgumentException("Software frame part range");result["encoding"]="base64url-parts-v1";result["part"]=part;result["parts"]=parts;result["pixels"]=encoded.Substring(part*1048576,Math.Min(1048576,encoded.Length-part*1048576));if(part==parts-1){held=null;heldPixels="";}}else result["pixels"]=encoded;
  return result.ToJsonString();
 }};
 calls.Attach.Invoke(frameOwner,read);
-Func<int,int,string,int[]?,long> publish=(width,height,rgba,rectangles)=>{
+// Optional local acceleration negotiated by the owning FrameControl. The
+// public Present API and existing snapshot/multipart reader stay compatible.
+var stage=AppDomain.CurrentDomain.GetData(frameOwner+".rgba8-v1") as Action<Func<string,string>,System.Text.Json.Nodes.JsonObject,byte[]>;
+long refreshed=-1000;string? lastLayout=null;int lastWidth=0,lastSize=-1;
+string? lastRgba=null;byte[]? lastBytes=null;string? lastHash=null;
+long wordsRevision=0;
+byte[]? wordsFrame=null;string? wordsHash=null;string? wordsLayout=null;int wordsWidth=0;
+long publish(int width,int height,string rgba,int[]? rectangles,string? layoutHash,int[]? words=null,long basis=0){
  lock(gate){if(extended&&!sized)throw new InvalidOperationException("Configure the explicit HD output before publishing pixels");}
  if(rectangles is not null&&(rectangles.Length>64||rectangles.Length%4!=0))throw new ArgumentException("At most16 flat xywh bounds required");
  int[]? bounds=rectangles is null?null:(int[])rectangles.Clone();
  if(bounds is not null){for(int i=0;i<bounds.Length;i+=4)if(bounds[i]<0||bounds[i+1]<0||bounds[i+2]<1||bounds[i+3]<1||(long)bounds[i]+bounds[i+2]>width||(long)bounds[i+1]+bounds[i+3]>height)throw new ArgumentException("Visible pixel bounds must fit the actual frame");}
-if(width<1||width>maxAxis||height<1||height>maxAxis||(long)width*height>maxPixels||rgba.Length>(((maxPixels*4+2)/3)*4))throw new ArgumentException("Exact configured RGBA8 axis, pixel and byte budget required");byte[] pixels=Convert.FromBase64String(rgba);if(pixels.Length!=checked(width*height*4)||Convert.ToBase64String(pixels)!=rgba)throw new ArgumentException("Exact canonical top-down straight-alpha sRGB RGBA8 pixels required");string sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels)).ToLowerInvariant();lock(gate){if(closed)throw new ObjectDisposedException("Software surface");long next=checked(revision+1);latest=new System.Text.Json.Nodes.JsonObject{["available"]=true,["runtime"]=runtime,["revision"]=next.ToString(System.Globalization.CultureInfo.InvariantCulture),["cursor"]=runtime+":"+next.ToString(System.Globalization.CultureInfo.InvariantCulture),["format"]="rgba8",["width"]=width,["height"]=height,["sha256"]=sha,["encoding"]="base64url",["pixels"]=rgba.TrimEnd('=').Replace('+','-').Replace('/','_')};if(bounds is not null)latest["bounds"]=new System.Text.Json.Nodes.JsonObject{["space"]="rgba8-pixels-v1",["rectangles"]=System.Text.Json.JsonSerializer.SerializeToNode(bounds)};if(sized&&width==requestedWidth&&height==requestedHeight)sizeAck=sizeSequence;long rateBucket=rateClock.ElapsedMilliseconds/100;int rateSlot=(int)(rateBucket%10);if(rateBuckets[rateSlot]!=rateBucket){rateBuckets[rateSlot]=rateBucket;rateCounts[rateSlot]=0;}rateCounts[rateSlot]=checked(rateCounts[rateSlot]+1);return revision=next;}};
-Func<int,int,string,long> present=(width,height,rgba)=>publish(width,height,rgba,null);
-Func<int,int,string,int[],long> annotated=(width,height,rgba,rectangles)=>publish(width,height,rgba,rectangles);
-Action close=()=>{if(Environment.CurrentManagedThreadId!=thread)throw new InvalidOperationException("Output retirement belongs to its frame owner thread");lock(gate){if(closed)return;}if(sized)calls.DetachCommand.Invoke(frameOwner,command);calls.Detach.Invoke(frameOwner,read);lock(gate){closed=true;latest=null;held=null;heldPixels="";}};
-try{AppDomain.CurrentDomain.SetData(key,new object[]{present,close,configure,requested,annotated});return key;}catch{calls.Detach.Invoke(frameOwner,read);throw;}
+if(width<1||width>maxAxis||height<1||height>maxAxis||(long)width*height>maxPixels||rgba.Length>(((maxPixels*4+2)/3)*4))throw new ArgumentException("Exact configured RGBA8 axis, pixel and byte budget required");byte[] pixels;string sha;
+if(words!=null){
+ // Borrow the mutable input only during this call. Submitted buffers may
+ // outlive the frame (watcher, multipart cursor, or a pending Complete).
+ if(Environment.CurrentManagedThreadId!=thread)throw new InvalidOperationException("Surface owner required");
+ if(words.Length==0){
+    if(wordsFrame==null||wordsHash==null||basis!=wordsRevision||basis!=revision||width!=wordsWidth||
+       wordsFrame.Length!=checked(width*height*4)||wordsLayout!=layoutHash)
+        throw new InvalidOperationException("Stale RGBA frame");
+    pixels=wordsFrame;sha=wordsHash;
+ }else{
+    if(basis!=0||words.Length!=width*height)throw new ArgumentException("One packed RGBA word per pixel required");
+    pixels=new byte[checked(words.Length*4)];
+    Buffer.BlockCopy(words,0,pixels,0,pixels.Length);
+    if(!BitConverter.IsLittleEndian)for(int p=0;p<pixels.Length;p+=4)Array.Reverse(pixels,p,4);
+    sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels)).ToLowerInvariant();
+ }
+ if(stage==null)rgba=Convert.ToBase64String(pixels);
+}else if(ReferenceEquals(lastRgba,rgba)&&lastBytes!=null&&lastBytes.Length==checked(width*height*4)){
+ pixels=lastBytes;sha=lastHash!;
+}else{
+ // The exact encoded and decoded lengths exclude whitespace. Every
+ // complete quartet is unique. Only a padded tail can have unused bits,
+ // so validate that tail instead of allocating a second full image string.
+ int expected=checked(width*height*4);
+ if(rgba.Length!=(expected+2)/3*4)throw new ArgumentException("Exact canonical top-down straight-alpha sRGB RGBA8 pixels required");
+ pixels=Convert.FromBase64String(rgba);
+ int tail=expected%3;
+ if(pixels.Length!=expected||tail!=0&&!rgba.EndsWith(Convert.ToBase64String(pixels,expected-tail,tail),StringComparison.Ordinal))
+    throw new ArgumentException("Exact canonical top-down straight-alpha sRGB RGBA8 pixels required");
+ sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels)).ToLowerInvariant();
+ if(stage!=null){lastRgba=rgba;lastBytes=pixels;lastHash=sha;}
+}
+lock(gate){if(closed)throw new ObjectDisposedException("Software surface");long next=checked(revision+1);latest=new System.Text.Json.Nodes.JsonObject{["available"]=true,["runtime"]=runtime,["revision"]=next.ToString(System.Globalization.CultureInfo.InvariantCulture),["cursor"]=runtime+":"+next.ToString(System.Globalization.CultureInfo.InvariantCulture),["format"]="rgba8",["width"]=width,["height"]=height,["sha256"]=sha,["encoding"]="base64url",["pixels"]=stage!=null?null:rgba.TrimEnd('=').Replace('+','-').Replace('/','_')};if(layoutHash is not null)latest["inputLayout"]=layoutHash;if(bounds is not null)latest["bounds"]=new System.Text.Json.Nodes.JsonObject{["space"]="rgba8-pixels-v1",["rectangles"]=System.Text.Json.JsonSerializer.SerializeToNode(bounds)};if(sized&&width==requestedWidth&&height==requestedHeight)sizeAck=sizeSequence;long rateBucket=rateClock.ElapsedMilliseconds/100;int rateSlot=(int)(rateBucket%10);if(rateBuckets[rateSlot]!=rateBucket){rateBuckets[rateSlot]=rateBucket;rateCounts[rateSlot]=0;}rateCounts[rateSlot]=checked(rateCounts[rateSlot]+1);revision=next;
+ if(words!=null){wordsFrame=pixels;wordsWidth=width;wordsHash=sha;wordsLayout=layoutHash;wordsRevision=next;}
+ else wordsFrame=null;
+ if(stage!=null){
+    // Do not continuously transport a static screen. Changes to geometry,
+    // hit layout, bounds or resize state still publish immediately.
+    bool same=ReferenceEquals(pixels,committed)&&lastWidth==width&&lastLayout==layoutHash&&
+        lastSize==sizeSequence&&bounds is null&&sizeAck==sizeSequence;
+    committed=pixels;lastWidth=width;lastLayout=layoutHash;lastSize=sizeSequence;
+    if(same&&rateClock.ElapsedMilliseconds-refreshed<1000)return revision;
+    refreshed=rateClock.ElapsedMilliseconds;
+    var packet=Metadata(latest);
+    packet["renderRate"]=Rate();if(sized)packet["resize"]=Size();
+    packet["unchanged"]=false;packet["encoding"]="rgba8-binary-v1";
+    stage(read,packet,pixels);
+ }
+ return revision;}}
+Func<int,int,string,long> present=(width,height,rgba)=>publish(width,height,rgba,null,null);
+Func<int,int,string,int[],long> annotated=(width,height,rgba,rectangles)=>publish(width,height,rgba,rectangles,null);
+Func<int,int,string,string,long> interactive=(width,height,rgba,layoutHash)=>{
+ if(layoutHash is not {Length:64}||!System.Text.RegularExpressions.Regex.IsMatch(layoutHash,@"\A[a-f0-9]{64}\z"))throw new ArgumentException("Exact input layout digest required");
+ return publish(width,height,rgba,null,layoutHash);
+};
+Func<int,int,int[],string,long,long> packed=(width,height,words,layoutHash,basis)=>{
+ if(words==null||layoutHash is not {Length:64}||!System.Text.RegularExpressions.Regex.IsMatch(layoutHash,@"\A[a-f0-9]{64}\z"))throw new ArgumentException("Exact input layout digest and words required");
+ return publish(width,height,"",null,layoutHash,words,basis);
+};
+Action close=()=>{if(Environment.CurrentManagedThreadId!=thread)throw new InvalidOperationException("Output retirement belongs to its frame owner thread");lock(gate){if(closed)return;}if(sized)calls.DetachCommand.Invoke(frameOwner,command);calls.Detach.Invoke(frameOwner,read);lock(gate){closed=true;wordsFrame=null;latest=null;held=null;heldPixels="";}};
+try{AppDomain.CurrentDomain.SetData(key,new object[]{present,close,configure,requested,annotated,interactive,packed});return key;}catch{calls.Detach.Invoke(frameOwner,read);throw;}

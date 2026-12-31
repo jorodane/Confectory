@@ -1,10 +1,57 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);CONFECTORY_EDITOR_SESSION</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../packs/multiplay/OpenSession.csbody" Link="Shared/LocalSessionAuthority.cs" />
+    <Compile Include="../../packs/multiplay/Endpoint.csbody" Link="Shared/SessionEndpoint.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../targets/dotnet/DotNetToolEnvironment.cs" Link="DotNetToolEnvironment.cs" />
     <Compile Include="../Shared/VerifiedWorkerContest.cs" Link="VerifiedWorkerContest.cs" />
+    <Compile Include="../../targets/element-authoring/DeclarationTextMerge.cs" Link="NativeDeclarationTextMerge.cs" />
+    <ProjectReference Include="../../targets/mcp-host/Confectory.Mcp.csproj" />
     <ProjectReference Include="../LegacyFormat/LegacyFormat.csproj" />
     <ProjectReference Include="../../targets/dotnet/Confectory.Build.DotNet.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../targets/browser-wasm/Confectory.Build.BrowserWasm.csproj" ReferenceOutputAssembly="false" />
+    <Compile Include="../../targets/android-export/AndroidLinkedAssets.cs" Link="AndroidLinkedAssets.cs" />
+    <ProjectReference Include="../../targets/android-export/Confectory.AndroidExport.csproj" ReferenceOutputAssembly="false" />
+    <EmbeddedResource Include="../../targets/android-export/bin/$(Configuration)/net10.0/Confectory.AndroidExport.dll;../../targets/android-export/bin/$(Configuration)/net10.0/Confectory.AndroidExport.deps.json;../../targets/android-export/bin/$(Configuration)/net10.0/Confectory.AndroidExport.runtimeconfig.json;../../targets/android-export/bin/$(Configuration)/net10.0/Confectory.Core.dll">
+      <LogicalName>ProbeAndroidTool.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../targets/android-export/templates/*">
+      <LogicalName>ProbeAndroidTool.templates/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../targets/browser-wasm/pack.cpack;../../targets/browser-wasm/platform.celem;../../targets/browser-wasm/browser.celem">
+      <LogicalName>ProbeBrowserTarget.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../targets/browser-wasm/bin/$(Configuration)/net10.0/Confectory.Build.BrowserWasm.dll;../../targets/browser-wasm/bin/$(Configuration)/net10.0/Confectory.Build.BrowserWasm.deps.json;../../targets/browser-wasm/bin/$(Configuration)/net10.0/Confectory.Build.BrowserWasm.runtimeconfig.json;../../targets/browser-wasm/bin/$(Configuration)/net10.0/Confectory.Core.dll">
+      <LogicalName>ProbeBrowserTool.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../targets/browser-wasm/templates/Bridge.cs;../../targets/browser-wasm/templates/MetadataAuthoring.cs">
+      <LogicalName>ProbeBrowserTool.templates/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/browser-platform/assets/*">
+      <LogicalName>ProbeBrowserTool.assets/platform/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../examples/editor-home/ui/notes.js" Link="wwwroot/native-notes.js" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="TrustedSample/**/*;BlueprintSample/**/*" />
+    <EmbeddedResource Include="../../examples/editor-home/ui/resource-pdf.js;../../examples/editor-home/ui/resource-pdf-policy.js;../../examples/editor-home/ui/resource-pdf-worker.js;../../examples/editor-home/ui/resource-docx-dom.js;../../examples/editor-home/ui/resource-xlsx-dom.js;../../examples/editor-home/ui/resource-docx-zip.js;../../examples/editor-home/ui/resource-office-zip.js;../../examples/editor-home/ui/resource-office-worker.js;../../examples/editor-home/ui/resource-office.js">
+      <LogicalName>ManagedDocument.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../examples/editor-home/ui/assets/vendor/pdfjs-dist-4.10.38/build/pdf.min.mjs;../../examples/editor-home/ui/assets/vendor/pdfjs-dist-4.10.38/build/pdf.worker.min.mjs">
+      <LogicalName>ManagedDocument.assets/vendor/pdfjs-dist-4.10.38/build/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../examples/editor-home/ui/assets/vendor/pdfjs-dist-4.10.38/cmaps/*">
+      <LogicalName>ManagedDocument.assets/vendor/pdfjs-dist-4.10.38/cmaps/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../examples/editor-home/ui/assets/vendor/pdfjs-dist-4.10.38/standard_fonts/*">
+      <LogicalName>ManagedDocument.assets/vendor/pdfjs-dist-4.10.38/standard_fonts/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../examples/editor-home/ui/assets/vendor/pdfjs-dist-4.10.38/LICENSE">
+      <LogicalName>ManagedDocument.assets/vendor/pdfjs-dist-4.10.38/LICENSE</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../examples/editor-home/ui/assets/html2canvas.min.js" LogicalName="NativeYogi.html2canvas.min.js" />
     <EmbeddedResource Include="../../packs/object-model/*.cpack;../../packs/object-model/*.celem;../../packs/object-model/*.csbody">
       <LogicalName>PropertyFixture.%(Filename)%(Extension)</LogicalName>
@@ -29,6 +76,15 @@
     </EmbeddedResource>
     <EmbeddedResource Include="../../packs/instant-table/*.cpack;../../packs/instant-table/*.celem;../../packs/instant-table/*.csbody">
       <LogicalName>NativeElementView.packs/instant-table/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/mesh-authoring/*.cpack;../../packs/mesh-authoring/*.celem;../../packs/mesh-authoring/*.csbody">
+      <LogicalName>NativeRig.mesh-authoring.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/mesh-binding/*.cpack;../../packs/mesh-binding/*.celem;../../packs/mesh-binding/*.csbody">
+      <LogicalName>NativeRig.mesh-binding.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/bone-variant/*.cpack;../../packs/bone-variant/*.celem;../../packs/bone-variant/*.csbody">
+      <LogicalName>NativeRig.bone-variant.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="../../packs/rig-motion/*.cpack;../../packs/rig-motion/*.celem;../../packs/rig-motion/*.csbody">
       <LogicalName>NativeRig.rig-motion.%(Filename)%(Extension)</LogicalName>
@@ -81,16 +137,27 @@
     <EmbeddedResource Include="../../targets/dotnet/pack.cpack;../../targets/dotnet/portable.celem;../../targets/dotnet/linux.celem">
       <LogicalName>ProbeTarget.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="../../targets/dotnet/bin/$(Configuration)/net10.0/Confectory.Build.DotNet.dll;
-                               ../../targets/dotnet/bin/$(Configuration)/net10.0/Confectory.Build.DotNet.deps.json;
-                               ../../targets/dotnet/bin/$(Configuration)/net10.0/Confectory.Build.DotNet.runtimeconfig.json;
-                               ../../targets/dotnet/bin/$(Configuration)/net10.0/Microsoft.CodeAnalysis.dll;
-                               ../../targets/dotnet/bin/$(Configuration)/net10.0/Microsoft.CodeAnalysis.CSharp.dll">
+  </ItemGroup>
+  <!-- Use the output of this ProjectReference build, including its selected
+       Roslyn pair. A previous native build may still exist next to the RID. -->
+  <PropertyGroup>
+    <ProbeTargetDir>../../targets/dotnet/bin/$(Configuration)/net10.0/</ProbeTargetDir>
+    <ProbeTargetDir Condition="'$(RuntimeIdentifier)' != '' and '$(AppendRuntimeIdentifierToOutputPath)' != 'false'">$(ProbeTargetDir)$(RuntimeIdentifier)/</ProbeTargetDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(ProbeTargetDir)Confectory.Build.DotNet.dll;
+                               $(ProbeTargetDir)Confectory.Build.DotNet.deps.json;
+                               $(ProbeTargetDir)Confectory.Build.DotNet.runtimeconfig.json;
+                               $(ProbeTargetDir)Microsoft.CodeAnalysis.dll;
+                               $(ProbeTargetDir)Microsoft.CodeAnalysis.CSharp.dll">
       <LogicalName>ProbeTarget.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../targets/element-authoring/AlgorithmProjectionOperations.cs" Link="HistoricalAlgorithmProjectionOperations.cs" />
+    <Compile Include="../../targets/element-authoring/FunctionArgumentNames.cs" Link="NativeFunctionArgumentNames.cs" />
+    <Compile Include="../../targets/element-authoring/FunctionReturnName.cs" Link="NativeFunctionReturnName.cs" />
+
     <Reference Include="Microsoft.CodeAnalysis"><HintPath>$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.dll</HintPath><Private>true</Private></Reference>
     <Reference Include="Microsoft.CodeAnalysis.CSharp"><HintPath>$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll</HintPath><Private>true</Private></Reference>
     <Compile Include="../Shared/WindowsOwnedFile.cs" Link="WindowsOwnedFile.cs" />
@@ -124,6 +191,11 @@
   </Target>
   <UsingTask TaskName="GenerateNativeRigPolicy" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
+      <Plan ParameterType="System.String" Required="true" />
+      <Assemble ParameterType="System.String" Required="true" />
+      <Attach ParameterType="System.String" Required="true" />
+      <Binding ParameterType="System.String" Required="true" />
+      <Variant ParameterType="System.String" Required="true" />
       <Rig ParameterType="System.String" Required="true" />
       <Render ParameterType="System.String" Required="true" />
       <Compose ParameterType="System.String" Required="true" />
@@ -133,7 +205,44 @@
       <Using Namespace="System" />
       <Using Namespace="System.IO" />
       <Code Type="Fragment" Language="cs"><![CDATA[
-        var text="#nullable enable\ninternal static class NativeRigAssetPolicy {\n"
+        // Share the exact bounded OBJ reader from the pinned pack. The
+        // source viewer needs model coordinates without inventing a pose.
+        var attach=File.ReadAllText(Attach);
+        const string beginReader="var invariant=System.Globalization.CultureInfo.InvariantCulture;";
+        const string endReader="return System.Text.Json.JsonSerializer.Serialize(new{joint,vertices,triangles});";
+        int start=attach.IndexOf(beginReader,StringComparison.Ordinal);
+        int end=attach.IndexOf(endReader,StringComparison.Ordinal);
+        if(start<0||start!=attach.LastIndexOf(beginReader,StringComparison.Ordinal)||end<=start||attach.Substring(end).Trim()!=endReader)
+            throw new InvalidDataException("Review the OBJ reader boundary in Attach.csbody");
+        var assemblyText=File.ReadAllText(Assemble);
+        const string skinReader="static string SkinGlb(";
+        int startSkin=assemblyText.IndexOf(skinReader,StringComparison.Ordinal);
+        if(startSkin<0||startSkin!=assemblyText.LastIndexOf(skinReader,StringComparison.Ordinal))
+            throw new InvalidDataException("Review GLB reader boundary");
+        // Keep the existing bounded skin reader as the only decoder. On a
+        // requested Motion preview the trusted editor can also retain each
+        // vertex in its influencing joints' local spaces for private poses.
+        const string local="double x=Local(0),y=Local(1),z=Local(2);";
+        const string parameter="string? bindJson)";
+        const string invoke="pose,skin,null)";
+        const string sampleType="System.Action<int,string,double,double,double,double>?";
+        foreach(string marker in new[]{local,parameter,invoke})
+            if(assemblyText.IndexOf(marker,StringComparison.Ordinal)<0||
+               assemblyText.IndexOf(marker,StringComparison.Ordinal)!=assemblyText.LastIndexOf(marker,StringComparison.Ordinal))
+                throw new InvalidDataException("Review GLB local vertex boundary");
+        var reader=assemblyText.Substring(startSkin).Replace(parameter,"string? bindJson,"+sampleType+" visit=null)")
+            .Replace(local,local+"visit?.Invoke(vertices.Count,Key(palette[ix].GetInt32()),w,x,y,z);");
+        var assemble=assemblyText.Substring(0,startSkin).Replace(invoke,"pose,skin,null,visit)");
+        var text="#nullable enable\ninternal static class NativeRigAssetPolicy {\ninternal "+reader+"\n"
+          +"internal static string Plan(string document,string skeleton){\n"+File.ReadAllText(Plan)+"\n}\n"
+          +"internal static string Assemble(string document,string pose,string sources)=>Assemble(document,pose,sources,null);\n"
+          +"internal static string Assemble(string document,string pose,string sources,"+sampleType+" visit){var calls=new {Plan=(System.Func<string,string,string>)Plan,Attach=(System.Func<string,string,string,string>)Attach};\n"+assemble+"\n}\n"
+          +"internal static string Attach(string geometry,string pose,string joint){\n"+attach.Substring(0,start)
+          +"var (vertices,triangles)=ReadObj(geometry,m);\n"+attach.Substring(end)+"\n}\n"
+          +"internal static (System.Collections.Generic.List<double[]> vertices,System.Collections.Generic.List<int[]> triangles) ReadObj(string geometry,double[] m){\n"
+          +attach.Substring(start,end-start)+"return (vertices,triangles);\n}\n"
+          +"internal static string BindLayer(string sourceId,string skeleton,string variantId,string variant,string document,string layerId,string sources){var calls=new {ResolveBind=(Func<string,string,string,string>)Variant,Plan=(Func<string,string,string>)Plan,Assemble=(Func<string,string,string,string>)Assemble};\n"+File.ReadAllText(Binding)+"\n}\n"
+          +"internal static string Variant(string sourceId,string skeleton,string variant){var calls=new {Validate=(Func<string,string>)(d=>Rig(\"validate\",d,\"{}\"))};\n"+File.ReadAllText(Variant)+"\n}\n"
           +"internal static string Rig(string operation,string document,string arguments){\n"+File.ReadAllText(Rig)+"\n}\n"
           +"internal static string Render(string operation,string document,string arguments){\n"+File.ReadAllText(Render)+"\n}\n"
           +"internal static string Compose(string rig,string definition){var calls=new {Validate=(Func<string,string>)(d=>Rig(\"validate\",d,\"{}\")),RenderValidate=(Func<string,string>)(d=>Render(\"validate\",d,\"{}\")),Resolve=(Func<string,string>)(d=>Render(\"resolve\",d,\"{}\"))};\n"+File.ReadAllText(Compose)+"\n}}\n";
@@ -142,10 +251,57 @@
     </Task>
   </UsingTask>
   <Target Name="GenerateNativeRigAssetPolicy" BeforeTargets="CoreCompile">
-    <GenerateNativeRigPolicy Rig="$(MSBuildProjectDirectory)/../../packs/rig-motion/Command.csbody"
+    <GenerateNativeRigPolicy Binding="$(MSBuildProjectDirectory)/../../packs/mesh-binding/BindLayer.csbody"
+      Variant="$(MSBuildProjectDirectory)/../../packs/bone-variant/ResolveBind.csbody"
+      Rig="$(MSBuildProjectDirectory)/../../packs/rig-motion/Command.csbody"
+      Plan="$(MSBuildProjectDirectory)/../../packs/mesh-authoring/Plan.csbody"
+      Assemble="$(MSBuildProjectDirectory)/../../packs/mesh-authoring/Assemble.csbody"
+      Attach="$(MSBuildProjectDirectory)/../../packs/mesh-authoring/Attach.csbody"
       Render="$(MSBuildProjectDirectory)/../../packs/render-authoring/Command.csbody"
       Compose="$(MSBuildProjectDirectory)/../../examples/rig-lab/ComposeBody.csbody"
       OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)NativeRigAssetPolicy.g.cs" />
     <ItemGroup><Compile Include="$(IntermediateOutputPath)NativeRigAssetPolicy.g.cs" /></ItemGroup>
+  </Target>
+  <!-- Compile the native stdio policy once. Bind its process launch to the
+       SHA-pinned probe's own protocol peer, never a configured live CLI. -->
+  <UsingTask TaskName="GenerateOwnedChatPolicy" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Folder ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text="#nullable enable\ninternal static partial class OfflineCodexChat {\n";
+        Action<string,string,string> method=(file,signature,imports)=>{
+          var body=File.ReadAllText(Path.Combine(Folder,file+".csbody"));
+          if(file=="Provider"){
+            const string launch="new System.Diagnostics.Process{StartInfo=start}";
+            if(body.IndexOf(launch,StringComparison.Ordinal)<0||body.IndexOf(launch,StringComparison.Ordinal)!=body.LastIndexOf(launch,StringComparison.Ordinal))throw new InvalidDataException("Review Codex fixture launch binding");
+            body=body.Replace(launch,"FixtureOnly(start)");
+          }
+          text+="private static string "+signature+"{\n"+(imports==""?"":"var calls=new {"+imports+"};\n")+body+"\n}\n";
+        };
+        var selection="Selection=(Func<string,bool,string>)Selection";
+        var verification="Verification=(Func<string,string,string,string>)Verification";
+        method("ValidateSelection","Selection(string config,bool requireModel)","");
+        method("AccountIdentity","Identity(string account)","");
+        method("PluginIsolation","PluginIsolation(string effective)","");
+        method("ValidateConfig","Validate(string config)",selection);
+        method("Permission","Permission(string config)","Validate=(Func<string,string>)Validate,"+verification);
+        method("../ai-connection/Authorize","Authorize(string policy,string projectId,string approvals)","");
+        method("Verification","Verification(string config,string operation,string payload)",selection+",Provider=(Func<string,string,string,string,string>)Provider");
+        method("Provider","Provider(string config,string execution,string operation,string payload)",selection+","+verification+
+          ",Identity=(Func<string,string>)Identity,PluginIsolation=(Func<string,string>)PluginIsolation,Scope=(Func<string,string>)NoTools,Definitions=(Func<string,string>)NoTools,Tool=(Func<string,string,string,string,string>)((a,b,c,d)=>NoTools(a))");
+        text+="}\n";
+        if(!File.Exists(OutputFile)||File.ReadAllText(OutputFile)!=text)File.WriteAllText(OutputFile,text);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateOwnedChat" BeforeTargets="CoreCompile">
+    <GenerateOwnedChatPolicy Folder="$(MSBuildProjectDirectory)/../../packs/agent-codex"
+      OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)OwnedChat.g.cs" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)OwnedChat.g.cs" /></ItemGroup>
   </Target>
 </Project>

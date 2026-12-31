@@ -1,0 +1,15 @@
+project Blank.Panel version "1" {
+standalone true; entry Blank.Panel::Start;
+registry Confectory.Build.DotNet "../../targets/dotnet/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+target portable Confectory.Build.DotNet::Portable;
+target linux Confectory.Build.DotNet::Linux;
+target windows Confectory.Build.DotNet::Portable;
+registry Confectory.UIOrder "../../packs/ui-order/pack.cpack"; dependency Confectory.UIOrder version "0.1.0";
+registry Confectory.BaseUI "../../packs/base-ui/pack.cpack"; dependency Confectory.BaseUI version "0.1.0";
+registry Confectory.WindowPlacement "../../packs/window-placement/pack.cpack"; dependency Confectory.WindowPlacement version "0.1.0";
+registry Confectory.RuntimeBase "../../packs/runtime-base/pack.cpack"; dependency Confectory.RuntimeBase version "0.1.0";
+registry Confectory.FrameControl "../../packs/frame-control/pack.cpack"; dependency Confectory.FrameControl version "0.1.0";
+registry Confectory.RunSurface "../../packs/run-surface/pack.cpack"; dependency Confectory.RunSurface version "0.1.0";
+element Start function "Start.celem";
+element Entry implementation "Entry.celem";
+}

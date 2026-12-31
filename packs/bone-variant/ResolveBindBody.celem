@@ -1,0 +1,4 @@
+implementation Confectory.BoneVariant::ResolveBindBody for Confectory.BoneVariant::ResolveBind (string sourceId, string skeleton, string variant) -> string {
+import Confectory.RigMotion::Validate as Validate (string) -> string;
+body common "ResolveBind.csbody";
+}

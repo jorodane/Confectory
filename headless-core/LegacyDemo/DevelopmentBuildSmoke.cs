@@ -36,7 +36,17 @@ internal static class DevelopmentBuildSmoke
         string source="static string Location([System.Runtime.CompilerServices.CallerFilePath] string path=\"\") => path; Console.WriteLine(Location()); return n+1;";
         W(app,path,source);Configure(false);
         string[] all=[a+"CalcBody",a+"MainBody",a+"OtherBody",l+"ExtraBody"];
-        JsonObject Build()=>new Builder(manifest,"portable",null,null,new Builder.DevelopmentFunctions()).Build("");
+        var samples=new List<object>();
+        JsonObject Build()
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            var compiler=new Builder(manifest,"portable",null,null,new Builder.DevelopmentFunctions());
+            var parsed=clock.ElapsedMilliseconds;
+            var result=compiler.Build("");
+            long elapsed=clock.ElapsedMilliseconds;
+            samples.Add(new{parsed,elapsed,read=compiler.Statistics.ReadDocuments.Count,parsedFiles=compiler.Statistics.ParsedDocuments.Count});
+            return result;
+        }
         string[] Units(JsonObject report,string field)=>report["statistics"]![field]!.AsArray().Select(n=>n!.GetValue<string>()).ToArray();
         int Invokes(JsonObject report,string op)=>report["statistics"]!["targetInvocations"]?[op]?.GetValue<int>()??0;
         string Key(JsonObject r,string id)=>r["implementationArtifacts"]![id.Split("::")[0]]!["implementationArtifacts"]![id]!["key"]!.GetValue<string>();
@@ -54,9 +64,42 @@ internal static class DevelopmentBuildSmoke
         string movedPath=Path.GetFullPath(Path.Combine(app,path));Result(moved,movedPath);Result(first,firstPath);
         Configure(true);
         var contract=Build();
-        Check(Units(contract,"compiledImplementations").ToHashSet().SetEquals(all.Take(3))&&Units(contract,"reusedImplementations").SequenceEqual([l+"ExtraBody"])&&Invokes(contract,"compile-contract")==1&&Key(contract,a+"OtherBody")!=Key(moved,a+"OtherBody"),"changed public contract invalidates physical owning contract pack and all affected clients, independent library unchanged");
+        Check(Units(contract,"compiledImplementations").ToHashSet().SetEquals(all.Take(2))&&Units(contract,"reusedImplementations").ToHashSet().SetEquals(all.Skip(2))&&Invokes(contract,"compile-contract")==1&&Key(contract,a+"OtherBody")==Key(moved,a+"OtherBody"),"changed public contract invalidates provider and direct caller only, independent library unchanged");
         Result(contract,movedPath);Result(moved,movedPath);
         var again=Build();Check(Invokes(again,"compile-contract")==0&&Invokes(again,"compile-pack")==0,"unchanged revised contract closure reuses all");
-        File.WriteAllText(Path.Combine(root,"development-oracle.json"),JsonSerializer.Serialize(new{cold=first["statistics"],moved=moved["statistics"],contract=contract["statistics"],warm=again["statistics"]}));
+        // Publish another public ID, leaving the implementation ID and caller
+        // alias intact. Neither alias nor method text alone is an ABI identity.
+        void Change(string file,string before,string after)
+        {
+            string text=File.ReadAllText(Path.Combine(app,file));
+            if(!text.Contains(before))throw new InvalidDataException(file);
+            W(app,file,text.Replace(before,after));
+        }
+        Change("project.cproj","element Calc function","element Revised function");
+        Change("calc.celem",a+"Calc ",a+"Revised ");
+        Change("calc-body.celem",a+"Calc ",a+"Revised ");
+        bool stale=false;
+        try{Build();}catch(BuildError){stale=true;}
+        Check(stale,"stale caller rejected for removed public ID");
+        Change("main-body.celem",a+"Calc ",a+"Revised ");
+        var renamed=Build();
+        Check(Units(renamed,"compiledImplementations").ToHashSet().SetEquals(all.Take(2))&&
+            Invokes(renamed,"compile-contract")==1&&Invokes(renamed,"compile-pack")==2,
+            "public ID change invalidates provider and caller only");
+        Result(renamed,movedPath);
+        W(app,"override.csbody","return 23;");
+        Change("other-body.celem","body common","body portable \"override.csbody\"; body common");
+        var variant=Build();
+        Check(Units(variant,"compiledImplementations").SequenceEqual([a+"OtherBody"])&&
+            Invokes(variant,"compile-contract")==0&&Invokes(variant,"compile-pack")==1,
+            "selected body variant invalidates exactly its provider");
+        W(app,"other.csbody","return 75;");
+        var inactive=Build();
+        var selectedRun=Processes.Run(inactive["run"]!.AsArray().Select(n=>n!.GetValue<string>()).ToArray());
+        Check(Invokes(inactive,"compile-contract")==0&&Invokes(inactive,"compile-pack")==0&&
+            selectedRun.ExitCode==0&&selectedRun.Stdout.Contains("4,23,20"),
+            "inactive common body does not invalidate selected target");
+        Result(contract,movedPath);
+        File.WriteAllText(Path.Combine(root,"development-oracle.json"),JsonSerializer.Serialize(new{samples,cold=first["statistics"],moved=moved["statistics"],contract=contract["statistics"],warm=again["statistics"],renamed=renamed["statistics"],variant=variant["statistics"],inactive=inactive["statistics"]}));
     }
 }

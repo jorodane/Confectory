@@ -1,0 +1,3 @@
+implementation Confectory.MeshAuthoring::PlanBody for Confectory.MeshAuthoring::Plan (string document, string skeleton) -> string {
+body common "Plan.csbody";
+}

@@ -1,0 +1,3 @@
+implementation Confectory.MultiPlay::EndpointBody for Confectory.MultiPlay::Endpoint (string check,string address,string other,string certificate) -> bool {
+body common "Endpoint.csbody";
+}

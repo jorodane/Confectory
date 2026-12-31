@@ -1,1 +1,1 @@
-function Confectory.MultiPlay::OpenServer (string room) -> string[] {provide Confectory.MultiPlay::OpenServer with Confectory.MultiPlay::OpenServerBody;description "Open an owned loopback-only listener and return opaque server token plus endpoint.";}
+function Confectory.MultiPlay::OpenServer (string room) -> string[] {provide Confectory.MultiPlay::OpenServer with Confectory.MultiPlay::OpenServerBody;description "Trusted legacy rooms only. Use OpenSession for identity. Open an owned loopback-only listener and return opaque server token plus endpoint.";}

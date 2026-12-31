@@ -1,6 +1,7 @@
+import {FurnitureBuilder} from './office-furniture.js';
 import * as THREE from './assets/three.module-0.160.1.js';
 import {actorMethods} from './office-actors.js';
-import {checkpointOfficeLayout} from './arrangement.js';
+import {privatePresetKinds,checkpointOfficeLayout,fixedSeats,seatIssue,fixedSeatId,placedSeats} from './arrangement.js';
 import {OfficeWorld,zones,zoneOf} from './office-world.js';
 
 const palette=['#78bca9','#bd9ad4','#d6ad74','#8aaed4','#c48f9f'];
@@ -17,6 +18,13 @@ const furnitureCategories={plant:'plants',planter:'plants',bench:'lounge',founta
 const furnitureDimensions={plant:[.7,.7],planter:[4.2,1.05],bench:[2.5,.8],shelf:[1.3,.5],lamp:[.8,.7],fountain:[4.2,4.2],cafeTable:[1.9,1.9],chair:[.8,.8],signpost:[2.4,.55],floorSign:[1.4,.6],wallSign:[1.6,.18],wallClock:[.8,.18],wallLamp:[.7,.4],wallBoard:[1.6,.16],workbench:[5.5,3.5]};
 const wallKinds=new Set(['wallSign','wallClock','wallLamp','wallBoard']),textKinds=new Set(['signpost','floorSign','wallSign','wallBoard']);
 const wallSizes={wallSign:[1.6,.55],wallClock:[.8,.8],wallLamp:[.7,.7],wallBoard:[1.6,.9]};
+// v923 stores a single text value per placement. Floor signs expose it
+// on opposite faces, with a common center independent of the pedestal.
+const signPanel=kind=>({
+ width:kind==='signpost'?2.4:kind==='floorSign'?1.4:1.6,
+ height:kind==='signpost'||kind==='wallBoard'?.9:.55,
+ center:wallKinds.has(kind)?0:kind==='floorSign'?1.3:2.07
+});
 const wallRotation=face=>face==='x-'?Math.PI/2:face==='x+'?-Math.PI/2:face==='z+'?Math.PI:0;
 const arrangeColors=['#bea57b','#8cb8a3','#91a8c2','#d49c83','#cab895'];
 const snapGrid=(value,origin=0)=>origin+Math.round(value-origin);
@@ -29,10 +37,11 @@ class VoxelOffice{
   this.root=document.createElement('section');this.root.className='voxel-office';this.root.setAttribute('aria-label','도우미 복셀 작업실');
   this.root.innerHTML=`<div class="office-scene"><canvas tabindex="0" aria-label="복셀 작업실 · 드래그로 이동, 휠로 확대. 캐릭터, 가구, 방을 클릭하면 조작 메뉴가 열립니다."></canvas><div class="office-labels"></div></div><section class="office-build-catalog" aria-label="배치 가능한 가구" hidden><header><div class="office-build-title"><strong>작업실 배치</strong><small>가구를 원하는 방에 끌어놓으십시오</small></div><div class="office-build-actions"><div class="office-build-history" role="group" aria-label="배치 기록"><button type="button" data-office-undo disabled aria-label="되돌리기">↶ <span>Undo</span></button><button type="button" data-office-redo disabled aria-label="다시 실행">↷ <span>Redo</span></button></div><button type="button" data-office-arrange>방 자동 배치</button><button type="button" data-office-build-cancel>취소</button><button type="button" class="primary" data-office-build-confirm>배치 확정</button></div></header><div class="office-build-items"><button type="button" data-office-build-kind="plant" aria-label="화분 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>화분</strong></button><button type="button" data-office-build-kind="planter" aria-label="긴 화단 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>긴 화단</strong></button><button type="button" data-office-build-kind="bench" aria-label="벤치 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>벤치</strong></button><button type="button" data-office-build-kind="shelf" aria-label="책장 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>책장</strong></button><button type="button" data-office-build-kind="lamp" aria-label="조명 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>조명</strong></button><button type="button" data-office-build-kind="fountain" aria-label="분수대 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>분수대</strong></button><button type="button" data-office-build-kind="cafeTable" aria-label="카페 테이블 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>카페 테이블</strong></button><button type="button" data-office-build-kind="chair" aria-label="의자 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>의자</strong></button></div><footer data-office-build-hint>가구를 드래그해 방의 칸 위에 놓으십시오. 가구를 클릭하면 조작 메뉴가 열립니다.</footer></section><div class="office-radial-menu" role="menu" aria-label="선택한 대상 조작" hidden></div><div class="office-appearance-menu" role="menu" aria-label="스타일과 색상 선택" hidden></div><div class="office-action-handle" role="group" aria-label="선택한 대상 재배치" hidden><div class="office-transform-a11y"><button type="button" data-office-axis="x-">왼쪽 위 방향 이동</button><button type="button" data-office-axis="x+">오른쪽 아래 방향 이동</button><button type="button" data-office-axis="z-">오른쪽 위 방향 이동</button><button type="button" data-office-axis="z+">왼쪽 아래 방향 이동</button><button type="button" data-office-turn="1">반시계 방향 회전</button><button type="button" data-office-turn="-1">시계 방향 회전</button><button type="button" data-office-size="1">크기 확대</button><button type="button" data-office-size="-1">크기 축소</button></div><div class="office-action-controls"><button type="button" data-office-handle-cancel aria-label="변경 취소" title="취소 · Esc">×</button><button type="button" data-office-handle-confirm aria-label="변경 확정" title="확정 · Enter">✓</button></div><div class="office-action-feedback" role="status" aria-live="polite" hidden></div></div><div class="office-map-backdrop" hidden></div><section class="office-map-dialog" role="dialog" aria-label="전체 작업실 지도" hidden><header><strong>전체 작업실 지도</strong><div class="office-map-controls" role="group" aria-label="지도 배율"><button type="button" data-office-map-zoom="in" aria-label="지도 확대">＋</button><button type="button" data-office-map-zoom="out" aria-label="지도 축소">－</button><button type="button" data-office-map-reset aria-label="지도 전체 보기">전체</button></div><button type="button" data-office-map-close aria-label="지도 닫기">×</button></header><div class="office-map-content"><div class="office-map-viewport"><svg class="office-map-full" role="group" aria-label="방과 복도 배치도 · 드래그로 이동하고 휠로 확대"></svg></div><div class="office-map-list" aria-label="방 목록"></div></div></section><aside class="office-inspector" aria-label="작업실 선택 정보" hidden></aside>`;
   this.root.querySelector('.office-build-items').insertAdjacentHTML('beforebegin','<nav class="office-build-categories" aria-label="가구 카테고리"><button type="button" data-office-build-category="all" aria-pressed="true">전체</button><button type="button" data-office-build-category="plants" aria-pressed="false">식물</button><button type="button" data-office-build-category="lounge" aria-pressed="false">휴게</button><button type="button" data-office-build-category="utility" aria-pressed="false">수납·조명</button><button type="button" data-office-build-category="wall" aria-pressed="false">벽 장식</button></nav>');
-  this.root.querySelectorAll('[data-office-build-kind]').forEach(button=>button.dataset.officeCategory=furnitureCategories[button.dataset.officeBuildKind]);
+  this.root.querySelectorAll('[data-office-build-kind]').forEach(button=>button.dataset.officeCategory=furnitureCategories[button.dataset.officeBuildKind]);this.root.querySelector('.office-build-categories').insertAdjacentHTML('beforeend','<button type="button" data-office-build-category="custom" aria-pressed="false">직접 만든 가구</button>');this.root.querySelector('.office-build-actions').insertAdjacentHTML('afterbegin','<button type="button" data-office-furniture-create>＋ 가구 만들기</button>');this.root.querySelector('[data-office-furniture-create]').onclick=()=>this.openFurnitureBuilder();
   this.root.querySelector('.office-appearance-menu').insertAdjacentHTML('afterend','<div class="office-appearance-tooltip" role="tooltip" hidden></div><div class="office-connected-rooms" role="menu" aria-label="연결된 방" hidden></div><form class="office-sign-editor" aria-label="간판 문구 편집" hidden><label for="office-sign-text">간판 문구</label><textarea id="office-sign-text" rows="2" maxlength="40" required></textarea><div><button type="button" data-office-sign-cancel>취소</button><button type="submit" class="primary">적용</button></div></form>');
   this.root.querySelector('.office-build-items').insertAdjacentHTML('beforeend',['signpost','floorSign','wallSign','wallClock','wallLamp','wallBoard'].map(kind=>'<button type="button" data-office-build-kind="'+kind+'" data-office-category="'+furnitureCategories[kind]+'" aria-label="'+furnitureNames[kind]+' 배치"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong>'+furnitureNames[kind]+'</strong></button>').join(''));
 
+  this.root.insertAdjacentHTML('beforeend','<section class="office-furniture-use" role="dialog" aria-label="가구 사용 정보" hidden></section>');
   host.append(this.root);this.mapShield=document.createElement('div');this.mapShield.className='office-workspace-map-shield';this.mapShield.hidden=true;this.host.append(this.mapShield);this.canvas=this.root.querySelector('canvas');this.labels=this.root.querySelector('.office-labels');this.inspector=this.root.querySelector('.office-inspector');this.scene=new THREE.Scene();this.scene.background=new THREE.Color('#171c20');this.scene.fog=new THREE.Fog('#171c20',75,230);
   this.renderer=new THREE.WebGLRenderer({canvas:this.canvas,antialias:true,alpha:false,powerPreference:'low-power'});this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.setClearColor('#171c20');
   this.camera=new THREE.OrthographicCamera(-25,25,25,-25,.1,500);this.camera.up.set(0,1,0);this.model=new THREE.Group();this.scene.add(this.model);this.scene.add(new THREE.HemisphereLight('#fff1da','#647485',2.1));const sun=new THREE.DirectionalLight('#fff0d7',2.4);sun.position.set(-20,40,15);this.scene.add(sun);
@@ -54,7 +63,7 @@ class VoxelOffice{
   this.root.insertAdjacentHTML('beforeend','<div class="office-sign-tooltip" role="tooltip" hidden></div>');
   this.boxGeometry=new THREE.BoxGeometry(1,1,1);this.shadowGeometry=new THREE.CircleGeometry(.48,20);this.shadowMaterial=new THREE.MeshBasicMaterial({color:'#0d1317',transparent:true,opacity:.3,depthWrite:false});this.raycaster=new THREE.Raycaster();this.pointer=new THREE.Vector2();this.groundPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0);this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(this.root.querySelector('.office-scene'));
   this.setCharacterPresentation(bridge.showHelperCharacters!==false);
-  this.initTransformGizmo();this.bind();this.rebuild();this.resize();if(this.bridge.canArrange?.()!==false)this.initCatalogPreviews();
+  this.initTransformGizmo();this.bind();this.rebuild();this.resize();if(this.bridge.canArrange?.()!==false)this.refreshCustomFurnitureCatalog();
  }
  setCharacterPresentation(show){
   if(this.showHelperCharacters===show)return;
@@ -81,22 +90,43 @@ class VoxelOffice{
   el.addEventListener('click',event=>{if(performance.now()<suppressClickUntil){event.preventDefault();event.stopImmediatePropagation()}},{capture:true,signal:this.events.signal});
   return item;
  }
- trackedActor(id){return this.actors.find(a=>a.id===id)||this.world?.cleaners.find(cleaner=>'cleaner:'+cleaner.id===id)}
+ trackedActor(id){return this.actors.find(a=>a.id===id&&!a.presentationHidden)||this.world?.cleaners.find(cleaner=>'cleaner:'+cleaner.id===id)}
  cleanerStatus(cleaner){return {moving:'청소하러 이동 중',cleaning:'바닥 청소 중',returning:'대기 위치로 돌아가는 중',patrolling:'구역 순찰 중',idle:'대기 중'}[cleaner.mode]||'청소 준비 중'}
  followActor(id){const actor=this.trackedActor(id);if(!actor)return;this.following=id;this.focusedRoomId='';this.focusActor(id,false);this.updateFollowButton()}
  stopFollowing(){this.following=null;this.updateFollowButton()}
  updateFollowButton(){this.root.classList.toggle('is-following',!!this.following);const button=this.inspector.querySelector('[data-inspect-follow]');if(button){const follows=this.following===this.selection?.id;button.setAttribute('aria-pressed',String(follows));button.textContent=follows?'따라가기 해제':'따라가기'}this.updateRadialActorFollow()}
  roomFor(object){if(object?.group==='resource')return this.rooms.get('__resources');let p=object,seen=new Set();while(p&&!seen.has(p.id)){seen.add(p.id);if(this.rooms.has(p.id))return this.rooms.get(p.id);p=this.objectsById.get(p.parent)}return this.rooms.get('__'+zoneOf(object))||this.rooms.get('__lobby')}
- castSignature(){return JSON.stringify([this.bridge.workspaceId(),this.source.name,this.source.objects.map(o=>[o.id,o.name,o.kind,o.parent,o.group,o.helper,o.icon]),this.source.helpers.map(h=>[h.id,h.name,h.workers,h.voxelCharacter,h.shortDescription,h.description,h.status,h.image,h.bustImage]),this.source.helperTitles,this.source.issues.map(i=>[i.id,i.done,i.requesterId]),this.source.skins])}
+ castSignature(){return JSON.stringify([this.bridge.workspaceId(),this.source.name,this.source.objects.map(o=>[o.id,o.name,o.kind,o.parent,o.group,o.helper,o.icon]),this.source.helpers.map(h=>[h.id,h.name,h.workers,h.voxelCharacter,h.shortDescription,h.description,h.status,h.image,h.bustImage]),this.source.helperTitles,this.source.issues.map(i=>[i.id,i.done,i.requesterId]),this.source.skins,this.source.wardrobeRevision])}
  signature(){return JSON.stringify([this.castSignature(),this.source.resources||[]])}
- refreshSource(){this.source=this.bridge.read();if(this.signature()===this.signatureValue)return false;
+ refreshSource(){this.source=this.bridge.read();if(this.signature()===this.signatureValue)return this.syncHelperVisibility();
   if(this.bridge.observedOnly){
    const visible=new Set(this.source.helpers.flatMap(h=>[h.id,...h.workers.map(w=>'worker:'+this.workerKey(h.id,w.id))]));
    if(this.following&&!this.following.startsWith('cleaner:')&&!visible.has(this.following))this.stopFollowing();
+   if(['helper','worker'].includes(this.selection?.kind)&&!visible.has(this.selection.id))this.selection=null;
    this.closeRadial(true);this.inspector.hidden=true;this.inspector.replaceChildren();
   }
   this.rebuild(true);return true}
+ // Personal visibility is presentation state, separate from the authorized cast.
+ // Retain models, paths, world resources and labels when an eye button changes.
+ setHelperVisibility(id,visible){const hidden=new Set(this.source.hiddenHelperIds||[]);if(visible)hidden.delete(id);else hidden.add(id);this.source.hiddenHelperIds=[...hidden];return this.syncHelperVisibility()}
+ syncHelperVisibility(){
+  const hidden=new Set(this.source.hiddenHelperIds||[]),now=performance.now();let changed=false;
+  for(const actor of this.actors){
+   const next=hidden.has(actor.helperId);if(!!actor.presentationHidden===next)continue;changed=true;actor.presentationHidden=next;actor.group.visible=!next&&!actor.suspended;
+   if(next)actor.presentationHiddenAt=now;
+   else{const paused=now-(actor.presentationHiddenAt??now);for(const key of ['taskStarted','arrivalUntil','observationCheck'])if(Number.isFinite(actor[key]))actor[key]+=paused;delete actor.presentationHiddenAt}
+  }
+  this.visibleActors=this.actors.filter(actor=>!actor.presentationHidden);
+  const isHidden=pick=>['helper','worker'].includes(pick?.kind)&&this.actors.some(actor=>actor.id===pick.id&&actor.presentationHidden);
+  if(this.following&&this.actors.some(actor=>actor.id===this.following&&actor.presentationHidden))this.stopFollowing();
+  if(isHidden(this.radialPick))this.closeRadial(true);
+  if(isHidden(this.selection)){this.selection=null;this.inspector.hidden=true}
+  if(isHidden(this.hoverPick))this.hoverPick=null;
+  if(changed){for(const label of this.labelItems)if(label.actor?.presentationHidden)label.el.hidden=true;for(const chip of this.root.querySelectorAll('[data-office-actor]'))chip.hidden=this.actors.some(actor=>actor.id===chip.dataset.officeActor&&actor.presentationHidden);this.updateOutlines();this.updateLabels()}
+  return changed;
+ }
  rebuild(preserveCast=false){
+  this.closeFurnitureUse();
   this.clearActionPreview();this.hoverPick=null;this.source=this.bridge.read();this.objectsById=new Map([...this.source.objects,...(this.source.resources||[]).map(item=>({...item,group:'resource'}))].map(o=>[o.id,o]));const layout=this.layout;
   if(layout.floorplanVersion!==2){layout.previousFloorplan={rooms:structuredClone(layout.rooms),stations:structuredClone(layout.stations),camera:structuredClone(layout.camera)};layout.rooms={};layout.stations={};layout.floorplanVersion=2;layout.initialized=false;layout.seenHelpers=this.source.helpers.map(h=>h.id)}
   layout.seenHelpers??=this.source.helpers.map(h=>h.id);
@@ -108,7 +138,7 @@ class VoxelOffice{
   this.world=new OfficeWorld(this);this.world.build();
   this.world.restoreCleaningState(cleaningState);
   if(this.world.createdStyles&&!this.edit)this.saveOffice();
-  if(live)this.restoreLiveCast(live);else this.buildCast(previous);if(this.following&&!this.trackedActor(this.following))this.stopFollowing();
+  if(live)this.restoreLiveCast(live);else this.buildCast(previous);this.syncHelperVisibility();if(this.following&&!this.trackedActor(this.following))this.stopFollowing();
   this.renderMap();
   this.baseHeight=32;this.worldBounds=new THREE.Box3().setFromObject(this.model);if(!layout.initialized){const lobby=this.rooms.get('__lobby').group.position;Object.assign(layout.camera,{x:lobby.x,z:lobby.z,scale:.9});layout.initialized=true;this.saveOffice()}
   this.updateCamera();if(this.selection){if(this.actionHandle)this.updateOutlines();else this.select(this.selection.kind,this.selection.id,false)}if(this.actionHandle?.moveCandidate){const {worldX,worldZ,axis}=this.actionHandle.moveCandidate;this.previewMoveAt({x:worldX,z:worldZ},axis)}this.positionActionHandle();this.updateUndo();
@@ -134,23 +164,175 @@ class VoxelOffice{
   for(const gate of this.world.gates){const prior=live.world.gates.find(old=>old.lane===gate.lane);if(prior)gate.open=prior.open}
  }
 
+ furnitureDesign(kind){
+  const raw=kind?.startsWith('custom:')?this.layout.furnitureDesigns?.find(d=>d.id===kind.slice(7)):
+    privatePresetKinds.includes(kind)?this.layout.furnitureOverrides?.[kind]:null;
+  if(!raw)return null;
+  const cache=this.furnitureDesignCache??=new WeakMap();
+  if(!cache.has(raw))cache.set(raw,globalThis.ConfectoryOfficeFurniture.normalizeDesign(raw));
+  return cache.get(raw);
+ }
+ furnitureName(kind){return this.furnitureDesign(kind)?.name||furnitureNames[kind]}
+ signFaces(kind,design){
+  const F=globalThis.ConfectoryOfficeFurniture,o=F.origin(design);
+  const {width,height,center}=signPanel(kind),mounted=wallKinds.has(kind);
+  let front=.13,rear=.13;
+  // Only voxels under the writing surface can obscure it. A protruding
+  // foot must not push the lettering out, nor move the opposite face.
+  for(const {position:p} of design.blocks){
+   if(!mounted&&(Math.abs((p.x+.5-o.x)*F.unit)>=(width-.14+F.unit)/2||
+     Math.abs((p.y+.5-o.y)*F.unit-center)>=(height-.14+F.unit)/2))continue;
+   front=Math.max(front,(p.z+1-o.z)*F.unit+.01);
+   if(!mounted)rear=Math.max(rear,(o.z-p.z)*F.unit+.01);
+  }
+  return mounted?[front]:[-rear,front];
+ }
+ furnitureFootprint(kind,design=this.furnitureDesign(kind)){
+  const F=globalThis.ConfectoryOfficeFurniture;
+  if(!design)return furnitureDimensions[kind]||[.7,.7];
+  const floorLabel=textKinds.has(kind)&&!wallKinds.has(kind);
+  if(floorLabel&&design.footprint)return design.footprint;
+  const b=F.bounds(design.blocks),o=F.origin(design);
+  const size=['x','z'].map(a=>Math.max(Math.abs(b.min[a]-o[a]),Math.abs(b.max[a]-o[a]))*2*F.unit);
+  if(floorLabel){
+   const [rear,front]=this.signFaces(kind,design);
+   size[0]=Math.max(size[0],signPanel(kind).width-.14);
+   size[1]=Math.max(size[1],2*front,-2*rear);
+   if(design===this.furnitureDesign(kind))design.footprint=size;
+  }
+  return size;
+ }
+ validPrivateArrangement(candidate){
+  try{this.bridge.validateArrangement?.(candidate);return true}
+  catch(error){this.setBuildHint(error.message);this.furnitureBuilder?.status(error.message);return false}
+ }
+ editableFurniture(kind){
+  if(privatePresetKinds.includes(kind))return 'builtin:'+kind;
+  return kind?.startsWith('custom:')&&this.furnitureDesign(kind)?kind.slice(7):null;
+ }
+ presetDesign(kind){
+  if(!privatePresetKinds.includes(kind))return null;
+  const F=globalThis.ConfectoryOfficeFurniture,group=new THREE.Group(),boxes=[];
+  this.furnitureMeshes(group,kind,null,null,{bodyOnly:true});
+  group.updateMatrixWorld(true);
+  group.traverse(mesh=>{
+   if(!mesh.isMesh)return;
+   const box=new THREE.Box3().setFromObject(mesh);
+   const grid=point=>Object.fromEntries(F.axes.map(a=>[a,point[a]/F.unit]));
+   boxes.push({min:grid(box.min),max:grid(box.max),color:'#'+mesh.material.color.getHexString()});
+  });
+  const blocks=F.fromBoxes(boxes,'builtin-'+kind);
+  return blocks&&F.normalizeDesign({version:2,voxelSize:F.unit,id:'builtin-'+kind,
+    name:furnitureNames[kind],blocks,origin:{x:0,y:0,z:0},actions:[]});
+ }
+ // Compare all copies against one prospective size. Neither the live design
+ // nor the currently displayed navigation obstacles change during validation.
+ originalPlacement(prop){
+  if(!prop||this.world.decorations.get(prop.id)?.prop!==prop)return false;
+  const saved=this.layout.decorations[prop.id];
+  return !['x','z','rotation','scale'].some(k=>saved?.[k]!==undefined);
+ }
+ sharedFurnitureIssue(kind,design,initialPreset=null){
+  if(wallKinds.has(kind))return this.mountedDesignIssue(kind,design);
+  const before=this.furnitureFootprint(kind),after=this.furnitureFootprint(kind,design);
+  if(after.every((n,i)=>n===before[i]))return '';
+  // Fixed room props can already occupy a clearance margin (e.g. the
+  // café plants). Compare their sampled shape on first edit. User copies
+  // still need checking against the original placement dimensions.
+  const unchanged=initialPreset&&this.furnitureFootprint(kind,initialPreset).every((n,i)=>n===after[i]);
+  const copies=[...this.layout.props,...Array.from(this.world.decorations.values(),item=>item.prop)];
+  for(const prop of copies){
+   if(prop.kind!==kind)continue;
+   const room=this.rooms.get(prop.roomId);
+   if(!room)return '기존 가구의 방을 확인할 수 없습니다.';
+   const fixed=unchanged&&this.originalPlacement(prop);
+   const issue=this.furniturePlacementIssue(kind,room,prop.x,prop.z,prop.rotation||0,prop.scale||1,prop,after,fixed);
+   if(issue)return room.category.name+' ('+prop.x+', '+prop.z+') · '+issue;
+  }
+  return '';
+ }
+ openFurnitureBuilder(id=null){
+  if(!this.edit||!this.arrangementCurrent()||this.furnitureBuilder)return;
+  const owner=this.bridge.owner(),space=this.bridge.workspaceId();
+  const preset=id?.startsWith('builtin:')?id.slice(8):null;
+  if(preset!==null&&!privatePresetKinds.includes(preset))return;
+  const original=preset?this.layout.furnitureOverrides?.[preset]:this.layout.furnitureDesigns?.find(d=>d.id===id);
+  const design=original||(preset?this.presetDesign(preset):null);
+  if(id&&!design||this.actionHandle&&!this.confirmActionHandle(false))return;
+  this.clearPlacing();this.closeRadial(true);this.catalogDrag=null;
+  try{
+   const editor=new FurnitureBuilder(this.host,{design,seats:fixedSeats(preset),onSave:draft=>{
+    if(!this.edit||!this.arrangementCurrent()||this.furnitureBuilder!==editor||this.bridge.owner()!==owner||this.bridge.workspaceId()!==space)return false;
+    const value=globalThis.ConfectoryOfficeFurniture.serializeDesign(draft);
+    if(!value||design&&design.id!==value.id)return false;
+    const previous=this.layout.furnitureDesigns||[],overrides=this.layout.furnitureOverrides||{};
+    if((preset?overrides[preset]:previous.find(d=>d.id===value.id))!==original)return false;
+    const kind=preset||'custom:'+value.id;
+    const patch=preset?{furnitureOverrides:{...overrides,[preset]:value}}:
+      {furnitureDesigns:design?previous.map(d=>d===original?value:d):[...previous,value]};
+    const invalidSeat=seatIssue(kind,draft);
+    if(invalidSeat){editor.status(invalidSeat);return false}
+    if(!this.validPrivateArrangement({...this.layout,...patch}))return false;
+    const initial=!original&&(['plant','planter','cafeTable'].includes(preset)||fixedSeats(preset))?design:null;
+    const issue=design&&this.sharedFurnitureIssue(kind,draft,initial);
+    if(issue){editor.status(issue);return false}
+    this.checkpoint();Object.assign(this.layout,patch);
+    this.refreshCustomFurnitureCatalog();this.rebuild(true);
+    this.setCatalogCategory(preset?furnitureCategories[preset]:'custom');this.armFurniture(kind);
+    return true;
+   },onClose:()=>{this.furnitureBuilder=null;this.root.inert=false;if(this.active)this.canvas.focus({preventScroll:true})}});
+   this.furnitureBuilder=editor;this.root.inert=true;
+  }catch{this.bridge.notify?.('가구 편집기를 열지 못했습니다.')}
+ }
+ refreshCustomFurnitureCatalog(){
+  const list=this.root.querySelector('.office-build-items');
+  list.querySelectorAll('[data-custom-furniture-card]').forEach(card=>card.remove());
+  for(const kind of privatePresetKinds){
+   const button=list.querySelector('[data-office-build-kind="'+kind+'"]');
+   if(!button.parentElement.hasAttribute('data-preset-card')){
+    const card=document.createElement('div'),edit=document.createElement('button');
+    card.className='office-custom-furniture-card';card.dataset.presetCard=kind;
+    edit.type='button';edit.dataset.officeFurnitureEdit='builtin:'+kind;edit.textContent='✎';
+    button.replaceWith(card);card.append(button,edit);
+   }
+   const name=this.furnitureName(kind);
+   button.querySelector('strong').textContent=name;button.setAttribute('aria-label',name+' 배치');
+   button.nextElementSibling.setAttribute('aria-label',name+' 편집');
+  }
+  for(const design of this.layout.furnitureDesigns||[]){
+   const card=document.createElement('div');
+   card.className='office-custom-furniture-card';
+   card.dataset.customFurnitureCard='custom:'+design.id;
+   card.innerHTML='<button type="button" data-office-category="custom"><canvas class="office-build-preview" width="104" height="67" aria-hidden="true"></canvas><strong></strong></button><button type="button" data-office-furniture-edit>✎</button>';
+   const [place,edit]=card.querySelectorAll('button');
+   place.dataset.officeBuildKind=card.dataset.customFurnitureCard;
+   place.querySelector('strong').textContent=design.name;
+   edit.dataset.officeFurnitureEdit=design.id;edit.setAttribute('aria-label',design.name+' 편집');
+   list.append(card);
+  }
+  this.initCatalogPreviews();this.setCatalogCategory(this.catalogCategory);
+ }
  furnitureMeshes(group,kind,pick=null,color=null,options={}){
+  const design=this.furnitureDesign(kind);
+  if(design){
+   const F=globalThis.ConfectoryOfficeFurniture,center=F.origin(design);
+   design.drawBoxes??=F.renderBoxes(design.blocks);
+   for(const run of design.drawBoxes)this.box(group,...F.axes.map(a=>(run.position[a]+run.size[a]/2-center[a])*F.unit),...F.axes.map(a=>run.size[a]*F.unit),color||run.color,pick);
+   if(textKinds.has(kind)){
+    design.labelFaces??=this.signFaces(kind,design);
+    this.signMeshes(group,kind,pick,color,options,design.labelFaces);
+   }
+   return;
+  }
   const box=(x,y,z,w,h,d,shade)=>this.box(group,x,y,z,w,h,d,shade,pick);
   if(kind==='plant'){box(0,.22,0,.5,.45,.5,'#b38a67');box(0,.6,0,.17,.5,.17,'#6f7952');box(0,.88,0,.62,.55,.58,color||'#608f6e');box(.19,1.2,-.08,.4,.25,.4,'#87aa78')}
   else if(kind==='shelf'){box(0,.7,0,1.3,1.4,.43,color||'#a28a6b');for(let i=0;i<7;i++)box(-.51+i*.16,.88,.235,.12,.65,.1,palette[i%palette.length])}
   else if(kind==='bench'){box(0,.48,0,2.5,.17,.76,color||'#bea57b');box(0,.83,-.35,2.5,.7,.14,'#9e8262');for(const side of [-1,1])box(side*1.05,.24,0,.14,.48,.6,'#6d766c')}
   else if(kind==='planter'){box(0,.34,0,4.2,.68,1.05,color||'#8d7256');box(0,.71,0,4.02,.11,.88,'#554d3e');for(const x of [-1.55,-.77,0,.77,1.55]){box(x,.98,0,.16,.53,.16,'#648662');box(x,1.24,0,.62,.56,.56,'#7c9d70')}}
-  else if(kind==='fountain'){const shape=(x,y,z,w,h,d,shade,type='cylinder')=>{this.fountainGeometries??={cylinder:new THREE.CylinderGeometry(1,1,1,16),sphere:new THREE.IcosahedronGeometry(1,0)};const mesh=new THREE.Mesh(this.fountainGeometries[type],this.mat(shade));mesh.position.set(x,y,z);mesh.scale.set(w,h,d);group.add(mesh)};shape(0,.16,0,2.15,.32,2.15,color||'#a9afa1');shape(0,.37,0,1.86,.16,1.86,'#d4dac7');shape(0,.48,0,1.66,.07,1.66,'#79bdc6');shape(0,.83,0,.33,.68,.33,'#b6cfcb');shape(0,1.18,0,.72,.08,.72,'#8dd3d9');box(0,1.55,0,.12,.72,.12,'#b2e6e5');for(const side of [-1,1])shape(side*.42,1.28,0,.075,.09,.075,'#b2e6e5','sphere')}
+  else if(kind==='fountain'){const shape=(x,y,z,w,h,d,shade,type='cylinder')=>{this.fountainGeometries??={cylinder:new THREE.CylinderGeometry(1,1,1,16),sphere:new THREE.IcosahedronGeometry(1,0)};const mesh=new THREE.Mesh(this.fountainGeometries[type],this.mat(shade));mesh.position.set(x,y,z);mesh.scale.set(w,h,d);group.add(mesh);if(pick){mesh.userData.pick=pick;this.pickables.push(mesh)}};shape(0,.16,0,2.15,.32,2.15,color||'#a9afa1');shape(0,.37,0,1.86,.16,1.86,'#d4dac7');shape(0,.48,0,1.66,.07,1.66,'#79bdc6');shape(0,.83,0,.33,.68,.33,'#b6cfcb');shape(0,1.18,0,.72,.08,.72,'#8dd3d9');box(0,1.55,0,.12,.72,.12,'#b2e6e5');for(const side of [-1,1])shape(side*.42,1.28,0,.075,.09,.075,'#b2e6e5','sphere')}
   else if(kind==='cafeTable'){box(0,.76,0,1.55,.16,1.55,color||'#d4b481');box(0,.36,0,.22,.72,.22,'#67685a');box(0,.08,0,.85,.13,.85,'#67685a');box(.3,.95,.22,.14,.22,.14,'#f3e8cd')}
   else if(kind==='chair'){box(0,.48,0,.68,.15,.65,color||'#748e83');box(0,.83,-.34,.72,.72,.14,color||'#708a80');for(const side of [-1,1]){box(side*.28,.23,0,.08,.46,.5,'#465450');box(side*.38,.65,0,.1,.11,.6,'#9fb2a0')}}
-  else if(textKinds.has(kind)){
-   const style=options.style||0,accent=color||'#e7c58c',back=style===1?'#76583e':style===2?'#294c55':'#354349',text=String(options.text||furnitureNames[kind]).slice(0,40),mounted=wallKinds.has(kind),width=kind==='signpost'?2.4:kind==='floorSign'?1.4:1.6,height=kind==='signpost'?.9:kind==='wallBoard'?.9:.55,center=mounted?0:kind==='floorSign'?1.3:2.07;
-   if(!mounted){if(kind==='signpost'){box(0,.13,0,1.2,.18,.55,'#56594f');for(const x of [-.8,.8])box(x,1.08,0,.13,2.1,.15,style===1?'#a0784d':'#84928a')}else{box(0,.08,0,.55,.16,.5,'#626b58');box(0,.68,0,.12,1.25,.13,style===1?'#a0784d':'#84928a')}}
-   box(0,center,0,width,height,.18,accent);box(0,center,.105,width-.14,height-.14,.035,back);if(!mounted)box(0,center,-.105,width-.14,height-.14,.035,back);
-   const key=[kind,text,accent,style].join('|');let material=this.signpostMaterials.get(key);
-   if(!material){const canvas=document.createElement('canvas');canvas.width=512;canvas.height=192;const ctx=canvas.getContext('2d');ctx.clearRect(0,0,512,192);ctx.fillStyle=accent;ctx.textAlign='center';ctx.textBaseline='middle';const lines=text.split('\n').slice(0,2);ctx.font=(style===2?'700 ':'600 ')+(lines.length>1?'51':'66')+'px sans-serif';lines.forEach((line,index)=>ctx.fillText(line,256,192*(index+.5)/lines.length,475));const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;this.textures.add(texture);material=new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide});this.signpostMaterials.set(key,material)}
-   this.signTextGeometries??=new Map();const geometryKey=width+':'+height;let geometry=this.signTextGeometries.get(geometryKey);if(!geometry)this.signTextGeometries.set(geometryKey,geometry=new THREE.PlaneGeometry(width-.2,height-.18));for(const side of mounted?[1]:[-1,1]){const face=new THREE.Mesh(geometry,material);face.position.set(0,center,side*.13);face.rotation.y=side<0?Math.PI:0;group.add(face);if(pick){face.userData.pick=pick;this.pickables.push(face)}}
-  }
+  else if(textKinds.has(kind))this.signMeshes(group,kind,pick,color,options);
   else if(kind==='wallClock'){
    const style=options.style||0;this.wallGeometry??={cylinder:new THREE.CylinderGeometry(1,1,1,32)};if(style===1)box(0,0,-.025,.8,.8,.12,color||'#a98763');const disc=(radius,depth,z,shade)=>{const mesh=new THREE.Mesh(this.wallGeometry.cylinder,this.mat(shade));mesh.rotation.x=Math.PI/2;mesh.scale.set(radius,depth,radius);mesh.position.z=z;group.add(mesh);if(pick){mesh.userData.pick=pick;this.pickables.push(mesh)}};disc(style===1?.34:.4,.13,0,color||'#b79b65');disc(style===1?.29:.34,.025,.08,style===2?'#bfded5':'#e7e5ce');for(let i=0;i<12;i++){const a=i*Math.PI/6;box(Math.sin(a)*.28,Math.cos(a)*.28,.102,.025,.045,.015,'#465a55')}box(0,.1,.12,.035,.22,.025,'#405349');const hand=new THREE.Group();hand.rotation.z=-Math.PI/3;group.add(hand);this.box(hand,0,.12,.13,.025,.28,.025,'#405349',pick);
   }
@@ -159,18 +341,57 @@ class VoxelOffice{
   }
   else{box(0,.13,0,.6,.25,.6,'#545d60');box(0,.88,0,.1,1.5,.1,'#a7aaa0');box(0,1.7,0,.8,.28,.6,color||'#e3c58e')}
  }
+ signMeshes(group,kind,pick,color,options,faces=null){
+  const box=(x,y,z,w,h,d,shade)=>this.box(group,x,y,z,w,h,d,shade,pick);
+  const {width,height,center}=signPanel(kind),mounted=wallKinds.has(kind);
+  const style=options.style||0,accent=color||'#e7c58c',back=style===1?'#76583e':style===2?'#294c55':'#354349';
+  const text=String(options.text||this.furnitureName(kind)).slice(0,40);
+  if(!faces){
+   if(!mounted){if(kind==='signpost'){box(0,.13,0,1.2,.18,.55,'#56594f');for(const x of [-.8,.8])box(x,1.08,0,.13,2.1,.15,style===1?'#a0784d':'#84928a')}else{box(0,.08,0,.55,.16,.5,'#626b58');box(0,.68,0,.12,1.25,.13,style===1?'#a0784d':'#84928a')}}
+   box(0,center,0,width,height,.18,accent);box(0,center,.105,width-.14,height-.14,.035,back);if(!mounted)box(0,center,-.105,width-.14,height-.14,.035,back);
+  }else{
+   // The instance accent tints the voxel body as well as the glyphs.
+   // Preserve the original contrasting inset and style behind the text.
+   for(const z of faces)box(0,center,z-Math.sign(z)*.025,width-.14,height-.14,.035,back);
+  }
+  if(options.bodyOnly)return;
+   const key=[kind,text,accent,style].join('|');let material=this.signpostMaterials.get(key);
+   if(!material){const canvas=document.createElement('canvas');canvas.width=512;canvas.height=192;const ctx=canvas.getContext('2d');ctx.clearRect(0,0,512,192);ctx.fillStyle=accent;ctx.textAlign='center';ctx.textBaseline='middle';const lines=text.split('\n').slice(0,2);ctx.font=(style===2?'700 ':'600 ')+(lines.length>1?'51':'66')+'px sans-serif';lines.forEach((line,index)=>ctx.fillText(line,256,192*(index+.5)/lines.length,475));const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;this.textures.add(texture);material=new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide});this.signpostMaterials.set(key,material)}
+   this.signTextGeometries??=new Map();const geometryKey=width+':'+height;let geometry=this.signTextGeometries.get(geometryKey);if(!geometry)this.signTextGeometries.set(geometryKey,geometry=new THREE.PlaneGeometry(width-.2,height-.18));
+  for(const z of faces??(mounted?[.13]:[-.13,.13])){
+   const face=new THREE.Mesh(geometry,material);
+   face.position.set(0,center,z);face.rotation.y=z<0?Math.PI:0;group.add(face);
+   if(pick){face.userData.pick=pick;this.pickables.push(face)}
+  }
+ }
+ registerSeats(prop,room,group){
+  const anchors=fixedSeats(prop.kind);
+  if(!anchors||room.zone!=='lounge')return;
+  const transform={...group.position,rotation:group.rotation.y,scale:group.scale.x};
+  for(const anchor of anchors){
+   const point=globalThis.ConfectoryOfficeFurniture.worldAction(anchor,transform,room.group.position);
+   const chair=prop.kind==='chair';
+   const id=fixedSeatId(prop,anchor);
+   const spot={id,propId:prop.id,actionId:anchor.id,x:point.x,z:point.z,
+    rotation:point.rotation,seated:true,seatHeight:point.y};
+   if(chair)spot.chair=group;
+   this.world.restSpots.push(spot);
+  }
+ }
  addPropModel(prop,room,pickable=true){
   const group=new THREE.Group(),rotation=wallKinds.has(prop.kind)?wallRotation(prop.wallFace||'z-'):prop.rotation||0,scale=clamp(prop.scale||1,.75,1.5);const face=prop.wallFace||'z-',mounted=wallKinds.has(prop.kind),normal=face.endsWith('+')?1:-1;group.position.set(mounted&&face[0]==='x'?normal*(room.w/2-.16):prop.x||0,mounted?(prop.y??.9):0,mounted&&face[0]==='z'?normal*(room.d/2-.16):prop.z||0);group.rotation.y=rotation;group.scale.setScalar(scale);room.group.add(group);this.furnitureMeshes(group,prop.kind,pickable?{kind:'prop',id:prop.id}:null,prop.color,prop);
   if(prop.kind==='fountain')for(let index=0;index<12;index++){const drop=this.box(group,0,1.7,0,.065,.1,.065,'#b2e6e5',pickable?{kind:'prop',id:prop.id}:null);drop.userData.dynamic=true;this.world.animated.push({kind:'water',mesh:drop,x:0,z:0,phase:index/12,angle:index/12*Math.PI*2})}
-  const dims=furnitureDimensions[prop.kind]||[.7,.7],turned=Math.abs(Math.sin(rotation))>.5;if(!['bench','chair'].includes(prop.kind)&&!wallKinds.has(prop.kind))this.world?.obstacle(room,prop.x||0,prop.z||0,(turned?dims[1]:dims[0])*scale,(turned?dims[0]:dims[1])*scale);
-  if(prop.kind==='bench'&&room.zone==='lounge')for(const offset of [-.58,.58])this.world?.restSpots.push({...this.world.local(room,(prop.x||0)+Math.cos(rotation)*offset*scale,(prop.z||0)-Math.sin(rotation)*offset*scale),rotation,seated:true,id:prop.id+':'+offset});
-  if(prop.kind==='chair'&&room.zone==='lounge')this.world?.restSpots.push({...this.world.local(room,prop.x||0,prop.z||0),rotation,seated:true,id:prop.id,chair:group});
+  const dims=this.furnitureFootprint(prop.kind),turned=Math.abs(Math.sin(rotation))>.5;if(!['bench','chair'].includes(prop.kind)&&!wallKinds.has(prop.kind)){
+   this.world.obstacle(room,prop.x||0,prop.z||0,(turned?dims[1]:dims[0])*scale,(turned?dims[0]:dims[1])*scale);
+   this.world.nav.obstacles.at(-1).furniture=prop;
+  }
+  this.registerSeats(prop,room,group);
   if(pickable)this.propGroups.set(prop.id,{group,room,prop});
   return group
  }
  initCatalogPreviews(){
-  this.catalogPreviews=[];
-  const renderer=new THREE.WebGLRenderer({canvas:document.createElement('canvas'),alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'low-power'});
+  this.catalogPreviewEvents?.abort();this.catalogPreviewEvents=new AbortController();this.catalogPreviews=[];
+  const renderer=this.catalogPreviewRenderer||new THREE.WebGLRenderer({canvas:document.createElement('canvas'),alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'low-power'});
   this.catalogPreviewRenderer=renderer;
   renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.setSize(104,67,false);renderer.setClearColor('#000000',0);renderer.outputColorSpace=THREE.SRGBColorSpace;
   for(const button of this.root.querySelectorAll('[data-office-build-kind]')){
@@ -179,7 +400,7 @@ class VoxelOffice{
    const bounds=new THREE.Box3().setFromObject(group),center=bounds.getCenter(new THREE.Vector3());camera.position.copy(center).add(new THREE.Vector3(5,4,6));camera.lookAt(center);const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion),up=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);let hw=0,hh=0;for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z]){const delta=new THREE.Vector3(x,y,z).sub(center);hw=Math.max(hw,Math.abs(delta.dot(right)));hh=Math.max(hh,Math.abs(delta.dot(up)))}const aspect=104/67,h=Math.max(hh,hw/aspect)*1.18;camera.left=-h*aspect;camera.right=h*aspect;camera.top=h;camera.bottom=-h;camera.updateProjectionMatrix();
    const draw=()=>{renderer.render(scene,camera);context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(renderer.domElement,0,0,canvas.width,canvas.height)};
    draw();this.catalogPreviews.push({canvas,scene,camera,group});
-   button.addEventListener('pointerenter',()=>{group.rotation.y=-.22;draw()},{signal:this.events.signal});button.addEventListener('pointerleave',()=>{group.rotation.y=0;draw()},{signal:this.events.signal});
+   button.addEventListener('pointerenter',()=>{group.rotation.y=-.22;draw()},{signal:this.catalogPreviewEvents.signal});button.addEventListener('pointerleave',()=>{group.rotation.y=0;draw()},{signal:this.catalogPreviewEvents.signal});
   }
  }
  actorProps(actor){
@@ -220,6 +441,7 @@ class VoxelOffice{
  updateLabels(){
   if(!this.width)return;
   for(const label of this.labelItems){
+    if(label.actor?.presentationHidden){label.el.hidden=true;continue}
     const pos=label.position().project(this.camera),x=(pos.x*.5+.5)*this.width,y=(-pos.y*.5+.5)*this.height;
    if(label.kind==='room'&&!label.el.hidden)label.el._naturalWidth=label.el.offsetWidth;
    const roomWidth=label.kind==='room'?(label.el._naturalWidth||0):0;
@@ -238,7 +460,7 @@ class VoxelOffice{
  }
  outlineMeshes(pick){
   if(!pick)return [];
-  const actor=['helper','worker'].includes(pick.kind)?this.actors.find(item=>item.id===pick.id&&!item.suspended):null;
+  const actor=['helper','worker'].includes(pick.kind)?this.actors.find(item=>item.id===pick.id&&!item.suspended&&!item.presentationHidden):null;
   const group=pick.kind==='cleaner'?this.world.cleaners.find(cleaner=>String(cleaner.id)===pick.id)?.group:pick.kind==='room'?this.rooms.get(pick.id)?.group:pick.kind==='storage'?this.stationGroups.get(pick.id)?.group:pick.kind==='sign'?this.world?.signs.get(pick.id)?.group:pick.kind==='station'?this.world?.conceptCubes.get(pick.id)||this.objectStations.get(pick.id)?.group:pick.kind==='prop'?this.propGroups.get(pick.id)?.group:pick.kind==='decor'?this.world?.decorations.get(pick.id)?.group:actor?.group;
   if(!group)return [];
   const meshes=[];group.traverse(mesh=>{if(!mesh.isMesh||mesh===actor?.shadow)return;if(pick.kind==='room'&&mesh.userData.pick?.id!==pick.id&&!mesh.userData.picks?.some(item=>item?.kind==='room'&&item.id===pick.id))return;meshes.push(mesh)});
@@ -273,8 +495,8 @@ class VoxelOffice{
  pick(event){const rect=this.canvas.getBoundingClientRect();this.pointer.set((event.clientX-rect.left)/rect.width*2-1,-((event.clientY-rect.top)/rect.height)*2+1);this.raycaster.setFromCamera(this.pointer,this.camera);for(const hit of this.raycaster.intersectObjects(this.pickables,false)){let visible=true;for(let parent=hit.object;parent;parent=parent.parent)if(!parent.visible){visible=false;break}if(!visible)continue;const pick=hit.object.userData.picks?.[hit.instanceId]||hit.object.userData.pick;if(pick)return pick}}
  yogiTargetAt(event){
   if(!this.active||!this.canvas.contains(event.target))return null;let pick=this.pick(event);if(!pick)return null;if(pick.kind==='sign'&&!this.world.signs.has(pick.id))return null;
-  const {kind,id}=pick,item=this.radialItem(kind,id),object=this.objectsById.get(id),actor=['helper','worker'].includes(kind)?this.actors.find(actor=>actor.id===id):null;
-  const label=kind==='cleaner'?'청소 로봇 '+(item.id+1):kind==='resource'?'자료실':kind==='room'?item?.category.name:kind==='storage'?item?.name||item?.room.category.name+' 보관함':kind==='sign'?item?.label+' · '+item.text:kind==='station'?object?.name:actor?actor.helper.name+(kind==='worker'?' · '+actor.workerId:''):kind==='decor'?item?.name:kind==='prop'?textKinds.has(item?.prop.kind)?item.prop.text||furnitureNames[item.prop.kind]:furnitureNames[item?.prop.kind]:null;
+  const {kind,id}=pick,item=this.radialItem(kind,id),object=this.objectsById.get(id),actor=['helper','worker'].includes(kind)?this.trackedActor(id):null;
+  const label=kind==='cleaner'?'청소 로봇 '+(item.id+1):kind==='resource'?'자료실':kind==='room'?item?.category.name:kind==='storage'?item?.name||item?.room.category.name+' 보관함':kind==='sign'?item?.label+' · '+item.text:kind==='station'?object?.name:actor?actor.helper.name+(kind==='worker'?' · '+actor.workerId:''):kind==='decor'?item?.name:kind==='prop'?textKinds.has(item?.prop.kind)?item.prop.text||this.furnitureName(item.prop.kind):this.furnitureName(item?.prop.kind):null;
   if(!label)return null;const rect=this.canvas.getBoundingClientRect();let bounds={left:event.clientX-26,top:event.clientY-26,width:52,height:52};
   const group=item?.group||this.world.conceptCubes.get(id)||this.objectStations.get(id)?.group;if(group){group.updateWorldMatrix(true,true);const box=new THREE.Box3().setFromObject(group);if(!box.isEmpty()){const min=box.min,max=box.max,points=[];for(const x of [min.x,max.x])for(const y of [min.y,max.y])for(const z of [min.z,max.z]){const p=new THREE.Vector3(x,y,z).project(this.camera);points.push({x:rect.left+(p.x+1)*rect.width/2,y:rect.top+(1-p.y)*rect.height/2})}const left=clamp(Math.min(...points.map(p=>p.x)),rect.left,rect.right),right=clamp(Math.max(...points.map(p=>p.x)),rect.left,rect.right),top=clamp(Math.min(...points.map(p=>p.y)),rect.top,rect.bottom),bottom=clamp(Math.max(...points.map(p=>p.y)),rect.top,rect.bottom);if(right>left&&bottom>top)bounds={left,top,width:right-left,height:bottom-top}}}
   return {kind,id,label,bounds}
@@ -289,6 +511,7 @@ class VoxelOffice{
  ground(event){const rect=this.canvas.getBoundingClientRect();this.pointer.set((event.clientX-rect.left)/rect.width*2-1,-((event.clientY-rect.top)/rect.height)*2+1);this.raycaster.setFromCamera(this.pointer,this.camera);const point=new THREE.Vector3();return this.raycaster.ray.intersectPlane(this.groundPlane,point)?point:null}
  selectStorage(id){const station=this.stationGroups.get(id);if(!station)return;this.stopFollowing();this.selection={kind:'storage',id};this.inspector.hidden=true;this.updateOutlines();this.bridge.openCategory(station.room.zone,station.room.category.kind==='Category'?station.room.id:null)}
  select(kind,id,focus=true,anchor=null,details=false){
+  if(['helper','worker'].includes(kind)&&!this.trackedActor(id))return;
   if(kind==='resource'){this.bridge.openCategory('resource',null);return}
   if(!details&&['room','storage','prop','decor','sign','helper','worker','cleaner'].includes(kind)){if(anchor&&this.radialPick?.kind===kind&&this.radialPick.id===id){this.closeRadial(true);this.stopFollowing();return}this.showRadial(kind,id,anchor);return}
   if(this.radialPick&&!details)this.closeRadial(true);
@@ -302,7 +525,7 @@ class VoxelOffice{
    detail=room.id==='__lobby'?'중앙 분수 · 휴게 좌석<br>위쪽 카페 · 라운지로 이어집니다. 사원증 게이트로 새 도우미가 들어옵니다.':room.id==='__resources'?'프로젝트에 사용할 원본 파일 보관<br>'+room.resourceCount.toLocaleString()+'개 파일 · 정보 사무실과 연결되어 있습니다.':room.id==='__cafe'?'카페 카운터 · 테이블 · 라운지 좌석<br>중앙 홀과 연결되어 있습니다.':zones[room.zone].name+'<br>'+room.objects.length.toLocaleString()+'개 요소 · '+room.storages.length+'개 보관함 · 6개 작업 단말';
    buttons=(['Category','ResourceLibrary'].includes(room.category.kind)?'<button type="button" data-inspect-open>카테고리 열기</button>':'')+'<button type="button" data-inspect-focus>방 가까이 보기</button>';
    if(room.storages?.length)detail+='<div class="office-object-list">'+room.storages.map(storage=>details?'<span>보관함 '+(storage.index+1)+' · '+storage.contents.length.toLocaleString()+'개 요소</span>':'<button type="button" data-office-storage="'+escapeHTML(storage.id)+'">보관함 '+(storage.index+1)+' · '+storage.contents.length.toLocaleString()+'개 요소</button>').join('')+'</div>';
-   const jobs=this.workerActors.filter(worker=>worker.job.roomId===room.id&&worker.job.state!=='idle');
+   const jobs=this.workerActors.filter(worker=>!worker.presentationHidden&&worker.job.roomId===room.id&&worker.job.state!=='idle');
    if(jobs.length)detail+='<div class="office-object-list"><small>이 방의 작업</small>'+jobs.map(worker=>details?'<span>'+escapeHTML(worker.helper.name+' · '+worker.workerLabel)+' — '+escapeHTML(this.objectsById.get(worker.activity.objectId)?.name||'대상 확인 중')+' · '+escapeHTML(this.jobAction(worker))+'</span>':'<button type="button" data-office-worker="'+escapeHTML(worker.id)+'">'+escapeHTML(worker.helper.name+' · '+worker.workerLabel)+' — '+escapeHTML(this.objectsById.get(worker.activity.objectId)?.name||'대상 확인 중')+' · '+escapeHTML(this.jobAction(worker))+'</button>').join('')+'</div>';
    // The connected-room radial menu contains the room hierarchy.
   }else if(kind==='helper'||kind==='worker'){
@@ -316,7 +539,7 @@ class VoxelOffice{
   }else if(kind==='station'){
    const object=this.objectsById.get(id);if(!object)return;title=object.name;detail=escapeHTML(object.kind);buttons='<button type="button" data-inspect-open>'+(object.kind==='Category'?'카테고리 열기':'요소 열기')+'</button>';
   }else if(kind==='prop'||kind==='decor'){
-   const entry=kind==='prop'?this.propGroups.get(id):this.world.decorations.get(id);if(!entry)return;title=textKinds.has(entry.prop.kind)?entry.prop.text||furnitureNames[entry.prop.kind]:kind==='prop'?furnitureNames[entry.prop.kind]:entry.name;detail=escapeHTML(entry.room.category.name)+' · '+(furnitureNames[entry.prop.kind]||'작업실 가구');buttons='';
+   const entry=kind==='prop'?this.propGroups.get(id):this.world.decorations.get(id);if(!entry)return;title=textKinds.has(entry.prop.kind)?entry.prop.text||this.furnitureName(entry.prop.kind):kind==='prop'?this.furnitureName(entry.prop.kind):entry.name;detail=escapeHTML(entry.room.category.name)+' · '+escapeHTML(this.furnitureName(entry.prop.kind)||'작업실 가구');buttons='';
   }else if(kind==='sign'){
    const sign=this.world.signs.get(id);if(!sign)return;title=sign.label;detail=escapeHTML(sign.text).replaceAll('\n','<br>')+'<br>'+escapeHTML(sign.room.category.name)+' · 간판';buttons='';
   }else return;
@@ -330,41 +553,88 @@ class VoxelOffice{
  openSelected(kind,id){if(kind==='resource')this.bridge.openCategory('resource',null);else if(kind==='cleaner')this.followActor('cleaner:'+id);else if(kind==='helper')this.bridge.chat(id);else if(kind==='worker')this.select('worker',id);else if(kind==='room')this.focusRoom(id);else if(kind==='storage')this.selectStorage(id);else if(kind==='station'){const object=this.objectsById.get(id);if(object?.kind==='Category')this.bridge.openCategory(zoneOf(object),id);else this.bridge.openObject(id)}}
  arrangementCurrent(){return !this.disposed&&this.active&&this.bridge.canArrange?.()!==false}
  checkpointLayout(){return checkpointOfficeLayout(this.layout,this.edit?this.arrangeSnapshot:this.actionHandle?.before)}
- arrangementState(){return structuredClone({rooms:this.layout.rooms,stations:this.layout.stations,storages:this.layout.storages,decorations:this.layout.decorations,signs:this.layout.signs,cleaners:this.layout.cleaners||{},props:this.layout.props})}
+ arrangementState(){return structuredClone({rooms:this.layout.rooms,stations:this.layout.stations,storages:this.layout.storages,decorations:this.layout.decorations,signs:this.layout.signs,cleaners:this.layout.cleaners||{},props:this.layout.props,furnitureDesigns:this.layout.furnitureDesigns||[],furnitureOverrides:this.layout.furnitureOverrides||{}})}
  checkpoint(){this.undo.push(this.arrangementState());if(this.undo.length>30)this.undo.shift();this.redo=[];this.updateUndo()}
  updateUndo(){this.root.querySelector('[data-office-undo]').disabled=!this.undo.length;this.root.querySelector('[data-office-redo]').disabled=!this.redo.length}
- historyStep(direction){if(!this.arrangementCurrent())return false;if(this.actionHandle){this.cancelActionHandle(false);return}const from=direction==='undo'?this.undo:this.redo,to=direction==='undo'?this.redo:this.undo;if(!from.length)return;to.push(this.arrangementState());Object.assign(this.layout,from.pop());this.selection=null;this.closeRadial();this.clearPlacing();this.rebuild()}
+ historyStep(direction){if(!this.arrangementCurrent())return false;if(this.actionHandle){this.cancelActionHandle(false);return}const from=direction==='undo'?this.undo:this.redo,to=direction==='undo'?this.redo:this.undo;if(!from.length)return;to.push(this.arrangementState());Object.assign(this.layout,from.pop());this.selection=null;this.closeRadial();this.clearPlacing();this.refreshCustomFurnitureCatalog();this.rebuild()}
  setBuildHint(message){const hint=this.root.querySelector('[data-office-build-hint]');if(hint)hint.textContent=message}
  roomAt(point){return [...this.rooms.values()].find(room=>Math.abs(point.x-room.group.position.x)<room.w/2-.3&&Math.abs(point.z-room.group.position.z)<room.d/2-.3)}
  tileInRoom(room,point){return {x:snapGrid(point.x-room.group.position.x,-room.w/2+.5),z:snapGrid(point.z-room.group.position.z,-room.d/2+.5)}}
- wallMountIssue(kind,room,face,offset,y,scale=1,ignore=null){
-  if(!room||!face)return '높은 벽을 가리켜 배치해 주십시오.';const [width,height]=wallSizes[kind].map(n=>n*scale),segment=this.world.wallSegments.find(s=>s.roomId===room.id&&s.face===face&&offset-width/2>=s.a+.12&&offset+width/2<=s.b-.12&&y-height/2>=.1&&y+height/2<=s.height-.08);
+ furnitureWallSize(kind,design=this.furnitureDesign(kind)){
+  if(!design)return wallSizes[kind];
+  if(this.furnitureDesign(kind)===design&&design.wallSize)return design.wallSize;
+  const F=globalThis.ConfectoryOfficeFurniture,b=F.bounds(design.blocks),origin=F.origin(design);
+  // The label is anchored at the origin, even when its frame is edited.
+  const size=['x','y'].map((axis,i)=>Math.max(
+   textKinds.has(kind)?wallSizes[kind][i]-.14:0,
+   2*F.unit*Math.max(Math.abs(b.min[axis]-origin[axis]),Math.abs(b.max[axis]-origin[axis]))));
+  if(this.furnitureDesign(kind)===design)design.wallSize=size;
+  return size;
+ }
+ mountedDesignIssue(kind,design){
+  // During an arrangement the scene does not refresh its room list.
+  // Reject an outdated projection rather than attaching to a new room.
+  const topology=source=>JSON.stringify(source.objects.filter(o=>o.kind==='Category').map(o=>[o.id,o.parent,zoneOf(o)]));
+  if(topology(this.source)!==topology(this.bridge.read()))return '방 구성이 변경되었습니다. 배치를 취소하고 다시 열어 주십시오.';
+  const size=this.furnitureWallSize(kind,design);
+  // Never use the nearest-wall placement helper to validate a saved mount.
+  for(const prop of this.layout.props){
+   if(prop.kind!==kind)continue;
+   const room=this.rooms.get(prop.roomId),face=prop.wallFace,offset=face?.[0]==='x'?prop.z:prop.x;
+   if(!room||!face||!Number.isFinite(offset))return '기존 가구의 방과 벽면을 확인할 수 없습니다.';
+   const issue=this.wallMountIssue(kind,room,face,offset,prop.y??.9,prop.scale||1,prop,size);
+   if(issue)return room.category.name+' ('+prop.x+', '+prop.z+') · '+issue;
+  }
+  return '';
+ }
+ wallMountIssue(kind,room,face,offset,y,scale=1,ignore=null,candidate=null){
+  if(!room||!face)return '높은 벽을 가리켜 배치해 주십시오.';
+  const [width,height]=(candidate||this.furnitureWallSize(kind)).map(n=>n*scale);
+  const segment=this.world.wallSegments.find(s=>s.roomId===room.id&&s.face===face&&offset-width/2>=s.a+.12&&offset+width/2<=s.b-.12&&y-height/2>=.1&&y+height/2<=s.height-.08);
   if(!segment)return '벽의 모서리나 출입구와 겹칩니다. 넓은 벽면을 선택하십시오.';
-  const overlap=this.layout.props.find(p=>p.id!==ignore?.id&&wallKinds.has(p.kind)&&p.roomId===room.id&&p.wallFace===face&&Math.abs((face[0]==='x'?p.z:p.x)-offset)<((wallSizes[p.kind][0]*(p.scale||1)+width)/2+.1)&&Math.abs((p.y??.9)-y)<((wallSizes[p.kind][1]*(p.scale||1)+height)/2+.06));
+  const overlap=this.layout.props.some(p=>{
+   if(p.id===ignore?.id||!wallKinds.has(p.kind)||p.roomId!==room.id||p.wallFace!==face)return false;
+   const [w,h]=candidate&&p.kind===kind?candidate:this.furnitureWallSize(p.kind);
+   return Math.abs((face[0]==='x'?p.z:p.x)-offset)<(w*(p.scale||1)+width)/2+.1&&Math.abs((p.y??.9)-y)<(h*(p.scale||1)+height)/2+.06;
+  });
   return overlap?'다른 벽 장식과 겹칩니다. 옆으로 옮겨 주십시오.':''
  }
  wallPlacement(kind,world,scale=1,ignore=null,face=null,roomId=null,height=.9){
-  const [width,h]=wallSizes[kind].map(n=>n*scale),choices=[];
-  for(const segment of this.world.wallSegments){const room=this.rooms.get(segment.roomId);if(face&&segment.face!==face||roomId&&room.id!==roomId||segment.height<h+.2||segment.b-segment.a<width+.24)continue;const axis=segment.face[0],along=axis==='x'?'z':'x',sign=segment.face.endsWith('+')?1:-1,raw=world[along]-room.group.position[along],offset=clamp(Math.round(raw*2)/2,segment.a+width/2+.13,segment.b-width/2-.13),y=clamp(height,h/2+.11,segment.height-h/2-.09),x=axis==='x'?sign*(room.w/2-.16):offset,z=axis==='z'?sign*(room.d/2-.16):offset,distance=Math.hypot(world.x-room.group.position.x-x,world.z-room.group.position.z-z),reason=this.wallMountIssue(kind,room,segment.face,offset,y,scale,ignore);choices.push({room,x,z,y,wallFace:segment.face,rotation:wallRotation(segment.face),distance,reason})}
+  const [width,h]=this.furnitureWallSize(kind).map(n=>n*scale),choices=[];
+  for(const segment of this.world.wallSegments){const room=this.rooms.get(segment.roomId);if(!room||face&&segment.face!==face||roomId&&room.id!==roomId||segment.height<h+.2||segment.b-segment.a<width+.24)continue;const axis=segment.face[0],along=axis==='x'?'z':'x',sign=segment.face.endsWith('+')?1:-1,raw=world[along]-room.group.position[along],offset=clamp(Math.round(raw*2)/2,segment.a+width/2+.13,segment.b-width/2-.13),y=clamp(height,h/2+.11,segment.height-h/2-.09),x=axis==='x'?sign*(room.w/2-.16):offset,z=axis==='z'?sign*(room.d/2-.16):offset,distance=Math.hypot(world.x-room.group.position.x-x,world.z-room.group.position.z-z),reason=this.wallMountIssue(kind,room,segment.face,offset,y,scale,ignore);choices.push({room,x,z,y,wallFace:segment.face,rotation:wallRotation(segment.face),distance,reason})}
   choices.sort((a,b)=>a.distance-b.distance);const best=choices[0];return best&&best.distance<=3?{...best,valid:!best.reason}:{room:null,x:world.x,z:world.z,y:height,rotation:0,reason:'높은 벽을 가리켜 배치해 주십시오.',valid:false}
  }
  wallHit(event,kind,scale=1,ignore=null){
   const rect=this.canvas.getBoundingClientRect();this.pointer.set((event.clientX-rect.left)/rect.width*2-1,-((event.clientY-rect.top)/rect.height)*2+1);this.raycaster.setFromCamera(this.pointer,this.camera);const hits=[];
-  for(const segment of this.world.wallSegments){if(segment.height<1)continue;const room=this.rooms.get(segment.roomId),axis=segment.face[0],along=axis==='x'?'z':'x',normal=new THREE.Vector3();normal[axis]=1;const value=room.group.position[axis]+(segment.face.endsWith('+')?1:-1)*(axis==='x'?room.w:room.d)/2,point=this.raycaster.ray.intersectPlane(new THREE.Plane(normal,-value),new THREE.Vector3());if(!point||point.y<0||point.y>segment.height+.06)continue;const offset=point[along]-room.group.position[along];if(offset<segment.a||offset>segment.b)continue;hits.push({point,segment,distance:this.raycaster.ray.origin.distanceTo(point)})}
+  for(const segment of this.world.wallSegments){const room=this.rooms.get(segment.roomId);if(!room||segment.height<1)continue;const axis=segment.face[0],along=axis==='x'?'z':'x',normal=new THREE.Vector3();normal[axis]=1;const value=room.group.position[axis]+(segment.face.endsWith('+')?1:-1)*(axis==='x'?room.w:room.d)/2,point=this.raycaster.ray.intersectPlane(new THREE.Plane(normal,-value),new THREE.Vector3());if(!point||point.y<0||point.y>segment.height+.06)continue;const offset=point[along]-room.group.position[along];if(offset<segment.a||offset>segment.b)continue;hits.push({point,segment,distance:this.raycaster.ray.origin.distanceTo(point)})}
   hits.sort((a,b)=>a.distance-b.distance);const hit=hits[0];return hit?this.wallPlacement(kind,hit.point,scale,ignore,hit.segment.face,hit.segment.roomId,hit.point.y):null
  }
- furniturePlacementIssue(kind,room,x,z,rotation=0,scale=1,ignore=null){
+ furniturePlacementIssue(kind,room,x,z,rotation=0,scale=1,ignore=null,candidate=null,fixed=false){
   if(wallKinds.has(kind))return this.wallMountIssue(kind,room,ignore?.wallFace,ignore?.wallFace?.[0]==='x'?z:x,ignore?.y??.9,scale,ignore);
   if(!room)return '방 바닥 위에 놓아 주십시오.';
-  const dims=furnitureDimensions[kind]||[.7,.7],turned=Math.abs(Math.sin(rotation))>.5,w=(turned?dims[1]:dims[0])*scale,d=(turned?dims[0]:dims[1])*scale;
+  const dims=candidate||this.furnitureFootprint(kind),turned=Math.abs(Math.sin(rotation))>.5,w=(turned?dims[1]:dims[0])*scale,d=(turned?dims[0]:dims[1])*scale;
   if(Math.abs(x)+w/2>room.w/2-.35||Math.abs(z)+d/2>room.d/2-.35)return '가구가 방 밖으로 나갑니다. 방 안쪽으로 옮겨 주십시오.';
   const worldX=room.group.position.x+x,worldZ=room.group.position.z+z,original=this.movingPropOriginal?.id===ignore?.id?this.movingPropOriginal:ignore,oldRoom=original&&this.rooms.get(original.roomId),oldX=oldRoom?.group.position.x+(original?.x||0),oldZ=oldRoom?.group.position.z+(original?.z||0);
-  const overlaps=prop=>{if(prop.id===ignore?.id||wallKinds.has(prop.kind))return false;const other=this.rooms.get(prop.roomId),size=furnitureDimensions[prop.kind]||[.7,.7],side=Math.abs(Math.sin(prop.rotation||0))>.5,ow=(side?size[1]:size[0])*(prop.scale||1),od=(side?size[0]:size[1])*(prop.scale||1);return other&&Math.abs(worldX-other.group.position.x-prop.x)<(w+ow)/2+.2&&Math.abs(worldZ-other.group.position.z-prop.z)<(d+od)/2+.2};
+  // Café chairs are intentionally tucked under the original table clearance.
+  // Keep that pair only for the same sampled footprint and untouched poses.
+  const tucked=other=>fixed&&kind==='chair'&&other?.kind==='cafeTable'&&
+   other.roomId===room.id&&this.originalPlacement(other);
+  const overlaps=prop=>{if(prop.id===ignore?.id||wallKinds.has(prop.kind)||tucked(prop))return false;const other=this.rooms.get(prop.roomId),size=candidate&&prop.kind===kind?candidate:this.furnitureFootprint(prop.kind),side=Math.abs(Math.sin(prop.rotation||0))>.5,ow=(side?size[1]:size[0])*(prop.scale||1),od=(side?size[0]:size[1])*(prop.scale||1);return other&&Math.abs(worldX-other.group.position.x-prop.x)<(w+ow)/2+.2&&Math.abs(worldZ-other.group.position.z-prop.z)<(d+od)/2+.2};
   const collision=[...this.layout.props,...[...this.world.decorations.values()].map(item=>item.prop)].find(overlaps);
-  if(collision)return (furnitureNames[collision.kind]||'다른 사물')+' 배치 영역과 겹칩니다. 빈 공간으로 옮겨 주십시오.';
+  if(collision)return (this.furnitureName(collision.kind)||'다른 사물')+' 배치 영역과 겹칩니다. 빈 공간으로 옮겨 주십시오.';
   if(this.world.nav.obstacles.some(obstacle=>{
+   // Only preserve pre-existing clearance to static architecture. Moved
+   // items, furniture and resizes always go through the normal checks.
+   if(fixed&&!obstacle.furniture&&!obstacle.fixtureId||tucked(obstacle.furniture))return false;
+   if(candidate&&obstacle.furniture?.kind===kind){
+    const copy=obstacle.furniture;
+    if(copy.id===ignore?.id)return false;
+    const side=Math.abs(Math.sin(copy.rotation||0))>.5,factor=copy.scale||1;
+    const dimensions=this.world.nav.obstacleBounds(obstacle.x,obstacle.z,candidate[side?1:0]*factor,candidate[side?0:1]*factor);
+    return Math.abs(worldX-obstacle.x)<(w+dimensions.w)/2+.05&&Math.abs(worldZ-obstacle.z)<(d+dimensions.d)/2+.05;
+   }
    if(ignore?.kind==='workbench'&&obstacle.fixtureId===ignore.id)return false;
-   if(ignore&&ignore.kind!=='bench'&&Math.abs(obstacle.x-oldX)<.01&&Math.abs(obstacle.z-oldZ)<.01)return false;
+   if(!candidate&&ignore&&ignore.kind!=='bench'&&Math.abs(obstacle.x-oldX)<.01&&Math.abs(obstacle.z-oldZ)<.01)return false;
    return Math.abs(worldX-obstacle.x)<(w+obstacle.w)/2+.05&&Math.abs(worldZ-obstacle.z)<(d+obstacle.d)/2+.05
   }))return '벽이나 고정 시설과 겹칩니다. 빈 공간으로 옮겨 주십시오.';
   return ''
@@ -373,9 +643,9 @@ class VoxelOffice{
  isSceneClient(event){const rect=this.root.querySelector('.office-scene').getBoundingClientRect(),catalog=this.root.querySelector('.office-build-catalog');return event.clientX>=rect.left&&event.clientX<=rect.right&&event.clientY>=rect.top&&event.clientY<(catalog.hidden?rect.bottom:Math.min(rect.bottom,catalog.getBoundingClientRect().top))}
  clearPlacing(){this.placingKind=null;this.placingRotation=0;this.placementPointer=null;this.placementCandidate=null;if(this.placementGhost){this.placementGhost.group.removeFromParent();for(const material of this.placementGhost.materials)material.dispose();this.placementGhost=null}this.root.querySelectorAll('[data-office-build-kind]').forEach(button=>button.setAttribute('aria-pressed','false'))}
  setCatalogCategory(category){
-  if(!['all','plants','lounge','utility','wall'].includes(category))return;this.catalogCategory=category;this.root.querySelectorAll('[data-office-build-category]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.officeBuildCategory===category)));this.root.querySelectorAll('[data-office-build-kind]').forEach(button=>button.hidden=category!=='all'&&button.dataset.officeCategory!==category);this.root.querySelector('.office-build-items').scrollLeft=0;if(this.placingKind&&category!=='all'&&furnitureCategories[this.placingKind]!==category)this.clearPlacing()
+  if(!['all','plants','lounge','utility','wall','custom'].includes(category))return;this.catalogCategory=category;this.root.querySelectorAll('[data-office-build-category]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.officeBuildCategory===category)));this.root.querySelectorAll('[data-office-build-kind]').forEach(button=>button.hidden=category!=='all'&&button.dataset.officeCategory!==category);this.root.querySelectorAll('[data-custom-furniture-card],[data-preset-card]').forEach(card=>card.hidden=category!=='all'&&card.querySelector('[data-office-build-kind]').dataset.officeCategory!==category);this.root.querySelector('.office-build-items').scrollLeft=0;if(this.placingKind&&category!=='all'&&(this.placingKind.startsWith('custom:')?'custom':furnitureCategories[this.placingKind])!==category)this.clearPlacing()
  }
- armFurniture(kind){if(!this.arrangementCurrent())return false;if(!this.edit||!furnitureNames[kind])return;if(this.actionHandle&&!this.confirmActionHandle(false))return;this.clearPlacing();this.closeRadial(true);this.moveTarget=null;this.placingKind=kind;const group=new THREE.Group(),materials=[];this.furnitureMeshes(group,kind);group.traverse(mesh=>{if(!mesh.isMesh)return;const material=mesh.material.clone();material.transparent=true;material.opacity=.67;material.depthWrite=false;mesh.material=material;materials.push(material)});this.scene.add(group);group.visible=false;this.placementGhost={group,materials};this.root.querySelector('[data-office-build-kind="'+kind+'"]')?.setAttribute('aria-pressed','true');this.setBuildHint(furnitureNames[kind]+(wallKinds.has(kind)?' · 높은 벽면에 붙여 놓으십시오. 방향은 벽에 맞춰집니다.':'을 원하는 방의 칸으로 끌어놓으십시오. Q/E 회전')+' · Enter 배치 · Esc 취소');this.canvas.focus({preventScroll:true})}
+ armFurniture(kind){if(!this.arrangementCurrent())return false;if(!this.edit||!this.furnitureName(kind))return;if(this.actionHandle&&!this.confirmActionHandle(false))return;this.clearPlacing();this.closeRadial(true);this.moveTarget=null;this.placingKind=kind;const group=new THREE.Group(),materials=[];this.furnitureMeshes(group,kind);group.traverse(mesh=>{if(!mesh.isMesh)return;const material=mesh.material.clone();material.transparent=true;material.opacity=.67;material.depthWrite=false;mesh.material=material;materials.push(material)});this.scene.add(group);group.visible=false;this.placementGhost={group,materials};this.root.querySelector('[data-office-build-kind="'+kind+'"]')?.setAttribute('aria-pressed','true');this.setBuildHint(this.furnitureName(kind)+(wallKinds.has(kind)?' · 높은 벽면에 붙여 놓으십시오. 방향은 벽에 맞춰집니다.':'을 원하는 방의 칸으로 끌어놓으십시오. Q/E 회전')+' · Enter 배치 · Esc 취소');this.canvas.focus({preventScroll:true})}
  updatePlacementGhost(event){
   if(!this.placementGhost)return;this.placementPointer={clientX:event.clientX,clientY:event.clientY};const group=this.placementGhost.group;if(!this.isSceneClient(event)){group.visible=false;this.placementCandidate=null;return}
   const point=this.ground(event);if(!point){group.visible=false;this.placementCandidate=null;return}
@@ -383,8 +653,9 @@ class VoxelOffice{
   const {room,x,z,rotation,valid}=candidate;group.visible=true;group.position.set((room?.group.position.x||0)+x,wallKinds.has(this.placingKind)?candidate.y:.1,(room?.group.position.z||0)+z);group.rotation.y=rotation;for(const material of this.placementGhost.materials)material.color?.set(valid?'#b8d8bd':'#d98379');this.placementCandidate=candidate;
 
  }
- dropFurniture(event){if(!this.arrangementCurrent())return false;this.updatePlacementGhost(event);const candidate=this.placementCandidate;if(!candidate?.valid){const reason=candidate?.reason||'가구를 놓을 수 있는 방 바닥을 선택하십시오.';this.setBuildHint(reason);this.bridge.notify?.(reason);return false}const {room,x,z,rotation,wallFace,y}=candidate,kind=this.placingKind;this.checkpoint();const prop={id:crypto.randomUUID(),roomId:room.id,kind,x,z,rotation,scale:1,...(textKinds.has(kind)?{text:furnitureNames[kind],style:0}:{}),...(wallKinds.has(kind)?{wallFace,y}:{})};this.layout.props.push(prop);this.clearPlacing();this.rebuild(true);this.showRadial('prop',prop.id);this.setBuildHint(furnitureNames[kind]+'을 '+room.category.name+'에 배치했습니다.');return true}
+ dropFurniture(event){if(!this.arrangementCurrent())return false;this.updatePlacementGhost(event);const candidate=this.placementCandidate;if(!candidate?.valid){const reason=candidate?.reason||'가구를 놓을 수 있는 방 바닥을 선택하십시오.';this.setBuildHint(reason);this.bridge.notify?.(reason);return false}const {room,x,z,rotation,wallFace,y}=candidate,kind=this.placingKind;const prop={id:crypto.randomUUID(),roomId:room.id,kind,x,z,rotation,scale:1,...(textKinds.has(kind)?{text:this.furnitureName(kind),style:0}:{}),...(wallKinds.has(kind)?{wallFace,y}:{})};if(!this.validPrivateArrangement({...this.layout,props:[...this.layout.props,prop]}))return false;this.checkpoint();this.layout.props.push(prop);this.clearPlacing();this.rebuild(true);this.showRadial('prop',prop.id);this.setBuildHint(this.furnitureName(kind)+'을 '+room.category.name+'에 배치했습니다.');return true}
  closeRadial(clearSelection=false){
+  this.closeFurnitureUse();
   const menu=this.root.querySelector('.office-radial-menu'),appearance=this.root.querySelector('.office-appearance-menu'),connected=this.root.querySelector('.office-connected-rooms');
   if(this.inspector.parentElement!==this.root)this.root.append(this.inspector);
   menu.hidden=true;menu.replaceChildren();appearance.hidden=true;appearance.replaceChildren();connected.hidden=true;connected.replaceChildren();this.closeSignEditor();this.hideAppearanceTooltip();this.hideSignTooltip();
@@ -392,8 +663,8 @@ class VoxelOffice{
   this.root.querySelectorAll('.office-label.is-radial-selected').forEach(label=>label.classList.remove('is-radial-selected'));
   this.radialPick=null;this.radialLockedPosition=null;this.connectedRoomPage=0;if(clearSelection){this.radialAnchor=null;this.selection=null;this.updateOutlines()}
  }
- radialItem(kind,id){return kind==='resource'?this.rooms.get(id):kind==='cleaner'?this.world.cleaners.find(cleaner=>String(cleaner.id)===id):kind==='room'?this.rooms.get(id):kind==='storage'?this.stationGroups.get(id):kind==='sign'?this.world.signs.get(id):kind==='decor'?this.world.decorations.get(id):['helper','worker'].includes(kind)?this.actors.find(actor=>actor.id===id):this.propGroups.get(id)}
- signTextForPick(pick){if(pick?.kind==='sign')return this.world.signs.get(pick.id)?.text||'';const item=pick?.kind==='prop'&&this.propGroups.get(pick.id);return item&&textKinds.has(item.prop.kind)?item.prop.text||furnitureNames[item.prop.kind]:''}
+ radialItem(kind,id){return kind==='resource'?this.rooms.get(id):kind==='cleaner'?this.world.cleaners.find(cleaner=>String(cleaner.id)===id):kind==='room'?this.rooms.get(id):kind==='storage'?this.stationGroups.get(id):kind==='sign'?this.world.signs.get(id):kind==='decor'?this.world.decorations.get(id):['helper','worker'].includes(kind)?this.trackedActor(id):this.propGroups.get(id)}
+ signTextForPick(pick){if(pick?.kind==='sign')return this.world.signs.get(pick.id)?.text||'';const item=pick?.kind==='prop'&&this.propGroups.get(pick.id);return item&&textKinds.has(item.prop.kind)?item.prop.text||this.furnitureName(item.prop.kind):''}
  hideSignTooltip(){const tooltip=this.root.querySelector('.office-sign-tooltip');if(tooltip)tooltip.hidden=true}
  showSignTooltip(text,event){
   if(!text||this.actionHandle||this.placingKind){this.hideSignTooltip();return}const tooltip=this.root.querySelector('.office-sign-tooltip'),root=this.root.getBoundingClientRect(),anchor=event.currentTarget?.getBoundingClientRect?.(),x=(event.clientX??anchor?.left??root.left)-root.left,y=(event.clientY??anchor?.top??root.top)-root.top;tooltip.textContent=text;tooltip.hidden=false;const catalog=this.root.querySelector('.office-build-catalog'),limit=this.height-(catalog.hidden?0:catalog.offsetHeight),width=tooltip.offsetWidth,height=tooltip.offsetHeight;tooltip.style.left=clamp(x+12,8,Math.max(8,this.width-width-8))+'px';tooltip.style.top=clamp(y-height-12<8?y+14:y-height-12,8,Math.max(8,limit-height-8))+'px';
@@ -401,23 +672,26 @@ class VoxelOffice{
  showRadial(kind,id,anchor=null){
   if(this.actionHandle||!['room','storage','prop','decor','sign','helper','worker','cleaner'].includes(kind))return;
   const item=this.radialItem(kind,id);if(!item)return;
-  this.hideSignTooltip();this.closeSignEditor();const previous=this.radialPick;this.radialAnchor=kind==='room'?(anchor||(previous?.kind==='room'&&previous.id===id?this.radialAnchor:null)):null;this.radialLockedPosition=null;
+  this.closeFurnitureUse();this.hideSignTooltip();this.closeSignEditor();const previous=this.radialPick;this.radialAnchor=kind==='room'?(anchor||(previous?.kind==='room'&&previous.id===id?this.radialAnchor:null)):null;this.radialLockedPosition=null;
   if(!['helper','worker','cleaner'].includes(kind))this.stopFollowing();
   this.moveTarget=null;this.radialPick={kind,id};this.selection={kind,id};this.inspector.hidden=true;this.inspector.classList.remove('is-radial-detail');this.updateOutlines();
   const appearance=this.root.querySelector('.office-appearance-menu'),connected=this.root.querySelector('.office-connected-rooms');appearance.hidden=true;appearance.replaceChildren();connected.hidden=true;connected.replaceChildren();this.connectedRoomPage=0;
-  const name=kind==='cleaner'?'청소 로봇 '+(item.id+1):kind==='room'?item.category.name:kind==='storage'?(item.name||item.room.category.name+' 보관함'):kind==='helper'?item.helper.name:kind==='worker'?item.helper.name+' · '+item.workerLabel:kind==='sign'?item.label:kind==='decor'?item.name:textKinds.has(item.prop.kind)?item.prop.text||furnitureNames[item.prop.kind]:furnitureNames[item.prop.kind];
+  const name=kind==='cleaner'?'청소 로봇 '+(item.id+1):kind==='room'?item.category.name:kind==='storage'?(item.name||item.room.category.name+' 보관함'):kind==='helper'?item.helper.name:kind==='worker'?item.helper.name+' · '+item.workerLabel:kind==='sign'?item.label:kind==='decor'?item.name:textKinds.has(item.prop.kind)?item.prop.text||this.furnitureName(item.prop.kind):this.furnitureName(item.prop.kind);
   const fixture=kind==='storage'||kind==='sign'||kind==='prop'&&(textKinds.has(item.prop.kind)||wallKinds.has(item.prop.kind))||kind==='decor'&&item.prop.kind==='workbench';
   const actions=kind==='cleaner'?[['follow',this.following==='cleaner:'+id?'따라가기 해제':'따라가기','◎'],['style','스타일','◇'],['color','색상','◈']]:['helper','worker'].includes(kind)
    ?[["follow",this.following===id?'따라가기 해제':'따라가기','◎'],...(kind==='helper'?(this.bridge.canChat?.(id)!==false?[['chat','대화하기','▤']]:[]):[['owner','주인 찾기','⌖']])]
    :[['rearrange','재배치','✥'],...(kind==='sign'||kind==='prop'&&textKinds.has(item.prop.kind)?[['text','문구','✎']]:[]),...(fixture?[['style','스타일','◇']]:[]),['color','색상','◈'],...(kind==='room'?[['focus','방 가까이 보기','⌖'],...(['Category','ResourceLibrary'].includes(item.category.kind)?[['open',item.zone==='resource'?'자료 열기':'카테고리 열기','▣']]:[]),['connected','연결된 방','↗']]:kind==='storage'?[['open','보관함 열기','▣']]:kind==='decor'&&item.prop.kind==='workbench'?[['open',item.room.zone==='resource'?'자료 열기':zones[item.room.zone].short+' 브라우저','▣']]:[]),...(kind==='prop'||kind==='decor'&&item.prop.kind!=='workbench'?[['duplicate','복제','⊕'],['delete','삭제','×']]:[])].filter(([action])=>this.bridge.canArrange?.()!==false||!['text','duplicate','delete','rearrange','style','color'].includes(action));
+  if(this.edit&&this.arrangementCurrent()&&['prop','decor'].includes(kind)&&this.editableFurniture(item.prop.kind))
+   actions.push(['edit-furniture','가구 원형 편집','✎']);
+  if(this.canInspectSeats(kind,id,item))actions.push(['use-furniture','좌석 정보','ⓘ']);
   const menu=this.root.querySelector('.office-radial-menu');
   if(this.inspector.parentElement!==this.root)this.root.append(this.inspector);
   const bust=kind==='helper'?(item.helper.bustImage||item.helper.image?.replace(/(lumi|tori|vex)\.png$/,'$1-bust.png')):'';
-  menu.innerHTML='<div class="office-radial-name-card"><button type="button" class="office-radial-name" data-office-radial-name aria-label="'+escapeHTML(name)+' 상세 보기" aria-expanded="false">'+escapeHTML(name)+'</button>'+(bust?'<img class="office-radial-helper-bust" src="'+escapeHTML(bust)+'" data-fallback="'+escapeHTML(item.helper.image||'')+'" alt="'+escapeHTML(name)+' 일러스트">':'')+'</div>'+actions.map(([action,label,icon],index)=>{const angle=(actions.length===3?index*90:-30+index*240/Math.max(1,actions.length-1))*Math.PI/180,x=actions.length===2?(index?-82:82):Math.cos(angle)*80,y=actions.length===2?8:Math.sin(angle)*80;return '<button type="button" role="menuitem" data-office-radial="'+action+'" aria-label="'+escapeHTML(label)+'"'+(['style','color','connected'].includes(action)?' aria-expanded="false"':'')+' style="--radial-x:'+x.toFixed(1)+'px;--radial-y:'+y.toFixed(1)+'px;--radial-delay:'+(index*65)+'ms"><span aria-hidden="true">'+icon+'</span><small>'+label+'</small></button>'}).join('');
+  menu.innerHTML='<div class="office-radial-name-card"><button type="button" class="office-radial-name" data-office-radial-name aria-label="'+escapeHTML(name)+' 상세 보기" aria-expanded="false">'+escapeHTML(name)+'</button>'+(bust?'<img class="office-radial-helper-bust" src="'+escapeHTML(bust)+'" data-fallback="'+escapeHTML(item.helper.image||'')+'" alt="'+escapeHTML(name)+' 일러스트">':'')+'</div>'+actions.map(([action,label,icon],index)=>{const angle=(actions.length===3?index*90:-30+index*240/Math.max(1,actions.length-1))*Math.PI/180,x=actions.length===2?(index?-82:82):Math.cos(angle)*80,y=actions.length===2?8:Math.sin(angle)*80;return '<button type="button" role="menuitem" data-office-radial="'+action+'" aria-label="'+escapeHTML(label)+'"'+(['style','color','connected','use-furniture'].includes(action)?' aria-expanded="false"':'')+' style="--radial-x:'+x.toFixed(1)+'px;--radial-y:'+y.toFixed(1)+'px;--radial-delay:'+(index*65)+'ms"><span aria-hidden="true">'+icon+'</span><small>'+label+'</small></button>'}).join('');
   const portrait=menu.querySelector('.office-radial-helper-bust');if(portrait)portrait.onerror=()=>{const fallback=portrait.dataset.fallback;if(fallback&&portrait.getAttribute('src')!==fallback)portrait.src=fallback;else portrait.remove()};
   menu.querySelector('.office-radial-name-card').insertBefore(this.inspector,portrait||null);
   menu.hidden=false;this.root.querySelectorAll('.office-label').forEach(label=>label.classList.toggle('is-radial-selected',label.dataset.officeId===id));this.positionRadial();
-  menu.querySelector('[data-office-radial-name]').onclick=()=>{const button=menu.querySelector('[data-office-radial-name]'),card=button.parentElement,expanded=button.getAttribute('aria-expanded')==='true';if(expanded){this.inspector.hidden=true;this.inspector.classList.remove('is-radial-detail');card.classList.remove('is-expanded');button.setAttribute('aria-expanded','false');this.radialLockedPosition=null}else{this.radialLockedPosition={x:parseFloat(menu.style.left),y:parseFloat(menu.style.top)};this.select(kind,id,false,null,true);card.classList.add('is-expanded');button.setAttribute('aria-expanded','true')}this.positionRadial()};
+  menu.querySelector('[data-office-radial-name]').onclick=()=>{this.closeFurnitureUse();const button=menu.querySelector('[data-office-radial-name]'),card=button.parentElement,expanded=button.getAttribute('aria-expanded')==='true';if(expanded){this.inspector.hidden=true;this.inspector.classList.remove('is-radial-detail');card.classList.remove('is-expanded');button.setAttribute('aria-expanded','false');this.radialLockedPosition=null}else{this.radialLockedPosition={x:parseFloat(menu.style.left),y:parseFloat(menu.style.top)};this.select(kind,id,false,null,true);card.classList.add('is-expanded');button.setAttribute('aria-expanded','true')}this.positionRadial()};
   menu.querySelectorAll('[data-office-radial]').forEach(button=>button.onclick=event=>{if(button.dataset.officeRadial==='chat')event.stopPropagation();this.radialAction(button.dataset.officeRadial)});
   const nameButton=menu.querySelector('[data-office-radial-name]'),text=this.signTextForPick({kind,id});if(text){nameButton.onpointerenter=nameButton.onpointermove=event=>this.showSignTooltip(text,event);nameButton.onpointerleave=nameButton.onblur=()=>this.hideSignTooltip();nameButton.onfocus=event=>{if(nameButton.matches(':focus-visible'))this.showSignTooltip(text,event)}}
  }
@@ -468,8 +742,54 @@ class VoxelOffice{
   panel.innerHTML=choices.map(choice=>'<button type="button" role="menuitemradio" aria-label="'+choice.label+'" aria-checked="'+String(action==='style'?Number(choice.value)===(target.style??0):choice.value===(target.color||'default'))+'" data-office-appearance-value="'+choice.value+'">'+(choice.color?'<i style="background:'+choice.color+'" aria-hidden="true"></i>':'<span aria-hidden="true">'+(action==='style'?Number(choice.value)+1:'↺')+'</span>')+'</button>').join('');panel.dataset.action=action;panel.setAttribute('aria-label',action==='style'?'스타일 선택':'색상 선택');panel.hidden=false;this.root.querySelectorAll('[data-office-radial="style"],[data-office-radial="color"]').forEach(button=>button.setAttribute('aria-expanded',String(button.dataset.officeRadial===action)));this.positionAppearance();
   panel.querySelectorAll('[data-office-appearance-value]').forEach(button=>{const show=()=>{const label=button.getAttribute('aria-label'),selected=button.getAttribute('aria-checked')==='true',tooltip=this.root.querySelector('.office-appearance-tooltip');this.appearanceTooltipButton=button;tooltip.textContent=label+(selected?' · 현재 적용됨':' · 선택하여 적용');tooltip.hidden=false;this.positionAppearanceTooltip()};button.onfocus=()=>{if(button.matches(':focus-visible'))show()};button.onblur=()=>this.hideAppearanceTooltip();button.onpointerdown=event=>{if(event.pointerType==='touch')show()};button.onpointerup=event=>{if(event.pointerType==='touch')this.hideAppearanceTooltip()};button.onclick=()=>{if(!this.arrangementCurrent()||!button.isConnected)return;const value=button.dataset.officeAppearanceValue;const current=action==='style'?String(target.style??0):target.color||'default';if(value===current)return;this.hideAppearanceTooltip();this.checkpoint();if(action==='style')target.style=Number(value);else if(value==='default')delete target.color;else target.color=value;if(kind==='cleaner')this.world.applyCleanerAppearance(item);else this.rebuild(true);this.saveOffice();this.showRadial(kind,id);this.openAppearanceMenu(action,kind,id);this.root.querySelector('.office-appearance-menu [aria-checked="true"]')?.focus({preventScroll:true})}})
  }
+ canInspectSeats(kind,id,item){
+  return this.active&&!this.disposed&&this.bridge.canInspectFurniture?.()===true&&
+   this.owner===this.bridge.owner()&&this.renderedWorkspaceId===this.bridge.workspaceId()&&
+   (kind==='prop'||kind==='decor')&&item?.prop.id===id&&!!fixedSeats(item.prop.kind)&&
+   item.room.zone==='lounge'&&this.rooms.get(item.room.id)===item.room&&item.room.id===item.prop.roomId;
+ }
+ closeFurnitureUse(){
+  const panel=this.root.querySelector('.office-furniture-use');
+  if(panel.hidden)return;
+  panel.hidden=true;panel.replaceChildren();
+  this.root.querySelector('[data-office-radial="use-furniture"]')?.setAttribute('aria-expanded','false');
+ }
+ openFurnitureUse(kind,id,item){
+  const panel=this.root.querySelector('.office-furniture-use');
+  if(!panel.hidden){this.closeFurnitureUse();return}
+  if(!this.canInspectSeats(kind,id,item))return;
+  const {prop,room}=item;
+  const seats=placedSeats(item,this.world.restSpots,this.furnitureDesign(prop.kind));
+  if(!seats.length)return;
+  this.hideAppearanceMenu();
+  const anchor=this.root.querySelector('[data-office-radial="use-furniture"]');
+  const add=(parent,tag,text='')=>{
+   const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+  };
+  const header=add(panel,'header');
+  add(header,'strong','가구 사용 정보');
+  const close=add(header,'button','×');
+  close.type='button';close.dataset.furnitureUseClose='';close.setAttribute('aria-label','닫기');
+  close.onclick=()=>{this.closeFurnitureUse();anchor?.focus({preventScroll:true})};
+  add(panel,'p',room.category.name+' · '+this.furnitureName(prop.kind));
+  add(panel,'small',(this.edit?'배치 미리보기 · ':'')+'작업실 기준 (m) · +Z 방향 0°');
+  const list=add(panel,'div');list.dataset.furnitureUseActions='';
+  const number=n=>Number(n.toFixed(5));
+  for(const [index,seat] of seats.entries()){
+   const row=add(list,'div');row.className='office-furniture-use-action';
+   add(row,'strong','앉기 '+(index+1));
+   if(!seat){add(row,'span','연결 확인 불가');continue}
+   row.dataset.seatId=seat.id;row.dataset.anchorId=seat.actionId;
+   const angle=number((seat.rotation*180/Math.PI%360+360)%360);
+   add(row,'span','연결 확인 · 방향 '+angle+'°');
+   add(row,'div','X '+number(seat.x)+' · Y '+number(seat.seatHeight)+' · Z '+number(seat.z));
+  }
+  anchor?.setAttribute('aria-expanded','true');panel.hidden=false;close.focus({preventScroll:true});
+ }
  radialAction(action){
-  const pick=this.radialPick;if(!pick)return;const {kind,id}=pick,item=this.radialItem(kind,id);if(!item)return;
+  const pick=this.radialPick;if(!pick)return;const {kind,id}=pick,item=this.radialItem(kind,id);
+  if(action==='use-furniture'){this.openFurnitureUse(kind,id,item);return}
+  this.closeFurnitureUse();if(!item)return;
   if(['text','duplicate','delete','rearrange','style','color'].includes(action)&&this.bridge.canArrange?.()===false){this.bridge.notify?.('쓰기 권한이 없습니다.');return}
   if(kind==='cleaner'&&action==='follow'){if(this.following==='cleaner:'+id)this.stopFollowing();else this.followActor('cleaner:'+id);this.updateRadialActorFollow();return}
   if(['helper','worker'].includes(kind)){
@@ -483,6 +803,11 @@ class VoxelOffice{
   if(action==='open'&&kind==='storage'){this.selectStorage(id);return}
   if(action==='open'&&kind==='decor'&&item.prop.kind==='workbench'){this.bridge.openCategory(item.room.zone,item.room.category.kind==='Category'?item.room.id:null);return}
   if(action==='text'&&(kind==='sign'||kind==='prop'&&textKinds.has(item.prop.kind))){this.openSignEditor(kind,id);return}
+  if(action==='edit-furniture'&&['prop','decor'].includes(kind)){
+   const target=this.editableFurniture(item.prop.kind);
+   if(target)this.openFurnitureBuilder(target);
+   return;
+  }
   if(action==='duplicate'&&(kind==='prop'||kind==='decor'&&item.prop.kind!=='workbench')){this.duplicateFurniture(item);return}
   if(action==='delete'&&(kind==='prop'||kind==='decor'&&item.prop.kind!=='workbench')){this.checkpoint();if(kind==='prop')this.layout.props=this.layout.props.filter(prop=>prop.id!==id);else this.layout.decorations[id]={...item.prop,deleted:true};this.closeRadial(true);this.rebuild();this.saveOffice();return}
   if(action==='rearrange'){this.startRearrange(kind,id);return}
@@ -491,12 +816,17 @@ class VoxelOffice{
  closeSignEditor(){this.signEditorToken=null;const panel=this.root.querySelector('.office-sign-editor');if(panel)panel.hidden=true;this.root.querySelector('[data-office-radial="text"]')?.setAttribute('aria-expanded','false')}
  openSignEditor(kind,id){if(!this.arrangementCurrent())return false;
   const panel=this.root.querySelector('.office-sign-editor');if(!panel.hidden){this.closeSignEditor();return}this.hideAppearanceMenu();this.hideConnectedRooms();const token=this.signEditorToken={},item=this.radialItem(kind,id),target=kind==='sign'?(this.layout.signs[id]??={}):item.prop,input=panel.querySelector('textarea'),button=this.root.querySelector('[data-office-radial="text"]'),root=this.root.getBoundingClientRect(),anchor=button.getBoundingClientRect();
-  panel.querySelector('label').textContent=(kind==='sign'?'간판':furnitureNames[item.prop.kind])+' 문구';panel.setAttribute('aria-label','문구 편집');input.value=target.text||item.text||furnitureNames[item.prop?.kind]||'간판';panel.hidden=false;panel.style.left=clamp(anchor.left-root.left+anchor.width/2-120,8,Math.max(8,this.width-248))+'px';panel.style.top=clamp(anchor.bottom-root.top+10,8,Math.max(8,this.height-panel.offsetHeight-8))+'px';button?.setAttribute('aria-expanded','true');input.focus();input.select();
+  panel.querySelector('label').textContent=(kind==='sign'?'간판':this.furnitureName(item.prop.kind))+' 문구';panel.setAttribute('aria-label','문구 편집');input.value=target.text||item.text||this.furnitureName(item.prop?.kind)||'간판';panel.hidden=false;panel.style.left=clamp(anchor.left-root.left+anchor.width/2-120,8,Math.max(8,this.width-248))+'px';panel.style.top=clamp(anchor.bottom-root.top+10,8,Math.max(8,this.height-panel.offsetHeight-8))+'px';button?.setAttribute('aria-expanded','true');input.focus();input.select();
   panel.onsubmit=event=>{event.preventDefault();if(!this.arrangementCurrent()||this.signEditorToken!==token||panel.hidden)return;const value=input.value.trim().slice(0,40);if(!value)return;this.checkpoint();target.text=value;this.closeSignEditor();this.rebuild(true);this.saveOffice();this.showRadial(kind,id)};panel.querySelector('[data-office-sign-cancel]').onclick=()=>{if(this.signEditorToken===token)this.closeSignEditor()}
  }
  duplicateFurniture(item){if(!this.arrangementCurrent())return false;
-  const source=item.prop,room=item.room;if(!source||!room)return;if(wallKinds.has(source.kind)){let spot;for(const delta of [2,-2,3,-3,4,-4]){const world=item.group.getWorldPosition(new THREE.Vector3());world[source.wallFace[0]==='x'?'z':'x']+=delta;const candidate=this.wallPlacement(source.kind,world,source.scale||1,null,source.wallFace,room.id,source.y??.9);if(candidate.valid){spot=candidate;break}}if(!spot){this.bridge.notify?.('복제할 벽면 공간이 없습니다.');return}this.checkpoint();const copy={...source,id:crypto.randomUUID(),x:spot.x,z:spot.z,y:spot.y,wallFace:spot.wallFace,rotation:spot.rotation};this.layout.props.push(copy);this.closeRadial(true);this.rebuild(true);this.saveOffice();this.startRearrange('prop',copy.id);return}let spot=null;for(let radius=1;radius<=6&&!spot;radius++)for(const [dx,dz] of [[radius,0],[-radius,0],[0,radius],[0,-radius],[radius,radius],[-radius,-radius],[radius,-radius],[-radius,radius]]){const x=snapGrid(source.x+dx,-room.w/2+.5),z=snapGrid(source.z+dz,-room.d/2+.5);if(this.canPlaceFurniture(source.kind,room,x,z,source.rotation||0,source.scale||1)){spot={x,z};break}}
-  if(!spot){this.setBuildHint('복제할 빈 공간이 없습니다. 주변 가구를 옮긴 뒤 다시 시도하십시오.');return}this.checkpoint();const copy={...source,...spot,id:crypto.randomUUID(),roomId:room.id};this.layout.props.push(copy);this.closeRadial(true);this.rebuild(true);this.saveOffice();this.startRearrange('prop',copy.id);this.canvas.focus({preventScroll:true})
+  const source=item.prop,room=item.room;if(!source||!room)return;if(wallKinds.has(source.kind)){let spot;for(const delta of [2,-2,3,-3,4,-4]){const world=item.group.getWorldPosition(new THREE.Vector3());world[source.wallFace[0]==='x'?'z':'x']+=delta;const candidate=this.wallPlacement(source.kind,world,source.scale||1,null,source.wallFace,room.id,source.y??.9);if(candidate.valid){spot=candidate;break}}if(!spot){this.bridge.notify?.('복제할 벽면 공간이 없습니다.');return}const copy={...source,id:crypto.randomUUID(),x:spot.x,z:spot.z,y:spot.y,wallFace:spot.wallFace,rotation:spot.rotation};
+   if(!this.validPrivateArrangement({...this.layout,props:[...this.layout.props,copy]}))return;
+   this.checkpoint();this.layout.props.push(copy);this.closeRadial(true);this.rebuild(true);this.saveOffice();this.startRearrange('prop',copy.id);return}let spot=null;for(let radius=1;radius<=6&&!spot;radius++)for(const [dx,dz] of [[radius,0],[-radius,0],[0,radius],[0,-radius],[radius,radius],[-radius,-radius],[radius,-radius],[-radius,radius]]){const x=snapGrid(source.x+dx,-room.w/2+.5),z=snapGrid(source.z+dz,-room.d/2+.5);if(this.canPlaceFurniture(source.kind,room,x,z,source.rotation||0,source.scale||1)){spot={x,z};break}}
+  if(!spot){this.setBuildHint('복제할 빈 공간이 없습니다. 주변 가구를 옮긴 뒤 다시 시도하십시오.');return}
+  const copy={...source,...spot,id:crypto.randomUUID(),roomId:room.id};
+  if(!this.validPrivateArrangement({...this.layout,props:[...this.layout.props,copy]}))return;
+  this.checkpoint();this.layout.props.push(copy);this.closeRadial(true);this.rebuild(true);this.saveOffice();this.startRearrange('prop',copy.id);this.canvas.focus({preventScroll:true})
  }
  startRearrange(kind,id){if(!this.arrangementCurrent())return false;
   if(this.bridge.canArrange?.()===false||['room','storage','station'].includes(kind)&&this.bridge.canWrite?.(id)===false){this.bridge.notify?.('쓰기 권한이 없습니다.');return}
@@ -595,7 +925,7 @@ class VoxelOffice{
  }
  rotateActive(step){if(!this.arrangementCurrent())return false;
   if(wallKinds.has(this.placingKind)||this.actionHandle?.kind==='prop'&&wallKinds.has(this.radialItem('prop',this.actionHandle.id)?.prop.kind)){this.setBuildHint('벽 장식은 벽면을 따라 옮기면 방향이 맞춰집니다.');return true}
-  if(this.placingKind){this.placingRotation=quarterTurn(this.placingRotation,step);if(this.placementPointer)this.updatePlacementGhost(this.placementPointer);this.setBuildHint(furnitureNames[this.placingKind]+' · '+Math.round(this.placingRotation*180/Math.PI)+'° · Q/E 회전 · Enter 배치 · Esc 취소');return true}
+  if(this.placingKind){this.placingRotation=quarterTurn(this.placingRotation,step);if(this.placementPointer)this.updatePlacementGhost(this.placementPointer);this.setBuildHint(this.furnitureName(this.placingKind)+' · '+Math.round(this.placingRotation*180/Math.PI)+'° · Q/E 회전 · Enter 배치 · Esc 취소');return true}
   const state=this.actionHandle;if(!state||state.kind==='room')return false;const item=this.radialItem(state.kind,state.id),target=this.actionTarget();if(!item||!target)return false;
   const rotation=target.rotation??item.prop?.rotation??item.rotation??0,next=quarterTurn(rotation,step);
   if(!state.moveCandidate&&['prop','decor'].includes(state.kind)){const reason=this.furniturePlacementIssue(item.prop.kind,item.room,item.prop.x,item.prop.z,next,item.prop.scale||1,item.prop);if(reason){this.setBuildHint(reason);this.bridge.notify?.(reason);return true}}
@@ -608,7 +938,15 @@ class VoxelOffice{
  confirmActionHandle(reopen=true){if(!this.arrangementCurrent())return false;
   const state=this.actionHandle;if(!state)return false;
   if(state.moveCandidate){
-   const {worldX,worldZ,axis}=state.moveCandidate;this.previewMoveAt({x:worldX,z:worldZ},axis);const candidate=state.moveCandidate;
+   const preview=state.moveCandidate,{worldX,worldZ,axis}=preview;
+   if(preview.wallFace){
+    const prop=this.radialItem(state.kind,state.id)?.prop,face=preview.wallFace;
+    if(!prop||preview.reason)return false;
+    const issue=this.wallMountIssue(prop.kind,this.rooms.get(preview.roomId),face,face[0]==='x'?preview.z:preview.x,preview.y,prop.scale||1,prop);
+    if(issue){this.updateActionFeedback(issue,true);return false}
+   }else if(preview.reason&&state.kind==='prop'&&wallKinds.has(this.radialItem(state.kind,state.id)?.prop?.kind))return false;
+   else this.previewMoveAt({x:worldX,z:worldZ},axis);
+   const candidate=state.moveCandidate;
    if(candidate.reason){this.updateActionFeedback(candidate.reason,true);return false}
    const item=this.radialItem(state.kind,state.id),{x,z,roomId}=candidate;
    if(state.kind==='room')Object.assign(this.layout.rooms[state.id]??={}, {x,z});
@@ -687,10 +1025,19 @@ class VoxelOffice{
   this.root.querySelectorAll('[data-office-build-category]').forEach(button=>button.onclick=()=>this.setCatalogCategory(button.dataset.officeBuildCategory));
   const items=this.root.querySelector('.office-build-items');
   items.addEventListener('wheel',event=>{if(items.scrollWidth<=items.clientWidth||!event.deltaY&&!event.deltaX)return;event.preventDefault();event.stopPropagation();items.scrollLeft+=Math.abs(event.deltaY)>Math.abs(event.deltaX)?event.deltaY:event.deltaX},{passive:false,signal});
-  for(const button of this.root.querySelectorAll('[data-office-build-kind]')){
-   button.addEventListener('pointerdown',event=>{if(!this.edit||event.button!==0)return;event.preventDefault();this.catalogDrag={id:event.pointerId,x:event.clientX,y:event.clientY,scrollLeft:items.scrollLeft,kind:button.dataset.officeBuildKind,mode:null,moved:false};button.setPointerCapture(event.pointerId)},{signal});
-   button.addEventListener('click',event=>{if(event.detail===0)this.armFurniture(button.dataset.officeBuildKind)},{signal});
-  }
+  items.addEventListener('pointerdown',event=>{
+   const button=event.target.closest('[data-office-build-kind]');
+   if(!button||!this.edit||!this.arrangementCurrent()||event.button!==0)return;
+   event.preventDefault();this.catalogDrag={id:event.pointerId,x:event.clientX,y:event.clientY,scrollLeft:items.scrollLeft,kind:button.dataset.officeBuildKind,mode:null,moved:false};button.setPointerCapture(event.pointerId)
+  },{signal});
+  items.addEventListener('click',event=>{
+   const edit=event.target.closest('[data-office-furniture-edit]'),button=event.target.closest('[data-office-build-kind]');
+   if(edit)this.openFurnitureBuilder(edit.dataset.officeFurnitureEdit);
+   else if(button&&event.detail===0)this.armFurniture(button.dataset.officeBuildKind);
+  },{signal});
+
+
+
   document.addEventListener('pointermove',event=>{const drag=this.catalogDrag;if(!drag||drag.id!==event.pointerId)return;const dx=event.clientX-drag.x,dy=event.clientY-drag.y;if(!drag.mode&&Math.hypot(dx,dy)>6){drag.mode=event.clientY<items.getBoundingClientRect().top-4||Math.abs(dy)>Math.abs(dx)*1.1?'place':'scroll';drag.moved=true;if(drag.mode==='place')this.armFurniture(drag.kind)}if(drag.mode==='scroll'){items.scrollLeft=drag.scrollLeft-dx;event.preventDefault()}else if(drag.mode==='place')this.updatePlacementGhost(event)},{signal});
   document.addEventListener('pointerup',event=>{const drag=this.catalogDrag;if(!drag||drag.id!==event.pointerId)return;this.catalogDrag=null;if(drag.mode==='place')this.dropFurniture(event);else if(!drag.mode)this.armFurniture(drag.kind)},{signal});
   document.addEventListener('pointercancel',event=>{if(this.catalogDrag?.id===event.pointerId){const drag=this.catalogDrag;this.catalogDrag=null;if(drag.mode==='place')this.clearPlacing()}},{signal});
@@ -730,7 +1077,7 @@ class VoxelOffice{
   canvas.addEventListener('pointerleave',()=>{this.hideSignTooltip();this.hoverPick=null;this.updateOutlines();canvas.classList.remove('is-hovering-pick','is-action-target','is-gizmo-control','is-gizmo-axis');canvas.title='';this.setGizmoHover(null);if(this.placementGhost){this.placementGhost.group.visible=false;this.placementCandidate=null}},{signal})
  }
  handleEscape(event){
-  if(event.key!=='Escape')return;event.preventDefault();event.stopPropagation();if(!this.root.querySelector('.office-sign-editor').hidden){this.closeSignEditor();this.canvas.focus({preventScroll:true});return}if(!this.root.querySelector('.office-map-dialog').hidden){this.closeMap();this.host.querySelector('[data-office-map]')?.focus();return}if(this.actionHandle){this.cancelActionHandle(false);this.canvas.focus({preventScroll:true});return}const appearance=this.root.querySelector('.office-appearance-menu');if(!appearance.hidden){this.hideAppearanceMenu();this.canvas.focus({preventScroll:true});return}if(this.placingKind||this.catalogDrag){this.catalogDrag=null;this.clearPlacing();this.setBuildHint('가구를 선택하거나 대상을 클릭해 조작하십시오.');this.canvas.focus({preventScroll:true});return}if(this.radialPick){this.closeRadial(true);this.canvas.focus({preventScroll:true});return}if(this.edit){this.finishArrangement(false);this.host.querySelector('#office-arrange-bubble')?.focus({preventScroll:true});return}this.moveTarget=null;this.closeRadial(true);this.inspector.hidden=true;this.stopFollowing()
+  if(event.key!=='Escape')return;event.preventDefault();event.stopPropagation();if(!this.root.querySelector('.office-furniture-use').hidden){this.closeFurnitureUse();this.canvas.focus({preventScroll:true});return}if(!this.root.querySelector('.office-sign-editor').hidden){this.closeSignEditor();this.canvas.focus({preventScroll:true});return}if(!this.root.querySelector('.office-map-dialog').hidden){this.closeMap();this.host.querySelector('[data-office-map]')?.focus();return}if(this.actionHandle){this.cancelActionHandle(false);this.canvas.focus({preventScroll:true});return}const appearance=this.root.querySelector('.office-appearance-menu');if(!appearance.hidden){this.hideAppearanceMenu();this.canvas.focus({preventScroll:true});return}if(this.placingKind||this.catalogDrag){this.catalogDrag=null;this.clearPlacing();this.setBuildHint('가구를 선택하거나 대상을 클릭해 조작하십시오.');this.canvas.focus({preventScroll:true});return}if(this.radialPick){this.closeRadial(true);this.canvas.focus({preventScroll:true});return}if(this.edit){this.finishArrangement(false);this.host.querySelector('#office-arrange-bubble')?.focus({preventScroll:true});return}this.moveTarget=null;this.closeRadial(true);this.inspector.hidden=true;this.stopFollowing()
  }
  bind(){
   const signal=this.events.signal,canvas=this.canvas;this.root.addEventListener('pointerdown',e=>e.stopPropagation());this.root.addEventListener('wheel',e=>{e.stopPropagation();if(!e.target.closest('.office-label'))return;e.preventDefault();this.zoomScene(e)},{passive:false,signal});this.root.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation()});
@@ -756,24 +1103,34 @@ class VoxelOffice{
   this.arrangeSnapshot=this.arrangementState();this.undo=[];this.redo=[];this.edit=true;this.stopFollowing();this.closeMap();this.closeRadial(true);this.inspector.hidden=true;this.host.querySelector('#office-arrange-bubble')?.setAttribute('aria-pressed','true');this.root.classList.add('is-arranging');this.root.querySelector('.office-build-catalog').hidden=false;this.setBuildHint('가구를 드래그해 방의 칸 위에 놓으십시오. Q/E 회전 · Enter 확정 · Esc 취소');this.updateUndo();this.canvas.focus({preventScroll:true});
  }
  finishArrangement(confirm){if(!this.arrangementCurrent())return false;
-  if(!this.edit)return;if(this.actionHandle){if(confirm){if(!this.confirmActionHandle(false))return}else{this.clearActionDrag();this.clearActionPreview();this.updateActionFeedback();this.actionHandle=null;this.movingPropOriginal=null;this.root.querySelector('.office-action-handle').hidden=true}}this.clearPlacing();this.closeRadial(true);this.moveTarget=null;this.catalogDrag=null;this.edit=false;if(!confirm&&this.arrangeSnapshot)Object.assign(this.layout,structuredClone(this.arrangeSnapshot));this.arrangeSnapshot=null;this.undo=[];this.redo=[];this.inspector.hidden=true;this.stopFollowing();this.host.querySelector('#office-arrange-bubble')?.setAttribute('aria-pressed','false');this.root.classList.remove('is-arranging');this.root.querySelector('.office-build-catalog').hidden=true;this.updateUndo();if(!confirm)this.rebuild(true);this.bridge.save();
+  if(!this.edit||this.furnitureBuilder)return;
+  if(confirm&&!this.validPrivateArrangement(this.layout))return;
+  if(this.actionHandle){if(confirm){if(!this.confirmActionHandle(false))return}else{this.clearActionDrag();this.clearActionPreview();this.updateActionFeedback();this.actionHandle=null;this.movingPropOriginal=null;this.root.querySelector('.office-action-handle').hidden=true}}
+  if(confirm){
+   for(const kind of Object.keys(this.layout.furnitureOverrides||{})){
+    if(!wallKinds.has(kind))continue;
+    const issue=this.mountedDesignIssue(kind,this.furnitureDesign(kind));
+    if(issue){this.setBuildHint(issue);this.bridge.notify?.(issue);return}
+   }
+  }
+  this.clearPlacing();this.closeRadial(true);this.moveTarget=null;this.catalogDrag=null;this.edit=false;if(!confirm&&this.arrangeSnapshot)Object.assign(this.layout,structuredClone(this.arrangeSnapshot));this.arrangeSnapshot=null;this.undo=[];this.redo=[];this.inspector.hidden=true;this.stopFollowing();this.host.querySelector('#office-arrange-bubble')?.setAttribute('aria-pressed','false');this.root.classList.remove('is-arranging');this.root.querySelector('.office-build-catalog').hidden=true;this.updateUndo();if(!confirm){this.refreshCustomFurnitureCatalog();this.rebuild(true)}this.bridge.save();
  }
  zoomScene(event){const current=this.layout.camera.scale,next=clamp(this.bridge.steppedZoom(current,event),.3,5);if(next===current)return;this.layout.camera.scale=next;this.updateCamera(true);this.saveOffice()}
  showZoom(anchor){if(this.disposed||!this.active)return;if(this.host.querySelector('.office-zoom-menu')){this.zoomCleanup?.();return}this.host.querySelector('.workspace-zoom-menu')?.remove();const menu=document.createElement('section');menu.className='workspace-zoom-menu office-zoom-menu';menu.setAttribute('role','dialog');menu.setAttribute('aria-label','복셀 작업실 배율');menu.innerHTML='<label>배율 <input type="number" min="30" max="500" step="any" aria-label="작업실 배율" value="'+Math.round(this.layout.camera.scale*100)+'"> %</label><input type="range" min="30" max="500" value="'+this.layout.camera.scale*100+'" aria-label="작업실 배율 조절"><div>'+[30,50,75,100,150,200,300,400,500].map(n=>'<button type="button" data-office-zoom="'+n+'">'+n+'%</button>').join('')+'</div>';this.host.append(menu);const number=menu.querySelector('input[type=number]'),slider=menu.querySelector('input[type=range]');const change=value=>{if(this.disposed||!this.active||!menu.isConnected||this.zoomCleanup!==close)return;if(!Number.isFinite(value)||value<=0)return;this.bridge.steppedZoom.reset();this.layout.camera.scale=clamp(value/100,.3,5);this.updateCamera(true);this.saveOffice();number.value=Math.round(this.layout.camera.scale*10000)/100;slider.value=this.layout.camera.scale*100};number.onchange=()=>change(number.valueAsNumber);slider.oninput=()=>change(Number(slider.value));menu.querySelectorAll('[data-office-zoom]').forEach(b=>b.onclick=()=>{change(Number(b.dataset.officeZoom));close()});const abort=new AbortController(),close=()=>{menu.remove();abort.abort();anchor.setAttribute('aria-expanded','false');if(this.zoomCleanup===close)this.zoomCleanup=null};menu.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){close();anchor.focus()}};document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target)&&!anchor.contains(e.target))close()},{capture:true,signal:abort.signal});anchor.setAttribute('aria-expanded','true');this.zoomCleanup=close;number.focus()}
- setVisible(visible){this.active=visible;this.root.hidden=!visible;if(visible){this.resize();this.refreshSource();this.resume()}else{this.stop();this.zoomCleanup?.();this.closeMap()}}
+ setVisible(visible){this.active=visible;this.root.hidden=!visible;if(visible){this.resize();this.refreshSource();this.resume()}else{this.closeFurnitureUse();this.furnitureBuilder?.close();this.stop();this.zoomCleanup?.();this.closeMap()}}
  queueRendererRecovery(){if(this.recoveryTimer||this.disposed||!this.active||document.hidden)return;this.recoveryTimer=setTimeout(()=>{this.recoveryTimer=0;if(!this.disposed&&this.active&&!document.hidden&&(this.contextLost||this.renderer.getContext().isContextLost()))this.bridge.recover?.()},1500)}
  resume(){if(!this.active||this.disposed||document.hidden)return;this.stop();if(this.contextLost||this.renderer.getContext().isContextLost()){this.queueRendererRecovery();return}this.resize();this.lastPoll=0;this.start()}
  start(){if(this.frame||this.disposed||document.hidden)return;if(this.contextLost||this.renderer.getContext().isContextLost()){this.queueRendererRecovery();return}this.lastTime=performance.now();const tick=time=>{this.frame=0;if(this.disposed||!this.active||document.hidden)return;const dt=Math.min((time-this.lastTime)/1000,.1);if(time-this.lastTime>=1000/(this.dragging?60:30)){this.lastTime=time;if(time-this.lastPoll>1200&&!this.edit){this.lastPoll=time;this.refreshSource()}this.updateActors(time,dt);if(this.following){const a=this.trackedActor(this.following);if(a){this.layout.camera.x=a.group.position.x;this.layout.camera.z=a.group.position.z;this.updateCamera()}}this.scene.updateMatrixWorld(true);this.updateLabels();this.updateOutlines();this.renderScene()}this.frame=requestAnimationFrame(tick)};this.frame=requestAnimationFrame(tick)}
  stop(){cancelAnimationFrame(this.frame);this.frame=0}
- syncOwner(){
+ syncOwner(){this.closeRadial(true);this.furnitureBuilder?.close();
   if(this.actionHandle){this.clearActionDrag();this.clearActionPreview();Object.assign(this.owner.officeLayout,structuredClone(this.actionHandle.before));this.actionHandle=null;this.handleDrag=null;this.root.querySelector('.office-action-handle').hidden=true;this.updateActionFeedback()}
   if(this.edit){
    if(this.arrangeSnapshot)Object.assign(this.owner.officeLayout,structuredClone(this.arrangeSnapshot));
    this.clearPlacing();this.closeRadial(true);this.actionHandle=null;this.handleDrag=null;this.movingPropOriginal=null;this.root.querySelector('.office-action-handle').hidden=true;this.edit=false;this.arrangeSnapshot=null;this.root.classList.remove('is-arranging');this.root.querySelector('.office-build-catalog').hidden=true;this.host.querySelector('#office-arrange-bubble')?.setAttribute('aria-pressed','false');
   }
-  this.stopFollowing();this.owner=this.bridge.owner();this.undo=[];this.redo=[];this.selection=null;this.hoverPick=null;this.updateOutlines();this.inspector.hidden=true;this.rebuild();this.resize()
+  this.stopFollowing();this.owner=this.bridge.owner();this.undo=[];this.redo=[];this.selection=null;this.hoverPick=null;this.updateOutlines();this.inspector.hidden=true;this.refreshCustomFurnitureCatalog();this.rebuild();this.resize()
  }
- dispose(){if(this.actionHandle)Object.assign(this.owner.officeLayout,structuredClone(this.actionHandle.before));this.closeSignEditor();this.clearActionDrag();this.clearActionPreview();if(this.edit&&this.arrangeSnapshot)Object.assign(this.owner.officeLayout,structuredClone(this.arrangeSnapshot));this.edit=false;this.arrangeSnapshot=null;this.actionHandle=null;this.clearPlacing();this.closeRadial();clearTimeout(this.recoveryTimer);this.catalogPreviewRenderer?.dispose();this.catalogPreviewRenderer?.forceContextLoss();this.disposed=true;this.stop();this.zoomCleanup?.();this.events.abort();this.observer.disconnect();this.world?.dispose();this.actors.forEach(actor=>{actor.group.removeFromParent();actor.dispose()});for(const asset of this.retainedCastAssets||[])asset.dispose();for(const asset of this.transformGizmo?.assets||[])asset.dispose();this.boxGeometry.dispose();this.signpostPlaneGeometry?.dispose();for(const geometry of this.signTextGeometries?.values()||[])geometry.dispose();this.wallGeometry?.cylinder.dispose();for(const material of this.signpostMaterials.values())material.dispose();for(const geometry of Object.values(this.fountainGeometries||{}))geometry.dispose();this.shadowGeometry.dispose();this.shadowMaterial.dispose();for(const mask of Object.values(this.outlineMasks))mask.dispose();this.outlineMaskMaterial.dispose();this.outlineComposite.dispose();this.focusComposite.dispose();this.outlineQuad.geometry.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();this.scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();});this.renderer.dispose();this.renderer.forceContextLoss();this.root.remove();this.mapShield.remove()}
+ dispose(){this.furnitureBuilder?.close();this.catalogPreviewEvents?.abort();if(this.actionHandle)Object.assign(this.owner.officeLayout,structuredClone(this.actionHandle.before));this.closeSignEditor();this.clearActionDrag();this.clearActionPreview();if(this.edit&&this.arrangeSnapshot)Object.assign(this.owner.officeLayout,structuredClone(this.arrangeSnapshot));this.edit=false;this.arrangeSnapshot=null;this.actionHandle=null;this.clearPlacing();this.closeRadial();clearTimeout(this.recoveryTimer);this.catalogPreviewRenderer?.dispose();this.catalogPreviewRenderer?.forceContextLoss();this.disposed=true;this.stop();this.zoomCleanup?.();this.events.abort();this.observer.disconnect();this.world?.dispose();this.actors.forEach(actor=>{actor.group.removeFromParent();actor.dispose()});for(const asset of this.retainedCastAssets||[])asset.dispose();for(const asset of this.transformGizmo?.assets||[])asset.dispose();this.boxGeometry.dispose();this.signpostPlaneGeometry?.dispose();for(const geometry of this.signTextGeometries?.values()||[])geometry.dispose();this.wallGeometry?.cylinder.dispose();for(const material of this.signpostMaterials.values())material.dispose();for(const geometry of Object.values(this.fountainGeometries||{}))geometry.dispose();this.shadowGeometry.dispose();this.shadowMaterial.dispose();for(const mask of Object.values(this.outlineMasks))mask.dispose();this.outlineMaskMaterial.dispose();this.outlineComposite.dispose();this.focusComposite.dispose();this.outlineQuad.geometry.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();this.scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();});this.renderer.dispose();this.renderer.forceContextLoss();this.root.remove();this.mapShield.remove()}
 }
 Object.assign(VoxelOffice.prototype,actorMethods);
 export const mount=(host,bridge)=>new VoxelOffice(host,bridge);

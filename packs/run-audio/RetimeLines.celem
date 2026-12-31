@@ -1,0 +1,1 @@
+function Confectory.RunAudio::RetimeLines (string lines,int samples,double rate) -> string { provide Confectory.RunAudio::RetimeLines with Confectory.RunAudio::RetimeLinesBody; }

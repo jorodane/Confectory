@@ -1,0 +1,82 @@
+<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><title>Confectory · 소유자</title>
+<style nonce="$NONCE">
+body{margin:0;background:#101825;color:#ebf0fa;font:15px/1.5 system-ui}
+iframe{width:100vw;height:100dvh;display:block;border:0}
+#notice{margin:10vh auto;max-width:560px;padding:24px}
+dialog{width:min(90vw,560px);padding:24px;border:1px solid #5981a0;border-radius:14px;background:#15243a;color:inherit}
+dialog::backdrop{background:#081321c9}
+h2{margin:0 0 12px;font-size:21px}#scope{font-size:16px;color:#92dbf6}summary{cursor:pointer}
+code,pre{display:block;overflow-wrap:anywhere;white-space:pre-wrap;font:13px/1.5 monospace}
+code{color:#b2c5d9}pre{max-height:32vh;overflow:auto;padding:10px;background:#091220}
+form{display:flex;justify-content:flex-end;gap:10px}
+button{padding:10px 20px;border:0;border-radius:7px;color:white;background:#3c506a;font:inherit;cursor:pointer}
+#yes{background:#157854}button:focus-visible{outline:3px solid #96e2ff}button:disabled{opacity:.55}
+</style>
+<div id="notice" role="status">소유자 확인 중…</div>
+<dialog id="confirm" aria-labelledby="title">
+<h2 id="title"></h2><div id="scope"></div><p id="call"></p>
+<details id="info"><summary>확정된 내용과 실행 대상 확인</summary><pre id="details"></pre></details>
+<p>신뢰하는 코드만 승인하세요. 실행한 코드는 내 계정 권한을 사용합니다. 저장하지 않은 초안은 포함되지 않습니다.</p>
+<code id="digest"></code><p id="limit"></p>
+<form method="post" action="/decision" autocomplete="off">
+<button id="no" type="submit" name="choice" value="no" autofocus>취소</button>
+<button id="yes" type="submit" name="choice" value="yes">이번 요청 승인</button>
+</form></dialog>
+<script nonce="$NONCE">
+(async()=>{
+'use strict';
+const $=id=>document.getElementById(id),dialog=$('confirm'),form=document.querySelector('form'),notice=$('notice');
+window.addEventListener('hashchange',()=>{if(/^#owner=[a-f0-9]{48}$/.test(location.hash))location.reload()});
+const code=location.hash;
+history.replaceState(null,'','/');
+const request=async(path,key,v=-1)=>{
+ const r=await fetch(path,{method:'POST',mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store',headers:{'X-Owner-Key':key,'X-Version':String(v)}});
+ if(!r.ok)throw Error();return r.json();
+};
+try{
+ if(window!==window.top||window.opener)throw Error();
+ const key=code?(/^#owner=([a-f0-9]{48})$/.exec(code)?.[1]):sessionStorage.getItem('rejoin');
+ if(!key)throw Error();
+ const pair=await request('/join',key);
+ sessionStorage.setItem('rejoin',pair.resume);
+ const home=document.createElement('iframe');home.id='editor';home.title='Confectory Home';home.src=pair.url;
+ document.body.append(home);notice.hidden=true;
+ let version=-1,gesture=null;
+ for(const button of form.querySelectorAll('button')){
+   button.onclick=e=>{gesture=null;
+     if(!e.isTrusted||!navigator.userActivation.isActive||!document.hasFocus()||!dialog.open){e.preventDefault();return}
+     gesture=button;setTimeout(()=>{gesture=null},0);
+   };
+ }
+ dialog.oncancel=e=>e.preventDefault();
+ form.onsubmit=e=>{
+   if(!gesture||!e.isTrusted||gesture!==e.submitter||!navigator.userActivation.isActive){e.preventDefault();return}
+   gesture=null;
+ };
+ while(true){
+   const x=await request('/review',pair.session,version);
+   if(version===x.version)continue;
+   version=x.version;
+   if(dialog.open)dialog.close();
+   for(const i of form.querySelectorAll('input'))i.remove();
+   const j=x.review;if(!j)continue;
+   const action=j.helperAction?'도우미 Action':j.context?'기능 호출':j.execute?(j.playerWindow?'Run · Play':'Run'):'Build';
+   $('title').textContent=action+' 승인';
+   $('scope').textContent=j.project+'  ·  '+j.target+'  ·  확정 리비전 '+j.revision;
+   $('call').textContent=j.context?JSON.stringify(j.context).slice(0,300):'저장된 변경을 검토한 뒤 이번 요청만 승인합니다.';
+   $('details').textContent=JSON.stringify(j,null,2);
+   $('info').open=!!j.context;
+   $('digest').textContent='요청 지문 '+j.approval;
+   $('limit').textContent=new Date(x.until).toLocaleTimeString('ko-KR')+'까지 승인할 수 있습니다.';
+   for(const [name,value] of Object.entries({session:pair.session,challenge:x.challenge,job:j.job,digest:j.approval})){
+    const el=document.createElement('input');el.type='hidden';el.name=name;el.value=value;form.append(el);
+   }
+   gesture=null;dialog.showModal();
+ }
+}catch{
+ if(dialog.open)dialog.close();
+ notice.hidden=false;
+ notice.textContent='연결이 끊겼거나 만료됐습니다. 실행기에서 open을 입력해 새 소유자 창을 여세요. 이전 요청은 다시 승인할 수 없습니다.';
+}
+})();
+</script></html>

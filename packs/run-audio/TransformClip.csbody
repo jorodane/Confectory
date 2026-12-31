@@ -1,0 +1,68 @@
+// Offline counterpart to the v923 overlap/add pitch worklet. Input is the
+// verified, trimmed, volume-adjusted mono PCM16 region. Work entirely inside it.
+using var descriptor=System.Text.Json.JsonDocument.Parse(sound);
+var binding=descriptor.RootElement;
+double rate=binding.TryGetProperty("playbackRate",out var r)?r.GetDouble():1;
+double pitch=binding.TryGetProperty("pitchSemitones",out var p)?p.GetDouble():0;
+if(!double.IsFinite(rate)||rate is <.25 or >4||!double.IsFinite(pitch)||pitch is <-24 or >24||
+   pcm.Length>699000||lines.Length>65536)throw new ArgumentException("Invalid clip transform");
+var bytes=Convert.FromBase64String(pcm);
+int n=bytes.Length/2;
+int OutputIndex(int sourceIndex)=>(int)Math.Ceiling(sourceIndex/rate-1e-8);
+int frames=OutputIndex(n);
+if(bytes.Length%2!=0||n is <1 or >262122||frames is <1 or >262122)
+    throw new ArgumentException("Transformed clip exceeds RunAudio budget");
+var cues=System.Text.Json.Nodes.JsonNode.Parse(calls.RetimeLines.Invoke(lines,n,rate))!.AsArray();
+if(rate!=1||pitch!=0){
+    var source=new short[n];
+    for(int i=0;i<n;i++)source[i]=System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(2*i,2));
+    var result=new byte[frames*2];
+    // The grain clock follows rate. Only the read stride within a grain
+    // follows pitch. Never feed a phase correction back into the clock.
+    // Round the coefficients once to keep libm differences away from PCM ties.
+    double Coefficient(double x)=>Math.Floor(x*1e9+.5)/1e9;
+    double stride=Coefficient(Math.Pow(2,pitch/12));
+    int hop=Math.Clamp((int)(n/(2*stride)),1,192),window=Math.Min(96,hop);
+    double limit=Math.Max(0,n-1-(2*hop-1)*stride);
+    double Sample(double pos){
+        if(pos>=n-1)return source[n-1];
+        int i=(int)pos;
+        return source[i]+(source[i+1]-source[i])*(pos-i);
+    }
+    double Align(double nominal,double tail){
+        double energy=0;
+        for(int i=0;i<window;i+=4){double x=Sample(tail+i*stride);energy+=x*x;}
+        if(energy==0)return nominal;
+        double best=nominal,score=double.NegativeInfinity;
+        void Check(double start){
+            double dot=0,power=0;
+            for(int i=0;i<window;i+=4){
+                double x=Sample(start+i*stride);
+                dot+=x*Sample(tail+i*stride);power+=x*x;
+            }
+            if(power==0)return;
+            double fit=dot/Math.Sqrt(energy*power)-.02*Math.Abs(start-nominal)/128;
+            if(fit>score){best=start;score=fit;}
+        }
+        Check(nominal);
+        double low=Math.Max(0,nominal-128),high=Math.Min(limit,nominal+128);
+        for(double pos=low;pos<=high;pos+=4)Check(pos);
+        double coarse=best;
+        for(double pos=Math.Max(low,coarse-3);pos<=Math.Min(high,coarse+3);pos++)Check(pos);
+        return best;
+    }
+    var blend=new double[hop];
+    for(int i=0;i<hop;i++)blend[i]=Coefficient((1-Math.Cos(Math.PI*i/hop))/2);
+    double tail=0;
+    for(int offset=0;offset<frames;offset+=hop){
+        double begin=offset==0?0:Align(Math.Min(limit,offset*rate),tail);
+        for(int i=0;i<hop&&offset+i<frames;i++){
+            double weight=offset==0?1:blend[i];
+            double value=Sample(tail+i*stride)*(1-weight)+Sample(begin+i*stride)*weight;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(result.AsSpan((offset+i)*2,2),(short)Math.Floor(value+.5));
+        }
+        tail=begin+hop*stride;
+    }
+    pcm=Convert.ToBase64String(result);
+}
+return new System.Text.Json.Nodes.JsonObject{["pcm"]=pcm,["lines"]=cues}.ToJsonString();

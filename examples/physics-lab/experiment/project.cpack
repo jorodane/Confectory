@@ -1,0 +1,12 @@
+project Example.PhysicsExperiment version "0.1.0" {
+standalone true; entry Example.PhysicsExperiment::Main;
+registry Confectory.Physics2D "../../../packs/physics-2d/pack.cpack"; dependency Confectory.Physics2D version "0.1.0";
+registry Confectory.RuntimeBase "../../../packs/runtime-base/pack.cpack"; dependency Confectory.RuntimeBase version "0.1.0";
+registry Confectory.FrameControl "../../../packs/frame-control/pack.cpack"; dependency Confectory.FrameControl version "0.1.0";
+registry Confectory.RunSurface "../../../packs/run-surface/pack.cpack"; dependency Confectory.RunSurface version "0.1.0";
+registry Confectory.Build.DotNet "../../../targets/dotnet/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+target portable Confectory.Build.DotNet::Portable; target linux Confectory.Build.DotNet::Linux; target windows Confectory.Build.DotNet::Portable;
+element Main function "Main.celem"; element MainBody implementation "MainBody.celem";
+element Scene schema "Scene.celem"; element CaseA object "CaseA.celem"; element CaseB object "CaseB.celem";
+always Example.PhysicsExperiment::CaseA; always Example.PhysicsExperiment::CaseB;
+}

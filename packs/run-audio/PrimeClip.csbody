@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner)as object[]??throw new ObjectDisposedException("Audio output");
+if(state.Length<6)throw new InvalidOperationException("Audio owner lacks clip priming");
+((Action<int,int>)state[5])(frames,blocks);

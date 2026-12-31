@@ -19,7 +19,21 @@ internal sealed class LegacyRead
     private readonly Dictionary<string, byte[]> overlay;
     private long observedBytes;
     private bool sealedRead;
+    private bool physicalAction;
+    // Pin the registry to this invocation. Physical inputs are reopened.
+    // A captured projection must supply its own verified source reader.
+    private Func<string,byte[]>? actionReader;
+    internal void RequireActionSource(Func<string,byte[]>? verify)
+    {
+        if (memoryInputs != (verify!=null) || sealedRead || overlay.Count != 0 || !exactRegistration)
+            throw new InvalidOperationException("Verified action source required");
+        actionReader=verify;
+        physicalAction=!memoryInputs;
+        VerifySources();
+    }
+    private readonly bool memoryInputs;
     private readonly bool exactRegistration;
+    private Documents.CapturedPaths? capturedPaths;
     private Action<long>? hashTiming;
     private Action<LegacyReadPhase, long>? readTiming;
     internal int SourceReads { get; private set; }
@@ -34,7 +48,14 @@ internal sealed class LegacyRead
         if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot observe new disk inputs; explicitly refresh");
         SourceReads++;
         long start = Stopwatch.GetTimestamp();
-        try { return rawReader(path); }
+        try
+        {
+            var bytes = (actionReader??rawReader)(path);
+            if (physicalAction && (new FileInfo(path).Length != bytes.LongLength ||
+                !File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)))
+                throw new IOException("Private action source changed");
+            return bytes;
+        }
         finally { SourceReadMilliseconds += Stopwatch.GetElapsedTime(start).TotalMilliseconds; }
     }
     private readonly Func<string, byte[]> rawReader;
@@ -45,10 +66,15 @@ internal sealed class LegacyRead
     internal LegacySnapshot Snapshot { get; }
     internal Documents Documents { get; }
 
-    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null, Action<long>? hashTiming = null, Action<LegacyReadPhase, long>? readTiming = null)
+    internal LegacyRead(string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null, Action<long>? hashTiming = null, Action<LegacyReadPhase, long>? readTiming = null,string? approvedOverlayObject=null)
+        :this(false,source,edits,rawReader,candidateKind,memo,hashTiming,readTiming,approvedOverlayObject) { }
+
+    internal LegacyRead(bool capturedProjection,string source, IReadOnlyDictionary<string, byte[]>? edits = null, Func<string, byte[]>? rawReader = null, string candidateKind = "object", ExactDocumentReadMemo? memo = null, Action<long>? hashTiming = null, Action<LegacyReadPhase, long>? readTiming = null,string? approvedOverlayObject=null,bool memoryInputs=false)
     {
         this.hashTiming = hashTiming;
         this.readTiming = readTiming;
+        if(memoryInputs&&(!capturedProjection||rawReader is null))throw new ArgumentException("Captured reader required");
+        this.memoryInputs=memoryInputs;
         this.rawReader = rawReader ?? File.ReadAllBytes;
         exactRegistration = memo is not null;
         Source = ResolvePath(source);
@@ -65,6 +91,8 @@ internal sealed class LegacyRead
                 DocumentReadPhase.Memo => LegacyReadPhase.DocumentMemo,
                 _ => throw new ArgumentOutOfRangeException(nameof(phase))
             }, ticks));
+        using var projected=capturedProjection&&rawReader!=null?Documents.BeginCapturedRead():null;
+        capturedPaths=projected;
         Manifest = Documents.Manifest(Source);
         var packs = new List<LegacyPack>();
         var elements = new List<LegacyElement>();
@@ -117,12 +145,20 @@ internal sealed class LegacyRead
         // object-only default, and their existing scalar proof is unchanged.
         if (candidateKind is not ("object" or "schema") || candidateKind == "schema" && overlay.Count != 1)
             throw new InvalidDataException("Invalid candidate declaration scope");
+        // A confirmed managed-pack edit is materialized only in an
+        // isolated Build workspace with a captured-byte reader and one
+        // explicitly admitted object ID. Physical Save callers never
+        // pass this proof.
+        if(approvedOverlayObject is not null&&(rawReader is null||candidateKind!="object"||overlay.Count!=1||Manifest.Kind!="project"))
+            throw new InvalidDataException("Invalid isolated managed object candidate");
         if (overlay.Keys.Any(path => !locations.Values.Contains(path, StringComparer.Ordinal)))
             throw new InvalidDataException("Overlay addresses an unregistered declaration");
         foreach (var path in overlay.Keys)
             if (!elements.Any(row => PathComparer.Equals(row.Path, path) && row.Declaration.Kind == candidateKind &&
-                                    PackPaths.Namespace(row.Declaration.Id) == Manifest.Namespace))
+                                    (approvedOverlayObject is null?PackPaths.Namespace(row.Declaration.Id)==Manifest.Namespace:row.Declaration.Id==approvedOverlayObject)))
                 throw new InvalidDataException("Candidate addresses a non-owned or wrong-kind declaration");
+        capturedPaths=null;
+        projected?.Dispose();
         long verifyStart = readTiming is null ? 0 : Stopwatch.GetTimestamp();
         try
         {
@@ -156,8 +192,9 @@ internal sealed class LegacyRead
         if (!original.TryGetValue(path, out var bytes))
         {
             if (original.Count >= 32768) throw new InvalidDataException("Source observation limit");
-            var info = new FileInfo(path);
-            if (info.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
+            // A sealed byte view has no backing file. Enforce the same
+            // per-entry and aggregate budgets on its exact bytes below.
+            if (!memoryInputs && new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
             bytes = ReadSource(path);
             if (bytes.Length > 4 * 1024 * 1024) throw new InvalidDataException($"Source exceeds read budget: {path}");
             observedBytes += bytes.Length;
@@ -172,8 +209,12 @@ internal sealed class LegacyRead
     internal void VerifySources()
     {
         if (sealedRead) throw new InvalidOperationException("Loaded snapshot cannot verify disk; explicitly refresh");
+        // Fresh per proof. Only the private in-memory reconstruction has
+        // no disk reads here. The independent physical proofs still re-open
+        // every materialized file, including changed overlays.
+        using var scope=memoryInputs?Documents.BeginCapturedRead():null;
         foreach (var (path, bytes) in original)
-            if (!PathComparer.Equals(ResolvePath(path), path) || !ReadSource(path).AsSpan().SequenceEqual(bytes))
+            if (!PathComparer.Equals(scope?.Resolve(path)??ResolvePath(path), path) || !ReadSource(path).AsSpan().SequenceEqual(bytes))
                 throw new IOException($"Source changed during observation: {path}");
     }
 
@@ -236,6 +277,7 @@ internal sealed class LegacyRead
 
     private string ResolvePath(string path)
     {
+        if(capturedPaths!=null)return capturedPaths.Resolve(path);
         if (readTiming is null) return PackPaths.Resolve(path);
         long start = Stopwatch.GetTimestamp();
         try { return PackPaths.Resolve(path); }
@@ -244,6 +286,7 @@ internal sealed class LegacyRead
 
     private string OwnedPath(string root, string path, SourceLocation loc)
     {
+        if(capturedPaths!=null)return capturedPaths.Owned(root,path,loc);
         if (readTiming is null) return PackPaths.Owned(root, path, loc);
         long start = Stopwatch.GetTimestamp();
         try { return PackPaths.Owned(root, path, loc); }

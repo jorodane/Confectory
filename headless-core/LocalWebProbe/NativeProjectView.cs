@@ -2,7 +2,7 @@ using System.Text.Json;
 using Confectory.Core;
 
 // A native View is presentation metadata, not an execution grant.
-internal sealed record NativeProjectView(string Id,string Title,string Target,string? Renderer,string? Opening,string? Template)
+internal sealed record NativeProjectView(string Id,string Title,string Target,string? Renderer,string? Opening,string? Template,string[]? Children=null,string? Module=null,string? ModuleBundle=null)
 {
     internal sealed record Binding(Element View,Element? Template,string Target,bool Local);
     internal sealed record Settings(string? Name,string? Menu,string? Main)
@@ -14,6 +14,15 @@ internal sealed record NativeProjectView(string Id,string Title,string Target,st
     internal static bool Inert(Element e)=>e.Kind=="view"&&e.Modules.Count==0&&e.Includes.Count==0&&e.Contains.Count==0&&
         e.Provides.Count==0&&e.Imports.Count==0&&e.Requires.Count==0&&e.Defaults.Count==0&&e.Bodies.Count==0&&
         e.Fields.Count==0&&e.Data.Count==0&&e.Tool is null&&e.Signature is null;
+    // Known presentation-only metadata is not an opaque project dependency.
+    internal static bool ClosedPresentation(Element e)=>Inert(e)&&e.Parent is null&&e.Options.Count==0&&
+        e.Uses is [var use]&&use.Kind=="object"&&PackPaths.Namespace(use.Id)==PackPaths.Namespace(e.Id)&&
+        e.Values.All(row=>row.Value.Value.ValueKind==JsonValueKind.String&&row.Key switch
+        {
+            "editorName"=>row.Value.Value.GetString() is {Length:>0 and <=160} name&&!string.IsNullOrWhiteSpace(name),
+            "editorWindow" or "editorMain"=>row.Value.Value.GetString() is ""||Layout(row.Value.Value.GetString()) is not null,
+            _=>false
+        });
     public static Binding[] Bindings(Manifest project,IReadOnlyDictionary<string,Element> declarations)
     {
         bool Local(string id)=>PackPaths.Namespace(id)==project.Namespace;

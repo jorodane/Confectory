@@ -10,6 +10,36 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     string FeatureSource, string ImplementationSource, byte[] GraphBytes,
     Dictionary<string, byte[]> Sources)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string,string>? ReceiverBindings { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ProvenLocalInheritance { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ScopedProviderProof { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ScopedNativeProof { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ScopedBatchProof { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ScopedCopySourceKind { get; init; }="csharp";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string,string>? ScopedContextContracts { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ScopedCopyDonor { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ScopedCopyOrigin { get; init; }
+    // Detached admission of independently owned target graph variants.
+    // Scope identity is separate from the native declaration identity.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool VariantProof { get; init; }
+    // Only a newly journal-authored target variant with an exact common
+    // implementation can participate in the native shared import union.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SharedVariant { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string BodyTarget { get; init; }="common";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ScopeId => (BodyTarget=="common"||(ScopedProviderProof||ScopedNativeProof)&&!ScopedBatchProof)?Implementation:Implementation+"#blueprint-"+BodyTarget;
     // Runtime-only catalog derived from the approved baseline and validated
     // function creation receipts. It never changes the stored baseline format.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -25,6 +55,9 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         field["cardinality"]?.ToString() is "single" or "multiple"&&
         (field["kind"]?.ToString()=="general"&&field["type"]?.ToString() is "int" or "long" or "bool" or "string"||
          field["kind"]?.ToString()=="compound"&&field["nativeStruct"] is JsonObject||
+         field["kind"]?.ToString()=="enum"&&field["nativeEnum"] is JsonObject nativeEnum&&
+            nativeEnum["profile"]?.ToString()==InformationEnums.Profile&&
+            field["clrType"]?.ToString()==nativeEnum["clrType"]?.ToString()+(field["cardinality"]?.ToString()=="multiple"?"[]":"")||
          field["kind"]?.ToString()=="reference"&&field["clrType"]?.ToString() is "object" or "object[]");
     JsonObject? FieldContract(JsonObject node)
     {
@@ -54,6 +87,11 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     public JsonObject Contracts(JsonObject graph)
     {
         var contracts=new JsonObject();
+        if(ScopedContextContracts is { } exact)
+        {
+            foreach(var (id,source) in exact.OrderBy(row=>row.Key,StringComparer.Ordinal))contracts[id]=source;
+            return contracts;
+        }
         if(NativePropertyImports is { } native)
         {
             foreach(var (id,source) in native.OrderBy(pair=>pair.Key,StringComparer.Ordinal))contracts[id]=source;
@@ -73,7 +111,12 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     // declaration. Derive them exclusively from the visible confirmed native graph.
     public string ImplementationWithCalls(JsonObject graph)
     {
+        if(VariantProof&&!SharedVariant&&BlueprintTree.Nodes(graph).Any(entry=>entry.Node["kind"]?.ToString()=="call"))
+            throw new InvalidDataException("Target graph call imports require shared contract migration");
         string source=ImplementationSource;
+        // Whole-method context owns its exact authored aliases. Do not
+        // synthesize canonical graph-call aliases or remap native scopes.
+        if(ScopedContextContracts is not null)return source;
         var implementation=new Parser(source,"<observed-implementation>").ParseElement();
         foreach(var (id,contract) in Contracts(graph))
         {
@@ -81,10 +124,11 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             string alias=FeatureBlueprint.ImportAlias(id);
             if(implementation.Imports.TryGetValue(alias,out var prior))
             {
-                if(prior.Id!=id||prior.Scope is not null||!prior.Signature.Matches(feature.Signature))
+                if(prior.Id!=id||prior.Scope!=ReceiverBindings?.GetValueOrDefault(id)||!prior.Signature.Matches(feature.Signature))
                     throw new InvalidDataException("Conflicting canonical Blueprint import");
                 continue;
             }
+            if(ReceiverBindings?.ContainsKey(id)==true)throw new InvalidDataException("Missing approved receiver import");
             if(IsPropertyGraph)throw new InvalidDataException("Native property import must already be declared");
             source=LegacyDirectDataEdit.InsertStatement(source,$"import {id} as {alias} {feature.Signature!.Format(false)};");
         }
@@ -131,7 +175,7 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             ["graph"] = graph.DeepClone(), ["featureContracts"] = Contracts(graph),
             ["propertyContracts"]=NativePropertyContracts?.DeepClone(),
             ["implementationContext"] = FeatureBlueprint.ImplementationContext(implementation),
-            ["bodyTarget"] = "common", ["implementations"] = records
+            ["bodyTarget"] = BodyTarget, ["implementations"] = records
         });
         if (result["state"]?.ToString() != "source-assembled")
             throw new InvalidDataException("Selected Blueprint could not be lowered");
@@ -144,9 +188,11 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     static bool SerialProfile(string? profile)=>profile is FeatureBlueprint.Profile or FeatureBlueprint.ImplicitProfile or FeatureBlueprint.MultiOutputProfile
         or FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile or FeatureBlueprint.ExternalRefsProfile
         or FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ImportedCalls { get; init; }
     public bool SerialEditable()
     {
-        if(Cell.Length!=0)return false;
+        if(Cell.Length!=0||ImportedCalls||ScopedNativeProof||ScopedProviderProof)return false;
         var graph=ParseObject(GraphBytes);
         var entries=BlueprintTree.Nodes(graph).ToArray();
         if(!SerialProfile(graph["profile"]?.ToString())||entries.Any(entry=>entry.Node["control"]?.ToString()!="next")||
@@ -166,19 +212,58 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
         var implementation = new Parser(ImplementationSource, "<observed-implementation>").ParseElement();
         if (feature.Kind != "function" || implementation.Kind != "implementation" ||
             implementation.Id != Implementation || implementation.Function != feature.Id ||
-            feature.Parent is not null || implementation.Parent is not null ||
             feature.Signature is null || !feature.Signature.Matches(implementation.Signature) ||
-            feature.Provides.Count != 1 || !feature.Provides.TryGetValue(feature.Id, out var provided) ||
-            provided.Id != Implementation || (!IsPropertyGraph&&implementation.Imports.Count != 0) ||
-            implementation.Tool is not null || implementation.Bodies.Count != 1 ||
-            !implementation.Bodies.TryGetValue("common", out var body) || body.SourceKind != "blueprint")
+            (ScopedProviderProof||ScopedNativeProof?
+                feature.Provides.Count!=0||feature.Parent is not null||implementation.Parent is not null||
+                (!ScopedBatchProof?implementation.Bodies.Count!=1:implementation.Bodies.Count is <2 or >4||
+                    !implementation.Bodies.ContainsKey("common")||implementation.Bodies.Keys.Any(key=>key is not ("common" or "portable" or "windows" or "linux")))||
+                VariantProof||ProvenLocalInheritance||IsPropertyGraph:
+                feature.Provides.Count != 1 || !feature.Provides.TryGetValue(feature.Id, out var provided) ||
+                (!ProvenLocalInheritance&&(feature.Parent is not null||implementation.Parent is not null||provided.Id!=Implementation||!VariantProof&&implementation.Bodies.Count!=1))) ||
+            (VariantProof&&(ProvenLocalInheritance||IsPropertyGraph||Cell.Length!=0||implementation.Bodies.Keys.Any(key=>key is not ("common" or "portable" or "windows" or "linux"))||
+                !implementation.Bodies.ContainsKey("common")))||
+            (!VariantProof&&!ScopedProviderProof&&!ScopedNativeProof&&BodyTarget!="common")||
+            ((ScopedProviderProof||ScopedNativeProof)&&BodyTarget is not ("common" or "portable" or "windows" or "linux"))||
+            (ProvenLocalInheritance&&(IsPropertyGraph||implementation.Bodies.Any(pair=>pair.Key!="common"&&pair.Value.SourceKind!="csharp"))) ||
+            (!IsPropertyGraph&&!ImportedCalls&&ScopedContextContracts is null&&implementation.Imports.Count != 0) || implementation.Tool is not null ||
+            !implementation.Bodies.TryGetValue(BodyTarget, out var body) || body.SourceKind != "blueprint"||body.Origin!=Implementation)
             throw new InvalidDataException("Direct single-function common Blueprint required");
 
         var graph = ParseObject(GraphBytes);
+        if(ScopedProviderProof&&(graph["copySource"] is not JsonObject provenance||provenance["target"]?.ToString()!=BodyTarget||
+            provenance["sourceKind"]?.ToString()!=ScopedCopySourceKind||ScopedCopyDonor is null||ScopedCopyOrigin is null||provenance["implementation"]?.ToString()!=ScopedCopyDonor||provenance["bodyOrigin"]?.ToString()!=ScopedCopyOrigin||
+            provenance["implementation"]?.ToString()==Implementation||
+            (ScopedCopySourceKind=="csharp"&&(graph["nodes"] is not JsonArray {Count:1} copyNodes||
+                copyNodes[0]?["implementationContext"] is not JsonObject context||
+                !JsonNode.DeepEquals(context,FeatureBlueprint.ImplementationContext(implementation))))||
+            ScopedCopySourceKind is not ("csharp" or "blueprint")))
+            throw new InvalidDataException("Exact scoped implementation copy context required");
+        if(ScopedContextContracts is { } exact&&(!ScopedProviderProof||ScopedCopySourceKind!="csharp"||ImportedCalls||
+            implementation.Imports.Count==0||!implementation.Imports.Values.Select(import=>import.Id).ToHashSet(StringComparer.Ordinal).SetEquals(exact.Keys)||
+            implementation.Imports.Values.Any(import=>import.Scope is not null||!exact.TryGetValue(import.Id,out var source)||
+                new Parser(source,"<same-module-method-import>").ParseElement() is not {Kind:"function"} called||called.Id!=import.Id||!import.Signature.Matches(called.Signature))))
+            throw new InvalidDataException("Exact owned method import contracts required");
+        if(ScopedNativeProof&&graph["copySource"] is not null)throw new InvalidDataException("Captured scoped donor must be a native original graph");
+        bool scopedGraph=ScopedNativeProof||ScopedProviderProof&&ScopedCopySourceKind=="blueprint";
+        if(scopedGraph&&BlueprintTree.Nodes(graph).Any(entry=>entry.Node["implementationContext"] is { } context&&
+            !JsonNode.DeepEquals(context,FeatureBlueprint.ImplementationContext(implementation))))
+            throw new InvalidDataException("Exact owned graph method context required");
         bool plain=Cell.Length==0;
         string? profile=graph["profile"]?.ToString();
         bool property=PropertyProfile(profile);
-        bool nativeRoot=SerialProfile(profile)||profile is FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile||property;
+        // Exact captured scoped serial method profile, for the existing
+        // native After forwarding adapter. Do not admit arbitrary context
+        // bodies or stored opaque wrappers through root topology editing.
+        bool scopedMethods=scopedGraph&&plain&&profile==FeatureBlueprint.MethodsProfile&&
+            graph["locals"] is not JsonArray {Count:>0}&&BlueprintTree.Nodes(graph).All(entry=>
+                entry.Node["control"]?.ToString()=="next"&&entry.Node["implementationContext"] is null&&entry.Node["postCall"] is null);
+        bool capturedMethods=ImportedCalls&&!scopedGraph&&plain&&profile==FeatureBlueprint.MethodsProfile&&
+            graph["locals"] is not JsonArray {Count:>0}&&BlueprintTree.Nodes(graph).All(entry=>
+                entry.Node["control"]?.ToString()=="next"&&entry.Node["kind"]?.ToString() is "code" or "call"&&
+                entry.Node["implementationContext"] is null&&entry.Node["async"] is null&&
+                (entry.Node["postCall"] is null||entry.Node["kind"]?.ToString()=="call"&&entry.Node["postCall"] is JsonObject after&&
+                    after.Select(row=>row.Key).Order(StringComparer.Ordinal).SequenceEqual(new[]{"contractHash","helpers","source"})));
+        bool nativeRoot=SerialProfile(profile)||scopedMethods||capturedMethods||profile is FeatureBlueprint.SwitchProfile or BlueprintAsync.Profile||property;
         if(property!=IsPropertyGraph||property&&(!plain||NativePropertyImports is null))
             throw new InvalidDataException("Exact native property declaration proof required");
         if ((!plain&&profile!=FeatureBlueprint.NestedProfile||plain&&!nativeRoot) ||
@@ -189,8 +274,20 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             throw new InvalidDataException("Selected owned Blueprint profile/contract or removable compound is unsupported");
 
         var entries = BlueprintTree.Nodes(graph).ToArray();
+        if(ImportedCalls)
+        {
+            // Imported calls have no editable slot/binding lifecycle in
+            // this profile. Admit only a common flat native serial graph
+            // with the exact already declared typed import closure.
+            var calls=Contracts(graph);
+            if(!plain||!SerialProfile(profile)&&!scopedMethods&&!capturedMethods||entries.Any(entry=>entry.Node["control"]?.ToString()!="next")||
+                calls.Count==0||implementation.Imports.Count!=calls.Count||
+                calls.Any(pair=>!implementation.Imports.TryGetValue(FeatureBlueprint.ImportAlias(pair.Key),out var import)||
+                    import.Id!=pair.Key||import.Scope is not null||!import.Signature.Matches(new Parser(pair.Value!.GetValue<string>(),"<captured-callee>").ParseElement().Signature)))
+                throw new InvalidDataException("Exact captured native call imports required");
+        }
         if (entries.Any(entry => property?entry.Node["kind"]?.ToString() is not ("code" or "graph" or "call" or "property" or "property-set" or "property-ref" or "set" or "export"):
-            plain?entry.Node["kind"]?.ToString() is not ("code" or "export" or "set"):entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
+            plain?entry.Node["kind"]?.ToString() is not ("code" or "export" or "set")&&!(ImportedCalls&&entry.Node["kind"]?.ToString()=="call")&&!((scopedGraph||profile==FeatureBlueprint.SwitchProfile&&!ImportedCalls)&&entry.Node["kind"]?.ToString()=="graph"):entry.Node["kind"]?.ToString() is not ("code" or "graph")) ||
             entries.Count(entry => entry.Node["kind"]?.ToString() == "code") != Sources.Count)
             throw new InvalidDataException("Only authored code leaves and serial compounds supported");
         if(property)
@@ -215,10 +312,10 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             var definitions = FeatureBlueprint.Execute(new JsonObject
             {
                 ["operation"] = "featureBlueprintNodes", ["featureSource"] = FeatureSource,
-                ["graph"] = view.DeepClone(), ["featureContracts"] = property?Contracts(view):new JsonObject(),
+                ["graph"] = view.DeepClone(), ["featureContracts"] = property||ImportedCalls||ScopedContextContracts is not null?Contracts(view):new JsonObject(),
                 ["propertyContracts"]=NativePropertyContracts?.DeepClone(),
                 ["implementationContext"] = FeatureBlueprint.ImplementationContext(implementation),
-                ["bodyTarget"] = "common"
+                ["bodyTarget"] = BodyTarget
             });
             if (definitions["state"]?.ToString() != "node-definitions")
                 throw new InvalidDataException("Unsupported Blueprint node definitions");
@@ -229,7 +326,16 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
                     throw new InvalidDataException("Missing retained Blueprint node");
                 var record = ParseObject(bytes);
                 var definition = nodes.SingleOrDefault(node => node?["id"]?.ToString() == entry.Key);
-                if (record.Count != 4 || record["schema"]?.GetValue<int>() != 1 ||
+                // Admit an explicit native helper region only on a direct
+                // synchronous leaf within the already supported switch profile.
+                // No new node record format or raw declaration editing.
+                bool helpers = record.ContainsKey("helpers");
+                if (helpers && (!plain || profile != FeatureBlueprint.SwitchProfile ||
+                    entry.Node["control"]?.ToString() != "next" || entry.Node["implementationContext"] is not null ||
+                    entry.Key.Contains('/') || record["helpers"] is not JsonValue helper || !helper.TryGetValue<string>(out _)))
+                    throw new InvalidDataException("Unsupported native helper region");
+                _ = DirectNodeSave.RegionLiteral(bytes, "source", helpers);
+                if (record.Count != (helpers ? 5 : 4) || record["schema"]?.GetValue<int>() != 1 ||
                     record["node"]?.ToString() != entry.Node["id"]?.ToString() ||
                     record["source"] is not JsonValue source || !source.TryGetValue<string>(out _) ||
                     definition is null || record["definitionHash"] is not JsonValue hash ||

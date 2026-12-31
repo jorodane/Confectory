@@ -1,0 +1,1 @@
+function Confectory.BoneVariant::ResolveBind (string sourceId, string skeleton, string variant) -> string { description "Resolve local bind overrides on a validated copy. Does not retarget animation."; }

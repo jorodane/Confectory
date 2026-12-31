@@ -1,0 +1,1 @@
+function Confectory.RoomControls::Control (string operation,string room,string participant) -> int {provide Confectory.RoomControls::Control with Confectory.RoomControls::ControlBody;description "Local seats on a single device. No endpoint, ticket or host handle is a game property.";}

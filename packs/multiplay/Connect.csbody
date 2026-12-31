@@ -1,7 +1,67 @@
-var config=System.Text.Json.Nodes.JsonNode.Parse(endpoint)!;if(config["host"]!.GetValue<string>()!="127.0.0.1")throw new ArgumentException("Remote endpoints are not supported by this local provider.");
+var config=System.Text.Json.Nodes.JsonNode.Parse(endpoint)!;
+string address=config["host"]!.GetValue<string>();
+string proof=config["proof"]?.GetValue<string>()??"",prefix="";
+bool secure=address!="127.0.0.1"||proof.StartsWith("tls",StringComparison.Ordinal)||config["pin"]!=null||config["scope"]!=null;
+string local="127.0.0.1";
+if(secure)
+{
+    string pin=config["pin"]!.GetValue<string>(),scope=config["scope"]!.GetValue<string>();
+    prefix=(address=="127.0.0.1"?"tls1.":"tls2."+address+".")+pin+"."+scope+".";
+    if(pin.Length!=64||scope.Length!=64||!proof.StartsWith(prefix,StringComparison.Ordinal)||
+       proof.Length!=prefix.Length+48||config["kind"]?.ToString() is not ("invite" or "resume"))
+        throw new ArgumentException("Session route differs.");
+    if(!System.Net.IPAddress.IsLoopback(System.Net.IPAddress.Parse(address)))
+    {
+        local=Environment.GetEnvironmentVariable("CONFECTORY_MULTIPLAY_CLIENT_BIND")??"";
+        if(Environment.GetEnvironmentVariable("CONFECTORY_MULTIPLAY_HOST")!=address)
+            throw new ArgumentException("Host was not selected by this client.");
+    }
+    if(!calls.Endpoint.Invoke("peer",local,address,""))throw new ArgumentException("Unsupported endpoint");
+    proof=proof.Substring(prefix.Length);
+}
 if(string.IsNullOrWhiteSpace(participant)||participant.Length>64)throw new ArgumentException("Explicit bounded participant required.");
 int maxBytes=config["maxBytes"]!.GetValue<int>(),timeout=config["timeoutMs"]!.GetValue<int>(),port=config["port"]!.GetValue<int>();if(maxBytes<256||maxBytes>65536||timeout<100||timeout>60000||port<1||port>65535)throw new ArgumentException("Invalid endpoint bounds.");
 string Read(System.IO.Stream stream){byte[] header=new byte[4];stream.ReadExactly(header);int size=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header);if(size<=0||size>maxBytes)throw new System.IO.InvalidDataException("Message bound exceeded.");byte[] bytes=new byte[size];stream.ReadExactly(bytes);return new System.Text.UTF8Encoding(false,true).GetString(bytes);}
 void Write(System.IO.Stream stream,string text){byte[] bytes=System.Text.Encoding.UTF8.GetBytes(text);if(bytes.Length==0||bytes.Length>maxBytes)throw new System.IO.InvalidDataException("Message bound exceeded.");byte[] header=new byte[4];System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header,bytes.Length);stream.Write(header);stream.Write(bytes);stream.Flush();}
 
-var socket=new System.Net.Sockets.TcpClient();try{if(!socket.ConnectAsync(System.Net.IPAddress.Loopback,port).Wait(timeout))throw new TimeoutException("Local connect timeout.");socket.ReceiveTimeout=timeout;socket.SendTimeout=timeout;var stream=socket.GetStream();Write(stream,new System.Text.Json.Nodes.JsonObject{["room"]=config["room"]!.GetValue<string>(),["secret"]=config["secret"]!.GetValue<string>(),["participant"]=participant}.ToJsonString());var reply=System.Text.Json.Nodes.JsonNode.Parse(Read(stream))!;if(reply["state"]!.GetValue<string>()!="joined")throw new InvalidOperationException("Room rejected local participant.");string token=Guid.NewGuid().ToString("N");AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Client."+token,new object[]{socket,stream,new object(),maxBytes});return token;}catch{socket.Dispose();throw;}
+var socket=new System.Net.Sockets.TcpClient();
+try
+{
+    socket.Client.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Parse(local),0));
+    if(!socket.ConnectAsync(System.Net.IPAddress.Parse(address),port).Wait(timeout))throw new TimeoutException("Local connect timeout.");
+    socket.ReceiveTimeout=timeout;socket.SendTimeout=timeout;
+    System.IO.Stream stream=socket.GetStream();
+    if(secure)
+    {
+        string pin=config["pin"]!.GetValue<string>();
+        // The out-of-band invitation pins the server. Never fall back to plaintext.
+        var tls=new System.Net.Security.SslStream(stream,false,(_,peer,_,_)=>
+            peer is System.Security.Cryptography.X509Certificates.X509Certificate2 cert&&
+            cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256)==pin&&
+            calls.Endpoint.Invoke("pinned-local",address,"",Convert.ToBase64String(cert.RawData)));
+        tls.AuthenticateAsClient(address,null,System.Security.Authentication.SslProtocols.Tls12|System.Security.Authentication.SslProtocols.Tls13,false);
+        stream=tls;
+    }
+    var hello=new System.Text.Json.Nodes.JsonObject{["room"]=config["room"]!.GetValue<string>(),["participant"]=participant};
+    bool admitted=config["kind"]?.ToString() is "invite" or "resume";
+    if(admitted)
+    {
+        hello["kind"]=config["kind"]!.ToString();
+        if(proof.Length!=48)throw new ArgumentException("Invalid credential");
+        hello["proof"]=proof;
+        if(prefix!="")hello["scope"]=config["scope"]!.ToString();
+    }
+    else hello["secret"]=config["secret"]!.GetValue<string>();
+    Write(stream,hello.ToJsonString());
+    var reply=System.Text.Json.Nodes.JsonNode.Parse(Read(stream))!;
+    if(reply["state"]!.GetValue<string>()!="joined")throw new InvalidOperationException("Room rejected local participant.");
+    if(admitted)
+    {
+        config["kind"]="resume";
+        config["proof"]=prefix+reply["resume"]!.GetValue<string>();
+    }
+    string token=Guid.NewGuid().ToString("N");
+    AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Client."+token,new object[]{socket,stream,new object(),maxBytes,admitted?config.ToJsonString():""});
+    return token;
+}
+catch{socket.Dispose();throw;}

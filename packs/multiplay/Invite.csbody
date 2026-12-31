@@ -1,0 +1,2 @@
+var state=AppDomain.CurrentDomain.GetData("Confectory.MultiPlay.Server."+server) as object[]??throw new ObjectDisposedException("MultiPlay server");
+return ((System.Func<string,string,string>)state[5])("issue",participant);

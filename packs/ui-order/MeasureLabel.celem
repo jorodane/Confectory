@@ -1,0 +1,4 @@
+function Confectory.UIOrder::MeasureLabel (string text, int[] artwork) -> int[] {
+  description "Natural desktop label size for TextMask or AlignedTextMask and optional approved raster [width,height] or sprite [width,height,originX,originY].";
+  provide Confectory.UIOrder::MeasureLabel with Confectory.UIOrder::MeasureLabelBody;
+}

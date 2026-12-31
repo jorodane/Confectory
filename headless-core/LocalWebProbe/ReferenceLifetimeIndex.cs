@@ -13,7 +13,11 @@ internal sealed class ReferenceLifetimeIndex
     readonly Dictionary<RevisionTarget,RevisionTarget> mutableRoots=[];
     readonly Dictionary<RevisionTarget,JsonElement> current=[];
     readonly Dictionary<RevisionTarget,HashSet<string>> edges=[];
-    readonly Dictionary<string,int> incoming=new(StringComparer.Ordinal);
+    readonly Dictionary<string,HashSet<RevisionTarget>> incoming=new(StringComparer.Ordinal);
+    readonly Dictionary<RevisionTarget,HashSet<string>> displaced=[];
+    readonly Dictionary<string,Dictionary<RevisionTarget,long>> previous=new(StringComparer.Ordinal);
+    internal IEnumerable<RevisionTarget> Sources(string id)=>incoming.TryGetValue(id,out var rows)?rows:[];
+    internal IEnumerable<KeyValuePair<RevisionTarget,long>> Displaced(string id)=>previous.TryGetValue(id,out var rows)?rows:[];
     readonly HashSet<string> retired=new(StringComparer.Ordinal);
 
     public ReferenceLifetimeIndex(IEnumerable<Element> declarations,TargetProjectObject[] projection,TypedDataCatalog? typed)
@@ -59,18 +63,32 @@ internal sealed class ReferenceLifetimeIndex
         if(datum is not null)Visit(datum);
         return result;
     }
-    void Set(RevisionTarget target,HashSet<string> next)
+    void Set(RevisionTarget target,HashSet<string> next,long revision=0)
     {
+        if(displaced.Remove(target,out var older))
+            foreach(var destination in older)
+            {
+                var rows=previous[destination];rows.Remove(target);
+                if(rows.Count==0)previous.Remove(destination);
+            }
         var prior=edges.GetValueOrDefault(target);
         if(prior is not null)
             foreach(string id in prior)
                 if(!next.Contains(id))
                 {
-                    if(incoming[id]==1)incoming.Remove(id);
-                    else incoming[id]--;
+                    var live=incoming[id];live.Remove(target);
+                    if(live.Count==0)incoming.Remove(id);
+                    if(!displaced.TryGetValue(target,out var moved))displaced.Add(target,moved=new(StringComparer.Ordinal));
+                    moved.Add(id);
+                    if(!previous.TryGetValue(id,out var rows))previous.Add(id,rows=[]);
+                    rows[target]=revision;
                 }
         foreach(string id in next)
-            if(prior?.Contains(id)!=true)incoming[id]=checked(incoming.GetValueOrDefault(id)+1);
+            if(prior?.Contains(id)!=true)
+            {
+                if(!incoming.TryGetValue(id,out var sources))incoming.Add(id,sources=[]);
+                sources.Add(target);
+            }
         if(next.Count==0)edges.Remove(target);else edges[target]=next;
     }
     public bool HasIncoming(string id)=>incoming.ContainsKey(id);
@@ -100,7 +118,7 @@ internal sealed class ReferenceLifetimeIndex
     }
     public void ObserveApplied(RevisionCommit commit,ObjectCreationSpec creation)
     {
-        foreach(var (target,refs) in Changes(commit.Changes))Set(target,refs);
+        foreach(var (target,refs) in Changes(commit.Changes))Set(target,refs,commit.Revision);
         foreach(var change in commit.Changes)
             if(current.ContainsKey(change.Target))current[change.Target]=change.Value;
         if(creation.IsRetirement(commit.Changes[0].Target,commit.Changes[0].Value,out var id,out bool present))

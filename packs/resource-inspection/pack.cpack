@@ -1,0 +1,15 @@
+pack Confectory.ResourceInspection version "1" {
+standalone false;
+element ReadWidth function "ReadWidth.celem";
+element ReadWidthBody implementation "ReadWidthBody.celem";
+dependency Confectory.ResourceTypes version "1";
+dependency Confectory.ProjectResources version "0.1.0";
+element Width function "Width.celem";
+element WidthBody implementation "WidthBody.celem";
+element SampleCount function "SampleCount.celem";
+element SampleCountBody implementation "SampleCountBody.celem";
+element Advance function "Advance.celem";
+element AdvanceBody implementation "AdvanceBody.celem";
+element MediaInfo function "MediaInfo.celem";
+element MediaInfoBody implementation "MediaInfoBody.celem";
+}

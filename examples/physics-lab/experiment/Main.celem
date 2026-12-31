@@ -1,0 +1,7 @@
+function Example.PhysicsExperiment::Main () -> int {
+provide Example.PhysicsExperiment::Main with Example.PhysicsExperiment::MainBody;
+provide Confectory.RuntimeBase::CreateOwner with Confectory.RuntimeBase::CreateOwnerBody;
+provide Confectory.RuntimeBase::CreateInstance with Confectory.RuntimeBase::CreateInstanceBody;
+provide Confectory.RuntimeBase::Write with Confectory.RuntimeBase::WriteBody;
+provide Confectory.RuntimeBase::DisposeOwner with Confectory.RuntimeBase::DisposeOwnerBody;
+}

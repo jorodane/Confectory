@@ -1,0 +1,1 @@
+function Confectory.MultiPlay::Continuation (string client) -> string {provide Confectory.MultiPlay::Continuation with Confectory.MultiPlay::ContinuationBody;description "Keep this rotating reconnect endpoint private. Valid only after the connection leaves and until revocation or host exit.";}

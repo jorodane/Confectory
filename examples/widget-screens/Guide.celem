@@ -1,0 +1,15 @@
+object Sample.Screens::Guide {
+  use schema Confectory.Language::Noun;
+  data Name = "안내자";
+  data DefaultLocale = "ko";
+  data Ko = "안내자";
+  data En = "Guide";
+  data Es = "";
+  data Fr = "";
+  data De = "";
+  data It = "";
+  data Pt = "";
+  data Ru = "";
+  data Ja = "";
+  data Zh = "";
+}

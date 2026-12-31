@@ -1,0 +1,3 @@
+implementation Confectory.Language::BindTextBody for Confectory.Language::BindText (string values,string slotId,string value) -> string {
+  body common "BindText.csbody";
+}

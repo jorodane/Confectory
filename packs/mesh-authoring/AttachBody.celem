@@ -1,0 +1,3 @@
+implementation Confectory.MeshAuthoring::AttachBody for Confectory.MeshAuthoring::Attach (string geometry, string pose, string joint) -> string {
+body common "Attach.csbody";
+}

@@ -1,0 +1,4 @@
+object Sample.Screens::ContentLanguage {
+  use schema Confectory.Language::Settings;
+  data DefaultContentLanguage = "ko";
+}

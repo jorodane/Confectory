@@ -1,1 +1,1 @@
-implementation Confectory.RunSurface::Open4KBody for Confectory.RunSurface::Open4K (string frameOwner) -> string {import Confectory.RunSurface::OpenProfile as OpenProfile (string,int) -> string;body common "Open4K.csbody";}
+implementation Confectory.RunSurface::Open4KBody for Confectory.RunSurface::Open4K (string frameOwner) -> string {import Confectory.RunSurface::OpenProfile as OpenProfile (string,int) -> string;value runtimeCapability = "surface"; value surfaceMaxAxis = 4096; value surfaceMaxPixels = 8847360; body common "Open4K.csbody";}

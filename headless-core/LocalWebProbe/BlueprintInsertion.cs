@@ -7,7 +7,7 @@ using Confectory.Headless.Legacy;
 // Admitted serial edges are indexed by their owning graph path and semantic endpoints.
 // Split edges become new targets only after a confirmed marker/source
 // receipt. Native graph validation is local to the affected graph.
-internal sealed class BlueprintInsertion
+internal sealed partial class BlueprintInsertion
 {
     public const string Type="insert-code";
     public const string PresenceType="cell-presence";
@@ -15,14 +15,24 @@ internal sealed class BlueprintInsertion
     public const string LocalForm="$local-new",LocalCreateType="local-create",LocalPresenceType="local-presence";
     const string LocalPrefix="$local-create:",LocalPresencePrefix="$local-presence:";
     (Guid Commit,JsonObject Declaration)? preparedLocal;
-    public bool SupportsLocalCreation=>serial is not null&&expanded["profile"]?.ToString() is FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile
+    readonly bool copiedBindingsOnly;
+    // An exact native copied graph may gain independent serial edges without
+    // replacing its immutable copy receipt or changing its public contract.
+    // Its existing compound frames remain mandatory anchors.
+    public bool PrivateStructure {get;private set;}
+    Func<string,bool>? privateNewCall;
+    internal void AdmitNewPrivateCalls(Func<string,bool> permit){if(PrivateStructure)privateNewCall=permit;}
+    bool PrivateCall(string id)=>!PrivateStructure||privateCalls.Contains(id)||privateNewCall?.Invoke(id)==true;
+    readonly HashSet<string> fixedPrivateCompounds=new(StringComparer.Ordinal);
+    readonly HashSet<string> privateCalls=new(StringComparer.Ordinal);
+    public bool SupportsLocalCreation=>!copiedBindingsOnly&&serial is not null&&expanded["profile"]?.ToString() is FeatureBlueprint.LocalsProfile or FeatureBlueprint.RefNodesProfile
         or FeatureBlueprint.ExternalRefsProfile or FeatureBlueprint.AliasLocalsProfile or FeatureBlueprint.NestedProfile;
-    RevisionTarget LocalCreation(string id)=>new(observed.Implementation,LocalPrefix+id);
-    RevisionTarget LocalPresence(string id)=>new(observed.Implementation,LocalPresencePrefix+id);
-    string? LocalName(RevisionTarget target)=>SupportsLocalCreation&&target.ObjectId==observed.Implementation&&target.FieldId.StartsWith(LocalPrefix,StringComparison.Ordinal)&&
+    RevisionTarget LocalCreation(string id)=>new(observed.ScopeId,LocalPrefix+id);
+    RevisionTarget LocalPresence(string id)=>new(observed.ScopeId,LocalPresencePrefix+id);
+    string? LocalName(RevisionTarget target)=>SupportsLocalCreation&&target.ObjectId==observed.ScopeId&&target.FieldId.StartsWith(LocalPrefix,StringComparison.Ordinal)&&
         System.Text.RegularExpressions.Regex.IsMatch(target.FieldId[LocalPrefix.Length..],@"\A[A-Za-z_][A-Za-z_0-9.-]{0,63}\z")?target.FieldId[LocalPrefix.Length..]:null;
     public bool IsLocalCreation(RevisionTarget target)=>LocalName(target) is not null;
-    Binding? LocalForPresence(RevisionTarget target)=>target.ObjectId==observed.Implementation&&target.FieldId.StartsWith(LocalPresencePrefix,StringComparison.Ordinal)&&
+    Binding? LocalForPresence(RevisionTarget target)=>target.ObjectId==observed.ScopeId&&target.FieldId.StartsWith(LocalPresencePrefix,StringComparison.Ordinal)&&
         bindings.GetValueOrDefault(new(target.ObjectId,"$local-binding:"+target.FieldId[LocalPresencePrefix.Length..])) is {LocalId:not null} local?local:null;
     public bool IsLocalPresence(RevisionTarget target)=>SupportsLocalCreation&&LocalForPresence(target) is not null;
     bool LocalPresent(Binding binding,Func<RevisionTarget,RevisionValue?> get)=>binding.LocalId is null||get(LocalPresence(binding.LocalId))?.Value.GetBoolean()!=false;
@@ -55,7 +65,7 @@ internal sealed class BlueprintInsertion
     {
         string id=local["id"]!.GetValue<string>(),type=local["type"]!.GetValue<string>();
         bool alias=local.ContainsKey("source");
-        var target=new RevisionTarget(observed.Implementation,"$local-binding:"+id);
+        var target=new RevisionTarget(observed.ScopeId,"$local-binding:"+id);
         bindings.Add(target,new(target,null,id,type,JsonSerializer.SerializeToElement(local[alias?"source":"initial"]),LocalId:id,Alias:alias));
     }
     bool VerifyLocalCreation(JsonObject declaration,Func<RevisionTarget,RevisionValue?> get)
@@ -93,13 +103,16 @@ internal sealed class BlueprintInsertion
             {schema=1,node=Node,definitionHash=Hash,source=text});
     }
     public sealed record Slot(RevisionTarget Target,RevisionTarget Source,string From,string To,string Name,string Path,string Hash,
-        string Parent="",SourceRecord[]? CompoundRecords=null,JsonObject? Call=null,KindValue? KindConstant=null,bool Branch=false,JsonObject? Set=null)
+        string Parent="",SourceRecord[]? CompoundRecords=null,JsonObject? Call=null,KindValue? KindConstant=null,bool Branch=false,JsonObject? Set=null,DocumentCall? Local=null)
     {
         public string Key=>Parent.Length==0?Name:Parent+"/"+Name;
         public bool IsCompound=>CompoundRecords is not null;
         public bool IsCall=>Call is not null;
         public bool IsSet=>Set is not null;
         public bool IsKindValue=>KindConstant is not null;
+        public bool Generated=>IsKindValue||Local is not null;
+        public string RecordText(SourceRecord record,Func<RevisionTarget,RevisionValue> get)=>
+            Local?.Body(get(Local.Group).Value)??KindConstant?.Body??get(record.Target).Value.GetString()!;
         // Match BlueprintTree.Select/Nodes native private graph depth budget.
         public bool AllowsCompound=>Parent.Length==0||Parent.Count(character=>character=='/')<7;
         public string File=>System.IO.Path.GetFileName(Path);
@@ -107,7 +120,12 @@ internal sealed class BlueprintInsertion
         public byte[] Record(string text)=>Records.Single().Record(text);
     }
     public sealed record KindValue(string Id,string Member,string ClrType,string Body);
-    public sealed record Cell(RevisionTarget Presence,RevisionTarget Source,string Name,Slot? Inserted,string? From=null,string? To=null);
+    public sealed record Cell(RevisionTarget Presence,RevisionTarget Source,string Name,Slot? Inserted,string? From=null,string? To=null,
+        string Parent="",bool OriginalCompound=false)
+    {
+        public bool IsCompound=>Inserted?.IsCompound==true||OriginalCompound;
+        public string LocalName=>Parent.Length==0?Name:Name[(Parent.Length+1)..];
+    }
     public const string SerialGroupField="$serial-group";
     readonly OverlayCompound? compound;
     readonly ObservedBlueprint? serial;
@@ -130,19 +148,22 @@ internal sealed class BlueprintInsertion
     // edge. They become writable only after the compound receipt commits.
     readonly Dictionary<RevisionTarget,Slot> initialChildren=new();
     readonly Dictionary<string,Slot> compounds=new(StringComparer.Ordinal);
-    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial,string? Mode=null,string? ValueNode=null,string? LocalId=null,bool Alias=false);
+    public sealed record Binding(RevisionTarget Target,Slot? Owner,string Name,string ValueType,JsonElement Initial,string? Mode=null,string? ValueNode=null,string? LocalId=null,bool Alias=false,string? ArgumentPort=null);
     public sealed record BindingOption(string Key,string Label,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SourceCell=null,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SourcePort=null);
     readonly Dictionary<RevisionTarget,Binding> bindings=new();
+    // Retired input identities still contribute their durable versions;
+    // a projection revision must not regress when a heavily edited port disappears.
+    readonly HashSet<RevisionTarget> retiredBindingTargets=[];
     // These are pure topology indices for the current committed expanded
     // graph. Visibility and literal values are always read from the journal.
     readonly Dictionary<RevisionTarget,string[]> priorOutputIndex=new();
     readonly Dictionary<RevisionTarget,RevisionTarget[]> dependentIndex=new();
-    BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null,string graphDir="",NominalTypeCatalog? nominal=null)
+    BlueprintInsertion(OverlayCompound? compound,IEnumerable<Slot> slots,IEnumerable<Cell> existing,ObservedBlueprint? serial=null,string graphDir="",NominalTypeCatalog? nominal=null,bool copiedBindingsOnly=false)
     {
-        this.compound=compound;this.serial=serial;this.nominal=nominal;
-        serialGroup=serial is null?null:new(serial.Implementation,SerialGroupField);
+        this.compound=compound;this.serial=serial;this.nominal=nominal;this.copiedBindingsOnly=copiedBindingsOnly;
+        serialGroup=serial is null||copiedBindingsOnly?null:new(serial.ScopeId,SerialGroupField);
         observed=serial??compound!.Imported!;
         this.graphDir=graphDir;expanded=serial is null?compound!.View(true):ObservedBlueprint.ParseObject(serial.GraphBytes);
         Relocation=new(observed,graphDir,get=>ProjectView(expanded,CompoundPresent(get),get),RelocationRecords,NativeDefinitions);
@@ -155,14 +176,19 @@ internal sealed class BlueprintInsertion
             .Concat(existing).ToDictionary(cell=>cell.Presence);
         cellsBySource=cells.Values.ToDictionary(cell=>cell.Source);
         foreach(var slot in ordered){IndexEdge(slot);IndexChildren(slot);}
+        if(copiedBindingsOnly)
+        {
+            foreach(var binding in PrivateBindings(observed))bindings.Add(binding.Target,binding);
+            return;
+        }
         // The generated root contract has exactly one native return exit.
         // Leave arbitrary imported exit forms and other typed pins unchanged.
         if(expanded["exits"] is JsonObject {Count:1} exits&&
             exits["return"] is JsonObject initial&&
             new Parser(observed.FeatureSource,"<return-contract>").ParseElement().Signature is { } signature&&SupportsType(signature.Return)&&(serial is not null||Nominal(signature.Return))&&
-            (initial.ContainsKey("node")||initial.ContainsKey("input")||serial is not null&&initial.ContainsKey("constant")||serial is not null&&initial.ContainsKey("local")))
+            (initial.ContainsKey("node")||initial.ContainsKey("input")||serial is not null&&initial.ContainsKey("constant")||serial is not null&&(initial.ContainsKey("local")||initial.ContainsKey("binary"))))
         {
-            var target=new RevisionTarget(observed.Implementation,"$return-binding");
+            var target=new RevisionTarget(observed.ScopeId,"$return-binding");
             bindings.Add(target,new(target,null,"return",signature.Return,JsonSerializer.SerializeToElement(initial)));
         }
         if(serial is not null)
@@ -173,7 +199,7 @@ internal sealed class BlueprintInsertion
                 var exports=expanded["nodes"]!.AsArray().OfType<JsonObject>().Where(item=>item["kind"]?.ToString()=="export"&&item["output"]?.ToString()==output.Name).ToArray();
                 if(exports is not [var node]||!SupportsType(output.Type)||node["arguments"]?["value"] is not JsonObject value)continue;
                 string id=node["id"]!.GetValue<string>();
-                var target=new RevisionTarget(observed.Implementation,"$output-binding:"+output.Name);
+                var target=new RevisionTarget(observed.ScopeId,"$output-binding:"+output.Name);
                 bindings.Add(target,new(target,null,output.Name,output.Type,JsonSerializer.SerializeToElement(value),ValueNode:id));
             }
             foreach(var local in expanded["locals"]?.AsArray().OfType<JsonObject>()??[])
@@ -187,9 +213,9 @@ internal sealed class BlueprintInsertion
             {
                 string id=node["id"]!.GetValue<string>();
                 string local=node["local"]!.GetValue<string>();
-                if(bindings.GetValueOrDefault(new(observed.Implementation,"$local-binding:"+local)) is not { } owner||
+                if(bindings.GetValueOrDefault(new(observed.ScopeId,"$local-binding:"+local)) is not { } owner||
                     node["arguments"]?["value"] is not JsonObject value)continue;
-                var target=new RevisionTarget(observed.Implementation,"$set-binding:"+id);
+                var target=new RevisionTarget(observed.ScopeId,"$set-binding:"+id);
                 bindings.Add(target,new(target,null,local,owner.ValueType,JsonSerializer.SerializeToElement(value),ValueNode:id));
             }
         }
@@ -257,7 +283,7 @@ internal sealed class BlueprintInsertion
             {
                 ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,
                 ["graph"]=full.DeepClone(),["featureContracts"]=new JsonObject(),
-                ["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]="common"
+                ["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]=observed.BodyTarget
             });
             if(definitions["state"]?.ToString()!="node-definitions")return null;
             var nodes=definitions["nodes"]!.AsArray();
@@ -295,13 +321,151 @@ internal sealed class BlueprintInsertion
         string dir=DeclarationInventory.DirectoryPart(graphPath).Replace('\\','/');
         var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
         string successor=graph["edges"]!.AsArray().Single(edge=>edge?["from"]?.ToString()==CreatedBlueprint.Node)!["to"]!.GetValue<string>();
-        var candidate=MakeSlot(observed.Implementation,dir,CreatedBlueprint.Node,successor);
+        var candidate=MakeSlot(observed.ScopeId,dir,CreatedBlueprint.Node,successor);
         if(reserved(candidate.Path))return null;
         var result=new BlueprintInsertion(null,[],[],observed,dir,nominal);
         var admitted=result.ProveSlot(graph,candidate,[],reserved);
         if(admitted is null)return null;
         result.AddSlot(admitted);
         return result;
+    }
+    // Retain existing typed ordinary value pins on an independent copied
+    // native graph. Reuse the exact binding type/ordering/Lower validator;
+    // this does not confer insertion, relocation or local lifecycle rights.
+    internal static Binding[] PrivateBindings(ObservedBlueprint observed)
+    {
+        if(!observed.ScopedProviderProof||observed.ScopedCopySourceKind!="blueprint"||!observed.ImportedCalls)return [];
+        var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
+        var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToArray();
+        if(nodes.Length is <1 or >32||nodes.Any(node=>node["kind"]?.ToString() is not ("call" or "code")||
+            node["control"]?.ToString()!="next"||node["implementationContext"] is not null)||
+            graph["locals"] is JsonArray {Count:>0}||graph["edges"]!.AsArray().Count!=nodes.Length||
+            graph["edges"]!.AsArray().Any(edge=>edge?["port"]?.ToString()!="next")||
+            graph["edges"]!.AsArray().Select(edge=>edge?["from"]?.ToString()).Distinct().Count()!=nodes.Length)return [];
+        var result=new List<Binding>();
+        foreach(var node in nodes)
+        {
+            string id=node["id"]!.GetValue<string>();
+            foreach(var arg in node["signature"]!["args"]!.AsArray().OfType<JsonObject>())
+            {
+                string name=arg["name"]!.GetValue<string>(),type=arg["type"]!.GetValue<string>();
+                if(arg["mode"] is not null||!Primitive(type)||node["arguments"]?[name] is not JsonObject binding)continue;
+                var target=new RevisionTarget(observed.ScopeId,"arg:"+id+":"+name);
+                result.Add(new(target,null,name,type,JsonSerializer.SerializeToElement(binding),ValueNode:id,ArgumentPort:name));
+            }
+        }
+        return result.ToArray();
+    }
+    internal static BlueprintInsertion? AdmitPrivateBindings(ObservedBlueprint observed,string graphPath,NominalTypeCatalog? nominal=null)
+    {
+        if(PrivateBindings(observed).Length==0)return null;
+        return new BlueprintInsertion(null,[],[],observed,DeclarationInventory.DirectoryPart(graphPath),nominal,true);
+    }
+    internal static BlueprintInsertion? AdmitPrivateStructure(ObservedBlueprint observed,string graphPath,Func<string,bool> reserved,NominalTypeCatalog? nominal=null)
+    {
+        if(!observed.ScopedProviderProof||observed.ScopedCopySourceKind!="blueprint")
+            return AdmitPrivateBindings(observed,graphPath,nominal);
+        var graph=ObservedBlueprint.ParseObject(observed.GraphBytes);
+        var nodes=BlueprintTree.Nodes(graph).ToArray();
+        // Only known serial frames with the original signature and exact
+        // call import set. No private method-context/branch/async/alias
+        // rewriting, guessed dependencies, or arbitrary graph replacement.
+        bool Serial(JsonObject frame)
+        {
+            if(frame["locals"] is JsonArray {Count:>0}||
+                frame["exits"] is not JsonObject {Count:1} exits||!exits.ContainsKey("return"))return false;
+            var rows=frame["nodes"]!.AsArray().OfType<JsonObject>().ToArray();
+            var links=frame["edges"]!.AsArray().OfType<JsonObject>().ToArray();
+            if(rows.Length==0||links.Length!=rows.Length||
+                rows.Any(node=>node["control"]?.ToString()!="next"||node["kind"]?.ToString() is not ("code" or "call" or "graph")||node["implementationContext"] is not null)||
+                links.Any(edge=>edge["port"]?.ToString()!="next")||links.Select(edge=>edge["from"]?.ToString()).Distinct().Count()!=rows.Length)return false;
+            var next=links.ToDictionary(edge=>edge["from"]!.ToString(),edge=>edge["to"]!.ToString(),StringComparer.Ordinal);
+            string at=frame["entry"]!.ToString();var visited=new HashSet<string>(StringComparer.Ordinal);
+            while(next.TryGetValue(at,out var to)&&visited.Add(at))at=to;
+            return at=="exit:return"&&visited.Count==rows.Length&&rows.Where(row=>row["kind"]?.ToString()=="graph").All(row=>Serial(row["graph"]!.AsObject()));
+        }
+        if(nodes.Length is <1 or >32||!Serial(graph))return AdmitPrivateBindings(observed,graphPath,nominal);
+        var dir=DeclarationInventory.DirectoryPart(graphPath);
+        var result=new BlueprintInsertion(null,[],[],observed,dir,nominal,true);
+        result.PrivateStructure=true;
+        foreach(var node in nodes.Where(entry=>entry.Node["kind"]?.ToString()=="graph"))result.fixedPrivateCompounds.Add(node.Key);
+        foreach(var node in nodes.Where(entry=>entry.Node["kind"]?.ToString()=="call"))result.privateCalls.Add(node.Node["feature"]!.ToString());
+        // Existing independently copied void cells/compounds are eligible
+        // only after a native proof of their original exact reconnection.
+        // Their owned code records remain in the receipt on removal.
+        foreach(var cell in PrivateOriginalCells(observed,graph,result.fixedPrivateCompounds))
+        {
+            try
+            {
+                var candidate=graph.DeepClone().AsObject();RemoveOrdinary(GraphAt(candidate,cell.Parent),cell);
+                _=observed.Lower(candidate);
+                result.cells.Add(cell.Presence,cell);result.cellsBySource.Add(cell.Source,cell);
+            }
+            catch(Exception error)when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){}
+        }
+        foreach(string parent in result.fixedPrivateCompounds.Order(StringComparer.Ordinal).Prepend(""))
+        {
+            var frame=GraphAt(graph,parent);
+            foreach(var edge in frame["edges"]!.AsArray().OfType<JsonObject>())
+            {
+                string from=edge["from"]!.ToString(),to=edge["to"]!.ToString();
+                result.edges.Add((parent,from,to));
+                var candidate=MakeSlot(observed.ScopeId,dir,from,to,parent);
+                if(result.ProveSlot(graph,candidate,[],path=>reserved(path)||result.ordered.Any(slot=>slot.Path.Equals(path,StringComparison.OrdinalIgnoreCase))) is { } admitted)
+                    result.AddSlot(admitted);
+            }
+        }
+        if(result.ordered.Count==0&&result.cells.Count==0)return AdmitPrivateBindings(observed,graphPath,nominal);
+        return result;
+    }
+    internal bool PrivateOwns(RevisionTarget target)=>PrivateStructure&&target.ObjectId==observed.ScopeId&&
+        (slots.ContainsKey(target)||cells.ContainsKey(target)||cellsBySource.ContainsKey(target)||initialChildren.ContainsKey(target)||bindings.ContainsKey(target)||target==Relocation.Target||Relocation.CopyCandidate(target));
+    internal IEnumerable<RevisionTarget> PrivateLifecycleTargets()=>!PrivateStructure?[]:
+        slots.Keys.Concat(cells.Values.Where(cell=>cell.Inserted is null).Select(cell=>cell.Presence))
+            .Concat(active.SelectMany(slot=>(slot.IsKindValue?Array.Empty<SourceRecord>():slot.Records).Select(record=>record.Target).Append(PresenceTarget(slot))))
+            .Concat(bindings.Keys).Append(Relocation.Target).Concat(Relocation.Copies.Select(record=>record.Target)).Distinct();
+    // Missing records are never treated as virtual: only unconfirmed
+    // edge commands, presence defaults, and native binding defaults are.
+    internal bool PrivateVirtual(RevisionTarget target)=>PrivateStructure&&
+        (bindings.ContainsKey(target)||cells.ContainsKey(target)||target==Relocation.Target||slots.ContainsKey(target)&&!active.Any(slot=>slot.Target==target));
+    static IEnumerable<Cell> PrivateOriginalCells(ObservedBlueprint observed,JsonObject root,IEnumerable<string> compounds)
+    {
+        foreach(string parent in compounds.Order(StringComparer.Ordinal).Prepend(""))
+        {
+            var frame=GraphAt(root,parent);
+            var nodes=frame["nodes"]!.AsArray().OfType<JsonObject>().ToArray();
+            var edges=frame["edges"]!.AsArray();
+            var referenced=new HashSet<string>(StringComparer.Ordinal);var occupied=new HashSet<string>(StringComparer.Ordinal);
+            void References(JsonNode? value)
+            {
+                if(value is JsonObject obj)
+                {
+                    if(obj["node"] is JsonValue link&&link.TryGetValue<string>(out var id))referenced.Add(id);
+                    foreach(var pair in obj)References(pair.Value);
+                }
+                else if(value is JsonArray list)foreach(var child in list)References(child);
+            }
+            foreach(var node in nodes)References(node["arguments"]);
+            References(frame["exits"]);
+            foreach(var node in nodes)
+            {
+                string name=node["id"]!.ToString(),key=Qualified(parent,name);bool compound=node["kind"]?.ToString()=="graph";
+                if(!compound&&node["kind"]?.ToString()!="code"||node["control"]?.ToString()!="next"||
+                    node["signature"] is not JsonObject signature||signature["return"]?.ToString()!="void"||
+                    signature["args"] is not JsonArray {Count:0}||node["arguments"] is not JsonObject {Count:0}||
+                    node["implementationContext"] is not null||frame["entry"]?.ToString()==name||referenced.Contains(name)||
+                    !compound&&!observed.Sources.ContainsKey(key)||
+                    compound&&!observed.Sources.Keys.Any(source=>source.StartsWith(key+"/",StringComparison.Ordinal)))continue;
+                var incoming=edges.Where(edge=>edge?["to"]?.ToString()==name).ToArray();
+                var outgoing=edges.Where(edge=>edge?["from"]?.ToString()==name).ToArray();
+                if(incoming is not [var before]||outgoing is not [var after]||
+                    before?["port"]?.ToString()!="next"||after?["port"]?.ToString()!="next")continue;
+                string from=before!["from"]!.ToString(),to=after!["to"]!.ToString();
+                if(occupied.Contains(from)||occupied.Contains(to))continue;
+                occupied.Add(name);
+                yield return new(new(observed.ScopeId,"cell:presence:"+key),new(observed.ScopeId,"node:"+key),key,null,from,to,parent,compound);
+            }
+        }
     }
     public static BlueprintInsertion AdmitPlain(ObservedBlueprint observed,string graphPath,Func<string,bool> reserved,NominalTypeCatalog? nominal=null)
     {
@@ -310,7 +474,7 @@ internal sealed class BlueprintInsertion
         var result=new BlueprintInsertion(null,[],[],observed,dir,nominal);
         foreach(var edge in graph["edges"]!.AsArray().OfType<JsonObject>())
         {
-            var candidate=MakeSlot(observed.Implementation,dir,edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>());
+            var candidate=MakeSlot(observed.ScopeId,dir,edge["from"]!.GetValue<string>(),edge["to"]!.GetValue<string>());
             if(result.ProveSlot(graph,candidate,[],reserved) is { } admitted)result.AddSlot(admitted);
         }
         return result;
@@ -359,7 +523,7 @@ internal sealed class BlueprintInsertion
         {
             ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=graph.DeepClone(),
             ["featureContracts"]=observed.Contracts(graph),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),
-            ["bodyTarget"]="common"
+            ["bodyTarget"]=observed.BodyTarget
         });
     }
     Slot? ProveCompound(Slot slot,Func<string,bool> reserved,bool branch=false)
@@ -404,32 +568,33 @@ internal sealed class BlueprintInsertion
     {
         var result=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
         foreach(var row in observed.Sources)
-            if(get(new(observed.Implementation,"node:"+row.Key)) is { } value)
+            if(get(new(observed.ScopeId,"node:"+row.Key)) is { } value)
                 result[row.Key]=DirectNodeSave.ReplaceSource(row.Value,value.Value.GetString()!);
         foreach(var slot in active)foreach(var record in slot.Records)
-            result.Add(record.Key,record.Record(slot.KindConstant?.Body??get(record.Target)!.Value.GetString()!));
+            result.Add(record.Key,record.Record(slot.RecordText(record,key=>get(key)!)));
         return result;
     }
     public bool RelocationStructural(RevisionTarget target)=>target==serialGroup||slots.ContainsKey(target)||cells.ContainsKey(target)||
         bindings.ContainsKey(target)||IsLocalCreation(target)||IsLocalPresence(target)||
         compound is not null&&target==new RevisionTarget(compound.ObjectId,compound.TargetCell);
     public RevisionTarget[] RelocationDependencies(RevisionJournal journal)=>
-        observed.Sources.Keys.Select(key=>new RevisionTarget(observed.Implementation,"node:"+key))
+        observed.Sources.Keys.Select(key=>new RevisionTarget(observed.ScopeId,"node:"+key))
             .Concat(active.SelectMany(slot=>slot.Records).Select(record=>record.Target))
             .Concat(Relocation.Copies.Select(record=>record.Target))
             .Where(journal.Contains)
             .Concat(ordered.Where(slot=>!journal.Contains(slot.Target)).Select(slot=>slot.Target))
-            .Concat(VisibleCells(observed.Implementation,journal).Select(cell=>cell.Presence))
+            .Concat(VisibleCells(observed.ScopeId,journal).Select(cell=>cell.Presence))
             .Concat(bindings.Keys).Concat(LocalPresenceTargets())
             .Concat(serialGroup is null?[]:[serialGroup])
             .Concat(compound is null?[]:[new RevisionTarget(compound.ObjectId,compound.TargetCell)]).Distinct().ToArray();
-    public bool RelocationAllowed(RevisionJournal journal)=>RelocationDependencies(journal).Length<=64;
+    public bool SupportsRelocation=>!copiedBindingsOnly||PrivateStructure;
+    public bool RelocationAllowed(RevisionJournal journal)=>SupportsRelocation&&!HasDocumentCalls&&RelocationDependencies(journal).Length<=64;
     public RevisionValue RelocationValue(RevisionJournal journal)=>journal.Contains(Relocation.Target)?journal.Get(Relocation.Target):new(0,JsonSerializer.SerializeToElement("$unconnected"));
     public string[] RelocationChoices(RevisionJournal journal)=>RelocationAllowed(journal)?Relocation.Choices(key=>journal.Contains(key)?journal.Get(key):null):[RelocationValue(journal).Value.GetString()!];
     ObservedBlueprint Verifier(IEnumerable<Slot> inserted)
     {
         var records=new Dictionary<string,byte[]>(observed.Sources,StringComparer.Ordinal);
-        foreach(var slot in inserted)foreach(var record in slot.Records)records.Add(record.Key,record.Record(slot.KindConstant?.Body??(slot.Branch&&record.Node=="condition"?"return false;":"return;")));
+        foreach(var slot in inserted)foreach(var record in slot.Records)records.Add(record.Key,record.Record(slot.Local?.ProofBody??slot.KindConstant?.Body??(slot.Branch&&record.Node=="condition"?"return false;":"return;")));
         return observed with {Sources=records};
     }
     void VerifyGraph(JsonObject graph,IEnumerable<Slot> inserted)
@@ -500,16 +665,34 @@ internal sealed class BlueprintInsertion
     static void RemoveOrdinary(JsonObject graph,Cell cell)
     {
         var edges=graph["edges"]!.AsArray();var nodes=graph["nodes"]!.AsArray();
-        var before=edges.Single(edge=>edge?["from"]?.ToString()==cell.From&&edge?["to"]?.ToString()==cell.Name)!;
-        var after=edges.Single(edge=>edge?["from"]?.ToString()==cell.Name&&edge?["to"]?.ToString()==cell.To)!;
+        var before=edges.Single(edge=>edge?["from"]?.ToString()==cell.From&&edge?["to"]?.ToString()==cell.LocalName)!;
+        var after=edges.Single(edge=>edge?["from"]?.ToString()==cell.LocalName&&edge?["to"]?.ToString()==cell.To)!;
         before["to"]=cell.To;edges.Remove(after);
-        nodes.Remove(nodes.Single(node=>node?["id"]?.ToString()==cell.Name));
+        nodes.Remove(nodes.Single(node=>node?["id"]?.ToString()==cell.LocalName));
     }
     static JsonObject CodeNode(string name,string file)=>new()
     {
         ["id"]=name,["kind"]="code",["control"]="next",["intent"]="Inserted code cell",
         ["implementation"]=file,["signature"]=new JsonObject{["args"]=new JsonArray(),["return"]="void"},["arguments"]=new JsonObject()
     };
+    // Admission and replay must publish exactly the same qualified edges.
+    // The boolean dispatch ports themselves stay owned by the condition.
+    static IEnumerable<(string Parent,string From,string To)> InsertedEdges(Slot slot)
+    {
+        yield return (slot.Parent,slot.From,slot.Name);
+        yield return (slot.Parent,slot.Name,slot.To);
+        if(!slot.IsCompound)yield break;
+        if(slot.Branch)
+        {
+            yield return (slot.Key,"yes","exit:return");
+            yield return (slot.Key,"no","exit:return");
+        }
+        else
+        {
+            yield return (slot.Key,"first","second");
+            yield return (slot.Key,"second","exit:return");
+        }
+    }
     static void Insert(JsonObject root,Slot slot)
     {
         var graph=GraphAt(root,slot.Parent);
@@ -520,7 +703,7 @@ internal sealed class BlueprintInsertion
         edges.RemoveAt(at);
         edges.Insert(at,new JsonObject{["from"]=slot.From,["to"]=slot.Name,["port"]="next"});
         edges.Insert(at+1,new JsonObject{["from"]=slot.Name,["to"]=slot.To,["port"]="next"});
-        JsonObject node=slot.Call?.DeepClone().AsObject()??slot.Set?.DeepClone().AsObject()??CodeNode(slot.Name,slot.File);
+        JsonObject node=slot.Local?.Node.DeepClone().AsObject()??slot.Call?.DeepClone().AsObject()??slot.Set?.DeepClone().AsObject()??CodeNode(slot.Name,slot.File);
         if(slot.KindConstant is { } kind)
         {
             node["intent"]="Kind member "+kind.Id;
@@ -555,8 +738,8 @@ internal sealed class BlueprintInsertion
         }
         nodes.Insert(nodes.IndexOf(source)+1,node);
     }
-    public long StructuralRevision(RevisionJournal journal)=>new[]{Relocation.Target}.Concat(slots.Keys).Concat(cells.Keys).Concat(bindings.Keys).Concat(LocalPresenceTargets()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
-        .Where(journal.Contains).Sum(target=>journal.Get(target).Version);
+    public long StructuralRevision(RevisionJournal journal)=>new[]{Relocation.Target}.Concat(slots.Keys).Concat(cells.Keys).Concat(bindings.Keys).Concat(retiredBindingTargets).Concat(LocalPresenceTargets()).Concat(bindings.Values.Where(binding=>binding.LocalId is not null).Select(binding=>LocalCreation(binding.LocalId!))).Concat(serialGroup is null?[]:new[]{serialGroup})
+        .Distinct().Where(journal.Contains).Sum(target=>journal.Get(target).Version);
     public IEnumerable<Slot> Slots(string objectId)=>ordered.Where(slot=>slot.Target.ObjectId==objectId);
     public IEnumerable<Slot> VisibleSlots(string objectId,RevisionJournal journal)=>Slots(objectId);
     public IEnumerable<Slot> Active(RevisionJournal journal)=>active;
@@ -585,10 +768,18 @@ internal sealed class BlueprintInsertion
             path=split<0?"":path[..split];
         }
     }
-    bool ParentPresent(Slot slot,Func<RevisionTarget,RevisionValue?> get)=>
-        Ancestors(slot.Parent).All(path=>compounds.TryGetValue(path,out var parent)&&get(PresenceTarget(parent))?.Value.GetBoolean()!=false);
-    IEnumerable<RevisionTarget> ParentBasis(Slot slot)=>Ancestors(slot.Parent).Select(path=>
-        new RevisionTarget(slot.Target.ObjectId,"cell:presence:"+path));
+    static string ParentOf(string key){int split=key.LastIndexOf('/');return split<0?"":key[..split];}
+    Cell? OriginalCompound(string key)=>cellsBySource.GetValueOrDefault(new(observed.ScopeId,"node:"+key)) is {OriginalCompound:true} cell?cell:null;
+    IEnumerable<RevisionTarget> OriginalSources(Cell cell)=>observed.Sources.Keys.Where(key=>key.StartsWith(cell.Name+"/",StringComparison.Ordinal))
+        .Order(StringComparer.Ordinal).Select(key=>new RevisionTarget(observed.ScopeId,"node:"+key));
+    bool ScopePresent(string scope,Func<RevisionTarget,RevisionValue?> get)=>
+        Ancestors(scope).All(path=>fixedPrivateCompounds.Contains(path)?
+            OriginalCompound(path) is not { } original||Present(original,get):
+            compounds.TryGetValue(path,out var parent)&&get(PresenceTarget(parent))?.Value.GetBoolean()!=false);
+    bool ParentPresent(Slot slot,Func<RevisionTarget,RevisionValue?> get)=>ScopePresent(slot.Parent,get);
+    IEnumerable<RevisionTarget> ParentBasis(string scope)=>Ancestors(scope).Where(path=>!fixedPrivateCompounds.Contains(path)||OriginalCompound(path) is not null)
+        .Select(path=>new RevisionTarget(observed.ScopeId,"cell:presence:"+path));
+    IEnumerable<RevisionTarget> ParentBasis(Slot slot)=>ParentBasis(slot.Parent);
     static bool Descendant(Slot child,Slot ancestor)=>child.Parent==ancestor.Key||
         child.Parent.StartsWith(ancestor.Key+"/",StringComparison.Ordinal);
     IEnumerable<Binding> OwnBindings(Slot slot)=>bindings.Values.Where(binding=>binding.Owner?.Key==slot.Key);
@@ -605,24 +796,35 @@ internal sealed class BlueprintInsertion
             priorOutputIndex.Add(binding.Target,outputs=ComputePriorOutputs(binding));
         return outputs;
     }
+    // A branch has two successors and a shared exit. Walk *backwards*
+    // from the consumer and stop at its arm's entry. Never infer dominance
+    // from node order, or offer values across arms / through a join.
+    static IEnumerable<JsonObject> SerialPrefix(JsonObject graph,string end,bool inclusive)
+    {
+        var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToDictionary(n=>n["id"]!.GetValue<string>(),StringComparer.Ordinal);
+        var incoming=graph["edges"]!.AsArray().OfType<JsonObject>().ToLookup(e=>e["to"]!.GetValue<string>(),StringComparer.Ordinal);
+        var path=new Stack<JsonObject>();
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        string entry=graph["entry"]!.GetValue<string>(),current=end;
+        if(inclusive)path.Push(nodes[current]);
+        while(current!=entry)
+        {
+            if(!seen.Add(current)||incoming[current].ToArray() is not [var edge])return [];
+            current=edge["from"]!.GetValue<string>();
+            if(!nodes.TryGetValue(current,out var producer))return [];
+            if(edge["port"]?.ToString()!="next")
+                return current==entry&&producer["control"]?.ToString()=="branch"&&edge["port"]?.ToString() is "true" or "false"?path:[];
+            path.Push(producer);
+        }
+        return path;
+    }
     string[] ComputePriorOutputs(Binding binding)
     {
         if(binding.LocalId is not null&&!binding.Alias)return [];
-        string parent=binding.Owner?.Parent??"";
-        var graph=GraphAt(expanded,parent);
-        var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToDictionary(node=>node["id"]!.GetValue<string>(),StringComparer.Ordinal);
-        var next=graph["edges"]!.AsArray().OfType<JsonObject>().ToDictionary(edge=>edge["from"]!.GetValue<string>(),edge=>edge["to"]!.GetValue<string>(),StringComparer.Ordinal);
-        string current=graph["entry"]!.GetValue<string>();
-        var seen=new HashSet<string>(StringComparer.Ordinal);
-        var candidates=new List<string>();
-        for(;nodes.TryGetValue(current,out var node)&&seen.Add(current);)
-        {
-            if(current==(binding.Owner?.Name??binding.ValueNode))return candidates.ToArray();
-            candidates.AddRange(NativeOutputs(node).Where(output=>output.Type==binding.ValueType).Select(output=>OutputKey(current,output.Name)));
-            if(!next.TryGetValue(current,out var successor))return [];
-            current=successor;
-        }
-        return binding.Owner is null&&current=="exit:return"?candidates.ToArray():[];
+        var graph=GraphAt(expanded,binding.Owner?.Parent??"");
+        return SerialPrefix(graph,binding.Owner?.Name??binding.ValueNode??"exit:return",false)
+            .SelectMany(node=>NativeOutputs(node).Where(output=>output.Type==binding.ValueType)
+                .Select(output=>OutputKey(node["id"]!.GetValue<string>(),output.Name))).ToArray();
     }
     Cell? Producer(Binding binding,string name)=>cellsBySource.GetValueOrDefault(new(binding.Target.ObjectId,
         "node:"+Qualified(binding.Owner?.Parent??"",OutputNode(name))));
@@ -687,12 +889,9 @@ internal sealed class BlueprintInsertion
     IEnumerable<SlotOutput> PotentialOutputs(Slot slot)
     {
         var graph=GraphAt(expanded,slot.Parent);
-        var nodes=graph["nodes"]!.AsArray().OfType<JsonObject>().ToDictionary(node=>node["id"]!.GetValue<string>(),StringComparer.Ordinal);
-        var links=graph["edges"]!.AsArray().OfType<JsonObject>().ToDictionary(edge=>edge["from"]!.GetValue<string>(),edge=>edge["to"]!.GetValue<string>(),StringComparer.Ordinal);
-        var result=new List<SlotOutput>();var seen=new HashSet<string>(StringComparer.Ordinal);
-        string current=graph["entry"]!.GetValue<string>();
-        while(nodes.TryGetValue(current,out var node)&&seen.Add(current))
+        foreach(var node in SerialPrefix(graph,slot.From,true))
         {
+            string current=node["id"]!.GetValue<string>();
             // Preserve the established insertion dependency boundary for
             // ordinary primitive returns: editing an already-created call
             // can bind these using PriorOutputs, but adding an unrelated
@@ -701,12 +900,8 @@ internal sealed class BlueprintInsertion
             // insertion inputs; mandatory original result storage is stable.
             foreach(var output in NativeOutputs(node).Where(output=>SupportsType(output.Type)&&
                 (output.IsOut||Nominal(output.Type)||SlotProducer(slot,current) is null)))
-                result.Add(new(OutputKey(current,output.Name),output.Type,Qualified(slot.Parent,current)+(output.Name=="return"?"":" · "+output.Name)));
-            if(current==slot.From)return result;
-            if(!links.TryGetValue(current,out var next))break;
-            current=next;
+                yield return new(OutputKey(current,output.Name),output.Type,Qualified(slot.Parent,current)+(output.Name=="return"?"":" · "+output.Name));
         }
-        return [];
     }
     Cell? SlotProducer(Slot slot,string name)=>cellsBySource.GetValueOrDefault(new(slot.Target.ObjectId,"node:"+Qualified(slot.Parent,OutputNode(name))));
     public SlotOutput[] SlotOutputs(Slot slot,RevisionJournal journal)=>PotentialOutputs(slot).Where(output=>
@@ -720,7 +915,15 @@ internal sealed class BlueprintInsertion
         ordered.Where(slot=>!contains(slot.Target)&&slot.Parent==inserted.Parent&&SlotProducerGuards(slot).Contains(cell.Presence))
             .Select(slot=>slot.Target):[];
 
-    bool BindingValid(Binding binding,JsonElement value)
+    // Expressions change one existing binding. Its producer, presence and local
+    // guards and the verifier for both expanded and visible graphs still apply.
+    internal static bool SupportsExpression(Binding binding)=>binding.LocalId is null&&!binding.Alias&&
+        binding.Mode is null&&Primitive(binding.ValueType);
+    bool BindingValid(Binding binding,JsonElement value)=>
+        ExactKeys(value,"binary")?SupportsExpression(binding)&&
+            FunctionCreation.CallLayout.EvaluateShape(value,binding.ValueType,p=>BindingLeaf(binding,p),0,out _)
+            :BindingLeaf(binding,value);
+    bool BindingLeaf(Binding binding,JsonElement value)
     {
         if(binding.LocalId is not null&&!binding.Alias)return ConstantValid(binding.ValueType,value);
         if(ConstantValid(binding.ValueType,value))return binding.Mode!="ref"&&!binding.Alias;
@@ -750,7 +953,7 @@ internal sealed class BlueprintInsertion
                 if(LocalPresent(binding,get))row![binding.Alias?"source":"initial"]=value;
                 else graph["locals"]!.AsArray().Remove(row);
             }
-            else if(binding.ValueNode is { } export)nodes[export]["arguments"]!["value"]=value;
+            else if(binding.ValueNode is { } export)nodes[export]["arguments"]![binding.ArgumentPort??"value"]=value;
             else if(binding.Owner is null)graph["exits"]!["return"]=value;
             else if(nodes.TryGetValue(binding.Owner.Key,out var owner))owner["arguments"]![binding.Name]=value;
         }
@@ -775,7 +978,7 @@ internal sealed class BlueprintInsertion
     }
 
     IEnumerable<RevisionTarget> SlotFields(Slot slot,Func<RevisionTarget,bool> contains)=>
-        contains(slot.Target)?new[]{slot.Target,PresenceTarget(slot)}.Concat((slot.IsKindValue?Array.Empty<RevisionTarget>():slot.Records.Select(record=>record.Target))).Concat(OwnBindings(slot).Select(binding=>binding.Target)):[slot.Target];
+        contains(slot.Target)?new[]{slot.Target,PresenceTarget(slot)}.Concat((slot.Generated?Array.Empty<RevisionTarget>():slot.Records.Select(record=>record.Target))).Concat(OwnBindings(slot).Select(binding=>binding.Target)):[slot.Target];
     public IReadOnlyList<RevisionTarget> Related(RevisionTarget target,Func<RevisionTarget,bool> contains)
     {
         if(target==serialGroup)return ordered.SelectMany(slot=>SlotFields(slot,contains))
@@ -784,30 +987,36 @@ internal sealed class BlueprintInsertion
             return new[]{local.Target}.Concat(bindings.Values.Where(other=>other.LocalId is null&&RootStorage(other)&&other.ValueType==local.ValueType).Select(other=>other.Target))
                 .Concat(ProducerGuards(local)).Distinct().ToArray();
         if(bindings.TryGetValue(target,out var binding))
-            return BindingGuards(binding).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
+            return BindingGuards(binding).Concat(binding.Owner?.IsCall==true?new[]{binding.Owner.Target}:[]).Concat(binding.Owner is null&&serialGroup is not null&&ProducerGuards(binding).Any()?new[]{serialGroup}:[])
                 .Concat(ProducerGuards(binding)).Concat(LocalGuards(binding)).Concat(LocalUsers(binding)).Distinct().ToArray();
         var group=serialGroup is null?Array.Empty<RevisionTarget>():new[]{serialGroup};
         if(slots.TryGetValue(target,out var slot))
-            return SlotGuards(slot).Concat(SlotProducerGuards(slot)).Concat(slot.Parent.Length==0?bindings.Values.Where(local=>local.LocalId is not null).SelectMany(local=>new[]{local.Target,LocalPresence(local.LocalId!)}):[]).Distinct().ToArray();
+            return SlotGuards(slot).Concat(slot.IsCall||slot.Local!=null?OwnBindings(slot).Select(b=>b.Target).Append(PresenceTarget(slot)):[]).Concat(SlotProducerGuards(slot)).Concat(slot.Parent.Length==0?bindings.Values.Where(local=>local.LocalId is not null).SelectMany(local=>new[]{local.Target,LocalPresence(local.LocalId!)}):[]).Distinct().ToArray();
         if(cells.TryGetValue(target,out var cell))
         {
             var own=cell.Inserted;
+            if(cell.OriginalCompound)
+                return ParentBasis(cell.Parent).Concat(OriginalSources(cell)).Concat(Incident(cell,contains))
+                    .Concat(cells.Values.Where(child=>child.Inserted is null&&child.Name.StartsWith(cell.Name+"/",StringComparison.Ordinal)).Select(child=>child.Presence))
+                    .Concat(ordered.Where(slot=>slot.Parent==cell.Name||slot.Parent.StartsWith(cell.Name+"/",StringComparison.Ordinal)).SelectMany(slot=>SlotFields(slot,contains))).Distinct().ToArray();
             if(own?.IsCompound==true)
                 return group.Concat(ParentBasis(own)).Concat(own.Records.Select(record=>record.Target)).Concat(Incident(cell,contains))
                     .Concat(ordered.Where(child=>Descendant(child,own)).SelectMany(child=>SlotFields(child,contains))).Distinct().ToArray();
-            return group.Concat(own is null?[]:ParentBasis(own)).Concat((own?.IsCall==true||own?.IsSet==true)?OwnBindings(own).Select(binding=>binding.Target):own?.IsKindValue==true?[]:new[]{cell.Source})
+            return group.Concat(own is null?ParentBasis(cell.Parent):ParentBasis(own)).Concat((own?.IsCall==true||own?.IsSet==true||own?.Local!=null)?OwnBindings(own).Select(binding=>binding.Target):own?.IsKindValue==true?[]:new[]{cell.Source})
                 .Concat(PotentialDependents(cell)).Concat(PotentialInsertionDependents(cell,contains)).Concat(Incident(cell,contains)).Distinct().ToArray();
         }
         if(cellsBySource.TryGetValue(target,out cell))
-            return group.Concat(cell.Inserted is null?[]:ParentBasis(cell.Inserted)).Append(cell.Presence).Distinct().ToArray();
+            return group.Concat(cell.Inserted is null?ParentBasis(cell.Parent):ParentBasis(cell.Inserted)).Append(cell.Presence).Distinct().ToArray();
         if(initialChildren.TryGetValue(target,out var root)&&compounds.ContainsKey(root.Key))
             return group.Concat(ParentBasis(root)).Append(PresenceTarget(root)).Distinct().ToArray();
+        if(PrivateStructure&&target.FieldId.StartsWith("node:",StringComparison.Ordinal)&&observed.Sources.ContainsKey(target.FieldId[5..]))
+            return ParentBasis(ParentOf(target.FieldId[5..])).ToArray();
         return [];
     }
     bool Available(RevisionTarget target,Func<RevisionTarget,RevisionValue?> get,bool replay=false)
     {
         bool Has(RevisionTarget key)=>get(key) is not null;
-        if(target==Relocation.Target)return true;
+        if(target==Relocation.Target)return SupportsRelocation;
         if(Relocation.IsCopy(target))return Relocation.CopyVisible(target);
         if(Relocation.Active&&RelocationStructural(target))return false;
         if(target==serialGroup)return HasPresentCell(get);
@@ -817,19 +1026,23 @@ internal sealed class BlueprintInsertion
             GroupPresent(get)&&ParentPresent(binding.Owner,get)&&get(PresenceTarget(binding.Owner))?.Value.GetBoolean()!=false);
         if(slots.TryGetValue(target,out var slot))
         {
+            if(slot.IsCall||slot.Local!=null)return get(target) is { } saved&&CanRelink(slot,saved.Value)&&GroupPresent(get)&&
+                ParentPresent(slot,get)&&get(PresenceTarget(slot))?.Value.GetBoolean()!=false;
             if(!GroupPresent(get)||!ParentPresent(slot,get)||Has(target)||nodeCount>=256||!edges.Contains((slot.Parent,slot.From,slot.To)))return false;
             bool legacyTail=replay&&serial is not null&&slot.Parent.Length==0&&slot.To=="exit:return";
             return legacyTail||Endpoints(slot).All(cell=>Present(cell,get));
         }
         if(cells.TryGetValue(target,out var cell))
-            return GroupPresent(get)&&(cell.Inserted is null||ParentPresent(cell.Inserted,get))&&Exists(cell,Has)&&
-                (cell.Inserted?.IsSet==true||cell.Inserted?.IsCall==true||cell.Inserted?.IsKindValue==true?true:cell.Inserted?.IsCompound==true?cell.Inserted.Records.All(record=>Has(record.Target)):Has(cell.Source))&&
+            return cell.Inserted?.Local?.Retired!=true&&GroupPresent(get)&&ScopePresent(cell.Inserted?.Parent??cell.Parent,get)&&Exists(cell,Has)&&
+                (cell.OriginalCompound?OriginalSources(cell).All(Has):cell.Inserted?.IsSet==true||cell.Inserted?.IsCall==true||cell.Inserted?.Generated==true?true:cell.Inserted?.IsCompound==true?cell.Inserted.Records.All(record=>Has(record.Target)):Has(cell.Source))&&
                 (cell.Inserted is not null||Incident(cell,Has).All(key=>!Has(key)));
         if(cellsBySource.TryGetValue(target,out cell))
-            return GroupPresent(get)&&(cell.Inserted is null||ParentPresent(cell.Inserted,get))&&Exists(cell,Has)&&Present(cell,get)&&
-                cell.Inserted?.IsCompound!=true&&cell.Inserted?.IsCall!=true&&cell.Inserted?.IsSet!=true&&cell.Inserted?.IsKindValue!=true;
+            return GroupPresent(get)&&ScopePresent(cell.Inserted?.Parent??cell.Parent,get)&&Exists(cell,Has)&&Present(cell,get)&&
+                !cell.IsCompound&&cell.Inserted?.IsCall!=true&&cell.Inserted?.IsSet!=true&&cell.Inserted?.Generated!=true;
         if(initialChildren.TryGetValue(target,out var parent))
             return GroupPresent(get)&&compounds.ContainsKey(parent.Key)&&ParentPresent(parent,get)&&Has(target)&&get(PresenceTarget(parent))?.Value.GetBoolean()!=false;
+        if(PrivateStructure&&target.FieldId.StartsWith("node:",StringComparison.Ordinal)&&observed.Sources.ContainsKey(target.FieldId[5..]))
+            return ScopePresent(ParentOf(target.FieldId[5..]),get);
         return true;
     }
     public bool Available(RevisionTarget target,RevisionJournal journal)=>Available(target,key=>journal.Contains(key)?journal.Get(key):null);
@@ -842,20 +1055,20 @@ internal sealed class BlueprintInsertion
         (Primitive(signature.Return)||signature.Return=="void"||catalog?.SupportsBinding(signature.Return)==true&&catalog.Accessible(signature.Return,feature.Id))&&!BlueprintAsync.Has(feature)&&!BlueprintExecutionBranches.Has(feature)&&
         feature.Provides.Count==1&&feature.Provides.ContainsKey(feature.Id);
     public sealed record CallParameter(string Name,string Type,string? Owner=null,string? Mode=null);
-    public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null,string? Signature=null,CallParameter[]? Outputs=null);
-    public CallChoice[] CallChoices(Func<string,bool> permit)
+    public sealed record CallChoice(string Id,CallParameter[] Inputs,string Returns,string? ReturnOwner=null,string? Signature=null,CallParameter[]? Outputs=null,bool Forward=false);
+    bool SupportsForward=>FeatureBlueprint.SupportsMethods(expanded["profile"]?.ToString())&&expanded["profile"]?.ToString()!=BlueprintAsync.Profile;
+    public CallChoice? CallChoiceFor(string id,Func<string,bool> permit)
     {
-        string caller=new Parser(observed.FeatureSource,"<caller>").ParseElement().Id;
-        return observed.CallContracts?.Where(pair=>permit(pair.Key)&&pair.Key!=caller&&
-            new Parser(pair.Value,"<callee>").ParseElement().Signature is { } signature&&
-            signature.Args.All(arg=>arg.Mode is null||SupportsModes(arg.Mode))&&
-            signature.Args.Select(arg=>arg.Type).Append(signature.Return).All(type=>nominal?.TypeOwner(type) is not { } id||permit(id)))
-        .OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>
-        {
-            var signature=new Parser(pair.Value,"<callee>").ParseElement().Signature!;
-            return new CallChoice(pair.Key,signature.Args.Where(arg=>!arg.IsOut).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type),arg.Mode)).ToArray(),signature.Return,nominal?.TypeOwner(signature.Return),Outputs:FeatureBlueprint.FeatureOutputs(signature).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type),arg.Mode)).ToArray());
-        }).ToArray()??[];
+        if(observed.VariantProof&&!observed.SharedVariant||!PrivateCall(id)||!permit(id)||observed.CallContracts?.TryGetValue(id,out var source)!=true||
+            id==new Parser(observed.FeatureSource,"<caller>").ParseElement().Id||
+            new Parser(source!,"<callee>").ParseElement().Signature is not { } signature||
+            !signature.Args.All(arg=>arg.Mode is null||SupportsModes(arg.Mode))||
+            !signature.Args.Select(arg=>arg.Type).Append(signature.Return).All(type=>nominal?.TypeOwner(type) is not { } owner||permit(owner)))return null;
+        return new CallChoice(id,signature.Args.Where(arg=>!arg.IsOut).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type),arg.Mode)).ToArray(),signature.Return,nominal?.TypeOwner(signature.Return),
+            Outputs:FeatureBlueprint.FeatureOutputs(signature).Select(arg=>new CallParameter(arg.Name,arg.Type,nominal?.TypeOwner(arg.Type),arg.Mode)).ToArray(),Forward:SupportsForward);
     }
+    public CallChoice[] CallChoices(Func<string,bool> permit)=>observed.VariantProof&&!observed.SharedVariant?[]:
+        observed.CallContracts?.Keys.Order(StringComparer.Ordinal).Select(id=>CallChoiceFor(id,permit)).OfType<CallChoice>().ToArray()??[];
     bool SupportsModes(string? mode)
     {
         var profile=expanded["profile"]?.ToString();
@@ -894,13 +1107,18 @@ internal sealed class BlueprintInsertion
     }
     public static bool IsCallValue(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("kind",out var kind)&&
         kind.ValueKind==JsonValueKind.String&&kind.GetString()=="call";
+    internal static bool AuthoredAfter(JsonElement value)=>IsCallValue(value)&&value.TryGetProperty("after",out _);
     JsonObject? CallNode(Slot slot,JsonElement value)
     {
-        if(!IsCallValue(value)||!(ExactKeys(value,"kind","feature","arguments")||ExactKeys(value,"kind","feature","arguments","signature"))||value.GetProperty("feature").ValueKind!=JsonValueKind.String||
-            observed.CallContracts is null||!observed.CallContracts.TryGetValue(value.GetProperty("feature").GetString()!,out var source))return null;
-        var feature=new Parser(source,"<callee>").ParseElement();
+        if(observed.VariantProof&&!observed.SharedVariant||!IsCallValue(value)||!(ExactKeys(value,"kind","feature","arguments")||ExactKeys(value,"kind","feature","arguments","signature")||
+            ExactKeys(value,"kind","feature","arguments","forward")||ExactKeys(value,"kind","feature","arguments","signature","forward")||
+            ExactKeys(value,"kind","feature","arguments","signature","forward","after"))||value.GetProperty("feature").ValueKind!=JsonValueKind.String||
+            observed.CallContracts is null||!PrivateCall(value.GetProperty("feature").GetString()!)||!observed.CallContracts.TryGetValue(value.GetProperty("feature").GetString()!,out var source))return null;
+        var feature=new Parser(source!,"<callee>").ParseElement();
         if(feature.Id==new Parser(observed.FeatureSource,"<caller>").ParseElement().Id||!EligibleCall(feature,nominal))return null;
         var signature=feature.Signature!;
+        bool forward=value.TryGetProperty("forward",out var wrapper);
+        if(forward&&(!SupportsForward||wrapper.ValueKind!=JsonValueKind.True))return null;
         if(signature.Args.Any(arg=>!SupportsModes(arg.Mode)))return null;
         if(value.TryGetProperty("signature",out var expected)&&(expected.ValueKind!=JsonValueKind.String||expected.GetString()!=signature.Format()))return null;
         var args=value.GetProperty("arguments");
@@ -922,11 +1140,29 @@ internal sealed class BlueprintInsertion
                 !CallerInputs().Any(input=>input.Name==binding.GetProperty("input").GetString()&&input.Type==arg.Type))return null;
             bindings[arg.Name]=JsonNode.Parse(binding.GetRawText());
         }
-        return new JsonObject
+        var node=new JsonObject
         {
             ["id"]=slot.Name,["kind"]="call",["control"]="next",["intent"]="Call "+feature.Id,["feature"]=feature.Id,
             ["signature"]=FeatureBlueprint.SignatureDocument(signature),["arguments"]=bindings
         };
+        if(forward)
+        {
+            // Ordinary insertion retains the native default. Only an
+            // exact confirmed contract-migration receipt can supply an
+            // explicitly re-applied bounded After body/helper region.
+            JsonObject prepared;
+            if(value.TryGetProperty("after",out var authored))
+            {
+                if(!ExactKeys(authored,"source","helpers")||authored.GetProperty("source").ValueKind!=JsonValueKind.String||
+                    authored.GetProperty("helpers").ValueKind!=JsonValueKind.String||
+                    !ClosedContractProof.ExplicitAfterBody(feature,authored.GetProperty("source").GetString()!,authored.GetProperty("helpers").GetString()!))return null;
+                prepared=BlueprintCallAfter.Prepare(feature,source:authored.GetProperty("source").GetString(),helpers:authored.GetProperty("helpers").GetString()!);
+            }
+            else prepared=BlueprintCallAfter.Prepare(feature);
+            node["postCall"]=new JsonObject{["contractHash"]=prepared["contractHash"]!.DeepClone(),
+                ["source"]=prepared["source"]!.DeepClone(),["helpers"]=prepared["helpers"]!.DeepClone()};
+        }
+        return node;
     }
 
     public static bool IsKindValue(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("kind",out var kind)&&
@@ -974,17 +1210,18 @@ internal sealed class BlueprintInsertion
         if(children.Any(child=>child.ValueKind!=JsonValueKind.String||!AuthoredSourceTarget.Valid(child.GetString()!)))return null;
         return children.Select((child,index)=>child.GetString()!.Length==0?(BranchValue(value)&&index==0?"return false;":"return;"):child.GetString()!).ToArray();
     }
+    bool PrivateOriginalLeaf(RevisionTarget target)=>PrivateStructure&&target.ObjectId==observed.ScopeId&&target.FieldId.StartsWith("node:",StringComparison.Ordinal)&&observed.Sources.ContainsKey(target.FieldId[5..]);
     public bool Valid(RevisionTarget target,JsonElement value)=>target==Relocation.Target||Relocation.CopyCandidate(target)?Relocation.Valid(target,value):
         IsLocalCreation(target)?LocalDeclaration(target,value) is not null:
         IsLocalPresence(target)?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         bindings.TryGetValue(target,out var binding)?BindingValid(binding,value):
         (target==serialGroup||cells.ContainsKey(target))?value.ValueKind is JsonValueKind.True or JsonValueKind.False:
         slots.TryGetValue(target,out var slot)?value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!)||
-            slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null||SetNode(slot,value) is not null||ReadKind(value) is not null:
-        (cellsBySource.ContainsKey(target)||initialChildren.ContainsKey(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
+            LocalShape(value)||slot.AllowsCompound&&CompoundText(value) is not null||CallNode(slot,value) is not null||SetNode(slot,value) is not null||ReadKind(value) is not null:
+        (cellsBySource.ContainsKey(target)||initialChildren.ContainsKey(target)||PrivateOriginalLeaf(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,RevisionJournal journal,Func<string,bool> reserved)
     {
-        if(!Valid(target,value)||!Available(target,journal))return null;
+        if(!Valid(target,value)||!Available(target,journal)||AuthoredAfter(value))return null;
         if(target==Relocation.Target)return RelocationAllowed(journal)?Relocation.Plan(value,key=>journal.Contains(key)?journal.Get(key):null,reserved):null;
         RevisionValue? Get(RevisionTarget key)=>journal.Contains(key)?journal.Get(key):null;
         if(IsLocalCreation(target))return LocalDeclaration(target,value) is { } declaration&&VerifyLocalCreation(declaration,Get)?[new(target,0,value)]:null;
@@ -1006,6 +1243,13 @@ internal sealed class BlueprintInsertion
         }
         if(slots.TryGetValue(target,out var slot))
         {
+            if(LocalValue(value)||slot.Local!=null)
+                return ResolveLocal(slot,value,Get)!=null?[new(target,Get(target)?.Version??0,value)]:null;
+            if(slot.IsCall)
+            {
+                var change=new RevisionChange(target,journal.Get(target).Version,value);
+                return PrepareRelink(slot,change,Get) is not null?[change]:null;
+            }
             if(ReadKind(value) is { } kind)
                 return ProveKind(slot,kind) is not null?[new(target,0,value)]:null;
             if((CallNode(slot,value)??SetNode(slot,value)) is { } call)
@@ -1030,33 +1274,110 @@ internal sealed class BlueprintInsertion
         {
             var prior=Presence(cell,journal);
             var change=new RevisionChange(target,prior.Version,value);
+            if(RemoveLocalResult(cell,change,Get) is { } inverse)return inverse;
             return value.GetBoolean()!=prior.Value.GetBoolean()&&VerifyPresenceChange(change,Get)?[change]:null;
         }
         return null;
     }
-    internal sealed record CallMigration(JsonObject Graph,IReadOnlyDictionary<RevisionTarget,Slot> Slots);
-    internal CallMigration? PrepareCallMigration(IEnumerable<RevisionChange> changes,Func<RevisionTarget,RevisionValue?> get)
+    // An installed call keeps its node, edge, argument targets and consumers.
+    // Relinking changes just the reference. Dynamic contract migrations and
+    // forwarding bodies keep their own dedicated proof and journal paths.
+    readonly Dictionary<RevisionTarget,string> priorFeature=new();
+    (Guid Commit,CallMigration Migration,string Previous)? pendingRelink;
+    internal string? PreviousFeature(RevisionTarget target)=>priorFeature.GetValueOrDefault(target);
+    internal bool CanRelink(Slot slot,JsonElement value)=>slot.Local!=null&&LocalValue(value)||slot.IsCall&&!PrivateStructure&&!observed.ScopedProviderProof&&
+        !observed.VariantProof&&slot.Call!["postCall"] is null&&IsCallValue(value)&&ExactKeys(value,"kind","feature","arguments");
+    CallMigration? PrepareRelink(Slot slot,RevisionChange change,Func<RevisionTarget,RevisionValue?> get)
     {
+        if(get(slot.Target) is not { } old||old.Version!=change.BaseVersion||!Available(slot.Target,get)||
+            !CanRelink(slot,change.Value)||CallNode(slot,change.Value) is not { } call||
+            old.Value.GetProperty("feature").GetString()==change.Value.GetProperty("feature").GetString()||
+            !JsonElement.DeepEquals(old.Value.GetProperty("arguments"),change.Value.GetProperty("arguments"))||
+            !JsonNode.DeepEquals(slot.Call!["signature"],call["signature"]))return null;
+        var migration=PrepareCallMigration([change],get,null,relink:true);
+        return migration is {Removed.Count:0}&&migration.Bindings.Count==OwnBindings(slot).Count()?migration:null;
+    }
+    internal sealed record CallMigration(JsonObject Graph,IReadOnlyDictionary<RevisionTarget,Slot> Slots,IReadOnlyDictionary<RevisionTarget,Binding> Bindings,IReadOnlyDictionary<RevisionTarget,Binding> Removed);
+    internal Binding[] CallBindings(RevisionTarget marker)=>slots.TryGetValue(marker,out var slot)?OwnBindings(slot).ToArray():[];
+    // Read only the exact installed binding index of the affected graph;
+    // archived calls remain in the index and are verified on migration.
+    internal Binding[] ReturnConsumers(RevisionTarget marker,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(!slots.TryGetValue(marker,out var slot)||!slot.IsCall)return [];
+        return bindings.Values.Where(binding=>ReadOutputKey(get(binding.Target)?.Value??binding.Initial)==slot.Name&&
+            Producer(binding,slot.Name)?.Presence==PresenceTarget(slot)).OrderBy(binding=>binding.Target.FieldId,StringComparer.Ordinal).ToArray();
+    }
+    internal JsonElement? ReturnCorrespondence(RevisionTarget marker,Binding binding,string output)
+    {
+        if(!slots.TryGetValue(marker,out var slot)||!slot.IsCall||slot.Call?["postCall"] is not null||
+            binding.Mode is not null||binding.LocalId is not null||binding.ValueNode is not null||
+            !NativeOutputs(slot.Call!).Any(pin=>pin.IsOut&&pin.Name==output&&pin.Type==binding.ValueType))return null;
+        return JsonSerializer.SerializeToElement(new{node=slot.Name,output});
+    }
+
+    internal CallMigration? PrepareCallMigration(IEnumerable<RevisionChange> changes,Func<RevisionTarget,RevisionValue?> get,(string Old,string New)? rename,IReadOnlyDictionary<RevisionTarget,Binding>? restore=null,
+        IReadOnlyDictionary<RevisionTarget,RevisionChange>? returnBindings=null,bool relink=false)
+    {
+        var before=new Dictionary<RevisionTarget,Binding>();
+        var created=new List<RevisionTarget>();
         try
         {
             var candidate=expanded.DeepClone().AsObject();var replacement=new Dictionary<RevisionTarget,Slot>();
+            var replacements=new Dictionary<RevisionTarget,Binding>();var removed=new Dictionary<RevisionTarget,Binding>();
             foreach(var change in changes)
             {
                 if(!slots.TryGetValue(change.Target,out var slot)||!slot.IsCall||CallNode(slot,change.Value) is not { } call)return null;
-                replacement.Add(slot.Target,slot with{Call=call});
+                var updated=slot with{Call=call};
+                replacement.Add(slot.Target,updated);
                 var node=BlueprintTree.Nodes(candidate).Single(row=>row.Key==slot.Key).Node;
-                // Only the native signature changes: identity, control,
-                // edges, all named bindings and authored bodies stay fixed.
+                if(relink)
+                {
+                    if(!JsonNode.DeepEquals(node["feature"],slot.Call!["feature"])||
+                        !JsonNode.DeepEquals(node["signature"],call["signature"]))return null;
+                    node["feature"]=call["feature"]!.DeepClone();
+                    node["intent"]=call["intent"]!.DeepClone();
+                }
                 node["signature"]=call["signature"]!.DeepClone();
+                node["arguments"]=call["arguments"]!.DeepClone();
+                if((node["postCall"] is not null)!=(call["postCall"] is not null)||!JsonNode.DeepEquals(node["postCall"],slot.Call!["postCall"]))return null;
+                if(call["postCall"] is { } forwarding)node["postCall"]=forwarding.DeepClone();
+                foreach(var binding in OwnBindings(slot))
+                {
+                    string name=rename is { } names&&binding.Name==names.Old?names.New:binding.Name;
+                    // The stable journal target is unchanged, even if the
+                    // native parameter's display name has changed.
+                    if(call["signature"]!["args"]!.AsArray().Any(arg=>arg!["name"]!.ToString()==name&&arg["type"]!.ToString()==binding.ValueType&&arg["mode"]?.ToString()==binding.Mode))
+                        replacements.Add(binding.Target,binding with{Owner=updated,Name=name});
+                    else removed.Add(binding.Target,binding);
+                }
+                foreach(var arg in call["signature"]!["args"]!.AsArray().Where(arg=>arg?["mode"]?.ToString()!="out"))
+                {
+                    string name=arg!["name"]!.ToString(),type=arg["type"]!.ToString();string? mode=arg["mode"]?.ToString();
+                    if(replacements.Values.Any(binding=>binding.Owner?.Key==slot.Key&&binding.Name==name))continue;
+                    var archived=restore?.Values.SingleOrDefault(binding=>binding.Owner?.Target==slot.Target&&binding.Name==name&&binding.ValueType==type&&binding.Mode==mode);
+                    var key=archived?.Target??new RevisionTarget(slot.Target.ObjectId,"arg:"+slot.Key+":"+name+":migration:"+checked(change.BaseVersion+1));
+                    if(bindings.ContainsKey(key))return null;
+                    replacements.Add(key,archived is null?new Binding(key,updated,name,type,JsonSerializer.SerializeToElement(call["arguments"]![name]),mode):archived with{Owner=updated});
+                }
+            }
+            // All variants use the prospective binding mapping while lowering.
+            // Restore the live mapping on every path, before durable append.
+            foreach(var (key,binding) in removed){before.Add(key,binding);bindings.Remove(key);}
+            foreach(var (key,binding) in replacements)
+            {
+                if(bindings.TryGetValue(key,out var prior))before.Add(key,prior);else created.Add(key);
+                bindings[key]=binding;
             }
             var variants=active.Select(slot=>replacement.GetValueOrDefault(slot.Target,slot)).ToArray();
             var verifier=Verifier(variants);
-            _=verifier.Lower(ApplyBindings(candidate.DeepClone().AsObject(),get));
-            if(compound is not null)_=verifier.Lower(ApplyBindings(WithoutOriginalCompound(variants),get));
-            _=verifier.Lower(ProjectView(candidate,CompoundPresent(get),get,variants));
-            return new(candidate,replacement);
+            RevisionValue? Changed(RevisionTarget target)=>returnBindings?.TryGetValue(target,out var change)==true?new(change.BaseVersion+1,change.Value):get(target);
+            _=verifier.Lower(ApplyBindings(candidate.DeepClone().AsObject(),Changed));
+            if(compound is not null)_=verifier.Lower(ApplyBindings(WithoutOriginalCompound(variants),Changed));
+            _=verifier.Lower(ProjectView(candidate,CompoundPresent(Changed),Changed,variants));
+            return new(candidate,replacement,replacements,removed);
         }
         catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return null;}
+        finally{foreach(var target in created)bindings.Remove(target);foreach(var (target,binding) in before)bindings[target]=binding;}
     }
     internal void ApplyCallMigration(CallMigration migration)
     {
@@ -1070,20 +1391,25 @@ internal sealed class BlueprintInsertion
             var presence=PresenceTarget(slot);
             var cell=cells[presence] with{Inserted=slot};
             cells[presence]=cell;cellsBySource[cell.Source]=cell;
-            foreach(var binding in OwnBindings(slot).ToArray())bindings[binding.Target]=binding with{Owner=slot};
         }
+        foreach(var target in migration.Removed.Keys){bindings.Remove(target);retiredBindingTargets.Add(target);}
+        foreach(var (target,binding) in migration.Bindings){bindings[target]=binding;retiredBindingTargets.Remove(target);}
         priorOutputIndex.Clear();dependentIndex.Clear();
     }
+    internal IEnumerable<RevisionTarget> MigrationBindingDependencies(Binding binding)=>
+        new[]{binding.Target}.Concat(BindingGuards(binding)).Concat(ProducerGuards(binding)).Concat(LocalGuards(binding));
     public RevisionTarget[] MigrationDependencies(RevisionTarget marker)
     {
         if(!slots.TryGetValue(marker,out var slot)||!slot.IsCall)return [];
-        return [marker,PresenceTarget(slot),..ParentBasis(slot),..OwnBindings(slot).Select(binding=>binding.Target)];
+        return [marker,PresenceTarget(slot),..ParentBasis(slot),..OwnBindings(slot).SelectMany(MigrationBindingDependencies),
+            ..SlotProducerGuards(slot),..(slot.Parent.Length==0?bindings.Values.Where(local=>local.LocalId is not null).SelectMany(local=>new[]{local.Target,LocalPresence(local.LocalId!)}):[]),
+            ..PotentialDependents(cells[PresenceTarget(slot)]).SelectMany(key=>MigrationBindingDependencies(bindings[key]))];
     }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state,Func<string,bool> reserved)
     {
-        prepared=null;preparedLocal=null;
+        prepared=null;preparedLocal=null;pendingRelink=null;pendingDocumentLink=null;
         RevisionValue? Get(RevisionTarget target)=>state.TryGetValue(target,out var value)?value:null;
-        if(commit.Changes.Any(change=>change.Target==Relocation.Target))return Relocation.ValidateCommit(commit,Get,reserved);
+        if(commit.Changes.Any(change=>change.Target==Relocation.Target))return SupportsRelocation&&Relocation.ValidateCommit(commit,Get,reserved);
         if(commit.Changes.Any(change=>Relocation.CopyCandidate(change.Target)&&!observed.Sources.ContainsKey(change.Target.FieldId[5..])&&!active.SelectMany(slot=>slot.Records).Any(record=>record.Target==change.Target)&&(!Relocation.IsCopy(change.Target)||!Relocation.CopyVisible(change.Target))))return false;
         if(Relocation.Active&&commit.Changes.Any(change=>RelocationStructural(change.Target)))return false;
         if(commit.Changes.Any(change=>IsLocalCreation(change.Target)||IsLocalPresence(change.Target)))
@@ -1096,6 +1422,13 @@ internal sealed class BlueprintInsertion
             }
             return change.Value.GetBoolean()!=(Get(change.Target)?.Value.GetBoolean()??true)&&VerifyLocalPresence(change,Get);
         }
+        // BlueprintScopeIndex has already proved the exact append or
+        // inverse. Validate the graph against that same candidate catalog.
+        var paired=commit.Changes is [_,var second]&&documentSignatures.Any(g=>g.Target==second.Target);
+        if(paired&&cells.ContainsKey(commit.Changes[0].Target))return true;
+        if(commit.Changes is [var presence,var output]&&cells.TryGetValue(presence.Target,out var localCell)&&localCell.Inserted?.Local!=null)
+            return commit.WorkerOrigin is null&&RemoveLocalResult(localCell,presence,Get) is [_,var inverse]&&inverse.Target==output.Target&&
+                inverse.BaseVersion==output.BaseVersion&&JsonElement.DeepEquals(inverse.Value,output.Value);
         var bound=commit.Changes.Where(change=>bindings.ContainsKey(change.Target)).ToArray();
         if(bound.Length!=0)
         {
@@ -1109,11 +1442,31 @@ internal sealed class BlueprintInsertion
         var markers=commit.Changes.Where(change=>slots.ContainsKey(change.Target)).ToArray();
         if(markers.Length!=0)
         {
+            if(markers is [var localLink]&&slots[localLink.Target].Local is { } current)
+            {
+                var previous=slots[localLink.Target];
+                if(commit.WorkerOrigin!=null||commit.Changes.Length!=1||!Available(localLink.Target,Get)||
+                    ResolveLocal(previous,localLink.Value,Get) is not { } updated)return false;
+                pendingDocumentLink=(commit.Id,updated,"$local:"+current.Id);return true;
+            }
+            if(markers is [var link]&&slots[link.Target] is {IsCall:true} installed)
+            {
+                if(commit.Changes.Length!=1||PrepareRelink(installed,link,Get) is not { } migration)return false;
+                pendingRelink=(commit.Id,migration,installed.Call!["feature"]!.ToString());
+                return true;
+            }
             if(!(markers is [var marker]&&slots.TryGetValue(marker.Target,out var slot)&&Available(marker.Target,Get,replay:true)&&
-                commit.Changes[0]==marker&&marker.BaseVersion==0&&!state.ContainsKey(marker.Target)&&Valid(marker.Target,marker.Value)))return false;
+                commit.Changes[0]==marker&&marker.BaseVersion==0&&!state.ContainsKey(marker.Target)&&Valid(marker.Target,marker.Value)&&!AuthoredAfter(marker.Value)))return false;
             try
             {
-                if(ReadKind(marker.Value) is { } kind)
+                if(LocalValue(marker.Value))
+                {
+                    RevisionValue? Candidate(RevisionTarget key)=>paired&&key==commit.Changes[1].Target?
+                        new(commit.Changes[1].BaseVersion+1,commit.Changes[1].Value):Get(key);
+                    if(commit.WorkerOrigin!=null||!paired&&commit.Changes.Length!=1||ResolveLocal(slot,marker.Value,Candidate) is not { } invocation)return false;
+                    slot=invocation;
+                }
+                else if(ReadKind(marker.Value) is { } kind)
                 {
                     if(commit.Changes.Length!=1||ProveKind(slot,kind) is not { } variant)return false;
                     slot=variant;
@@ -1140,9 +1493,7 @@ internal sealed class BlueprintInsertion
                 VerifyGraph(candidate,active.Append(slot));
                 _=Verifier(active.Append(slot)).Lower(ProjectView(candidate,CompoundPresent(Get),Get,active.Append(slot)));
                 var next=new List<Slot>();
-                var newEdges=new List<(string Parent,string From,string To)>{(slot.Parent,slot.From,slot.Name),(slot.Parent,slot.Name,slot.To)};
-                if(slot.IsCompound&&!slot.Branch){newEdges.Add((slot.Key,"first","second"));newEdges.Add((slot.Key,"second","exit:return"));}
-                foreach(var edge in newEdges)
+                foreach(var edge in InsertedEdges(slot))
                 {
                     var proposed=MakeSlot(slot.Target.ObjectId,graphDir,edge.From,edge.To,edge.Parent);
                     var admitted=ProveSlot(candidate,proposed,[slot],path=>reserved(path)||next.Any(item=>item.Path.Equals(path,StringComparison.OrdinalIgnoreCase))||
@@ -1161,28 +1512,35 @@ internal sealed class BlueprintInsertion
                 change.Value.GetBoolean()!=Present(cells[change.Target],Get)&&VerifyPresenceChange(change,Get);
         if(compound is not null&&commit.Changes.FirstOrDefault(change=>change.Target==new RevisionTarget(compound.ObjectId,compound.TargetCell)) is { } group)
             if(!VerifyPresenceChange(group,Get))return false;
-        return commit.Changes.All(change=>!cellsBySource.ContainsKey(change.Target)&&!initialChildren.ContainsKey(change.Target)||
+        return commit.Changes.All(change=>!cellsBySource.ContainsKey(change.Target)&&!initialChildren.ContainsKey(change.Target)&&!PrivateOriginalLeaf(change.Target)||
             state.ContainsKey(change.Target)&&Available(change.Target,Get)&&Valid(change.Target,change.Value));
     }
     public string[] ObserveApplied(RevisionCommit commit)
     {
+        ObserveDocumentCall(commit);
         if(commit.Changes[0].Target==Relocation.Target)return Relocation.ObserveApplied(commit);
         if(preparedLocal is { } local&&local.Commit==commit.Id)
         {preparedLocal=null;AddLocal(expanded,local.Declaration);InstallLocal(local.Declaration);priorOutputIndex.Clear();dependentIndex.Clear();return [];}
+        if(pendingRelink is { } link&&link.Commit==commit.Id)
+        {
+            pendingRelink=null;
+            ApplyCallMigration(link.Migration);
+            priorFeature[commit.Changes[0].Target]=link.Previous;
+            return [];
+        }
         if(prepared is not { } accepted||accepted.Commit!=commit.Id)return [];
         prepared=null;expanded=accepted.Graph;priorOutputIndex.Clear();dependentIndex.Clear();active.Add(accepted.Slot);nodeCount+=accepted.Slot.IsCompound?accepted.Slot.Records.Length+1:1;
         var slot=accepted.Slot;
         edges.Remove((slot.Parent,slot.From,slot.To));
-        edges.Add((slot.Parent,slot.From,slot.Name));edges.Add((slot.Parent,slot.Name,slot.To));
-        if(slot.IsCompound||slot.IsCall||slot.IsKindValue||slot.IsSet)
+        edges.UnionWith(InsertedEdges(slot));
+        if(slot.IsCompound||slot.IsCall||slot.Generated||slot.IsSet)
         {
             if(slot.IsCompound)compounds.Add(slot.Key,slot);
             slots[slot.Target]=slot;
             ordered[ordered.FindIndex(row=>row.Target==slot.Target)]=slot;
             var cell=cells[PresenceTarget(slot)] with {Inserted=slot};
             cells[cell.Presence]=cell;cellsBySource[cell.Source]=cell;
-            if(slot.IsCompound&&!slot.Branch){edges.Add((slot.Key,"first","second"));edges.Add((slot.Key,"second","exit:return"));}
-            if((slot.Call??slot.Set) is { } call)
+            if((slot.Call??slot.Set??slot.Local?.Node) is { } call)
                 foreach(var arg in call["signature"]!["args"]!.AsArray())
                 {
                     if(arg?["mode"]?.ToString()=="out")continue;
@@ -1194,6 +1552,13 @@ internal sealed class BlueprintInsertion
         foreach(var next in accepted.Next)AddSlot(next);
         return accepted.Next.Select(next=>next.Path).Concat(slot.IsCompound?slot.Records.Select(record=>record.Path):[]).ToArray();
     }
+    // Exact installed graph (including archived inserted nodes) used
+    // only to admit new presentation targets after an accepted receipt.
+    internal JsonObject PresentationGraph()=>Relocation.CurrentPresentation()??expanded;
+    internal JsonObject PresentationGraph(Func<RevisionTarget,RevisionValue?> get)=>
+        Relocation.Active?Relocation.View(get):ProjectView(expanded,CompoundPresent(get),get);
+    internal bool ContainsPresentationNode(string key,Func<RevisionTarget,RevisionValue?> get)=>
+        BlueprintTree.Nodes(PresentationGraph(get)).Any(entry=>entry.Key==key);
     public JsonObject View(bool present,RevisionJournal journal)=>
         Relocation.Active?Relocation.View(target=>journal.Contains(target)?journal.Get(target):null):
             ProjectView(expanded,present,target=>journal.Contains(target)?journal.Get(target):null);
@@ -1204,8 +1569,8 @@ internal sealed class BlueprintInsertion
         // Replay those same native insertions instead of widening the legacy
         // deletion predicate to arbitrary graphs containing calls.
         var graph=compound is not null&&!present?WithoutOriginalCompound(inserted??active):source.DeepClone().AsObject();
-        foreach(var cell in cells.Values.Where(cell=>cell.Inserted is null&&!Present(cell,get)))
-            RemoveOrdinary(graph,cell);
+        if(!PrivateStructure)
+            foreach(var cell in cells.Values.Where(cell=>cell.Inserted is null&&!Present(cell,get)))RemoveOrdinary(graph,cell);
         foreach(var slot in active.Where(slot=>!Present(cellsBySource[slot.Source],get)).OrderByDescending(slot=>slot.Parent.Length))
         {
             var local=GraphAt(graph,slot.Parent);
@@ -1214,6 +1579,9 @@ internal sealed class BlueprintInsertion
             string to=edges.Single(edge=>edge?["from"]?.ToString()==slot.Name)!["to"]!.GetValue<string>();
             RemoveOrdinary(local,new(new(slot.Target.ObjectId,"cell:presence:"+slot.Key),slot.Source,slot.Name,slot,from,to));
         }
+        if(PrivateStructure)
+            foreach(var cell in cells.Values.Where(cell=>cell.Inserted is null&&!Present(cell,get)).OrderByDescending(cell=>cell.Parent.Length))
+                RemoveOrdinary(GraphAt(graph,cell.Parent),cell);
         return ApplyBindings(graph,get);
     }
 }

@@ -84,6 +84,7 @@ sealed partial class Scenarios
             await host.Configuration("configure sample 1 entry portable",true);
             await p.Wait("editors.get('sample').info.revision===2&&editors.get('sample').settings?.packs.filter(p=>p.namespace.startsWith('Local.Graph')&&p.registered).length===3");
             That((await p.Eval("editors.get('sample').settings.packs.filter(p=>p.namespace.startsWith('Local.Graph')&&p.direct).length===1"))!.GetValue<bool>(),"Transitive pack became invented direct dependency");
+            That((await p.Eval("(()=>{const packs=editors.get('sample').settings.packs.filter(p=>p.namespace.startsWith('Local.Graph'));return packs.length===3&&packs.every(p=>p.required&&p.sourceDigest&&p.declarations.length===2)&&packs.find(p=>p.namespace==="+J(leaf)+").requiredBy.includes("+J(math)+")&&packs.find(p=>p.namespace==="+J(math)+").requiredBy.includes("+J(app)+")})()"))!.GetValue<bool>(),"Imported dependency closure or manifest metadata missing");
             if(host.Trace is { } trace)
             {
                 string observed=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)offset));

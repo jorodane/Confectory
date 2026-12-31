@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Confectory.Core;
 
+if(args.Length>0&&args[0]=="--bundle"){try{return BundledProjects.Build(args);}catch(Exception error){Console.Error.WriteLine("Android bundle refused: "+error.Message);return 1;}}
 if(args.Length==3&&args[0]=="--sign-export")return Confectory.AndroidExport.LocalSigning.Interactive(args[1],args[2]);
 if(args.Length==2&&args[0]=="--inspect-package")return Confectory.AndroidExport.NativePackageInspection.Inspect(args[1]);
 if(args.Length is < 2 or > 3 || (args.Length == 3 && args[2] != "--package")){Console.Error.WriteLine("Usage: AndroidExport <ProjectPack> <new-output-directory> [--package]");return 2;}

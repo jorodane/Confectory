@@ -39,7 +39,8 @@ public sealed partial class Builder
             definitions.Select(d => new[] { d.Id, d.Source }).ToArray(), sources.Select(g => new object[] { g.Key, g.Value.Select(s => new[] { s.Id, s.Source }).ToArray() }).ToArray() });
         var bootstrap = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
         JsonObject Compile(string key, string name, (string Id, string Source)[] code, IEnumerable<string> references) {
-            var artifact = cache.Get(key) ?? cache.Produce(key, work => Tool.Invoke("compile-contract", new { output = work, name,
+            if(contractCache!=cache)selectUnit?.Invoke(key);
+            var artifact = contractCache.Get(key) ?? contractCache.Produce(key, work => Tool.Invoke("compile-contract", new { output = work, name,
                 sources = code.Select(s => WriteSource(Path.Combine(work, Generation.Symbol(s.Id) + ".cs"), s.Source)).ToArray(),
                 references = references.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() })["artifacts"]!.AsObject());
             if (!artifact.ContainsKey("assembly") || !artifact.ContainsKey("reference")) throw new BuildError("TOOL_PROTOCOL", "Module contract compilation must return assembly and reference");
@@ -52,7 +53,8 @@ public sealed partial class Builder
         }
         var realContracts = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var pack in sources) {
-            string key = JsonData.Digest(new[] { plan, "public-contracts", pack.Key }); bool reused = cache.Get(key) is not null;
+            string key = JsonData.Digest(new[] { plan, "public-contracts", pack.Key }); if(contractCache!=cache)selectUnit?.Invoke(key);
+            bool reused = contractCache.Get(key) is not null;
             var artifact = Compile(key, "Contracts_" + Generation.Symbol(pack.Key), pack.Value, bootstrap.Values.Select(a => a["reference"]!.ToString()));
             artifact["pack"] = pack.Key; realContracts[pack.Key] = artifact;
             if (reused) { Statistics.ReusedContracts.AddRange(contractGroups[pack.Key]); Statistics.ReusedContractPacks.Add(pack.Key); }

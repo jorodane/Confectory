@@ -14,7 +14,7 @@ public static class RegistryValidation
             if (e.Kind == "implementation") registry.Implementation(e.Function!, id, id, e.Loc);
             else if (e.Kind == "module") planner.Module(id);
             foreach (var reference in e.Uses.Concat(e.Contains)) registry.Get(reference.Id, reference.Kind, reference.Origin ?? id, reference.Loc);
-            foreach (var (fn, provider) in e.Provides) registry.Implementation(fn, provider.Id, provider.Origin ?? id, provider.Loc);
+            foreach (var (fn, provider) in e.Provides) planner.ResolveProvider(fn, provider.Id, provider.Origin ?? id, provider.Loc);
         }
     }
 }

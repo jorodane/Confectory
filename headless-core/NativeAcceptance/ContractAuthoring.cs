@@ -70,6 +70,15 @@ sealed partial class Scenarios
             await p.Button(caller,"function:new");await r.Wait(Listed(Id(name+"_Body")));
             await p.Wait("!"+Page.State(caller,"function:new")+".dirty&&!"+Page.State(caller,"function:new")+".pending");
         }
+        async Task CheckPorts(Page page)
+            {
+                var impact=await page.Eval("call('/api/reference-uses?kind=impact&source='+encodeURIComponent("+J(info)+"))");
+                var ports=impact!["signatures"]!.AsArray();
+                That(ports.Count==2&&ports.All(x=>x!["function"].S()==Id("Checktypes"))&&
+                    ports[0]!["type"].S()==val&&ports[1]!["type"].S()==reference&&impact["schemaGuard"].S()=="signature"&&
+                    !impact.ToJsonString().Contains(twin),"Confused same shape Information ports "+impact);
+                Console.WriteLine("IMPACT public Function nominal struct and reference inputs isolated; exact schema evolution guard");
+            }
         await using(var server=await tools.Server(source,store,digest,trace:true))
         {
             await using var p=await Login(server,"writerA");await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");await using var limited=await Login(server,"limited");
@@ -161,6 +170,8 @@ sealed partial class Scenarios
             That(await Api(p,"/api/submit",priorAttach)==200,"Exact attachment receipt retry refused");Same(store,attachBytes);
             await p.Wait("functionTypeChoices.some(t=>t.type==="+J(twinRef)+")&&functionTypeChoices.some(t=>t.type==="+J(moduleType)+")");
             await Function(p,r,"Checktypes",[val,reference,twinVal,twinRef],$"return typeof({val}).IsValueType && typeof({reference}).IsValueType && typeof({val})!=typeof({twinVal}) && typeof({reference})!=typeof({twinRef}) && arg0.Count==0 && !arg0.Activeflag && !arg1.IsBound;");
+            await CheckPorts(r);
+            That((await limited.Eval("call('/api/reference-uses?kind=impact&source='+encodeURIComponent("+J(info)+")).then(()=>0,e=>e.status)")).I()==403,"Limited role saw uses");
             await Function(p,r,"Checkmodule",[moduleType],$"return typeof({moduleType}).IsInterface && typeof({moduleType}).GetMethods().Length==2 && global::System.Array.Exists(typeof({moduleType}).GetMethods(), method => method.GetParameters()[0].ParameterType==typeof({payload}));");
             string body=$"Console.WriteLine(\"types=\"+calls.Checktypes.Invoke(default({val}),default({reference}),default({twinVal}),default({twinRef}))); Console.WriteLine(\"module=\"+calls.Checkmodule.Invoke(null!)); return 0;";
             await p.Save(caller,"body:common",body,body);await r.Confirm(caller,"body:common",body);
@@ -246,6 +257,7 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
             await using var p=await Login(server,"writerA");
+            await CheckPorts(p);
             await p.Open(unused);await p.Confirm(unused,member,false);await p.Wait("!"+Page.State(unused,providerField));
             await p.Save(unused,member,"true",true);await p.Confirm(unused,providerField,providerB);
             revision++;

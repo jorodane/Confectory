@@ -31,6 +31,7 @@ sealed partial class Scenarios
             That((await p.Eval("!"+Page.State(owner,many+"/0")+"&&!"+Page.State(owner,many+"/1")))!.GetValue<bool>(),"Positional array identity exposed");
             await p.Input(owner,flag,"true");await q.Input(owner,label,J("changed"));
             That((await p.Eval("recorded.length===0"))!.GetValue<bool>()&&(await q.Eval("recorded.length===0"))!.GetValue<bool>(),"Named drafts transmitted");
+            var mergeClock=System.Diagnostics.Stopwatch.StartNew();
             await p.Button(owner,flag);await q.Button(owner,label);
             await r.Confirm(owner,root,Datum(true,merged));await r.Confirm(owner,wide,Datum(true,"9007199254740993"));
             foreach(var page in new[]{p,q,r})
@@ -38,6 +39,7 @@ sealed partial class Scenarios
                 await page.Confirm(owner,root,Datum(true,merged));
                 await page.Confirm(owner,label,Datum(true,J("changed")));await page.Confirm(owner,flag,Datum(true,"true"));
             }
+            Console.WriteLine("MERGE two writers to three confirmed clients ms "+mergeClock.ElapsedMilliseconds);
             var frames=Frames(store);
             That(frames.Count==2&&frames.All(frame=>frame.Commit["Changes"]!.AsArray().Count==1&&
                 frame.Commit["Changes"]![0]!["Target"]!["FieldId"].S().StartsWith("$path:",StringComparison.Ordinal)),

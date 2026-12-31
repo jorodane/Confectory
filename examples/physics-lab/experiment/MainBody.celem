@@ -1,0 +1,22 @@
+implementation Example.PhysicsExperiment::MainBody for Example.PhysicsExperiment::Main () -> int {
+import Confectory.Physics2D::CreateWorld as CreateWorld (string,string) -> string;
+import Confectory.Physics2D::CreateBody as CreateBody (string,string) -> string;
+import Confectory.Physics2D::Epoch as Epoch (string) -> long;
+import Confectory.Physics2D::SetCollider as SetCollider (string,long,string,string) -> bool;
+import Confectory.Physics2D::QueueChange as QueueChange (string,long,string) -> bool;
+import Confectory.Physics2D::Commit as Commit (string,long) -> string;
+import Confectory.Physics2D::Step as Step (string,long,double) -> string;
+import Confectory.Physics2D::Snapshot as Snapshot (string,double) -> string;
+import Confectory.Physics2D::Events as Events (string,long,int) -> string;
+import Confectory.Physics2D::DisposeWorld as DisposeWorld (string) -> bool;
+import Confectory.FrameControl::Open as Open () -> string;
+import Confectory.FrameControl::EnableInput as EnableInput (string,string[]) -> void;
+import Confectory.FrameControl::TakeInput as TakeInput (string) -> string;
+import Confectory.FrameControl::Begin as Begin (string) -> int;
+import Confectory.FrameControl::Complete as Complete (string) -> void;
+import Confectory.FrameControl::Close as Close (string) -> void;
+import Confectory.RunSurface::Open as OpenSurface (string) -> string;
+import Confectory.RunSurface::Present as Present (string,int,int,string) -> long;
+import Confectory.RunSurface::Close as CloseSurface (string) -> void;
+body common "MainBody.csbody";
+}

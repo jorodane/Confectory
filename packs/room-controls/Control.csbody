@@ -1,0 +1,149 @@
+const string key="Confectory.RoomControls.Active";
+var app=AppDomain.CurrentDomain;
+if(participant==null||string.IsNullOrWhiteSpace(room)||room.Length>64||string.IsNullOrWhiteSpace(participant)&&operation!="Toggle"||participant.Length>64)return -1;
+// Prefix is part of the TLS hello checked by the server. Never infer
+// the game room from the editable presentation label in a pasted packet.
+string RoomPrefix()=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(room)))+".";
+const string channel="Confectory.FrameControl.PrivateTransfer";
+lock(string.Intern(key))
+{
+    var instance=app.GetData(key) as object[];
+    if(instance==null)
+    {
+        if(operation=="Accept")
+        {
+            var active=app.GetData(key+".Guest") as object[];
+            if(active!=null)
+            {
+                if((string)active[0]!=room||(string)active[1]!=participant)return -1;
+                return ((Func<int>)active[2])();
+            }
+            string state="ready",client="",continuation="";
+            var gate=new object();
+            int Status(){lock(gate)return state=="joined"?3:state=="busy"?5:4;}
+            string Transfer(string op,string data)
+            {
+                lock(gate)
+                {
+                    string Report()=>System.Text.Json.JsonSerializer.Serialize(new{state,room,participant});
+                    if(state=="busy"||op=="status")return Report();
+                    bool leaving=op=="leave"&&client!="";
+                    string route="";
+                    if(op=="join"&&client==""&&continuation=="")
+                    {
+                        try
+                        {
+                            if(data.Length>2400||!data.StartsWith("CF-GAME-1.",StringComparison.Ordinal))throw new FormatException();
+                            var envelope=System.Text.Json.Nodes.JsonNode.Parse(Convert.FromBase64String(data.Substring(10)))!;
+                            var target=envelope["endpoint"]!;
+                            if(envelope["room"]?.ToString()!=room||envelope["seat"]?.ToString()!=participant||
+                               target["kind"]?.ToString()!="invite"||
+                               target["room"]?.GetValue<string>().StartsWith(RoomPrefix(),StringComparison.Ordinal)!=true){state="scope";return Report();}
+                            if(envelope["until"]!.GetValue<long>()<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()){state="expired";return Report();}
+                            if(target["host"]?.ToString()!="127.0.0.2"||target["port"]!.GetValue<int>() is <1024 or >65535)
+                            {state="address";return Report();}
+                            string pin=target["pin"]!.GetValue<string>(),scope=target["scope"]!.GetValue<string>();
+                            if(pin.Length!=64||!target["proof"]!.GetValue<string>().StartsWith("tls2.127.0.0.2."+pin+".",StringComparison.Ordinal))
+                            {state="identity";return Report();}
+                            if(scope.Length!=64||!target["proof"]!.GetValue<string>().StartsWith("tls2.127.0.0.2."+pin+"."+scope+".",StringComparison.Ordinal))
+                            {state="scope";return Report();}
+                            route=target.ToJsonString();
+                        }
+                        catch(Exception){state="invalid";return Report();}
+                    }
+                    else if(op=="resume"&&continuation!=""&&client=="")route=continuation;
+                    else if(!leaving)return Report();
+                    state="busy";
+                    // No transport wait on a player frame or its command pipe.
+                    System.Threading.Tasks.Task.Run(()=>{
+                        string next="",proof="",result="refused";
+                        try
+                        {
+                            if(leaving)
+                            {
+                                proof=calls.Resume.Invoke(client);
+                                calls.Disconnect.Invoke(client);
+                                result="paused";
+                            }
+                            else {next=calls.Connect.Invoke(route,participant);result="joined";}
+                        }
+                        catch(System.Security.Authentication.AuthenticationException){result="identity";}
+                        catch(System.Net.Sockets.SocketException){result="unavailable";}
+                        catch(Exception){result="refused";}
+                        lock(gate){client=next;continuation=proof;state=result;}
+                    });
+                    return Report();
+                }
+            }
+            app.SetData(key+".Guest",new object[]{room,participant,new Func<int>(Status)});
+            app.SetData(channel,new Func<string,string,string>(Transfer));
+            return 4;
+        }
+        if(operation!="Toggle"||app.GetData(key+".Guest")!=null)return -1;
+        using var ec=System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var request=new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=localhost",ec,System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var san=new System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder();
+        san.AddIpAddress(System.Net.IPAddress.Parse("127.0.0.2"));
+        request.CertificateExtensions.Add(san.Build());
+        var now=DateTimeOffset.UtcNow;
+        var leaf=request.CreateSelfSigned(now.AddMinutes(-1),now.AddDays(1));
+        string routeId=RoomPrefix()+Guid.NewGuid().ToString("N"),slot="Confectory.MultiPlay.Pinned."+routeId,host;
+        app.SetData(slot,new object[]{leaf,Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),room});
+        try{host=calls.Open.Invoke(routeId,300)[0];}
+        catch{leaf.Dispose();throw;}
+        finally{app.SetData(slot,null);}
+        instance=new object[]{room,host,new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal),
+            new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal)};
+        app.SetData(key,instance);
+    }
+    if((string)instance[0]!=room)return -1;
+    string server=(string)instance[1];
+    var tickets=(System.Collections.Generic.Dictionary<string,string>)instance[2];
+    var clients=(System.Collections.Generic.Dictionary<string,string>)instance[3];
+    var status=System.Text.Json.Nodes.JsonNode.Parse(calls.Admission.Invoke(server,"status",""))!;
+    bool open=status["open"]!.GetValue<bool>();
+    if(operation=="Toggle")
+    {
+        calls.Admission.Invoke(server,open?"close":"open",status["version"]!.GetValue<string>());
+        if(!open)return 1;
+        app.SetData(channel,null);tickets.Clear();
+        foreach(var handle in clients.Values)calls.Disconnect.Invoke(handle);
+        clients.Clear();
+        return 0;
+    }
+    if(!open||clients.ContainsKey(participant))return -1;
+    if(operation=="Offer")
+    {
+        string endpoint;
+        try{endpoint=calls.Invite.Invoke(server,participant);}
+        catch(InvalidOperationException)
+        {
+            // Only the host issuing a fresh explicit offer may restore a suspended seat.
+            try{endpoint=calls.Admission.Invoke(server,"renew",participant);}
+            catch(InvalidOperationException){return -1;}
+        }
+        tickets[participant]=endpoint;
+        long until=DateTimeOffset.UtcNow.AddSeconds(300).ToUnixTimeMilliseconds();
+        var item=System.Text.Json.Nodes.JsonNode.Parse(endpoint)!;
+        var transfer="CF-GAME-1."+Convert.ToBase64String(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{room,seat=participant,until,endpoint=item}));
+        string Share(string op,string data)
+        {
+            lock(string.Intern(key))
+            {
+                bool pending=tickets.TryGetValue(participant,out var current)&&current==endpoint&&calls.Admission.Invoke(server,"pending",participant)=="pending";
+                string state=!pending?"spent":DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()>=until?"expired":"offer";
+                if(op=="withdraw"&&pending){
+                    state=calls.Admission.Invoke(server,"withdraw",participant)=="withdrawn"?"withdrawn":"spent";
+                    tickets.Remove(participant);
+                }
+                return System.Text.Json.JsonSerializer.Serialize(new{room,participant,state,until,host=item["host"]!.ToString(),port=item["port"]!.ToString(),
+                    fingerprint=item["pin"]!.ToString().Substring(0,12),packet=state=="offer"&&op=="copy"?transfer:null});
+            }
+        }
+        app.SetData(channel,new Func<string,string,string>(Share));
+        return 2;
+    }
+    if(operation!="Accept"||!tickets.Remove(participant,out var ticket))return -1;
+    try{clients.Add(participant,calls.Connect.Invoke(ticket,participant));return 3;}
+    catch(Exception error) when(error is InvalidOperationException or System.IO.IOException or System.Net.Sockets.SocketException){return -1;}
+}

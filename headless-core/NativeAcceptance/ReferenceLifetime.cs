@@ -19,6 +19,13 @@ sealed partial class Scenarios
         Write(source,"nested-schema.celem",$"schema {W("NestedSchema")} {{ field Link single reference {W("RefSchema")}; field Other single general int; }}");
         Write(source,"holder-schema.celem",$"schema {W("HolderSchema")} {{ field Link single reference {W("RefSchema")}; field Nested single compound {W("NestedSchema")}; field Links multiple reference {W("RefSchema")}; }}");
         Write(source,"holder.celem",$"object {holder} {{ use schema {W("HolderSchema")}; data Link = {first}; data Nested = {{ Link = {first}; Other = 42; }}; data Links = [{first}, {first}, {second}]; }}");
+        async Task Uses(Page page,int count,int prior)
+        {
+            var report=await page.Eval("call('/api/reference-uses?kind=impact&source='+encodeURIComponent("+J(first)+"))");
+            That(report!["current"]!.AsArray().Count==count&&report["history"]!.AsArray().Count==prior&&
+                report["deletion"].S()==(count==0?"check-retirement":"reference_in_use")&&
+                report["current"]!.AsArray().All(x=>x!["source"].S()==holder),"Closed roots inconsistent "+report);
+        }
         string Ref(string id)=>"{\"$ref\":"+J(id)+"}";
         string[] scope=["--integrated-data-only"];
         var original=Snapshot(source);
@@ -41,11 +48,14 @@ sealed partial class Scenarios
             await ProposeRefusal(p,holder,marker,0,409,"reference_in_use");
             await ProposeRefusal(p,holder,"schema:field:RefSchema:Extra",0,409,"reference_unverified");
             await ProposeRefusal(r,holder,marker,0,403);
+            await Uses(r,3,0);
             await Monitor(p);await Monitor(q);
             await p.Save(holder,"Link",second,new Dictionary<string,string>{{"$ref",second}});
             await ProposeRefusal(p,holder,marker,0,409,"reference_in_use");
+            await Uses(r,2,1);
             await q.Input(holder,path,Ref(second));await q.Button(holder,path);await r.Confirm(holder,path,Datum(true,Ref(second)));
             await ProposeRefusal(p,holder,marker,0,409,"reference_in_use");
+            await Uses(r,1,2);
             await DataSave(p,holder,"Links",true,"["+Ref(first)+","+Ref(second)+"]");
             await ProposeRefusal(p,holder,marker,0,409,"reference_in_use");
             await DataSave(p,holder,"Links",true,"["+Ref(second)+"]");
@@ -53,11 +63,13 @@ sealed partial class Scenarios
             // A local draft pointing to the old object is not sent to the
             // server during preflight; it cannot resurrect a retired target.
             await q.Input(holder,"Link",first);
+            await Uses(r,0,3);
             await q.Input(first,"Count","99");await p.Input(second,"Count","22");
             await FormMode(p,holder,"delete-object","RefSchema","RefOne");
             await Rebut(p,q,holder,"object:new",holder,"object:new",store);
             await Consent(p,q,holder,"object:new",holder,"object:new");
             await FormReady(p,holder);await r.Wait("!"+Listed(first));
+            That((await r.Eval("call('/api/reference-uses?kind=impact&source='+encodeURIComponent("+J(first)+")).then(()=>0,e=>e.status)")).I()==403,"Retired location exposed");
             var before=Snapshot(store);
             await q.Button(holder,"Link");await q.Wait(Page.State(holder,"Link")+".state.textContent.includes('Confirmed reference or retired target')");
             Same(store,before);
@@ -87,7 +99,10 @@ sealed partial class Scenarios
             // Reopen fetches the current authoritative picker.
             await p.Close(holder);await p.Open(holder);
             await p.Wait("[..."+Page.State(holder,"Link")+".input.options].some(o=>o.value==="+J(first)+"&&!o.disabled)");
+            await Uses(p,0,3);
             await p.Save(holder,"Link",first,new Dictionary<string,string>{{"$ref",first}});
+            await Uses(p,1,2);
+            Console.WriteLine("IMPACT closed roots 3 -> 2 -> 1 -> 0, prior only, retired hidden, restart and restore, new direct link");
             await ProposeRefusal(p,holder,marker,2,409,"reference_in_use");
         }
         var restored=await Build(store,Frames(store).Count,digest,"portable",authored:false);

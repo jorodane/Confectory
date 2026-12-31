@@ -8,4 +8,9 @@ element AttachOutputCommand function "AttachOutputCommand.celem";element AttachO
 element DetachOutputCommand function "DetachOutputCommand.celem";element DetachOutputCommandBody implementation "DetachOutputCommandBody.celem";
 element AttachAudio function "AttachAudio.celem";element AttachAudioBody implementation "AttachAudioBody.celem";
 element DetachAudio function "DetachAudio.celem";element DetachAudioBody implementation "DetachAudioBody.celem";
+element EnableInput function "EnableInput.celem"; element EnableInputBody implementation "EnableInputBody.celem";
+element EnableScroll function "EnableScroll.celem"; element EnableScrollBody implementation "EnableScrollBody.celem";
+element EnableTap function "EnableTap.celem"; element EnableTapBody implementation "EnableTapBody.celem";
+element TakeInput function "TakeInput.celem"; element TakeInputBody implementation "TakeInputBody.celem";
+element WaitInput function "WaitInput.celem"; element WaitInputBody implementation "WaitInputBody.celem";
 }

@@ -13,6 +13,32 @@ public static class ModuleInterfaces
     public const string FlowProfile = "module-interface-flow-v1";
     static readonly HashSet<string> Primitives = ["void", "bool", "int", "long", "float", "double", "string", "object"];
     public static string Member(string function) => "Call_" + Generation.Symbol(function);
+    // Explicit opt-in on a *consumer implementation*. The adapter implements
+    // only its nominal interface. Ordinary imports retain their existing ABI.
+    public static string ConsumerAlias(string function) => "Use_" + Generation.Symbol(function);
+    internal static string ReceiverAdapter(Element implementation)
+    {
+        var imports = implementation.Imports;
+        if (imports.Count < 2) return "";
+        var consumers = imports.Where(i => i.Key == ConsumerAlias(i.Value.Id) && i.Value.Scope == null).ToArray();
+        if (consumers.Length != 1) return "";
+        var first = consumers[0].Value.Signature.Args.FirstOrDefault();
+        if (first == null || first.Mode != null || !InformationStructs.IsType(first.Type) ||
+            first.Type.EndsWith("[]", StringComparison.Ordinal)) return "";
+        var slots = imports.Where(i => i.Key != consumers[0].Key).OrderBy(i => i.Key, StringComparer.Ordinal).ToArray();
+        if (slots[0].Value.Scope == null || slots.Any(i => i.Value.Scope != slots[0].Value.Scope ||
+            i.Key != Member(i.Value.Id) || i.Value.Signature.Args.Any(a => a.Mode != null))) return "";
+        var code = new StringBuilder("private sealed class BoundReceiver : global::" + first.Type + " {\n");
+        code.AppendLine("private readonly IImports bound; public BoundReceiver(IImports imports) { bound = imports; }");
+        foreach (var (name, slot) in slots)
+        {
+            var args = slot.Signature.Args;
+            code.AppendLine("public " + slot.Signature.Return + " " + name + "(" +
+                string.Join(", ", args.Select((a,i) => a.Type + " p" + i)) + ") => bound." + name +
+                ".Invoke(" + string.Join(", ", args.Select((_,i) => "p" + i)) + ");");
+        }
+        return code.AppendLine("}").ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
+    }
     public static string AsyncMember(string function) => Member(function) + "Async";
     public static string ExecutionMember(string function) => Member(function) + "Execution";
     public static InformationStructs.Definition Generate(string id, Func<string, Element> effective)

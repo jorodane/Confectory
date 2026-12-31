@@ -4,7 +4,9 @@ using static Check;
 
 sealed partial class Scenarios
 {
-    public async Task RigPictureRuntime()
+    public Task RigPictureRuntime()=>RigPictureRuntime(false);
+    public Task SpriteMotion()=>RigPictureRuntime(true);
+    async Task RigPictureRuntime(bool spriteMotion)
     {
         const string render="Example.RigAsset::Render",field="document";
         string config=Path.Combine(tools.Root,"picture-runtime-home.json");
@@ -117,6 +119,171 @@ sealed partial class Scenarios
         async Task Stop(Page p,string slot,string id)
         {await p.Click("document.querySelector('#stop')");await p.Wait(Job(slot,id)+".state==='cancelled'",120);}
         async Task Home(Page p){await p.Click("document.querySelector('#home-button')");await p.Wait("!document.querySelector('#catalog').hidden");}
+        if(spriteMotion)
+        {
+            string atlas=Path.Combine(tools.Root,"frames.png");
+            var original=SpriteAtlas();HostTools.WriteFixture(atlas,original);
+            foreach(bool useRig in new[]{true,false}){
+                string slot=useRig?"paired":"plain",action=useRig?"Open":"Flip";
+                var project=useRig?pair:plain;
+                string E(string expression)=>Inside(slot,expression);
+                string C(string part)=>E(Control(part));
+                string Q(string css)=>E("document.querySelector("+J(css)+")");
+                string asset="",a="",b="",prior="",saved="";
+                string[] Ids(string text)=>Parse(text)["object"]!["pictureTracks"]![0]!["frames"]!.AsArray().Select(f=>f!["id"].S()).ToArray();
+                await using(var host=await StartHome(config))
+                await using(var p=await Owner(host)){
+                    await Open(p,slot);
+                    asset=await Import(p,slot,atlas,1);await p.Click("document.querySelector('#resource-close')");
+                    await p.Click(Q("#sprite-open"));await p.Wait(E("layoutState.spritesOnly&&!layoutState.loading&&layoutState.pictures.length===1"));
+                    async Task<string> Create(bool first){
+                        string name=first?"첫 그림":"다음 그림";
+                        await p.Click(Q("[data-sprite-new]"));await p.Fill(Q("[data-sprite-source]"),asset);
+                        await p.Wait(Q("[data-sprite-dialog] img")+".naturalWidth===32");
+                        await p.Fill(Q("[data-sprite-name]"),name);await p.Click(Q("[data-sprite-confirm]"));
+                        int rev=first?1:3;
+                        await p.Wait(Model(slot)+".info.revision==="+rev+"&&"+E("!layoutState.loading&&layoutState.sprites.some(id=>widgetTitle(id)==="+J(name)+")"));
+                        string id=(await p.Eval(E("layoutState.sprites.find(id=>widgetTitle(id)==="+J(name)+")"))).S();
+                        string F(string key)=>Q($"[data-layout-properties='{id}'] [data-layout-field='{key}']");
+                        await p.Wait(F("Width")+"?.value==='32'&&"+F("PixelsPerUnit")+"?.value==='100'");
+                        if(first)await p.Fill(F("PixelsPerUnit"),"12.5");
+                        await p.Fill(F("Width"),"12");await p.Fill(F("Height"),first?"8":"10");
+                        await p.Fill(F("X"),first?"2":"16");await p.Fill(F("Y"),first?"2":"4");
+                        await p.Fill(F("PivotX"),first?"0.25":"0.75");if(first)await p.Fill(F("PivotY"),"0.25");
+                        await p.Click(Q("#layout-save"));await p.Wait(Model(slot)+".info.revision==="+(rev+1)+"&&!"+Q("#layout-undo")+".disabled");
+                        return id;
+                    }
+                    a=await Create(true);b=await Create(false);
+                    await p.Click(Q("#layout-close"));await OpenRender(p,slot);
+                    await p.Click(C("picture-load"));await p.Wait(E(State()+".rigEditor.pictureChoices?.sprites.length===2"));
+                    await p.Fill(C("picture-action"),action);
+                    await p.Fill(C("picture-initial"),"sprite:"+a);await p.Click(C("picture-add-track"));
+                    if(!useRig){
+                        await p.Click(C("picture-add-frame"));
+                        await p.Fill(C("picture-duration-0"),"0.4");await p.Fill(C("picture-duration-1"),"0.6");
+                    }
+                    await Save(p,slot);await p.Wait(Model(slot)+".info.revision===5");
+                    prior=(await p.Eval(E(State()+".saved.value"))).S();
+                    var ids=Ids(prior);That(ids.Length==(useRig?3:2)&&ids.Distinct().Count()==ids.Length,"Unique frame IDs required");
+                    long offset=host.Trace==null?0:new FileInfo(host.Trace).Length;
+                    await p.Fill(C("picture-frame-1"),"sprite:"+b);await Save(p,slot);await p.Wait(Model(slot)+".info.revision===6");
+                    saved=(await p.Eval(E(State()+".saved.value"))).S();
+                    That(Ids(saved).SequenceEqual(ids)&&!saved.Contains(asset)&&saved.Contains(a)&&saved.Contains(b),"Link lost frame identity or duplicated PNG reference");
+                    await p.Click(C("picture-undo"));await p.Wait(E(State()+".dirty&&"+State()+".input.value==="+J(prior)));
+                    That(Frames(project.Store).Count==6,"Undo draft auto-committed");
+                    await Save(p,slot);await p.Wait(Model(slot)+".info.revision===7");
+                    await p.Click(C("picture-undo"));await p.Wait(E(State()+".dirty&&"+State()+".input.value==="+J(saved)));
+                    await Save(p,slot);await p.Wait(Model(slot)+".info.revision===8");
+                    if(host.Trace is {} trace){
+                        string text=Encoding.UTF8.GetString(File.ReadAllBytes(trace).AsSpan((int)offset));
+                        That(!text.Contains("execve(")&&!text.Contains("csc.dll")&&!text.Contains(project.Source+Path.DirectorySeparatorChar)&&
+                            !text.Split('\n').Any(line=>line.Contains(".dll",StringComparison.OrdinalIgnoreCase)&&line.Contains(tools.Root+Path.DirectorySeparatorChar)),"Frame save accessed original/compiler/DLL");
+                    }
+                    string attempt="(async()=>{const f="+State()+",t=target(f,f.saved.version),r=await call('/api/propose',t);"+
+                        "try{await call('/api/submit',{...t,proposal:r.proposal,value:f.saved.value.replace("+J(b)+",'Other.Project::Missing')});return false}catch(e){return e.message.includes('스프라이트')}})()";
+                    That((await p.Eval(E(attempt)))!.GetValue<bool>()&&Frames(project.Store).Count==8,"Unknown Sprite accepted");
+                }
+                await using(var host=await StartHome(config))
+                await using(var p=await Owner(host)){
+                    await Open(p,slot);
+                    await p.Click(Q("#sprite-open"));await p.Wait(E("layoutState.spritesOnly&&!layoutState.loading"));
+                    await p.Click(Q($"[data-layout-select='{a}']"));
+                    string density=Q($"[data-layout-properties='{a}'] [data-layout-field=PixelsPerUnit]");
+                    await p.Wait(density+"?.value==='12.5'");
+                    await p.Wait(Q($"[data-sprite-fixed='{a}']")+".disabled");
+                    await p.Click(Q($"[data-sprite-uses='{a}']"));
+                    await p.Wait(Q("#reference-uses [data-consumer]")+"?.innerText.includes('프레임')");
+                    await p.Click(Q("#reference-uses [data-cancel]"));
+                    var clear="(async()=>{const f=documents.get("+J(a)+").fields.get('SourceImage'),t=target(f,f.saved.version),r=await call('/api/propose',t);"+
+                        "try{await call('/api/submit',{...t,proposal:r.proposal,replacePicture:"+J(asset)+",value:''});return false}catch(e){return e.message.includes('고정')}})()";
+                    That((await p.Eval(E(clear)))!.GetValue<bool>()&&Frames(project.Store).Count==8,"Frame Sprite source cleared");
+                    Console.WriteLine(slot+" r8 frame location opens. Explicit source removal denied, confirmed journal intact.");
+                    await p.Fill(density,"25");
+                    await p.Wait(Q($"[data-sprite-units='{a}']")+".textContent.includes('0.48 × 0.32')");
+                    await p.Click(Q("#layout-close"));await OpenRender(p,slot);
+                    await p.Wait(E(State()+".saved.value==="+J(saved)));
+                    await p.Click(C("picture-load"));await p.Wait(E(State()+".rigEditor.pictureChoices?.sprites.length===2"));
+                    await p.Fill(C("picture-action"),action);
+                    await p.Fill(C("picture-frame-1"),"sprite:"+a);
+                    await p.Wait(E(State()+".dirty&&"+State()+".input.value==="+J(prior)));
+                    string viewId=useRig?"Example.RigAsset::Rig":render;
+                    string v=Page.State(viewId,field)+".rigEditor.views[0]";
+                    if(useRig)await p.Eval(E("openObject("+J(viewId)+")"));
+                    await p.Wait(E(Page.State(viewId,field)+"?.rigEditor?.views.length"));
+                    await p.Click(E(v+".refresh"));await p.Wait(E(v+".value"));
+                    await p.Fill(E(v+".action"),action);
+                    async Task Preview(string at,string id,string color){
+                        await p.Fill(E(v+".time"),at);
+                        await p.Wait(E("(()=>{const v="+v+";return !v.busy&&!v.crop.hidden&&v.value.picture.sprite==="+J(id)+
+                            "&&v.crop.getContext('2d').getImageData(0,0,1,1).data.join(',')==="+J(color)+"})()"));
+                    }
+                    await Preview(useRig?"1":"0.4",b,"26,34,190,255");
+                    await Preview(useRig?"2":"1",a,"12,32,150,255");
+                    await p.Wait(E(v+".value.picture.pixelsPerUnit===12.5&&!"+v+".busy"));
+                    That(Frames(project.Store).Count==8,"Inspecting density saved a draft");
+                    if(!useRig){
+                        await Preview("1.4",b,"26,34,190,255");
+                        await Preview("1",a,"12,32,150,255");
+                        await p.Click(E(v+".loop"));
+                        await p.Wait(E(v+".value.picture.sprite==="+J(b)+"&&!"+v+".busy"));
+                    }
+                    var build=await Request(host,p,slot,false,8,1);await Approve(host,build.Id,build.Review);
+                    string job=Job(slot,build.Id);
+                    await p.Wait("['completed','failed','cancelled'].includes("+job+".state)",180);
+                    That((await p.Eval(job+".state")).S()=="completed","Sprite Build failed "+(await p.Eval(job+".message")).S());
+                    var receipt=Parse(File.ReadAllText(Path.Combine(await host.Artifact(build.Id),"reconstruction-receipt.json")));
+                    string output=receipt["report"]!["output"].S();
+                    That(Directory.GetFiles(Path.Combine(output,"assets")).Length==1&&File.ReadAllBytes(Path.Combine(output,"assets",asset)).SequenceEqual(original),"Shared atlas changed or duplicated");
+                    var run=await Request(host,p,slot,true,8,1);await Approve(host,run.Id,run.Review);
+                    await Running(p,slot,run.Id);
+                    string receiptJs=Job(slot,run.Id)+".frame";
+                    async Task Step(string command){
+                        int ack=(await p.Eval(receiptJs+".ack")).I();
+                        await p.Click("document.querySelector('#frame-"+command+"')");
+                        await p.Wait(receiptJs+".mode==='paused'&&!"+receiptJs+".pending&&"+receiptJs+".ack==="+(ack+1));
+                    }
+                    await Step("pause");
+                    string log=(await p.Eval("(async()=> (await request('/home/log?job='+encodeURIComponent("+J(run.Id)+"))).output)()")).S();
+                    var metrics=log.Split('\n').Where(line=>line.StartsWith("SPRITE ",StringComparison.Ordinal)).Select(line=>Parse(line[7..])).ToArray();
+                    That(metrics.Length==2,"Two runtime Sprite measurements expected: "+log);
+                    foreach(var item in metrics){
+                        double ppu=item["pixelsPerUnit"].D();
+                        bool first=ppu==12.5;
+                        That((first||ppu==100)&&item["unitWidth"].D()==12/ppu&&item["unitHeight"].D()==(first?8:10)/ppu&&
+                            Math.Abs(item["pivotUnitsX"].D()-(first?3:9)/ppu)<1e-12&&Math.Abs(item["pivotUnitsY"].D()-(first?2:5)/ppu)<1e-12,"Local Sprite extents/pivot");
+                        Console.WriteLine(slot+" native "+item.ToJsonString());
+                    }
+                    That(metrics.Select(item=>item["pixelsPerUnit"].D()).Distinct().Count()==2,"Density leaked across Sprites");
+                    int period=useRig?20:10,center=useRig?40:80;
+                    long stopped=long.Parse((await p.Eval(receiptJs+".frame")).S());
+                    var checks=new List<object>();
+                    // Cover at least two timed loops and one full Rig cycle.
+                    for(int i=1;i<=21;i++){
+                        await Step("step");
+                        long frame=long.Parse((await p.Eval(receiptJs+".frame")).S());
+                        That(frame==stopped+i,"Unexpected runtime step");
+                        int tick=(int)((frame-1)%period);
+                        bool first=tick<(useRig?10:4);
+                        int x=center-(first?3:9),y=first?34:35,height=first?8:10;
+                        string rgb=first?"15,38,150,255":"35,39,190,255";
+                        await p.Wait("runOutput.surfaceCursor.endsWith(':"+frame+"')&&"+Pixel(center,40)+"==="+J(rgb),10);
+                        var rgba=(await p.Eval($"Array.from({canvas}.getContext('2d').getImageData({x-1},{y-1},14,{height+2}).data)"))!.AsArray().Select(n=>(byte)n.I()).ToArray();
+                        var expected=new List<byte>();
+                        for(int dy=-1;dy<=height;dy++)for(int dx=-1;dx<=12;dx++)
+                            if(dy<0||dy==height||dx<0||dx==12)expected.AddRange([23,33,43,255]);
+                            else expected.AddRange([(byte)((first?12:26)+dx),(byte)((first?32:34)+dy),(byte)(first?150:190),255]);
+                        That(rgba.SequenceEqual(expected),"Wrong region or pivot on frame "+frame);
+                        checks.Add(new{frame,tick,x,y,height,rgb,rgba=Convert.ToBase64String(rgba)});
+                    }
+                    File.WriteAllText(Path.Combine(tools.Evidence,"motion-"+slot+".json"),J(new{asset,hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original)),a,b,saved,prior,stopped,metrics,checks}));
+                    await Stop(p,slot,run.Id);
+                }
+                Same(project.Source,project.Original);
+                That(Frames(project.Store).Count==8&&File.ReadAllBytes(atlas).SequenceEqual(original),"Unconfirmed change or edited PNG");
+                pass("New Sprite IDs on "+(useRig?"RigMotion native KeyPoses":"independent picture durations")+"; immutable atlas, stable frame IDs, Undo, restart, unconfirmed draft exclusion and full loop of stepped native RunSurface pixels");
+            }
+            return;
+        }
         string red="",blue="",green="";
         await using(var host=await StartHome(config))
         await using(var p=await Owner(host))

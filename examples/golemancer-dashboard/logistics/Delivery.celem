@@ -1,0 +1,3 @@
+implementation Golemancer.Transport::Delivery for Golemancer.Transport::Carry (int built, int size, int delivered, out int remaining) -> int {
+  body common "Delivery.csbody";
+}

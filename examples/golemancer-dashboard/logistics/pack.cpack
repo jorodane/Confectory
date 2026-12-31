@@ -1,0 +1,5 @@
+pack Golemancer.Transport version "1" {
+  standalone false;
+  element Carry function "Carry.celem";
+  element Delivery implementation "Delivery.celem";
+}

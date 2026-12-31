@@ -1,0 +1,37 @@
+// An authored consumer of three optional native packs, not a core game model.
+var catalog=System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"public-linkage.json")))!;
+const string ns="Example.InventoryLab::",fruit=ns+"Fruit",jam=ns+"Jam";
+int Amount(string name)=>System.Linq.Enumerable.Single(catalog["elements"]!.AsArray(),r=>r!["id"]!.ToString()==ns+name)!["typedData"]!["Amount"]!["scalar"]!.GetValue<int>();
+int harvest=Amount("Plant"),output=Amount("Formula");
+if(harvest<2||harvest>50||output<1||output>100)throw new ArgumentException("Bounded demonstration amounts required");
+string J(object value)=>System.Text.Json.JsonSerializer.Serialize(value);
+System.Text.Json.Nodes.JsonNode Parse(string value)=>System.Text.Json.Nodes.JsonNode.Parse(value)!;
+void Require(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
+string a="",b="",plant="",recipe="";
+try
+{
+ a=calls.CreateInventory.Invoke(new[]{fruit,jam},new[]{0,0});
+ b=calls.CreateInventory.Invoke(new[]{fruit,jam},new[]{0,0});
+ plant=calls.CreatePlant.Invoke(J(new{id=ns+"Plant",kind="object",values=new{concept="harvest-plant",resource=fruit,yield=harvest,regrowSeconds=.5}}));
+ recipe=calls.CreateRecipe.Invoke(J(new{id=ns+"Formula",kind="object",values=new{concept="recipe",ingredients=J(new System.Collections.Generic.Dictionary<string,int>{{fruit,2}}),output=jam,outputCount=output}}));
+ var empty=calls.Stock.Invoke(a);
+ Require(a!=b&&!calls.Craft.Invoke(recipe,a)&&calls.Stock.Invoke(a)==empty,"Insufficient stock must not mutate");
+ Require(calls.Collect.Invoke(plant,a)&&!calls.Collect.Invoke(plant,a),"Independent harvest cooldown");
+ Require(!Parse(calls.PlantState.Invoke(plant))["ready"]!.GetValue<bool>(),"Cooldown must advance only via Step");
+ calls.Step.Invoke(plant,.5);
+ Require(Parse(calls.PlantState.Invoke(plant))["ready"]!.GetValue<bool>()&&calls.Collect.Invoke(plant,a),"Native regrowth");
+ Require(calls.Craft.Invoke(recipe,a),"Native recipe transaction");
+ var stock=Parse(calls.Stock.Invoke(a));var other=Parse(calls.Stock.Invoke(b));
+ Require(stock["quantities"]![fruit]!.GetValue<int>()==harvest*2-2&&stock["quantities"]![jam]!.GetValue<int>()==output&&stock["revision"]!.GetValue<long>()==3,"Atomic quantities");
+ Require(other["quantities"]![fruit]!.GetValue<int>()==0&&other["revision"]!.GetValue<long>()==0,"Independent inventory unchanged");
+ string before=calls.Stock.Invoke(a);
+ Require(!calls.Apply.Invoke(a,new[]{fruit,jam},new[]{-100,99})&&calls.Stock.Invoke(a)==before,"Rejected composite change must be atomic");
+ Console.WriteLine("INVENTORY_LAB "+J(new{harvest,output,fruit=harvest*2-2,jam=output,revision=3,independent=0,instance=a}));
+}finally
+{
+ if(recipe!="")calls.CloseRecipe.Invoke(recipe);
+ if(plant!="")calls.ClosePlant.Invoke(plant);
+ if(b!="")calls.CloseInventory.Invoke(b);
+ if(a!="")calls.CloseInventory.Invoke(a);
+}
+return 0;

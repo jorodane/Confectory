@@ -121,6 +121,17 @@ public static partial class FeatureBlueprint
         var publicBranches = BlueprintExecutionBranches.Read(feature);
         bool publicExecution = BlueprintExecutionBranches.Has(feature);
         bool asyncFeature = BlueprintAsync.Read(feature) is not null;
+        bool cooperative=BlueprintAsync.Cooperative(feature);
+        // A frame chain may await another explicitly frame-safe contract.
+        // Opaque synchronous imports and captured contexts stay forbidden.
+        bool frameFunction=BlueprintAsync.Frame(feature)!=null;
+        if(frameFunction)
+            Need(!BlueprintExecutionBranches.Has(feature)&&graph["nodes"] is JsonArray frameNodes&&
+                frameNodes.Any(n=>n?["async"]?.GetValue<bool>()==true||n?["kind"]?.ToString()=="call")&&
+                frameNodes.All(n=>(n?["kind"]?.ToString() is "code" or "call" or "export"||
+                    n?["kind"]?.ToString()=="set"&&n["outputLocal"]==null)&&n!["contextBoundary"]==null&&n["imports"]==null&&
+                    n["signature"]?["args"] is JsonArray args&&args.All(p=>p?["name"]?.ToString()!=BlueprintAsync.Token)),
+                "GRAPH_FRAME_PROVIDER",feature.Id);
         Need(asyncFeature == (S(graph,"profile") == BlueprintAsync.Profile), "GRAPH_ASYNC_PROFILE", feature.Id);
         Need(!publicExecution || request["sourcePath"] is null && executionForward is null && SupportsSwitches(S(graph,"profile")), "GRAPH_PUBLIC_EXECUTION_CONTEXT", feature.Id);
         var exitEnum = publicExecution ? BlueprintExecutionBranches.Enum(feature) : executionForward?["enum"];
@@ -186,7 +197,17 @@ public static partial class FeatureBlueprint
             Need(value["implementationContext"] is JsonObject || kind=="graph"&&PrivateContext(value["graph"]!.AsObject()) || !signature.Args.Any(p => (p.Name.StartsWith("__fg_", StringComparison.Ordinal) || p.Name.StartsWith("fg_call_", StringComparison.Ordinal))), "NODE_RESERVED_NAME", id);
             Need(control != "branch" || signature.Return == "bool", "GRAPH_BRANCH_TYPE", id);
             if(kind=="export")Need(signature.Args.Count==1&&signature.Args[0].Mode is null&&signature.Args[0].Name=="value"&&FeatureOutputs(feature.Signature!).Any(p=>p.Name==S(value,"output")&&p.Type==signature.Args[0].Type)&&control=="next"&&signature.Return=="void","GRAPH_OUTPUT_CONTRACT",id);
-            if(kind=="set")Need(signature.Args.Count==1&&signature.Args[0].Mode is null&&signature.Args[0].Name=="value"&&signature.Return=="void"&&control=="next"&&locals.TryGetValue(S(value,"local"),out var storage)&&S(storage,"type")==signature.Args[0].Type,"GRAPH_LOCAL_CONTRACT",id);
+            if(kind=="set"){
+                // A synchronous Boolean return can be consumed as the branch
+                // decision at its store, without re-evaluating the producer.
+                // The original void store has no new value or outgoing port.
+                Need(signature.Args.Count==1&&signature.Args[0].Mode is null&&signature.Args[0].Name=="value"&&
+                    locals.TryGetValue(S(value,"local"),out var storage)&&S(storage,"type")==signature.Args[0].Type&&
+                    (signature.Return=="void"&&control=="next"||
+                     profile==NestedProfile&&control=="branch"&&signature.Return=="bool"&&
+                     signature.Args[0].Type=="bool"&&storage["source"]==null&&!value.ContainsKey("outputLocal")),
+                    "GRAPH_LOCAL_CONTRACT",id);
+            }
             Need(kind=="set"||!value.ContainsKey("outputLocal"),"GRAPH_SET_OUTPUT_KIND",id);
             if(kind=="set"&&value.ContainsKey("outputLocal"))Need(locals.TryGetValue(S(value,"outputLocal"),out var stored)&&stored["source"] is null&&S(stored,"type")==signature.Args[0].Type,"GRAPH_SET_OUTPUT_CONTRACT",id);
             var references = new JsonObject();
@@ -195,6 +216,10 @@ public static partial class FeatureBlueprint
             {
                 called = S(value, "feature");
                 var imported = Import(called);
+                if(frameFunction)
+                    Need(BlueprintAsync.Frame(imported.Element)==BlueprintAsync.Frame(feature)&&control=="next"&&
+                        !BlueprintExecutionBranches.Has(imported.Element)&&!value.ContainsKey("postCall"),
+                        "GRAPH_FRAME_IMPORT",id);
                 Need(signature.Matches(imported.Element.Signature) || inspectStalePostCalls && value.ContainsKey("postCall"), "GRAPH_CALLEE_SIGNATURE", id);
                 references[called] = imported.Hash;
             }
@@ -244,6 +269,23 @@ public static partial class FeatureBlueprint
             };
             bool asyncNode = kind == "call" ? BlueprintAsync.Has(Import(called!).Element) : value["async"]?.GetValue<bool>() == true;
             Need(!value.ContainsKey("async") || kind is "code" or "graph" && value["async"] is JsonValue asyncValue && asyncValue.TryGetValue<bool>(out _), "GRAPH_ASYNC_NODE_KIND", id);
+            if(value.ContainsKey("asyncRepeat")) {
+                // A zero-input void leaf has no last value to synthesize for zero trips.
+                Need(asyncFeature && asyncNode && kind=="code" && control=="next" &&
+                    signature.Args.Count==0 && signature.Return=="void" &&
+                    value["asyncRepeat"] is JsonObject repeat && repeat.Count==2 &&
+                    repeat["count"] is JsonValue times && times.TryGetValue<int>(out int trips) && trips is >=0 and <=255 &&
+                    repeat["intervalMilliseconds"] is JsonValue gap && gap.TryGetValue<int>(out int interval) && interval>=0,
+                    "GRAPH_ASYNC_REPEAT_CONTRACT",id);
+                definition["asyncRepeat"]=value["asyncRepeat"]!.DeepClone();
+            }
+            if(value.ContainsKey("waitMilliseconds")) {
+                Need(asyncFeature && asyncNode && kind=="code" && control=="next" &&
+                    signature.Args.Count==0 && signature.Return=="void" &&
+                    value["waitMilliseconds"] is JsonValue delay && delay.TryGetValue<int>(out var ms) && ms>0,
+                    "GRAPH_ASYNC_WAIT_CONTRACT",id);
+                definition["waitMilliseconds"]=value["waitMilliseconds"]!.DeepClone();
+            }
             if(asyncNode) {
                 Need(kind is "code" or "call" or "graph" && control is "next" or "switch" && signature.Args.All(p=>p.Mode is null or "out") && !value.ContainsKey("postCall") && !value.ContainsKey("implementationContext") && (kind!="graph" || !PrivateContext(value["graph"]!.AsObject())), "GRAPH_ASYNC_NODE_CONTRACT", id);
                 definition["async"] = true;
@@ -311,6 +353,19 @@ public static partial class FeatureBlueprint
                     definition["sourceIdentity"] = identity;
                 }
             }
+            if(value.ContainsKey("repeatBlock")){
+                Need(kind=="set" && control=="next" && (profile==NestedProfile && !asyncFeature || frameFunction) &&
+                    value["repeatBlock"] is JsonObject,"GRAPH_REPEAT_BLOCK",id);
+                definition["repeatBlock"]=value["repeatBlock"]!.DeepClone();
+            }
+            if(value.ContainsKey("iteration")){
+                Need(kind=="call" && control=="next" && localProfile && !asyncFeature && !asyncNode &&
+                    !value.ContainsKey("postCall") && !value.ContainsKey("forwardCallerStorage") &&
+                    signature.Return is "int" or "bool" or "string" &&
+                    signature.Args.All(a=>a.Mode==null && a.Type is "int" or "bool" or "string") &&
+                    value["iteration"] is JsonObject,"GRAPH_ITERATION_CALL",id);
+                definition["iteration"]=value["iteration"]!.DeepClone();
+            }
             bool forwarding=value.ContainsKey("forwardCallerStorage");
             if(forwarding){Need(externalRefs&&value["forwardCallerStorage"]?.GetValue<bool>()==true&&kind is "code" or "call" or "graph","GRAPH_CALLER_STORAGE_PROFILE",id);definition["forwardCallerStorage"]=true;}
             if(externalRefs&&(forwarding||value["implementationContext"] is JsonObject&&(signature.Args.Any(p=>p.Mode is "ref" or "out")||feature.Signature!.Args.Any(p=>p.Mode is "ref" or "out")))){
@@ -351,7 +406,7 @@ public static partial class FeatureBlueprint
             string members = HasContext(node) ? ContextMember(node, source, marker) : "";
             if (HasContext(node)) code = "throw new global::System.InvalidOperationException(\"Independent context probe must never execute\");";
             if(AsyncNode(node)) {
-                members = AsyncMethodsMember(MethodClass(request,id),node,string.Join(",",used.Select(f=>Generation.ImportInterface(Import(f).Element)+" "+Import(f).Alias)),string.Join(",",used.Select(f=>Import(f).Alias)),source,helper,marker);
+                members = AsyncMethodsMember(MethodClass(request,id),node,string.Join(",",used.Select(f=>Generation.ImportInterface(Import(f).Element)+" "+Import(f).Alias)),string.Join(",",used.Select(f=>Import(f).Alias)),source,helper,marker,cooperative);
                 code = "throw new global::System.InvalidOperationException(\"Independent async probe must never execute\");";
             }
             else if(SupportsMethods(profile) && !HasContext(node)) {
@@ -427,6 +482,13 @@ public static partial class FeatureBlueprint
         }
 
         var switchRouting=switchFlow?SwitchFlow(nodes,edges):(new Dictionary<string,string>(StringComparer.Ordinal),new JsonArray(),new Dictionary<(string,string),(string,string)>());
+        // For a frame call with a completion wire every successful return
+        // traverses that wire. Faults and cancellation leave the Task. Do not
+        // add a fictitious bypass for definite assignment at the continuation.
+        if(frameFunction)
+            foreach(var node in nodes.Values)
+                if(node.Kind=="call"&&node.Control=="next"&&edges.ContainsKey((node.Id,"completion")))
+                    edges.Remove((node.Id,"unmatched"));
         var continuations=switchRouting.Item1;var branchReturns=switchRouting.Item2;
         if(switchFlow&&nodes.TryGetValue(entry,out var firstNode))Need(Owner(firstNode).Length==0,"GRAPH_BRANCH_ENTRY",entry);
         var reachable = new HashSet<string>(StringComparer.Ordinal);
@@ -511,6 +573,12 @@ public static partial class FeatureBlueprint
 
         var sortedEdges = new JsonArray(edges.OrderBy(e => e.Key.Item1, StringComparer.Ordinal).ThenBy(e => e.Key.Item2, StringComparer.Ordinal).Select(e => (JsonNode)new JsonObject { ["from"] = e.Key.Item1, ["port"] = e.Key.Item2, ["to"] = e.Value }).ToArray());
         var topology=new JsonObject { ["entry"] = entry, ["edges"] = sortedEdges, ["exits"] = exits.DeepClone(), ["arguments"] = new JsonObject(nodes.OrderBy(n => n.Key, StringComparer.Ordinal).Select(n => new KeyValuePair<string, JsonNode?>(n.Key, n.Value.Arguments.DeepClone()))) };if(localProfile)topology["locals"]=LocalDocument(locals);
+        var blocks=nodes.Values.Where(n=>n.Definition["repeatBlock"]!=null).OrderBy(n=>n.Id,StringComparer.Ordinal).ToArray();
+        if(blocks.Length!=0)
+            topology["repeatBlocks"]=new JsonObject(blocks.Select(n=>new KeyValuePair<string,JsonNode?>(n.Id,n.Definition["repeatBlock"]!.DeepClone())));
+        var iterations=nodes.Values.Where(n=>n.Definition["iteration"]!=null).ToArray();
+        if(iterations.Length!=0)
+            topology["iterations"]=new JsonObject(iterations.Select(n=>new KeyValuePair<string,JsonNode?>(n.Id,n.Definition["iteration"]!.DeepClone())));
         string topologyHash = Hash(CanonicalText(topology));
         var reply = new JsonObject
         {
@@ -544,11 +612,35 @@ public static partial class FeatureBlueprint
         var promotedExpressionTypes=new HashSet<(string From,string To)>();
         bool NumericPromotion(string from,string to)=>from is "int" or "long"&&to is "float" or "double";
         string Promote(string value,string from,string to){promotedExpressionTypes.Add((from,to));return prefix+"promote_"+from+"_"+to+"("+value+")";}
+        // A block repeats a closed part of the original DAG. Only its seeded
+        // store leaves the region. The graph itself never accepts back-edges.
+        string? currentCell=null;
+        var membership=new Dictionary<string,string>(StringComparer.Ordinal);
+        var innerSlots=new Dictionary<string,string>(StringComparer.Ordinal);
+        var itemPins=new Dictionary<string,(string Type,string Expression)>(StringComparer.Ordinal);
+        var blockStart=new Dictionary<string,string>(StringComparer.Ordinal);
+        var blockEnd=new Dictionary<string,string>(StringComparer.Ordinal);
+        var blockStorage=new StringBuilder();
+        var parents=new Dictionary<string,string?>(StringComparer.Ordinal);
+        var carries=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);
+        var publishedBy=new Dictionary<string,string>(StringComparer.Ordinal);
+        var seedOwners=new Dictionary<string,string>(StringComparer.Ordinal);
+        string Previous(string loop,string seed)=>Symbol(loop)+"_previous_"+LocalValue(seed);
+        bool Inside(string owner){
+            for(string? at=currentCell==null?null:membership.GetValueOrDefault(currentCell);at!=null;at=parents[at])
+                if(at==owner)return true;
+            return false;
+        }
         string Binding(JsonNode? data, string type, HashSet<string> available, string subject,int depth=0,bool exact=false)
         {
             Need(depth<=12,"GRAPH_EXPRESSION_BUDGET",subject);
             var binding = data?.AsObject() ?? throw new Refusal("GRAPH_VALUE", subject);
             Need(binding.Count == 1 || binding.Count==2&&binding.ContainsKey("constant")&&binding.ContainsKey("type") || multiOutput && binding.Count == 2 && binding.ContainsKey("node") && binding.ContainsKey("output"), "GRAPH_VALUE", subject);
+            if(binding.ContainsKey("blockItem")){
+                string owner=S(binding,"blockItem");
+                Need(Inside(owner)&&itemPins.ContainsKey(owner)&&itemPins[owner].Type==type,"GRAPH_REPEAT_ITEM_SCOPE",subject);
+                return itemPins[owner].Expression;
+            }
             if(binding.ContainsKey("constant")&&binding.ContainsKey("type")){
                 string from=S(binding,"type");Need(from is "int" or "long" or "float" or "double","GRAPH_CONSTANT_TYPE",subject);string literal=Literal(binding["constant"],from);if(from==type)return literal;Need(!exact&&NumericPromotion(from,type),"GRAPH_NUMERIC_PROMOTION",subject);
                 var datum=JsonSerializer.SerializeToElement(binding["constant"]);long original=datum.GetInt64();bool preserves=false;try{preserves=type=="float"?checked((long)(float)original)==original:checked((long)(double)original)==original;}catch(OverflowException){}Need(preserves,"GRAPH_NUMERIC_PRECISION",subject);return Promote(literal,from,type);
@@ -578,14 +670,276 @@ public static partial class FeatureBlueprint
             {
                 string source = S(binding, "node");
                 string result=multiOutput&&binding.ContainsKey("output")?S(binding,"output"):"return";
-                Need(available.Contains(source),"GRAPH_VALUE_UNAVAILABLE",subject);var output=NodeOutputs(nodes[source]).SingleOrDefault(p=>p.Name==result);Need(output is not null&&(output.Type==type||!exact&&NumericPromotion(output.Type,type)), "GRAPH_VALUE_UNAVAILABLE", subject);
+                Need(!membership.TryGetValue(source,out var owner)||Inside(owner),"GRAPH_REPEAT_VALUE_ESCAPE",subject);
+                Need(available.Contains(source)&&!(nodes[source].Definition["iteration"] is JsonObject repeated&&repeated["carry"]==null),"GRAPH_VALUE_UNAVAILABLE",subject);var output=NodeOutputs(nodes[source]).SingleOrDefault(p=>p.Name==result);Need(output is not null&&(output.Type==type||!exact&&NumericPromotion(output.Type,type)), "GRAPH_VALUE_UNAVAILABLE", subject);
                 return output!.Type==type?Value(source,result):Promote(Value(source,result),output.Type,type);
             }
 
-            if(binding.ContainsKey("local")){string id=S(binding,"local");Need(localProfile&&locals.ContainsKey(id),"GRAPH_LOCAL_TYPE",subject);var local=locals[id];string from=S(local,"type");Need(from==type||!exact&&NumericPromotion(from,type),"GRAPH_LOCAL_TYPE",subject);string value=local["source"] is JsonObject source?Binding(source,from,available,subject+"/alias:"+id,exact:true):LocalValue(id);return from==type?value:Promote(value,from,type);}
+            if(binding.ContainsKey("local")){string id=S(binding,"local");
+                Need(!innerSlots.TryGetValue(id,out var owner)||Inside(owner),"GRAPH_REPEAT_LOCAL_ESCAPE",subject);
+                if(publishedBy.TryGetValue(id,out var publisher))
+                    Need(!Inside(publisher)&&available.Contains(publisher),"GRAPH_REPEAT_UNPUBLISHED",subject);
+                if(seedOwners.TryGetValue(id,out var loop)&&Inside(loop)){
+                    var values=carries[loop];
+                    Need(S(locals[id],"type")==type,"GRAPH_REPEAT_SEED",subject);
+                    return values.Count==1?LocalValue(values[id]):Previous(loop,id);
+                }
+                Need(localProfile&&locals.ContainsKey(id),"GRAPH_LOCAL_TYPE",subject);var local=locals[id];string from=S(local,"type");Need(from==type||!exact&&NumericPromotion(from,type),"GRAPH_LOCAL_TYPE",subject);string value=local["source"] is JsonObject source?Binding(source,from,available,subject+"/alias:"+id,exact:true):LocalValue(id);return from==type?value:Promote(value,from,type);}
             if (binding.ContainsKey("constant"))
                 return Literal(binding["constant"], type);
             throw new Refusal("GRAPH_VALUE", subject);
+        }
+
+        // Reverse topological order visits enclosing exits first. Every
+        // child region must lie wholly inside one previously validated region.
+        var orderedBlocks=order.AsEnumerable().Reverse().Select(id=>nodes[id]).Where(n=>n.Definition["repeatBlock"]!=null).ToArray();
+        Need(orderedBlocks.Length==blocks.Length,"GRAPH_REPEAT_BLOCK_PATH","unreachable");
+        // A repeat item or a scoped local can also occur on either side of
+        // an input expression. Index only real operands (never literal data).
+        // Binding still proves the shape, type and ownership of each leaf.
+        static IEnumerable<JsonObject> OperandLeaves(JsonNode? value,int depth=0){
+            if(value is not JsonObject arg||depth>12)yield break;
+            if(arg["binary"] is JsonObject op&&op["operands"] is JsonArray {Count:2} pair){
+                foreach(var child in pair)
+                    foreach(var leaf in OperandLeaves(child,depth+1))yield return leaf;
+            }else yield return arg;
+        }
+        var repeatReads=new Dictionary<string,JsonObject[]>(StringComparer.Ordinal);
+        JsonObject[] Reads(string cell){
+            if(!repeatReads.TryGetValue(cell,out var result))
+                repeatReads[cell]=result=nodes[cell].Arguments.SelectMany(a=>OperandLeaves(a.Value)).ToArray();
+            return result;
+        }
+        foreach(var end in orderedBlocks){
+            var spec=end.Definition["repeatBlock"]!;
+            string start=S(spec,"start"),seed=S(spec,"seed"),result=S(end.Definition,"local");
+            bool array=spec["items"]!=null;
+            var parent=membership.GetValueOrDefault(end.Id);
+            parents.Add(end.Id,parent);
+            // A frame provider explicitly owns the task. Its closed code/set
+            // region cannot import a synchronous function across an await.
+            bool paced=spec.AsObject().ContainsKey("intervalMilliseconds");
+            Need(!paced||frameFunction&&spec["intervalMilliseconds"] is JsonObject {Count:1} gap&&
+                (gap["input"] is JsonValue||gap["constant"] is JsonValue fixedGap&&fixedGap.TryGetValue<int>(out int delay)&&delay>=0),
+                "GRAPH_REPEAT_INTERVAL",end.Id);
+            Need(spec.AsObject().Count==(array?4:3)+(spec["carries"]==null?0:1)+(paced?1:0)&&
+                spec[array?"items":"count"] is JsonObject&&reachable.Contains(start)&&start!=end.Id&&
+                dominators[end.Id].Contains(start)&&locals.All(l=>l.Value["source"]==null)&&
+                !blockStart.ContainsKey(start),"GRAPH_REPEAT_BLOCK_SHAPE",end.Id);
+            blockStart.Add(start,"");
+            var accumulator=carries[end.Id]=new(StringComparer.Ordinal);
+            void Pair(string input,string output){
+                Need(locals.ContainsKey(input)&&locals.ContainsKey(output)&&input!=output&&
+                    locals[input]["type"]!.ToString()==locals[output]["type"]!.ToString()&&
+                    locals[output]["type"]!.ToString() is "int" or "bool" or "string"&&
+                    !publishedBy.ContainsKey(input)&&!seedOwners.ContainsKey(output)&&
+                    accumulator.TryAdd(input,output)&&seedOwners.TryAdd(input,end.Id)&&publishedBy.TryAdd(output,end.Id),
+                    "GRAPH_REPEAT_PAIR",end.Id);
+                var enter=nodes.Values.Where(n=>n.Definition["local"]?.ToString()==input).ToArray();
+                var leave=nodes.Values.Where(n=>n.Definition["local"]?.ToString()==output).ToArray();
+                Need(enter.Length==1&&leave.Length==1&&enter[0].Id!=start&&dominators[start].Contains(enter[0].Id)&&
+                    membership.GetValueOrDefault(enter[0].Id)==parent&&dominators[end.Id].Contains(leave[0].Id)&&
+                    dominators[leave[0].Id].Contains(start),"GRAPH_REPEAT_PAIR_SCOPE",end.Id);
+            }
+            Pair(seed,result);
+            if(spec["carries"]!=null){
+                Need(spec["carries"] is JsonArray {Count:>0},"GRAPH_REPEAT_PAIR",end.Id);
+                foreach(var pair in spec["carries"]!.AsArray()){
+                    Need(pair is JsonObject {Count:2},"GRAPH_REPEAT_PAIR",end.Id);
+                    Pair(S(pair!,"seed"),S(pair!,"local"));
+                }
+            }
+            var pending=new Stack<string>();pending.Push(start);
+            var region=new HashSet<string>(StringComparer.Ordinal);
+            while(pending.TryPop(out var id)){
+                if(!region.Add(id))continue;
+                Need(id!=parent&&reachable.Contains(id)&&dominators[id].Contains(start)&&
+                    membership.GetValueOrDefault(id)==parent,"GRAPH_REPEAT_BLOCK_PATH",id);
+                membership[id]=end.Id;
+                var cell=nodes[id];
+                Need((cell.Kind is "call" or "set" || frameFunction&&cell.Kind=="code") && cell.Control is "next" or "branch" &&
+                    cell.Definition["outputLocal"]==null&&cell.Signature.Args.All(a=>a.Mode==null||a.IsOut),"GRAPH_REPEAT_BODY",id);
+                if(id==end.Id)continue;
+                // Traverse the completion branch too. Its resolved return
+                // must stay inside this iteration and reach the same store.
+                if(AsyncNode(cell)&&edges.TryGetValue((id,"completion"),out var onDone))
+                    pending.Push(onDone);
+                if(cell.Control=="branch"){pending.Push(edges[(id,"true")]);pending.Push(edges[(id,"false")]);}
+                else pending.Push(FlowOwner(cell)?continuations[id]:edges[(id,"next")]);
+            }
+            Need(region.Contains(end.Id)&&region.Any(k=>Reads(k).Any(a=>a["blockItem"]?.ToString()==end.Id)||
+                nodes[k].Definition["repeatBlock"]?["count"]?["blockItem"]?.ToString()==end.Id||
+                nodes[k].Definition["iteration"]?["count"]?["blockItem"]?.ToString()==end.Id)&&
+                accumulator.Keys.All(slot=>region.Any(k=>Reads(k).Any(a=>a["local"]?.ToString()==slot)||
+                    nodes[k].Definition["iteration"]?["count"]?["local"]?.ToString()==slot||
+                    k!=end.Id&&nodes[k].Definition["repeatBlock"]?["count"]?["local"]?.ToString()==slot)),
+                "GRAPH_REPEAT_ITEM_REQUIRED",end.Id);
+        }
+        var assignedBefore=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
+        if(blocks.Length!=0){
+            foreach(var (id,loop) in membership){
+                if(nodes[id].Kind!="set")continue;
+                string slot=S(nodes[id].Definition,"local");
+                string? owner=loop;
+                if(publishedBy.TryGetValue(slot,out var by)){
+                    Need(by==loop,"GRAPH_REPEAT_PAIR_SCOPE",id);
+                    owner=parents[loop];
+                }
+                if(owner!=null)Need(innerSlots.TryAdd(slot,owner)||innerSlots[slot]==owner,"GRAPH_REPEAT_STORE",id);
+            }
+            // A branch-local store must be reached on every path of this
+            // iteration. Never read the previous iteration's temporary.
+            var assigned=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
+            foreach(var id in order){
+                var prior=predecessors[id];
+                var set=prior.Length==0?new HashSet<string>(StringComparer.Ordinal):new(assigned[prior[0]]);
+                foreach(var p in prior.Skip(1))set.IntersectWith(assigned[p]);
+                if(blockStart.ContainsKey(id))assignedBefore.Add(id,new(set));
+                var cell=nodes[id];
+                if(cell.Definition["iteration"]?["count"]?["local"]?.ToString() is {} countSlot&&innerSlots.ContainsKey(countSlot))
+                    Need(set.Contains(countSlot),"GRAPH_REPEAT_UNASSIGNED",id);
+                foreach(var arg in Reads(id)){
+                    if(arg["local"]?.ToString() is {} read&&innerSlots.ContainsKey(read))
+                        Need(set.Contains(read),"GRAPH_REPEAT_UNASSIGNED",id);
+                }
+                if(cell.Kind=="set"){
+                    var slot=S(cell.Definition,"local");
+                    Need(publishedBy.ContainsKey(slot)||!innerSlots.TryGetValue(slot,out var owner)||membership.GetValueOrDefault(id)==owner,"GRAPH_REPEAT_STORE",id);
+                    set.Add(slot);
+                }
+                assigned[id]=set;
+            }
+        }
+        // A nested graph can otherwise multiply tiny legal bounds into
+        // an unbounded frame stall. Preserve the old flat editing envelope
+        // (256 nodes x 255 trips), charging only paths actually entered.
+        bool nestedRepeat=parents.Values.Any(p=>p!=null)||membership.Keys.Any(id=>nodes[id].Definition["iteration"]!=null);
+        string budget=prefix+"repeat_budget";
+        if(nestedRepeat)blockStorage.AppendLine("int "+budget+" = 256 * 255;");
+        string Charge(string n)=>"if (("+budget+" -= "+n+") < 0) throw new global::System.InvalidOperationException(\"GRAPH_NESTED_ITERATION_LIMIT\");";
+        var timingInputs=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var end in orderedBlocks){
+            currentCell=parents[end.Id];
+            var spec=end.Definition["repeatBlock"]!;
+            string start=S(spec,"start"),seed=S(spec,"seed"),result=S(end.Definition,"local");
+            bool array=spec["items"]!=null;
+            var source=spec[array?"items":"count"]!.AsObject();
+            string type=array?S(spec,"itemType"):"int";
+            Need(type is "int" or "string" or "bool" &&
+                (source.Count==1&&(array?source.First().Key is "input" or "constant":source.First().Key is "input" or "node" or "constant" or "local" or "blockItem")||
+                 !array&&source.Count==2&&source.ContainsKey("node")&&source.ContainsKey("output")),
+                "GRAPH_REPEAT_SOURCE",start);
+            var before=new HashSet<string>(dominators[start]);before.Remove(start);
+            if(source["local"]?.ToString() is {} bound)Need(assignedBefore[start].Contains(bound),"GRAPH_REPEAT_SOURCE",start);
+            if(source.ContainsKey("constant")){
+                if(array)Need(source["constant"] is JsonArray a&&a.Count<=128&&
+                    (type!="string"||a.All(v=>v?.ToString().Length<=4096)),"GRAPH_ITERATION_LIMIT",start);
+                else Need(JsonSerializer.SerializeToElement(source["constant"]).TryGetInt32(out var count)&&count is >=0 and <=255,"GRAPH_ITERATION_LIMIT",start);
+            }
+            var from=Binding(source,array?type+"[]":"int",before,start+"/origin",exact:true);
+            string name=Symbol(end.Id)+"_block_",i=name+"index",n=name+"length",items=name+"items",body=name+"body";
+            var setup=new StringBuilder();
+            blockStorage.AppendLine("int "+i+", "+n+";");
+            if(array){
+                blockStorage.AppendLine(type+"[] "+items+";");
+                setup.AppendLine(items+" = "+from+";");
+                setup.AppendLine("if ("+items+" is null || "+items+".Length > 128) throw new global::System.ArgumentException(\"GRAPH_ITERATION_LIMIT\");");
+                setup.AppendLine(items+" = ("+type+"[])"+items+".Clone();");
+                if(type=="string")setup.AppendLine("foreach(var "+name+"text in "+items+") if("+name+"text is null || "+name+"text.Length>4096) throw new global::System.ArgumentException(\"GRAPH_ITERATION_ITEM\");");
+            }
+            setup.AppendLine(n+" = "+(array?items+".Length":from)+";");
+            if(!array)setup.AppendLine("if ("+n+" < 0 || "+n+" > 255) throw new global::System.ArgumentOutOfRangeException(\"count\");");
+            string? interval=null;
+            if(spec["intervalMilliseconds"] is JsonObject gap){
+                if(gap["input"] is JsonValue named)timingInputs.Add(named.GetValue<string>());
+                interval=name+"interval";
+                blockStorage.AppendLine("int "+interval+";");
+                setup.AppendLine(interval+" = "+Binding(gap,"int",before,start+"/interval",exact:true)+";");
+                setup.AppendLine("if ("+interval+" < 0) throw new global::System.ArgumentOutOfRangeException(\"intervalMilliseconds\");");
+            }
+            if(nestedRepeat)setup.AppendLine(Charge(n));
+            foreach(var pair in carries[end.Id])
+                setup.AppendLine(LocalValue(pair.Value)+" = "+LocalValue(pair.Key)+";");
+            setup.AppendLine(i+" = 0; if ("+n+"==0) goto "+Label(edges[(end.Id,"next")])+";");
+            setup.Append(body+":");
+            if(cooperative)setup.AppendLine(BlueprintAsync.Token+".ThrowIfCancellationRequested();");
+            if(carries[end.Id].Count>1){
+                // All reads in this trip observe the same previous tuple,
+                // even when the exit stores are written in another order.
+                foreach(var pair in carries[end.Id]){
+                    var previous=Previous(end.Id,pair.Key);
+                    blockStorage.AppendLine(S(locals[pair.Key],"type")+" "+previous+";");
+                    setup.AppendLine(previous+" = "+LocalValue(pair.Value)+";");
+                }
+            }
+            blockStart[start]=setup.ToString();
+            // No timer before the first trip, on the empty path, or
+            // after the last trip. Cancellation interrupts the actual delay.
+            blockEnd[end.Id]=interval==null?"if (++"+i+" < "+n+") goto "+body+";":
+                "if (++"+i+" < "+n+") { if ("+interval+">0) await global::System.Threading.Tasks.Task.Delay("+interval+
+                (cooperative?", "+BlueprintAsync.Token:"")+"); goto "+body+"; }";
+            itemPins[end.Id]=(type,array?items+"["+i+"]":i);
+        }
+        if(frameFunction){
+            var published=BlueprintAsync.Read(feature)!["intervalInputs"] as JsonArray;
+            Need(timingInputs.SetEquals(published?.Select(n=>n!.ToString())??Enumerable.Empty<string>()),
+                "GRAPH_REPEAT_PUBLIC_INTERVAL",feature.Id);
+        }
+        // A structured iteration has one exit, never an execution back-edge.
+        // The local item is only legal on the repeated call. A result exists
+        // even on the empty path only if an explicit seed supplies its type.
+        var loopCode=new Dictionary<string,string>(StringComparer.Ordinal);
+        void Iteration(Node node,JsonObject spec,HashSet<string> available){
+            var id=node.Id;
+            bool array=spec.ContainsKey("items");
+            var key=array?"items":"count";
+            Need(spec.All(p=>p.Key==key||p.Key=="carry"||array&&p.Key=="itemType")&&spec[key] is JsonObject,
+                 "GRAPH_ITERATION_SHAPE",id);
+            string type=array?S(spec,"itemType"):"int";
+            Need(type is "int" or "string" or "bool","GRAPH_ITERATION_TYPE",id);
+            var origin=spec[key]!.AsObject();
+            Need(origin.Count==1&&origin.First().Key is "input" or "node" or "local" or "constant" or "blockItem"||
+                origin.Count==2&&origin.ContainsKey("node")&&origin.ContainsKey("output"),"GRAPH_ITERATION_SOURCE",id);
+            if(origin.ContainsKey("constant")){
+                if(array)Need(origin["constant"] is JsonArray a&&a.Count<=128&&
+                    (type!="string"||a.All(v=>v?.ToString().Length<=4096)),"GRAPH_ITERATION_LIMIT",id);
+                else Need(JsonSerializer.SerializeToElement(origin["constant"]).TryGetInt32(out int count)&&count is >=0 and <=255,"GRAPH_ITERATION_LIMIT",id);
+            }
+            string from=Binding(origin,array?type+"[]":"int",available,id+"/"+key,exact:true);
+            string? carry=spec.ContainsKey("carry")?S(spec,"carry"):null;
+            Need(carry==null||node.Signature.Args.Any(p=>p.Name==carry&&p.Type==node.Signature.Return),"GRAPH_ITERATION_SEED",id);
+            string prefix=Symbol(id)+"_iteration_",i=prefix+"index",items=prefix+"items",n=prefix+"length";
+            var lines=new StringBuilder();
+            if(array){
+                lines.AppendLine("var "+items+" = "+from+";");
+                lines.AppendLine("if ("+items+" is null || "+items+".Length > 128) throw new global::System.ArgumentException(\"GRAPH_ITERATION_LIMIT\");");
+                lines.AppendLine(items+" = ("+type+"[])"+items+".Clone();");
+                if(type=="string")lines.AppendLine("foreach (var "+prefix+"text in "+items+") if ("+prefix+"text is null || "+prefix+"text.Length > 4096) throw new global::System.ArgumentException(\"GRAPH_ITERATION_ITEM\");");
+            }
+            lines.AppendLine("int "+n+" = "+(array?items+".Length":from)+";");
+            if(!array)lines.AppendLine("if ("+n+" < 0 || "+n+" > 255) throw new global::System.ArgumentOutOfRangeException(\"count\");");
+            var args=new List<string>();
+            bool itemUsed=false;
+            foreach(var p in node.Signature.Args){
+                var pin=node.Arguments[p.Name]!.AsObject();
+                if(pin.ContainsKey(array?"item":"index")){
+                    Need(pin.Count==1&&p.Type==type&&p.Name!=carry&&S(pin,array?"item":"index")==id,"GRAPH_ITERATION_SCOPE",id);
+                    args.Add(array?items+"["+i+"]":i);itemUsed=true;
+                }else{
+                    var v=Binding(pin,p.Type,available,id+"/"+p.Name,exact:true);
+                    if(p.Name==carry){lines.AppendLine(Value(id)+" = "+v+";");args.Add(Value(id));}
+                    else args.Add(v);
+                }
+            }
+            // Older profiles reject the mandatory new binding rather than
+            // silently executing a single call on an unknown metadata field.
+            Need(itemUsed,"GRAPH_ITERATION_ITEM",id);
+            args.AddRange(NodeImports(node).Select(f=>(request["sourcePath"] is null?"calls.":"")+Import(f).Alias));
+            if(nestedRepeat)lines.AppendLine(Charge(n));
+            lines.AppendLine("for (int "+i+" = 0; "+i+" < "+n+"; "+i+"++) {");
+            lines.AppendLine((carry!=null?Value(id)+" = ":"")+Symbol(id)+"("+string.Join(",",args)+");");
+            lines.AppendLine("}");
+            loopCode.Add(id,lines.ToString());
         }
 
         string ArgumentBinding(Parameter parameter,JsonNode? value,HashSet<string> available,string subject)
@@ -597,14 +951,17 @@ public static partial class FeatureBlueprint
         foreach (string id in order)
         {
             var node = nodes[id];
+            currentCell=id;
             var available = new HashSet<string>(dominators[id], StringComparer.Ordinal);
             available.Remove(id);
             Need(node.Arguments.Count == node.Signature.Args.Count(p=>!p.IsOut) && node.Signature.Args.Where(p=>!p.IsOut).All(p => node.Arguments.ContainsKey(p.Name)), "GRAPH_ARGUMENTS", id);
-            foreach (var p in node.Signature.Args.Where(p=>!p.IsOut))
+            if(node.Definition["iteration"] is JsonObject iteration)Iteration(node,iteration,available);
+            else foreach (var p in node.Signature.Args.Where(p=>!p.IsOut))
                 ArgumentBinding(p,node.Arguments[p.Name],available,id+"/"+p.Name);
             if(node.Kind=="set"&&locals[S(node.Definition,"local")]["source"] is JsonObject source)Binding(source,S(locals[S(node.Definition,"local")],"type"),available,id+"/target");
         }
 
+        currentCell=null;
         foreach (var exit in exits)
         {
             string target = "exit:" + exit.Key;
@@ -641,7 +998,8 @@ public static partial class FeatureBlueprint
         }
         foreach(var local in locals.Where(p=>p.Value["source"] is null))output.AppendLine(S(local.Value,"type")+" "+LocalValue(local.Key)+" = "+Literal(local.Value["initial"]!["constant"],S(local.Value,"type"))+";");
         if(localProfile)output.AppendLine("#pragma warning restore CS0219");
-        foreach (string id in order.Where(id=>nodes[id].Kind!="set"))foreach(var result in NodeOutputs(nodes[id]))
+        foreach (string id in order.Where(id=>(nodes[id].Kind!="set"||nodes[id].Control=="branch")&&
+            !(nodes[id].Definition["iteration"] is JsonObject loop&&loop["carry"]==null)))foreach(var result in NodeOutputs(nodes[id]))
             output.AppendLine(nodes[id].Kind=="property-ref"?FieldCellType(nodes[id])+" "+Cell(id)+";":result.Type + " " + Value(id,result.Name) + ";");
         if(switchFlow)foreach(string id in order.Where(id=>nodes[id].Control=="switch"))output.AppendLine("int "+ExecutionValue(id)+";");
         foreach(string id in order.Where(id=>AsyncNode(nodes[id])&&edges.ContainsKey((id,"completion"))))output.AppendLine("bool "+Symbol(id)+"_completing = false;");
@@ -659,7 +1017,7 @@ public static partial class FeatureBlueprint
             if(AsyncNode(node)) {
                 if(node.Kind=="code") {
                     string asyncMarker="node:"+feature.Id+"/"+id+"@"+manifestNodes.Single(n=>n!["id"]!.ToString()==id)!["implementationHash"]!.ToString();
-                    membersOutput.Append(AsyncMethodsMember(MethodClass(request,id),node,string.Join(",",NodeImports(node).Select(f=>(asyncFeature?Generation.ImportInterface(Import(f).Element):Generation.Interface(f))+" "+ImportParameter(f))),string.Join(",",NodeImports(node).Select(ImportParameter)),bodies[id],helpers[id],asyncMarker));
+                    membersOutput.Append(AsyncMethodsMember(MethodClass(request,id),node,string.Join(",",NodeImports(node).Select(f=>(asyncFeature?Generation.ImportInterface(Import(f).Element):Generation.Interface(f))+" "+ImportParameter(f))),string.Join(",",NodeImports(node).Select(ImportParameter)),bodies[id],helpers[id],asyncMarker,cooperative));
                     sourceMaps.Add(new JsonObject{["node"]=id,["definitionHash"]=node.DefinitionHash,["marker"]=asyncMarker});
                 }
                 else if(node.Kind=="graph") {
@@ -716,21 +1074,26 @@ public static partial class FeatureBlueprint
             string route="";foreach(var owner in owners.Where(o=>o is not null).Select(o=>o!.ToString()).Where(o=>nodes.TryGetValue(o,out var n)&&AsyncNode(n)&&edges.ContainsKey((o,"completion"))))route+="if ("+Symbol(owner)+"_completing) { "+Symbol(owner)+"_completing = false; goto "+Label("async-dispatch:"+owner)+"; } ";
             return route+"goto "+Label(target)+";";
         }
+        if(cooperative)output.AppendLine(BlueprintAsync.Token+".ThrowIfCancellationRequested();");
+        output.Append(blockStorage);
         output.AppendLine("goto " + Label(entry) + ";");
         foreach (string id in order)
         {
             var node = nodes[id];
+            currentCell=id;
             var available = new HashSet<string>(dominators[id], StringComparer.Ordinal);
             available.Remove(id);
             Need(node.Arguments.Count == node.Signature.Args.Count(p=>!p.IsOut) && node.Signature.Args.Where(p=>!p.IsOut).All(p => node.Arguments.ContainsKey(p.Name)), "GRAPH_ARGUMENTS", id);
-            output.AppendLine(Label(id) + ": {");
+            if(blockStart.TryGetValue(id,out var setup))output.AppendLine(Label(id)+": "+setup+" {");
+            else output.AppendLine(Label(id) + ": {");
             if(node.Kind=="property-ref"){
                 output.AppendLine(Cell(id)+" = "+FieldCellAccess(node,Binding(node.Arguments["target"],"object",available,id+"/target"),(request["sourcePath"] is null?"calls.":"")+Import(PropertyRefAccessor).Alias)+";");
                 manifestNodes.Single(n=>n!["id"]!.ToString()==id)!["includedInSource"]=true;
             }
             else if(node.Kind=="set"){
                 string local=S(node.Definition,"local"),target=locals[local]["source"] is JsonObject source?Binding(source,S(locals[local],"type"),available,id+"/target"):LocalValue(local),value=Binding(node.Arguments["value"],S(locals[local],"type"),available,id+"/value");
-                if(node.Definition["outputLocal"] is JsonValue stored){string temporary=Symbol(id)+"_set_value";output.AppendLine(S(locals[local],"type")+" "+temporary+" = "+value+";\n"+target+" = "+temporary+";\n"+LocalValue(stored.GetValue<string>())+" = "+temporary+";");}else output.AppendLine(target+" = "+value+";");
+                if(node.Control=="branch")output.AppendLine(Value(id)+" = "+target+" = "+value+";");
+                else if(node.Definition["outputLocal"] is JsonValue stored){string temporary=Symbol(id)+"_set_value";output.AppendLine(S(locals[local],"type")+" "+temporary+" = "+value+";\n"+target+" = "+temporary+";\n"+LocalValue(stored.GetValue<string>())+" = "+temporary+";");}else output.AppendLine(target+" = "+value+";");
                 manifestNodes.Single(n=>n!["id"]!.ToString()==id)!["includedInSource"]=true;
             }
             else if(node.Kind=="export"){
@@ -741,18 +1104,35 @@ public static partial class FeatureBlueprint
             }
             else if(AsyncNode(node)) {
                 string args=string.Join(",",node.Signature.Args.Where(p=>!p.IsOut).Select(p=>ArgumentBinding(p,node.Arguments[p.Name],available,id+"/"+p.Name)));
-                string call=node.Kind=="call" ? (request["sourcePath"] is null?"calls.":"")+Import(node.Feature!).Alias+".InvokeAsync("+args+")" : MethodClass(request,id)+".InvokeAsync("+string.Join(",",new[]{args,string.Join(",",NodeImports(node).Select(f=>(request["sourcePath"] is null?"calls.":"")+Import(f).Alias))}.Where(s=>s.Length>0))+")";
+                if(cooperative)args=BlueprintAsync.WithArgument(BlueprintAsync.Token,args);
+                string cancellation=cooperative?", "+BlueprintAsync.Token:"";
+                string receiver=node.Kind=="call"?(request["sourcePath"] is null?"calls.":"")+Import(node.Feature!).Alias:"";
+                if(node.Kind=="call"&&cooperative)
+                    receiver="(("+BlueprintAsync.CancelInterface(node.Feature!)+")"+receiver+")";
+                string call=node.Kind=="call" ? receiver+".InvokeAsync("+args+")" : MethodClass(request,id)+".InvokeAsync("+string.Join(",",new[]{args,string.Join(",",NodeImports(node).Select(f=>(request["sourcePath"] is null?"calls.":"")+Import(f).Alias))}.Where(s=>s.Length>0))+")";
                 string result=Symbol(id)+"_awaited";
-                output.AppendLine("var "+result+" = await "+call+";");
+                if(node.Definition["waitMilliseconds"] is JsonValue delay)
+                    output.AppendLine("await global::System.Threading.Tasks.Task.Delay("+delay.GetValue<int>().ToString(global::System.Globalization.CultureInfo.InvariantCulture)+cancellation+");");
+                if(node.Definition["asyncRepeat"] is JsonObject repeated){
+                    string counter=Symbol(id)+"_trip";
+                    output.AppendLine("for(int "+counter+"=0; "+counter+"<"+repeated["count"]!.ToJsonString()+"; ++"+counter+") {");
+                    if(repeated["intervalMilliseconds"]!.GetValue<int>()>0)
+                        output.AppendLine("if("+counter+"!=0) await global::System.Threading.Tasks.Task.Delay("+repeated["intervalMilliseconds"]!.ToJsonString()+cancellation+");");
+                    if(cooperative)output.AppendLine(BlueprintAsync.Token+".ThrowIfCancellationRequested();");
+                    output.AppendLine("await "+call+"; }");
+                }else output.AppendLine("var "+result+" = await "+call+";");
                 foreach(var parameter in node.Signature.Args.Where(p=>p.IsOut))output.AppendLine(Value(id,parameter.Name)+" = "+result+"."+parameter.Name+";");
                 if(node.Signature.Return!="void")output.AppendLine(Value(id)+" = "+result+"."+BlueprintAsync.ReturnName(node.Signature)+";");
                 if(node.Control=="switch")output.AppendLine(ExecutionValue(id)+" = (int)"+result+"."+BlueprintAsync.BranchName(node.Signature)+";");
+                if(cooperative&&membership.ContainsKey(id))output.AppendLine(BlueprintAsync.Token+".ThrowIfCancellationRequested();");
                 if(edges.TryGetValue((id,"completion"),out string? completion))output.AppendLine(Symbol(id)+"_completing = true; "+Jump(id,"completion",completion));
                 if(edges.ContainsKey((id,"completion")))output.AppendLine("}\n"+Label("async-dispatch:"+id)+": {");
             }
+            else if(loopCode.TryGetValue(id,out var repeatSource))output.Append(repeatSource);
             else output.AppendLine((ExecutionType(node) == "void" ? "" : ExecutionValue(id) + " = ") + (HasContext(node) ? "this.Invoke" : Symbol(id)) + "(" + string.Join(",", node.Signature.Args.Select(p => p.IsOut?"out "+(ForwardCaller(node)?CallerOut(node,p.Name):Value(id,p.Name)):ArgumentBinding(p,node.Arguments[p.Name],available,id+"/"+p.Name)).Concat(WrappedReturn(node) ? new[] { "out " + Value(id) } : Array.Empty<string>()).Concat(HasContext(node) ? Array.Empty<string>() : NodeImports(node).Select(f => (request["sourcePath"] is null ? "calls." : "") + Import(f).Alias))) + ");");
             // Task results own their output locals; match original native out names by signature position.
             if(asyncFeature&&HasContext(node))foreach(var item in node.Signature.Args.Select((p,index)=>(p,index)).Where(x=>x.p.IsOut))output.AppendLine(feature.Signature!.Args[item.index].Name+" = "+Value(id,item.p.Name)+";");
+            if(blockEnd.TryGetValue(id,out var advance))output.AppendLine(advance);
             if(ForwardCaller(node))foreach(var parameter in node.Signature.Args.Where(p=>p.IsOut))output.AppendLine(Value(id,parameter.Name)+" = "+CallerOut(node,parameter.Name)+";\n"+Assigned(CallerOut(node,parameter.Name))+" = true;");
             if(node.Control=="switch"){
                 output.AppendLine("switch ("+ExecutionValue(id)+") {");
@@ -767,6 +1147,7 @@ public static partial class FeatureBlueprint
         }
 
         string CompleteOuts()=>externalRefs&&!asyncFeature?string.Join(" ",feature.Signature!.Args.Where(p=>p.IsOut).Select(p=>"if (!"+Assigned(p.Name)+") "+p.Name+" = default("+p.Type+")!; ")):"";
+        currentCell=null;
         foreach (var exit in exits.OrderBy(e => e.Key, StringComparer.Ordinal))
         {
             string target = "exit:" + exit.Key;

@@ -1,0 +1,119 @@
+if(document is not { Length:>0 and <=65536 }||skeleton is not { Length:<=131072 })throw new ArgumentException("Bounded part document and skeleton required");
+using var source=System.Text.Json.JsonDocument.Parse(document);
+void Shape(System.Text.Json.JsonElement element,params string[] fields){
+    var seen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+    foreach(var item in element.EnumerateObject())
+        if(Array.IndexOf(fields,item.Name)<0||!seen.Add(item.Name))throw new ArgumentException("Unexpected or repeated part field");
+    if(seen.Count!=fields.Length)throw new ArgumentException("Missing part field");
+}
+string Id(System.Text.Json.JsonElement value){
+    string id=value.GetString()??"";
+    if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[A-Za-z][A-Za-z0-9_.-]{0,63}\z"))throw new ArgumentException("Invalid part, layer, rig or joint identity");
+    return id;
+}
+string Hex(System.Text.Json.JsonElement value,int length){
+    string id=value.GetString()??"";
+    if(id.Length!=length||!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[0-9a-f]+\z"))throw new ArgumentException("Invalid mesh reference");
+    return id;
+}
+var root=source.RootElement;
+bool skinned=root.GetProperty("schemaVersion").GetInt32()==2;
+if(skinned)Shape(root,"schemaVersion","rig","parts","skin");
+else Shape(root,"schemaVersion","rig","parts");
+var parts=root.GetProperty("parts");
+if(!skinned&&root.GetProperty("schemaVersion").GetInt32()!=1||parts.GetArrayLength()>16)throw new ArgumentException("Expected at most sixteen v1 parts");
+string rig=Id(root.GetProperty("rig"));
+var joints=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+if(skeleton.Length!=0){
+    using var model=System.Text.Json.JsonDocument.Parse(skeleton);
+    var data=model.RootElement;
+    if(data.GetProperty("schemaVersion").GetInt32()!=1||Id(data.TryGetProperty("rig",out var key)?key:data.GetProperty("id"))!=rig)
+        throw new ArgumentException("Part document uses another Rig");
+    foreach(var joint in data.GetProperty("joints").EnumerateArray())
+        if(!joints.Add(Id(joint.GetProperty("id"))))throw new ArgumentException("Ambiguous joint");
+}
+if(skinned){
+    if(parts.GetArrayLength()!=0)throw new ArgumentException("A skin cannot replace rigid layers");
+    var skin=root.GetProperty("skin");Shape(skin,"id","hash","node","joints");
+    string fileId=Hex(skin.GetProperty("id"),32),digest=Hex(skin.GetProperty("hash"),64);
+    var map=skin.GetProperty("joints");
+    if(skin.GetProperty("node").GetInt32()<0||map.GetArrayLength() is <1 or >32||
+        skeleton.Length!=0&&map.GetArrayLength()!=joints.Count)throw new ArgumentException("Missing skin mapping");
+    var keys=new System.Collections.Generic.Dictionary<string,string?>(StringComparer.Ordinal);
+    var indices=new System.Collections.Generic.HashSet<int>();
+    foreach(var binding in map.EnumerateArray()){
+        Shape(binding,"node","id","parent");
+        int n=binding.GetProperty("node").GetInt32();
+        string key=Id(binding.GetProperty("id"));
+        string? parentKey=binding.GetProperty("parent").GetString();
+        if(n<0||!indices.Add(n)||!keys.TryAdd(key,parentKey)||
+            key!=(parentKey==null?"Root":"Joint"+n.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+            throw new ArgumentException("Ambiguous skin mapping");
+    }
+    if(!keys.ContainsKey("Root"))throw new ArgumentException("Missing skin root");
+    foreach(var key in keys.Keys){
+        string? cursor=key;
+        for(int i=0;cursor!=null;i++)if(i>=keys.Count||!keys.TryGetValue(cursor,out cursor))
+            throw new ArgumentException("Invalid skin hierarchy");
+    }
+    if(skeleton.Length!=0){
+        using var model=System.Text.Json.JsonDocument.Parse(skeleton);
+        foreach(var j in model.RootElement.GetProperty("joints").EnumerateArray())
+            if(!keys.TryGetValue(Id(j.GetProperty("id")),out var owner)||owner!=j.GetProperty("parent").GetString())
+                throw new ArgumentException("Rig hierarchy changed");
+    }
+    return System.Text.Json.JsonSerializer.Serialize(new[]{new{part="Skin",layer="Skin",id=fileId,hash=digest,skin}});
+}
+var parents=new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal);
+var identities=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+var resolved=new System.Collections.Generic.List<object>();
+foreach(var part in parts.EnumerateArray()){
+    Shape(part,"id","name","parent","layers");
+    string id=Id(part.GetProperty("id"));
+    var parent=part.GetProperty("parent");
+    string owner=parent.ValueKind==System.Text.Json.JsonValueKind.Null?"":Id(parent);
+    string name=part.GetProperty("name").GetString()??"";
+    if(!parents.TryAdd(id,owner)||name.Length>80||string.IsNullOrWhiteSpace(name)||System.Linq.Enumerable.Any(name,char.IsControl))
+        throw new ArgumentException("Unique named parts required");
+    var layers=part.GetProperty("layers");
+    if(layers.GetArrayLength() is <1 or >8)throw new ArgumentException("Each part requires one to eight rigid attachments");
+    foreach(var row in layers.EnumerateArray()){
+        bool offset=row.TryGetProperty("transform",out var transform);
+        bool targeted=row.TryGetProperty("targetBone",out var target);
+        string? targetBone=targeted?target.GetString():null;
+        if(targeted&&(string.IsNullOrWhiteSpace(targetBone)||targetBone.Length>512))throw new ArgumentException("Exact bone declaration required");
+        if(offset){
+            if(targeted)Shape(row,"id","joint","mesh","transform","targetBone");
+            else Shape(row,"id","joint","mesh","transform");
+            Shape(transform,"position","rotation","scale");
+            foreach(string property in new[]{"position","rotation","scale"}){
+                var vector=transform.GetProperty(property);
+                Shape(vector,"x","y","z");
+                foreach(var axis in vector.EnumerateObject()){
+                    double value=axis.Value.GetDouble();
+                    if(!double.IsFinite(value)||Math.Abs(value)>100000||property=="scale"&&value<.0001)
+                        throw new ArgumentException("Invalid layer transform");
+                }
+            }
+        }else if(targeted)Shape(row,"id","joint","mesh","targetBone");
+        else Shape(row,"id","joint","mesh");
+        string layer=Id(row.GetProperty("id")),joint=Id(row.GetProperty("joint"));
+        if(resolved.Count>=32||!identities.Add(layer)||skeleton.Length!=0&&!joints.Contains(joint))
+            throw new ArgumentException("Expected unique layers and existing joints");
+        var mesh=row.GetProperty("mesh");Shape(mesh,"id","hash");
+        string asset=Hex(mesh.GetProperty("id"),32),hash=Hex(mesh.GetProperty("hash"),64);
+        if(targeted&&offset)resolved.Add(new{part=id,layer,joint,id=asset,hash,transform,targetBone});
+        else if(targeted)resolved.Add(new{part=id,layer,joint,id=asset,hash,targetBone});
+        else if(offset)resolved.Add(new{part=id,layer,joint,id=asset,hash,transform});
+        else resolved.Add(new{part=id,layer,joint,id=asset,hash});
+    }
+}
+// Parentage organizes appearances. Only the Rig defines spatial inheritance.
+foreach(string id in parents.Keys){
+    string current=id;
+    for(int depth=0;current.Length!=0;depth++){
+        if(depth>=parents.Count||!parents.TryGetValue(current,out var parent))throw new ArgumentException("Missing parent part or cycle");
+        current=parent;
+    }
+}
+return System.Text.Json.JsonSerializer.Serialize(resolved);

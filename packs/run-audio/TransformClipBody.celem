@@ -1,0 +1,4 @@
+implementation Confectory.RunAudio::TransformClipBody for Confectory.RunAudio::TransformClip (string pcm,string lines,string sound) -> string {
+import Confectory.RunAudio::RetimeLines as RetimeLines (string,int,double) -> string;
+  body common "TransformClip.csbody";
+}

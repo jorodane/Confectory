@@ -98,7 +98,7 @@ internal sealed class BlueprintBranchTransfer
             var definitions=FeatureBlueprint.Execute(new JsonObject
             {
                 ["operation"]="featureBlueprintNodes",["featureSource"]=observed.FeatureSource,["graph"]=candidate.DeepClone(),
-                ["featureContracts"]=observed.Contracts(candidate),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]="common"
+                ["featureContracts"]=observed.Contracts(candidate),["implementationContext"]=FeatureBlueprint.ImplementationContext(implementation),["bodyTarget"]=observed.BodyTarget
             });
             if(definitions["state"]?.ToString()!="node-definitions")return null;
             var hashes=definitions["nodes"]!.AsArray().ToDictionary(row=>S(row,"id"),row=>S(row,"definitionHash"),StringComparer.Ordinal);

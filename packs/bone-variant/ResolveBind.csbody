@@ -1,0 +1,24 @@
+// The caller explicitly supplies the qualified source declaration and its captured metadata.
+if(string.IsNullOrWhiteSpace(sourceId)||variant.Length>65536)throw new ArgumentException("Bounded variant and source required");
+var validated=calls.Validate.Invoke(skeleton);
+if(variant.Length==0)return validated;
+var model=System.Text.Json.Nodes.JsonNode.Parse(validated)!.AsObject();
+var overlay=System.Text.Json.Nodes.JsonNode.Parse(variant)!.AsObject();
+// An optional display name is independent of the declaration used by Part.
+bool named=overlay.TryGetPropertyValue("name",out var display);
+if(named&&(display?.GetValue<string>() is not {Length:>0 and <=80} name||
+    string.IsNullOrWhiteSpace(name)||name.Trim()!=name||System.Linq.Enumerable.Any(name,char.IsControl)))
+    throw new ArgumentException("Invalid variant name");
+if(overlay.Count!=(named?5:4)||overlay["schemaVersion"]?.GetValue<int>()!=1||
+   overlay["baseBoneId"]?.GetValue<string>()!=sourceId||overlay["rigId"]?.GetValue<string>()!=model["id"]!.GetValue<string>()||
+   overlay["boneOverrides"] is not System.Text.Json.Nodes.JsonObject overrides||overrides.Count>32)
+    throw new ArgumentException("Wrong variant or source");
+var remaining=overrides.Count;
+foreach(var joint in model["joints"]!.AsArray())
+{
+    if(!overrides.TryGetPropertyValue(joint!["id"]!.GetValue<string>(),out var transform))continue;
+    joint["bind"]=transform?.DeepClone()??throw new ArgumentException("Missing bind");
+    remaining--;
+}
+if(remaining!=0)throw new ArgumentException("Unknown joint");
+return calls.Validate.Invoke(model.ToJsonString());

@@ -1,0 +1,3 @@
+implementation Confectory.UIOrder::ImageBoundsBody for Confectory.UIOrder::ImageBounds (int[] bounds, int[] original, string fit, int[] display, double scale) -> int[] {
+  value runtimeCapability = "image"; body common "ImageBounds.csbody";
+}

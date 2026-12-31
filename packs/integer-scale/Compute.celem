@@ -1,0 +1,4 @@
+implementation Confectory.IntegerScale::Compute for Confectory.IntegerScale::Apply (int amount, int factor) -> int {
+import Confectory.IntegerRange::Saturate as Limit (long) -> int;
+body common "Compute.csbody";
+}

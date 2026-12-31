@@ -23,7 +23,7 @@ The initial requirement/verification table was written before implementation. Na
 | LOCAL03 | §3 Local reads and per-element contract granularity | Add many unrelated packs; local check reads no unrelated documents; change unused contract in same pack without rebuilding callers. |
 | CACHE01 | §§2,5 Inputs/tools ↔ outputs; failure preserves old result | Corrupt cache artifact forces rebuild, tool changes invalidate, failed candidate preserves last successful runnable output. |
 | SCOPE01 | §§1,2,5 Runtime/editor remain external | Source review: core contains no runtime/UI/physics/editor implementation; no old-repository access or modification. |
-| META01 | Additional mod extension boundary | Final public catalog preserves qualified IDs, contracts and actual linkage without bundling a runtime loader; MOD01–MOD06 are explicitly deferred in `MOD_EXTENSION_BOUNDARY.md`. |
+| META01 | Additional mod extension boundary | Final public catalog preserves qualified IDs, contracts and actual linkage without bundling a runtime loader; MOD01/MOD03 now include compile-time intent and local object policy. Loader acceptance remains deferred in `MOD_EXTENSION_BOUNDARY.md`. |
 
 Exact version expectations and `*`, primitive C# contract types, synchronous function bodies, and selected target profiles are the initial supported syntax. Unsupported syntax fails explicitly; later language features must extend this map rather than silently reinterpret declarations.
 
@@ -49,7 +49,7 @@ Exact version expectations and `*`, primitive C# contract types, synchronous fun
 | LOCAL02 | I `test_unchanged_build_and_provider_only_change`, `test_contract_change_rechecks_consumers_and_rebuilds_only_affected_packs`, [transitive public type CLI probe](../tests/probes/incremental_transitive_types.py) |
 | LOCAL03 | I `test_local_compilation_reads_do_not_grow_with_unrelated_element_documents`, `test_unrelated_contract_in_same_pack_does_not_invalidate_consumers` |
 | CACHE01 | I `test_corrupted_local_artifact_is_rebuilt`, `test_tool_binary_change_invalidates_local_artifacts`, `test_failure_preserves_latest_successful_runnable_output`; C `test_changed_text_with_restored_mtime_is_not_a_stale_document_hit`, `test_corrupted_document_cache_is_reparsed` |
-| META01 | I `test_actual_linked_output_and_public_catalog`; pending loader requirements MOD01–MOD06 are documented separately |
+| META01 | I `test_actual_linked_output_and_public_catalog`, `test_mod_policy_final_catalog_and_link_reuse`, `test_mod_policy_is_local_typed_and_does_not_waive_dependencies`; pending loader requirements MOD01–MOD06 are documented separately |
 | SCOPE01 | Manual source/diff review; tests compile through the independent target pack and never use the old repository |
 | C# migration | I `test_cli_preserves_json_reports_and_exit_codes`, `test_validate_checks_unreached_declarations_without_compiling`, `test_utf8_pack_and_body_paths_with_spaces_execute`, `test_compiler_artifacts_cannot_escape_requested_output`; C `test_non_utf8_source_reports_owned_location`, `test_owned_source_symlink_cannot_escape_pack` |
 

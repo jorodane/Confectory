@@ -1,0 +1,1 @@
+function Confectory.MultiPlay::Invite (string server,string participant) -> string {provide Confectory.MultiPlay::Invite with Confectory.MultiPlay::InviteBody;description "Issue one private single-use endpoint for an explicit participant.";}

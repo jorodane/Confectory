@@ -1,0 +1,1 @@
+function Confectory.MultiPlay::Listen (string room,string authorityId) -> string[] {provide Confectory.MultiPlay::Listen with Confectory.MultiPlay::ListenBody;description "Loopback by default. Private IPv4 requires the authenticated checkpoint adapter and host opt-in.";}

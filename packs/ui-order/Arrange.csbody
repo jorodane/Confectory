@@ -1,0 +1,425 @@
+// Explicit linked IDs only. Runtime input routes by panel/control pair.
+// Stable ordinal IDs break ties in each sibling group.
+if(panels.Length>32||panels.Length+buttons.Length>64)throw new ArgumentException("Widget budget");
+using var document=System.Text.Json.JsonDocument.Parse(elements);
+var data=new System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement>(StringComparer.Ordinal);
+var wanted=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+foreach(var id in panels)if(!wanted.Add(id))throw new ArgumentException("Duplicate panel");
+foreach(var id in buttons)if(!wanted.Add(id))throw new ArgumentException("Duplicate button");
+var measured=new System.Collections.Generic.Dictionary<string,int[]>();
+var labels=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+bool hasImages=false;
+var embedded=new System.Collections.Generic.Dictionary<string,string>();
+var intrinsic=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+var decorations=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+foreach(var element in document.RootElement.EnumerateArray()){
+    var id=element.GetProperty("id").GetString()!;
+    if(!wanted.Contains(id))continue;
+    data.Add(id,element.GetProperty("typedData"));
+    if(data[id].TryGetProperty("Sizing",out var mode)&&mode.GetProperty("scalar").GetString()=="content"&&Array.IndexOf(buttons,id)>=0){
+        if(element.GetProperty("typedDataContracts").GetProperty("Id").GetProperty("origin").GetString()
+            is not ("Confectory.UIOrder::TextLayout" or "Confectory.UIOrder::ButtonLayout")||
+            !element.TryGetProperty("labelPixels",out var natural)||natural.ValueKind!=System.Text.Json.JsonValueKind.Array||natural.GetArrayLength()!=2)
+            throw new ArgumentException("Measure the linked label before arranging");
+        int[] pair={natural[0].GetInt32(),natural[1].GetInt32()};
+        if(Array.Exists(pair,n=>n is <1 or >8192))throw new ArgumentException("Label measurement");
+        measured.Add(id,pair);
+        labels.Add(id);
+    }
+    if(element.TryGetProperty("typedDataContracts",out var contracts)&&contracts.ValueKind==System.Text.Json.JsonValueKind.Object&&
+        contracts.TryGetProperty("Id",out var field)&&field.GetProperty("origin").GetString() is "Confectory.UIOrder::TextLayout" or "Confectory.UIOrder::ImageLayout" or "Confectory.UIOrder::EmbeddedLayout")
+    {
+        decorations.Add(id);
+        if(field.GetProperty("origin").GetString()=="Confectory.UIOrder::EmbeddedLayout"){
+            embedded.Add(id,data[id].GetProperty("SourceUI").GetProperty("reference").GetString()!);
+            if(data[id].GetProperty("SizeToContent").GetProperty("scalar").GetBoolean())intrinsic.Add(id);
+        }else if(field.GetProperty("origin").GetString()=="Confectory.UIOrder::ImageLayout"){
+            hasImages=true;
+            if(data[id].TryGetProperty("SizeToContent",out var sizing)&&sizing.GetProperty("scalar").GetBoolean())intrinsic.Add(id);
+        }
+    }
+}
+int N(string id,string field)=>field is "Width" or "Height"&&measured.TryGetValue(id,out var pair)?pair[field=="Width"?0:1]:data[field is "Width" or "Height"&&intrinsic.Contains(id)&&embedded.TryGetValue(id,out var rootId)?rootId:id].GetProperty(field).GetProperty("scalar").GetInt32();
+int Optional(string id,string key,int fallback)=>data[id].TryGetProperty(key,out _)?N(id,key):fallback;
+// A content-sized image uses its resolved logical pixels on both axes.
+// Its pivot selects the anchor point inside a ranged anchor.
+double Percent(string id,string field)=>data[id].GetProperty(field).GetProperty("scalar").GetDouble();
+double Maximum(string id,string axis)=>data[id].TryGetProperty("AnchorMax"+axis,out _)?Percent(id,"AnchorMax"+axis):-1;
+// An omitted profile preserves the original per-axis anchor contract.
+string Sizing(string id)=>intrinsic.Contains(id)?"content":
+    data[id].TryGetProperty("Sizing",out var field)?field.GetProperty("scalar").GetString()!:"anchor";
+bool Fills(string id,string axis)=>Sizing(id) switch{
+    "fill"=>true,"anchor"=>Maximum(id,axis)>Percent(id,"Anchor"+axis),_=>false};
+double Weight(string id,string axis){
+    if(Sizing(id)!="fill")return 1;
+    double n=Percent(id,axis=="X"?"FillWidth":"FillHeight");
+    return n is >=0 and <=100?n/100:throw new ArgumentException("Fill percentage");
+}
+int Pixel(double n)=>checked((int)Math.Floor(n+0.5));
+// As in the editor, combine both terms before rounding once towards +infinity at ties.
+int Shift(int span,int length,double anchor100,double pivot,double offset)=>
+    Pixel((span*anchor100-length*pivot*100+offset*10000)/10000);
+// Integral and hundredth-pixel profiles share one raster boundary. Never
+// quantize an authored offset before combining it with its anchor.
+double Offset(string id,string key){
+    double n=Percent(id,key);
+    return double.IsFinite(n)&&Math.Abs(n)<=(key is "X" or "Y"?1040384:8192)&&Math.Round(n*100)/100==n
+        ?n:throw new ArgumentException("Widget offset");
+}
+double Hundredths(double n)=>Math.Round(n*100)/100;
+double Anchor100(string id,string axis){
+    double min=Percent(id,"Anchor"+axis);
+    return min*100+(Sizing(id)!="anchor"?Math.Max(0,Maximum(id,axis)-min)*Percent(id,"Pivot"+axis):0);
+}
+int[] Bounds(string id,int width,int height){
+    var result=new int[4];
+    void Axis(int i,string axis,int parent,string size,string leading,string trailing){
+        double min=Percent(id,"Anchor"+axis),max=Maximum(id,axis),pivot=Percent(id,"Pivot"+axis);
+        if(min is <0 or >100||pivot is <0 or >100||max!=-1&&(max<min||max>100))throw new ArgumentException("Anchor range");
+        if(Sizing(id)=="fill"){
+            double a=Offset(id,leading),b=Offset(id,trailing);
+            double anchor=Anchor100(id,axis)/10000,align=max>min?pivot/100:anchor;
+            double span=max>min?(max-min)/100:1;
+            int extent=Math.Clamp(Pixel((parent*span-a-b)*Weight(id,axis)),0,8192);
+            result[i]=Pixel(parent*anchor+a-(a+b)*align-extent*pivot/100);
+            result[i+2]=extent;
+        }else if(Fills(id,axis)){
+            // v923 canvas fill at 100%. Each inset belongs to its own edge.
+            double a=Offset(id,leading),b=Offset(id,trailing);
+            int start=Pixel(parent*min/100+a),end=Pixel(parent*max/100-b);
+            result[i]=start;result[i+2]=Math.Clamp(end-start,0,8192);
+        }else{
+            int extent=N(id,size);
+            if(extent is <1 or >8192)throw new ArgumentException("Fixed dimension");
+            if(labels.Contains(id))extent=Math.Min(parent,extent);
+            result[i]=Shift(parent,extent,Anchor100(id,axis),pivot,Offset(id,axis));
+            result[i+2]=extent;
+        }
+    }
+    Axis(0,"X",width,"Width","MarginLeft","MarginRight");
+    Axis(1,"Y",height,"Height","MarginTop","MarginBottom");
+    return result;
+}
+if(viewport.Length!=2||Array.Exists(viewport,n=>n is <1 or >8192))throw new ArgumentException("Viewport dimensions");
+int width=viewport[0],height=viewport[1];
+string state=calls.Create.Invoke();
+var byId=new System.Collections.Generic.Dictionary<int,string>();
+var siblings=new System.Collections.Generic.Dictionary<string,System.Collections.Generic.List<string>>(StringComparer.Ordinal);
+siblings[""]=new();
+foreach(var id in panels){
+    if(N(id,"Id")<=0||!byId.TryAdd(N(id,"Id"),id))throw new ArgumentException("Panel identity");
+    siblings[id]=new();
+}
+foreach(var id in panels){
+    int parent=Optional(id,"ParentId",0);
+    siblings[parent==0?"":byId[parent]].Add(id);
+}
+foreach(var id in buttons){
+    var owner=decorations.Contains(id)?byId[N(id,"ParentId")]:data[id].GetProperty("Panel").GetProperty("reference").GetString()!;
+    if(owner.Length==0||!siblings.ContainsKey(owner))throw new ArgumentException("Button owner");
+    siblings[owner].Add(id);
+}
+foreach(var list in siblings.Values)list.Sort((a,b)=>N(a,"Order")==N(b,"Order")?StringComparer.Ordinal.Compare(a,b):N(a,"Order").CompareTo(N(b,"Order")));
+// Resolve content bottom-up once. A fill child's authored length is its
+// contribution to a free canvas, not the result of a previous layout pass.
+int CanvasNeed(string child,int i){
+    string key=i==0?"X":"Y";
+    int n=N(child,i==0?"Width":"Height");
+    int fit=Optional(child,i==0?"CanvasFitWidth":"CanvasFitHeight",-1);
+    if(fit is < -1 or >8192)throw new ArgumentException("Canvas contribution");
+    // A referenced document can be resized independently of its instance.
+    bool staleSource=embedded.ContainsKey(child)&&intrinsic.Contains(child)&&
+        n!=data[child].GetProperty(i==0?"Width":"Height").GetProperty("scalar").GetInt32();
+    if(fit>=0&&!staleSource&&!Fills(child,key))return fit;
+    double min=Percent(child,"Anchor"+key),max=Maximum(child,key),required;
+    if(Fills(child,key)){
+        double a=Offset(child,i==0?"MarginLeft":"MarginTop"),b=Offset(child,i==0?"MarginRight":"MarginBottom");
+        double portion=Weight(child,key),span=max>min?max-min:100;
+        if(max<min)max=min;
+        required=Math.Max(portion>0?(n/portion+a+b)*100/span:0,Math.Max(min>0?-a*100/min:0,max<100?-b*100/(100-max):0));
+    }else{
+        double start=Offset(child,key)*100.0-n*Percent(child,"Pivot"+key),anchor=Anchor100(child,key)/100.0;
+        required=Math.Max(anchor>0?-start/anchor:0,(start+n*100)/(anchor<100?100-anchor:100));
+    }
+    return (int)Math.Ceiling(Math.Clamp(required,0,8192));
+}
+var measuring=new System.Collections.Generic.HashSet<string>();
+void Measure(string owner){
+    if(Sizing(owner)!="content"||measured.ContainsKey(owner))return;
+    if(!measuring.Add(owner))throw new ArgumentException("Circular content size");
+    var children=siblings[owner];
+    foreach(var child in children)if(siblings.ContainsKey(child))Measure(child);
+    var mode=data[owner].GetProperty("Layout").GetProperty("scalar").GetString();
+    int gap=N(owner,"Gap"),cols=Math.Clamp(N(owner,"GridColumns"),1,64);
+    int Length(int i){
+        string size=i==0?"Width":"Height";
+        bool stack=i==0?mode is "row" or "scroll-x":mode is "column" or "scroll-y";
+        int span=0;
+        foreach(var child in children){
+            int n=N(child,size);
+            span=stack?span+n:Math.Max(span,mode is "canvas" or "scroll-free"?CanvasNeed(child,i):n);
+        }
+        if(stack)span+=gap*Math.Max(0,children.Count-1);
+        if(mode=="grid"&&children.Count>0){
+            int count=i==0?cols:(children.Count+cols-1)/cols;
+            span=span*count+(count-1)*gap;
+        }
+        span+=N(owner,i==0?"PaddingLeft":"PaddingTop")+N(owner,i==0?"PaddingRight":"PaddingBottom");
+        if(mode is "scroll-free" or "scroll-x" or "scroll-y"){
+            if(stack||mode=="scroll-free")span=Math.Max(span,N(owner,"ScrollContent"+size));
+            if(span==0)span=N(owner,size);
+        }
+        return Math.Clamp(span,1,8192);
+    }
+    measured[owner]=new[]{Length(0),Length(1)};
+    measuring.Remove(owner);
+}
+foreach(var owner in panels)Measure(owner);
+// Resolve all siblings together before splitting native windows and controls.
+// Partition cumulative edges, so rounding never loses the final pixel.
+int Edge(int index,int total,int count)=>(index*total+count/2)/count;
+System.Collections.Generic.Dictionary<string,int[]> Slots(string owner,int w,int h){
+    var slots=new System.Collections.Generic.Dictionary<string,int[]>(StringComparer.Ordinal);
+    string? mode=data[owner].TryGetProperty("Layout",out var field)?field.GetProperty("scalar").GetString():"canvas";
+    int Length(string name){
+        int value=Optional(owner,name,0);
+        return value is >=0 and <=8192?value:throw new ArgumentException("Layout spacing");
+    }
+    mode=mode switch{"scroll-x"=>"row","scroll-y"=>"column","scroll-free"=>"canvas",_=>mode};
+    int left=Length("PaddingLeft"),top=Length("PaddingTop"),gap=Length("Gap");
+    w=Math.Max(0,w-left-Length("PaddingRight"));
+    h=Math.Max(0,h-top-Length("PaddingBottom"));
+    var children=siblings[owner];
+    int count=children.Count;
+    // Overlay shares one padded cell. Use the same sorted traversal for
+    // paint and hit testing, without allocating a new grid row per child.
+    if(mode is "canvas" or "overlay" or "grid"){
+        int cols=mode=="grid"?N(owner,"GridColumns"):1;
+        if(cols is <1 or >64)throw new ArgumentException("Grid columns");
+        int rows=mode=="grid"?Math.Max(1,(count+cols-1)/cols):1;
+        int availableX=Math.Max(0,w-(cols-1)*gap),availableY=Math.Max(0,h-(rows-1)*gap);
+        for(int i=0;i<count;i++){
+            int col=i%cols,row=mode=="grid"?i/cols:0;
+            int x=Edge(col,availableX,cols),y=Edge(row,availableY,rows);
+            int[] b=Bounds(children[i],Edge(col+1,availableX,cols)-x,Edge(row+1,availableY,rows)-y);
+            b[0]+=left+x+col*gap;b[1]+=top+y+row*gap;
+            slots.Add(children[i],b);
+        }
+        return slots;
+    }
+    if(mode is not ("row" or "column"))throw new ArgumentException("Layout mode");
+    bool horizontal=mode=="row";
+    int axis=horizontal?0:1;
+    string key=horizontal?"X":"Y",leading=horizontal?"MarginLeft":"MarginTop",trailing=horizontal?"MarginRight":"MarginBottom";
+
+    double space=(horizontal?w:h)-Math.Max(0,count-1)*gap;
+    double flex=0,used=0;
+    foreach(var child in children){
+        int[] b=Bounds(child,w,h);slots.Add(child,b);
+        if(Fills(child,key)){space=Hundredths(space-Offset(child,leading)-Offset(child,trailing));flex+=Weight(child,key);}
+        else space-=b[axis+2];
+    }
+    space=Math.Max(0,space);
+    double cursor=0;
+    int Boundary(double weight)=>Pixel(space*weight/Math.Max(1,flex));
+    foreach(var child in children){
+        var b=slots[child];
+        if(Fills(child,key)){
+            double weight=Weight(child,key);
+            int extent=Math.Clamp(Boundary(used+weight)-Boundary(used),0,8192);
+            used+=weight;
+            double start=Hundredths(cursor+Offset(child,leading));
+            b[axis]=Sizing(child)=="fill"?Shift(extent,extent,Anchor100(child,key),Percent(child,"Pivot"+key),start):Pixel(start);
+            b[axis+2]=extent;
+            cursor=Hundredths(start+extent+Offset(child,trailing));
+        }else{
+            // v923 fixed slots shift relative to their own size on the stack axis.
+            int extent=b[axis+2];
+            b[axis]=Shift(extent,extent,Anchor100(child,key),Percent(child,"Pivot"+key),Hundredths(cursor+Offset(child,key)));
+            cursor+=extent;
+        }
+        cursor+=gap;b[0]+=left;b[1]+=top;
+    }
+    return slots;
+}
+// References are visual instances. Retain a single input namespace for the
+// original controls. Reject unlinked roots and cycles even in clipped slots.
+var sources=new System.Collections.Generic.Dictionary<int,object>();
+if(embedded.Count>0){
+    var trail=new System.Collections.Generic.HashSet<string>();
+    int remaining=256;
+    void CheckTree(string id){
+        if(--remaining<0||!trail.Add(id))throw new ArgumentException("Circular or excessive UI composition");
+        foreach(string child in siblings[id]){
+            if(siblings.ContainsKey(child))CheckTree(child);
+            else if(embedded.TryGetValue(child,out var target)){
+                if(!siblings[""].Contains(target))throw new ArgumentException("Unlinked UI root");
+                CheckTree(target);
+            }
+        }
+        trail.Remove(id);
+    }
+    foreach(string root in siblings[""])CheckTree(root);
+}
+bool nested=siblings[""].Count!=panels.Length;
+var positions=new System.Collections.Generic.Dictionary<int,(int X,int Y)>();
+if(offsets.Length>(embedded.Count==0?96:768)||offsets.Length%3!=0)throw new ArgumentException("Scroll state");
+for(int i=0;i<offsets.Length;i+=3)
+    if((!byId.ContainsKey(offsets[i])&&(offsets[i]>=0||embedded.Count==0))||!positions.TryAdd(offsets[i],(offsets[i+1],offsets[i+2])))throw new ArgumentException("Scroll identity");
+var scroll=new System.Collections.Generic.List<object>();
+bool hasScroll=false;
+// The hit tree masks nested windows under higher buttons. Transparent
+// artwork must instead composite in authored sibling order, preserving
+// the lower panel through letterboxing and transparent pixels.
+var paint=embedded.Count>0||nested&&hasImages?new System.Collections.Generic.List<object>():null;
+// Walk every occurrence in immutable sibling order, even outside the clip.
+// Reserve negative session slots for nested rows. Source IDs stay positive.
+// Equal compositions share one raster key until their offsets diverge.
+var path=new System.Collections.Generic.List<int>();
+int instanceSlot=0;
+double scaleX=1,scaleY=1;
+long areaBudget=8847360;
+var checkedRoots=new System.Collections.Generic.HashSet<int>();
+foreach(string target in embedded.Values){
+    int key=N(target,"Id");
+    if(!checkedRoots.Add(key))continue;
+    int w=N(target,"Width"),h=N(target,"Height");
+    if(w is <1 or >8192||h is <1 or >8192||(areaBudget-=(long)w*h)<0)throw new ArgumentException("Embedded UI surface budget");
+}
+var variants=new System.Collections.Generic.Dictionary<(int,string),int>();
+int Surface(string target,int panel,int control,int[] bounds,int ancestor){
+    var outer=paint;
+    int key=N(target,"Id"),w=N(target,"Width"),h=N(target,"Height");
+    var previous=(scaleX,scaleY);
+    scaleX*=w/(double)Math.Max(1,bounds[2]);scaleY*=h/(double)Math.Max(1,bounds[3]);
+    path.Add(panel);path.Add(control);
+    paint=new();
+    int slot=instanceSlot-1;
+    Place(target,new[]{0,0,w,h},new[]{0,0,w,h},new(),ancestor,true);
+    var layers=paint;
+    paint=outer;
+    path.RemoveRange(path.Count-2,2);
+    (scaleX,scaleY)=previous;
+    var signature=(key,System.Text.Json.JsonSerializer.Serialize(layers));
+    if(variants.TryGetValue(signature,out int shared))return shared;
+    int surface=sources.ContainsKey(key)?slot:key;
+    variants.Add(signature,surface);
+    sources.Add(surface,new{w,h,layers});
+    return surface;
+}
+int visited=0,layer=0;
+void Place(string id,int[] bounds,int[] clip,System.Collections.Generic.List<int[]> masks,int ancestor,bool instance=false){
+    if(!instance)visited++;
+    int panel=N(id,"Id");
+    string? mode=data[id].TryGetProperty("Layout",out var field)?field.GetProperty("scalar").GetString():"canvas";
+    int axis=mode switch{"scroll-x"=>1,"scroll-y"=>2,"scroll-free"=>3,_=>0};
+    // v923 scrollExtent: the authored size is a minimum. Fixed slots,
+    // padding and gaps contribute along a stack. A free canvas solves
+    // both edges against each direct child's anchor and pivot.
+    int Extent(int i){
+        int size=bounds[i+2];
+        if((axis&(i+1))==0)return size;
+        string length=i==0?"Width":"Height";
+        string first=i==0?"Left":"Top",last=i==0?"Right":"Bottom";
+        int requested=N(id,"ScrollContent"+length);
+        if(requested is <0 or >8192)throw new ArgumentException("Content extent");
+        int content=0;
+        foreach(string child in siblings[id]){
+            int n=N(child,length);
+            if(n is <1 or >8192)throw new ArgumentException("Widget size");
+            if(axis!=3){content+=n;continue;}
+            content=Math.Max(content,CanvasNeed(child,i));
+        }
+        if(axis!=3)content+=Math.Max(0,siblings[id].Count-1)*N(id,"Gap");
+        content+=N(id,"Padding"+first)+N(id,"Padding"+last);
+        return Math.Max(size,Math.Max(requested,Math.Min(content,8192)));
+    }
+    int contentWidth=Extent(0),contentHeight=Extent(1),maxX=contentWidth-bounds[2],maxY=contentHeight-bounds[3];
+    int slot=instance?--instanceSlot:panel;
+    positions.TryGetValue(slot,out var offset);
+    int sx=Math.Clamp(offset.X,0,maxX),sy=Math.Clamp(offset.Y,0,maxY);
+    if(axis!=0){hasScroll=true;ancestor=slot;}
+    if(instance)scroll.Add(new{id=slot,panel,path=path.ToArray(),owner=ancestor,scaleX,scaleY,axis,x=sx,y=sy,maxX,maxY});
+    if(!instance)scroll.Add(new{id=panel,owner=ancestor,axis,x=sx,y=sy,maxX,maxY});
+    var slots=Slots(id,contentWidth,contentHeight);
+    foreach(var rect in slots.Values){rect[0]-=sx;rect[1]-=sy;}
+    int x=Math.Max(bounds[0],clip[0]),y=Math.Max(bounds[1],clip[1]);
+    int w=Math.Max(0,Math.Min(bounds[0]+bounds[2],clip[0]+clip[2])-x);
+    int h=Math.Max(0,Math.Min(bounds[1]+bounds[3],clip[1]+clip[3])-y);
+    int[] visible={x,y,w,h};
+    var controls=new System.Collections.Generic.List<object>();
+    var rectangles=new System.Collections.Generic.Dictionary<string,int[]>();
+    foreach(string child in siblings[id]){
+        if(siblings.ContainsKey(child))continue;
+        int[] b=slots[child];
+        if(b[2]==0||b[3]==0)continue;
+        controls.Add(new{id=N(child,"Id"),bounds=b,enabled=!decorations.Contains(child)});
+        if(!decorations.Contains(child))rectangles.Add(child,new[]{bounds[0]+b[0],bounds[1]+b[1],b[2],b[3]});
+    }
+    // Each panel is still a native window. Clip its shape to the ancestor
+    // stack, then remove higher sibling buttons above this entire subtree.
+    if(!instance&&w>0&&h>0){
+        var shape=new System.Collections.Generic.List<int[]>{visible};
+        foreach(var mask in masks){
+            var parts=new System.Collections.Generic.List<int[]>();
+            foreach(var rect in shape){
+                var result=calls.ClipRegions.Invoke(rect,mask);
+                for(int k=0;k<result.Length;k+=4)parts.Add(result[k..(k+4)]);
+            }
+            if(parts.Count>256)throw new ArgumentException("Panel shape budget");
+            shape=parts;
+        }
+        if(shape.Count>0){
+            var local=new System.Collections.Generic.List<int>();
+            foreach(var part in shape)local.AddRange(new[]{part[0]-bounds[0],part[1]-bounds[1],part[2],part[3]});
+            state=calls.Update.Invoke(state,"open",System.Text.Json.JsonSerializer.Serialize(new{id=N(id,"Id"),bounds,order=nested?layer++:N(id,"Order"),controls,shape=local}));
+        }
+    }
+    if(w>0&&h>0)paint?.Add(new{id=panel,regions=visible,controls=Array.Empty<object>()});
+    var children=siblings[id];
+    for(int i=0;i<children.Count;i++){
+        if(!siblings.ContainsKey(children[i])){
+            var b=slots[children[i]];
+            int key=N(children[i],"Id");
+            int surface=embedded.TryGetValue(children[i],out var target)?Surface(target,panel,key,b,ancestor):0;
+            if(paint!=null&&w>0&&h>0){
+                int left=bounds[0]+b[0],top=bounds[1]+b[1];
+                int l=Math.Max(left,x),t=Math.Max(top,y),r=Math.Min(left+b[2],x+w),d=Math.Min(top+b[3],y+h);
+                if(l<r&&t<d){
+                    var area=new[]{left,top,b[2],b[3]};
+                    var region=new[]{l,t,r-l,d-t};
+                    object control=target!=null?
+                        new{id=key,bounds=area,regions=region,sourcePanel=N(target,"Id"),surface}:
+                        new{id=key,bounds=area,regions=region,input=!decorations.Contains(children[i])};
+                    paint.Add(new{id=panel,regions=Array.Empty<int>(),controls=new[]{control}});
+                }
+            }
+            continue;
+        }
+        var higher=new System.Collections.Generic.List<int[]>(masks);
+        for(int j=i+1;j<children.Count;j++)if(rectangles.TryGetValue(children[j],out var mask))higher.Add(mask);
+        int[] childBox=slots[children[i]];
+        childBox[0]=checked(childBox[0]+bounds[0]);childBox[1]=checked(childBox[1]+bounds[1]);
+        Place(children[i],childBox,visible,higher,ancestor,instance);
+    }
+}
+int[] screen={0,0,width,height};
+// A document is a source surface only. Legacy canvases without the
+// optional declaration still participate in the main paint and hit tree.
+void CountSource(string id){
+    visited++;
+    foreach(string child in siblings[id])if(siblings.ContainsKey(child))CountSource(child);
+}
+foreach(string root in siblings[""]){
+    if(data[root].TryGetProperty("DocumentTitle",out var title)&&title.GetProperty("scalar").GetString() is {Length:>0})CountSource(root);
+    else Place(root,Bounds(root,width,height),screen,new(),0);
+}
+foreach(int slot in positions.Keys)if(slot<instanceSlot)throw new ArgumentException("Unknown UI occurrence");
+if(visited!=panels.Length)throw new ArgumentException("Circular panel hierarchy");
+string frame=calls.Compose.Invoke(state,screen);
+if(!hasScroll&&paint==null)return frame;
+var composed=System.Text.Json.Nodes.JsonNode.Parse(frame)!;
+if(sources.Count!=0)composed["sources"]=System.Text.Json.JsonSerializer.SerializeToNode(sources);
+if(paint!=null)composed["paint"]=System.Text.Json.JsonSerializer.SerializeToNode(paint);
+if(hasScroll)composed["scroll"]=System.Text.Json.JsonSerializer.SerializeToNode(scroll);
+return composed.ToJsonString();

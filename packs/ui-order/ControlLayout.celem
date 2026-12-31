@@ -1,0 +1,10 @@
+schema Confectory.UIOrder::ControlLayout {
+  description "Control rectangle relative to its selected authored panel; explicit event implementation association.";
+  field Id single general int;
+  field Panel single reference Confectory.UIOrder::PanelLayout;
+  field X single general int;
+  field Y single general int;
+  field Width single general int;
+  field Height single general int;
+  field Action single function Confectory.UIOrder::Activate;
+}

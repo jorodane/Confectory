@@ -1,0 +1,1 @@
+implementation Confectory.FrameControl::EnableScrollBody for Confectory.FrameControl::EnableScroll (string owner) -> void {body common "EnableScroll.csbody";}

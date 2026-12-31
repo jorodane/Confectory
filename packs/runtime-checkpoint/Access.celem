@@ -1,0 +1,4 @@
+function Confectory.RuntimeCheckpoint::Access (string operation,string slot,string contract,string expected,string payload) -> string[] {
+description "Explicit local runtime checkpoint read/plan/write, versioned caller data and exact hash CAS; independent from source and editor saves.";
+provide Confectory.RuntimeCheckpoint::Access with Confectory.RuntimeCheckpoint::AccessBody;
+}

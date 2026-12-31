@@ -1,0 +1,3 @@
+implementation Golemancer.Craft::Workbench for Golemancer.Craft::Assemble (int wood, int built, out int remaining, out bool made) -> int {
+  body common "Workbench.csbody";
+}

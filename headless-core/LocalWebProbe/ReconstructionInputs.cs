@@ -127,9 +127,9 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         return bytes;
     }
 
-    public static void EmitIntegratedFixture(bool plainIo=false,bool switchFlow=false,bool asyncFlow=false)
+    public static void EmitIntegratedFixture(bool plainIo=false,bool switchFlow=false,bool asyncFlow=false,bool importedCall=false,bool scopedCopy=false,bool scopedVariants=false,bool scopedNested=false,bool scopedClosedVariants=false,bool scopedClosedMethods=false,bool publicReturn=false,bool capturedWrapper=false,bool nestedRef=false,bool rootSync=false,bool closedPublic=false,bool localActions=false,bool asyncRoutes=false)
     {
-        var files=plainIo?DeclaredBlueprintFixture.PlainIo():switchFlow?DeclaredBlueprintFixture.NativeSwitch():DeclaredBlueprintFixture.Files(false,"Integrated.App","First","FirstBody","alpha");
+        var files=nestedRef?DeclaredBlueprintFixture.NativeNestedRef():publicReturn?DeclaredBlueprintFixture.NativePublicReturn():plainIo?DeclaredBlueprintFixture.PlainIo(localActions):switchFlow?DeclaredBlueprintFixture.NativeSwitch():DeclaredBlueprintFixture.Files(false,"Integrated.App","First","FirstBody","alpha");
         foreach(var pair in DeclaredBlueprintFixture.Files(false,"Integrated.App","Second","SecondBody","beta"))files.Add(pair.Key,pair.Value);
         files.Add(ProjectFile, """
             project Integrated.App version "1" {
@@ -178,15 +178,51 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
         files.Add("lib/function.celem","function Integrated.Lib::Externalfn () -> int { provide Integrated.Lib::Externalfn with Integrated.Lib::ExternalBody; }");
         files.Add("lib/body.celem","implementation Integrated.Lib::ExternalBody for Integrated.Lib::Externalfn () -> int { body common \"external.csbody\"; }");
         files.Add("lib/external.csbody","return 30;");
-        if(plainIo)
+        if(publicReturn)
+        {
+            string symbol=Generation.Symbol("Integrated.App::First");
+            files["start.csbody"]=$$"""
+                var provider=(global::Confectory.Contracts.{{symbol}}.IExecutionInvoke)calls.First;
+                var branch=provider.InvokeExecution(out int value);
+                Console.WriteLine("public-branch="+(int)branch+";data="+value);
+                Console.WriteLine("ordinary="+calls.First.Invoke()); return 0;
+                """;
+        }
+        if(plainIo||nestedRef)
         {
             files["start-body.celem"]=files["start-body.celem"].Replace("as First ()","as First (ref int, out int)",StringComparison.Ordinal);
             files["start.csbody"]="int n=5; int result=calls.First.Invoke(ref n,out int total); Console.WriteLine($\"plain={n},{result},{total}\"); n=5; result=calls.First.Invoke(ref n,out total); Console.WriteLine($\"again={n},{result},{total}\"); return 0;";
         }
-        if(asyncFlow)
+        if(nestedRef)files["start.csbody"]=files["start.csbody"].Replace("return 0;","n=5; result=calls.First.Invoke(ref n,out n); Console.WriteLine($\"alias={n},{result}\"); return 0;",StringComparison.Ordinal);
+        if(asyncFlow||asyncRoutes)
         {
             files.Remove("start.csbody");
-            foreach(var row in DeclaredBlueprintFixture.NativeAsync())files[row.Key]=row.Value;
+            foreach(var row in DeclaredBlueprintFixture.NativeAsync(asyncRoutes))files[row.Key]=row.Value;
+        }
+        if(rootSync)
+        {
+            files.Remove("start.csbody");
+            foreach(var row in DeclaredBlueprintFixture.NativeEntrySync())files[row.Key]=row.Value;
+        }
+        if(rootSync||closedPublic)
+        {
+            // This is only a deterministic test fixture: all other captured
+            // bodies are closed literals so there is no undeclared CLR caller.
+            foreach(string path in files.Keys.Where(path=>path.EndsWith(".node.json",StringComparison.Ordinal)).ToArray())
+            {
+                var record=JsonNode.Parse(files[path])!.AsObject();
+                string body=record["source"]!.GetValue<string>();
+                record["source"]=body.TrimEnd().EndsWith("return;",StringComparison.Ordinal)?"return;":"return 0;";
+                files[path]=record.ToJsonString();
+            }
+        }
+        if(importedCall||capturedWrapper){files.Remove("start.csbody");foreach(var row in DeclaredBlueprintFixture.ImportedCall(capturedWrapper))files[row.Key]=row.Value;}
+        if(scopedCopy||scopedVariants||scopedNested||scopedClosedVariants||scopedClosedMethods)
+        {
+            foreach(var row in scopedNested?DeclaredBlueprintFixture.ScopedNestedCopy():DeclaredBlueprintFixture.ScopedGraphCopy(scopedVariants||scopedClosedVariants||scopedClosedMethods,scopedClosedVariants||scopedClosedMethods,scopedClosedMethods))files.Add(row.Key,row.Value);
+            files["lib/pack.cpack"]=files["lib/pack.cpack"].TrimEnd()[..^1]+
+                " element Workslot function \"work.celem\"; element GraphDonor implementation \"work-body.celem\"; element Rules module \"work-rules.celem\"; "+
+                (scopedNested?"":"element Scale function \"scale.celem\"; element ScaleBody implementation \"scale-body.celem\"; ")+"}";
         }
         var bytes=files.ToDictionary(pair=>pair.Key,pair=>Encoding.UTF8.GetBytes(pair.Value),StringComparer.Ordinal);
         foreach(string name in new[]{"pack.cpack","portable.celem","linux.celem"})bytes.Add("target/"+name,Resource(name));
@@ -233,12 +269,60 @@ internal sealed partial record ReconstructionInputs(Dictionary<string, byte[]> F
             throw new InvalidDataException("Reconstruction baseline does not match the approved executable fixture");
     }
 
+    static byte[] BrowserTargetResource(string name)=>BrowserResource("ProbeBrowserTarget."+name);
+    static byte[] BrowserResource(string name)
+    {
+        using var stream=typeof(ReconstructionInputs).Assembly.GetManifestResourceStream(name)
+            ??throw new InvalidOperationException("Missing approved BrowserWasm resource");
+        using var output=new MemoryStream();stream.CopyTo(output);return output.ToArray();
+    }
+    const string BrowserPrefix="browser/",AndroidPrefix="android-export/";
+    static IEnumerable<string> ApprovedToolNames(ApprovedProjectSelection? selection)
+    {
+        foreach(string name in ToolNames)yield return name;
+        if(selection?.BrowserTargetDirectory is not null)
+        {
+            const string prefix="ProbeBrowserTool.";
+            foreach(string name in typeof(ReconstructionInputs).Assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal)))
+                yield return BrowserPrefix+name[prefix.Length..];
+            foreach(string name in ToolNames)yield return BrowserPrefix+"compiler/"+name;
+        }
+        if(selection?.AndroidExport==true)
+        {
+            const string prefix="ProbeAndroidTool.";
+            foreach(string name in typeof(ReconstructionInputs).Assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal)))
+                yield return AndroidPrefix+name[prefix.Length..];
+        }
+    }
+    static Dictionary<string,byte[]> ApprovedToolBytes(ApprovedProjectSelection? selection)
+    {
+        var tool=ToolNames.ToDictionary(name=>name,Resource,StringComparer.Ordinal);
+        if(selection?.BrowserTargetDirectory is not null)
+        {
+            const string prefix="ProbeBrowserTool.";
+            foreach(string name in typeof(ReconstructionInputs).Assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal)))
+                tool.Add(BrowserPrefix+name[prefix.Length..],BrowserResource(name));
+            foreach(var name in ToolNames)tool.Add(BrowserPrefix+"compiler/"+name,tool[name]);
+        }
+        if(selection?.AndroidExport==true)
+        {
+            const string prefix="ProbeAndroidTool.";
+            foreach(string name in typeof(ReconstructionInputs).Assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal)))
+            {
+                using var stream=typeof(ReconstructionInputs).Assembly.GetManifestResourceStream(name)??throw new InvalidOperationException("Missing approved Android export tool resource");
+                using var output=new MemoryStream();stream.CopyTo(output);tool.Add(AndroidPrefix+name[prefix.Length..],output.ToArray());
+            }
+        }
+        return tool;
+    }
     public Dictionary<string, byte[]> MaterializeTool()
     {
-        var tool = ToolNames.ToDictionary(name => name, Resource, StringComparer.Ordinal);
-        if (tool.Any(pair => JsonData.HashBytes(pair.Value) != ToolHashes[pair.Key]))
+        var tool=ApprovedToolBytes(Selection);
+        if(tool.Count!=ToolHashes.Count||tool.Any(pair=>!ToolHashes.TryGetValue(pair.Key,out var hash)||JsonData.HashBytes(pair.Value)!=hash))
             throw new InvalidDataException("Approved embedded target changed since import");
-        string directory = Selection?.TargetDirectory ?? "target";
-        return tool.ToDictionary(pair => directory + "/bin/Release/net10.0/" + pair.Key, pair => pair.Value, StringComparer.Ordinal);
+        string directory=Selection?.TargetDirectory??"target";
+        return tool.ToDictionary(pair=>pair.Key.StartsWith(BrowserPrefix,StringComparison.Ordinal)
+            ?Selection!.BrowserTargetDirectory+"/bin/Release/net10.0/"+pair.Key[BrowserPrefix.Length..]
+            :directory+"/bin/Release/net10.0/"+pair.Key,pair=>pair.Value,StringComparer.Ordinal);
     }
 }

@@ -1,0 +1,6 @@
+function Confectory.ResourceInspection::SampleCount (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 clip) -> int {
+description "Number of sample frames in a managed mono 16 kHz PCM16 WAV.";
+value resourceKind = "file";
+value resourceFormat = "wav";
+provide Confectory.ResourceInspection::SampleCount with Confectory.ResourceInspection::SampleCountBody;
+}

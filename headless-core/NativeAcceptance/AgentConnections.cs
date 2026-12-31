@@ -19,6 +19,7 @@ sealed partial class Scenarios
         var installations=new[]{Install("ready","ready"),Install("mcp","mcp-enabled"),Install("old","unsupported-version"),Install("hang","hang"),Install("wrong","ready",true),
             (object)new{id="native",label="Owned version executable",executable=nativeExecutable,sha256=nativeHash}};
         var agentSettings=new{store=agents,installations};
+        bool waitForLease=Environment.GetEnvironmentVariable("CONFECTORY_TEST_AGENT_LEASE")=="1";
         const string codex="Confectory.Agent.Codex::Connection",responses="Confectory.Agent.Responses::Connection",mock="Confectory.Local::DeterministicFixture";
         File.WriteAllText(config,J(new{projects=Array.Empty<object>(),agentConnections=agentSettings}));
         async Task<Page> Connect(HomeHost host)
@@ -116,7 +117,7 @@ sealed partial class Scenarios
         string source=Path.Combine(tools.Root,"agent-bound-source"),projectStore=source+"-store";
         await tools.Emit(source);var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,projectStore);
         string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant(),hash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(secret))).ToLowerInvariant();
-        File.WriteAllText(config,J(new{projects=new[]{new{id="shared",label="Bound fixture",root=source,store=projectStore,projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=hash,localSupervision=true}},agentConnections=agentSettings}));
+        File.WriteAllText(config,J(new{projects=new[]{new{id="shared",label="Bound fixture",root=source,store=projectStore,projectFile=Path.Combine(source,"project.cproj"),approval,collaborationOwnerHash=hash,localSupervision=true}},agentConnections=agentSettings,globalHelpers=waitForLease?agents+"-global":null}));
         await using(var host=await StartHome(config))
         {
             await host.ParticipantReply("owner shared "+secret,true);
@@ -138,12 +139,64 @@ sealed partial class Scenarios
             await p.Click("document.querySelector('#helper-toggle')");await p.Click("document.querySelector('#helper-start')");await p.Eval("document.querySelector('#helper-diagnostics').open=true");
             const string state="editors.get('shared').helperState";
             await p.Wait(state+"?.state==='ready'",120);
+            string E(string id)=>"document.querySelector("+J("#"+id)+")";
+            await p.Viewport(1280,900);
+            await p.PointerClick(E("agent-toggle"));await p.Wait("!agentSending&&!document.querySelector('#agent-panel').hidden");
+            await p.PointerClick(E("agent-new"));await p.PointerClick(E("agent-id"));await p.Fill(E("agent-id"),"unsaved");
+            await p.Hover(E("agent-save"));
+            // Keep the real hit test through both directions of the resize,
+            // including when the Helper is active behind the connection form.
+            foreach(var (width,height) in new[]{(900,720),(1280,900),(900,720)})
+            {
+                await p.Viewport(width,height);await p.Hover(E("agent-label"));await p.Hover(E("agent-save"));
+            }
+            That((await p.Eval("agentDirty&&agentDraft.id==='unsaved'&&!document.querySelector('#helper-panel').hidden"))!.GetValue<bool>(),"Agent form lost draft or displaced the project Helper");
+            await p.PointerClick(E("agent-close"));await p.Viewport(1280,900);
             That(await Post(p,"/home/agents/disconnect",new{id="local",version=1})=="409"&&await Post(p,"/home/agents/bind",new{project="shared",id="cli",version=5})=="409","Active supervision changed connection authority");
             await p.Fill("document.querySelector('#helper-action')","talk");
             await p.Fill("document.querySelector('#helper-actor')","chief");
             await p.Fill("document.querySelector('#helper-text')","Bound local hello");
             await p.Click("document.querySelector('#helper-send')");
             await p.Wait(state+".runtime?.conversation.includes('Bound local hello')");
+            // Same connected project, consecutive real Send gestures. No
+            // scope/permission calls, diagnostic action, or second approval.
+            await p.Eval("(()=>{const f=window.fetch;window.chatPosts=[];window.fetch=(url,options)=>{if(options?.method==='POST')chatPosts.push([url,JSON.parse(options.body).action]);return f(url,options)}})()");
+            foreach(var message in new[]{"Immediate project question","Same current project"})
+            {
+                await p.Fill(E("helper-chat-input"),message);
+                await p.Click(E("helper-chat-send"));
+                await p.Wait(state+".runtime.conversation.includes("+J(message)+")&&"+E("helper-chat-input")+".value===''");
+            }
+            That((await p.Eval("chatPosts.length===2&&chatPosts.every(([url,action])=>url==='/home/supervision/command'&&action==='talk')"))!.GetValue<bool>(),
+                "Project Send repeated consent or produced an extra command");
+            if(waitForLease)
+            {
+                // No change to the product clock or the ten-minute readiness lease.
+                await p.Click(E("global-helper-toggle"));await p.Wait(E("global-profile")+".options.length===1");
+                await p.Click(E("global-start"));await p.Wait("globalState?.state==='ready'",150);
+                await p.Fill(E("global-recruit-id"),"mentor");await p.Fill(E("global-personality"),"calm");
+                await p.Fill(E("global-speciality"),"conversation");await p.Click(E("global-recruit"));
+                await p.Wait("globalSelected==='mentor'&&!globalSending&&!globalState.pending");
+                await p.Fill(E("global-message"),"before expiry");await p.Click(E("global-send"));
+                await p.Wait("globalState?.runtime?.historyStatus==='saved'&&!globalSending&&!globalState.pending");
+                Console.WriteLine("LEASE waiting for native local-ready expiry");
+                var deadline=System.Diagnostics.Stopwatch.StartNew();
+                while(!(await p.Eval("request('/home/agents/catalog').then(r=>r.profiles.some(x=>x.profile.id==='local'&&x.state==='expired'))"))!.GetValue<bool>())
+                {
+                    That(deadline.Elapsed.TotalSeconds<630,"Mock connection never expired");
+                    await Task.Delay(2000);
+                }
+                int globalSequence=(await p.Eval("globalState.sequence")).I(),projectSequence=(await p.Eval(state+".sequence")).I();
+                await p.Fill(E("global-message"),"expired global input");await p.Click(E("global-send"));
+                await p.Wait(E("global-error")+".textContent.includes('expired')&&!globalSending");
+                await p.Fill(E("helper-chat-input"),"expired project input");await p.Click(E("helper-chat-send"));
+                await p.Wait(E("helper-chat-status")+".textContent.includes('만료')&&!editors.get('shared').helperSending");
+                That((await p.Eval("globalState.sequence==="+globalSequence+"&&globalState.runtime.view.history.length===1&&"+state+".sequence==="+projectSequence+
+                    "&&"+E("global-message")+".value==='expired global input'&&"+E("helper-chat-input")+".value==='expired project input'"))!.GetValue<bool>(),
+                    "Expired Send dispatched or lost its draft");
+                await p.Click(E("global-close"));await p.Wait("globalState.state==='closed'",120);
+                pass("actual 600-second offline readiness expiry refused global and project Send before dispatch and retained both inputs");
+            }
             That(Frames(projectStore).Count==0,"Agent profile or Helper talk changed project data");
             await p.Fill("document.querySelector('#helper-action')","close");await p.Click("document.querySelector('#helper-send')");await p.Wait(state+".state==='closed'",120);
             await p.Click("document.querySelector('#agent-toggle')");await Choose(p,"local");

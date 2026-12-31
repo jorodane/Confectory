@@ -1,0 +1,1 @@
+return calls.Control.Invoke("Offer",room,participant);

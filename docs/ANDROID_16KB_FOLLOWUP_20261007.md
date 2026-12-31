@@ -1,5 +1,10 @@
 # Android 16KB submission-risk follow-up
 
+> 2026-12-12 update. The [ARM64 recheck](ANDROID_16KB_LAYOUT_20261212.md)
+> distinguishes raw end addresses from Android's isolated RELRO case.
+> Earlier package observations below are historical and refer to different hashes.
+
+
 Environment reconnected successfully on 2026-10-07; repository shell and artifact reads work. This is non-destructive inspection of the exact final unsigned EditorHome artifacts, not a new build, signing or device test. No checker or assertion was relaxed.
 
 **Current package cannot be declared fully 16KB compliant or Play-ready.** The official [Android page-size guide](https://developer.android.com/guide/practices/page-sizes#check-relro-security-flag) separately checks LOAD alignment, APK ZIP alignment and `(GNU_RELRO.VirtAddr + MemSiz) % 0x4000 == 0`. It warns of runtime faults when RELRO rounding protects data that should remain writable. AAB `PAGE_ALIGNMENT_16K` requests ZIP alignment; it does not change ELF contents. Device testing remains required even after static alignment checks pass.

@@ -26,6 +26,14 @@ try
         Console.WriteLine("PROJECT " + Path.GetFullPath(directory));
         return 0;
     }
+    if (args.Length == 3 && args[0] == "describe-property-contract")
+    {
+        // Read-only native acceptance helper; no execution or source writes.
+        var stats=new BuildStatistics();
+        var registry=new Registry(Path.GetFullPath(args[1]),new Documents("",stats,File.ReadAllBytes),stats);
+        Print(RuntimeObjectContracts.Describe(registry,args[2]));
+        return 0;
+    }
     if (args.Length == 4 && args[0] == "build-final")
     {
         Print(LegacyFinalBuild.Build(args[1], args[2], args[3]));

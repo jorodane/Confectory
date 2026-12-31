@@ -32,7 +32,12 @@ sealed partial class Scenarios
             That((await p.Eval("!windows.get("+J(graph)+").fields.has('$property-presence:read')&&!windows.get("+J(graph)+").fields.has('$property-presence:cell')"))!.GetValue<bool>(),"Dependent property output exposed deletion");
             await ProposeRefusal(p,graph,"$property-presence:cell",0,403);
             await p.Save(graph,write,"$unconnected","$unconnected");await q.Confirm(graph,write,"$unconnected");
-            That((await p.Eval(Page.State(graph,"$graph")+".saved.graph.nodes.every(n=>n.id!=='write')"))!.GetValue<bool>(),"Property removal not applied");
+            // The scalar removal receipt and asynchronous native graph
+            // projection have independent arrival boundaries. Assert both
+            // clients observe the graph removal, rather than sampling the
+            // previous graph during the receipt/render interval.
+            foreach(var page in new[]{p,q})
+                await page.Wait(Page.State(graph,"$graph")+".saved.graph.nodes.every(n=>n.id!=='write')");
             Same(source,original);
         }
         await Run(1011,11,70);
@@ -70,6 +75,9 @@ sealed partial class Scenarios
         {
             await using var p=await Login(server,"writerA");await p.Open(graph);
             await p.Save(graph,binding,alternate,alternate);
+            // A scalar binding acknowledgement precedes the native graph
+            // projection. Snapshot only after the exact receiver is visible.
+            await p.Wait(Page.State(graph,"$graph")+".saved.graph.nodes.find(n=>n.id==="+J(inserted)+").arguments.target.input==='alternate'");
             string exact=(await p.Eval(Shape)).S();
             await p.Save(graph,setter,"$unconnected","$unconnected");
             await p.Wait(Page.State(graph,"$graph")+".saved.graph.nodes.every(n=>n.id!=="+J(inserted)+")");

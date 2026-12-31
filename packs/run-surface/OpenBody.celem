@@ -1,1 +1,1 @@
-implementation Confectory.RunSurface::OpenBody for Confectory.RunSurface::Open (string frameOwner) -> string {import Confectory.RunSurface::OpenConfigured as OpenConfigured (string,bool) -> string;body common "Open.csbody";}
+implementation Confectory.RunSurface::OpenBody for Confectory.RunSurface::Open (string frameOwner) -> string {import Confectory.RunSurface::OpenConfigured as OpenConfigured (string,bool) -> string;value runtimeCapability = "surface"; value surfaceMaxAxis = 640; value surfaceMaxPixels = 262144; body common "Open.csbody";}

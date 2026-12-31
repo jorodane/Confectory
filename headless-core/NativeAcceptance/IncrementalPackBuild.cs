@@ -13,7 +13,8 @@ sealed partial class Scenarios
         // seam does not erase or rewrite CallerFilePath.
         Write(source,"lib/external.csbody","static string Origin([System.Runtime.CompilerServices.CallerFilePath] string path=\"\") => path; Console.WriteLine(\"origin=\"+Origin()); return 30;");
         var original=Snapshot(source);var(approval,_)=await tools.Inspect(source,store);
-        Write(tools.Root,Path.GetFileName(config),J(new{projects=new[]{new{id="inc",label="Incremental",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval}}}));
+        string exports=source+"-exports";Directory.CreateDirectory(exports);
+        Write(tools.Root,Path.GetFileName(config),J(new{projects=new[]{new{id="inc",label="Incremental",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval,runtimeExportRoot=exports}}}));
         string Inside(string expression)=>"document.querySelector('iframe[data-project=inc]').contentWindow.eval("+J(expression)+")";
         string obj=Id("Anchorone"),body=Id("BonusBody");
         await using var host=await StartHome(config);
@@ -48,7 +49,7 @@ sealed partial class Scenarios
             string artifact=await host.Artifact(id);return Parse(File.ReadAllText(Path.Combine(artifact,"reconstruction-receipt.json")));
         }
         string[] Packs(JsonNode receipt,string field)=>receipt["report"]!["statistics"]![field]!.AsArray().Select(x=>x.S()).ToArray();
-        int Compiles(JsonNode receipt)=>receipt["report"]!["statistics"]!["targetInvocations"]!["compile-pack"].I();
+        int Compiles(JsonNode receipt)=>receipt["report"]!["statistics"]!["targetInvocations"]!["compile-pack"]?.GetValue<int>()??0;
         string Origin(JsonNode receipt)=>receipt["stdout"].S().Split('\n').Single(x=>x.StartsWith("origin=")).TrimEnd('\r')[7..];
         await Open(obj);await Open(body);
         var first=await Run(0);
@@ -57,13 +58,52 @@ sealed partial class Scenarios
         That(origin.Contains("confectory-approved-pack-cache-")&&File.ReadAllBytes(origin).SequenceEqual(File.ReadAllBytes(Path.Combine(source,"lib/external.csbody"))),"Actual CallerFilePath source capsule");
         await Save(obj,"Count","17",17);
         var second=await Run(1);
-        That(Packs(second,"compiledPacks").SequenceEqual(["Integrated.App"])&&Packs(second,"reusedPacks").SequenceEqual(["Integrated.Lib"])&&Compiles(second)==1&&Origin(second)==origin&&
+        string Binary(JsonNode receipt)=>Path.Combine(receipt["report"]!["output"].S(),"Confectory.App.dll");
+        That(second["report"]!["statistics"]!["targetInvocations"]!["link"]==null&&
+            second["report"]!["statistics"]!["reusedFinalLinks"].I()==1&&
+            first["report"]!["codeKey"].S()==second["report"]!["codeKey"].S()&&
+            File.ReadAllBytes(Binary(first)).SequenceEqual(File.ReadAllBytes(Binary(second))),"Value edit relinked the application");
+        That(Packs(second,"compiledPacks").Length==0&&Packs(second,"reusedPacks").ToHashSet().SetEquals(["Integrated.App","Integrated.Lib"])&&Compiles(second)==0&&Origin(second)==origin&&
             Packs(second,"reusedContractPacks").ToHashSet().SetEquals(["Integrated.App","Integrated.Lib"]),"Native imported pack or contract reuse absent");
         await Save(body,"body:common","return 29;","return 29;");
         var third=await Run(2);
         That(Packs(third,"reusedPacks").SequenceEqual(["Integrated.Lib"])&&Compiles(third)==1&&third["stdout"].S().Contains("bonus=29; external=30")&&Origin(third)==origin,"Authored edit recompiled unrelated import or returned old body");
+        foreach(var result in new[]{first,second,third})
+            File.WriteAllText(Path.Combine(tools.Evidence,"delta-"+result["revision"]+".json"),
+                J(new{cost=result["buildCost"],statistics=result["report"]!["statistics"]}));
+        That(second["buildCost"]!["reconstruction"]!["virtualInputs"].I()>0,"No captured declarations reused");
         var explicitBuild=await Run(2,false);
-        That(Packs(explicitBuild,"reusedPacks").SequenceEqual(["Integrated.Lib"])&&Compiles(explicitBuild)==1&&explicitBuild["executed"]!.GetValue<bool>()==false,"Explicit Build-only did not use native pack cache");
+        That(explicitBuild["buildTiming"]!["reused"]!.GetValue<bool>()&&explicitBuild["buildTiming"]!["compiled"]!.GetValue<int>()==0&&
+            explicitBuild["nativeCache"]!["artifactId"].S()==third["nativeCache"]!["artifactId"].S()&&
+            explicitBuild["executed"]!.GetValue<bool>()==false,"Unchanged explicit Build did not reuse verified native link");
+        var same=await Run(2);
+        That(same["buildTiming"]!["reused"]!.GetValue<bool>()&&same["stdout"].S().Contains("bonus=29; external=30")&&
+            Origin(same)==origin,"Unchanged Run did not reuse verified native link");
+        await p.Click("document.querySelector('#runtime-export')");
+        await p.Wait("editors.get('inc').jobs.some(j=>j.state==='awaiting-approval')");
+        string exportId=(await p.Eval("editors.get('inc').jobs.find(j=>j.state==='awaiting-approval').id")).S();
+        var deployment=await host.Review(exportId);
+        That(deployment["reuseArtifact"].S()==same["nativeCache"]!["artifactId"].S()&&deployment["resourceRevision"].I()==0,
+            "Export approval does not bind the same native link");
+        await host.Command("approve "+exportId+" "+deployment["approval"].S());
+        await p.Wait("['completed','failed'].includes(editors.get('inc').jobs.find(j=>j.id==="+J(exportId)+").state)");
+        string deployed=await host.Artifact(exportId);
+        var exportInfo=await p.Eval("editors.get('inc').jobs.find(j=>j.id==="+J(exportId)+").diagnostics");
+        That(exportInfo!["cost"]!["reused"]!.GetValue<bool>()&&exportInfo["cost"]!["exportFiles"].I()>0,"Missing export reuse proof");
+        File.WriteAllText(Path.Combine(tools.Evidence,"delta-export.json"),J(exportInfo));
+        foreach(var item in same["nativeCache"]!["files"]!.AsArray())
+        {
+            string name=item!["name"].S();
+            That(File.ReadAllBytes(Path.Combine(deployed,name)).SequenceEqual(File.ReadAllBytes(Path.Combine(same["nativeCache"]!["root"].S(),name))),
+                "Export recompiled or changed a verified linked file");
+        }
+        var detached=await tools.Command("dotnet",[Path.Combine(deployed,"Confectory.App.dll")],useTemp:true);
+        That(detached.Code==0&&detached.Out.Contains("bonus=29; external=30"),"Reused export did not run");
+        var savedAssembly=Path.Combine(same["nativeCache"]!["root"].S(),"Confectory.App.dll");
+        byte[] previousBytes=File.ReadAllBytes(savedAssembly);
+        File.WriteAllText(savedAssembly,"not approved");
+        await Run(2,true,true);
+        File.WriteAllBytes(savedAssembly,previousBytes);
         // Target identity is a native Builder key, not a host-platform guess.
         await p.Fill("document.querySelector('#run-target')",OperatingSystem.IsLinux()?"linux":"windows");
         var differentTarget=await Run(2,false);
@@ -86,6 +126,6 @@ sealed partial class Scenarios
         That(final["stdout"].S().Contains("bonus=31; external=30")&&File.ReadAllText(origin)!=""&&originalCapsule.Contains("return 30;"),"Recovery Build used stale artifact");
         Same(source,original);
         File.WriteAllText(Path.Combine(tools.Evidence,"incremental-pack-build.json"),J(new{cold=first["report"]!["statistics"],warmData=second["report"]!["statistics"],warmCode=third["report"]!["statistics"],warmBuild=explicitBuild["report"]!["statistics"],differentTarget=differentTarget["report"]!["statistics"],afterRefusal=fourth["report"]!["statistics"]}));
-        pass("Native explicit incremental pack Build: cold 2, warm data 1, warm code 1; unchanged imported pack and contracts reused, actual CallerFilePath stable, Build-only reuse, different target cold, changed evidence refused, cold retry and invalid source preserve previous artifacts, ordinary Save zero compiler/cache/original");
+        pass("Native explicit incremental pack Build: cold 2, warm data 0, warm code 1; unchanged imported pack and contracts reused, actual CallerFilePath stable, same Build/Run zero compiles, approved modular export byte-identical and executable, tampered link denied, different target cold, changed evidence refused, cold retry and invalid source preserve previous artifacts, ordinary Save zero compiler/cache/original");
     }
 }

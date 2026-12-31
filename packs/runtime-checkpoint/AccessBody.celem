@@ -1,0 +1,5 @@
+implementation Confectory.RuntimeCheckpoint::AccessBody for Confectory.RuntimeCheckpoint::Access (string operation,string slot,string contract,string expected,string payload) -> string[] {
+import Confectory.FileStream::BoundedSnapshot as Snapshot (string,int) -> string[];
+import Confectory.FileStream::Commit as Commit (string,string[],string[],string[]) -> string[];
+body common "Access.csbody";
+}

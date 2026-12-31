@@ -1,8 +1,64 @@
 // An explicit software stream on the existing owned frame channel. No audio device or task clock.
 string key="Confectory.RunAudio."+Guid.NewGuid().ToString("N"),runtime=Guid.NewGuid().ToString("N");object gate=new();bool closed=false;int thread=Environment.CurrentManagedThreadId,retainedSamples=0;long sequence=0,total=0;var chunks=new System.Collections.Generic.Queue<System.Text.Json.Nodes.JsonObject>();
+// Publish clip identity and lines atomically with its first PCM block.
+// Only the last replacement in a read is audible. Repeated packets carry
+// the same origin so a cursor reset can resume midway through a loop.
+System.Text.Json.Nodes.JsonObject? activeLines=null,nextLines=null;
 string Decimal(long n)=>n.ToString(System.Globalization.CultureInfo.InvariantCulture);
-Func<string,string> read=cursor=>{if(cursor.Length>52)throw new ArgumentException("Audio cursor budget");lock(gate){if(closed||chunks.Count==0)return "{\"available\":false}";string prefix=runtime+":";long requested=0;bool same=cursor.StartsWith(prefix,StringComparison.Ordinal);if(same){string number=cursor[prefix.Length..];if(!long.TryParse(number,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out requested)||requested<0||Decimal(requested)!=number||requested>sequence)throw new ArgumentException("Audio cursor sequence");}var first=chunks.Peek();long oldest=long.Parse(first["sequence"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture),start=long.Parse(first["start"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture);bool reset=cursor.Length==0||!same||requested<oldest-1;string reason=cursor.Length==0?"baseline":!same?"publisher":requested<oldest-1?"gap":"";var result=new System.Text.Json.Nodes.JsonArray();long from=total;if(!reset)foreach(var chunk in chunks)if(long.Parse(chunk["sequence"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture)>requested){if(result.Count==0)from=long.Parse(chunk["start"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture);result.Add(chunk.DeepClone());}return new System.Text.Json.Nodes.JsonObject{["available"]=true,["runtime"]=runtime,["sequence"]=Decimal(sequence),["samples"]=Decimal(total),["oldest"]=Decimal(oldest),["oldestSample"]=Decimal(start),["cursor"]=prefix+Decimal(sequence),["format"]="pcm16le",["rate"]=16000,["channels"]=1,["reset"]=reset,["reason"]=reason,["fromSample"]=Decimal(from),["chunks"]=result}.ToJsonString();}};
+Func<string,string> read=cursor=>{if(cursor.Length>52)throw new ArgumentException("Audio cursor budget");lock(gate){if(closed||chunks.Count==0)return "{\"available\":false}";string prefix=runtime+":";long requested=0;bool same=cursor.StartsWith(prefix,StringComparison.Ordinal);if(same){string number=cursor[prefix.Length..];if(!long.TryParse(number,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out requested)||requested<0||Decimal(requested)!=number||requested>sequence)throw new ArgumentException("Audio cursor sequence");}var first=chunks.Peek();long oldest=long.Parse(first["sequence"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture),start=long.Parse(first["start"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture);bool reset=cursor.Length==0||!same||requested<oldest-1;string reason=cursor.Length==0?"baseline":!same?"publisher":requested<oldest-1?"gap":"";var result=new System.Text.Json.Nodes.JsonArray();long from=total;if(!reset)foreach(var chunk in chunks)if(long.Parse(chunk["sequence"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture)>requested){if(result.Count==0)from=long.Parse(chunk["start"]!.ToString(),System.Globalization.CultureInfo.InvariantCulture);result.Add(chunk.DeepClone());}return new System.Text.Json.Nodes.JsonObject{["available"]=true,["runtime"]=runtime,["sequence"]=Decimal(sequence),["samples"]=Decimal(total),["oldest"]=Decimal(oldest),["oldestSample"]=Decimal(start),["cursor"]=prefix+Decimal(sequence),["format"]="pcm16le",["rate"]=16000,["channels"]=1,["reset"]=reset,["reason"]=reason,["fromSample"]=Decimal(from),["chunks"]=result,["captions"]=result.Count==0?null:activeLines?.DeepClone()}.ToJsonString();}};
 calls.Attach.Invoke(frameOwner,read);
-Func<string,long> append=pcm=>{if(pcm.Length>4268)throw new ArgumentException("Audio chunk budget");byte[] bytes=Convert.FromBase64String(pcm);if(bytes.Length is <2 or >3200||bytes.Length%2!=0||Convert.ToBase64String(bytes)!=pcm)throw new ArgumentException("Canonical mono PCM16LE, 1..1600 sample frames required");int count=bytes.Length/2;string sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();lock(gate){if(closed)throw new ObjectDisposedException("Audio output");long next=checked(sequence+1),end=checked(total+count);var chunk=new System.Text.Json.Nodes.JsonObject{["sequence"]=Decimal(next),["start"]=Decimal(total),["samples"]=count,["sha256"]=sha,["pcm"]=pcm.TrimEnd('=').Replace('+','-').Replace('/','_')};chunks.Enqueue(chunk);retainedSamples+=count;while(chunks.Count>64||retainedSamples>32000)retainedSamples-=chunks.Dequeue()["samples"]!.GetValue<int>();sequence=next;total=end;return sequence;}};
+Func<string,bool,long> publish=(pcm,replace)=>{if(pcm.Length>4268)throw new ArgumentException("Audio chunk budget");byte[] bytes=Convert.FromBase64String(pcm);if(bytes.Length is <2 or >3200||bytes.Length%2!=0||Convert.ToBase64String(bytes)!=pcm)throw new ArgumentException("Canonical mono PCM16LE, 1..1600 sample frames required");int count=bytes.Length/2;string sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();lock(gate){if(closed)throw new ObjectDisposedException("Audio output");long next=checked(sequence+1),end=checked(total+count);var chunk=new System.Text.Json.Nodes.JsonObject{["sequence"]=Decimal(next),["start"]=Decimal(total),["samples"]=count,["sha256"]=sha,["pcm"]=pcm.TrimEnd('=').Replace('+','-').Replace('/','_')};if(replace){
+    chunk["replace"]=true;
+    activeLines=nextLines;
+    if(activeLines!=null)activeLines["origin"]=Decimal(total);
+}chunks.Enqueue(chunk);retainedSamples+=count;while(chunks.Count>64||retainedSamples>32000)retainedSamples-=chunks.Dequeue()["samples"]!.GetValue<int>();sequence=next;total=end;return sequence;}};
+Func<string,long> append=pcm=>{lock(gate){long n=publish(pcm,false);activeLines=null;return n;}};
+// One clip per owner. The caller advances sample time explicitly on its frame thread.
+byte[] clip=Array.Empty<byte>();
+int index=0;
+bool looping=false,changed=false;
+void CheckOwner(){
+    if(Environment.CurrentManagedThreadId!=thread||closed)throw new InvalidOperationException("Audio owner thread required");
+}
+Action<string,bool,string> playCaptioned=(encoded,repeat,lines)=>{
+    CheckOwner();
+    if(encoded.Length>699052)throw new ArgumentException("Clip size");
+    byte[] bytes=Convert.FromBase64String(encoded);
+    if(bytes.Length>524244||bytes.Length%2!=0||Convert.ToBase64String(bytes)!=encoded)
+        throw new ArgumentException("Canonical mono PCM16 clip required");
+    if(lines.Length>32768||System.Text.Json.Nodes.JsonNode.Parse(lines) is not System.Text.Json.Nodes.JsonArray list||
+        list.Count>8||bytes.Length==0&&list.Count>0)throw new ArgumentException("Caption lines");
+    nextLines=list.Count==0?null:new System.Text.Json.Nodes.JsonObject{["frames"]=bytes.Length/2,["lines"]=list};
+    changed=changed||clip.Length!=0||bytes.Length!=0;
+    clip=bytes;index=0;looping=repeat;
+};
+Action<string,bool> play=(encoded,repeat)=>playCaptioned(encoded,repeat,"[]");
+Action<int> pump=frames=>{
+    CheckOwner();
+    if(frames is <1 or >1600)throw new ArgumentException("Audio pump budget");
+    if(clip.Length==0){
+        // A silent replacement also retires previously scheduled audio.
+        if(changed)publish("AAA=",true);
+    }else if(index<clip.Length){
+        int length=looping?frames*2:Math.Min(clip.Length-index,frames*2);
+        byte[] block=new byte[length];
+        for(int offset=0;offset<length;){
+            int n=Math.Min(length-offset,clip.Length-index);
+            Buffer.BlockCopy(clip,index,block,offset,n);
+            offset+=n;index+=n;
+            if(looping&&index==clip.Length)index=0;
+        }
+        publish(Convert.ToBase64String(block),changed);
+    }
+    changed=false;
+};
+// Initial look-ahead uses the same PCM cursor and chunk validator as the
+// steady pump. Reads cannot observe just the first block of a replacement.
+Action<int,int> prime=(frames,blocks)=>{
+    CheckOwner();
+    if(frames is <1 or >1600||blocks is <1 or >6||frames*blocks>7200)throw new ArgumentException("Initial PCM budget");
+    if(!changed)throw new InvalidOperationException("Prime only at a clip change");
+    lock(gate){for(int i=0;i<blocks;i++)pump(frames);}
+};
 Action close=()=>{if(Environment.CurrentManagedThreadId!=thread)throw new InvalidOperationException("Audio retirement belongs to the frame owner thread");lock(gate){if(closed)return;}calls.Detach.Invoke(frameOwner,read);lock(gate){closed=true;chunks.Clear();retainedSamples=0;}};
-try{AppDomain.CurrentDomain.SetData(key,new object[]{append,close});return key;}catch{calls.Detach.Invoke(frameOwner,read);throw;}
+try{AppDomain.CurrentDomain.SetData(key,new object[]{append,close,play,pump,playCaptioned,prime});return key;}catch{calls.Detach.Invoke(frameOwner,read);throw;}

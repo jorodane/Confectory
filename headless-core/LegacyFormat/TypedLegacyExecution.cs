@@ -60,7 +60,7 @@ public sealed partial class LegacyWorkspace
             foreach (var definition in definitions.Values)
                 sources.Add(Generation.Symbol(definition.Id) + ".cs", definition.Source);
             string parameters = string.Join(", ", signature.Args.Select(p => p.Type + " @" + p.Name));
-            string mapping = JsonSerializer.Serialize(bodyPath);
+            string mapping = JsonSerializer.Serialize(ActionLocation(body.Origin,body.Path,bodyPath));
             sources.Add("Body.cs", $$"""
                 using System;
                 public static class TypedLegacyEntry
@@ -85,10 +85,14 @@ public sealed partial class LegacyWorkspace
             if (state.TypedArtifacts.TryGetValue(id, out var prior) && File.Exists(path) &&
                 JsonData.HashBytes(File.ReadAllBytes(path)) == prior.AssemblyHash)
                 return new(true, "", prior, 0);
-            var result = compiler.CompileLibrary(sources, "TypedLegacy", [], directory, fingerprint);
+            var result = PrivateUnits?.Lookup(id) is {} priorBytes
+                ? new NewCore.RoslynCompiler.Output(true,"",fingerprint,priorBytes)
+                : compiler.CompileLibrary(sources, "TypedLegacy", [], directory, fingerprint,PrivateUnits?.Local);
+            compiler.VerifyBatch(fingerprint);
             if (!result.Success) return new(false, result.Diagnostics, null, compiler.Invocations);
             read.VerifySources();
             var bytes = result.Assembly!;
+            PrivateUnits?.Record(id,bytes);
             var receipt = new TypedLegacyArtifact(id, function, provider, target, bodyTarget, bodyHash, fingerprint,
                 JsonData.HashBytes(bytes), signature.Args.Select(p => p.Type).ToArray(), signature.Return);
             // The immutable receipt is published only after the full explicit compile succeeds.
@@ -120,7 +124,9 @@ public sealed partial class LegacyWorkspace
         return directory;
     }
 
-    public TypedLegacyResult RunTyped(string artifactId, JsonElement arguments)
+    public TypedLegacyResult RunTyped(string artifactId,JsonElement arguments)=>RunTyped(artifactId,arguments,null);
+
+    public TypedLegacyResult RunTyped(string artifactId, JsonElement arguments,TypedLegacyArtifact? expected)
     {
         lock (gate)
         {
@@ -128,6 +134,7 @@ public sealed partial class LegacyWorkspace
             if (!state.TypedArtifacts.TryGetValue(artifactId, out var receipt) || artifactId.Length != 64 ||
                 artifactId.Any(c => !char.IsAsciiHexDigit(c)))
                 throw new InvalidOperationException("Explicit successful typed compilation receipt required");
+            if(expected is not null&&JsonData.Digest(expected)!=JsonData.Digest(receipt))throw new InvalidDataException("Exact approved typed artifact receipt differs");
             if (arguments.ValueKind != JsonValueKind.Array || arguments.GetArrayLength() != receipt.Parameters.Length)
                 throw new ArgumentException("Exact positional JSON argument array required");
             string path = Path.Combine(TypedDirectory(), artifactId + ".dll");

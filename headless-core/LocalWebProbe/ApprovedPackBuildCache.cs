@@ -1,7 +1,7 @@
 using Confectory.Core;
 using Confectory.Headless.Legacy;
 
-// Host-process-only, optional explicit Build cache. The old Planner and
+// Optional explicit Build cache. Only local owner receipts may survive restart. The old Planner and
 // Builder still select all inputs and compute their normal artifact keys.
 // A source capsule gives an unchanged imported pack an actual stable #line
 // path; never normalize that path out of generated C# or its compiler key.
@@ -12,6 +12,7 @@ internal sealed class ApprovedPackBuildCache : IDisposable
     readonly FileStream? windowsLease;
     readonly string root;
     readonly Dictionary<string,string> prior;
+    readonly Dictionary<string,string> originalPaths=new(PathComparer);
     readonly Dictionary<string,byte[]> captured=new(PathComparer);
     static StringComparer PathComparer=>OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal;
     static bool Within(string parent,string path)
@@ -31,6 +32,17 @@ internal sealed class ApprovedPackBuildCache : IDisposable
             // exclusive journal handle solely as an empty cache-writer lease.
             if(OperatingSystem.IsWindows())windowsLease=owner.OpenJournal(request.PriorDigest is null);
             VerifyOwner();
+            // This is an acceleration index, never a trust root. Only the
+            // owner's authenticated / session-held prior digest can admit it.
+            if(request.PriorDigest==null&&File.Exists(Table))throw new IOException("Unexpected artifact index");
+            if(request.PriorDigest!=null&&File.Exists(Table))
+            {
+                var bytes=OperatingSystem.IsLinux()?LinuxSourceFiles.CaptureImportSource(Table).Bytes:
+                    OperatingSystem.IsWindows()?WindowsFixtureFiles.CapturePath(Table).Bytes:throw new PlatformNotSupportedException();
+                try { deferred=System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(bytes)
+                    ??throw new IOException("Missing artifact inventory"); }
+                catch(System.Text.Json.JsonException e){throw new IOException("Invalid artifact inventory",e);}
+            }
             prior=Observe();
             if(request.PriorDigest is null&&prior.Count!=0)throw new IOException("Unexpected fresh pack cache entries");
             if(request.PriorDigest is not null&&Digest(prior)!=request.PriorDigest)
@@ -52,6 +64,52 @@ internal sealed class ApprovedPackBuildCache : IDisposable
             if(windowsLease.Length!=0)throw new IOException("Unexpected cache lease contents");
         }
     }
+    const string IndexName="dll-proof.index";
+    string Table=>Path.Combine(root,IndexName);
+    readonly Dictionary<string,string> deferred=new(StringComparer.Ordinal);
+    readonly HashSet<string> pending=new(StringComparer.Ordinal);
+    readonly HashSet<string> selected=new(StringComparer.Ordinal);
+    public int DeferredFiles=>pending.Count;
+    public int VerifiedFiles {get;private set;}
+    public long VerifiedBytes {get;private set;}
+    static bool Dll(string relative)=>relative.StartsWith("artifacts/",StringComparison.Ordinal)&&
+        relative.EndsWith(".dll",StringComparison.OrdinalIgnoreCase);
+    string Proof(string path,ref long total)
+    {
+        if(OperatingSystem.IsLinux())
+        {
+            var fact=LinuxSourceFiles.CaptureImportSource(path);total+=fact.Bytes.Length;
+            return JsonData.Digest(new{fact.Stat.DeviceMajor,fact.Stat.DeviceMinor,fact.Stat.Inode,fact.Stat.Mode,fact.Stat.Uid,fact.Stat.Gid,bytes=JsonData.HashBytes(fact.Bytes)});
+        }
+        if(OperatingSystem.IsWindows())
+        {
+            var fact=WindowsFixtureFiles.CapturePath(path);total+=fact.Bytes.Length;
+            return JsonData.Digest(new{fact.Id,fact.Attributes,security=JsonData.HashBytes(fact.Security),bytes=JsonData.HashBytes(fact.Bytes)});
+        }
+        throw new PlatformNotSupportedException();
+    }
+
+    // Called before Artifacts.Get can consume a key (including repair).
+    // Old generations never selected by the planner keep their ORIGINAL
+    // evidence. No current bytes are trusted based on filenames or mtimes.
+    public void SelectUnit(string key)
+    {
+        if(!selected.Add(key))return;
+        VerifyOwner();
+        string prefix="artifacts/"+key+"/";
+        if(!prior.ContainsKey(prefix)&&Directory.Exists(Path.Combine(Artifacts,key)))
+            throw new IOException("Unexpected unit appeared");
+        foreach(string relative in pending.Where(s=>s.StartsWith(prefix,StringComparison.Ordinal)).ToArray())
+        {
+            long size=0;
+            string path=Path.GetFullPath(Path.Combine(root,relative));
+            if(!PathComparer.Equals(PackPaths.Resolve(path),path)||Proof(path,ref size)!=prior[relative])
+                throw new IOException("Selected DLL evidence changed");
+            VerifiedFiles++;VerifiedBytes+=size;
+            pending.Remove(relative);
+        }
+    }
+
     Dictionary<string,string> Observe()
     {
         VerifyOwner();
@@ -69,17 +127,20 @@ internal sealed class ApprovedPackBuildCache : IDisposable
                 if((attrs&FileAttributes.ReparsePoint)!=0||new FileInfo(path).LinkTarget is not null)
                     throw new IOException("Linked pack cache evidence");
                 if((attrs&FileAttributes.Directory)!=0){result.Add(relative+"/","directory");Walk(path,depth+1);continue;}
-                if(OperatingSystem.IsLinux())
+                if(relative==IndexName){if(new FileInfo(path).Length>4194304)throw new IOException("Invalid index size");continue;}
+                if(Dll(relative)&&deferred.TryGetValue(relative,out string? old)&&
+                    !selected.Contains(relative.Split('/')[1]))
                 {
-                    var fact=LinuxSourceFiles.CaptureImportSource(path);total+=fact.Bytes.Length;
-                    result.Add(relative,JsonData.Digest(new{fact.Stat.DeviceMajor,fact.Stat.DeviceMinor,fact.Stat.Inode,fact.Stat.Mode,fact.Stat.Uid,fact.Stat.Gid,bytes=JsonData.HashBytes(fact.Bytes)}));
+                    pending.Add(relative);
+                    total+=new FileInfo(path).Length;
+                    result.Add(relative,old);
                 }
-                else if(OperatingSystem.IsWindows())
+                else
                 {
-                    var fact=WindowsFixtureFiles.CapturePath(path);total+=fact.Bytes.Length;
-                    result.Add(relative,JsonData.Digest(new{fact.Id,fact.Attributes,security=JsonData.HashBytes(fact.Security),bytes=JsonData.HashBytes(fact.Bytes)}));
+                    long before=total;
+                    result.Add(relative,Proof(path,ref total));
+                    if(Dll(relative)){VerifiedFiles++;VerifiedBytes+=total-before;}
                 }
-                else throw new PlatformNotSupportedException();
                 if(total>128*1024*1024)throw new IOException("Pack cache byte budget");
             }
         }
@@ -122,6 +183,7 @@ internal sealed class ApprovedPackBuildCache : IDisposable
             foreach(var (relative,bytes) in tree)
             {
                 string path=Path.GetFullPath(Path.Combine(capsule,relative));
+                originalPaths.Add(path,Path.GetFullPath(Path.Combine(packRoot,relative)));
                 if(!captured.TryAdd(path,bytes))throw new InvalidDataException("Duplicate pack capsule path");
             }
             foreach(var (name,relativeManifest) in registrations)
@@ -138,7 +200,7 @@ internal sealed class ApprovedPackBuildCache : IDisposable
         return compile;
     }
 
-    // Development-only source capsules. A file's original namespace and
+    // Compiler source capsules. A file's original namespace and
     // relative path participate alongside its exact bytes; moving a source
     // cannot accidentally keep the old CallerFilePath. Never borrow an
     // uncaptured file or normalize generated source paths.
@@ -147,7 +209,10 @@ internal sealed class ApprovedPackBuildCache : IDisposable
         if(captured.TryGetValue(path,out var alreadyCaptured))
         {
             if(!File.ReadAllBytes(path).AsSpan().SequenceEqual(alreadyCaptured))throw new IOException("Selected imported body changed");
-            return path;
+            // Imported manifests live in a whole-pack capsule. Use the
+            // captured original relative path for the per-body capsule so
+            // editing a sibling does not relocate this source.
+            path=originalPaths[path];
         }
         string projectRoot=Path.GetDirectoryName(projectManifest)!;
         if(!Within(projectRoot,path)||!files.TryGetValue(path,out var bytes))
@@ -177,13 +242,29 @@ internal sealed class ApprovedPackBuildCache : IDisposable
         foreach(var (path,bytes) in captured)VerifySource(path,bytes);
     }
 
+    string? published;
     public string Verify()
     {
         VerifySources();
         var current=Observe();
         if(prior.Any(p=>!current.TryGetValue(p.Key,out string? value)||value!=p.Value))
             throw new IOException("Previously approved pack cache content changed");
-        return Digest(current);
+        string digest=Digest(current);
+        if(published is null)
+        {
+            var rows=current.Where(p=>Dll(p.Key)).ToDictionary(p=>p.Key,p=>p.Value,StringComparer.Ordinal);
+            var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(rows);
+            if(bytes.Length<=4*1024*1024)
+            {
+                string pendingFile=Table+"."+Guid.NewGuid().ToString("N");
+                using(var f=new FileStream(pendingFile,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {f.Write(bytes);f.Flush(true);}
+                VerifyOwner();
+                File.Move(pendingFile,Table,true);
+            }
+            published=digest;
+        }
+        return digest;
     }
     public void Dispose(){windowsLease?.Dispose();owner.Dispose();}
 }

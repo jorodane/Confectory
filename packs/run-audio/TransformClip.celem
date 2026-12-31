@@ -1,0 +1,3 @@
+function Confectory.RunAudio::TransformClip (string pcm,string lines,string sound) -> string {
+  provide Confectory.RunAudio::TransformClip with Confectory.RunAudio::TransformClipBody;
+}

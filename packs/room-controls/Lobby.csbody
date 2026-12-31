@@ -1,0 +1,2 @@
+// Optional presence-only handler. A game can provide its own Handle.
+return System.Text.Json.JsonSerializer.Serialize(new{state=operation switch{"join"=>"joined","leave"=>"left",_=>"refused"}});

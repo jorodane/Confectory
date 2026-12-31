@@ -22,7 +22,10 @@ internal sealed partial class OwnedFrameControl
     }
     sealed class SurfaceObservation
     {
-        public string Publisher = "", Hash = "";
+        public string Publisher = "", Hash = "", Layout = "";
+        // Retain only verified pixel digests, never RGBA frames. A change to
+        // the hit tree, publisher or viewport invalidates all previous clicks.
+        public readonly Queue<string> RecentPaint = new();
         public long Revision;
         public int Width, Height;
         public readonly HashSet<string> Retired = new(StringComparer.Ordinal);
@@ -46,6 +49,7 @@ internal sealed partial class OwnedFrameControl
         {
             if (disposed || !attached || cancel.IsCancellationRequested || runtime == "" || epoch != runtime || reason != "")
             { surface.Transfer = null; return Unavailable("frame-owner-unavailable"); }
+            if (watching && operation == "surface") return Unavailable("stream-active");
             if (slice) return SurfaceSlice(cursor);
             if (operation == "surface") surface.Transfer = null;
             long ioSpent = 0, firstStarted = Stopwatch.GetTimestamp();
@@ -175,6 +179,7 @@ internal sealed partial class OwnedFrameControl
                     size["max"]?.GetValue<int>() != observed["max"]!.GetValue<int>() || size["maxPixels"]?.ToString() != observed["maxPixels"]?.ToString())
                     throw new InvalidDataException("Size receipt differs from request");
                 cancel.ThrowIfCancellationRequested();
+                if (watching) minimumVideoResize = sequence + 1;
                 return new JsonObject { ["accepted"] = true, ["publisher"] = publisher, ["command"] = command, ["sequence"] = sequence + 1, ["width"] = width, ["height"] = height };
             }
             catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or JsonException or InvalidOperationException or ArgumentException or FormatException or OverflowException)
@@ -191,14 +196,34 @@ internal sealed partial class OwnedFrameControl
         if (same) { long previous = audio.Sequence, previousSamples = audio.Samples; if (sequence < previous || samples < previousSamples || oldest < audio.Oldest || oldestSample < audio.OldestSample || sequence == previous && (samples != previousSamples || oldest != audio.Oldest || oldestSample != audio.OldestSample) || sequence > previous && (samples - previousSamples < sequence - previous || (sequence - previous <= long.MaxValue / 1600 && samples - previousSamples > (sequence - previous) * 1600))) throw new InvalidDataException("Audio counters regressed or jumped"); }
         bool reset = packet["reset"]?.GetValue<bool>() ?? throw new InvalidDataException("Audio reset marker required"); string reason = packet["reason"]?.GetValue<string>() ?? throw new InvalidDataException("Audio reset reason required"); if (requestedRuntime == publisher && requestedSequence > sequence) throw new InvalidDataException("Future audio cursor"); bool expectedReset = cursor.Length == 0 || requestedRuntime != publisher || requestedSequence < oldest - 1; string expectedReason = cursor.Length == 0 ? "baseline" : requestedRuntime != publisher ? "publisher" : requestedSequence < oldest - 1 ? "gap" : ""; var chunks = packet["chunks"] as JsonArray ?? throw new InvalidDataException("Audio chunk list required"); if (reset != expectedReset || reason != expectedReason || chunks.Count > 64 || reset && (chunks.Count != 0 || from != samples) || !reset && (sequence - requestedSequence != chunks.Count || !same || !known.TryGetValue(requestedSequence, out long expectedFrom) || expectedFrom != from)) throw new InvalidDataException("Audio baseline/cursor differs");
         var safeChunks = new JsonArray(); var endpoints = same ? new Dictionary<long, long>(known) : new Dictionary<long, long>(); long nextSequence = requestedSequence, end = from; int transferred = 0;
-        foreach (var entry in chunks) { var chunk = entry as JsonObject ?? throw new InvalidDataException("Audio chunk object"); long number = Number(chunk["sequence"]), start = Number(chunk["start"]); int count = chunk["samples"]?.GetValue<int>() ?? 0; string sha = chunk["sha256"]?.GetValue<string>() ?? "", encoded = chunk["pcm"]?.GetValue<string>() ?? ""; if (nextSequence == long.MaxValue || number != ++nextSequence || start != end || count is < 1 or > 1600 || encoded.Length > 4267 || !Regex.IsMatch(encoded, @"\A[A-Za-z0-9_-]+\z") || !Regex.IsMatch(sha, @"\A[a-f0-9]{64}\z")) throw new InvalidDataException("Audio chunk identity/shape"); string padded = encoded.Replace('-', '+').Replace('_', '/'); padded += new string('=', (4 - padded.Length % 4) % 4); byte[] pcm = Convert.FromBase64String(padded); if (pcm.Length != count * 2 || Convert.ToBase64String(pcm).TrimEnd('=').Replace('+', '-').Replace('/', '_') != encoded || Convert.ToHexString(SHA256.HashData(pcm)).ToLowerInvariant() != sha) throw new InvalidDataException("Audio PCM/hash differs"); end = checked(end + count); transferred += count; if (transferred > 32000) throw new InvalidDataException("Audio transfer sample budget"); var safe = new JsonObject(); foreach (string field in new[] { "sequence", "start", "samples", "sha256", "pcm" }) safe[field] = chunk[field]!.DeepClone(); safeChunks.Add(safe); endpoints[number] = end; }
+        foreach (var entry in chunks) { var chunk = entry as JsonObject ?? throw new InvalidDataException("Audio chunk object"); long number = Number(chunk["sequence"]), start = Number(chunk["start"]); int count = chunk["samples"]?.GetValue<int>() ?? 0; string sha = chunk["sha256"]?.GetValue<string>() ?? "", encoded = chunk["pcm"]?.GetValue<string>() ?? ""; if (nextSequence == long.MaxValue || number != ++nextSequence || start != end || count is < 1 or > 1600 || encoded.Length > 4267 || !Regex.IsMatch(encoded, @"\A[A-Za-z0-9_-]+\z") || !Regex.IsMatch(sha, @"\A[a-f0-9]{64}\z")) throw new InvalidDataException("Audio chunk identity/shape"); string padded = encoded.Replace('-', '+').Replace('_', '/'); padded += new string('=', (4 - padded.Length % 4) % 4); byte[] pcm = Convert.FromBase64String(padded); if (pcm.Length != count * 2 || Convert.ToBase64String(pcm).TrimEnd('=').Replace('+', '-').Replace('/', '_') != encoded || Convert.ToHexString(SHA256.HashData(pcm)).ToLowerInvariant() != sha) throw new InvalidDataException("Audio PCM/hash differs"); end = checked(end + count); transferred += count; if (transferred > 32000) throw new InvalidDataException("Audio transfer sample budget"); var safe = new JsonObject(); foreach (string field in new[] { "sequence", "start", "samples", "sha256", "pcm" }) safe[field] = chunk[field]!.DeepClone(); if (chunk["replace"]?.GetValue<bool>() == true) safe["replace"] = true;
+            safeChunks.Add(safe); endpoints[number] = end; }
         if (!reset && (end != samples || nextSequence != sequence)) throw new InvalidDataException("Audio sample range differs"); cancel.ThrowIfCancellationRequested();
+        // Never relay arbitrary metadata or let a retired clip annotate a new one.
+        JsonObject? captions=null;
+        if(packet["captions"] is {} meta){
+            long origin=Number(meta["origin"]);
+            int frames=meta["frames"]?.GetValue<int>()??0;
+            if(frames is <1 or >262122||meta["lines"] is not JsonArray lines||lines.Count is <1 or >8||
+                safeChunks.Count==0||origin>=samples)throw new InvalidDataException("Caption timeline");
+            var replacement=safeChunks.LastOrDefault(c=>c!["replace"]!=null);
+            if(replacement==null?origin>=from:origin!=Number(replacement["start"]))throw new InvalidDataException("Caption origin");
+            var safeLines=new JsonArray();
+            foreach(var line in lines){
+                int first=line?["start"]?.GetValue<int>()??-1,last=line?["end"]?.GetValue<int>()??0;
+                string? track=line?["track"]?.GetValue<string>(),text=line?["text"]?.GetValue<string>();
+                if(track is not ("standard" or "closed")||first<0||last<=first||last>frames||text is not {Length:>0 and <=1024})
+                    throw new InvalidDataException("Caption line");
+                safeLines.Add(new JsonObject{["track"]=track,["text"]=text,["start"]=first,["end"]=last});
+            }
+            captions=new JsonObject{["frames"]=frames,["lines"]=safeLines,["origin"]=meta["origin"]!.DeepClone()};
+        }
         if (prior.Length > 0 && !same) { if (retired.Count >= 16) throw new InvalidDataException("Audio publisher replacement budget"); retired.Add(prior); }
         endpoints[sequence] = samples; long cutoff = sequence > 128 ? sequence - 128 : 0; foreach (long n in System.Linq.Enumerable.ToArray(endpoints.Keys)) if (n < cutoff) endpoints.Remove(n); audio.Publisher = publisher; audio.Sequence = sequence; audio.Samples = samples; audio.Oldest = oldest; audio.OldestSample = oldestSample; audio.Endpoints = endpoints;
-        var result = new JsonObject { ["chunks"] = safeChunks }; foreach (string field in new[] { "available", "runtime", "sequence", "samples", "oldest", "oldestSample", "cursor", "format", "rate", "channels", "reset", "reason", "fromSample" }) result[field] = packet[field]!.DeepClone(); return result;
+        var result = new JsonObject { ["chunks"] = safeChunks }; if(captions!=null)result["captions"]=captions; foreach (string field in new[] { "available", "runtime", "sequence", "samples", "oldest", "oldestSample", "cursor", "format", "rate", "channels", "reset", "reason", "fromSample" }) result[field] = packet[field]!.DeepClone(); return result;
 
     }
-    JsonObject ValidateSurface(JsonObject frame, string cursor, CancellationToken cancel, ref long ioSpent, long firstStarted)
+    JsonObject ValidateSurface(JsonObject frame, string cursor, CancellationToken cancel, ref long ioSpent, long firstStarted, byte[]? binary = null)
     {
         var state = surface;
         if (frame["available"]?.GetValue<bool>() != true) return Unavailable("no-frame");
@@ -206,7 +231,7 @@ internal sealed partial class OwnedFrameControl
         bool multipart = frame["encoding"]?.ToString() == "base64url-parts-v1";
         string publisher = frame["runtime"]?.GetValue<string>() ?? "", revision = frame["revision"]?.GetValue<string>() ?? "", identity = frame["cursor"]?.GetValue<string>() ?? "", sha = frame["sha256"]?.GetValue<string>() ?? ""; int width = frame["width"]?.GetValue<int>() ?? 0, height = frame["height"]?.GetValue<int>() ?? 0; long number = long.Parse(revision, CultureInfo.InvariantCulture); bool same = frame["unchanged"]?.GetValue<bool>() ?? throw new InvalidDataException("Surface change marker required"); string prior = state.Publisher; var retired = state.Retired;
 
-        if (!Regex.IsMatch(publisher, @"\A[a-f0-9]{32}\z") || number <= 0 || number.ToString(CultureInfo.InvariantCulture) != revision || identity != publisher + ":" + revision || frame["format"]?.ToString() != "rgba8" || !multipart && frame["encoding"]?.ToString() != "base64url" || width < 1 || width > maxAxis || height < 1 || height > maxAxis || (long)width * height > maxPixels || !Regex.IsMatch(sha, "^[a-f0-9]{64}$") || retired.Contains(publisher) || publisher == prior && number < state.Revision) throw new InvalidDataException("Surface identity/order/shape differs");
+        if (!Regex.IsMatch(publisher, @"\A[a-f0-9]{32}\z") || number <= 0 || number.ToString(CultureInfo.InvariantCulture) != revision || identity != publisher + ":" + revision || frame["format"]?.ToString() != "rgba8" || !multipart && frame["encoding"]?.ToString() != (binary is null ? "base64url" : "rgba8-binary-v1") || width < 1 || width > maxAxis || height < 1 || height > maxAxis || (long)width * height > maxPixels || !Regex.IsMatch(sha, "^[a-f0-9]{64}$") || retired.Contains(publisher) || publisher == prior && number < state.Revision) throw new InvalidDataException("Surface identity/order/shape differs");
         byte[]? pixels = null;
         if (same)
         {
@@ -239,9 +264,17 @@ internal sealed partial class OwnedFrameControl
             }
             else
             {
-                if (total > 1048576) throw new InvalidDataException("Multipart surface required");
-                pixels = new byte[total];
-                DecodePixels(frame["pixels"]?.GetValue<string>() ?? "", pixels);
+                if (binary == null && total > 1048576) throw new InvalidDataException("Multipart surface required");
+                if (binary != null)
+                {
+                    if (binary.Length != total) throw new InvalidDataException("Raw surface byte count");
+                    pixels = binary;
+                }
+                else
+                {
+                    pixels = new byte[total];
+                    DecodePixels(frame["pixels"]?.GetValue<string>() ?? "", pixels);
+                }
             }
             if (Convert.ToHexString(SHA256.HashData(pixels)).ToLowerInvariant() != sha ||
                 publisher == prior && number == state.Revision && (sha != state.Hash || width != state.Width || height != state.Height))
@@ -270,8 +303,22 @@ internal sealed partial class OwnedFrameControl
 
         cancel.ThrowIfCancellationRequested();
         if (prior.Length > 0 && prior != publisher) { if (retired.Count >= 16) throw new InvalidDataException("Surface owner replacement budget"); retired.Add(prior); }
+        string layout = frame["inputLayout"]?.GetValue<string>() ?? "";
+        if (layout != "" && !Regex.IsMatch(layout, @"\A[a-f0-9]{64}\z") ||
+            publisher == prior && number == state.Revision && layout != state.Layout)
+            throw new InvalidDataException("Invalid input layout identity");
+        if (layout == "" || layout != state.Layout || publisher != prior || width != state.Width || height != state.Height ||
+            resize?["sequence"]?.ToString() != state.Resize?["sequence"]?.ToString())
+            state.RecentPaint.Clear();
+        else if (state.Hash != sha)
+        {
+            if (state.RecentPaint.Count == 16) state.RecentPaint.Dequeue();
+            state.RecentPaint.Enqueue(state.Hash);
+        }
+        state.Layout = layout;
         state.ResizeUnobserved = false; state.Publisher = publisher; state.Revision = number; state.Hash = sha; state.Width = width; state.Height = height; state.Resize = resize?.DeepClone().AsObject(); state.Rate = rate?.DeepClone().AsObject(); state.Bounds = bounds?.DeepClone().AsObject();
         var result = new JsonObject();
+        if (layout != "") result["inputLayout"] = layout;
         if (bounds is not null) result["bounds"] = bounds.DeepClone(); if (rate is not null) result["renderRate"] = rate.DeepClone(); if (resize is not null) result["resize"] = resize.DeepClone();
         foreach (string field in new[] { "available", "runtime", "revision", "cursor", "format", "encoding", "width", "height", "sha256", "unchanged", "pixels" }) if (frame[field] is not null && (!multipart || field != "pixels")) result[field] = frame[field]!.DeepClone();
         if (multipart && pixels is not null)

@@ -8,9 +8,19 @@ using Confectory.Core;
 namespace Confectory.Android;
 
 // Platform host only: generated product entry owns controls, layout, commands and model.
+#if CONFECTORY_BUNDLE
+public abstract class ProjectActivity : Activity,Choreographer.IFrameCallback
+#else
 [Activity(MainLauncher=true,Exported=true,LaunchMode=global::Android.Content.PM.LaunchMode.SingleTask)]
 public sealed class MainActivity : Activity,Choreographer.IFrameCallback
+#endif
 {
+#if CONFECTORY_BUNDLE
+    protected abstract int Slot { get; }
+    string Storage => System.IO.Path.Combine(FilesDir!.AbsolutePath,"projects",BundledProjects.Get(Slot).Digest);
+#else
+    string Storage => FilesDir!.AbsolutePath;
+#endif
     ProductSurface? surface;
     readonly object owner=new();
     Func<bool>? step;Action? retire,stop;
@@ -25,7 +35,7 @@ public sealed class MainActivity : Activity,Choreographer.IFrameCallback
     {
         base.OnCreate(state);
         surface=new ProductSurface(this);SetContentView(surface);
-        string storage=FilesDir!.AbsolutePath;System.IO.Directory.SetCurrentDirectory(storage);
+        string storage=Storage;System.IO.Directory.CreateDirectory(storage);System.IO.Directory.SetCurrentDirectory(storage);
         AppDomain.CurrentDomain.SetData("Confectory.Android.Host.Owner",owner);
         AppDomain.CurrentDomain.SetData("Confectory.Android.Window",(Func<string,object[],object>)surface.Request);
         AppDomain.CurrentDomain.SetData("Confectory.Android.NativeUI",(Func<string,string,string,long,string>)NativeRequest);
@@ -33,7 +43,18 @@ public sealed class MainActivity : Activity,Choreographer.IFrameCallback
         AppDomain.CurrentDomain.SetData("Confectory.Android.ProjectEntry",(Func<string,string,string,string>)EntryRequest);
         AppDomain.CurrentDomain.SetData("Confectory.SchemaEditing.TargetCall",(Func<string,string,string>)((operation,payload)=>MetadataAuthoring.Call(storage,operation,payload)));
         AppDomain.CurrentDomain.SetData("Confectory.Android.DescribeProject",(Func<string,string[]>)Describe);
-        try{int result=PackEntry.Run();if(step is null)surface.Diagnostic="Project entry completed ("+result+"); no presentation loop was registered.";AcceptIntent(Intent);}
+        try
+        {
+#if CONFECTORY_BUNDLE
+            var project=BundledProjects.Get(Slot);
+            Title=$"{project.Id} · r{project.Revision}";
+            int result=BundledProjects.Run(Slot);
+#else
+            int result=PackEntry.Run();
+#endif
+            if(step is null)surface.Diagnostic="Project entry completed ("+result+"); no presentation loop was registered.";
+            AcceptIntent(Intent);
+        }
         catch{try{Retire();}finally{ClearAdapters();}throw;}
     }
     static string[] Describe(string path)
@@ -149,7 +170,7 @@ public sealed class MainActivity : Activity,Choreographer.IFrameCallback
     async System.Threading.Tasks.Task<string> Import(global::Android.Net.Uri uri,bool tree)
     {
         string key=uri.ToString()??throw new ArgumentException("URI identity required");if(imported.TryGetValue(key,out var old))return old;
-        string root=System.IO.Path.Combine(FilesDir!.AbsolutePath,"imports",Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key))));
+        string root=System.IO.Path.Combine(Storage,"imports",Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key))));
         string path=await System.Threading.Tasks.Task.Run(()=>AndroidDocumentImport.Copy(ContentResolver!,uri,root,tree));
         if(!closed)imported[key]=path;return path;
     }

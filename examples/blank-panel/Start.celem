@@ -1,0 +1,1 @@
+function Blank.Panel::Start () -> int { provide Blank.Panel::Start with Blank.Panel::Entry; }

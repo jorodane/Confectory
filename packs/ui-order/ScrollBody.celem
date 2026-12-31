@@ -1,0 +1,4 @@
+implementation Confectory.UIOrder::ScrollBody for Confectory.UIOrder::Scroll (string frame, int x, int y, int dx, int dy, bool wheel) -> int[] {
+  import Confectory.UIOrder::HitPath as HitPath (string,int,int) -> int[];
+  body common "Scroll.csbody";
+}

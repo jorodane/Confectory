@@ -1,0 +1,18 @@
+implementation Blank.Panel::Entry for Blank.Panel::Start () -> int {
+import Confectory.UIOrder::AlignedTextMask as Label (string,int,bool) -> string;
+import Confectory.FrameControl::Open as Open () -> string;
+import Confectory.FrameControl::Begin as Begin (string) -> int;
+import Confectory.FrameControl::Complete as Complete (string) -> void;
+import Confectory.FrameControl::Close as Close (string) -> void;
+import Confectory.FrameControl::EnableInput as EnableInput (string,string[]) -> void;
+import Confectory.FrameControl::EnableTap as EnableTap (string) -> void;
+import Confectory.FrameControl::WaitInput as WaitInput (string,int) -> void;
+import Confectory.FrameControl::TakeInput as TakeInput (string) -> string;
+import Confectory.RunSurface::OpenCustom as OpenSurface (string) -> string;
+import Confectory.RunSurface::ConfigureSize as ConfigureSize (string,int,int) -> void;
+import Confectory.RunSurface::RequestedSize as RequestedSize (string) -> int[];
+import Confectory.RunSurface::PresentInteractive as Present (string,int,int,string,string) -> long;
+import Confectory.RunSurface::PresentWords as PresentWords (string,int,int,int[],string,long) -> long;
+import Confectory.RunSurface::Close as CloseSurface (string) -> void;
+body common "Entry.csbody";
+}

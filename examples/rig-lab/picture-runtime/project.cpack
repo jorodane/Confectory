@@ -12,5 +12,6 @@ element Main function "Main.celem"; element MainBody implementation "MainBody.ce
 element SamplePose function "SamplePose.celem"; element SamplePoseBody implementation "SamplePoseBody.celem";
 element StateBody implementation "StateBody.celem"; element InvokeBody implementation "InvokeBody.celem";
 element Rig object "Rig.celem"; element Render object "Render.celem";
+element Poster object "Poster.celem"; always Example.RigAsset::Poster;
 always Example.RigAsset::Rig; always Example.RigAsset::Render;
 }

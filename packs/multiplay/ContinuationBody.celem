@@ -1,0 +1,3 @@
+implementation Confectory.MultiPlay::ContinuationBody for Confectory.MultiPlay::Continuation (string client) -> string {
+body common "Continuation.csbody";
+}

@@ -20,11 +20,14 @@ internal sealed class BlueprintRelocation
     readonly List<JsonObject> prior=[];
     readonly Dictionary<RevisionTarget,BlueprintInsertion.SourceRecord> copied=[];
     JsonObject? current;
+    Func<JsonObject,Func<RevisionTarget,RevisionValue?>,JsonObject>? presentation;
+    public void AttachPresentation(Func<JsonObject,Func<RevisionTarget,RevisionValue?>,JsonObject> project)=>presentation=project;
+    public JsonObject? CurrentPresentation()=>current;
     sealed record Command(string Op,string Source,string From,string To,long Version,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Scope=null);
     sealed record Prepared(Guid Id,JsonObject Graph,bool Undo,BlueprintInsertion.SourceRecord[] Records);
     Prepared? prepared;
-    public RevisionTarget Target=>new(observed.Implementation,Field);
+    public RevisionTarget Target=>new(observed.ScopeId,Field);
     public bool Active=>current is not null;
     public IEnumerable<BlueprintInsertion.SourceRecord> Copies=>copied.Values;
     public BlueprintRelocation(ObservedBlueprint observed,string directory,
@@ -38,7 +41,7 @@ internal sealed class BlueprintRelocation
     public bool CopyVisible(RevisionTarget target)=>copied.TryGetValue(target,out var record)&&current is not null&&BlueprintTree.Nodes(current).Any(row=>row.Key==record.Key);
     public bool Valid(RevisionTarget target,JsonElement value)=>target==Target?Read(value) is not null:
         (copied.ContainsKey(target)||CopyCandidate(target))&&value.ValueKind==JsonValueKind.String&&AuthoredSourceTarget.Valid(value.GetString()!);
-    public bool CopyCandidate(RevisionTarget target)=>target.ObjectId==observed.Implementation&&
+    public bool CopyCandidate(RevisionTarget target)=>target.ObjectId==observed.ScopeId&&
         target.FieldId.StartsWith("node:",StringComparison.Ordinal)&&System.Text.RegularExpressions.Regex.IsMatch(target.FieldId[5..].Split('/').Last(),@"\Ar_[a-f0-9]{16}\z");
     static Command? Read(JsonElement value)
     {
@@ -174,6 +177,10 @@ internal sealed class BlueprintRelocation
         try
         {
             var root=Graph(get).DeepClone().AsObject();var sources=Records(get);
+            // Native clone/remap sees the exact committed icons, never a
+            // browser draft. Existing stable IDs and output hashes stay
+            // governed by the original relocation planner.
+            if(presentation is not null)root=presentation(root,get);
             var records=new List<BlueprintInsertion.SourceRecord>();var changes=new List<RevisionChange>();
             if(cmd.Op=="undo")
             {
@@ -202,7 +209,7 @@ internal sealed class BlueprintRelocation
                 else
                 {
                     if(!Copyable(source))return null;
-                    (node,newRecords)=Copy(source,cmd.Source,destinationScope,observed.Implementation+"/"+cmd.Source+"/"+cmd.Version+"/"+cmd.From+"/"+cmd.To+(cross?"/scope/"+destinationScope:""));
+                    (node,newRecords)=Copy(source,cmd.Source,destinationScope,observed.ScopeId+"/"+cmd.Source+"/"+cmd.Version+"/"+cmd.From+"/"+cmd.To+(cross?"/scope/"+destinationScope:""));
                     if(newRecords.Count==0||newRecords.Values.Any(record=>reserved(record.Path))||
                         newRecords.Values.Select(record=>record.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=newRecords.Count)return null;
                 }
@@ -229,13 +236,14 @@ internal sealed class BlueprintRelocation
                         if(originalRecord.Any(pair=>pair.Key is not ("schema" or "node" or "definitionHash" or "source" or "helpers"))||
                             originalRecord["helpers"] is { } helper&&helper.GetValue<string>()!="")return null;
                         string text=DirectNodeSave.SourceLiteral(bytes).Text;
-                        var target=new RevisionTarget(observed.Implementation,"node:"+key);
+                        var target=new RevisionTarget(observed.ScopeId,"node:"+key);
                         if(get(target) is not null||copied.ContainsKey(target))return null;
                         var added=new BlueprintInsertion.SourceRecord(target,record.Local,key,record.Path,definition!["definitionHash"]!.ToString());
                         sources.Add(key,added.Record(text));records.Add(added);changes.Add(new(target,0,JsonSerializer.SerializeToElement(text)));
                     }
                 }
             }
+            if(presentation is not null&&Encoding.UTF8.GetByteCount(root.ToJsonString())>1048576)return null;
             _=(observed with{Sources=sources}).Lower(root);
             return (root,records.ToArray(),changes.Prepend(new RevisionChange(Target,cmd.Version,value)).ToArray());
         }

@@ -1,3 +1,4 @@
+using Confectory.Core;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -34,7 +35,8 @@ internal static class LocalEditorPackage
     }
     static bool Relative(string? path)=>path is {Length:>0 and <=512}&&!path.Contains('\\')&&
         path.Split('/').All(component=>component is not ("" or "." or "..")&&DeclarationInventory.WindowsComponent(component));
-    static string SourcePath(string root,string path)=>Path.Combine(root,path.Replace('/',Path.DirectorySeparatorChar));
+    // After key validation only. Keep portable '/' keys in manifests, never in extended Windows paths.
+    internal static string NativePath(string root,string path)=>Path.Combine(root,path.Replace('/',Path.DirectorySeparatorChar));
     static string AssetPath(string id)=>"assets/"+id+".bin";
     static string Encode(byte[] bytes)=>Convert.ToBase64String(bytes).Replace('+','-').Replace('/','_');
     static byte[] Decode(string text)=>Convert.FromBase64String(text.Replace('-','+').Replace('_','/'));
@@ -58,7 +60,7 @@ internal static class LocalEditorPackage
         var receipt=JsonSerializer.SerializeToUtf8Bytes(package,Web);
         files.Add(Receipt,receipt);
         Publish(destination,files);
-        Console.WriteLine(JsonSerializer.Serialize(new{package=Full(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,legacyResourceDigest,executed=false,compiled=false},Web));
+        Console.WriteLine(JsonSerializer.Serialize(new{package=Full(destination),digest=Hash(receipt),revision,resourceRevision=resources.Revision,approval,sourceApproval,target="portable",resourceDigest=JsonData.Digest(resources),legacyResourceDigest,executed=false,compiled=false},Web));
     }
     static void Validate(Package package,IReadOnlyDictionary<string,byte[]> files)
     {
@@ -130,26 +132,33 @@ internal static class LocalEditorPackage
         if(OperatingSystem.IsLinux())
         {
             var facts=new Dictionary<string,LinuxSourceFiles.Fact>(StringComparer.Ordinal);
-            var result=Capture(relative=>{string path=SourcePath(root,relative);var fact=LinuxSourceFiles.CaptureImportSource(path);facts.Add(path,fact);return fact.Bytes;});
+            var result=Capture(relative=>{string path=NativePath(root,relative);var fact=LinuxSourceFiles.CaptureImportSource(path);facts.Add(path,fact);return fact.Bytes;});
             foreach(var pair in facts)if(!LinuxSourceFiles.Same(pair.Value,LinuxSourceFiles.CaptureImportSource(pair.Key)))throw new IOException("Observed package changed");
             return result;
         }
         throw new PlatformNotSupportedException();
     }
-    internal static void Restore(string packageRoot,string digest,string destination)
+    internal static void Restore(string packageRoot,string digest,string destination,string? emptyPack=null)
     {
         var (package,files)=Read(packageRoot,digest,destination);
         var sourceFiles=files.Where(pair=>pair.Key.StartsWith("project/",StringComparison.Ordinal)).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);
         // Prove the actual native source graph before publishing anything.
         _=ReconstructionInputs.AdmitApproved(package.Project["project/".Length..],null,null,
             relative=>sourceFiles["project/"+relative.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+        if(emptyPack is not null)
+        {
+            EmptyManagedPack.Add(sourceFiles,package.Project,emptyPack);
+            _=ReconstructionInputs.AdmitApproved(package.Project["project/".Length..],null,null,
+                relative=>sourceFiles["project/"+relative.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,
+                objectSchema:ObjectCreationSpec.MultiScope,managedPacks:emptyPack,managedAuthoring:true);
+        }
         Publish(destination,sourceFiles);
-        string root=Full(destination),source=Path.Combine(root,"project"),project=SourcePath(root,package.Project),store=Path.Combine(root,"managed");
-        var baseline=TargetProjectBaseline.Import(source,project,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope);
+        string root=Full(destination),source=Path.Combine(root,"project"),project=NativePath(root,package.Project),store=Path.Combine(root,"managed");
+        var baseline=TargetProjectBaseline.Import(source,project,store,approved:true,authored:true,objectSchema:ObjectCreationSpec.MultiScope,managedPacks:emptyPack,managedAuthoring:emptyPack is not null);
         string approval=JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!.Approval??throw new InvalidDataException("Restored native approval missing");
         // The managed resource key is bound to the final private store
         // path. Publish the catalog last, only after complete restoration.
-        using(var state=TargetCollaborationProbe.OpenHome(store,true,baseline,approval,restoringResources:true))
+        using(var state=TargetCollaborationProbe.OpenHome(store,true,baseline,approval,restoringResources:true,expectedManagedPacks:emptyPack,expectedManagedAuthoring:emptyPack is not null))
         {
             long revision=0;var remaining=package.Folders.ToList();var published=new HashSet<string>(StringComparer.Ordinal);
             while(remaining.Count!=0)
@@ -171,7 +180,9 @@ internal static class LocalEditorPackage
             _=state.LoadResources();state.VerifyPictureReferences();
         }
         string catalog=Path.Combine(root,"catalog.json");
-        WriteFile(catalog,JsonSerializer.SerializeToUtf8Bytes(new LocalProjectHome.Catalog([new("restored","Restored native project",source,store,project,approval)]),Web));
+        string exports=LocalProjectInitialization.CreateWorkspace(Path.Combine(root,"exports")),
+            sourceExports=LocalProjectInitialization.CreateWorkspace(Path.Combine(root,"source-packages"));
+        WriteFile(catalog,JsonSerializer.SerializeToUtf8Bytes(new LocalProjectHome.Catalog([new("restored","Restored native project",source,store,project,approval,RuntimeExportRoot:exports,SourceExportRoot:sourceExports,ManagedPacks:emptyPack,ManagedAuthoring:emptyPack is not null)]),Web));
         if(OperatingSystem.IsLinux())LinuxSourceFiles.FlushDirectory(root);
         Console.WriteLine(JsonSerializer.Serialize(new{catalog,project,store,approval,sourceRevision=package.SourceRevision,resourceRevision=package.ResourceRevision,compiled=false,executed=false},Web));
     }
@@ -213,7 +224,7 @@ internal static class LocalEditorPackage
         foreach(var pair in files)
         {
             if(!Relative(pair.Key))throw new InvalidDataException("Package output path differs");
-            string path=SourcePath(root,pair.Key),parent=Path.GetDirectoryName(path)!;
+            string path=NativePath(root,pair.Key),parent=Path.GetDirectoryName(path)!;
             var parts=Path.GetRelativePath(root,parent).Split(Path.DirectorySeparatorChar);
             string current=root;
             foreach(string part in parts.Where(part=>part!="."))

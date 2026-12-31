@@ -1,0 +1,1 @@
+function Confectory.MultiPlay::OpenSession (string room,int inviteSeconds) -> string[] {provide Confectory.MultiPlay::OpenSession with Confectory.MultiPlay::OpenSessionBody;description "Create closed invitation room. Use Admission status and open to obtain the active route. Lifetime 1 to 300 seconds applies to unused tickets.";}

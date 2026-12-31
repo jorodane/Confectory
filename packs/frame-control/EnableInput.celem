@@ -1,0 +1,1 @@
+function Confectory.FrameControl::EnableInput (string owner,string[] keys) -> void {provide Confectory.FrameControl::EnableInput with Confectory.FrameControl::EnableInputBody;}

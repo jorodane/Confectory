@@ -1,0 +1,16 @@
+// Canonical RIFF PCM16 at the existing stream rate, one channel.
+// Reject incompatible formats rather than silently resampling.
+if(volume is <0 or >100||wave.Length>699052)throw new ArgumentException("Managed wave size or volume");
+byte[] bytes=Convert.FromBase64String(wave);
+if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()!=sha256)
+    throw new ArgumentException("Managed wave digest differs");
+int Read(int i)=>System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i,4));
+if(bytes.Length is <46 or >524288||bytes.Length%2!=0||Read(0)!=0x46464952||Read(4)!=bytes.Length-8||
+    Read(8)!=0x45564157||Read(12)!=0x20746d66||Read(16)!=16||Read(20)!=0x00010001||
+    Read(24)!=16000||Read(28)!=32000||Read(32)!=0x00100002||Read(36)!=0x61746164||Read(40)!=bytes.Length-44)
+    throw new ArgumentException("Canonical mono PCM16 16 kHz WAV required");
+for(int i=44;i<bytes.Length&&volume!=100;i+=2){
+    short sample=System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(i,2));
+    System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(i,2),(short)(sample*volume/100));
+}
+return Convert.ToBase64String(bytes,44,bytes.Length-44);

@@ -1,0 +1,6 @@
+schema Confectory.ResourceTypes::Reference {
+field Id single general string;
+field Hash single general string;
+field Kind single general string;
+field Format single general string;
+}

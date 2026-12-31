@@ -1,0 +1,4 @@
+object Example.PhysicsExperiment::CaseB {
+use schema Example.PhysicsExperiment::Scene;
+data Gravity = -4; data InitialX = 3; data InitialY = 2.8; data Radius = 0.3; data Restitution = 0.7;
+}

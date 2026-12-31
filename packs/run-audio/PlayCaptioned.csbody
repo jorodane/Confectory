@@ -1,0 +1,2 @@
+var state=AppDomain.CurrentDomain.GetData(owner)as object[]??throw new ObjectDisposedException("Audio output");
+((Action<string,bool,string>)state[4])(pcm,repeat,lines);

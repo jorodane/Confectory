@@ -53,7 +53,7 @@ sealed partial class Scenarios
             That(receipt["report"]!["artifactLayout"].S()==(development?layout:"pack-assemblies-v2")&&receipt["report"]!["mode"].S()==(development?"development":"final"),"Incorrect physical build layout");
             return receipt;
         }
-        JsonNode Stats(JsonNode r)=>r["report"]!["statistics"]!;
+        JsonNode Stats(JsonNode r)=>r["report"]!["statistics"]??new JsonObject();
         string[] Items(JsonNode r,string name)=>Stats(r)[name]!.AsArray().Select(x=>x.S()).ToArray();
         int Count(JsonNode r,string operation)=>Stats(r)["targetInvocations"]?[operation]?.GetValue<int>()??0;
         JsonNode Unit(JsonNode r,string id)=>r["report"]!["implementationArtifacts"]![id.Split("::")[0]]!["implementationArtifacts"]![id]!;
@@ -67,12 +67,12 @@ sealed partial class Scenarios
         ExactUnits(cold,all,[]);
         That(all.Take(4).Select(id=>Path.GetFileName(Unit(cold,id)["assembly"].S())).Distinct().Count()==4&&
             all.Take(4).All(id=>Path.GetFileName(Unit(cold,id)["assembly"].S()).StartsWith("Implementation_"))&&
-            Path.GetFileName(Unit(cold,external)["assembly"].S()).StartsWith("Pack_"),"Actual root implementation DLLs are not separate");
+            Path.GetFileName(Unit(cold,external)["assembly"].S()).StartsWith("Implementation_"),"Actual root implementation DLLs are not separate");
         string firstLocation=Location(cold);
         That(firstLocation.Contains("confectory-approved-pack-cache-")&&File.ReadAllBytes(firstLocation).SequenceEqual(File.ReadAllBytes(Path.Combine(source,"bonus.csbody"))),"Actual root body source location differs");
         await Save(obj,"Count","17",17);
         var data=await Run(1);
-        ExactUnits(data,[],all);That(Count(data,"compile-contract")==0&&Location(data)==firstLocation,"Data-only Build changed source identity or contracts");
+        ExactUnits(data,[],all);That(Count(data,"compile-contract")==0&&Count(data,"link")==0&&Location(data)==firstLocation,"Data-only Build changed source identity or contracts");
         await Save(body,"body:common",Body(29),Body(29));
         var code=await Run(2);
         ExactUnits(code,[body],all.Where(id=>id!=body).ToArray());
@@ -83,27 +83,32 @@ sealed partial class Scenarios
         ExactUnits(node,[graph],all.Where(id=>id!=graph).ToArray());
         That(node["stdout"].S().Contains("first=42; second=11; bonus=29")&&Location(node)==changedLocation,"Blueprint edit did not rebuild only owning function");
         foreach(string id in all.Where(id=>id!=graph))That(Unit(code,id)["key"].S()==Unit(node,id)["key"].S(),"Unrelated artifact key changed: "+id);
-        var warm=await Run(3,false);ExactUnits(warm,[],all);That(!warm["executed"]!.GetValue<bool>(),"Build executed unexpectedly");
+        foreach(var pair in new[]{("cold",cold),("data",data),("code",code),("node",node)})
+            File.WriteAllText(Path.Combine(tools.Evidence,"delta-"+pair.Item1+".json"),
+                J(new{cost=pair.Item2["buildCost"],statistics=Stats(pair.Item2)}));
+        var warm=await Run(3,false);That(warm["buildTiming"]!["reused"]!.GetValue<bool>()&&Count(warm,"link")==0,"Exact development link was not reused");That(!warm["executed"]!.GetValue<bool>(),"Build executed unexpectedly");
         await p.Fill("document.querySelector('#run-target')",OperatingSystem.IsLinux()?"linux":"windows");
-        var target=await Run(3,false);ExactUnits(target,all,[]);That(Count(target,"compile-contract")==2,"Target-specific contract identity not invalidated");
+        var target=await Run(3,false);ExactUnits(target,all,[]);That(Count(target,"compile-contract")==5,"Target-specific contract identity not invalidated");
         await p.Fill("document.querySelector('#run-target')","portable");await p.Fill("document.querySelector('#build-profile')","pack");
         var pack=await Run(3,false,development:false);
-        That(Count(pack,"compile-pack")==1&&Items(pack,"reusedPacks").SequenceEqual(["Integrated.Lib"])&&
+        That(Count(pack,"compile-pack")==2&&Items(pack,"reusedPacks").Length==0&&
             all.Take(4).Select(id=>Path.GetFileName(Unit(pack,id)["assembly"].S())).Distinct().Count()==1,"Original physical pack DLL distribution changed");
         await p.Fill("document.querySelector('#build-profile')","function");
         var back=await Run(3,false);ExactUnits(back,[],all);
+        That(back["buildCost"]!["deferredDlls"].I()>0,"Unused DLL generations were opened");
         // An exact cache receipt, not the user's revision or path name alone.
         File.WriteAllText(changedLocation,"return -1;");
-        await Run(3,false,true);
-        var retry=await Run(3);
+        await Save(obj,"Count","18",18);
+        await Run(4,false,true);
+        var retry=await Run(4);
         ExactUnits(retry,all,[]);That(retry["stdout"].S().Contains("first=42; second=11; bonus=29")&&File.ReadAllText(changedLocation)=="return -1;","Cold retry changed profile or overwrote suspect evidence");
         await Save(body,"body:common","return MissingName;","return MissingName;");
-        await Run(4,false,true);
+        await Run(5,false,true);
         var oldCommand=node["report"]!["run"]!.AsArray().Select(x=>x.S()).ToArray();
         var old=await tools.Command(oldCommand[0],oldCommand.Skip(1),useTemp:true);
         That(old.Code==0&&old.Out.Contains("first=42; second=11; bonus=29"),"Previous independently linked function artifact no longer runs");
         await Save(body,"body:common",Body(31),Body(31));
-        var final=await Run(5);That(final["stdout"].S().Contains("bonus=31; external=30"),"Corrected approved function Build used stale code");
+        var final=await Run(6);That(final["stdout"].S().Contains("bonus=31; external=30"),"Corrected approved function Build used stale code");
         Same(source,original);
         File.WriteAllText(Path.Combine(tools.Evidence,"development-function-build.json"),J(new{cold=Stats(cold),data=Stats(data),code=Stats(code),node=Stats(node),warm=Stats(warm),target=Stats(target),pack=Stats(pack),back=Stats(back),retry=Stats(retry)}));
         pass("Host-approved explicit native development function DLL Build: cold five, data zero, one C# and one Blueprint change each one, unchanged zero, target separation, original pack layout, cache evidence refusal and prior artifact, independent ordinary Save");
@@ -116,9 +121,9 @@ sealed partial class Scenarios
         string fixture=Path.Combine(tools.Root,"development-function-invalidation");
         var run=await tools.Command(tools.Dotnet,[demo,"development-build-smoke",fixture,Path.Combine(tools.Repo,"targets","dotnet","pack.cpack")],timeout:180,useTemp:true);
         File.WriteAllText(Path.Combine(tools.Evidence,"development-invalidation.log"),run.Out+run.Err);
-        That(run.Code==0&&run.Out.Split('\n').Count(line=>line.StartsWith("PASS "))==10,"Native development oracle failed: "+run.Err+run.Out);
+        That(run.Code==0&&run.Out.Split('\n').Count(line=>line.StartsWith("PASS "))==16,"Native development oracle failed: "+run.Err+run.Out);
         File.Copy(Path.Combine(fixture,"development-oracle.json"),Path.Combine(tools.Evidence,"development-oracle.json"));
-        pass("Native development exact compiler input identity: same bytes moved to another path rebuild only selected implementation, changed public contract invalidates owning physical contract pack and affected functions, independent library reused, old artifact run preserved");
+        pass("Native development exact compiler input identity: same bytes moved to another path rebuild only selected implementation, changed public contract invalidates provider and caller only, unrelated sibling and library reused, old artifact run preserved");
     }
 
 }

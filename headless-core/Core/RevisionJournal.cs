@@ -11,7 +11,8 @@ public sealed record RevisionChange(RevisionTarget Target, long BaseVersion, Jso
 public sealed record RevisionWorkerDependency(RevisionTarget Target,long Version);
 public sealed record RevisionWorkerOrigin(string Task,string Worker,string Helper,string Review,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] JsonElement? Projection=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerDependency[]? Dependencies=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerDependency[]? Dependencies=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionTarget[]? HumanSupport=null);
 public sealed record RevisionCommit(Guid Id, string Author, long Revision, RevisionChange[] Changes,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] RevisionWorkerOrigin? WorkerOrigin=null);
 public sealed record RevisionHistoryChange(RevisionTarget Target, RevisionValue? Before, RevisionValue After);
@@ -38,8 +39,12 @@ public sealed class RevisionJournal
     readonly Func<RevisionTarget, JsonElement, bool> validate;
     readonly Func<RevisionCommit, IReadOnlyDictionary<RevisionTarget, RevisionValue>, bool>? validateCommit;
     readonly Func<RevisionTarget, JsonElement, bool>? createTarget;
+    readonly Func<RevisionCommit,RevisionChange?>? declarationDefault;
     readonly Action<RevisionCommit>? onApplied;
+    readonly Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? projectedContract;
+    readonly Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? exactWorkerBundle;
     readonly Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch;
+    readonly Func<RevisionCommit,RevisionWorkerDependency,bool>? validateUnmaterializedWorkerDependency;
     readonly Dictionary<string, List<RevisionTarget>> targetsByObject = new(StringComparer.Ordinal);
     readonly Dictionary<RevisionTarget, RevisionValue> state;
     readonly Dictionary<Guid, RevisionCommit> commits = [];
@@ -57,14 +62,22 @@ public sealed class RevisionJournal
         Func<RevisionTarget, JsonElement, bool>? createTarget = null, Action<RevisionCommit>? onApplied = null, bool retainHistory = false,
         Func<RevisionCommit,RevisionTarget,bool>? allowGroupedTouch = null,
         RevisionCheckpointInput? checkpoint=null,Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? fastCheckpointReceipt=null,
-        Action<RevisionCommit>? fastCheckpointApplied=null,string checkpointStatus="absent")
+        Action<RevisionCommit>? fastCheckpointApplied=null,string checkpointStatus="absent",
+        Func<RevisionCommit,RevisionWorkerDependency,bool>? validateUnmaterializedWorkerDependency=null,
+        Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? exactWorkerBundle=null,
+        Func<RevisionCommit,RevisionChange?>? declarationDefault=null,
+        Func<RevisionCommit,IReadOnlyDictionary<RevisionTarget,RevisionValue>,bool>? projectedContract=null)
     {
+        this.projectedContract=projectedContract;
         this.stream = stream;
         this.validate = validate;
         this.validateCommit = validateCommit;
         this.createTarget = createTarget;
         this.onApplied = onApplied;
+        this.declarationDefault=declarationDefault;
         this.allowGroupedTouch = allowGroupedTouch;
+        this.exactWorkerBundle=exactWorkerBundle;
+        this.validateUnmaterializedWorkerDependency=validateUnmaterializedWorkerDependency;
         history = retainHistory ? new() : null;
         this.verifyFile = verifyFile;
         state = initial.ToDictionary(pair => pair.Key, pair => new RevisionValue(pair.Value.Version, pair.Value.Value.Clone()));
@@ -311,15 +324,25 @@ public sealed class RevisionJournal
         if (commit.Id == Guid.Empty || string.IsNullOrEmpty(commit.Author) || commits.ContainsKey(commit.Id) ||
             revision == long.MaxValue || commit.Revision != revision + 1 || commit.Changes is not { Length: > 0 }) return false;
         if(commit.WorkerOrigin is { } origin&&
-            (commit.Author!="owner"||commit.Changes.Length>8||!Identity(origin.Task)||!Identity(origin.Helper)||
+            (commit.Author!="owner"||commit.Changes.Length>64||!Identity(origin.Task)||!Identity(origin.Helper)||
                 !Guid.TryParseExact(origin.Worker,"N",out _)||!Guid.TryParseExact(origin.Review,"N",out _)||workerCommits.ContainsKey(origin.Worker)))return false;
+        // Existing dependencies always use their actual committed version.
+        // An absent version-zero dependency is invalid unless the host has
+        // registered an exact semantic proof (also used during replay).
         if(commit.WorkerOrigin is { } authored)
         {
+            // Supporting declaration edits belong to the human reviewer.
+            // Their exact dependency and native shape require a host validator.
+            if(authored.HumanSupport is { } support&&(validateCommit is null||support.Length==0||
+                authored.Projection is not null||authored.Dependencies is not null||
+                !commit.Changes.Skip(1).Select(c=>c?.Target).SequenceEqual(support)))return false;
             if(authored.Projection is { } artifact&&(commit.Changes.Length!=1||commit.Changes[0]?.Target?.FieldId.StartsWith("body:",StringComparison.Ordinal)!=true||
                 artifact.ValueKind!=JsonValueKind.Object||artifact.GetRawText().Length>240000||authored.Dependencies is not null))return false;
-            if(authored.Dependencies is { } dependencies&&(commit.Changes.Length!=1||dependencies.Length is <1 or >32||dependencies.Any(d=>d?.Target is null||d.Target.ObjectId!=commit.Changes[0]?.Target?.ObjectId||d.Target==commit.Changes[0]?.Target||!state.TryGetValue(d.Target,out var current)||current.Version!=d.Version)||
+            if(authored.Dependencies is { } dependencies&&(commit.Changes.Length!=1||dependencies.Length is <1 or >32||dependencies.Any(d=>d?.Target is null||d.Target.ObjectId!=commit.Changes[0]?.Target?.ObjectId||d.Target==commit.Changes[0]?.Target||(state.TryGetValue(d.Target,out var current)?current.Version!=d.Version:
+                    d.Version!=0||validateUnmaterializedWorkerDependency?.Invoke(commit,d)!=true))||
                 dependencies.Select(d=>d.Target).Distinct().Count()!=dependencies.Length))return false;
         }
+        bool? projected=null;
         var targets = new HashSet<RevisionTarget>();
         foreach (var change in commit.Changes)
         {
@@ -329,9 +352,15 @@ public sealed class RevisionJournal
                 if (change.BaseVersion != 0 || createTarget?.Invoke(change.Target, change.Value) != true) return false;
             }
             else if (prior.Version == long.MaxValue || prior.Version != change.BaseVersion ||
-                !validate(change.Target, change.Value) || JsonElement.DeepEquals(prior.Value, change.Value)&&
+                (!validate(change.Target, change.Value) &&
+                 (skipGroupValidation||validateCommit==null||commit.WorkerOrigin==null||
+                  !(projected??=projectedContract?.Invoke(commit,state)==true))) || JsonElement.DeepEquals(prior.Value, change.Value)&&
                 !(commit.Changes.Length>1&&validateCommit is not null&&allowGroupedTouch?.Invoke(commit,change.Target)==true)) return false;
         }
+        // Ordinary worker submissions remain capped at eight. A larger
+        // signed-off native recipe needs exact reconstruction on every replay.
+        if(commit.WorkerOrigin!=null&&commit.Changes.Length>8&&
+           (skipGroupValidation||validateCommit is null||exactWorkerBundle?.Invoke(commit,state)!=true))return false;
         return skipGroupValidation||(validateCommit?.Invoke(commit, state) ?? true);
     }
 
@@ -352,9 +381,19 @@ public sealed class RevisionJournal
             state[change.Target] = new(checked(change.BaseVersion + 1), change.Value);
         }
         commits.Add(commit.Id, commit);
-        if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);foreach(var change in commit.Changes)latestWorker[change.Target.ObjectId]=commit;}
+        if(commit.WorkerOrigin is { } origin){workerCommits.Add(origin.Worker,commit);foreach(var change in commit.Changes)if(origin.HumanSupport?.Contains(change.Target)!=true)latestWorker[change.Target.ObjectId]=commit;}
         revision = commit.Revision;
-        try { (checkpointObserver??onApplied)?.Invoke(commit); }
+        try {
+            (checkpointObserver??onApplied)?.Invoke(commit);
+            // A host may provide an optional schema field on a newly validated
+            // declaration. Never overwrite history or materialize an unrelated ID.
+            if(declarationDefault?.Invoke(commit) is {} field){
+                if(field.BaseVersion!=0||!commit.Changes.Any(c=>c.BaseVersion==0&&c.Target.ObjectId==field.Target.ObjectId)||
+                   state.ContainsKey(field.Target))throw new InvalidDataException("Invalid declaration default");
+                Index(field.Target);
+                state.Add(field.Target,new(0,field.Value.Clone()));
+            }
+        }
         catch { uncertain = true; throw; }
         if (observed is not null)
         {
@@ -366,7 +405,7 @@ public sealed class RevisionJournal
     static bool SameOrigin(RevisionWorkerOrigin? left,RevisionWorkerOrigin? right)=>
         left is null?right is null:right is not null&&left.Task==right.Task&&left.Worker==right.Worker&&left.Helper==right.Helper&&left.Review==right.Review&&
         (left.Projection is null?right.Projection is null:right.Projection is { } artifact&&JsonElement.DeepEquals(left.Projection.Value,artifact))&&
-        (left.Dependencies??[]).SequenceEqual(right.Dependencies??[]);
+        (left.Dependencies??[]).SequenceEqual(right.Dependencies??[])&&(left.HumanSupport??[]).SequenceEqual(right.HumanSupport??[]);
     // The caller serializes access. Authorization and proposal negotiation take place before this boundary.
     public RevisionCommit Commit(Guid id, string author, IReadOnlyList<RevisionChange> changes,RevisionWorkerOrigin? workerOrigin=null)
     {

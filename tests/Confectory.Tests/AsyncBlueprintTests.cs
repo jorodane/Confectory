@@ -12,6 +12,112 @@ public sealed class AsyncBlueprintTests : TestCase
         try { action(); } catch (ArgumentException) { return; }
         throw new Exception("Incompatible async contract was accepted");
     }
+    public void test_frame_provider_capabilities_are_explicit_and_contract_bound()
+    {
+        static Element PackFunction(string mode, int version = 2)
+        {
+            string json = JsonSerializer.Serialize(new { schema = version, frame = mode, completion = "done" });
+            return new Parser($"function Frame::Update (int input,out bool ok) -> int {{ value blueprintAsync = {JsonSerializer.Serialize(json)}; }}", "<frame-contract>").ParseElement();
+        }
+        var old = Function();
+        BlueprintAsync.Set(old, "done");
+        True(BlueprintAsync.Frame(old) == null);
+        True(!Generation.ContractSource(old).Contains("ICancellableInvoke"));
+        var observer = PackFunction("completion");
+        var cancellable = PackFunction("cooperative");
+        True(FeatureBlueprint.ContractHash(observer) != FeatureBlueprint.ContractHash(cancellable));
+        True(!Generation.ContractSource(observer).Contains("ICancellableInvoke"));
+        var source = Generation.ContractSource(cancellable);
+        True(source.Contains("ICancellableInvoke : IAsyncInvoke"));
+        True(source.Contains("InvokeAsync(int input)"));
+        True(source.Contains("InvokeAsync(global::System.Threading.CancellationToken __frameCancellation, int input)"));
+        True(source.Contains("public bool ok"));
+        Refused(() => BlueprintAsync.Read(PackFunction("cooperative", 1)));
+        Refused(() => BlueprintAsync.Read(PackFunction("unknown")));
+        static Element Timed(params string[] inputs)
+        {
+            string json = JsonSerializer.Serialize(new { schema = 3, frame = "cooperative", completion = "done", intervalInputs = inputs });
+            return new Parser($"function Frame::Update (int input,out bool ok) -> int {{ value blueprintAsync = {JsonSerializer.Serialize(json)}; }}", "<frame-interval>").ParseElement();
+        }
+        True(BlueprintAsync.Cooperative(Timed("input")));
+        True(FeatureBlueprint.ContractHash(Timed("input")) != FeatureBlueprint.ContractHash(cancellable));
+        Refused(() => BlueprintAsync.Read(Timed()));
+        Refused(() => BlueprintAsync.Read(Timed("input","input")));
+        Refused(() => BlueprintAsync.Read(Timed("ok")));
+        Refused(() => BlueprintAsync.Read(Timed("missing")));
+    }
+
+    public void test_frame_repeat_routes_completion_back_to_its_own_iteration()
+    {
+        const string contract = """{"schema":3,"completion":"done","frame":"cooperative","intervalInputs":["gap"]}""";
+        var source = "function Frame::Flow (int amount,int step,int gap) -> int { value blueprintAsync = " + JsonSerializer.Serialize(contract) + "; }";
+        var graph = JsonNode.Parse("""
+            {"schema":1,"profile":"async-acyclic-switch-v1","entry":"seedOuter","locals":[{"id":"outer","name":"outer","type":"int","initial":{"constant":0}},
+               {"id":"inner","name":"inner","type":"int","initial":{"constant":0}},
+               {"id":"partial","name":"partial","type":"int","initial":{"constant":0}},
+               {"id":"total","name":"total","type":"int","initial":{"constant":0}}],
+             "nodes":[{"id":"seedOuter","kind":"set","intent":"Operation seedOuter","control":"next","signature":{"args":[{"name":"value","type":"int"}],"return":"void"},"arguments":{"value":{"input":"amount"}},"local":"outer"},
+               {"id":"seedInner","kind":"set","intent":"Operation seedInner","control":"next","signature":{"args":[{"name":"value","type":"int"}],"return":"void"},"arguments":{"value":{"local":"outer"}},"local":"inner"},
+               {"id":"task","kind":"code","intent":"Operation task","control":"next","implementation":"task.node.json","signature":{"args":[{"name":"amount","type":"int"},
+               {"name":"step","type":"int"},
+               {"name":"i","type":"int"},
+               {"name":"j","type":"int"}],"return":"int"},"arguments":{"amount":{"local":"inner"},"step":{"input":"step"},"i":{"blockItem":"outerEnd"},"j":{"blockItem":"innerEnd"}},"async":true},
+               {"id":"complete","kind":"code","intent":"Operation complete","control":"next","implementation":"complete.node.json","signature":{"args":[{"name":"native","type":"int"}],"return":"void"},"arguments":{"native":{"node":"task"}},"branchOwner":"task"},
+               {"id":"innerEnd","kind":"set","intent":"Operation innerEnd","control":"next","signature":{"args":[{"name":"value","type":"int"}],"return":"void"},"arguments":{"value":{"node":"task"}},"local":"partial","repeatBlock":{"start":"task","seed":"inner","items":{"constant":[1,-1]},"itemType":"int","intervalMilliseconds":{"input":"gap"}}},
+               {"id":"outerEnd","kind":"set","intent":"Operation outerEnd","control":"next","signature":{"args":[{"name":"value","type":"int"}],"return":"void"},"arguments":{"value":{"local":"partial"}},"local":"total","repeatBlock":{"start":"seedInner","seed":"outer","count":{"constant":2},"intervalMilliseconds":{"input":"gap"}}},
+               {"id":"finish","kind":"code","intent":"Operation finish","control":"next","implementation":"finish.node.json","signature":{"args":[{"name":"amount","type":"int"}],"return":"int"},"arguments":{"amount":{"local":"total"}}}],
+             "edges":[{"from":"seedOuter","to":"seedInner","port":"next"},
+               {"from":"seedInner","to":"task","port":"next"},
+               {"from":"task","to":"innerEnd","port":"next"},
+               {"from":"innerEnd","to":"outerEnd","port":"next"},
+               {"from":"outerEnd","to":"finish","port":"next"},
+               {"from":"finish","to":"exit:return","port":"next"},
+               {"from":"task","to":"complete","port":"completion"}],"exits":{"return":{"node":"finish"}},"feature":"Frame::Flow"}
+            """)!.AsObject();
+        graph["contractHash"] = FeatureBlueprint.ContractHash(new Parser(source,"<frame-repeat>").ParseElement());
+        var records = new JsonObject();
+        JsonObject Inspect(string operation) => FeatureBlueprint.Execute(new() {
+            ["operation"]=operation, ["featureSource"]=source, ["graph"]=graph.DeepClone(),
+            ["featureContracts"]=new JsonObject(), ["implementations"]=records.DeepClone()
+        });
+        var definitions = Inspect("featureBlueprintNodes");
+        foreach (var node in definitions["nodes"]!.AsArray())
+        {
+            string id = node!["id"]!.ToString();
+            if (id is not ("task" or "complete" or "finish")) continue;
+            string body = id switch {
+                "task" => "await global::System.Threading.Tasks.Task.Yield(); return amount + step;",
+                "complete" => "Console.WriteLine(native);",
+                _ => "return amount;"
+            };
+            records[id] = new JsonObject { ["schema"]=1, ["node"]=id, ["definitionHash"]=node["definitionHash"]!.DeepClone(), ["source"]=body };
+        }
+        var assembly = Inspect("featureBlueprintAssemble");
+        True(assembly["state"]!.ToString()=="source-assembled");
+        True(assembly["body"]!.ToString().Split("Task.Delay(").Length==3);
+        // The only reads of both the inner item and its accumulator now
+        // occur inside expressions. The original owners must still match.
+        var args = graph["nodes"]![2]!["arguments"]!;
+        foreach(var key in new[]{"j","amount"})
+            args[key]=new JsonObject { ["binary"]=new JsonObject {
+                ["operator"]="+", ["operands"]=new JsonArray(new JsonObject { ["constant"]=1 },args[key]!.DeepClone())
+            }};
+        True(Inspect("featureBlueprintAssemble")["state"]!.ToString()=="source-assembled");
+        var rhs=args["j"]!["binary"]!["operands"]!;
+        rhs[1]=new JsonObject { ["blockItem"]="outerEnd" };
+        True(Inspect("featureBlueprintDescribe")["diagnostics"]![0]!["code"]!.ToString()=="GRAPH_REPEAT_ITEM_REQUIRED");
+        rhs[1]=new JsonObject { ["blockItem"]="innerEnd" };
+        var inner = graph["nodes"]![4]!["repeatBlock"]!;
+        void Reject(JsonObject interval, string code)
+        {
+            inner["intervalMilliseconds"] = interval;
+            var result = Inspect("featureBlueprintDescribe");
+            True(result["state"]!.ToString()=="invalid" && result["diagnostics"]![0]!["code"]!.ToString()==code);
+        }
+        Reject(new() { ["constant"]=-1 }, "GRAPH_REPEAT_INTERVAL");
+        Reject(new() { ["node"]="task" }, "GRAPH_REPEAT_INTERVAL");
+        Reject(new() { ["input"]="step" }, "GRAPH_REPEAT_PUBLIC_INTERVAL");
+    }
     public void test_explicit_async_preserves_signature_and_result_branch_identity()
     {
         var function = Function();

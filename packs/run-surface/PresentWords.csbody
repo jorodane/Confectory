@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner) as object[]??throw new ObjectDisposedException("Software surface");
+if(state.Length<7||state[6] is not Func<int,int,int[],string,long,long> publish)throw new InvalidOperationException("Packed provider unavailable");
+return publish(width,height,rgba,layoutHash,basis);

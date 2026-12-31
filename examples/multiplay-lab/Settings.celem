@@ -1,0 +1,1 @@
+schema Example.MultiPlayLab::Settings { field StepSize single general int; }

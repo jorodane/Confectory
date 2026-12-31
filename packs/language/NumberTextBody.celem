@@ -1,0 +1,3 @@
+implementation Confectory.Language::NumberTextBody for Confectory.Language::NumberText (int number, string locale, out int length) -> string {
+  body common "NumberText.csbody";
+}

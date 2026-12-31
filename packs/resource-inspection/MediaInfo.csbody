@@ -1,0 +1,3 @@
+int frames=calls.Frames.Invoke(clip);
+width=calls.Width.Invoke(picture);
+return frames;

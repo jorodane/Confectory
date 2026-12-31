@@ -1,0 +1,686 @@
+// Standalone consumer. All identity and data come from this build's linkage.
+// Keep the slash in logical index keys. Extended Windows paths require native separators at the file boundary.
+string PathAt(string logical)=>System.IO.Path.Combine(AppContext.BaseDirectory,logical.Replace('/',System.IO.Path.DirectorySeparatorChar));
+using var doc=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(PathAt("public-linkage.json")));
+var elements=doc.RootElement.GetProperty("elements");
+System.Text.Json.JsonElement Data(string id)=>System.Linq.Enumerable.Single(elements.EnumerateArray(),e=>e.GetProperty("id").GetString()==id).GetProperty("typedData");
+int N(string id,string key)=>Data(id).GetProperty(key).GetProperty("scalar").GetInt32();
+int[] Size(string id)=>new[]{N(id,"Width"),N(id,"Height")};
+var compact=Size("Sample.Screens::Compact");
+var wide=Size("Sample.Screens::Wide");
+// Only this project's explicitly linked CanvasLayout instances participate.
+var linkedPanels=new System.Collections.Generic.List<string>();
+var linkedButtons=new System.Collections.Generic.List<string>{"Sample.Screens::Start","Sample.Screens::Back"};
+foreach(var element in elements.EnumerateArray()){
+    string id=element.GetProperty("id").GetString()!;
+    if(id.StartsWith("Sample.Screens::",StringComparison.Ordinal)&&element.GetProperty("kind").GetString()=="object"&&
+        element.TryGetProperty("typedDataContracts",out var contracts)&&contracts.ValueKind==System.Text.Json.JsonValueKind.Object&&
+        contracts.TryGetProperty("Id",out var identity)){
+        string origin=identity.GetProperty("origin").GetString()!;
+        if(origin=="Confectory.UIOrder::CanvasLayout")linkedPanels.Add(id);
+        if(origin=="Confectory.UIOrder::ButtonLayout"&&!linkedButtons.Contains(id))linkedButtons.Add(id);
+    }
+}
+var panels=linkedPanels.ToArray();
+var buttons=linkedButtons.ToArray();
+// Text and image decorations are non-interactive. Only linked local declarations
+// participate, and the button array remains the input allowlist.
+var leaves=new System.Collections.Generic.List<string>(buttons);
+var texts=new System.Collections.Generic.Dictionary<(int,int),string>();
+var art=new System.Collections.Generic.Dictionary<(int,int),(string Fit,int[] Size,double Scale)>();
+var artIds=new System.Collections.Generic.List<string>();
+var buttonTexts=new System.Collections.Generic.Dictionary<(int,int),string>();
+var masks=new System.Collections.Generic.Dictionary<(int,int),(int Width,byte[] Alpha)>();
+foreach(var element in elements.EnumerateArray()){
+    string id=element.GetProperty("id").GetString()!;
+    if(id.StartsWith("Sample.Screens::",StringComparison.Ordinal)&&element.GetProperty("kind").GetString()=="object"&&
+        element.TryGetProperty("typedDataContracts",out var contracts)&&contracts.ValueKind==System.Text.Json.JsonValueKind.Object&&
+        contracts.TryGetProperty("Id",out var field)&&field.GetProperty("origin").GetString() is "Confectory.UIOrder::TextLayout" or "Confectory.UIOrder::ImageLayout" or "Confectory.UIOrder::EmbeddedLayout"){
+        var key=(N(id,"ParentId"),N(id,"Id"));
+        var data=Data(id);
+        if(field.GetProperty("origin").GetString()=="Confectory.UIOrder::ImageLayout"){
+            artIds.Add(id);
+            string fit=data.GetProperty("ImageFit").GetProperty("scalar").GetString()!;
+            bool sized=data.TryGetProperty("SizeToContent",out var sizing)&&sizing.GetProperty("scalar").GetBoolean();
+            // For specified size, ImageBounds scales display pixels directly.
+            // For the two fit modes, the slot already includes the scale.
+            art.Add(key,(fit,new[]{N(id,"ImageDisplayWidth"),N(id,"ImageDisplayHeight")},
+                sized&&fit!="fixed"?1:data.GetProperty("ImageScale").GetProperty("scalar").GetDouble()));
+        }else if(field.GetProperty("origin").GetString()=="Confectory.UIOrder::TextLayout")texts.Add(key,data.GetProperty("Text").GetProperty("scalar").GetString()!);
+        leaves.Add(id);
+    }
+}
+var leafIds=leaves.ToArray();
+var images=new System.Collections.Generic.Dictionary<(int,int),(int Width,int Height,byte[] Pixels,int? OriginX,int? OriginY)>();
+(string Bytes,string Hash) Resource(string raw)
+{
+    using var descriptor=System.Text.Json.JsonDocument.Parse(raw);
+    string id=descriptor.RootElement.GetProperty("id").GetString()!,digest=descriptor.RootElement.GetProperty("hash").GetString()!;
+    if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-f0-9]{32}\z"))throw new ArgumentException("Managed asset ID");
+    string path="assets/"+id;
+    using var index=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(PathAt("web-resources.json")));
+    var row=index.RootElement.GetProperty(path);
+    if(row.GetProperty("file").GetString()!=path||row.GetProperty("sha256").GetString()!=digest)throw new ArgumentException("Asset descriptor");
+    return (Convert.ToBase64String(System.IO.File.ReadAllBytes(PathAt(path))),digest);
+}
+var decoded=new System.Collections.Generic.Dictionary<string,(int,int)>(StringComparer.Ordinal);
+foreach(string id in System.Linq.Enumerable.Concat(buttons,artIds))
+{
+    var data=Data(id);
+    bool decoration=artIds.Contains(id);
+    var key=(decoration?N(id,"ParentId"):N(data.GetProperty("Panel").GetProperty("reference").GetString()!,"Id"),N(id,"Id"));
+    if(!decoration){
+        if(data.GetProperty("Action").GetProperty("reference").GetString()!="Sample.Screens::ActivateBody")
+            throw new InvalidOperationException("Unlinked control action");
+        if(data.TryGetProperty("Text",out var field)&&field.GetProperty("scalar").GetString() is {Length:>0} title)
+            buttonTexts.Add(key,title);
+    }
+    string image=data.GetProperty("Image").GetProperty("scalar").GetString()!;
+    if(image=="")continue;
+    if(decoration&&image.StartsWith("sprite:",StringComparison.Ordinal))throw new ArgumentException("ImageLayout requires a managed PNG");
+    if(decoded.TryGetValue(image,out var existing)){images.Add(key,images[existing]);continue;}
+    decoded.Add(image,key);
+    int[]? crop=null;
+    if(image.StartsWith("sprite:",StringComparison.Ordinal)){
+        string sprite=image.Substring(7);
+        var entry=Data(sprite);
+        image=entry.GetProperty("SourceImage").GetProperty("scalar").GetString()!;
+        crop=new[]{N(sprite,"X"),N(sprite,"Y"),N(sprite,"Width"),N(sprite,"Height"),N(sprite,"PivotX"),N(sprite,"PivotY")};
+    }
+    var (png,hash)=Resource(image);
+    using var raster=System.Text.Json.JsonDocument.Parse(calls.Render.Invoke("raster",png,crop==null?System.Text.Json.JsonSerializer.Serialize(new{hash}):System.Text.Json.JsonSerializer.Serialize(new{hash,sprite=crop})));
+    var pixels=raster.RootElement;
+    images.Add(key,
+        (pixels.GetProperty("width").GetInt32(),pixels.GetProperty("height").GetInt32(),pixels.GetProperty("rgba").GetBytesFromBase64(),
+         crop==null?null:pixels.GetProperty("originX").GetInt32(),crop==null?null:pixels.GetProperty("originY").GetInt32()));
+}
+// The editor supplies stable local IDs. Resolve once from the approved build,
+// before input begins. No reads of the author's registry or draft store.
+var languageRows=new System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement>(StringComparer.Ordinal);
+string? locale=null;
+foreach(var element in elements.EnumerateArray()){
+    string id=element.GetProperty("id").GetString()!;
+    if(!id.StartsWith("Sample.Screens::",StringComparison.Ordinal)||element.GetProperty("kind").GetString()!="object"||
+        !element.TryGetProperty("typedDataContracts",out var fields))continue;
+    if(fields.TryGetProperty("DefaultLocale",out var definition)&&
+        definition.GetProperty("origin").GetString() is "Confectory.Language::Sentence" or "Confectory.Language::Noun")
+        languageRows.Add(id,element);
+    if(fields.TryGetProperty("DefaultContentLanguage",out var settings)&&settings.GetProperty("origin").GetString()=="Confectory.Language::Settings"){
+        if(locale!=null)throw new ArgumentException("Ambiguous content language");
+        locale=Data(id).GetProperty("DefaultContentLanguage").GetProperty("scalar").GetString()!;
+    }
+}
+if(locale==null)throw new ArgumentException("Content language required");
+foreach(var arg in Environment.GetCommandLineArgs())if(arg.StartsWith("--language=",StringComparison.Ordinal))locale=arg[11..];
+int value=0;
+int? priorInput=null,priorOutput=null;
+string displayLocale=locale;
+var callResults=new System.Collections.Generic.Dictionary<string,System.Collections.Generic.Dictionary<string,object?>>(StringComparer.Ordinal);
+var liveTracks=new System.Collections.Generic.Dictionary<string,Func<string>>(StringComparer.Ordinal);
+string Localized(string raw,string lane,string button,System.Text.Json.JsonElement? bindingPlan=null){
+    if(raw=="")return raw;
+    var track=System.Text.Json.Nodes.JsonNode.Parse(raw)!;
+    void ResolveRow(System.Text.Json.Nodes.JsonNode cue,string key){
+        string requested=locale;
+        string Lookup(string id,string kind)=>calls.Resolve.Invoke(languageRows[id].GetRawText(),kind,requested);
+        var who=cue["speaker"]!;
+        if(bindingPlan is {} plan){
+            foreach(var row in plan.GetProperty("rows").EnumerateArray()){
+                if(row.GetProperty("track").GetString()!=lane||row.GetProperty("key").GetString()!=key)continue;
+                requested=row.GetProperty("locale").GetString()!;
+                if(requested=="display")requested=displayLocale;
+                if(row.GetProperty("speaker").GetString() is {Length:>0} variable){
+                    if(who["mode"]!.GetValue<string>()!="none")throw new ArgumentException("Conflicting speaker");
+                    string receiver=plan.GetProperty("variables").GetProperty(variable).GetString()!;
+                    if(receiver!=button)throw new ArgumentException("Caption reference outside this activation");
+                    string name=Data(receiver).GetProperty("Name").GetProperty("scalar").GetString()!;
+                    if(plan.GetProperty("SpeakerWord").GetString() is {Length:>0} word){
+                        string resolved=Lookup(word,"Noun");
+                        if(resolved!=""&&resolved!="⟦단어 표기 없음⟧")name=resolved;
+                    }
+                    who["mode"]="text";who["text"]=name;
+                }
+                string program=row.GetProperty("program").GetString()!;
+                if(program!=""){
+                    var argsMap=new System.Collections.Generic.Dictionary<string,object?>();
+                    foreach(var source in row.GetProperty("sources").EnumerateObject()){
+                        string token=source.Value.GetString()!;
+                        object? read=token switch{
+                            "input"=>priorInput,"result"=>priorOutput,"state"=>value,"empty"=>null,
+                            _ when token.StartsWith("out/",StringComparison.Ordinal)=>callResults[button][token],
+                            _ when token==button+"/Name"||token==button+"/Text"=>Data(button).GetProperty(token.Substring(button.Length+1)).GetProperty("scalar").GetString(),
+                            _ when token==button+"/Width"||token==button+"/Height"||token==button+"/Id"=>N(button,token.Substring(button.Length+1)),
+                            _=>throw new ArgumentException("Unbound caption source")
+                        };
+                        argsMap.Add(source.Name,read);
+                    }
+                    cue["text"]=calls.Format.Invoke(program,requested,System.Text.Json.JsonSerializer.Serialize(argsMap));
+                    cue["source"]="text";
+                }
+            }
+        }
+        if(cue["source"]!.GetValue<string>()=="sentence"){
+            cue["text"]=Lookup(cue["sentenceId"]!.GetValue<string>(),"Sentence");
+            cue["source"]="text";
+        }
+        if(who["mode"]!.GetValue<string>()=="word"){
+            who["text"]=Lookup(who["wordId"]!.GetValue<string>(),"Noun");
+            who["mode"]="text";
+        }
+    }
+    ResolveRow(track["single"]!,"single");
+    foreach(var cue in track["cues"]!.AsArray())ResolveRow(cue!,cue!["id"]!.GetValue<string>());
+    return track.ToJsonString();
+}
+// Both button references use the same compiled Module implementation.
+// No resource names, editable expressions or key names select executable code.
+var routes=new System.Collections.Generic.Dictionary<string,(int Panel,int Button,byte[] Pcm,bool Repeat,string Lines)>(StringComparer.Ordinal);
+foreach(var id in new[]{"Sample.Screens::Primary","Sample.Screens::Secondary"})
+{
+    var binding=Data(id);
+    string key=binding.GetProperty("KeyCode").GetProperty("scalar").GetString()!;
+    string button=binding.GetProperty("Button").GetProperty("reference").GetString()!;
+    if(Array.IndexOf(buttons,button)<0)throw new ArgumentException("Unlinked button");
+    string panel=Data(button).GetProperty("Panel").GetProperty("reference").GetString()!;
+    string sound=binding.GetProperty("Sound").GetProperty("scalar").GetString()!;
+    byte[] samples=Array.Empty<byte>();
+    if(sound!=""){
+        var wave=Resource(sound);
+        samples=Convert.FromBase64String(calls.DecodeRegion.Invoke(wave.Bytes,wave.Hash,N(id,"Volume"),N(id,"TrimStartSample"),N(id,"TrimEndSample")));
+    }
+    string Track(string name)=>Localized(binding.GetProperty(name).GetProperty("scalar").GetString()!,name,button);
+    var element=System.Linq.Enumerable.Single(elements.EnumerateArray(),e=>e.GetProperty("id").GetString()==id);
+    if(sound!=""&&element.TryGetProperty("metadataValues",out var meta)&&meta.ValueKind==System.Text.Json.JsonValueKind.Object&&meta.TryGetProperty("editorCaptionValues",out var marker)){
+        using var context=System.Text.Json.JsonDocument.Parse(marker.GetProperty("value").GetString()!);
+        var plan=context.RootElement.Clone();
+        if(plan.GetProperty("Button").GetString()!=button||plan.GetProperty("TypeId").GetString()!="Confectory.UIOrder::ButtonLayout")
+            throw new ArgumentException("Caption receiver changed");
+        int count=samples.Length/2,first=N(id,"TrimStartSample");
+        using var audioInfo=System.Text.Json.JsonDocument.Parse(sound);
+        double speed=audioInfo.RootElement.TryGetProperty("playbackRate",out var rate)?rate.GetDouble():1;
+        liveTracks.Add(key,()=>{
+            string Resolve(string lane)=>Localized(binding.GetProperty(lane).GetProperty("scalar").GetString()!,lane,button,plan);
+            var text=calls.CaptionLines.Invoke(Resolve("StandardCaptions"),Resolve("ClosedCaptions"),first,count);
+            var shifted=calls.RetimeLines.Invoke(text,count,speed);
+            if(shifted.Length>32768)throw new ArgumentException("Playback caption budget");
+            return shifted;
+        });
+    }
+    var lines=calls.CaptionLines.Invoke(Track("StandardCaptions"),Track("ClosedCaptions"),N(id,"TrimStartSample"),samples.Length/2);
+    if(sound!=""){
+        using var clip=System.Text.Json.JsonDocument.Parse(calls.TransformClip.Invoke(Convert.ToBase64String(samples),lines,sound));
+        samples=clip.RootElement.GetProperty("pcm").GetBytesFromBase64();
+        lines=clip.RootElement.GetProperty("lines").GetRawText();
+    }
+    routes.Add(key,(N(panel,"Id"),N(button,"Id"),samples,binding.GetProperty("Loop").GetProperty("scalar").GetBoolean(),lines));
+}
+// Live screen text has its own optional language selection. Audio captions
+// retain the separately resolved content language for their playback tracks.
+var switchLocale=new System.Collections.Generic.Dictionary<(int,int),string>();
+var portActions=new System.Collections.Generic.Dictionary<(int,int),Action>();
+bool ApplyActivation((int,int) trigger){
+    int before=value;
+    int result=calls.Activate.Invoke(before);
+    var previous=(priorInput,priorOutput);
+    priorInput=before;priorOutput=result;value=result;
+    try{if(portActions.TryGetValue(trigger,out var publish))publish();}
+    catch(Exception problem){
+        (priorInput,priorOutput)=previous;value=before;
+        Console.Error.WriteLine("Display invocation rejected: "+problem.GetType().Name);
+        return false;
+    }
+    if(switchLocale.TryGetValue(trigger,out var selected))displayLocale=selected;
+    return true;
+}
+(int Panel,int Button) active=(0,0);
+byte[] pending=Array.Empty<byte>();bool repeat=false;string captions="[]";
+// Per-session placement identity, never written into the linked declarations.
+int[] activePath=Array.Empty<int>();
+void Press(string key,int[]? path=null)
+{
+    var route=routes[key];
+    if(!ApplyActivation((route.Panel,route.Button)))return;
+    active=(route.Panel,route.Button);
+    activePath=path??Array.Empty<int>();
+    pending=route.Pcm;repeat=route.Repeat;captions=route.Lines;
+    if(liveTracks.TryGetValue(key,out var resolve)){
+        try{captions=resolve();}
+        catch(ArgumentException){captions="[]";Console.Error.WriteLine("Playback caption outside supported limits");}
+    }
+}
+// The exact UIOrder composition used for drawing is also the hit-test tree.
+// A picture painted in a button is decoration. It never owns input.
+string layout="",displayHash="",layoutHash="";
+int[] offsets=Array.Empty<int>();
+int arrangedWidth=0,arrangedHeight=0;
+// Resolve once, after raster approval. Only this in-memory projection
+// contains target-specific measurements. Never modify linkage or source sizes.
+string layoutElements=elements.GetRawText();
+// Compile only explicit, linked view bindings. Source selectors never become
+// reflection paths. Uncalled ports are null, which differs from numeric zero.
+var liveLabels=new System.Collections.Generic.List<Func<bool>>();
+foreach(var e in elements.EnumerateArray()){
+    if(!e.TryGetProperty("metadataValues",out var meta)||meta.ValueKind!=System.Text.Json.JsonValueKind.Object||
+       !meta.TryGetProperty("editorSentenceDisplay",out var marker))continue;
+    string owner=e.GetProperty("id").GetString()!;
+    if(Array.IndexOf(leafIds,owner)<0)continue;
+    bool button=Array.IndexOf(buttons,owner)>=0;
+    var pair=(button?N(Data(owner).GetProperty("Panel").GetProperty("reference").GetString()!,"Id"):N(owner,"ParentId"),N(owner,"Id"));
+    var labels=button?buttonTexts:texts;
+    if(!button&&!texts.ContainsKey(pair))throw new ArgumentException("Text receiver");
+    using var spec=System.Text.Json.JsonDocument.Parse(marker.GetProperty("value").GetString()!);
+    string program=spec.RootElement.GetProperty("program").GetString()!;
+    if(spec.RootElement.TryGetProperty("onPressLocale",out var after)&&after.GetString() is {} switchTo){
+        if(!button||switchTo is not ("ko" or "en" or "es" or "fr" or "de" or "it" or "pt" or "ru" or "ja" or "zh"))throw new ArgumentException("Invalid live language");
+        switchLocale.Add(pair,switchTo);
+    }
+    var sources=new System.Collections.Generic.Dictionary<string,Func<object?>>(StringComparer.Ordinal);
+    var results=new System.Collections.Generic.Dictionary<string,object?>(StringComparer.Ordinal);
+    object[]? priorCall=null;
+    Func<object?> Select(string source){
+            if(source=="state")return ()=>value;
+            if(source=="input")return ()=>priorInput;
+            if(source=="result")return ()=>priorOutput;
+            if(source=="empty")return ()=>null;
+            if(source.StartsWith("out/",StringComparison.Ordinal)){
+                if(!results.ContainsKey(source))throw new ArgumentException("Unknown result port");
+                return ()=>results[source];
+            }
+            int slash=source.LastIndexOf('/');
+            string id=source[..slash],field=source[(slash+1)..];
+            var obj=Data(id);
+            if(id!=owner&&(!System.Linq.Enumerable.Contains(new[]{"Width","Height"},field)||
+               !System.Linq.Enumerable.Any(elements.EnumerateArray(),x=>x.GetProperty("id").GetString()==id&&
+                x.GetProperty("typedDataContracts").GetProperty(field).GetProperty("origin").GetString()=="Confectory.UIOrder::ScreenLayout")))
+                throw new ArgumentException("Source outside screen contract");
+            if(field is not ("Name" or "Text" or "Id" or "Width" or "Height"))throw new ArgumentException("Source field");
+            var fixedValue=obj.GetProperty(field).GetProperty("scalar");
+            object scalar=fixedValue.ValueKind==System.Text.Json.JsonValueKind.String?fixedValue.GetString()!:fixedValue.GetInt32();
+            return ()=>scalar;
+    }
+    if(spec.RootElement.TryGetProperty("call",out var plan)&&plan.ValueKind!=System.Text.Json.JsonValueKind.Null){
+        if(!button)throw new ArgumentException("Button activation required");
+        string alias=plan.GetProperty("alias").GetString()!;
+        var arguments=new System.Collections.Generic.List<Func<object?>>();
+        foreach(var input in plan.GetProperty("inputs").EnumerateArray()){
+            if(input.TryGetProperty("constant",out var literal)){
+                object fixedArg=literal.ValueKind==System.Text.Json.JsonValueKind.String?literal.GetString()!:literal.GetInt32();
+                arguments.Add(()=>fixedArg);
+            }else{
+                string source=input.GetProperty("source").GetString()!;
+                arguments.Add(source switch{
+                    "program"=>()=>program,
+                    "locale"=>()=>switchLocale.TryGetValue(pair,out var target)?target:displayLocale,
+                    _=>Select(source)
+                });
+            }
+        }
+        var names=new System.Collections.Generic.List<string>();
+        foreach(var item in plan.GetProperty("outputs").EnumerateArray()){
+            string key=item.GetString()!;names.Add(key);results.Add(key,null);
+        }
+        // The result can stay visible across a later locale switch. Account
+        // for repeated slots in every translation before publishing any port.
+        var limits=new System.Collections.Generic.List<(int Budget,int[] Slots)>();
+        using(var template=System.Text.Json.JsonDocument.Parse(program)){
+            foreach(var translation in template.RootElement.GetProperty("rows").EnumerateObject()){
+                int budget=160;
+                var slots=new System.Collections.Generic.List<int>();
+                foreach(var piece in translation.Value.EnumerateArray()){
+                    if(piece.ValueKind==System.Text.Json.JsonValueKind.String){budget-=piece.GetString()!.Length;continue;}
+                    var source=spec.RootElement.GetProperty("sources").GetProperty(piece.GetProperty("id").GetString()!).GetString()!;
+                    if(source=="empty")continue;
+                    if(piece.GetProperty("number").GetBoolean()){budget-=14;continue;}
+                    int index=names.IndexOf(source);
+                    if(index>=0)slots.Add(index);
+                    else budget-=((string)Select(source)()!).Length;
+                }
+                limits.Add((budget,slots.ToArray()));
+            }
+        }
+        callResults.Add(owner,results);
+        portActions.Add(pair,()=>{
+            var values=new object[arguments.Count];
+            for(int i=0;i<values.Length;i++)values[i]=arguments[i]()??throw new ArgumentException("Missing input");
+            object[] outputs=InvokeLinkedValue(alias,values);
+            if(outputs.Length!=names.Count)throw new InvalidOperationException("Output contract changed");
+            foreach(var output in outputs)
+                if(output is not int&&(output is not string text||text.Length>4096))throw new InvalidOperationException("Unexpected result");
+            foreach(var limit in limits){
+                int remaining=limit.Budget;
+                foreach(int index in limit.Slots){
+                    string segment=(string)outputs[index];
+                    remaining-=segment.Length;
+                    if(remaining<0||System.Linq.Enumerable.Any(segment,char.IsControl)||segment.Contains('\u2028')||segment.Contains('\u2029'))
+                        throw new ArgumentException("Unsupported display result");
+                }
+            }
+            for(int i=0;i<outputs.Length;i++)results[names[i]]=outputs[i];
+            priorCall=outputs;
+        });
+    }
+    foreach(var arg in spec.RootElement.GetProperty("sources").EnumerateObject())
+        sources.Add(arg.Name,Select(arg.Value.GetString()!));
+    bool sized=Data(owner).TryGetProperty("Sizing",out var sizing)&&sizing.GetProperty("scalar").GetString()=="content";
+    (string,int,int?,int?,object[]?)? cached=null;
+    liveLabels.Add(()=>{
+        var stamp=(displayLocale,value,priorInput,priorOutput,priorCall);
+        if(cached==stamp)return false;
+        var supplied=new System.Collections.Generic.Dictionary<string,object?>();
+        foreach(var item in sources)supplied.Add(item.Key,item.Value());
+        string next=calls.Format.Invoke(program,displayLocale,System.Text.Json.JsonSerializer.Serialize(supplied));
+        if(next.Length>160||System.Linq.Enumerable.Any(next,char.IsControl)||next.IndexOfAny(new[]{'\u2028','\u2029'})>=0)
+            throw new ArgumentException("Single line text layout");
+        cached=stamp;
+        if(labels.TryGetValue(pair,out var existing)&&existing==next)return false;
+        labels[pair]=next;masks.Remove(pair);
+        return sized;
+    });
+}
+foreach(var refresh in liveLabels)refresh();
+void MeasureLabels(){
+layoutElements=elements.GetRawText();
+var labelSizes=new System.Collections.Generic.Dictionary<string,int[]>(StringComparer.Ordinal);
+foreach(string id in leafIds){
+    var row=Data(id);
+    if(!row.TryGetProperty("Sizing",out var mode)||mode.GetProperty("scalar").GetString()!="content")continue;
+    bool button=Array.IndexOf(buttons,id)>=0;
+    var key=(button?N(row.GetProperty("Panel").GetProperty("reference").GetString()!,"Id"):N(id,"ParentId"),N(id,"Id"));
+    if(!button&&!texts.ContainsKey(key))throw new ArgumentException("Unexpected content leaf");
+    string literal=button?(buttonTexts.TryGetValue(key,out var caption)?caption:""):texts[key];
+    int[] artSize=Array.Empty<int>();
+    if(button&&images.TryGetValue(key,out var picture)){
+        artSize=picture.OriginX is int ox&&picture.OriginY is int oy?
+            new[]{picture.Width,picture.Height,ox,oy}:new[]{picture.Width,picture.Height};
+    }
+    labelSizes.Add(id,calls.MeasureLabel.Invoke(literal,artSize));
+}
+if(labelSizes.Count>0){
+    var view=System.Text.Json.Nodes.JsonNode.Parse(layoutElements)!.AsArray();
+    foreach(var item in view)
+        if(labelSizes.TryGetValue(item!["id"]!.GetValue<string>(),out var natural))
+            item["labelPixels"]=System.Text.Json.JsonSerializer.SerializeToNode(natural);
+    layoutElements=view.ToJsonString();
+}
+}
+MeasureLabels();
+bool scrollable=Array.Exists(panels,id=>Data(id).TryGetProperty("Layout",out var field)&&
+    field.GetProperty("scalar").GetString() is "scroll-x" or "scroll-y" or "scroll-free");
+bool Scroll(int x,int y,int dx,int dy,bool wheel){
+    if(!scrollable)return false;
+    var moved=calls.Scroll.Invoke(layout,x,y,dx,dy,wheel);
+    if(moved.Length==0)return false;
+    offsets=moved;arrangedWidth=0;return true;
+}
+bool Tap(int x,int y,int upX,int upY)
+{
+    int[] down=calls.HitPath.Invoke(layout,x,y),up=calls.HitPath.Invoke(layout,upX,upY);
+    if(down[2]!=0||down[1]==0||!System.Linq.Enumerable.SequenceEqual(down,up))return false;
+    string? match=null;
+    foreach(var pair in routes){
+        if(pair.Value.Panel!=down[0]||pair.Value.Button!=down[1])continue;
+        if(match!=null)return false; // Ambiguous sound/action. Never guess by order.
+        match=pair.Key;
+    }
+    if(match==null){
+        // Unbound controls still invoke their checked ActivateBody on pointer input.
+        // The original keyboard and sound routes belong to PressedBinding only.
+        if(!Array.Exists(buttons,b=>N(b,"Id")==down[1]&&
+            N(Data(b).GetProperty("Panel").GetProperty("reference").GetString()!,"Id")==down[0]))return false;
+        if(!ApplyActivation((down[0],down[1])))return false;
+        active=(down[0],down[1]);activePath=down[3..];
+        pending=Array.Empty<byte>();repeat=false;captions="[]";return true;
+    }
+    Press(match,down[3..]);return true;
+}
+int[] Read(System.Text.Json.JsonElement e,string name)=>System.Text.Json.JsonSerializer.Deserialize<int[]>(e.GetProperty(name))!;
+string Draw(int width,int height)
+{
+    if(width<1||height<1||(long)width*height>8847360)throw new ArgumentException("Software surface budget");
+    bool reflow=false;
+    foreach(var refresh in liveLabels)reflow|=refresh();
+    if(reflow){MeasureLabels();arrangedWidth=0;}
+    var rgba=new byte[width*height*4];
+    static void Fill(byte[] rgba,int width,int[] regions,int rgb){
+        for(int i=0;i<regions.Length;i+=4)
+        for(int y=regions[i+1];y<regions[i+1]+regions[i+3];y++)
+        for(int x=regions[i];x<regions[i]+regions[i+2];x++){
+            int pos=(y*width+x)*4;
+            rgba[pos]=(byte)(rgb>>16);rgba[pos+1]=(byte)(rgb>>8);rgba[pos+2]=(byte)rgb;rgba[pos+3]=255;
+        }
+    }
+    Fill(rgba,width,new[]{0,0,width,height},0x16212d);
+    // Approved layout data is immutable. A button press changes paint only.
+    if(width!=arrangedWidth||height!=arrangedHeight){
+        layout=calls.ArrangeScrolled.Invoke(layoutElements,new[]{width,height},panels,leafIds,offsets);
+        layoutHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(layout))).ToLowerInvariant();
+        arrangedWidth=width;arrangedHeight=height;
+    }
+    string frame=layout;
+    using var composed=System.Text.Json.JsonDocument.Parse(frame);
+    if(composed.RootElement.TryGetProperty("scroll",out var scrollRows)){
+        var normalized=new System.Collections.Generic.List<int>();
+        foreach(var row in scrollRows.EnumerateArray()){
+            foreach(string key in new[]{"id","x","y"})normalized.Add(row.GetProperty(key).GetInt32());
+        }
+        offsets=normalized.ToArray();
+    }
+    var layers=composed.RootElement.TryGetProperty("paint",out var ordered)?ordered:composed.RootElement.GetProperty("windows");
+    // Identical inactive instances reuse their source. At most one occurrence
+    // of each acyclic source can be on the active path.
+    long cachePixels=8847360;
+    var surfaces=new System.Collections.Generic.Dictionary<(int,bool),byte[]>();
+    void Paint(System.Text.Json.JsonElement layers,byte[] rgba,int width,int depth){
+        foreach(var panel in layers.EnumerateArray()){
+            int pid=panel.GetProperty("id").GetInt32();
+            Fill(rgba,width,Read(panel,"regions"),0x314c68);
+            foreach(var control in panel.GetProperty("controls").EnumerateArray()){
+                int cid=control.GetProperty("id").GetInt32();
+                int[] bounds=Read(control,"bounds"),regions=Read(control,"regions");
+                if(control.TryGetProperty("sourcePanel",out var embedded)){
+                    int key=control.TryGetProperty("surface",out var variant)?variant.GetInt32():embedded.GetInt32();
+                    var source=composed.RootElement.GetProperty("sources").GetProperty(key.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    int sw=source.GetProperty("w").GetInt32(),sh=source.GetProperty("h").GetInt32();
+                    bool selected=depth>=0&&depth<activePath.Length&&activePath[depth]==pid&&activePath[depth+1]==cid;
+                    if(!surfaces.TryGetValue((key,selected),out var pixels)){
+                        pixels=new byte[checked(sw*sh*4)];
+                        Paint(source.GetProperty("layers"),pixels,sw,selected?depth+2:-1);
+                        if((long)sw*sh<=cachePixels){
+                            cachePixels-=(long)sw*sh;
+                            surfaces.Add((key,selected),pixels);
+                        }
+                    }
+                    for(int i=0;i<regions.Length;i+=4)
+                    for(int y=regions[i+1];y<regions[i+1]+regions[i+3];y++)
+                    for(int x=regions[i];x<regions[i]+regions[i+2];x++){
+                        int u=((x-bounds[0])*2+1)*sw/(2*bounds[2]);
+                        int v=((y-bounds[1])*2+1)*sh/(2*bounds[3]);
+                        Buffer.BlockCopy(pixels,(v*sw+u)*4,rgba,(y*width+x)*4,4);
+                    }
+                    continue;
+                }
+                bool standalone=texts.TryGetValue((pid,cid),out var literal);
+                bool decoration=art.TryGetValue((pid,cid),out var style);
+                if(!standalone&&!decoration){
+                    Fill(rgba,width,regions,depth==activePath.Length&&active==(pid,cid)?0x20d070:0x50789a);
+                    buttonTexts.TryGetValue((pid,cid),out literal);
+                }
+                if(regions.Length!=0&&images.TryGetValue((pid,cid),out var image)){
+                    int left,top,w,h;
+                    if(decoration){
+                        var paint=calls.ImageBounds.Invoke(bounds,new[]{image.Width,image.Height},style.Fit,style.Size,style.Scale);
+                        left=paint[0];top=paint[1];w=paint[2];h=paint[3];
+                    }else{
+                        double scale=image.OriginX.HasValue?1:Math.Min((double)bounds[2]/image.Width,(double)bounds[3]/image.Height);
+                        w=Math.Max(1,(int)Math.Round(image.Width*scale));h=Math.Max(1,(int)Math.Round(image.Height*scale));
+                        left=bounds[0]+(bounds[2]-w)/2;top=bounds[1]+(bounds[3]-h)/2;
+                        if(image.OriginX is int ox&&image.OriginY is int oy){
+                            left=bounds[0]+bounds[2]/2-ox;
+                            top=bounds[1]+bounds[3]/2-oy;
+                        }
+                    }
+                    for(int i=0;i<regions.Length;i+=4)
+                    for(int y=Math.Max(top,regions[i+1]);y<Math.Min(top+h,regions[i+1]+regions[i+3]);y++)
+                    for(int x=Math.Max(left,regions[i]);x<Math.Min(left+w,regions[i]+regions[i+2]);x++){
+                        int src=((y-top)*image.Height/h*image.Width+(x-left)*image.Width/w)*4,a=image.Pixels[src+3],dst=(y*width+x)*4;
+                        for(int c=0;c<3;c++)rgba[dst+c]=(byte)((image.Pixels[src+c]*a+rgba[dst+c]*(255-a)+127)/255);
+                    }
+                }
+                if(literal!=null){
+                    if(regions.Length==0||literal.Length==0)continue;
+                    if(!masks.TryGetValue((pid,cid),out var label)||label.Width!=bounds[2]){
+                        var bytes=standalone?calls.TextMask.Invoke(literal,bounds[2]):calls.AlignedTextMask.Invoke(literal,bounds[2],true);
+                        label=(bounds[2],Convert.FromBase64String(bytes));
+                        if(label.Alpha.Length!=label.Width*24)throw new InvalidOperationException("UIOrder text mask size");
+                        masks[(pid,cid)]=label;
+                    }
+                    int origin=bounds[1]+(bounds[3]-24)/2;
+                    for(int i=0;i<regions.Length;i+=4)
+                    for(int y=Math.Max(origin,regions[i+1]);y<Math.Min(origin+24,regions[i+1]+regions[i+3]);y++)
+                    for(int x=regions[i];x<regions[i]+regions[i+2];x++){
+                        int alpha=label.Alpha[(y-origin)*label.Width+x-bounds[0]],pixel=(y*width+x)*4;
+                        for(int k=0;k<3;k++)rgba[pixel+k]+=(byte)(((255-rgba[pixel+k])*alpha+127)/255);
+                    }
+                }
+            }
+        }
+    }
+    Paint(layers,rgba,width,0);
+    // The counter is runtime state, visible even when a picture covers the button.
+    if(value>0)Fill(rgba,width,new[]{0,0,Math.Min(width,1+(value-1)%32*6),Math.Min(6,height)},0x20d070);
+    // A deterministic hit probe, independent of the editor pointer.
+    int[] hit=calls.HitPath.Invoke(frame,width-60,height/2);
+    Console.WriteLine($"screen={width}x{height} hit={hit[0]},{hit[1]}");
+    displayHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(rgba)).ToLowerInvariant();
+    return Convert.ToBase64String(rgba);
+}
+// The sample also runs as a finite offline check, with exactly the same drawing path.
+if(Array.IndexOf(Environment.GetCommandLineArgs(),"--check-layout")>=0){
+    foreach(var size in new[]{compact,wide}){
+        byte[] rgba=Convert.FromBase64String(Draw(size[0],size[1]));
+        int pos=(size[1]/2*size[0]+Math.Max(0,size[0]-60))*4;
+        Console.WriteLine($"center={rgba[pos]},{rgba[pos+1]},{rgba[pos+2]},{rgba[pos+3]}");
+    }
+    return 0;
+}
+var args=Environment.GetCommandLineArgs();
+if(Array.IndexOf(args,"--check-widgets")>=0){
+    foreach(var size in new[]{compact,wide}){
+        byte[] pixels=Convert.FromBase64String(Draw(size[0],size[1]));
+        using var composed=System.Text.Json.JsonDocument.Parse(layout);
+        foreach(var panel in composed.RootElement.GetProperty("windows").EnumerateArray())
+        foreach(var control in panel.GetProperty("controls").EnumerateArray()){
+            int[] b=Read(control,"bounds");int x=b[0]+b[2]/2,y=b[1]+b[3]/2;
+            if(x<0||x>=size[0]||y<0||y>=size[1])continue;
+            int i=(y*size[0]+x)*4;
+            var route=calls.HitPath.Invoke(layout,x,y);
+            Console.WriteLine($"width={size[0]} control={panel.GetProperty("id").GetInt32()},{control.GetProperty("id").GetInt32()} center={x},{y} rgb={pixels[i]},{pixels[i+1]},{pixels[i+2]} hit={route[0]},{route[1]}");
+        }
+    }
+    return 0;
+}
+if(Array.IndexOf(args,"--check-nested")>=0){
+    foreach(var size in new[]{compact,wide}){
+        byte[] pixels=Convert.FromBase64String(Draw(size[0],size[1]));
+        int y=size[1]/2;
+        using var composed=System.Text.Json.JsonDocument.Parse(layout);
+        foreach(var panel in composed.RootElement.GetProperty("windows").EnumerateArray())
+        foreach(var control in panel.GetProperty("controls").EnumerateArray()){
+            if(control.GetProperty("id").GetInt32()!=N(buttons[1],"Id"))continue;
+            int[] b=Read(control,"bounds");
+            string Probe(int x){
+                var hit=calls.HitPath.Invoke(layout,x,y);
+                int i=(y*size[0]+x)*4;
+                Console.WriteLine($"pixel={x},{y} rgb={pixels[i]},{pixels[i+1]},{pixels[i+2]}");
+                return hit[0]+","+hit[1];
+            }
+            Console.WriteLine($"nested={size[0]} panel={panel.GetProperty("id").GetInt32()} back={b[0]},{b[2]} edge={Probe(b[0])} covered={Probe(size[0]-93)} top={Probe(size[0]-80)}");
+        }
+    }
+    return 0;
+}
+if(Array.IndexOf(args,"--check-tap") is int ix&&ix>=0){
+    Draw(wide[0],wide[1]);
+    foreach(string point in args[(ix+1)..]){
+        var coords=Array.ConvertAll(point.Split(','),int.Parse);
+        if(coords.Length!=4)throw new ArgumentException("Down and up pixel coordinates required");
+        bool accepted=Tap(coords[0],coords[1],coords[2],coords[3]);
+        if(accepted)Draw(wide[0],wide[1]);
+        string pcm=accepted?Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pending)).ToLowerInvariant():"-";
+        Console.WriteLine($"tap={point} button={active.Panel},{active.Button} value={value} pcm={pcm}");
+    }
+    return 0;
+}
+if(Array.IndexOf(args,"--check-input")>=0){
+    foreach(var key in args[(Array.IndexOf(args,"--check-input")+1)..]){
+        Press(key);
+        var frame=Convert.FromBase64String(Draw(compact[0],compact[1]));
+        string pcm=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pending)).ToLowerInvariant();
+        string rgba=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(frame)).ToLowerInvariant();
+        Console.WriteLine($"key={key} button={active.Panel},{active.Button} value={value} pcm={pcm} rgba={rgba}");
+        Console.WriteLine($"captions={captions}");
+    }
+    return 0;
+}
+string loop=calls.Open.Invoke(),surface="",audio="";
+try{
+    calls.EnableInput.Invoke(loop,System.Linq.Enumerable.ToArray(routes.Keys));
+    calls.EnableTap.Invoke(loop);
+    if(scrollable)calls.EnableScroll.Invoke(loop);
+    surface=calls.OpenSurface.Invoke(loop);
+    audio=calls.Audio.Invoke(loop);
+    // Establish a silent cursor before the first event. A new listener skips prior samples.
+    calls.AppendAudio.Invoke(audio,"AAA=");
+    calls.ConfigureSize.Invoke(surface,compact[0],compact[1]);
+    string pixels="";int w=0,h=0;
+    var clock=System.Diagnostics.Stopwatch.StartNew();
+    // Pace software presentation separately from the 1,200-sample pump.
+    // Input wakes either wait; an early frame does not move either deadline.
+    long hz=System.Diagnostics.Stopwatch.Frequency;
+    long nextFrame=0,audioDue=75;
+    while(true){
+        long wait=nextFrame-clock.ElapsedTicks;
+        if(wait>0)calls.WaitInput.Invoke(loop,(int)Math.Min(17,(wait*1000+hz-1)/hz));
+        long now=clock.ElapsedTicks;
+        if(now>=nextFrame)nextFrame=((now*60/hz+1)*hz+59)/60;
+        long elapsed=clock.ElapsedMilliseconds;
+        bool scheduled=elapsed>=audioDue;
+        if(scheduled)audioDue=elapsed-elapsed%75+75;
+        if(calls.Begin.Invoke(loop)==0)continue;
+        var size=calls.RequestedSize.Invoke(surface);
+        using var input=System.Text.Json.JsonDocument.Parse(calls.TakeInput.Invoke(loop));
+        bool scrolled=false;
+        bool pressed=input.RootElement.TryGetProperty("key",out var key);
+        if(pressed)Press(key.GetString()!);
+        else if(input.RootElement.TryGetProperty("tap",out var tap)&&w==size[0]&&h==size[1]&&
+            tap.GetProperty("width").GetInt32()==w&&tap.GetProperty("height").GetInt32()==h&&
+            (tap.TryGetProperty("layout",out var basis)&&basis.ValueKind==System.Text.Json.JsonValueKind.String
+                ?basis.GetString()==layoutHash:tap.GetProperty("sha256").GetString()==displayHash))
+        {
+            int Coord(string name)=>tap.TryGetProperty(name,out var prop)?prop.GetInt32():0;
+            int x=Coord("x"),y=Coord("y"),upX=Coord("upX"),upY=Coord("upY");
+            int dx=Coord("wheelX"),dy=Coord("wheelY");
+            bool wheel=dx!=0||dy!=0;
+            if(wheel)scrolled=Scroll(x,y,dx,dy,true);
+            else{
+                dx=x-upX;dy=y-upY;
+                if(dx*dx+dy*dy>=25)scrolled=Scroll(x,y,dx,dy,false);
+                if(!scrolled)pressed=Tap(x,y,upX,upY);
+            }
+        }
+        if(pressed||scrolled||w!=size[0]||h!=size[1]){
+            w=size[0];h=size[1];pixels=Draw(w,h);
+            Console.WriteLine(w==wide[0]&&h==wide[1]?"Wide":"Custom or compact");
+        }
+        calls.Present.Invoke(surface,w,h,pixels,layoutHash);
+        if(pressed){
+            calls.PlayCaptioned.Invoke(audio,Convert.ToBase64String(pending),repeat,captions);
+            // Keep the first sound immediate. Reserve 450 ms for a loop,
+            // 225 ms for a one-shot, retiring all old audio on replacement.
+            if(pending.Length!=0)calls.PrimeClip.Invoke(audio,1200,repeat?6:3);
+            else calls.PumpClip.Invoke(audio,1200);
+        }else if(scheduled)calls.PumpClip.Invoke(audio,1200); // No extra audio time on an early scroll or miss.
+        calls.Complete.Invoke(loop);
+    }
+}
+finally{if(audio.Length>0)calls.CloseAudio.Invoke(audio);if(surface.Length>0)calls.CloseSurface.Invoke(surface);calls.Close.Invoke(loop);}

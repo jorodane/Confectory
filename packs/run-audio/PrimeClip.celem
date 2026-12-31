@@ -1,0 +1,3 @@
+function Confectory.RunAudio::PrimeClip (string owner,int frames,int blocks) -> void {
+  provide Confectory.RunAudio::PrimeClip with Confectory.RunAudio::PrimeClipBody;
+}

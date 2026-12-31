@@ -1,0 +1,14 @@
+schema Confectory.Language::Sentence {
+  field Name single general string;
+  field DefaultLocale single general string;
+  field Ko single general string;
+  field En single general string;
+  field Es single general string;
+  field Fr single general string;
+  field De single general string;
+  field It single general string;
+  field Pt single general string;
+  field Ru single general string;
+  field Ja single general string;
+  field Zh single general string;
+}

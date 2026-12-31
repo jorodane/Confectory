@@ -1,0 +1,18 @@
+if(clip.Format!="wav"||clip.Kind!="file")throw new ArgumentException("Expected a managed PCM WAV");
+System.Text.Json.JsonElement Request(string owner,string operation,object payload)=>
+    System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(
+        calls.Resource.Invoke(owner,operation,System.Text.Json.JsonSerializer.Serialize(payload)));
+string token=Request("","open",new{}).GetProperty("owner").GetString()!;
+try
+{
+    var handle=Request(token,"load",new{id=clip.Id,hash=clip.Hash,kind=clip.Kind}).GetProperty("handle").GetString();
+    var bytes=Request(token,"read",new{handle}).GetProperty("data").GetBytesFromBase64();
+    int Field(int i)=>System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(i,4));
+    if(bytes.Length<46||bytes.Length%2!=0||!bytes.AsSpan(0,4).SequenceEqual("RIFF"u8)||
+        Field(4)!=bytes.Length-8||!bytes.AsSpan(8,8).SequenceEqual("WAVEfmt "u8)||
+        Field(16)!=16||Field(20)!=0x00010001||Field(24)!=16000||Field(28)!=32000||Field(32)!=0x00100002||
+        !bytes.AsSpan(36,4).SequenceEqual("data"u8)||Field(40)!=bytes.Length-44)
+        throw new ArgumentException("Expected canonical mono 16 kHz PCM16 WAV");
+    return Field(40)/2;
+}
+finally{Request(token,"close",new{});}

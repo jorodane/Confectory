@@ -1,0 +1,3 @@
+implementation Confectory.RunAudio::PumpClipBody for Confectory.RunAudio::PumpClip (string owner,int frames) -> void {
+  body common "PumpClip.csbody";
+}

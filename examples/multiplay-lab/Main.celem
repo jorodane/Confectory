@@ -1,0 +1,4 @@
+function Example.MultiPlayLab::Main () -> int {
+provide Example.MultiPlayLab::Main with Example.MultiPlayLab::MainBody;
+provide Confectory.MultiPlay::Handle with Example.MultiPlayLab::RoomBody;
+}

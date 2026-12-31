@@ -1,0 +1,5 @@
+// A small workshop recipe. Reject a full counter before consuming wood.
+const int cost = 3;
+made = wood >= cost && built >= 0 && built < int.MaxValue;
+remaining = made ? wood - cost : wood;
+return made ? built + 1 : built;

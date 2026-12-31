@@ -1,0 +1,1 @@
+function Golemancer.Workshop::Start () -> int { provide Golemancer.Workshop::Start with Golemancer.Workshop::Entry; }

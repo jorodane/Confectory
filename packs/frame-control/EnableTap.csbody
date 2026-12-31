@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner) as object[]??throw new ObjectDisposedException("Frame owner");
+if(state.Length<9)throw new InvalidOperationException("Frame owner lacks paired input");
+((Action)state[8])();

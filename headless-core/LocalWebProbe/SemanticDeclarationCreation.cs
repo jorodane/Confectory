@@ -7,13 +7,22 @@ using Confectory.Headless.Legacy;
 // Native declarations without an executable body or instances. The
 // command participates in the same namespace reservations and journal
 // as object/schema/function creation. No new data store or source write.
-internal sealed class SemanticDeclarationCreation
+internal sealed partial class SemanticDeclarationCreation
 {
     public const string Type="semantic-create",Form="semantic:new",Description="$description",Group="$browser-group",Folder="$editor-folder",Presence="$semantic-presence",Parent="$extends";
     const string Prefix="semantic:create:",Claim="$declaration";
     public sealed record Declaration(string Name,string Kind,string Description,string? Group,string? Parent=null);
     readonly string projectNamespace;
     readonly HashSet<string> names,paths;
+    sealed record Destination(string Manifest,HashSet<string> Names,HashSet<string> Paths);
+    readonly Dictionary<string,Destination> managedDestinations=new(StringComparer.Ordinal);
+    readonly HashSet<string> liveDestinations=new(StringComparer.Ordinal);
+    internal void GrantEmptyManaged(LiveManagedPack pack)
+    {
+        managedDestinations.Add(pack.Namespace,new(pack.RelativeManifest,new(StringComparer.OrdinalIgnoreCase),new(StringComparer.OrdinalIgnoreCase){"pack.cpack"}));
+        liveDestinations.Add(pack.Namespace);
+    }
+    public string[] ManagedDestinations()=>managedDestinations.Keys.Order(StringComparer.Ordinal).ToArray();
     sealed record Metadata(string Kind,string? Group,string Description,string? Folder,bool Existing,bool DescriptionWritable);
     readonly Dictionary<string,Metadata> nodes=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> currentFolders=new(StringComparer.Ordinal);
@@ -44,33 +53,117 @@ internal sealed class SemanticDeclarationCreation
         if(retired.Length!=0)return ("native_member_retired",retired);
         var references=members.Where(id=>objectCreation?.Lifetime?.HasIncoming(id)==true).ToArray();
         if(references.Length!=0)return ("native_reference_in_use",references);
-        var views=members.SelectMany(id=>nativeViews?.ActiveBindingsFor(id)??[]).Distinct(StringComparer.Ordinal).ToArray();
+        var views=members.SelectMany(id=>nativeViews?.ActiveBindingsFor(id)??[]).Where(id=>!members.Contains(id)).Distinct(StringComparer.Ordinal).ToArray();
         if(views.Length!=0)return ("native_active_view",views);
+        if(nativeViews?.GroupValid(members.ToHashSet(StringComparer.Ordinal),false)==false)return ("native_view_binding",members.Where(id=>nativeViews.BoundTarget(id) is not null).ToArray());
         return null;
     }
     readonly HashSet<string> nativeMembers=new(StringComparer.Ordinal),individuallyRetired=new(StringComparer.Ordinal);
     ObjectCreationSpec? objectCreation;
     NativeViewSettings? nativeViews;
     public void AttachViews(NativeViewSettings views)=>nativeViews=views;
+    public TypedPackTransfer? TypedTransfer{get;private set;}
     public bool HasNativeGroups=>nativeGroups.Count!=0;
     public bool NativeMember(string id)=>nativeMembers.Contains(id);
     public bool NativeRoot(string id)=>nativeGroups.ContainsKey(id);
     public string[] NativeDeleted(RevisionJournal journal)=>nativeMembers.Where(id=>Absent(id,journal)).Order(StringComparer.Ordinal).ToArray();
     public bool BlocksNativeEdit(RevisionTarget target)
     {
-        if(NativeMember(target.ObjectId)&&Retired(target.ObjectId))return true;
+        if(TypedTransfer?.Blocks(target)==true||NativeMember(target.ObjectId)&&Retired(target.ObjectId))return true;
         if(objectCreation?.MarkerName(target) is { } key&&
             nativeGroups.ContainsKey(objectCreation.SchemaFor(key))&&Retired(objectCreation.SchemaFor(key)))return true;
         return false;
     }
-    public string? UndoRoot(long revision)=>bundlesByRevision.GetValueOrDefault(revision)?.Root;
+    public string? UndoRoot(long revision)=>TypedTransfer?.Active is { } typed&&typed.Revision==revision?typed.Plan.Root:bundlesByRevision.GetValueOrDefault(revision)?.Root??transfers.Values.FirstOrDefault(item=>item.Revision==revision)?.Destination;
     readonly HashSet<string> blockedRemoval=new(StringComparer.Ordinal),retired=new(StringComparer.Ordinal);
     readonly Dictionary<string,int> relationCounts=new(StringComparer.Ordinal),folderChildren=new(StringComparer.Ordinal);
     bool closedRemovalProof;
+    // Separate positive proof for transfer; never grants ordinary deletion.
+    ClosedContractProof? transferProof;
+    bool transferInventory;
+    sealed record TransferReceipt(string Destination,long Revision,string Author,(string Source,string Destination)[] Members,RevisionTarget[] OldEdges,RevisionTarget[] NewEdges);
+    // Explicit two-member closure. Both newly authored declarations must
+    // be known, with unchanged scope and exact tracked edges. No implicit
+    // movement of an arbitrary descendant or public CLR type.
+    public string? TransferChild(RevisionTarget target)
+    {
+        if(Marker(target) is not {Kind:"category"} marker||!marker.Name.Contains('/'))return null;
+        var parts=target.FieldId[Prefix.Length..].Split(':');
+        return parts.Length==4?parts[3]:null;
+    }
+    (string Source,string Destination)[] TransferMembers(RevisionTarget target)
+    {
+        if(Transfer(target) is not { } root)return [];
+        return TransferChild(target) is { } child?[root,(Id(child),PackPaths.Namespace(root.Destination)+"::"+child)]:[root];
+    }
+    bool TransferNode(string id)=>nodes.TryGetValue(id,out var node)&&!node.Existing&&Present(id)&&FolderOf(id)==""&&ParentOf(id)==""&&
+        folderChildren.GetValueOrDefault(id)==0&&parentChildren.GetValueOrDefault(id)==0;
+    RevisionTarget[]? TransferGroupEdges(RevisionTarget target)
+    {
+        var pairs=TransferMembers(target);
+        if(pairs.Length!=2||pairs.Any(pair=>!TransferNode(pair.Source)||!TransferProof(pair.Source)||!TransferProof(pair.Destination)||transferredIds.Contains(pair.Source))||
+            nodes[pairs[0].Source].Kind!="category"||nodes[pairs[1].Source].Kind!="concept"||
+            !(containments.GetValueOrDefault(pairs[0].Source)??[]).SetEquals([pairs[1].Source])||
+            (containments.GetValueOrDefault(pairs[1].Source)?.Count??0)!=0)return null;
+        var members=pairs.Select(pair=>pair.Source).ToHashSet(StringComparer.Ordinal);
+        var edges=members.SelectMany(id=>incident.GetValueOrDefault(id)??[]).Distinct().OrderBy(edge=>edge.ObjectId,StringComparer.Ordinal).ThenBy(edge=>edge.FieldId,StringComparer.Ordinal).ToArray();
+        return edges.Length<=12&&edges.All(edge=>CanEditRelation(edge)&&originalRelations.GetValueOrDefault(edge)==0&&members.Contains(RelationDestination(edge))&&
+            (members.Contains(edge.ObjectId)||RelationKind(edge)=="use"&&RootOwned(edge.ObjectId)))?edges:null;
+    }
+    RevisionTarget[]? TransferPlanEdges(RevisionTarget target)=>TransferChild(target) is not null?TransferGroupEdges(target):
+        Transfer(target) is { } pair?TransferEdges(pair.Source):null;
+    static RevisionTarget RemapEdge(RevisionTarget edge,(string Source,string Destination)[] pairs)
+    {
+        string Map(string id)=>pairs.FirstOrDefault(pair=>pair.Source==id).Destination??id;
+        return RelationTarget(Map(edge.ObjectId),RelationKind(edge),Map(RelationDestination(edge)));
+    }
+    // The admitted pack dependency points from ProjectPack to the managed
+    // pack. Only existing inbound native use edges can be retargeted here.
+    // No reverse dependency, containment/classification or code migration.
+    RevisionTarget[]? TransferEdges(string id)
+    {
+        if(!nodes.TryGetValue(id,out var node)||node.Existing||!Present(id)||FolderOf(id)!=""||ParentOf(id)!=""||
+            folderChildren.GetValueOrDefault(id)!=0||parentChildren.GetValueOrDefault(id)!=0)return null;
+        var edges=(incident.GetValueOrDefault(id)??[]).OrderBy(edge=>edge.ObjectId,StringComparer.Ordinal).ThenBy(edge=>edge.FieldId,StringComparer.Ordinal).ToArray();
+        return edges.Length<=16&&edges.All(edge=>RelationKind(edge)=="use"&&edge.ObjectId!=id&&RootOwned(edge.ObjectId)&&
+            RelationDestination(edge)==id&&CanEditRelation(edge)&&originalRelations.GetValueOrDefault(edge)==0)?edges:null;
+    }
+    readonly Dictionary<string,TransferReceipt> transfers=new(StringComparer.Ordinal);
+    readonly HashSet<string> transferredIds=new(StringComparer.Ordinal);
+    bool TransferProof(string id)=>transferInventory&&transferProof?.Allows(id)==true;
+    public bool TransferUndoAvailable(string id)=>transfers.ContainsKey(id);
+    public (string Source,string Destination)? Transfer(RevisionTarget target)
+    {
+        if(Marker(target) is not { } marker)return null;
+        var parts=target.FieldId[Prefix.Length..].Split(':');
+        if(parts.Length is not (3 or 4)||!marker.Name.Contains('/'))return null;
+        return (Id(parts[2]),Id(marker.Name));
+    }
+    public bool CanTransfer(RevisionTarget target)=>Transfer(target) is { } pair&&
+        !liveDestinations.Contains(PackPaths.Namespace(pair.Destination))&&TransferProof(pair.Source)&&TransferProof(pair.Destination)&&!transferredIds.Contains(pair.Source)&&
+        TransferPlanEdges(target) is not null&&nodes[pair.Source].Kind==Marker(target)!.Value.Kind;
+    public RevisionTarget[] TransferAffected(RevisionTarget target)=>Transfer(target) is { } pair?
+        [..TransferMembers(target).SelectMany(member=>new RevisionTarget[]{new(member.Source,Presence),new(member.Source,Description),new(member.Destination,Description),new(member.Destination,Presence)}),
+         ..(TransferPlanEdges(target)??[]).SelectMany(edge=>new[]{edge,RemapEdge(edge,TransferMembers(target))})]:[];
+    public string[] TransferChoices(Func<string,bool> visible)=>!transferInventory?[]:nodes.Keys.Where(id=>RootOwned(id)&&visible(id)&&
+        TransferProof(id)&&TransferEdges(id) is not null&&!transferredIds.Contains(id)).Order(StringComparer.Ordinal).ToArray();
+    public (RevisionTarget[] Targets,bool[] Values,long Revision,string Author)? TransferInverse(string id,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(!transfers.TryGetValue(id,out var receipt))return null;
+        var sources=receipt.Members.Select(member=>member.Source).ToHashSet(StringComparer.Ordinal);
+        if(receipt.Members.Any(member=>!TransferProof(member.Source)||!TransferProof(member.Destination)||!Present(member.Destination)||Present(member.Source)||
+            FolderOf(member.Destination)!=""||ParentOf(member.Destination)!=""||folderChildren.GetValueOrDefault(member.Destination)!=0||parentChildren.GetValueOrDefault(member.Destination)!=0||
+            get(new(member.Destination,Description))?.Version!=1||
+            !(incident.GetValueOrDefault(member.Destination)??[]).SetEquals(receipt.NewEdges.Where(edge=>edge.ObjectId==member.Destination||RelationDestination(edge)==member.Destination)))||
+            receipt.OldEdges.Any(edge=>(!sources.Contains(edge.ObjectId)&&!Present(edge.ObjectId))||get(edge)?.Value.ValueKind!=JsonValueKind.False)||
+            receipt.NewEdges.Any(edge=>get(edge)?.Version!=1||get(edge)?.Value.ValueKind!=JsonValueKind.True))return null;
+        return ([..receipt.Members.SelectMany(member=>new RevisionTarget[]{new(member.Destination,Presence),new(member.Source,Presence)}),..receipt.NewEdges,..receipt.OldEdges],
+            [..receipt.Members.SelectMany(_=>new[]{false,true}),..receipt.NewEdges.Select(_=>false),..receipt.OldEdges.Select(_=>true)],receipt.Revision,receipt.Author);
+    }
     bool Present(string id)=>!retired.Contains(id);
     public bool Retired(string id)=>retired.Contains(id);
     public bool GroupedRetired(string id)=>bundles.ContainsKey(id);
-    public bool CanRetirePotential(string id)=>closedRemovalProof&&(nodes.ContainsKey(id)&&!blockedRemoval.Contains(id)||NativeMember(id));
+    public bool CanRetirePotential(string id)=>!transferredIds.Contains(id)&&closedRemovalProof&&(nodes.ContainsKey(id)&&!blockedRemoval.Contains(id)||NativeMember(id));
     public bool CanRetireNow(string id)=>CanRetirePotential(id)&&FolderOf(id)==""&&
         relationCounts.GetValueOrDefault(id)==0&&folderChildren.GetValueOrDefault(id)==0&&
         ParentOf(id)==""&&parentChildren.GetValueOrDefault(id)==0;
@@ -88,19 +181,21 @@ internal sealed class SemanticDeclarationCreation
     public static bool GroupShape(IEnumerable<RevisionTarget> targets)
     {
         var items=targets.ToArray();
-        return items.Length>=2&&items[0].FieldId==Presence&&items.Count(t=>t.FieldId==Presence)>=2&&
+        return items.Length>=2&&items.All(TypedPackTransfer.IsTarget)||items.Length>=2&&items[0].FieldId==Presence&&items.Count(t=>t.FieldId==Presence)>=2&&
             (items.All(t=>t.FieldId==Presence)||items.Length>=3&&items.Any(IsRelation));
     }
     public (RevisionTarget[] Targets,bool Restore,long? UndoRevision,string? Author)? BundlePlan(string root)
     {
         if(!closedRemovalProof||!NativeRoot(root)&&(!nodes.TryGetValue(root,out var node)||node.Kind!="category"))return null;
         if(bundles.TryGetValue(root,out var bundle))
-            return bundle.Root==root&&bundle.Targets.Where(t=>t.FieldId==Presence).All(t=>!Present(t.ObjectId)&&CanRetirePotential(t.ObjectId))?
+            return bundle.Root==root&&bundle.Targets.Where(t=>t.FieldId==Presence).All(t=>!Present(t.ObjectId)&&CanRetirePotential(t.ObjectId))&&
+                (nativeViews?.GroupValid(bundle.Targets.Where(t=>t.FieldId==Presence).Select(t=>t.ObjectId).ToHashSet(StringComparer.Ordinal),true)??true)?
                 (bundle.Targets,true,bundle.Revision,bundle.Author):null;
         if(!Present(root))return null;
         if(nativeGroups.TryGetValue(root,out var native))
         {
-            if(native.Any(id=>!Present(id)||individuallyRetired.Contains(id)||objectCreation?.Lifetime?.HasIncoming(id)==true||nativeViews?.HasActiveBinding(id)==true))return null;
+            if(native.Any(id=>!Present(id)||individuallyRetired.Contains(id)||objectCreation?.Lifetime?.HasIncoming(id)==true||nativeViews?.ActiveBindingsFor(id).Any(view=>!native.Contains(view,StringComparer.Ordinal))==true)||
+                nativeViews?.GroupValid(native.ToHashSet(StringComparer.Ordinal),false)==false)return null;
             // Group members are exact admitted declarations, not arbitrary
             // dependency traversal during Save. Values stay in the same
             // journal targets, inaccessible to mutation until restoration.
@@ -121,17 +216,70 @@ internal sealed class SemanticDeclarationCreation
             .Concat(edges.OrderBy(t=>t.ObjectId,StringComparer.Ordinal).ThenBy(t=>t.FieldId,StringComparer.Ordinal)).ToArray();
         return (targets,false,null,null);
     }
+    // Explicit bounded union of independently proven, disjoint native bundles.
+    // No arbitrary references are inferred and no Save performs a source scan.
+    public (RevisionTarget[] Targets,bool Restore,long? UndoRevision,string? Author)? CombinedBundle(string root,string additional)
+    {
+        var roots=additional.Split(',',StringSplitOptions.None).Prepend(root).ToArray();
+        if(roots.Length is <2 or >4||roots.Distinct(StringComparer.Ordinal).Count()!=roots.Length)return null;
+        var targets=new List<RevisionTarget>();var seen=new HashSet<RevisionTarget>();
+        foreach(string id in roots)
+        {
+            if(!NativeRoot(id)||BundlePlan(id) is not {Restore:false} plan||targets.Count+plan.Targets.Length>64||
+                plan.Targets.Any(target=>!seen.Add(target)))return null;
+            targets.AddRange(plan.Targets);
+        }
+        return (targets.ToArray(),false,null,null);
+    }
+    public string? AdditionalRoots(RevisionTarget[] targets)
+    {
+        if(targets.Length<2||BundlePlan(targets[0].ObjectId) is not {Restore:false} first||
+            first.Targets.Length>=targets.Length||!first.Targets.SequenceEqual(targets.Take(first.Targets.Length)))return null;
+        var roots=new List<string>();int offset=first.Targets.Length;
+        while(offset<targets.Length&&roots.Count<3)
+        {
+            string root=targets[offset].ObjectId;
+            if(BundlePlan(root) is not {Restore:false} next||!next.Targets.SequenceEqual(targets.Skip(offset).Take(next.Targets.Length)))return null;
+            roots.Add(root);offset+=next.Targets.Length;
+        }
+        return offset==targets.Length?string.Join(",",roots):null;
+    }
+    (RevisionTarget[] Targets,bool Restore,long? UndoRevision,string? Author)? BundleForTargets(RevisionTarget[] targets)
+    {
+        if(targets.Length<2||BundlePlan(targets[0].ObjectId) is not { } first)return null;
+        if(first.Targets.SequenceEqual(targets))return first;
+        return AdditionalRoots(targets) is { } additional&&CombinedBundle(targets[0].ObjectId,additional) is { } exact&&exact.Targets.SequenceEqual(targets)?exact:null;
+    }
     // Shape allowance for journal's per-target check only. The exact
     // aggregate validator below remains mandatory for single and group
     // frames; normal interactive ValidMetadata is never weakened.
     public bool JournalGroupShape(RevisionTarget target,JsonElement value)=>
-        value.ValueKind is JsonValueKind.True or JsonValueKind.False&&
-        (target.FieldId==Presence&&CanRetirePotential(target.ObjectId)||IsRelation(target)&&closedRemovalProof&&nodes.ContainsKey(target.ObjectId)&&nodes.ContainsKey(RelationDestination(target)));
+        CopyShape(target,value)||TypedTransfer?.Shape(target,value)==true||value.ValueKind is JsonValueKind.True or JsonValueKind.False&&
+        (target.FieldId==Presence&&(CanRetirePotential(target.ObjectId)||transferredIds.Contains(target.ObjectId)||TransferProof(target.ObjectId)&&nodes.ContainsKey(target.ObjectId))||IsRelation(target)&&(closedRemovalProof&&nodes.ContainsKey(target.ObjectId)&&nodes.ContainsKey(RelationDestination(target))||
+            transferInventory&&(RelationKind(target)=="use"&&RootOwned(target.ObjectId)&&HasRelationPanel(target.ObjectId)&&
+            (RootOwned(RelationDestination(target))||managedDestinations.ContainsKey(PackPaths.Namespace(RelationDestination(target))))||
+            managedDestinations.ContainsKey(PackPaths.Namespace(target.ObjectId))&&PackPaths.Namespace(target.ObjectId)==PackPaths.Namespace(RelationDestination(target))&&
+            TransferProof(target.ObjectId)&&TransferProof(RelationDestination(target))&&Local(target) is not null&&Local(new(RelationDestination(target),Claim)) is not null||
+            RootOwned(target.ObjectId)&&RootOwned(RelationDestination(target))&&HasRelationPanel(target.ObjectId)&&HasRelationPanel(RelationDestination(target)))));
     public bool ValidateGroup(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
-        if(commit.WorkerOrigin is not null||!GroupShape(commit.Changes.Select(change=>change.Target))||
-            BundlePlan(commit.Changes[0].Target.ObjectId) is not { } plan||plan.Restore&&commit.Author!=plan.Author||
+        if(commit.Changes[0].Target.FieldId==Presence&&transfers.ContainsKey(commit.Changes[0].Target.ObjectId))
+        {
+            var inverse=TransferInverse(commit.Changes[0].Target.ObjectId,key=>state.GetValueOrDefault(key));
+            return commit.WorkerOrigin is null&&inverse is { } moved&&commit.Author==moved.Author&&commit.Changes.Length==moved.Targets.Length&&
+                commit.Changes.Select(change=>change.Target).SequenceEqual(moved.Targets)&&commit.Changes.Zip(moved.Values).All(pair=>
+                    pair.First.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&pair.First.Value.GetBoolean()==pair.Second&&
+                    pair.First.BaseVersion==(state.GetValueOrDefault(pair.First.Target)?.Version??0));
+        }
+        if(!GroupShape(commit.Changes.Select(change=>change.Target))||
+            BundleForTargets(commit.Changes.Select(change=>change.Target).ToArray()) is not { } plan||plan.Restore&&commit.Author!=plan.Author||
             !plan.Targets.SequenceEqual(commit.Changes.Select(change=>change.Target)))return false;
+        // The only reviewed group extension is a complete, bounded
+        // removal using the same native closure proof. A restore remains
+        // the explicit human group Undo; transfers stay excluded above.
+        if(commit.WorkerOrigin is { } origin&&(!ReviewedMcp(origin)||plan.Restore||commit.Changes.Length>8||
+            BundlePlan(commit.Changes[0].Target.ObjectId) is not {Restore:false} single||
+            !single.Targets.SequenceEqual(plan.Targets)))return false;
         return commit.Changes.All(change=>change.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&change.Value.GetBoolean()==plan.Restore&&
             (state.TryGetValue(change.Target,out var prior)?prior.Version==change.BaseVersion&&prior.Value.ValueKind is JsonValueKind.True or JsonValueKind.False&&prior.Value.GetBoolean()!=plan.Restore:
                 !plan.Restore&&change.Target.FieldId==Presence&&change.BaseVersion==0&&
@@ -139,6 +287,7 @@ internal sealed class SemanticDeclarationCreation
     }
     public bool Overlaps(RevisionTarget left,RevisionTarget right)
     {
+        if(TypedPackTransfer.IsTarget(left)||TypedPackTransfer.IsTarget(right))return left.ObjectId==right.ObjectId;
         if(left.FieldId==Presence&&NativeMember(left.ObjectId))
         {
             if(left.ObjectId==right.ObjectId)return true;
@@ -174,6 +323,28 @@ internal sealed class SemanticDeclarationCreation
         string prefix=directory.Length==0?"":directory+"/";
         var result=new SemanticDeclarationCreation(project.Namespace,anchor,project.Elements.Keys,inputs.Files.Keys.Where(path=>path.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
             .Select(path=>path[prefix.Length..].Split('/')[0]));
+        if(objects!=null)objects.CopySemantics=result;
+        var managed=ManagedPackScope.Admit(inputs);
+        if(managed is not null&&selection.ManagedAuthoring)
+        {
+            // Both paths come from the exact registered captured manifests,
+            // never from a requested destination path.
+            string virtualRoot=Path.Combine(Path.GetTempPath(),"confectory-managed-semantic-path");
+            string rootDirectory=Path.Combine(virtualRoot,directory);
+            var manifests=inputs.CatalogManifests().ToArray();
+            foreach(var (pack,path) in manifests.Where(row=>managed.Owns(row.Manifest.Namespace+"::Pack")))
+            {
+                string ownerDirectory=DeclarationInventory.DirectoryPart(path).Replace('\\','/');
+                if(manifests.Count(item=>string.Equals(DeclarationInventory.DirectoryPart(item.Path).Replace('\\','/'),ownerDirectory,StringComparison.OrdinalIgnoreCase))!=1)
+                    continue; // no separate filename reservation domain
+
+                string ownerPrefix=ownerDirectory.Length==0?"":ownerDirectory+"/";
+                string relative=Path.GetRelativePath(rootDirectory,Path.Combine(virtualRoot,path));
+                result.managedDestinations.Add(pack.Namespace,new(relative,pack.Elements.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase),
+                    inputs.Files.Keys.Where(file=>file.StartsWith(ownerPrefix,StringComparison.OrdinalIgnoreCase))
+                        .Select(file=>file[ownerPrefix.Length..].Split('/')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+            }
+        }
         foreach(var locator in project.Elements.Values.Where(locator=>Kind(locator.Kind)))
         {
             var declaration=inputs.CatalogDeclaration(selection.Project,locator);
@@ -199,7 +370,7 @@ internal sealed class SemanticDeclarationCreation
         // adjacency starts empty and is indexed by confirmed creation;
         // no edge to an old nonsemantic declaration can be authored here.
         // Avoid walking unrelated declarations in this common project.
-        if(result.nodes.Count==0&&selection.ObjectSchema!=ObjectCreationSpec.DataScope)return result;
+        if(result.nodes.Count==0&&selection.ObjectSchema!=ObjectCreationSpec.DataScope&&result.managedDestinations.Count==0)return result;
         var admitted=new List<Element>();
         foreach(var (manifest,path) in inputs.CatalogManifests())
         foreach(var locator in manifest.Elements.Values)
@@ -215,7 +386,7 @@ internal sealed class SemanticDeclarationCreation
         // to a Category/Concept. Keep schema uses and the shared schema
         // evolution ownership proof untouched; no closed-removal profile
         // or module/provider-bearing object is admitted to this extension.
-        if(integrated&&objects?.RemovalProof!=true)
+        if(integrated&&objects?.RemovalProof!=true&&result.nodes.Count!=0)
         {
             var inherited=admitted.Select(element=>element.Parent).OfType<string>().ToHashSet(StringComparer.Ordinal);
             foreach(var element in admitted.Where(element=>element.Kind=="object"&&PackPaths.Namespace(element.Id)==project.Namespace&&
@@ -234,12 +405,16 @@ internal sealed class SemanticDeclarationCreation
             result.originalRelations[target]=result.originalRelations.GetValueOrDefault(target)+1;
             if(result.activeRelations.Add(target))result.CountRelation(target,1);
         }
+        foreach(var element in admitted)result.IndexCopySource(element);
         // Existing closed-body proof is necessary, not sufficient: unknown
         // metadata might denote an element. Only the native editor group and
         // folder keys on local semantic declarations are understood here.
+        if(result.managedDestinations.Count!=0){result.transferProof=new ClosedContractProof(inputs);result.TypedTransfer=TypedPackTransfer.Admit(inputs,result.transferProof,objects);}
+        result.transferInventory=result.managedDestinations.Count!=0&&result.transferProof?.Enabled==true&&admitted.All(element=>
+            element.Values.All(pair=>Kind(element.Kind)&&pair.Key is "editorBrowserGroup" or "editorFolder"&&pair.Value.Value.ValueKind==JsonValueKind.String));
         result.closedRemovalProof=objects?.RemovalProof==true&&admitted.All(element=>
-            element.Values.All(pair=>result.nodes.ContainsKey(element.Id)&&pair.Key is "editorBrowserGroup" or "editorFolder"&&
-                pair.Value.Value.ValueKind==JsonValueKind.String));
+            (NativeProjectView.ClosedPresentation(element)||element.Values.All(pair=>result.nodes.ContainsKey(element.Id)&&pair.Key is "editorBrowserGroup" or "editorFolder"&&
+                pair.Value.Value.ValueKind==JsonValueKind.String)));
         if(result.closedRemovalProof)
             foreach(var (id,node) in result.existing)
             {
@@ -284,7 +459,9 @@ internal sealed class SemanticDeclarationCreation
             // only. Any reference/contract elsewhere vetoes the bundle.
             if(!NoExtraEdges(root)||root.Uses.Count!=0||root.Provides.Count!=0||
                 consumers.Any(id=>!NoExtraEdges(inventory[id])||inventory[id].Provides.Count!=0))continue;
-            Add(schema,consumers);
+            var views=declarations.Where(view=>Local(view)&&NativeProjectView.ClosedPresentation(view)&&
+                consumers.Contains(view.Uses.Single().Id,StringComparer.Ordinal)).Select(view=>view.Id);
+            Add(schema,consumers.Concat(views));
         }
         foreach(var function in declarations.Where(e=>e.Kind=="function"&&Local(e)&&NoExtraEdges(e)&&e.Uses.Count==0&&e.Provides.Count==1))
         {
@@ -322,12 +499,12 @@ internal sealed class SemanticDeclarationCreation
                 .Select(target=>new TargetProjectField(target.FieldId,"bool",true,JsonSerializer.SerializeToElement(true))).ToArray());
     }
     public string[] FolderChoices(string id,Func<string,bool> visible)=>nodes.TryGetValue(id,out var node)&&node.Group is not null?
-        nodes.Where(pair=>Present(pair.Key)&&pair.Value.Kind=="category"&&pair.Value.Group==node.Group&&pair.Key!=id&&visible(pair.Key))
+        nodes.Where(pair=>RootOwned(pair.Key)&&Present(pair.Key)&&pair.Value.Kind=="category"&&pair.Value.Group==node.Group&&pair.Key!=id&&visible(pair.Key))
             .Select(pair=>pair.Key).Order(StringComparer.Ordinal).Prepend("").ToArray():[];
     public string FolderOf(string id)=>currentFolders.GetValueOrDefault(id,"");
     bool CanMove(string id,string destination)
     {
-        if(!Present(id)||!nodes.TryGetValue(id,out var node)||node.Group is null||node.Folder is null)return false;
+        if(!RootOwned(id)||destination.Length!=0&&!RootOwned(destination)||!Present(id)||!nodes.TryGetValue(id,out var node)||node.Group is null||node.Folder is null)return false;
         // A classification edge has no inheritance meaning. A chain must
         // remain local, same-group, category-only and acyclic; unknown
         // existing metadata is not silently repaired.
@@ -341,7 +518,7 @@ internal sealed class SemanticDeclarationCreation
         }
         return true;
     }
-    public bool HasRelationPanel(string id)=>nodes.ContainsKey(id)||relationObjects.Contains(id);
+    public bool HasRelationPanel(string id)=>RootOwned(id)&&(nodes.ContainsKey(id)||relationObjects.Contains(id));
     string? RelationElementKind(string id)=>nodes.TryGetValue(id,out var node)?node.Kind:relationObjects.Contains(id)?"object":null;
     bool RelationPair(string source,string destination)=>HasRelationPanel(source)&&HasRelationPanel(destination)&&
         (nodes.ContainsKey(source)||nodes.ContainsKey(destination));
@@ -370,17 +547,17 @@ internal sealed class SemanticDeclarationCreation
         var seen=new HashSet<string>(StringComparer.Ordinal);
         while(id.Length!=0)
         {
-            if(!seen.Add(id)||!Present(id)||!nodes.TryGetValue(id,out var node)||node.Kind!=kind||
+            if(!RootOwned(id)||!seen.Add(id)||!Present(id)||!nodes.TryGetValue(id,out var node)||node.Kind!=kind||
                 !plainInheritance.Contains(id)||outgoingRelations.GetValueOrDefault(id)!=0)return false;
             id=ParentOf(id);
         }
         return true;
     }
-    public bool CanEditParent(string id)=>nodes.TryGetValue(id,out var node)&&PlainChain(id,node.Kind);
+    public bool CanEditParent(string id)=>RootOwned(id)&&nodes.TryGetValue(id,out var node)&&PlainChain(id,node.Kind);
     bool ValidParent(string id,string parent)=>CanEditParent(id)&&
         (parent.Length==0||PlainChain(parent,nodes[id].Kind)&&CanContain(id,parent));
     public string[] ParentChoices(string id,Func<string,bool> visible)=>nodes.TryGetValue(id,out var node)?
-        nodes.Where(pair=>pair.Key!=id&&pair.Value.Kind==node.Kind&&visible(pair.Key)&&Present(pair.Key))
+        nodes.Where(pair=>RootOwned(pair.Key)&&pair.Key!=id&&pair.Value.Kind==node.Kind&&visible(pair.Key)&&Present(pair.Key))
             .Select(pair=>pair.Key).Order(StringComparer.Ordinal).Prepend("").ToArray():[];
     public string[] VariationChoices(Func<string,bool> visible)=>nodes.Keys.Where(id=>visible(id)&&CanEditParent(id)).Order(StringComparer.Ordinal).ToArray();
     public bool CanCreateParent(RevisionTarget target,JsonElement value)=>target.FieldId==Parent&&
@@ -404,16 +581,35 @@ internal sealed class SemanticDeclarationCreation
     }
     public bool CanCreatePresence(RevisionTarget target,JsonElement value)=>target.FieldId==Presence&&
         nodes.TryGetValue(target.ObjectId,out var node)&&!node.Existing&&ValidMetadata(target,value)&&value.ValueKind==JsonValueKind.False;
-    public bool HasPresence(string id)=>closedRemovalProof&&nodes.ContainsKey(id);
+    public bool HasPresence(string id)=>(closedRemovalProof||transferredIds.Contains(id))&&nodes.ContainsKey(id);
     public bool CanCreateFolder(RevisionTarget target,JsonElement value)=>target.FieldId==Folder&&
         nodes.TryGetValue(target.ObjectId,out var node)&&!node.Existing&&ValidMetadata(target,value)&&value.GetString()!="";
     public bool CanEditFolder(string id)=>nodes.TryGetValue(id,out var node)&&node.Folder is not null&&CanMove(id,FolderOf(id));
     public void ObserveApplied(RevisionCommit commit)
     {
-        bool creating=Marker(commit.Changes[0].Target) is not null;
+        if(TypedTransfer?.Observe(commit)==true)return;
+        bool copying=ObjectCreationSpec.CopyTarget(commit.Changes[0].Target);
+        if(copying&&commit.Changes[0].Value.ValueKind==JsonValueKind.False){RetireCopiedTree(commit);return;}
+        bool creating=copying||Marker(commit.Changes[0].Target) is not null;
+        var transfer=Transfer(commit.Changes[0].Target);
+        bool undoTransfer=commit.Changes[0].Target.FieldId==Presence&&transfers.ContainsKey(commit.Changes[0].Target.ObjectId)&&commit.Changes.Length>=2;
+        if(transfer is { } pair)
+        {
+            var members=TransferMembers(commit.Changes[0].Target);
+            foreach(var member in members){transferredIds.Add(member.Source);transferredIds.Add(member.Destination);}
+            var oldEdges=commit.Changes.Where(change=>IsRelation(change.Target)&&change.Value.ValueKind==JsonValueKind.False).Select(change=>change.Target).ToArray();
+            var newEdges=oldEdges.Select(edge=>RemapEdge(edge,members)).ToArray();
+            transfers.Add(pair.Destination,new(pair.Destination,commit.Revision,commit.Author,members,oldEdges,newEdges));
+        }
+        if(undoTransfer)transfers.Remove(commit.Changes[0].Target.ObjectId);
+        if(transferInventory&&(!creating||copying)&&!undoTransfer&&commit.Changes.Any(change=>!IsMetadata(change.Target)&&
+            !(change.Target.FieldId.Length>0&&char.IsAsciiLetter(change.Target.FieldId[0])&&change.Target.FieldId.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')&&
+              change.Value.ValueKind is JsonValueKind.Number or JsonValueKind.String or JsonValueKind.True or JsonValueKind.False)))
+            transferInventory=false;
+
         if(objectCreation?.IsRetirement(commit.Changes[0].Target,commit.Changes[0].Value,out var singleId,out bool singlePresent)==true)
         {if(singlePresent)individuallyRetired.Remove(singleId);else individuallyRetired.Add(singleId);}
-        if(commit.Changes.Length>=2&&commit.Changes[0].Target.FieldId==Presence&&GroupShape(commit.Changes.Select(change=>change.Target)))
+        if(!undoTransfer&&commit.Changes.Length>=2&&commit.Changes[0].Target.FieldId==Presence&&GroupShape(commit.Changes.Select(change=>change.Target)))
         {
             var presence=commit.Changes.Where(change=>change.Target.FieldId==Presence).ToArray();
             if(commit.Changes[0].Value.GetBoolean())
@@ -451,6 +647,9 @@ internal sealed class SemanticDeclarationCreation
             }
             else if(change.Target.FieldId==Folder)
             {
+                if(copying&&!nodes.ContainsKey(change.Target.ObjectId))generatedDataFolders.Add(change.Target.ObjectId);
+                classified.GetValueOrDefault(FolderOf(change.Target.ObjectId))?.Remove(change.Target.ObjectId);
+                IndexFolder(change.Target.ObjectId,change.Value.GetString()!);
                 ChangeCount(folderChildren,FolderOf(change.Target.ObjectId),-1);
                 currentFolders[change.Target.ObjectId]=change.Value.GetString()!;
                 ChangeCount(folderChildren,FolderOf(change.Target.ObjectId),1);
@@ -468,10 +667,17 @@ internal sealed class SemanticDeclarationCreation
             }
         }
     }
-    string Id(string name)=>projectNamespace+"::"+name;
-    static string FileName(string name)=>"overlay-declaration-"+name+".celem";
-    bool CanName(string? name)=>name is not null&&Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)&&
-        !names.Contains(name)&&!paths.Contains(FileName(name));
+    bool RootOwned(string id)=>PackPaths.Namespace(id)==projectNamespace;
+    string Owner(string name)=>name.Contains('/')?name.Split('/')[0]:projectNamespace;
+    static string NativeName(string name)=>name.Contains('/')?name.Split('/')[^1]:name;
+    string Id(string name)=>Owner(name)+"::"+NativeName(name);
+    static string FileName(string name)=>"overlay-declaration-"+NativeName(name)+".celem";
+    bool CanName(string? name)
+    {
+        if(name is null||name.Count(c=>c=='/')>1||!Regex.IsMatch(NativeName(name),@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant))return false;
+        if(!name.Contains('/'))return !names.Contains(name)&&!paths.Contains(FileName(name));
+        return managedDestinations.TryGetValue(Owner(name),out var destination)&&!destination.Names.Contains(NativeName(name))&&!destination.Paths.Contains(FileName(name));
+    }
     static bool Kind(string? kind)=>kind is "category" or "concept";
     static bool BrowserGroup(string? group)=>group is "concept" or "info" or "feature" or "module";
     static bool DescriptionValue(JsonElement value)=>value.ValueKind==JsonValueKind.String&&value.GetString()!.Length<=1024;
@@ -479,22 +685,50 @@ internal sealed class SemanticDeclarationCreation
     {
         if(target.ObjectId!=Anchor||target.FieldId is not { } field||!field.StartsWith(Prefix,StringComparison.Ordinal))return null;
         var parts=field[Prefix.Length..].Split(':');
-        return parts is [var kind,var name]&&Kind(kind)&&CanName(name)?(kind,name):null;
+        if(parts is [var kind,var name]&&Kind(kind)&&CanName(name))return (kind,name);
+        // One explicit native containment bundle: fresh ProjectPack
+        // Category and fresh Concept. The two names encode target-only
+        // claim identities; values remain outside preflight.
+        if(parts is ["category",var root,var child]&&!root.Contains('/')&&!child.Contains('/')&&
+            !root.Equals(child,StringComparison.OrdinalIgnoreCase)&&CanName(root)&&CanName(child))return ("category",root);
+        // Explicit category + concept transfer, both to the same approved
+        // management pack, with their native names retained.
+        if(parts is ["category",var folder,var original,var member]&&folder.Contains('/')&&!original.Contains('/')&&!member.Contains('/')&&
+            NativeName(folder)==original&&!original.Equals(member,StringComparison.OrdinalIgnoreCase)&&CanName(folder)&&CanName(original)&&CanName(member)&&
+            CanName(Owner(folder)+"/"+member))return ("category",folder);
+        // Root to a specifically admitted management pack, same local name.
+        return parts is [var movedKind,var destination,var source]&&Kind(movedKind)&&CanName(destination)&&CanName(source)&&
+            destination.Contains('/')&&!source.Contains('/')&&NativeName(destination)==source?(movedKind,destination):null;
     }
     RevisionTarget Marker(string kind,string name)=>new(Anchor,Prefix+kind+":"+name);
     RevisionTarget ClaimTarget(string name)=>new(Id(name),Claim);
     RevisionTarget DescriptionTarget(string name)=>new(Id(name),Description);
     RevisionTarget GroupTarget(string name)=>new(Id(name),Group);
-    public RevisionTarget[] Claims(RevisionTarget target)=>Marker(target) is { } marker?[ClaimTarget(marker.Name)]:[];
-    string? Local(RevisionTarget target)=>target.ObjectId.StartsWith(projectNamespace+"::",StringComparison.Ordinal)&&
-        CanName(target.ObjectId[(projectNamespace.Length+2)..])?target.ObjectId[(projectNamespace.Length+2)..]:null;
+    public string? BundleChild(RevisionTarget target)
+    {
+        if(Marker(target) is not {Kind:"category"} marker||marker.Name.Contains('/'))return null;
+        var parts=target.FieldId[Prefix.Length..].Split(':');
+        return parts.Length==3?parts[2]:null;
+    }
+    public RevisionTarget[] Claims(RevisionTarget target)=>Marker(target) is { } marker?
+        BundleChild(target) is { } child?[ClaimTarget(marker.Name),ClaimTarget(child)]:
+        TransferChild(target) is { } member?[ClaimTarget(marker.Name),ClaimTarget(Owner(marker.Name)+"/"+member)]:[ClaimTarget(marker.Name)]:[];
+    string? Local(RevisionTarget target)
+    {
+        var parts=target.ObjectId.Split("::",StringSplitOptions.None);
+        if(parts is not [var owner,var name])return null;
+        string marker=owner==projectNamespace?name:owner+"/"+name;
+        return CanName(marker)?marker:null;
+    }
     static bool Shape(JsonElement value,params string[] names)=>value.ValueKind==JsonValueKind.Object&&
         value.EnumerateObject().Select(p=>p.Name).Order(StringComparer.Ordinal).SequenceEqual(names.Order(StringComparer.Ordinal));
     static string Source(Declaration value,string id)=>$"{value.Kind} {id}"+(value.Parent is null?"":" extends "+value.Parent)+$" {{ description {JsonSerializer.Serialize(value.Description)}; "+
         (value.Group is null?"":$"value editorBrowserGroup = {JsonSerializer.Serialize(value.Group)}; ")+"}\n";
     Declaration? Read(string kind,string name,JsonElement value)
     {
-        if((!Shape(value,"description","group")&&!Shape(value,"description","group","parent"))||
+        bool bundle=kind=="category"&&Shape(value,"description","group","childDescription")&&
+            DescriptionValue(value.GetProperty("childDescription"));
+        if((!Shape(value,"description","group")&&!Shape(value,"description","group","parent")&&!bundle)||
             !DescriptionValue(value.GetProperty("description")))return null;
         var group=value.GetProperty("group");
         if(kind=="category"?(group.ValueKind!=JsonValueKind.String||!BrowserGroup(group.GetString())):group.ValueKind!=JsonValueKind.Null)return null;
@@ -513,38 +747,101 @@ internal sealed class SemanticDeclarationCreation
         catch(BuildError){return null;}
         return definition;
     }
-    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,bool> contains)
+    // Exact eight-change recipe using two ordinary declaration plans
+    // plus one native containment. Both endpoints are new, so the
+    // admitted graph cannot contain a backward path or external edge.
+    RevisionChange[]? DeclarationBundle(RevisionTarget target,JsonElement value,Func<RevisionTarget,RevisionValue?> get)
     {
-        if(Marker(target) is not { } marker||contains(target)||contains(ClaimTarget(marker.Name))||
-            contains(new(Id(marker.Name),"$contract"))||Read(marker.Kind,marker.Name,value) is not { } definition||
-            definition.Parent is { } parent&&!PlainChain(parent,definition.Kind))return null;
+        if(BundleChild(target) is not { } child||Marker(target) is not { } marker||get(target) is not null||
+            !Shape(value,"description","group","childDescription")||!DescriptionValue(value.GetProperty("description"))||
+            !DescriptionValue(value.GetProperty("childDescription"))||value.GetProperty("group").ValueKind!=JsonValueKind.String||
+            value.GetProperty("group").GetString()!="concept")return null;
+        var rootValue=JsonSerializer.SerializeToElement(new{description=value.GetProperty("description").GetString(),group="concept"});
+        var childValue=JsonSerializer.SerializeToElement(new{description=value.GetProperty("childDescription").GetString(),group=(string?)null});
+        var root=Plan(Marker("category",marker.Name),rootValue,get);
+        var leaf=Plan(Marker("concept",child),childValue,get);
+        var edge=RelationTarget(Id(marker.Name),"contain",Id(child));
+        if(root is not {Length:4}||leaf is not {Length:3}||get(edge) is not null)return null;
+        return [new(target,0,value),..root.Skip(1),..leaf,new(edge,0,JsonSerializer.SerializeToElement(true))];
+    }
+    public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,RevisionValue?> get)
+    {
+        if(BundleChild(target) is not null)return DeclarationBundle(target,value,get);
+        if(value.ValueKind==JsonValueKind.Object&&value.TryGetProperty("childDescription",out _))return null;
+        if(Transfer(target) is { } pair)
+        {
+            if(!CanTransfer(target)||get(new(pair.Source,Description)) is not { } current)return null;
+            var node=nodes[pair.Source];
+            if(!JsonElement.DeepEquals(value,JsonSerializer.SerializeToElement(new{description=current.Value.GetString(),group=node.Kind=="category"?node.Group:null})))return null;
+        }
+        if(Marker(target) is not { } marker||get(target) is not null||get(ClaimTarget(marker.Name)) is not null||
+            get(new(Id(marker.Name),"$contract")) is not null||Read(marker.Kind,marker.Name,value) is not { } definition||
+            definition.Parent is { } parent&&(Owner(marker.Name)!=projectNamespace||!PlainChain(parent,definition.Kind)))return null;
         var result=new List<RevisionChange>{
             new(target,0,value),new(ClaimTarget(marker.Name),0,JsonSerializer.SerializeToElement("semantic:"+marker.Kind)),
             new(DescriptionTarget(marker.Name),0,JsonSerializer.SerializeToElement(definition.Description))};
         if(definition.Group is { } group)result.Add(new(GroupTarget(marker.Name),0,JsonSerializer.SerializeToElement(group)));
         if(definition.Parent is { } chosenParent)result.Add(new(new(Id(marker.Name),Parent),0,Text(chosenParent)));
+        if(Transfer(target) is { } moved)
+        {
+            var members=TransferMembers(target);
+            if(TransferChild(target) is { } child)
+            {
+                if(get(new(Id(child),Description)) is not { } childDescription)return null;
+                string name=Owner(Marker(target)!.Value.Name)+"/"+child;
+                var childValue=JsonSerializer.SerializeToElement(new{description=childDescription.Value.GetString(),group=(string?)null});
+                if(Plan(Marker("concept",name),childValue,get) is not {Length:3} childPlan)return null;
+                result.AddRange(childPlan);
+            }
+            foreach(var member in members)
+                result.Add(new(new(member.Source,Presence),get(new(member.Source,Presence))?.Version??0,JsonSerializer.SerializeToElement(false)));
+            foreach(var edge in TransferPlanEdges(target)!)
+            {
+                var next=RemapEdge(edge,members);
+                if(get(edge) is not { } prior||prior.Value.ValueKind!=JsonValueKind.True||get(next) is not null)return null;
+                result.Add(new(edge,prior.Version,JsonSerializer.SerializeToElement(false)));
+                result.Add(new(next,0,JsonSerializer.SerializeToElement(true)));
+            }
+        }
         return result.ToArray();
     }
+    // Shape only; aggregate ValidateCreation must prove the complete
+    // fresh-endpoint bundle. Ordinary missing-endpoint relation commits
+    // still fail their existing exact native relation validator.
+    bool FreshBundleEdge(RevisionTarget target,JsonElement value)=>IsRelation(target)&&RelationKind(target)=="contain"&&
+        value.ValueKind==JsonValueKind.True&&target.ObjectId!=RelationDestination(target)&&RootOwned(target.ObjectId)&&
+        RootOwned(RelationDestination(target))&&!nodes.ContainsKey(target.ObjectId)&&!nodes.ContainsKey(RelationDestination(target))&&
+        Local(target) is not null&&Local(new(RelationDestination(target),Claim)) is not null;
     public bool CanInitialize(RevisionTarget target,JsonElement value)=>
-        CanCreateFolder(target,value)||CanCreateRelation(target,value)||CanCreatePresence(target,value)||CanCreateParent(target,value)|| (Marker(target) is { } marker?Read(marker.Kind,marker.Name,value) is not null:
+        CanCreateFolder(target,value)||CanCreateRelation(target,value)||FreshBundleEdge(target,value)||CanCreatePresence(target,value)||CanCreateParent(target,value)|| (Marker(target) is { } marker?Read(marker.Kind,marker.Name,value) is not null:
         Local(target) is not null&&(target.FieldId==Claim&&value.ValueKind==JsonValueKind.String&&value.GetString() is "semantic:category" or "semantic:concept"||
             target.FieldId==Description&&DescriptionValue(value)||target.FieldId==Parent&&value.ValueKind==JsonValueKind.String&&value.GetString() is {Length:>0 and <=256}||
             target.FieldId==Group&&value.ValueKind==JsonValueKind.String&&BrowserGroup(value.GetString())));
     public bool ValidField(RevisionTarget target,JsonElement value)=>ValidMetadata(target,value);
+    static bool ReviewedMcp(RevisionWorkerOrigin origin)=>origin.Helper=="local-mcp"&&origin.Task=="mcp-"+origin.Worker&&
+        origin.Dependencies is null&&origin.Projection is null;
     public bool ValidateCreation(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         var markers=commit.Changes.Where(change=>Marker(change.Target) is not null).ToArray();
-        return markers is [var marker]&&Plan(marker.Target,marker.Value,state.ContainsKey) is { } expected&&expected.Length==commit.Changes.Length&&
+        if(markers.Length==0)return false;
+        var marker=markers[0];
+        bool bundle=BundleChild(marker.Target) is not null;
+        bool transferGroup=TransferChild(marker.Target) is not null;
+        if(transferGroup?(markers.Length!=2||commit.WorkerOrigin is not null):
+            bundle?(markers.Length!=2||commit.WorkerOrigin is null||!ReviewedMcp(commit.WorkerOrigin)):
+            (markers.Length!=1||commit.WorkerOrigin is not null&&(!ReviewedMcp(commit.WorkerOrigin)||
+                Transfer(marker.Target) is not null||Marker(marker.Target) is not { } reviewed||reviewed.Name.Contains('/'))))return false;
+        return Plan(marker.Target,marker.Value,key=>state.GetValueOrDefault(key)) is { } expected&&expected.Length==commit.Changes.Length&&
             expected.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
     }
-    public IEnumerable<Declaration> Created(RevisionJournal journal)=>journal.Targets(Anchor).Where(target=>Marker(target) is not null)
+    public IEnumerable<Declaration> Created(RevisionJournal journal)=>journal.Targets(Anchor).Where(target=>Marker(target) is {} m&&!undoneCopies.Contains(Id(m.Name)))
         .OrderBy(target=>target.FieldId,StringComparer.Ordinal).Select(target=>
         {
-            var marker=Marker(target)!.Value;return ReadCreated(marker.Kind,marker.Name,journal);
+            var marker=Marker(target)!.Value;return ReadCreated(marker.Kind,marker.Name,journal,target);
         });
-    public Declaration ReadCreated(string kind,string name,RevisionJournal journal)
+    public Declaration ReadCreated(string kind,string name,RevisionJournal journal,RevisionTarget? receipt=null)
     {
-        var initial=Read(kind,name,journal.Get(Marker(kind,name)).Value)!;
+        var initial=Read(kind,name,journal.Get(receipt??Marker(kind,name)).Value)!;
         var parentTarget=new RevisionTarget(Id(name),Parent);
         string? parent=journal.Contains(parentTarget)?journal.Get(parentTarget).Value.GetString():null;
         return initial with{Description=journal.Get(DescriptionTarget(name)).Value.GetString()!,Parent=string.IsNullOrEmpty(parent)?null:parent};
@@ -571,6 +868,8 @@ internal sealed class SemanticDeclarationCreation
             var id=Id(item.Name);if(Absent(id,journal))continue;var target=new RevisionTarget(id,Folder);
             if(journal.Contains(target))edits.Add(new(id,Folder,journal.Get(target).Value.GetString()!));
         }
+        foreach(var id in generatedDataFolders.Where(id=>!individuallyRetired.Contains(id)).Order(StringComparer.Ordinal))
+            edits.Add(new(id,Folder,FolderOf(id)));
         foreach(var id in existing.Keys.Concat(relationObjects).Concat(Created(journal).Select(item=>Id(item.Name))).Where(id=>!Absent(id,journal)))
             foreach(var target in journal.Targets(id).Where(IsRelation))
             {
@@ -583,6 +882,14 @@ internal sealed class SemanticDeclarationCreation
     // Parser-validated source and a trivia-aware token walk. Only the
     // requested native literal is replaced, or the exact statement added.
     static readonly Regex MetadataTokens=new(@"//[^\n]*|""(?:[^""\\]|\\.)*""|[A-Za-z_][A-Za-z_0-9]*|[{};=]|[^\s]",RegexOptions.CultureInvariant);
+    public void ApplyManagedMetadata(string manifest,Dictionary<string,byte[]> files,MetadataEdit[] edits)
+    {
+        foreach(var group in edits.GroupBy(edit=>PackPaths.Namespace(edit.Id),StringComparer.Ordinal))
+        {
+            string path=group.Key==projectNamespace?manifest:Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,managedDestinations[group.Key].Manifest));
+            ApplyMetadata(path,files,group.ToArray());
+        }
+    }
     public static void ApplyMetadata(string manifest,Dictionary<string,byte[]> files,MetadataEdit[] edits)
     {
         if(edits.Length==0)return;
@@ -590,7 +897,7 @@ internal sealed class SemanticDeclarationCreation
         foreach(var edit in edits)
         {
             if(PackPaths.Namespace(edit.Id)!=registered.Namespace||!registered.Elements.TryGetValue(edit.Id.Split("::")[1],out var locator)||
-                !(Kind(locator.Kind)||locator.Kind=="object"&&IsRelation(new(edit.Id,edit.Field))||
+                !(Kind(locator.Kind)||locator.Kind=="object"&&(edit.Field==Folder||IsRelation(new(edit.Id,edit.Field)))||
                     locator.Kind=="schema"&&edit.Field==Parent))
                 throw new InvalidDataException("Metadata owner not registered");
             string path=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,locator.Path));
@@ -602,7 +909,19 @@ internal sealed class SemanticDeclarationCreation
             {
                 string relation=RelationKind(relationTarget),destination=RelationDestination(relationTarget);
                 var destName=destination.Split("::")[1];
-                if(PackPaths.Namespace(destination)!=registered.Namespace||!registered.Elements.TryGetValue(destName,out var dest)||
+                var destinationManifest=registered;
+                string destinationNamespace=PackPaths.Namespace(destination);
+                if(destinationNamespace!=registered.Namespace)
+                {
+                    if(relation!="use"||edit.Value!="true"||!registered.Dependencies.ContainsKey(destinationNamespace)||
+                        !registered.Registry.TryGetValue(destinationNamespace,out var registration))
+                        throw new InvalidDataException("Unproved cross-pack relation");
+                    string dependencyPath=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,registration.Path));
+                    if(!files.TryGetValue(dependencyPath,out var dependencyBytes))throw new InvalidDataException("Missing registered relation dependency");
+                    destinationManifest=new Parser(LegacyRead.Decode(dependencyBytes),dependencyPath).ParseManifest();
+                    if(destinationManifest.Namespace!=destinationNamespace)throw new InvalidDataException("Relation dependency namespace differs");
+                }
+                if(!destinationManifest.Elements.TryGetValue(destName,out var dest)||
                     !(Kind(dest.Kind)||dest.Kind=="object"&&Kind(locator.Kind))||
                     !(Kind(locator.Kind)||Kind(dest.Kind)))
                     throw new InvalidDataException("Reconstructed relation destination not registered");
@@ -708,7 +1027,16 @@ internal sealed class SemanticDeclarationCreation
     }
     public void Materialize(string manifest,Dictionary<string,byte[]> files,Declaration[] declarations)
     {
-        if(declarations.Length==0)return;
+        foreach(var group in declarations.GroupBy(item=>Owner(item.Name),StringComparer.Ordinal))
+        {
+            string destination=group.Key==projectNamespace?manifest:Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,managedDestinations[group.Key].Manifest));
+            if(!files.ContainsKey(destination)||new Parser(LegacyRead.Decode(files[destination]),destination).ParseManifest().Namespace!=group.Key)
+                throw new InvalidDataException("Approved semantic declaration manifest differs");
+            MaterializeOwner(destination,files,group.ToArray());
+        }
+    }
+    void MaterializeOwner(string manifest,Dictionary<string,byte[]> files,Declaration[] declarations)
+    {
         byte[] prior=files[manifest];string text=LegacyRead.Decode(prior);
         foreach(var item in declarations)
         {
@@ -721,10 +1049,10 @@ internal sealed class SemanticDeclarationCreation
             byte[] bytes=LegacyRead.Encode(source,false);
             using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write))stream.Write(bytes);
             files.Add(path,bytes);
-            text=LegacyDirectDataEdit.InsertStatement(text,$"element {item.Name} {item.Kind} {JsonSerializer.Serialize(FileName(item.Name))};");
+            text=LegacyDirectDataEdit.InsertStatement(text,$"element {NativeName(item.Name)} {item.Kind} {JsonSerializer.Serialize(FileName(item.Name))};");
         }
         var next=new Parser(text,manifest).ParseManifest();
-        if(declarations.Any(item=>!next.Elements.TryGetValue(item.Name,out var locator)||locator.Kind!=item.Kind||locator.Path!=FileName(item.Name)))
+        if(declarations.Any(item=>!next.Elements.TryGetValue(NativeName(item.Name),out var locator)||locator.Kind!=item.Kind||locator.Path!=FileName(item.Name)))
             throw new InvalidDataException("Semantic declaration registration mismatch");
         byte[] edited=LegacyRead.Encode(text,LegacyRead.HasBom(prior));File.WriteAllBytes(manifest,edited);files[manifest]=edited;
     }

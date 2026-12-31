@@ -15,32 +15,18 @@ internal sealed class LocalLanTransport : IDisposable
     internal sealed record Settings([property:JsonRequired]string Address,[property:JsonRequired]int Port,
         [property:JsonRequired]string CertificateFile,string? PasswordEnvironment=null);
     static readonly object PeerKey=new();
-    readonly byte[] mask;
     internal IPAddress Address{get;}
     internal int Port{get;}
     internal X509Certificate2 Certificate{get;}
+    internal string Pin=>Certificate.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
+    internal static string Channel(HttpContext c)=>c.Items[PeerKey] as string??"local";
     internal static bool IsPeer(HttpContext context)=>context.Items.ContainsKey(PeerKey);
-    static bool Private(IPAddress ip)
-    {
-        if(ip.AddressFamily!=AddressFamily.InterNetwork)return false;
-        byte[] b=ip.GetAddressBytes();
-        return b[0]==10||b[0]==172&&b[1] is >=16 and <=31||b[0]==192&&b[1]==168;
-    }
     internal LocalLanTransport(Settings settings,int ownerPort)
     {
         if(settings.Address is null||!IPAddress.TryParse(settings.Address,out var address)||address.ToString()!=settings.Address||
-            !(Private(address)||address.Equals(IPAddress.Loopback))||settings.Port is <1024 or >65535||settings.Port==ownerPort)
+            !SessionEndpoint.Allows("bind",settings.Address,"","")||settings.Port is <1024 or >65535||settings.Port==ownerPort)
             throw new InvalidDataException("Explicit private IPv4 TLS endpoint and distinct port required");
         Address=address;Port=settings.Port;
-        if(address.Equals(IPAddress.Loopback))mask=[255,0,0,0];
-        else
-        {
-            var assigned=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback)
-                .SelectMany(n=>n.GetIPProperties().UnicastAddresses).SingleOrDefault(u=>u.Address.Equals(address));
-            if(assigned?.IPv4Mask is not { } subnet)throw new InvalidDataException("Selected private address is not assigned to an active local interface");
-            mask=subnet.GetAddressBytes();
-            if(mask.All(b=>b==0))throw new InvalidDataException("Concrete local subnet required");
-        }
         if(settings.CertificateFile is null||!Path.IsPathFullyQualified(settings.CertificateFile)||
             settings.PasswordEnvironment is { } variable&&(variable.Length is <1 or >128||variable.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c!='_')))
             throw new InvalidDataException("Host-selected local TLS certificate required");
@@ -52,13 +38,8 @@ internal sealed class LocalLanTransport : IDisposable
         finally{System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);}
         try
         {
-            var san=Certificate.Extensions.OfType<X509SubjectAlternativeNameExtension>().SingleOrDefault();
-            if(!Certificate.HasPrivateKey||san is null||!san.EnumerateIPAddresses().Contains(Address)||
-                DateTime.UtcNow<Certificate.NotBefore.ToUniversalTime()||DateTime.UtcNow>Certificate.NotAfter.ToUniversalTime())
-                throw new InvalidDataException("Current certificate for the selected IP with its private key required");
-            var usage=Certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().SingleOrDefault();
-            if(usage is not null&&!usage.EnhancedKeyUsages.Cast<System.Security.Cryptography.Oid>().Any(oid=>oid.Value=="1.3.6.1.5.5.7.3.1"))
-                throw new InvalidDataException("TLS server certificate required");
+            if(!Certificate.HasPrivateKey||!SessionEndpoint.Allows("certificate",settings.Address,"",Convert.ToBase64String(Certificate.RawData)))
+                throw new InvalidDataException("A current server certificate with IP SAN and private key is required");
         }
         catch{Certificate.Dispose();throw;}
     }
@@ -90,15 +71,9 @@ internal sealed class LocalLanTransport : IDisposable
     {
         if(!context.Request.IsHttps||context.Connection.LocalPort!=Port||!Address.Equals(context.Connection.LocalIpAddress)||
             context.Request.Host.Host!=Address.ToString()||context.Request.Host.Port!=Port||context.Connection.RemoteIpAddress is not { } peer)return false;
-        if(Address.Equals(IPAddress.Loopback))
-        {if(!IPAddress.IsLoopback(peer))return false;}
-        else
-        {
-            if(!Private(peer))return false;
-            byte[] a=Address.GetAddressBytes(),b=peer.GetAddressBytes();
-            for(int i=0;i<4;i++)if((a[i]&mask[i])!=(b[i]&mask[i]))return false;
-        }
-        context.Items[PeerKey]=true;return true;
+        if(!SessionEndpoint.Allows("peer",Address.ToString(),peer.ToString(),"")||
+            DateTime.UtcNow>=Certificate.NotAfter.ToUniversalTime())return false;
+        context.Items[PeerKey]=Pin;return true;
     }
     internal void Configure(Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions options)
         =>options.Listen(Address,Port,listen=>listen.UseHttps(https=>{https.ServerCertificate=Certificate;https.SslProtocols=SslProtocols.Tls12|SslProtocols.Tls13;}));

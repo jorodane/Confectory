@@ -1,19 +1,63 @@
 // Only the current visible, approved native execution owns these transient
 // output projections. No image/audio bytes or playback state are persisted.
 let runOutput=null,stoppingOutput=null;
+// Both Play and the editor preview use a centered, borderless surface.
+// CSS pointer coordinates and getBoundingClientRect share a unit. DPR is
+// deliberately not applied twice. The physical frame remains RGBA pixels.
+function surfaceFit(canvas){
+  let {left,top,width,height}=canvas.getBoundingClientRect();
+  if(!(width>0&&height>0&&canvas.width&&canvas.height))return null;
+  if(getComputedStyle(canvas).objectFit==='contain'){
+    const scale=Math.min(width/canvas.width,height/canvas.height);
+    left+=(width-canvas.width*scale)/2;top+=(height-canvas.height*scale)/2;
+    width=canvas.width*scale;height=canvas.height*scale;
+  }
+  return {left,top,width,height};
+}
+function watchSurfaceFit(state){
+  const canvas=$('run-surface'),status=$('run-fit');
+  if(!status)return;
+  function update(){
+    if(!outputCurrent(state))return;
+    const fit=surfaceFit(canvas);
+    if(!fit||canvas.hidden){status.textContent='';return}
+    const gcd=(x,y)=>y?gcd(y,x%y):x,g=gcd(canvas.width,canvas.height);
+    const text=canvas.width/g+':'+canvas.height/g+' · '+Number((100*fit.width/canvas.width).toFixed(2))+'% · '+
+      Math.round(fit.width)+' × '+Math.round(fit.height)+' CSS px';
+    if(status.textContent!==text)status.textContent=text;
+  }
+  const observer=new ResizeObserver(update);
+  observer.observe(canvas);
+  // A details toggle can change the stage before ResizeObserver delivery.
+  // Measure it in the first paint after the summary's default action.
+  const afterLayout=()=>requestAnimationFrame(update);
+  const details=status.closest('details');
+  details?.querySelector('summary')?.addEventListener('click',afterLayout,{signal:state.abort.signal});
+  details?.addEventListener('toggle',update,{signal:state.abort.signal});
+  window.addEventListener('resize',update,{signal:state.abort.signal});
+  state.updateFit=update;
+  state.abort.signal.addEventListener('abort',()=>{observer.disconnect();status.textContent=''},{once:true});
+}
 function clearRunOutput(){
   const old=runOutput;runOutput=null;
   if(old){old.abort.abort();clearTimeout(old.timer);clearTimeout(old.audioTimer);stopRunAudio(old)}
+  $('run-caption-options').hidden=true;
   const canvas=$('run-surface');canvas.width=0;canvas.height=0;canvas.hidden=true;
   $('run-surface-status').textContent='';$('run-audio-status').textContent='';
   $('run-size-controls').hidden=true;$('run-size-status').textContent='';
   $('run-audio-toggle').disabled=true;$('run-audio-toggle').textContent='Audio Off';
 }
 function stopQueue(state){
+  cancelAnimationFrame(state.captionFrame);state.captionFrame=0;state.captionBlocks=[];
+  $('run-captions').hidden=true;$('run-captions').textContent='';
   for(const source of state.sources){try{source.stop()}catch{}source.disconnect()}
   state.sources.clear();state.next=0;
 }
+function notifyGameAudio(state,active){
+  editors.get(state.project)?.frame?.contentWindow?.postMessage({kind:'home-game-audio',id:state.project,active},location.origin);
+}
 function stopRunAudio(state){
+  if(state.context)notifyGameAudio(state,false);
   state.audioGeneration++;stopQueue(state);
   const context=state.context;state.context=null;state.audioCursor='';
   if(context)context.close().catch(()=>{});
@@ -24,17 +68,27 @@ function syncRunOutput(editor,job){
   const active=job?.kind==='frame'&&job.state==='running'&&job.id!==stoppingOutput&&job.frame?.connected&&!document.hidden&&!outputHidden;
   if(!active){if(runOutput)clearRunOutput();return}
   const key=editor.id+':'+job.id+':'+job.frame.epoch;
-  if(runOutput?.key===key)return;
+  if(runOutput?.key===key){
+    if(job.frame.video&&!runOutput.video){runOutput.video=true;clearTimeout(runOutput.timer)}
+    return;
+  }
   clearRunOutput();
-  const state=runOutput={key,job:job.id,epoch:job.frame.epoch,abort:new AbortController(),timer:null,
-    surfaceCursor:'',audioCursor:'',audioGeneration:0,context:null,sources:new Set(),next:0,
+  const state=runOutput={key,video:!!job.frame.video,project:editor.id,job:job.id,epoch:job.frame.epoch,abort:new AbortController(),timer:null,
+    keyboard:PressInput.keyboardState(),padHeld:new Set(),padHint:"",inputs:[],sending:false,inputWarning:"",surfaceCursor:'',audioCursor:'',audioGeneration:0,context:null,sources:new Set(),captionBlocks:[],next:0,
     samplesScheduled:0,chunksScheduled:0,audioAvailable:false,lastSurface:0,audioProbe:0,surfaceProbe:0,resize:null,resizeSending:false,resizeBasis:null,displayedParts:0};
-  pollRunOutput(state);pollRunAudio(state);
+  // A partial pointer gesture and waiting presses belong only to this focused
+  // output session. An already submitted command can finish, never be replayed.
+  state.cancelInputs=()=>{state.inputs.length=0;state.keyboard.clear();state.resetPad?.();state.cancelTap?.();showHeld(state)};
+  state.abort.signal.addEventListener('abort',state.cancelInputs,{once:true});
+  for(const target of [window,$('run-surface')])target.addEventListener('blur',state.cancelInputs,{signal:state.abort.signal});
+  watchSurfaceFit(state);
+  if(!state.video)pollRunOutput(state);
+  pollRunAudio(state);
 }
 function outputCurrent(state){return runOutput===state&&!state.abort.signal.aborted}
 async function outputPacket(state,kind,cursor){
   const query=new URLSearchParams({job:state.job,epoch:state.epoch,cursor});
-  const response=await fetch('/home/'+kind+'?'+query,{headers:{Authorization:'Bearer '+homeToken},cache:'no-store',signal:state.abort.signal});
+  const response=await fetch(outputApi+'/'+kind+'?'+query,{headers:{Authorization:'Bearer '+homeToken},cache:'no-store',signal:state.abort.signal});
   if(!response.ok)throw Error('Output unavailable '+response.status);
   return response.json();
 }
@@ -68,12 +122,13 @@ function renderRunSize(state,packet){
     (resize.ack!==resize.sequence?' · waiting for actual Present':'');
 }
 function clearSurface(state,reason){
-  state.surfaceCursor='';state.resize=null;state.resizeBasis=null;state.displayedParts=0;
+  state.cancelTap?.();state.tapImage=null;state.surfaceCursor='';state.resize=null;state.resizeBasis=null;state.displayedParts=0;
+  $('run-caption-options').hidden=true;
   const canvas=$('run-surface');canvas.width=0;canvas.height=0;canvas.hidden=true;
-  $('run-size-controls').hidden=true;$('run-surface-status').textContent=reason;
+  state.updateFit?.();$('run-size-controls').hidden=true;$('run-surface-status').textContent=reason;
 }
-async function drawRunSurface(state,packet){
-  if(!outputCurrent(state))return;
+async function drawRunSurface(state,packet,raw){
+  if(!outputCurrent(state)||state.video!==!!raw)return;
   const canvas=$('run-surface'),label=$('run-surface-status');
   if(!packet.available){
     if(packet.reason==='busy'&&performance.now()-state.lastSurface<750)return;
@@ -85,7 +140,10 @@ async function drawRunSurface(state,packet){
      packet.width*packet.height>pixels||packet.format!=='rgba8')throw Error('Surface shape');
   if(!packet.unchanged){
     const total=packet.width*packet.height*4;let bytes;
-    if(packet.encoding==='base64url-parts-v1'){
+    if(raw){
+      if(packet.encoding!=='rgba8-binary-v1'||raw.length!==total)throw Error('Play frame shape');
+      bytes=raw;state.displayedParts=1;
+    }else if(packet.encoding==='base64url-parts-v1'){
       const size=786432,parts=Math.ceil(total/size);
       if(total<=1048576||parts>45||packet.parts!==parts||packet.part!==0||!/^[a-f0-9]{32}$/.test(packet.transfer))throw Error('Surface multipart shape');
       bytes=new Uint8Array(total);
@@ -113,11 +171,14 @@ async function drawRunSurface(state,packet){
       if(packet.encoding!=='base64url'||total>1048576)throw Error('Surface packet shape');
       bytes=await verifiedBytes(packet.pixels,total,packet.sha256);state.displayedParts=1;
     }
-    if(!outputCurrent(state))return;
+    if(!outputCurrent(state)||state.video!==!!raw)return;
+    const changed=canvas.hidden||canvas.width!==packet.width||canvas.height!==packet.height;
     if(canvas.width!==packet.width||canvas.height!==packet.height){canvas.width=packet.width;canvas.height=packet.height}
     canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer,bytes.byteOffset,bytes.byteLength),packet.width,packet.height),0,0);
     canvas.hidden=false;
+    if(changed)state.updateFit?.();
   }else if(state.surfaceCursor!==packet.cursor||canvas.hidden||packet.encoding!=='base64url')throw Error('Unknown unchanged output');
+  state.tapImage={publisher:packet.runtime,layout:packet.inputLayout??null,sha256:packet.sha256,resize:packet.resize?.sequence??0,width:packet.width,height:packet.height};
   state.surfaceCursor=packet.cursor;state.lastSurface=performance.now();
   const rate=packet.renderRate;
   label.textContent=packet.width+' × '+packet.height+' · '+packet.revision+
@@ -131,10 +192,10 @@ $('run-resize').onclick=async()=>{
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<240||height<240||width>observed.max||height>observed.max||width*height>(observed.maxPixels??262144)){
     $('run-size-status').textContent='Size exceeds the observed profile';return;
   }
-  state.resizeSending=true;$('run-resize').disabled=true;
+  state.cancelInputs();state.resizeSending=true;$('run-resize').disabled=true;
   try{
     const command=crypto.randomUUID().replaceAll('-','');
-    const result=await request('/home/surface/resize',{job:state.job,epoch:state.epoch,publisher:observed.publisher,command,sequence:observed.sequence,width,height});
+    const result=await request(outputApi+'/surface/resize',{job:state.job,epoch:state.epoch,publisher:observed.publisher,command,sequence:observed.sequence,width,height});
     if(!outputCurrent(state))return;
     if(!result.accepted||result.command!==command||result.sequence!==observed.sequence+1)throw Error('Size acceptance differs');
     $('run-size-status').textContent='Request accepted · waiting for actual Present';
@@ -143,6 +204,26 @@ $('run-resize').onclick=async()=>{
     // No automatic replay. Wait for a fresh observation before enabling again.
     state.resizeSending=false;state.resize=null;
   }
+};
+// Match the block being heard, not the poll or render frame. The native
+// publisher owns cue order, clipping, speaker label and replacement origin.
+function displayRunCaptions(state){
+  if(!outputCurrent(state)||!state.context)return;
+  const now=state.context.currentTime,queue=state.captionBlocks;
+  while(queue.length&&queue[0].until<=now)queue.shift();
+  const block=queue[0],output=$('run-captions'),mode=$('run-caption-mode').value;
+  let text='';
+  if(block&&now>=block.start&&mode!=='off'){
+    const index=(block.offset+Math.floor((now-block.start)*16000))%block.frames;
+    text=block.lines.filter(c=>(mode==='both'||mode===c.track)&&index>=c.start&&index<c.end).map(c=>c.text).join(' · ');
+  }
+  if(output.textContent!==text)output.textContent=text;
+  output.hidden=!text;
+  state.captionFrame=block?requestAnimationFrame(()=>displayRunCaptions(state)):0;
+}
+$('run-caption-mode').onchange=()=>{
+  if(!runOutput?.context)return;
+  cancelAnimationFrame(runOutput.captionFrame);displayRunCaptions(runOutput);
 };
 async function consumeRunAudio(state,packet,generation){
   if(!outputCurrent(state)||generation!==state.audioGeneration)return;
@@ -159,31 +240,49 @@ async function consumeRunAudio(state,packet,generation){
   for(const chunk of packet.chunks){
     const raw=await verifiedBytes(chunk.pcm,chunk.samples*2,chunk.sha256);
     if(!outputCurrent(state)||generation!==state.audioGeneration||context!==state.context)return;
-    decoded.push([chunk.samples,raw]);
+    // A replacement may share a read with the old clip's tail. Validate
+    // everything, but start only the latest clip in this packet.
+    if(chunk.replace)decoded.length=0;
+    decoded.push([chunk.samples,raw,chunk.start]);
   }
   if(!outputCurrent(state)||generation!==state.audioGeneration||context!==state.context)return;
+  if(packet.chunks.some(chunk=>chunk.replace))stopQueue(state);
   // Drop excessive backlog, never synthesize silence or replay retained data.
   const total=decoded.reduce((n,c)=>n+c[0],0),now=context.currentTime;
   if(total>12000||Math.max(0,state.next-now)+total/16000>.75){
     stopQueue(state);state.audioCursor=packet.cursor;label.textContent='Audio On · backlog skipped';return;
   }
   if(context.state!=='running'){stopRunAudio(state);toggle.textContent='Audio Off';label.textContent='Audio suspended · explicit On required';return}
-  for(const [count,raw] of decoded){
+  for(const [count,raw,position] of decoded){
     const buffer=context.createBuffer(1,count,16000),data=buffer.getChannelData(0),view=new DataView(raw.buffer);
     for(let i=0;i<count;i++)data[i]=view.getInt16(i*2,true)/32768;
     const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);
     state.sources.add(source);source.onended=()=>{state.sources.delete(source);source.disconnect()};
     const start=Math.max(context.currentTime,state.next);source.start(start);state.next=start+count/16000;
+    if(packet.captions){
+      const {origin,frames,lines}=packet.captions;
+      const offset=Number((BigInt(position)-BigInt(origin))%BigInt(frames));
+      state.captionBlocks.push({start,until:state.next,offset,frames,lines});
+      $('run-caption-options').hidden=false;
+      if(!state.captionFrame)displayRunCaptions(state);
+    }
     state.samplesScheduled+=count;state.chunksScheduled++;
   }
   state.audioCursor=packet.cursor;label.textContent='Audio On · '+state.samplesScheduled+' samples';
 }
+// Ask for a fresh frame on commit without overlapping surface transfers.
+function requestRunPaint(state){
+  if(state.video)return;
+  if(state.painting){state.paintAgain=true;return}
+  clearTimeout(state.timer);pollRunOutput(state);
+}
 async function pollRunOutput(state){
+  state.painting=true;state.paintAgain=false;
   try{
     if(performance.now()>=state.surfaceProbe)await drawRunSurface(state,await outputPacket(state,'surface',state.surfaceCursor));
   }catch(error){
-    if(outputCurrent(state)){clearSurface(state,'Output unavailable: '+String(error.message).slice(0,96));state.surfaceProbe=performance.now()+500}
-  }finally{if(outputCurrent(state))state.timer=setTimeout(()=>pollRunOutput(state),100)}
+    if(outputCurrent(state)&&!state.video){clearSurface(state,'Output unavailable: '+String(error.message).slice(0,96));state.surfaceProbe=performance.now()+500}
+  }finally{state.painting=false;if(outputCurrent(state)&&!state.video)state.timer=setTimeout(()=>pollRunOutput(state),state.paintAgain?0:100)}
 }
 async function pollRunAudio(state){
   try{
@@ -196,13 +295,17 @@ async function pollRunAudio(state){
     if(outputCurrent(state)){
       stopRunAudio(state);$('run-audio-toggle').textContent='Audio Off';$('run-audio-status').textContent='Output unavailable · explicit On required';
     }
-  }finally{if(outputCurrent(state))state.audioTimer=setTimeout(()=>pollRunAudio(state),100)}
+  }finally{
+    // Stay below a 75 ms publication interval while a clip is audible.
+    // A busy read never advances the cursor. Keep idle polling inexpensive.
+    if(outputCurrent(state))state.audioTimer=setTimeout(()=>pollRunAudio(state),state.context&&state.sources.size?40:100);
+  }
 }
 $('run-audio-toggle').onclick=async()=>{
   const state=runOutput;if(!state?.audioAvailable)return;
   if(state.context){stopRunAudio(state);$('run-audio-toggle').textContent='Audio Off';return}
   try{
-    const context=new AudioContext(),generation=++state.audioGeneration;state.context=context;state.audioCursor='';state.next=0;
+    const context=new AudioContext(),generation=++state.audioGeneration;state.context=context;notifyGameAudio(state,true);state.audioCursor='';state.next=0;
     await context.resume();
     if(!outputCurrent(state)||generation!==state.audioGeneration||state.context!==context){context.close().catch(()=>{});return}
     $('run-audio-toggle').textContent='Audio On';
@@ -214,3 +317,300 @@ $('run-output-toggle').onclick=()=>{
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearRunOutput();else if(selected&&editors.has(selected))renderProject(editors.get(selected))});
 window.addEventListener('pagehide',clearRunOutput);
+
+function runInputEnabled(editor,job){
+  const f=job?.frame;
+  return !editor.frameSending&&job?.state==='running'&&f?.connected&&f.inputEnabled&&!f.pending&&f.mode==='running';
+}
+// Highlight the existing labels in place. An input indicator is physical
+// state, independent of queue acceptance, rendering and native receipts.
+function showHeld(state){
+  if(!outputCurrent(state))return;
+  const held=new Set([...state.keyboard.routes(),...state.padHeld]);
+  if(state.mouseRoute)held.add(state.mouseRoute);
+  for(const item of $('run-keys').querySelectorAll('[data-route]')){
+    const active=held.has(item.dataset.route);
+    item.toggleAttribute('data-held',active);
+    item.style.backgroundColor=active?'#09634d':'';
+    item.style.color=active?'#fff':'';
+    item.style.textDecoration=active?'underline':'';
+    item.title=active?'누르는 중':'';
+  }
+}
+function showInputReceipt(job){
+  const f=job.frame,state=runOutput,warning=state.inputWarning;
+  const list=$('run-keys'),signature=JSON.stringify([f.tapEnabled,job.gameKeys,job.gameLayouts]);
+  if(state.keyLabels!==signature){
+    state.keyLabels=signature;
+    list.replaceChildren(f.tapEnabled?'실행 화면의 버튼 클릭·탭 또는 키 입력 · ':'실행 화면에 초점을 둔 뒤 누르세요 · ');
+    for(const [i,key] of job.gameKeys.entries()){
+      const label=document.createElement('span');label.dataset.route=key;
+      label.textContent=PressInput.label(key,job.gameLayouts?.[key]);
+      if(i)list.append(' / ');
+      list.append(label);
+    }
+    state.receipt=document.createTextNode('');list.append(state.receipt);
+    showHeld(state);
+  }
+  state.receipt.data=(warning?' · '+warning:'')+' · 입력 '+f.inputAck+state.padHint;
+}
+function queueRunInput(editor,job,key,tap=null){
+  const state=runOutput;
+  if(state?.job!==job.id||state.epoch!==job.frame.epoch||!runInputEnabled(editor,job)||state.resizeSending)return;
+  // One cooperative owner slot and bounded bursts of discrete edges. Never evict older
+  // events, expand held keys or send a queued input to a replacement game.
+  if(state.inputs.length>=128){state.inputWarning='입력 대기열이 가득 차 새 입력을 받지 못했습니다';showInputReceipt(job);return}
+  state.inputs.push(tap?{tap}:{key});
+  drainRunInput(state,editor);
+}
+async function drainRunInput(state,editor){
+  if(state.sending||!state.inputs.length||!outputCurrent(state))return;
+  const current=()=>editor.jobs.find(j=>j.id===state.job);
+  const job=current(),f=job?.frame;
+  if(!runInputEnabled(editor,job)||f.epoch!==state.epoch||selected!==state.project||document.hidden||
+     !document.hasFocus()||document.activeElement!==$('run-surface')){state.cancelInputs();return}
+  if(state.awaitObservation||f.inputPending)return; // Slow owner: resume on the next observed receipt.
+  const event=state.inputs.shift(),seq=f.inputSequence;
+  state.sending=true;editor.jobEpoch++;
+  try{
+    const result=await request(outputApi+'/scene-input',{job:state.job,epoch:state.epoch,sequence:seq,ack:f.inputAck,...event});
+    if(!outputCurrent(state)||current()?.frame?.epoch!==state.epoch)return;
+    if(result.epoch!==state.epoch||!result.connected||result.inputSequence!==seq+1||
+        (!result.inputPending&&(result.inputAck!==seq+1||result.inputOutcome!=='applied')))
+      throw Error('입력 완료를 확인할 수 없습니다');
+    current().frame=result;
+    if(!result.inputPending)requestRunPaint(state);
+  }catch(error){
+    // On an uncertain commit, only observe. No duplicate delivery.
+    if(outputCurrent(state)){
+      state.cancelInputs();state.inputWarning=error.message;
+      state.awaitObservation=true;
+    }
+  }finally{
+    editor.jobEpoch++;state.sending=false;
+    if(outputCurrent(state)&&current()){
+      showInputReceipt(current());
+      if(!state.awaitObservation)drainRunInput(state,editor);
+    }
+  }
+}
+
+// Never hit-test the editor DOM. The native owner receives one completed pair
+// in the displayed RGBA coordinate space and resolves the control itself.
+function configureRunTap(job,send){
+  const state=runOutput;
+  if(!state||state.job!==job?.id)return;
+  state.scrollEnabled=job.frame?.scrollEnabled===true;
+  const active=job.frame?.mode==='running'&&!job.frame.pending?send:null;
+  state.tapSend=job.frame?.tapEnabled?active:null;
+  state.mouseKeys=active?job.gameKeys.filter(PressInput.isMouse):[];
+  state.mouseSend=state.mouseKeys.length?active:null;
+  if(state.cancelTap){if(!state.tapSend&&!state.mouseSend)state.cancelTap();return}
+  if(!state.tapSend&&!state.mouseSend)return;
+  const canvas=$('run-surface'),options={signal:state.abort.signal};
+  const touchAction=canvas.style.touchAction;
+  let down=null,ownedButton=null;
+  function cancel(){
+    const prev=down;down=null;ownedButton=null;
+    if(state.mouseRoute){state.mouseRoute=null;showHeld(state)}
+    if(prev&&canvas.hasPointerCapture(prev.id))canvas.releasePointerCapture(prev.id);
+  }
+  state.cancelTap=cancel;canvas.style.touchAction='none';
+  options.signal.addEventListener('abort',()=>{cancel();canvas.style.touchAction=touchAction},{once:true});
+  // Both outputs use an unpadded, borderless canvas. Home uses centered
+  // object-fit:contain. Ignore the letterbox, including the far edges.
+  function point(e){
+    const image=state.tapImage,resize=state.resize;
+    if((!state.tapSend&&!state.mouseSend)||!outputCurrent(state)||!image||canvas.hidden||!state.surfaceCursor||
+        document.hidden||!document.hasFocus()||state.resizeSending||resize&&resize.sequence!==resize.ack)return;
+    const fit=surfaceFit(canvas);
+    if(!fit||image.width!==canvas.width||image.height!==canvas.height)return;
+    const {left,top,width,height}=fit;
+    if(e.clientX<left||e.clientY<top||e.clientX>=left+width||e.clientY>=top+height)return;
+    const x=Math.floor((e.clientX-left)*image.width/width),y=Math.floor((e.clientY-top)*image.height/height);
+    if(x<0||y<0||x>=image.width||y>=image.height)return;
+    return {image,x,y,scaleX:image.width/width,scaleY:image.height/height,basis:JSON.stringify([image.publisher,image.resize,image.width,image.height,image.layout||image.sha256,left,top,width,height])};
+  }
+  canvas.addEventListener('wheel',e=>{
+    if(!state.tapSend||!state.scrollEnabled||down||e.ctrlKey||e.metaKey||!e.deltaX&&!e.deltaY)return;
+    const hit=point(e);if(!hit)return;
+    e.preventDefault();canvas.focus({preventScroll:true});
+    if(document.activeElement!==canvas)return;
+    const {image,x,y,scaleX,scaleY}=hit;
+    const amount=(n,scale)=>Math.min(16384,Math.max(-16384,Math.round(n*
+      (e.deltaMode===2?Math.max(image.width,image.height):e.deltaMode===1?16:scale))));
+    const shift=e.shiftKey&&!e.deltaX;
+    const wheelX=amount(shift?e.deltaY:e.deltaX,scaleX),wheelY=amount(shift?0:e.deltaY,scaleY);
+    if(wheelX||wheelY)state.tapSend({...image,x,y,upX:x,upY:y,wheelX,wheelY});
+  },{...options,passive:false});
+  // Chromium may emit contextmenu on either edge. Suppress only a
+  // mouse gesture this canvas claimed, never keyboard menus or other UI.
+  for(const type of ['contextmenu','auxclick'])canvas.addEventListener(type,e=>{
+    if(e.button===ownedButton&&(!e.pointerType||e.pointerType==='mouse')){
+      e.preventDefault();e.stopPropagation();
+    }
+  },options);
+  canvas.addEventListener('pointerdown',e=>{
+    ownedButton=null;
+    if(down||!e.isPrimary){cancel();return}
+    if(!['mouse','touch'].includes(e.pointerType))return;
+    const chord=e.pointerType==='mouse'?PressInput.fromMouse(e):'';
+    const route=chord&&state.mouseKeys.find(key=>PressInput.physical(key)===chord);
+    if(!route&&(e.button!==0||!state.tapSend))return;
+    const hit=point(e);if(!hit)return;
+    canvas.focus({preventScroll:true});
+    if(document.activeElement!==canvas)return;
+    canvas.setPointerCapture(e.pointerId);
+    down={...hit,id:e.pointerId,button:e.button,route};e.preventDefault();
+    if(route){
+      ownedButton=e.button;state.mouseRoute=route;showHeld(state);
+      if(PressInput.phase(route)==='pressed')state.mouseSend(null,route);
+    }
+  },options);
+  // The native scroll gesture starts at five image pixels. A release
+  // action that crossed this boundary cannot turn back into a click.
+  function dragged(start,end){
+    return end?.basis!==start.basis||Math.hypot(end.x-start.x,end.y-start.y)>=5;
+  }
+  canvas.addEventListener('pointermove',e=>{
+    if(down?.route&&e.pointerId===down.id&&(e.button!==-1||dragged(down,point(e))))down.dragged=true;
+  },options);
+  canvas.addEventListener('pointerup',e=>{
+    if(!down||e.pointerId!==down.id)return;
+    const start=down,end=point(e),held=canvas.hasPointerCapture(e.pointerId);
+    // Browser history is decided on pointerup, even for a discarded drag.
+    if(start.route&&start.button===e.button)e.preventDefault();
+    cancel();
+    if(!held||e.button!==start.button||!e.isPrimary||document.activeElement!==canvas||end?.basis!==start.basis)return;
+    e.preventDefault();
+    if(start.route){
+      ownedButton=e.button;
+      if(!start.dragged&&!dragged(start,end)&&PressInput.phase(start.route)==='released'&&state.mouseKeys.includes(start.route))
+        state.mouseSend(null,start.route);
+      return;
+    }
+    state.tapSend?.({...start.image,x:start.x,y:start.y,upX:end.x,upY:end.y});
+  },options);
+  for(const name of ['pointercancel','lostpointercapture'])canvas.addEventListener(name,e=>{if(e.pointerId===down?.id)cancel()},options);
+  canvas.addEventListener('blur',cancel,options);window.addEventListener('blur',cancel,options);
+}
+
+// Poll only a focused surface with approved button routes. Device identity
+// and sampled levels are local, and never become FrameControl messages.
+function watchGamepad(state,editor,keys){
+  const routes=keys.filter(PressInput.isPad).map(key=>({
+    key,index:PressInput.padCodes.indexOf(PressInput.physical(key)),phase:PressInput.phase(key)
+  }));
+  const signal=state.abort.signal,surface=$('run-surface');
+  let tick,source=null,previous=new Map();
+  function reset(){
+    source=null;previous.clear();
+    if(state.padHeld.size){state.padHeld.clear();showHeld(state)}
+  }
+  state.resetPad=reset;
+  function sample(){
+    if(!outputCurrent(state))return;
+    tick=requestAnimationFrame(sample);
+    const job=editor.jobs.find(j=>j.id===state.job);
+    if(editor.id!==selected||!state.surfaceCursor||state.resizeSending||document.hidden||
+       !document.hasFocus()||document.activeElement!==surface||!runInputEnabled(editor,job)||
+       job.frame.epoch!==state.epoch){reset();return}
+    let pads;
+    try{pads=Array.from(navigator.getGamepads()).filter(p=>p?.connected)}
+    catch{pads=[]}
+    const pad=pads.length===1&&pads[0].mapping==='standard'?pads[0]:null;
+    const hint=!pad?' · 표준 게임패드 한 대 필요':'';
+    if(state.padHint!==hint){state.padHint=hint;showInputReceipt(job)}
+    if(!pad){reset();return}
+    // Neither reconnecting with a button down nor resuming a hidden game
+    // implies a press. A missing button cannot complete an earlier gesture.
+    if(source?.index!==pad.index||source.id!==pad.id){
+      reset();source={index:pad.index,id:pad.id};
+    }
+    let changed=false;
+    for(const {key,index,phase} of routes){
+      const axis=index-17,value=axis<0?null:pad.axes[Math.floor(axis/2)];
+      const button=axis<0?pad.buttons[index]:Number.isFinite(value)?{value:axis%2?value:-value}:null,was=previous.get(key);
+      if(!button){
+        previous.delete(key);
+        if(state.padHeld.delete(key))changed=true;
+        continue;
+      }
+      const down=PressInput.padDown(button,was);
+      if(down===was)continue;
+      previous.set(key,down);
+      if(was===undefined)continue;
+      if(down){
+        state.padHeld.add(key);changed=true;
+        if(phase==='pressed')queueRunInput(editor,job,key);
+      }else if(state.padHeld.delete(key)){
+        changed=true;
+        if(phase==='released')queueRunInput(editor,job,key);
+      }
+    }
+    if(changed)showHeld(state);
+  }
+  window.addEventListener('gamepaddisconnected',reset,{signal});
+  signal.addEventListener('abort',()=>cancelAnimationFrame(tick),{once:true});
+  tick=requestAnimationFrame(sample);
+}
+// Both preview and standalone Play use the exact same focus, chord and
+// capture rules. The active document supplies its own transport and session.
+// Held is a level sampled only with available transport capacity. Never
+// enqueue timer debt behind an edge. A delivered event cannot be recalled.
+function watchHeld(state,editor){
+  let cursor=0;
+  function sample(){
+    if(!outputCurrent(state))return;
+    state.heldTick=requestAnimationFrame(sample);
+    if(state.sending||state.inputs.length||state.awaitObservation||state.resizeSending||
+       document.hidden||!document.hasFocus()||document.activeElement!==$('run-surface'))return;
+    const job=editor.jobs.find(j=>j.id===state.job);
+    if(!job||!runInputEnabled(editor,job)||job.frame.inputPending||job.frame.epoch!==state.epoch)return;
+    const active=[...state.keyboard.routes(),state.mouseRoute,...state.padHeld]
+      .filter(key=>PressInput.phase(key)==='held'&&job.gameKeys.includes(key));
+    if(active.length)queueRunInput(editor,job,active[cursor++%active.length]);
+  }
+  state.heldTick=requestAnimationFrame(sample);
+  state.abort.signal.addEventListener('abort',()=>cancelAnimationFrame(state.heldTick),{once:true});
+}
+function configureGameInput(editor,job){
+  const surface=$('run-surface'),actions=$('run-actions');
+  const game=Array.isArray(job?.gameKeys)&&(job.gameKeys.length||job.frame?.tapEnabled)&&job.frame?.inputEnabled&&runOutput?.job===job.id;
+  actions.hidden=!game;surface.tabIndex=game?0:-1;
+  configureRunTap(job,game?(tap,key=null)=>{
+    if(!document.hidden&&editor.id===selected&&runOutput?.job===job.id)queueRunInput(editor,job,key,tap);
+  }:null);
+  if(game){
+    if(!runInputEnabled(editor,job))runOutput.cancelInputs();
+    else drainRunInput(runOutput,editor);
+    showInputReceipt(job);
+  }
+  const state=runOutput;
+  const accepts=e=>e.target===surface&&document.activeElement===surface&&document.hasFocus()&&!document.hidden&&
+    editor.id===selected&&runOutput===state&&state.surfaceCursor&&!state.resizeSending&&runInputEnabled(editor,job);
+  if(!game)state?.cancelInputs();
+  else if(!state.resetPad&&job.gameKeys.some(PressInput.isPad))watchGamepad(state,editor,job.gameKeys);
+  if(game&&!state.heldTick&&job.gameKeys.some(key=>PressInput.phase(key)==='held'))watchHeld(state,editor);
+  surface.onkeydown=game?e=>{
+    if(!accepts(e))return;
+    const key=PressInput.fromEvent(e);
+    if(!key)return;
+    const release=PressInput.route(key,'released');
+    const held=PressInput.route(key,'held');
+    const route=job.gameKeys.includes(release)?release:job.gameKeys.includes(held)?held:job.gameKeys.includes(key)?key:null;
+    if(!route&&!state.keyboard.has(e.code))return;
+    e.preventDefault();e.stopPropagation();
+    if(!state.keyboard.down(e,route))return;
+    if(route===key)queueRunInput(editor,job,key);
+    showHeld(state);
+  }:null;
+  surface.onkeyup=game?e=>{
+    const route=state.keyboard.up(e.code);
+    if(!route)return;
+    showHeld(state);
+    if(PressInput.phase(route)!=='released'||!accepts(e)||!PressInput.fromEvent(e)||!job.gameKeys.includes(route))return;
+    e.preventDefault();e.stopPropagation();
+    queueRunInput(editor,job,route);
+  }:null;
+}

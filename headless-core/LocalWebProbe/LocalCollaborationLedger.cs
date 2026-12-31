@@ -5,7 +5,7 @@ using Confectory.Headless.Core;
 
 // Separate owner-private journal: participant authority and shared chat
 // are not project declarations, edits, or Build inputs.
-internal sealed class LocalCollaborationLedger : IDisposable
+internal sealed partial class LocalCollaborationLedger : IDisposable
 {
     internal sealed record Member(string Id,string CredentialHash,string Mode,string? Object,bool Revoked=false);
     internal sealed record Attachment(string Name,byte[] Bytes);
@@ -15,6 +15,20 @@ internal sealed class LocalCollaborationLedger : IDisposable
     internal string ProjectIdentity{get;}
     readonly FileStream stream;
     readonly RevisionJournal journal;
+    // Closing admission invalidates all credentials issued before this journal
+    // boundary. It does not alter the membership, ACL or project revision.
+    static readonly RevisionTarget ClosedRoom=new("room","closed");
+    readonly HashSet<string> retiredKeys=new(StringComparer.Ordinal);
+    internal bool RetiredKey(string key)=>retiredKeys.Contains(key);
+    internal void RetireRoom()
+    {
+        if(members.Values.All(m=>m.Revoked||RetiredKey(m.CredentialHash)))return;
+        // Each retirement covers a new set of credentials. A second literal
+        // true would be an empty delta, rejected by the revision journal.
+        var previous=journal.Contains(ClosedRoom)?journal.Get(ClosedRoom).Version:0;
+        journal.Commit(Guid.NewGuid(),"owner",[new(ClosedRoom,previous,
+            JsonSerializer.SerializeToElement(checked(previous+1)))]);
+    }
     readonly Dictionary<string,Member> members=new(StringComparer.Ordinal);
     readonly Dictionary<string,Message> messages=new(StringComparer.Ordinal);
     readonly List<string> order=[];
@@ -53,6 +67,10 @@ internal sealed class LocalCollaborationLedger : IDisposable
     }
     bool Shape(RevisionTarget target,JsonElement value)=>target.ObjectId switch
     {
+        "room"=>target==ClosedRoom&&(value.ValueKind==JsonValueKind.True||
+            value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out var marker)&&marker>0),
+        "content-policy"=>target==ContentTarget&&ValidContent(Exact<Content>(value)),
+        DirectoryPolicy=>target==AudienceTarget&&ValidDirectory(value),
         Members=>Exact<Member>(value) is { } member&&MemberShape(member)&&member.Id==target.FieldId,
         Chat=>Exact<Message>(value) is { } message&&MessageShape(message)&&message.Id==target.FieldId,
         Yogi=>Exact<NativeYogiDelivery.Record>(value) is { } yogi&&NativeYogiDelivery.Valid(yogi,ProjectIdentity)&&yogi.Id==target.FieldId,
@@ -61,6 +79,11 @@ internal sealed class LocalCollaborationLedger : IDisposable
     bool Validate(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)
     {
         if(commit.Revision>2048||commit.Changes is not [var change])return false;
+        if(change.Target==ClosedRoom)return commit.Author=="owner"&&
+            (change.Value.ValueKind==JsonValueKind.True // old journal
+             ||change.Value.ValueKind==JsonValueKind.Number&&change.Value.GetInt64()==change.BaseVersion+1);
+        if(change.Target==ContentTarget)return commit.Author=="owner"&&ValidContent(Exact<Content>(change.Value));
+        if(change.Target==AudienceTarget)return ReadDirectory(change.Value) is {} next&&(commit.Author=="owner"||PermittedEdge(commit.Author,next));
         if(change.Target.ObjectId==Members)
         {
             var member=Exact<Member>(change.Value)!;
@@ -74,7 +97,7 @@ internal sealed class LocalCollaborationLedger : IDisposable
         if(change.Target.ObjectId==Yogi)
         {
             var record=Exact<NativeYogiDelivery.Record>(change.Value)!;
-            return change.BaseVersion==0&&yogis.Count<MaxYogi&&record.Author==commit.Author&&Eligible(record.Author)&&Eligible(record.Recipient);
+            return change.BaseVersion==0&&yogis.Count<MaxYogi&&record.Author==commit.Author&&Eligible(record.Author)&&Eligible(record.Recipient)&&Directory.Sees(record.Author,record.Recipient);
         }
         if(change.Target.ObjectId!=Chat||change.BaseVersion!=0||messages.Count>=MaxMessages)return false;
         var message=Exact<Message>(change.Value)!;
@@ -84,6 +107,12 @@ internal sealed class LocalCollaborationLedger : IDisposable
     void Apply(RevisionCommit commit)
     {
         var change=commit.Changes[0];
+        if(change.Target==ClosedRoom){
+            foreach(var member in members.Values)retiredKeys.Add(member.CredentialHash);
+            return;
+        }
+        if(change.Target==ContentTarget){Policy=Exact<Content>(change.Value)!;return;}
+        if(change.Target==AudienceTarget){Directory=ReadDirectory(change.Value)!;return;}
         if(change.Target.ObjectId==Members){var member=Exact<Member>(change.Value)!;members[member.Id]=member;memberAudit.Add((commit.Revision,member.Id,member.Mode,member.Revoked));}
         else if(change.Target.ObjectId==Yogi){var yogi=Exact<NativeYogiDelivery.Record>(change.Value)!;yogis.Add(yogi.Id,yogi);yogiOrder.Add(yogi.Id);}
         else{var message=Exact<Message>(change.Value)!;messages.Add(message.Id,message);order.Add(message.Id);}

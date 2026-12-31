@@ -1,0 +1,11 @@
+function Sample.Screens::Main () -> int {
+provide Sample.Screens::Main with Sample.Screens::MainBody;
+provide Confectory.RenderAuthoring::Command with Confectory.RenderAuthoring::CommandBody;
+provide Confectory.RuntimeBase::CreateOwner with Confectory.RuntimeBase::CreateOwnerBody;
+provide Confectory.RuntimeBase::CreateInstance with Confectory.RuntimeBase::CreateInstanceBody;
+provide Confectory.RuntimeBase::Write with Confectory.RuntimeBase::WriteBody;
+provide Confectory.RuntimeBase::Subscribe with Confectory.RuntimeBase::SubscribeBody;
+provide Confectory.RuntimeBase::Poll with Confectory.RuntimeBase::PollBody;
+provide Confectory.RuntimeBase::Unsubscribe with Confectory.RuntimeBase::UnsubscribeBody;
+provide Confectory.RuntimeBase::DisposeOwner with Confectory.RuntimeBase::DisposeOwnerBody;
+}

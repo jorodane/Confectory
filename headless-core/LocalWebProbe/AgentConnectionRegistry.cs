@@ -36,13 +36,15 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record ScopeRevoke([property:JsonRequired]string Project,[property:JsonRequired]string Scope);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record TurnCancel([property:JsonRequired]string Project,[property:JsonRequired]string Scope);
+    internal sealed record TurnCancel([property:JsonRequired]string Project,[property:JsonRequired]string Scope,[property:JsonRequired]string Turn);
     sealed class TurnJob(Scope scope)
     {
+        // A project grant is reusable. A stop request belongs to just one execution.
+        internal readonly string Id=NewKey();
         internal readonly Scope Scope=scope;
         internal readonly CancellationTokenSource Cancel=new();
         internal readonly TaskCompletionSource Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool Read;
+        internal bool Read,Published;
     }
     readonly Dictionary<string,TurnJob> turns=new(StringComparer.Ordinal);
     void StopTurn(string project){if(turns.TryGetValue(project,out var job))job.Cancel.Cancel();}
@@ -227,6 +229,7 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         {
             var saved=Current(request.Id,request.Version);
             if(!bindings.TryGetValue(request.Project,out var binding)||binding.Id!=request.Id||binding.Version!=request.Version||
+                installations.GetValueOrDefault(saved.Profile.Installation)?.FixtureMode=="helper-chat"||
                 CurrentAuth(saved) is not {Complete:true} auth||!(request.Read||request.Draft)||request.Draft&&!request.Read)
                 throw new InvalidOperationException("Current authenticated fixture binding and read scope required");
             if(CurrentScope(request.Project) is { } prior&&prior.Object==request.Object&&prior.Field==request.Field&&prior.Read==request.Read&&prior.Draft==request.Draft)
@@ -305,25 +308,78 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
         catch(AgentOfflineProbe.CleanupUncertainException){lock(gate){authUncertain.Add(job.Scope.Profile);authentications.Remove(job.Scope.Profile);StopProfileTurns(job.Scope.Profile);}throw new InvalidOperationException("Owned fixture process cleanup not proven");}
         finally{lock(gate){turns.Remove(request.Project);job.Cancel.Dispose();job.Completion.TrySetResult();}}
     }
+    // A dedicated chat fixture cannot inherit a project read or draft grant.
+    Auth? ChatAuth(string project)
+    {
+        if(disposed||journal.IsUncertain||!bindings.TryGetValue(project,out var binding)||authUncertain.Contains(binding.Id)||
+            !profiles.TryGetValue(binding.Id,out var saved)||binding.Version!=saved.Version||
+            saved.Profile is not {Provider:AgentConnectionDeclarations.Codex,Method:"local-cli",Model:OfflineCodexChat.Model,CredentialReference:"codex:managed"}||
+            installations.GetValueOrDefault(saved.Profile.Installation)?.FixtureMode!="helper-chat")return null;
+        return CurrentAuth(saved) is {Complete:true} auth?auth:null;
+    }
+    internal bool PermitChatFixture(string project){lock(gate)return ChatAuth(project) is not null;}
+    internal object? ChatStatus(string project)
+    {
+        lock(gate)return turns.TryGetValue(project,out var job)&&!job.Scope.Read?
+            new{turn=job.Id,scope=job.Scope.Key,actor=job.Scope.Object,state=job.Cancel.IsCancellationRequested?"stopping":job.Read?"responding":"starting"}:null;
+    }
+    internal async Task<IResult> Chat(LocalSupervisionHost host,LocalSupervisionHost.Command command,CancellationToken token)
+    {
+        string project=command.Id;
+        TurnJob job;AgentOfflineProbe.Installation item;
+        lock(gate)
+        {
+            if(ChatAuth(project) is not { } auth||turns.ContainsKey(project)||!host.CanTalk(command))
+                return Results.Conflict(new{error="현재 연결, Helper와 대화 순서를 확인하세요."});
+            var b=bindings[project];
+            item=installations[profiles[b.Id].Profile.Installation];
+            long expires=Math.Min(auth.Deadline,auth.Receipt.Deadline);
+            job=new(new Scope(NewKey(),b.Id,b.Version,auth,command.Actor,"",false,false,expires));
+            job.Cancel.CancelAfter(TimeSpan.FromSeconds(Math.Clamp((expires-Stopwatch.GetTimestamp())/(double)Stopwatch.Frequency,0,20)));
+            turns.Add(project,job);
+        }
+        try
+        {
+            using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,authShutdown.Token,job.Cancel.Token);
+            var reply=await OfflineCodexChat.Run(item,project,command.Actor,command.Text,()=>{lock(gate)job.Read=true;},linked.Token);
+            lock(gate)
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                if(!ReferenceEquals(ChatAuth(project),job.Scope.Auth))return Results.Conflict(new{error="대화 권한이 만료되었습니다."});
+                // The host checks the original sequence again at publication.
+                job.Published=true;
+                return host.Send(command,fixtureReply:reply);
+            }
+        }
+        catch(OperationCanceledException){return Results.Conflict(new{error="모의 대화가 중단되었습니다. 입력을 보존했습니다."});}
+        catch(AgentOfflineProbe.CleanupUncertainException)
+        {
+            lock(gate){authUncertain.Add(job.Scope.Profile);authentications.Remove(job.Scope.Profile);StopProfileTurns(job.Scope.Profile);}
+            return Results.Conflict(new{error="모의 프로세스 종료를 확인하지 못했습니다."});
+        }
+        catch(Exception){return Results.Conflict(new{error="로컬 Codex 프로토콜 시험 실패. 입력을 보존했습니다."});}
+        finally{lock(gate){turns.Remove(project);job.Cancel.Dispose();job.Completion.TrySetResult();}}
+    }
     internal object CancelTurn(TurnCancel request)
     {
         lock(gate)
         {
-            if(!turns.TryGetValue(request.Project,out var job)||job.Scope.Key!=request.Scope)throw new InvalidOperationException("Exact owned fixture turn required");
+            if(!turns.TryGetValue(request.Project,out var job)||job.Published||job.Scope.Key!=request.Scope||job.Id!=request.Turn)
+                throw new InvalidOperationException("Exact owned fixture turn required");
             job.Cancel.Cancel();return new{state="stopping"};
         }
     }
     internal object Snapshot()
     {
-        lock(gate)return new{providers,installations=installations.Values.OrderBy(item=>item.Id,StringComparer.Ordinal).Select(item=>new{item.Id,item.Label,kind=item.FixtureMode is null?"installed-cli":"owned-protocol-fixture"}).ToArray(),
+        lock(gate)return new{providers,installations=installations.Values.OrderBy(item=>item.Id,StringComparer.Ordinal).Select(item=>new{item.Id,item.Label,kind=item.FixtureMode is null?"installed-cli":item.FixtureMode=="helper-chat"?"codex-chat-fixture":"owned-protocol-fixture"}).ToArray(),
             profiles=profiles.Values.OrderBy(item=>item.Profile.Id,StringComparer.Ordinal).Select(Info).ToArray(),
             bindings=bindings.Select(pair=>new{project=pair.Key,id=pair.Value.Id,version=pair.Value.Version,
-                current=profiles.TryGetValue(pair.Value.Id,out var saved)&&saved.Version==pair.Value.Version,localRunAllowed=PermitMock(pair.Key)}).ToArray(),
+                current=profiles.TryGetValue(pair.Value.Id,out var saved)&&saved.Version==pair.Value.Version,chatFixture=PermitChatFixture(pair.Key),localRunAllowed=PermitMock(pair.Key)}).ToArray(),
             authentication=profiles.Values.Select(saved=>new{id=saved.Profile.Id,state=authUncertain.Contains(saved.Profile.Id)?"cleanup-uncertain":CurrentAuth(saved) is { } a?(a.Complete?"authenticated-fixture":a.Busy?"completing":"pending-fixture"):"not-authenticated",
                 challenge=CurrentAuth(saved) is {Complete:false} challenge?challenge.Challenge:null}).ToArray(),
             scopes=scopes.Keys.Select(project=>(project,scope:CurrentScope(project))).Where(pair=>pair.scope is not null)
                 .Select(pair=>new{project=pair.project,scope=pair.scope!.Key,profile=pair.scope.Profile,@object=pair.scope.Object,field=pair.scope.Field,read=pair.scope.Read,draft=pair.scope.Draft}).ToArray(),
-            turns=turns.Select(pair=>new{project=pair.Key,scope=pair.Value.Scope.Key,state=pair.Value.Cancel.IsCancellationRequested?"stopping":pair.Value.Read?"received-confirmed":"starting"}).ToArray(),
+            turns=turns.Where(pair=>pair.Value.Scope.Read).Select(pair=>new{project=pair.Key,scope=pair.Value.Scope.Key,turn=pair.Value.Id,state=pair.Value.Cancel.IsCancellationRequested?"stopping":pair.Value.Read?"received-confirmed":"starting"}).ToArray(),
             liveAllowed=false,accountStatus="not-checked",methodBoundary="No login, credential lookup, external requests, model/tool/MCP dispatch or project transmission"};
     }
     internal object Save(SaveRequest request)
@@ -361,6 +417,8 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             {SetReceipt(p.Id,saved.Version,new("configured-only","Selected transport requires a separate unresolved live/credential policy gate"));return Info(saved);}
             if(!installations.TryGetValue(p.Installation,out var installation))
             {SetReceipt(p.Id,saved.Version,new("installation-required","Host-approved installed CLI selection required"));return Info(saved);}
+            if(installation.FixtureMode=="helper-chat"&&(p.Model!=OfflineCodexChat.Model||p.CredentialReference!="codex:managed"))
+            {SetReceipt(p.Id,saved.Version,new("configured-only","Helper 모의 시험에는 owned-protocol-fixture 및 참조 이름 codex:managed가 필요합니다."));return Info(saved);}
             var job=new CheckJob(saved.Version);checks.Add(p.Id,job);
             SetReceipt(p.Id,saved.Version,new("checking","Checking selected local installation with empty private home"));
             job.Task=Task.Run(async()=>
@@ -397,6 +455,11 @@ internal sealed class AgentConnectionRegistry : IAsyncDisposable
             bindings[request.Project]=next;
             return new{project=request.Project,id=request.Id,version=saved.Version,localRunAllowed=PermitMock(request.Project),liveAllowed=false};
         }
+    }
+    internal string? ToolProfile(string project)
+    {
+        lock(gate)return (PermitMock(project)||PermitChatFixture(project))&&bindings.TryGetValue(project,out var binding)
+            ?Confectory.Core.JsonData.Digest(new{binding.Id,binding.Version}):null;
     }
     internal bool PermitMock(string project)
     {

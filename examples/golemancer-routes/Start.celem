@@ -1,0 +1,1 @@
+function Golemancer.Routes::Start () -> int { provide Golemancer.Routes::Start with Golemancer.Routes::Entry; }

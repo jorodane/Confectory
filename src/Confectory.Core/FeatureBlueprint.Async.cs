@@ -24,7 +24,7 @@ public static partial class FeatureBlueprint
         string parameters = string.Join(",",node.Signature.Args.Where(p=>!p.IsOut).Select(p=>p.Declaration()).Concat(imports.Length==0?Array.Empty<string>():new[]{imports}));
         return "private static class " + type + " { public sealed class __fg_async_result { " + fields + " }\n#pragma warning disable CS1998\npublic static async global::System.Threading.Tasks.Task<__fg_async_result> InvokeAsync(" + parameters + ") {\n" + body + "\n}\n#pragma warning restore CS1998\n}\n";
     }
-    static string AsyncMethodsMember(string type, Node node, string imports, string importArguments, string source, string helpers, string marker)
+    static string AsyncMethodsMember(string type, Node node, string imports, string importArguments, string source, string helpers, string marker, bool cooperative)
     {
         Need(!HasContext(node) && node.Control is "next" or "switch" && node.Signature.Args.All(p => p.Mode is null or "out"), "GRAPH_ASYNC_NODE_CONTRACT", node.Id);
         string storage = "__fg_async_storage_" + Hash(node.Id + source + helpers)[..24];
@@ -36,6 +36,11 @@ public static partial class FeatureBlueprint
         string suffix = imports.Length == 0 ? "" : (inputs.Length == 0 ? "" : ", ") + imports;
         string callArgs = string.Join(", ", new[] { args, storage, importArguments }.Where(s => s.Length > 0));
         string parameters = string.Join(", ", new[] { inputs, "__fg_async_outputs " + storage, imports }.Where(s => s.Length > 0));
+        if(cooperative){
+            inputs=BlueprintAsync.WithToken(inputs);
+            callArgs=BlueprintAsync.WithArgument(BlueprintAsync.Token,callArgs);
+            parameters=BlueprintAsync.WithToken(parameters);
+        }
         string initialize = string.Join("\n", node.Signature.Args.Where(p => p.IsOut).Select(p => p.Type + " " + p.Name + " = default!;"));
         string capture = string.Join("\n", node.Signature.Args.Where(p => p.IsOut).Select(p => storage + "." + p.Name + " = " + p.Name + ";"));
         var values = node.Signature.Args.Where(p => p.IsOut).Select(p => p.Name + " = " + storage + "." + p.Name).ToList();

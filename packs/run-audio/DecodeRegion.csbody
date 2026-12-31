@@ -1,0 +1,7 @@
+// End-exclusive source samples. Zero end keeps the complete tail.
+var pcm=Convert.FromBase64String(calls.Decode.Invoke(wave,sha256,volume));
+int frames=pcm.Length/2;
+if(first<0||first>=frames||end<0||end>262122||end!=0&&end-first<160)
+    throw new ArgumentException("Invalid PCM16 region");
+int last=end==0?frames:Math.Min(end,frames);
+return Convert.ToBase64String(pcm,first*2,(last-first)*2);

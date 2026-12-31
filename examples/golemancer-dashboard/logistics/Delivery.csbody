@@ -1,0 +1,6 @@
+// A trip takes a full load or changes neither count.
+remaining = built;
+if (size <= 0 || built < size || delivered < 0 || delivered > int.MaxValue - size)
+    return delivered;
+remaining -= size;
+return delivered + size;

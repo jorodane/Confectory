@@ -74,11 +74,30 @@ sealed partial class Scenarios
             await FormMode(p,Settings,"restore-object","SharedSchema","SharedOne");await Consent(p,q,Settings,"object:new",first,"Count");
             await q.Confirm(first,"Count",33);await FormReady(p,Settings);That((await q.Eval(Page.State(first,"Count")+".input.value")).S()=="77","Repeated imported object Undo lost draft");
             await q.Button(first,"Count");await q.Wait(Page.State(first,"Count")+".state.textContent.includes('stale_revision')");
+            await p.Wait("windows.get("+J(Settings)+").schemas.get('SharedSchema')?.fieldLifecycle===true");
+            await p.Open(second);await FormMode(p,Settings,"rename","SharedSchema");
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"0\"]')","Label");
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"1\"]')","Title");
+            await p.Button(Settings,"object:new");await FormReady(p,Settings);
+            await p.Confirm(first,"Title","One");await p.Confirm(second,"Title","independent");
+            await p.Save(second,"Title","latest","latest");
         }
         var restored=await Build(store,Frames(store).Count,digest,"portable",authored:false);
-        try{That(Element(restored,first)["typedData"]!["Count"]!["scalar"].I()==33&&Element(restored,first)["typedData"]!["Bonus"]!["scalar"].I()==8&&Element(restored,second)["typedData"]!["Label"]!["scalar"].S()=="independent","Imported archive restore");Same(source+"-offline",original);}
+        try{That(Element(restored,first)["typedData"]!["Count"]!["scalar"].I()==33&&Element(restored,first)["typedData"]!["Bonus"]!["scalar"].I()==8&&
+            Element(restored,second)["typedData"]!["Title"]!["scalar"].S()=="latest"&&Element(restored,second)["typedData"]!["Label"] is null,"Imported archive/rename restore");Same(source+"-offline",original);}
         finally{DeleteBuild(restored,tools.BuildTemp);}
-        pass("imported object deletion and repeated Undo, reference/anchor refusal, archived values and actual reconstructed registration");
+        await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+        {
+            await using var p=await Login(server,"writerA");await p.Open(Settings);await p.Open(first);await p.Open(second);
+            await FormMode(p,Settings,"rename","SharedSchema");
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"0\"]')","Title");
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"1\"]')","Label");
+            await p.Button(Settings,"object:new");await FormReady(p,Settings);await p.Confirm(second,"Label","latest");
+        }
+        restored=await Build(store,Frames(store).Count,digest,"portable",authored:false);
+        try{That(Element(restored,second)["typedData"]!["Label"]!["scalar"].S()=="latest"&&Element(restored,second)["typedData"]!["Title"] is null,"Local captured inverse lost latest values");}
+        finally{DeleteBuild(restored,tools.BuildTemp);}
+        pass("imported object deletion and repeated Undo, reference/anchor refusal, exact captured local field rename/inverse, latest values and native reconstructed registration");
     }
 
     public async Task PairReuse()

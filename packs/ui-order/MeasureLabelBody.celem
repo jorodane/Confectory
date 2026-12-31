@@ -1,0 +1,3 @@
+implementation Confectory.UIOrder::MeasureLabelBody for Confectory.UIOrder::MeasureLabel (string text, int[] artwork) -> int[] {
+  body common "MeasureLabel.csbody";
+}

@@ -1,0 +1,8 @@
+function Example.MultiPlayLab::Main () -> int {
+provide Example.MultiPlayLab::Main with Example.MultiPlayLab::MainBody;
+provide Confectory.MultiPlay::Handle with Example.MultiPlayLab::RoomBody;
+provide Confectory.FileStream::BoundedSnapshot with Confectory.FileStream::BoundedSnapshotBody;
+provide Confectory.FileStream::Commit with Confectory.FileStream::CommitBody;
+provide Confectory.FileStream::LeasePath with Confectory.FileStream::LeasePathBody;
+provide Confectory.FileStream::WriteAtomic with Confectory.FileStream::WriteAtomicBody;
+}

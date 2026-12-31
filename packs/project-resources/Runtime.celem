@@ -1,0 +1,4 @@
+function Confectory.ProjectResources::Runtime (string owner,string operation,string payload) -> string {
+description "Open a private owner over the explicitly built resource snapshot, load by stable ID/exact hash/native resource kind, read immutable inert bytes, release one handle or close the owner. No editor store or arbitrary path.";
+provide Confectory.ProjectResources::Runtime with Confectory.ProjectResources::RuntimeBody;
+}

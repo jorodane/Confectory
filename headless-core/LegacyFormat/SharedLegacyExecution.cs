@@ -11,7 +11,9 @@ namespace Confectory.Headless.Legacy;
 public sealed record SharedLegacyBinary(string Id, string Name, string Role, string Owner, string Hash);
 public sealed record SharedLegacyClosure(string Id, string Function, string Target, string Entry,
     string[] Parameters, string ReturnType, SharedLegacyBinary[] Binaries,
-    string? Module = null, string? Owner = null, SharedModuleSlot[]? Slots = null);
+    string? Module = null, string? Owner = null, SharedModuleSlot[]? Slots = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Parameter[]? Outputs = null);
 public sealed record SharedModuleSlot(string Function, string Implementation, string[] Parameters, string ReturnType);
 public sealed record SharedLegacyCompilation(bool Success, string Diagnostics, SharedLegacyClosure? Closure,
     int CompilerInvocations, string[] BuiltOwners, int TargetCompileRequests = 0);
@@ -28,7 +30,21 @@ public sealed partial class LegacyWorkspace
     public SharedLegacyCompilation CompileModule(string owner, string module, string target) =>
         CompileSharedCore(owner, target, module);
 
-    private SharedLegacyCompilation CompileSharedCore(string function, string target, string? module)
+    public SharedLegacyCompilation CompileSharedOutputs(string function, string target, string provider,
+        string signature, string version, string body) =>
+        CompileSharedCore(function, target, null, (provider, signature, version, body));
+
+    // The host supplies the exact reviewed project self-provider, never a
+    // substitute pack or user path. Keep the general shared ABI unchanged.
+    public SharedLegacyCompilation CompileProjectOutputs(string function,string target,string provider,string signature) =>
+        CompileSharedCore(function,target,null,projectBody:(provider,signature));
+
+    public SharedLegacyCompilation CompileFrame(string function,string target,string provider,string signature,string mode) =>
+        CompileSharedCore(function,target,null,frame:(provider,signature,mode));
+
+    private SharedLegacyCompilation CompileSharedCore(string function, string target, string? module,
+        (string Provider, string Signature, string Version, string Body)? pack = null,
+        (string Provider,string Signature)? projectBody = null, (string Provider,string Signature,string Mode)? frame=null)
     {
         lock (gate)
         {
@@ -46,6 +62,31 @@ public sealed partial class LegacyWorkspace
             {
                 entry = registry.Get(function, "function", project);
                 planner.Bind(function, function);
+                if(frame is {} route && (target!="linux"||!OperatingSystem.IsLinux()||
+                    PackPaths.Namespace(function)!=registry.Project.Namespace||PackPaths.Namespace(route.Provider)!=registry.Project.Namespace||
+                    planner.Bindings[new(function,function)].Implementation!=route.Provider||
+                    entry.Signature!.Format()!=route.Signature||BlueprintAsync.Frame(entry)!=route.Mode))
+                    throw new InvalidOperationException("Reviewed frame provider or target changed");
+                if(projectBody is {} selected)
+                {
+                    var impl=registry.Get(selected.Provider,"implementation",function);
+                    if(PackPaths.Namespace(function)!=registry.Project.Namespace||PackPaths.Namespace(impl.Id)!=registry.Project.Namespace||
+                       planner.Bindings[new(function,function)].Implementation!=impl.Id||entry.Signature!.Format()!=selected.Signature||
+                       impl.Imports.Count!=0||impl.Bodies.Count!=1||impl.Bodies.GetValueOrDefault("common")?.SourceKind!="csharp")
+                        throw new InvalidOperationException("Reviewed common project contract changed");
+                }
+                if (pack is {} expected)
+                {
+                    var ns = PackPaths.Namespace(function);
+                    var impl = registry.Get(expected.Provider, "implementation", function);
+                    if (!registry.Project.Dependencies.TryGetValue(ns, out var dep) || dep.Version != expected.Version ||
+                        registry.Packs[ns].Version != expected.Version || PackPaths.Namespace(impl.Id) != ns ||
+                        planner.Bindings[new(function, function)].Implementation != impl.Id ||
+                        entry.Signature!.Format() != expected.Signature ||
+                        (impl.Bodies.ContainsKey(target) ? target : "common") != expected.Body ||
+                        impl.Bodies[expected.Body].SourceKind != "csharp")
+                        throw new InvalidOperationException("Approved pack contract changed");
+                }
             }
             else
             {
@@ -74,7 +115,11 @@ public sealed partial class LegacyWorkspace
             // Live ObjectModel handles are ordinary CLR references only inside
             // an explicit selected function session, never JSON values.
             bool objectSession = module is null && nodes.Any(n => n.Value.Function == "Confectory.ObjectModel::Create");
-            if (entry is not null && entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return).Any(LiveObjectType))
+            // Only the reviewed, import-free ProjectPack output entry accepts
+            // value arrays. ObjectModel's internal string[] remains isolated.
+            bool arrayEntry=projectBody!=null&&!objectSession&&ValueArrayContract.Target(target);
+            bool Blocked(string type)=>LiveObjectType(type)&&!(arrayEntry&&type=="string[]");
+            if (entry is not null && entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return).Any(Blocked))
                 throw new InvalidOperationException("Live object values cannot cross the JSON entry boundary");
             var functions = new Dictionary<string, Element>(StringComparer.Ordinal);
             var implementations = new Dictionary<string, Element>(StringComparer.Ordinal);
@@ -82,11 +127,31 @@ public sealed partial class LegacyWorkspace
             {
                 var fn = registry.Get(binding.Function, "function");
                 var impl = registry.Get(binding.Implementation, "implementation");
-                if (!Direct(fn) || !DirectImplementation(impl) || fn.Provides.Keys.Any(id => id != fn.Id) ||
+                bool direct=frame==null?Direct(fn):
+                    fn.Signature!=null&&fn.Parent==null&&fn.Modules.Count==0&&fn.Includes.Count==0&&fn.Uses.Count==0&&
+                    fn.Contains.Count==0&&fn.Values.Count==1&&fn.Imports.Count==0&&fn.Requires.Count==0&&fn.Defaults.Count==0&&
+                    BlueprintAsync.Frame(fn)==frame.Value.Mode&&impl.Bodies.Values.All(b=>b.SourceKind=="blueprint");
+                if (!direct || !DirectImplementation(impl) || fn.Provides.Keys.Any(id => id != fn.Id) ||
                     (module is null && (!fn.Provides.TryGetValue(fn.Id, out var declared) || declared.Id != impl.Id)) ||
                     impl.Provides.Count != 0 || impl.Imports.Values.Any(i => i.Scope is not null))
                     throw new InvalidOperationException("Unsupported shared function or implementation shape; inheritance, scoped imports and structural function bindings remain outside this slice");
-                CheckSignature(fn.Signature!, objectSession, fn.Id == "Confectory.ObjectModel::Create");
+                bool exportEntry = entry?.Id == fn.Id && fn.Signature!.Args.Any(p => p.IsOut) &&
+                    fn.Signature.Args.Count is >= 2 and <= 4 &&
+                    (pack is null ? fn.Signature.Args[0].Mode is null && fn.Signature.Args.SkipWhile(p => p.Mode is null).All(p => p.IsOut)
+                        : fn.Signature.Args.Any(p => p.Mode is null) && fn.Signature.Args.All(p => p.Mode is null || p.IsOut)) &&
+                    fn.Signature.Args.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() == fn.Signature.Args.Count &&
+                    fn.Signature.Args.All(p => p.Type is "int" or "bool" || arrayEntry && p.Mode==null && ValueArrayContract.Supports(p.Type)) && fn.Signature.Return is "int" or "bool" &&
+                    (impl.Bodies.GetValueOrDefault(target) ?? impl.Bodies.GetValueOrDefault("common"))?.SourceKind == (pack is null && projectBody is null ? "blueprint" : "csharp");
+                if ((pack != null || projectBody != null) && entry?.Id == fn.Id && !exportEntry) throw new InvalidOperationException("Named primitive outputs required");
+                if (!exportEntry) CheckSignature(fn.Signature!, objectSession, fn.Id == "Confectory.ObjectModel::Create");
+                if (impl.Function != fn.Id)
+                {
+                    var declaredFunction=registry.Get(impl.Function!,"function");
+                    if (module is null || !Direct(declaredFunction) ||
+                        !fn.Signature!.Matches(declaredFunction.Signature))
+                        throw new InvalidOperationException("Expected a resolved independent module provider");
+                    functions[declaredFunction.Id]=declaredFunction;
+                }
                 functions[fn.Id] = fn;
                 implementations[impl.Id] = impl;
             }
@@ -110,7 +175,7 @@ public sealed partial class LegacyWorkspace
             var definitions = new Dictionary<string, InformationStructs.Definition>(StringComparer.Ordinal);
             void ObserveSignature(FunctionSignature sig, string origin)
             {
-                foreach (string type in sig.Args.Select(p => p.Type).Append(sig.Return).Where(t => !Primitive(t) && t != "void" && !LiveObjectType(t)))
+                foreach (string type in sig.Args.Select(p => p.Type).Append(sig.Return).Where(t => !Primitive(t) && t != "void" && !LiveObjectType(t) && !(arrayEntry && ValueArrayContract.Supports(t))))
                     foreach (var def in InformationStructs.ResolveAll(registry, type, origin))
                     {
                         if (def.Kind is not ("schema" or "enum" or "module") || def.Fields.Any(f => !Primitive(f.Type)) ||
@@ -140,7 +205,7 @@ public sealed partial class LegacyWorkspace
             var outerTypes = entry is not null
                 ? entry.Signature!.Args.Select(p => p.Type).Append(entry.Signature.Return)
                 : slots!.SelectMany(s => s.Parameters.Append(s.ReturnType));
-            if (outerTypes.Any(LiveObjectType))
+            if (outerTypes.Any(Blocked))
                 throw new InvalidOperationException("Live object values cannot cross the JSON entry boundary");
             if (outerTypes.Any(t => definitions.TryGetValue(t, out var d) && d.Kind == "module"))
                 throw new InvalidOperationException("Module interface values cannot cross the JSON entry boundary");
@@ -178,6 +243,8 @@ public sealed partial class LegacyWorkspace
                 string id = JsonData.Digest(new { profile = "legacy-shared-v1", role, owner, fingerprint,
                     sources = sources.OrderBy(p => p.Key, StringComparer.Ordinal).ToArray(), refs = references.Select(r => new { r.Id, r.Hash }) });
                 if (evidence is not null) id = JsonData.Digest(new { id, evidence });
+                if (PrivateUnits!=null)
+                    id=JsonData.Digest(new{profile="action-shared-v1",id,target,nodeSources});
                 if (binaries.TryGetValue(id, out var present)) return present;
                 string name = "HC_" + id;
                 string path = Path.Combine(directory, name + ".dll");
@@ -192,9 +259,11 @@ public sealed partial class LegacyWorkspace
                         throw new IOException("Shared reference changed before compilation");
                 }
                 byte[] bytes;
-                if (nodeSources is null)
+                var cached=PrivateUnits?.Lookup(id);
+                if(cached!=null)bytes=cached;
+                else if (nodeSources is null)
                 {
-                    var result = compiler.CompileLibrary(sources, name, references.Select(PathFor).ToArray(), directory, fingerprint);
+                    var result = compiler.CompileLibrary(sources, name, references.Select(PathFor).ToArray(), directory, fingerprint, PrivateUnits?.Local);
                     if (!result.Success) throw new SharedBuildFailure(result.Diagnostics);
                     bytes = result.Assembly!;
                 }
@@ -237,9 +306,11 @@ public sealed partial class LegacyWorkspace
                     File.Move(temp, path, overwrite: true);
                 }
                 finally { if (File.Exists(temp)) File.Delete(temp); }
-                built.Add(role + ":" + owner);
+                PrivateUnits?.Record(id,bytes);
+                if(cached==null)built.Add(role + ":" + owner);
                 return binaries[id] = new(id, name, role, owner, hash);
             }
+            IDisposable? compilation=null;
             try
             {
                 var packBinaries = new Dictionary<string, SharedLegacyBinary>(StringComparer.Ordinal);
@@ -271,11 +342,17 @@ public sealed partial class LegacyWorkspace
                     {
                         if (module is not null || !OperatingSystem.IsLinux())
                             throw new InvalidOperationException("Independent Blueprint compilation is verified only for Linux function closures");
+                        if(blueprintTool==null)
+                        {
+                            blueprintTool=new TargetTool(registry,target);
+                            if(PrivateUnits!=null && blueprintTool.Info["fingerprintSession"]?.ToString()=="fresh-v1")
+                                compilation=blueprintTool.BeginCompilation();
+                        }
                         var lowered = SharedBlueprint.Lower(read, impl, body, path, target,
-                            blueprintTool ??= new TargetTool(registry, target));
+                            blueprintTool, reviewedFrame:frame!=null);
                         code = lowered.Code; evidence = lowered.Evidence; nodeSources = lowered.NodeSources;
                     }
-                    else code = Generation.ImplementationSource(impl, LegacyRead.Decode(read.Read(path)), path);
+                    else code = Generation.ImplementationSource(impl, LegacyRead.Decode(read.Read(path)), ActionLocation(body.Origin,body.Path,path));
                     var refs = new HashSet<string>(StringComparer.Ordinal);
                     void Reach(string owner)
                     {
@@ -288,7 +365,8 @@ public sealed partial class LegacyWorkspace
                     implBinaries.Add(Build("implementation", impl.Id, new() { ["Body.cs"] = code }, refs.Select(owner => packBinaries[owner]), evidence, nodeSources, blueprintTool));
                 }
                 var link = Build("link", function, new() { ["Link.cs"] = SharedLink(nodes, entry, module, function, slots, registry) }, packBinaries.Values.Concat(implBinaries));
-                if (blueprintTool is not null && new TargetTool(registry, target).Identity != blueprintTool.Identity)
+                compiler.VerifyBatch(fingerprint);
+                if (blueprintTool is not null && blueprintTool.CurrentIdentity() != blueprintTool.Identity)
                     throw new IOException("Blueprint target identity changed before publication");
                 read.VerifySources();
                 var closureBinaries = binaries.Values.OrderBy(b => b.Id, StringComparer.Ordinal).ToArray();
@@ -302,8 +380,9 @@ public sealed partial class LegacyWorkspace
                     ? JsonData.Digest(new { function, target, entry = link.Id, binaries = closureBinaries })
                     : JsonData.Digest(new { owner = function, module, target, entry = link.Id, slots, binaries = closureBinaries });
                 var closure = new SharedLegacyClosure(closureId, function, target, link.Name,
-                    entry?.Signature!.Args.Select(p => p.Type).ToArray() ?? [], entry?.Signature!.Return ?? "void",
-                    closureBinaries, module, module is null ? null : function, slots);
+                    entry?.Signature!.Args.Where(p => !p.IsOut).Select(p => p.Type).ToArray() ?? [], entry?.Signature!.Return ?? "void",
+                    closureBinaries, module, module is null ? null : function, slots,
+                    entry?.Signature!.Args.Where(p => p.IsOut).ToArray() is {Length: > 0} outputs ? outputs : null);
                 var next = Clone();
                 foreach (var binary in closureBinaries) next.SharedBinaries[binary.Id] = binary;
                 next.SharedClosures[closure.Id] = closure;
@@ -311,9 +390,14 @@ public sealed partial class LegacyWorkspace
                 // A receipt exposed to caller code must not alias the in-memory
                 // persisted arrays used for future explicit execution.
                 var detached = JsonSerializer.Deserialize<SharedLegacyClosure>(JsonSerializer.SerializeToUtf8Bytes(closure))!;
+                if(PrivateUnits?.Basis is {} basis)
+                    PrivateUnits.Prepared=new(basis,fingerprint,Shared:detached,Tool:blueprintTool==null?null:
+                        Path.GetFileName(blueprintTool.Path)=="Confectory.Build.DotNet.dll"
+                            ?blueprintTool.Info["toolchain"]?.ToString()??"":"unsupported");
                 return new(true, "", detached, compiler.Invocations + targetSuccesses, built.ToArray(), targetRequests);
             }
             catch (SharedBuildFailure error) { return new(false, error.Message, null, compiler.Invocations + targetSuccesses, built.ToArray(), targetRequests); }
+            finally { compilation?.Dispose(); }
         }
     }
 
@@ -344,10 +428,10 @@ public sealed partial class LegacyWorkspace
             foreach (var (alias, imported) in node.Imports.OrderBy(p => p.Key, StringComparer.Ordinal))
             {
                 string importedName = Generation.BindingSymbol(new(imported[0], imported[1]));
-                text.AppendLine($"public {Generation.Interface(imported[1])} {alias} => {importedName}.Create();");
+                text.AppendLine($"public {Generation.ImportInterface(registry.Get(imported[1],"function"))} {alias} => {importedName}.Create();");
             }
             text.AppendLine("}");
-            text.AppendLine($"internal static class {name} {{ public static {Generation.Interface(node.Function)} Create() => new {impl}(new {name}Imports()); }}");
+            text.AppendLine($"internal static class {name} {{ public static {Generation.ImportInterface(registry.Get(registry.Get(node.Implementation,"implementation").Function!,"function"))} Create() => new {impl}(new {name}Imports()); }}");
         }
         if (module is not null)
         {
@@ -376,20 +460,34 @@ public sealed partial class LegacyWorkspace
             text.AppendLine("}");
             return text.ToString();
         }
-        string parameters = string.Join(", ", entry!.Signature!.Args.Select(p => p.Declaration()));
-        string arguments = string.Join(", ", entry.Signature.Args.Select(p => p.Name));
+        // Reflection receives inputs first, then out slots. Forward by name in
+        // the original declaration order, including interleaved outputs.
+        string parameters = string.Join(", ", entry!.Signature!.Args.OrderBy(p => p.IsOut).Select(p => p.Declaration()));
+        string arguments = string.Join(", ", entry.Signature.Args.Select(p => p.IsOut ? "out " + p.Name : p.Name));
         string root = Generation.BindingSymbol(new(entry.Id, entry.Id));
-        text.AppendLine($"public static class SharedLegacyEntry {{ public static {entry.Signature.Return} Invoke({parameters}) => {root}.Create().Invoke({arguments}); }}");
+        if(BlueprintAsync.Frame(entry)!=null){
+            // The link runs only in the dedicated invocation child. No blocking
+            // wait occurs on the editor or a game frame. One ALC per invocation.
+            var input=BlueprintAsync.InputArguments(entry.Signature);
+            if(BlueprintAsync.Cooperative(entry))input=BlueprintAsync.WithArgument("SharedLegacyEntry.Lifetime",input);
+            var result="__frameResult";
+            while(entry.Signature.Args.Any(a=>a.Name==result))result+="_";
+            text.AppendLine($"public static class SharedLegacyEntry {{ public static System.Threading.CancellationToken Lifetime; public static {entry.Signature.Return} Invoke({parameters}) {{");
+            text.AppendLine($"var {result}=(({(BlueprintAsync.Cooperative(entry)?BlueprintAsync.CancelInterface(entry.Id):BlueprintAsync.Interface(entry.Id))}){root}.Create()).InvokeAsync({input}).GetAwaiter().GetResult();");
+            foreach(var output in entry.Signature.Args.Where(p=>p.IsOut))text.AppendLine($"{output.Name}={result}.{output.Name};");
+            text.AppendLine($"return {result}.{BlueprintAsync.ReturnName(entry.Signature)}; }} }}");
+        }
+        else text.AppendLine($"public static class SharedLegacyEntry {{ public static {entry.Signature.Return} Invoke({parameters}) => {root}.Create().Invoke({arguments}); }}");
         return text.ToString();
     }
 
-    public TypedLegacyResult RunShared(string closureId, JsonElement arguments) =>
-        RunSharedCore(closureId, arguments, null);
+    public TypedLegacyResult RunShared(string closureId, JsonElement arguments,CancellationToken lifetime=default) =>
+        RunSharedCore(closureId, arguments, null,lifetime);
 
     public TypedLegacyResult RunModule(string closureId, string function, JsonElement arguments) =>
         RunSharedCore(closureId, arguments, function);
 
-    private TypedLegacyResult RunSharedCore(string closureId, JsonElement arguments, string? slot)
+    private TypedLegacyResult RunSharedCore(string closureId, JsonElement arguments, string? slot,CancellationToken lifetime=default)
     {
         lock (gate)
         {
@@ -417,19 +515,59 @@ public sealed partial class LegacyWorkspace
                 if (JsonData.HashBytes(bytes) != item.Hash) throw new InvalidDataException("Shared binary integrity failure");
                 assemblies.Add(item.Name, bytes);
             }
-            var context = new SharedContext(assemblies);
-            try
-            {
-                var method = context.LoadFromAssemblyName(new AssemblyName(closure.Entry))
-                    .GetType("SharedLegacyEntry", true)!.GetMethod(slot is null ? "Invoke" : ModuleInterfaces.Member(slot), BindingFlags.Public | BindingFlags.Static)!;
-                var types = method.GetParameters().Select(p => p.ParameterType).ToArray();
-                if (!types.Select(TypeName).SequenceEqual(parameters) || TypeName(method.ReturnType) != returnType)
-                    throw new InvalidDataException("Shared entry signature mismatch");
-                var values = types.Select((t, i) => DecodeArgument(t, arguments[i])).ToArray();
-                return new(closure.Id, EncodeResult(method.ReturnType, method.Invoke(null, values)));
-            }
-            finally { context.Unload(); }
+            return InvokeShared(closure,assemblies,arguments,slot,parameters,returnType,lifetime);
         }
+    }
+
+    static TypedLegacyResult InvokeShared(SharedLegacyClosure closure,Dictionary<string,byte[]> assemblies,
+        JsonElement arguments,string? slot,string[] parameters,string returnType,CancellationToken lifetime)
+    {
+        var context = new SharedContext(assemblies);
+        try
+        {
+            var method = context.LoadFromAssemblyName(new AssemblyName(closure.Entry))
+                .GetType("SharedLegacyEntry", true)!.GetMethod(slot is null ? "Invoke" : ModuleInterfaces.Member(slot), BindingFlags.Public | BindingFlags.Static)!;
+            lifetime.ThrowIfCancellationRequested();
+            method.DeclaringType!.GetField("Lifetime",BindingFlags.Public|BindingFlags.Static)?.SetValue(null,lifetime);
+            var formal = method.GetParameters();
+            if (closure.Outputs is {Length: > 0} outputs)
+            {
+                if (slot != null || formal.Length != parameters.Length + outputs.Length ||
+                    TypeName(method.ReturnType) != returnType)
+                    throw new InvalidDataException("Shared export count or return mismatch");
+                object?[] args = new object?[formal.Length];
+                for (int i = 0; i < formal.Length; i++)
+                {
+                    var p = formal[i];
+                    if (i < parameters.Length)
+                    {
+                        if (p.IsOut || p.ParameterType.IsByRef || (ValueArrayContract.Name(p.ParameterType)??TypeName(p.ParameterType)) != parameters[i])
+                            throw new InvalidDataException("Shared input mismatch");
+                        args[i] = ValueArrayContract.Name(p.ParameterType) is {} array
+                            ? ValueArrayContract.Decode(array,arguments[i]) : DecodeArgument(p.ParameterType, arguments[i]);
+                    }
+                    else
+                    {
+                        var pin = outputs[i - parameters.Length];
+                        if (!p.IsOut || !p.ParameterType.IsByRef || !pin.IsOut || p.Name != pin.Name ||
+                            TypeName(p.ParameterType.GetElementType()!) != pin.Type)
+                            throw new InvalidDataException("Shared output mismatch");
+                    }
+                }
+                // Read by-reference slots only after the single invocation completed.
+                var value = EncodeResult(method.ReturnType, method.Invoke(null, args));
+                var named = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                for (int i = parameters.Length; i < formal.Length; i++)
+                    named.Add(outputs[i - parameters.Length].Name, EncodeResult(formal[i].ParameterType.GetElementType()!, args[i]));
+                return new(closure.Id, JsonSerializer.SerializeToElement(new { value, outputs = named }));
+            }
+            var types = formal.Select(p => p.ParameterType).ToArray();
+            if (!types.Select(TypeName).SequenceEqual(parameters) || TypeName(method.ReturnType) != returnType)
+                throw new InvalidDataException("Shared entry signature mismatch");
+            var values = types.Select((t, i) => DecodeArgument(t, arguments[i])).ToArray();
+            return new(closure.Id, EncodeResult(method.ReturnType, method.Invoke(null, values)));
+        }
+        finally { context.Unload(); }
     }
 
     private sealed class SharedContext(Dictionary<string, byte[]> binaries) : AssemblyLoadContext("LegacyShared", isCollectible: true)

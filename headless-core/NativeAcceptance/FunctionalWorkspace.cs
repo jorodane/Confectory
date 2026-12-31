@@ -37,6 +37,23 @@ sealed partial class Scenarios
         {
             port=server.Port;await p.Navigate(server.Url);await p.Login(server.Token("writerA"));
             await using var q=await Login(server,"writerB");await using var reader=await Login(server,"reader");await using var limited=await Login(server,"limited");
+            // Source Pack comes from the admitted catalog, including a
+            // registered dependency. It is not the classification path.
+            await Browse(q,"all");await q.Fill("document.querySelector('#catalog-kind')","object");
+            await q.Fill("document.querySelector('#browse-density')","data");
+            await q.Wait("!finderData.loading&&document.querySelector('[data-finder-row=\"Integrated.Lib::External\"] [data-source-pack]')?.textContent==='Integrated.Lib'");
+            string packCell="document.querySelector("+J("[data-finder-row='"+obj+"'] [data-source-pack]")+")";
+            That((await q.Eval(packCell+".textContent")).S()=="Integrated.App","Source Pack did not match admitted owner");
+            await q.Click("document.querySelector("+J("[data-select-id='"+obj+"']")+")");
+            await Monitor(q);var beforeSort=Snapshot(store);
+            await q.Fill("document.querySelector('#browse-sort')","source-pack");
+            await q.Wait("!browserScheduled&&!finderData.loading");
+            That((await q.Eval("(()=>{const rows=[...document.querySelectorAll('[data-finder-row]')];const owners=rows.map(row=>row.querySelector('[data-source-pack]').textContent);return owners.includes('Integrated.Lib')&&owners.includes('Integrated.App')&&owners.every((owner,i)=>i===0||owners[i-1].localeCompare(owner)<=0)&&finderSelection.has("+J(obj)+")&&windows.size===0&&recorded.length===0})()"))!.GetValue<bool>(),"Source Pack sort changed local selection, opened panels, posted or did not group owners");
+            Same(store,beforeSort);
+            await limited.Fill("document.querySelector('#browse-density')","data");await limited.Wait("!finderData.loading&&!browserScheduled");
+            That((await limited.Eval("![...document.querySelectorAll('[data-source-pack]')].some(cell=>cell.textContent==='Integrated.Lib')&&!catalogEntries.has('Integrated.Lib::External')"))!.GetValue<bool>(),"Source Pack view leaked inaccessible dependency");
+            await q.Fill("document.querySelector('#browse-density')","compact");await q.Fill("document.querySelector('#browse-sort')","name");
+            await p.Fill("document.querySelector('#browse-sort')","source-pack");
             await Browse(p,"folder","concept");await p.Wait(Into(root)+"!==null");
             await p.Click(Into(root));await p.Wait(ButtonFor(child)+"!==null");
             That((await p.Eval(ButtonFor(parent)+"===null"))!.GetValue<bool>(),"Inheritance conflated with classification");
@@ -53,6 +70,10 @@ sealed partial class Scenarios
             var scroll=(await p.Eval("(()=>{const list=document.querySelector('#browse-list');list.scrollLeft=80;return list.scrollLeft})()")).D();
             await p.Fill(cell+".querySelector('input')","27");
             await p.Wait("documents.get("+J(obj)+").fields.get('Count').dirty");
+            await p.Fill("document.querySelector('#browse-sort')","name");await p.Wait("!browserScheduled&&"+cell+"?.querySelector('input').value==='27'");
+            await p.Fill("document.querySelector('#browse-sort')","source-pack");await p.Wait("!browserScheduled&&"+cell+"?.querySelector('input').value==='27'");
+            That((await p.Eval("browserRoot==="+J(root)+"&&finderSelection.has("+J(obj)+")&&recorded.length===0"))!.GetValue<bool>(),"Source Pack sort lost selected category or private draft");
+            await p.Eval("document.querySelector('#browse-list').scrollLeft="+scroll.ToString(System.Globalization.CultureInfo.InvariantCulture));
             await p.Fill("document.querySelector('#browse-density')","compact");await p.Wait("document.querySelector('#browse-list').dataset.density==='compact'");
             await p.Fill("document.querySelector('#browse-density')","data");
             await p.Wait(cell+"?.querySelector('input').value==='27'");
@@ -120,6 +141,6 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("functional semantic Finder classification/inheritance/namespace, compact/preview/data density with borrowed canonical editable fields, default schema property editor, local panel focus/order/collapse/close and dirty retention, peer move and direct Save, restart and explicit Build/Run");
+        pass("functional semantic Finder admitted Source Pack column and local sorting, classification/inheritance/namespace, compact/preview/data density with borrowed canonical editable fields, default schema property editor, local panel focus/order/collapse/close and dirty retention, peer move and direct Save, restart and explicit Build/Run");
     }
 }

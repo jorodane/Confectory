@@ -140,3 +140,157 @@ test('engine creation proposals without a project retain identity, idempotency, 
  const interrupted=await mcp('engine_project_options',{...pins,callId:'interrupted',arguments:{}});await api('claim',{sessionId});now+=90001;await api('pulse',{sessionId,instanceId:'engine-a',scopeVersion:2,scope:null,tools:[],engineTools:definitions});assert.equal((await mcp('confectory_result',{sessionId,requestId:interrupted.requestId})).status,'interrupted');assert.equal((await api('claim',{sessionId})).job,null);
  await api('close',{sessionId});assert.equal((await mcp('engine_project_options',{...pins,callId:'closed',arguments:{}})).error.code,'session_retired');const next=await api('pair',{instanceId:'engine-a'});assert.equal((await mcp('confectory_result',{sessionId:next.sessionId,requestId:job.id})).error.code,'request_refused');
 });
+
+// Run with the disposable local-mcp-expression NativeAcceptance owner waiting at
+// MCP OPERATOR READY. The site Worker stays in-process. No account or network.
+test('authorized Home function proposal through Connect queue and local stdio', {
+ skip:!process.env.CONFECTORY_TEST_HOME_INSTANCES,timeout:155000
+},async t=>{
+ const {spawn}=await import('node:child_process');
+ const {createInterface}=await import('node:readline');
+ const {fileURLToPath}=await import('node:url');
+ const {realpathSync}=await import('node:fs');
+ const {relative}=await import('node:path');
+ const {setTimeout:delay}=await import('node:timers/promises');
+ const instances=realpathSync(process.env.CONFECTORY_TEST_HOME_INSTANCES);
+ assert.match(relative(realpathSync(tmpdir()),instances).replaceAll('\\','/'),
+  /^confectory-native-approved-[a-f0-9]{32}\/work\/mcp-expression-instances$/);
+ const adapter=fileURLToPath(new URL('../../../targets/mcp-host/bin/Release/net10.0/Confectory.Mcp.dll',import.meta.url));
+ const proc=spawn('dotnet',[adapter,'--instances',instances],{stdio:['pipe','pipe','inherit']});
+ const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
+ const db=new D1(':memory:');
+ t.after(()=>{proc.stdin.end();db.raw.close();});
+ let seq=0;
+ async function rpc(method,params={},notify=false){
+  const id=notify?undefined:++seq;
+  proc.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params,id})+'\n');
+  if(notify)return;
+  for(;;){
+   const line=await lines.next();assert.ok(!line.done);
+   const reply=JSON.parse(line.value);
+   if(reply.id===id){assert.ok(reply.result,method);return reply.result;}
+  }
+ }
+ async function engine(name,args={}){
+  const answer=await rpc('tools/call',{name,arguments:args});
+  assert.equal(answer.isError,false,name);return JSON.parse(answer.content[0].text);
+ }
+ await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'acceptance-operator',version:'1'}});
+ await rpc('notifications/initialized',{},true);
+ const engines=(await engine('confectory_instances')).instances;
+ assert.equal(engines.length,1);
+ const {instanceId}=engines[0];
+ await engine('confectory_connect',{instanceId});
+ const {scope,scopeVersion}=await engine('confectory_status');
+ assert.equal(scope.projectId,'shared');assert.equal(scope.title,'Expression authoring');assert.equal(scope.readOnly,false);
+ const allowed=['workspace_list','workspace_inspect','workspace_read','workspace_stage','workspace_changes'];
+ const tools=(await rpc('tools/list')).tools.filter(t=>allowed.includes(t.name))
+   .map(t=>({name:t.name,description:t.description,parameters:t.inputSchema}));
+ assert.equal(tools.length,allowed.length);
+ const worker=app;
+ db.raw.exec(readFileSync(new URL('../drizzle/0000_demonic_tempest.sql',import.meta.url),'utf8'));
+ const origin='https://confectory-connect.jorodane.chatgpt.site';
+ async function request(path,value,owner='owner-a',extra={}){const r=await worker.fetch(new Request(origin+path,{method:'POST',headers:{'content-type':'application/json',origin,...(owner?{'oai-authenticated-user-id':owner}:{}),...extra},body:JSON.stringify(value)}),{DB:db});return [r.status,await r.json()];}
+ const api=async(action,value,owner='owner-a',status=200)=>{const [s,r]=await request('/api/'+action,value,owner);assert.equal(s,status,JSON.stringify(r));return r;};
+ const mcp=async(name,args={},owner='owner-a')=>{const [status,r]=await request('/mcp',{jsonrpc:'2.0',id:'fixture',method:'tools/call',params:{name,arguments:args}},owner);assert.equal(status,200);return JSON.parse(r.result.content[0].text);};
+ const fails=async(name,args,code,owner='owner-a')=>assert.equal((await mcp(name,args,owner)).error?.code,code);
+ const {sessionId}=await api('pair',{instanceId});
+ const pins={sessionId,instanceId,scopeVersion,scopeId:scope.id,projectId:scope.projectId};
+ const pulse=()=>api('pulse',{sessionId,instanceId,scopeVersion,scope:{...scope,node:''},tools});
+ await pulse();
+ await fails('confectory_tools',pins,'owner_mismatch','owner-b');
+ await fails('confectory_tools',{...pins,projectId:'another'},'scope_changed');
+ const definitions=(await mcp('confectory_tools',pins)).tools;
+ for(const tool of tools)assert.deepEqual(definitions.find(d=>d.name===tool.name).parameters,tool.parameters);
+ async function workspace(name,args={}){
+  await pulse();
+  const envelope={...pins,callId:crypto.randomUUID(),arguments:args};
+  const queued=await mcp('workspace_'+name,envelope);
+  assert.equal(queued.status,'queued');
+  if(name==='stage')assert.equal((await mcp('workspace_stage',envelope)).requestId,queued.requestId);
+  const {job}=await api('claim',{sessionId});
+  assert.equal(job.id,queued.requestId);
+  for(const key of ['instanceId','scopeId','scopeVersion','projectId'])assert.equal(job[key],pins[key]);
+  assert.equal(job.name,'workspace_'+name);assert.deepEqual(job.arguments,args);
+  const value=await engine(job.name,{...job.arguments,scopeId:job.scopeId,projectId:job.projectId});
+  await api('complete',{sessionId,requestId:job.id,claim:job.claim,result:{value}});
+  return (await mcp('confectory_result',{sessionId,requestId:job.id})).result.value;
+ }
+ const {rows}=await workspace('list');
+ function exact(id){assert.equal(rows.filter(r=>r.id===id).length,1);return id;}
+ const obj=await workspace('inspect',{id:exact('Integrated.App::Anchorone')});
+ const count=await workspace('read',{id:obj.id,field:'Count'});
+ const fn=await workspace('inspect',{id:exact('Integrated.App::Bonus')});
+ const impl=await workspace('inspect',{id:exact(fn.function.provider)});
+ const slot=impl.fields.find(f=>f.returnExpression);
+ const {kind,contractHash,implementationHash,inputs,result}=slot.returnExpression;
+ assert.equal(slot.returnExpression.function,fn.id);
+ const {id,field,value,version}=await workspace('read',{id:impl.id,field:slot.field});
+ assert.equal(value,'return units;');
+ console.log('Connect',obj.id,obj.schemaId,'Count',count.value,fn.id,inputs,result,id,field,value,version);
+ if(process.env.CONFECTORY_TEST_EXPRESSION){
+  const expression=process.env.CONFECTORY_TEST_EXPRESSION;
+  const staged=await workspace('stage',{changes:[{id,field,version,value:{kind,contractHash,implementationHash,function:fn.id,expression}}]});
+  assert.equal(staged.reviewRequired,true);
+  console.log('Connect staged once',expression);
+  for(let i=0;i<115;i++){
+   const [entry]=await workspace('changes',{task:staged.task});
+   assert.equal(entry.review.after,'return '+expression+';');
+   if(entry.approvedResult){
+    assert.equal(entry.review.confirmedRevision,1);
+    assert.deepEqual(entry.approvedResult,{revision:1,target:'portable',operation:'run',status:'completed'});
+    console.log('Connect receipt',entry.approvedResult);
+    if(process.env.CONFECTORY_TEST_ACTION==='1'){
+     assert.equal(entry.actionOptions.length,1);
+     const spec=entry.actionOptions[0];
+     assert.equal(spec.function,fn.id);
+     assert.equal(spec.provider,impl.id);
+     assert.equal(spec.returnType,fn.function.returnType);
+     assert.deepEqual(spec.inputs,fn.function.inputs);
+     assert.equal(spec.requiresHostApproval,true);
+     const {owner,target,revision,provider}=spec;
+     const registration=await workspace('stage',{action:{operation:'register',task:staged.task,owner,
+      function:spec.function,provider,target,revision}});
+     const {actionId}=registration;
+     assert.deepEqual((await workspace('changes',{actionId})).spec,spec);
+     const fields=spec.inputSchema.properties;
+     assert.equal(fields.units.type,'integer');
+     assert.equal(fields.eligible.type,'boolean');
+     assert.equal(spec.outputSchema.type,'integer');
+     console.log('Connect registered',owner,spec.function,spec.signature,provider,target,revision);
+     const invocation=await workspace('stage',{action:{operation:'invoke',actionId,inputs:{eligible:true,units:11}}});
+     assert.equal(invocation.status,'pending');
+     assert.equal(invocation.value,null);
+     const states=new Set();
+     for(let n=0;n<115;n++){
+      const response=await workspace('changes',{actionId,requestId:invocation.requestId});
+      states.add(response.status);
+      assert.equal(response.function,fn.id);
+      assert.equal(response.revision,revision);
+      assert.equal(response.target,target);
+      assert.equal(response.stdout,undefined);
+      if(response.status==='completed'){
+       assert.equal(response.value,62);
+       console.log('Connect typed return',response.value,Array.from(states));
+       const follow=await workspace('stage',{action:{operation:'invoke',actionId,inputs:{units:response.value,eligible:false}}});
+       assert.equal(follow.status,'pending');
+       assert.notEqual(follow.requestId,invocation.requestId);
+       assert.equal(follow.inputs[0].value,62);
+       assert.equal(follow.inputs[1].value,false);
+       console.log('Unapproved second call staged with typed return and false, disconnecting');
+       break;
+      }
+      assert.ok(['pending','preparing','awaiting-approval','executing'].includes(response.status));
+      assert.equal(response.value,null);
+      assert.ok(n<114,'No approved Action result');
+      await delay(500);
+     }
+    }
+    break;
+   }
+   assert.ok(i<114,'No matching approved receipt');
+   await delay(500);
+  }
+ }
+ await api('close',{sessionId});
+});

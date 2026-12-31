@@ -1,0 +1,50 @@
+// v923 timestamps belong to the original WAV. Intersect in sample space,
+// retaining original start order even when the cut clips several cues to zero.
+if(first<0||frames<0||first>262122-frames)throw new ArgumentException("Caption region");
+var output=new System.Text.Json.Nodes.JsonArray();
+void Track(string raw,string track){
+    if(raw=="")return;
+    // Resolved UTF-16 strings can expand to JSON escapes after localization.
+    if(raw.Length>16384)throw new ArgumentException("Caption budget");
+    using var doc=System.Text.Json.JsonDocument.Parse(raw);
+    var def=doc.RootElement;
+    var rows=new System.Collections.Generic.List<(double Time,int Order,int Start,int End,string Text)>();
+    void Add(System.Text.Json.JsonElement cue,double time,double until){
+        // First sample at or after the inclusive start / exclusive end.
+        int Sample(double t)=>(int)Math.Ceiling(Math.Min(t,262122d/16000)*16000-1e-8)-first;
+        if(!double.IsFinite(time)||!double.IsFinite(until)||time<0||until>864000||until-time<.01-1e-10)
+            throw new ArgumentException("Caption range");
+        int start=Math.Max(0,Sample(time)),end=Math.Min(frames,Sample(until));
+        if(start>=end)return;
+        string text=cue.GetProperty("text").GetString()!;
+        var who=cue.GetProperty("speaker");
+        string speaker=who.GetProperty("mode").GetString() switch{
+            "none"=>"","text"=>who.GetProperty("text").GetString()!.Trim(),_=>throw new ArgumentException("Speaker reference")};
+        if(cue.GetProperty("source").GetString()!="text")throw new ArgumentException("Sentence reference");
+        if(text.Trim()==""&&speaker=="")return;
+        string open="",close="";
+        if(track=="closed"){
+            text=text.Trim();open="(";close=")";
+            foreach(string pair in new[]{"()","[]","（）","【】"})
+                if(text.Length>=2&&text[0]==pair[0]&&text[^1]==pair[1]){
+                    open=pair[..1];close=pair[1..];text=text[1..^1];break;
+                }
+        }
+        rows.Add((time,rows.Count,start,end,open+(speaker==""?"":speaker+": ")+text+close));
+    }
+    switch(def.GetProperty("mode").GetString()){
+        case "none":return;
+        case "single":Add(def.GetProperty("single"),0,262122d/16000);break;
+        case "segments":
+            foreach(var cue in def.GetProperty("cues").EnumerateArray())
+                Add(cue,cue.GetProperty("start").GetDouble(),cue.GetProperty("end").GetDouble());
+            break;
+        default:throw new ArgumentException("Caption mode");
+    }
+    rows.Sort((a,b)=>a.Time==b.Time?a.Order.CompareTo(b.Order):a.Time.CompareTo(b.Time));
+    foreach(var row in rows)output.Add(new System.Text.Json.Nodes.JsonObject{
+        ["track"]=track,["start"]=row.Start,["end"]=row.End,["text"]=row.Text});
+}
+Track(closed,"closed");
+Track(standard,"standard");
+return output.ToJsonString();

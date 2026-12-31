@@ -8,6 +8,10 @@ param(
     [Parameter(Mandatory,ParameterSetName='Existing')][string]$Manifest,
     [Parameter(Mandatory,ParameterSetName='Existing')][string]$Workspace,
     [Parameter(ParameterSetName='Existing')][string]$Approval,
+    [Parameter(Mandatory,ParameterSetName='Restore')][string]$PackageRoot,
+    [Parameter(Mandatory,ParameterSetName='Restore')][string]$PackageDigest,
+    [Parameter(Mandatory,ParameterSetName='Restore')][string]$RestoreWorkspace,
+    [Parameter(ParameterSetName='New')][Parameter(ParameterSetName='Restore')][string]$ReusablePackNamespace,
     [ValidateRange(1024,65535)][int]$Port = 8765,
     [switch]$NoBuild,
     [switch]$Workspace3D,
@@ -20,6 +24,8 @@ if ($NewWorkspace) { $NewWorkspace = $ExecutionContext.SessionState.Path.GetUnre
 if ($SourceRoot) { $SourceRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SourceRoot) }
 if ($Manifest) { $Manifest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Manifest) }
 if ($Workspace) { $Workspace = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Workspace) }
+if ($PackageRoot) { $PackageRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PackageRoot) }
+if ($RestoreWorkspace) { $RestoreWorkspace = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RestoreWorkspace) }
 $probe = Join-Path $PSScriptRoot 'LocalWebProbe/bin/Release/net10.0/LocalWebProbe.dll'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
@@ -33,7 +39,9 @@ try {
         if ($LASTEXITCODE -ne 0) { Write-Warning 'Workspace3D preparation failed; panel editing remains available.' }
     }
     if ($PSCmdlet.ParameterSetName -eq 'New') {
-        $json = & dotnet $probe --prepare-local-editor-new $NewWorkspace $Name
+        $prepare = @($probe, '--prepare-local-editor-new', $NewWorkspace, $Name)
+        if ($ReusablePackNamespace) { $prepare += $ReusablePackNamespace }
+        $json = & dotnet @prepare
         if ($LASTEXITCODE -ne 0) { throw 'New workspace preparation failed.' }
         $Catalog = ($json | ConvertFrom-Json).catalog
         $ProjectId = 'project'
@@ -52,6 +60,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Workspace preparation failed.' }
         $Catalog = ($json | ConvertFrom-Json).catalog
         $ProjectId = 'project'
+    }
+    elseif ($PSCmdlet.ParameterSetName -eq 'Restore') {
+        if ($PackageDigest -cnotmatch '^[0-9a-f]{64}$') { throw 'Exact native source package digest required.' }
+        $prepare = @($probe, '--restore-local-editor-package', $PackageRoot, $PackageDigest, $RestoreWorkspace)
+        if ($ReusablePackNamespace) { $prepare += $ReusablePackNamespace }
+        $json = & dotnet @prepare
+        if ($LASTEXITCODE -ne 0) { throw 'Source package restoration failed.' }
+        $Catalog = ($json | ConvertFrom-Json).catalog
+        $ProjectId = 'restored'
     }
     Write-Host "Local catalog: $Catalog"
     Write-Host 'The local editor opens automatically. Checkpoint/close drafts, then type quit to stop the host.'

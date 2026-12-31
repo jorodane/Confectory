@@ -1,0 +1,4 @@
+function Confectory.UIOrder::TextMask (string text, int width) -> string {
+  description "Single-line literal coverage for a software UIOrder control. Base64 A8, width by 24 pixels. Top left origin, four-pixel inline padding, ellipsis.";
+  provide Confectory.UIOrder::TextMask with Confectory.UIOrder::TextMaskBody;
+}

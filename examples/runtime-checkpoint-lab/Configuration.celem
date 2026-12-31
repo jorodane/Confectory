@@ -1,0 +1,1 @@
+object Example.RuntimeCheckpointLab::Configuration { use schema Example.RuntimeCheckpointLab::Settings; data Increment = 3; }

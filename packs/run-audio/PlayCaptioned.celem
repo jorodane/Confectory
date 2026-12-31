@@ -1,0 +1,3 @@
+function Confectory.RunAudio::PlayCaptioned (string owner,string pcm,bool repeat,string lines) -> void {
+  provide Confectory.RunAudio::PlayCaptioned with Confectory.RunAudio::PlayCaptionedBody;
+}

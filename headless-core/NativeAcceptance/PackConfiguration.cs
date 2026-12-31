@@ -49,24 +49,41 @@ sealed partial class Scenarios
                 manifest.Contains("entry "+entryId+";",StringComparison.Ordinal),"Actual native manifest differed from confirmed configuration");
             return root;
         }
+        async Task FavoriteState(Page p,bool registered,bool add=false)
+        {
+            string row="document.querySelector('[data-pack-project=sample][data-pack-name=\""+ns+"\"]')";
+            await p.Click("$('home-button')");await p.Click("$('home-packs-tab')");
+            await p.Wait("!$('home-pack-status').textContent.includes('확인 중')");
+            await p.Click("$('home-pack-local')");await p.Click(row);
+            if(add){await p.Click("$('home-pack-star')");await p.Wait("$('home-pack-star')?.getAttribute('aria-pressed')==='true'");}
+            if(!registered)That((await p.Eval("!$('home-pack-star')&&$('home-pack-detail').innerText.includes('미등록 후보')"))!.GetValue<bool>(),"Unregistered manifest still eligible");
+            await p.Click("$('home-pack-favorite')");
+            if(registered){
+                await p.Click(row);
+                That((await p.Eval("!$('home-pack-edit')&&$('home-pack-star').getAttribute('aria-pressed')==='true'"))!.GetValue<bool>(),"Read-only pack gained editing or lost favorite");
+            }else That((await p.Eval("!"+row+"&&$('home-pack-detail').hidden&&!$('home-pack-edit')"))!.GetValue<bool>(),"Removed registration retained favorite actions");
+            await p.Click("document.querySelector('[data-editor=sample]')");
+        }
         int port;
         await using var p=await browser.NewPage("about:blank");
         await using(var host=await StartHome(config))
         {
             port=host.Port;await LoginOpen(p,host);
+            That((await p.Eval("(()=>{const model=editors.get('sample').settings,pack=model.packs.find(p=>p.namespace==="+J(ns)+");return pack.registered&&!pack.required&&!pack.direct&&pack.declarations.some(d=>d.kind==='function'&&d.count===1)&&pack.declarations.some(d=>d.kind==='implementation'&&d.count===1)&&model.packs.some(p=>p.activeTargetMappings.includes('portable'))&&!!document.querySelector('[data-pack-summary=current]')&&!JSON.stringify(model).includes('pack.cpack')})()"))!.GetValue<bool>(),"Registered inventory did not distinguish dependency, declarations and mapped target");
             await p.Wait(Inside("typeof openObject==='function'"));
             await p.Eval(Inside("openObject("+J(Settings)+")"));await p.Wait(Inside("windows.has("+J(Settings)+")"));
             // An ordinary browser cannot write this host-owned target.
             var forbidden=await p.Eval(Inside("(async()=>{const r=await fetch('/project/sample/api/propose',{method:'POST',headers:{Authorization:'Bearer '+token,'X-Target-Session':session,'Content-Type':'application/json'},body:JSON.stringify({id:'Sample.Warehouse::<project>',field:'$project-configuration',version:0})});return r.status})()"));
             That(forbidden.I()==403,"Browser obtained host-only configuration authority");
             await p.Fill(Inside(Page.State(Settings,"Count")+".input"),"123");
+            await FavoriteState(p,true,true);That(Frames(store).Count==0,"Favorite changed initial configuration");
             long offset=host.Trace is null?0:new FileInfo(host.Trace).Length;
             await host.Configuration("configure sample 0 invented portable",false);
             await host.Configuration("configure sample 0 disabled portable",true);
             await p.Wait(SettingsState(1,"disabled"));
             await p.Wait(Inside("catalogEntries.get("+J(entry)+")?.ownership==='approved-candidate'"));
             await p.Wait("document.querySelector('#run-target').options.length===1&&document.querySelector('#run-target').value==='portable'");
-            That((await p.Eval("!editors.get('sample').settings.packs.find(p=>p.namespace==="+J(ns)+").registered"))!.GetValue<bool>(),"Disabled pack still registered");
+            That((await p.Eval("(()=>{const p=editors.get('sample').settings.packs.find(p=>p.namespace==="+J(ns)+");return !p.registered&&!p.required&&p.requiredBy.length===0})()"))!.GetValue<bool>(),"Disabled pack still registered or marked required");
             await host.Configuration("configure sample 0 entry portable",false);
             await host.Configuration("configure sample 1 entry linux",false);
             That(Frames(store).Count==1&&host.Results==0,"Stale/target refusal or configuration triggered execution");
@@ -76,6 +93,7 @@ sealed partial class Scenarios
                 That(!text.Contains("execve(",StringComparison.Ordinal)&&!text.Contains("csc.dll",StringComparison.Ordinal)&&!text.Contains(source+"/",StringComparison.Ordinal)&&!text.Split('\n').Any(line=>line.Contains(".dll",StringComparison.OrdinalIgnoreCase)&&line.Contains(tools.Root+"/",StringComparison.Ordinal)),"Host configuration compiled or reopened source");
             }
             That((await p.Eval(Inside(Page.State(Settings,"Count")+".dirty&&"+Page.State(Settings,"Count")+".input.value==='123'")))!.GetValue<bool>(),"Host configuration lost unrelated draft");
+            await FavoriteState(p,false);That(Frames(store).Count==1,"Unregistered favorite wrote a change");
             var rejected=await p.Eval("request('/home/run',{id:'sample',revision:1,target:'windows',execute:true})");
             string rejectedId=rejected!["id"].S();
             await p.Wait("editors.get(selected).jobs.some(job=>job.id==="+J(rejectedId)+"&&job.state==='failed')");
@@ -84,7 +102,8 @@ sealed partial class Scenarios
             await host.Configuration("configure sample 1 installed portable,windows",true);
             await p.Wait(SettingsState(2,"installed"));
             await p.Wait(Inside("catalogEntries.get("+J(entry)+")?.ownership==='registered-pack'"));
-            That((await p.Eval("editors.get('sample').settings.packs.find(p=>p.namespace==="+J(ns)+").direct"))!.GetValue<bool>(),"Installed dependency not displayed");
+            That((await p.Eval("(()=>{const model=editors.get('sample').settings,p=model.packs.find(p=>p.namespace==="+J(ns)+");return p.direct&&p.required&&p.requiredBy.includes(model.namespace)})()"))!.GetValue<bool>(),"Installed dependency not displayed");
+            await FavoriteState(p,true);
             await RunEntry(p,host,2,"base-entry",W("Main"),"installed",true,true);
             await host.Configuration("configure sample 2 entry portable,windows",true);
             await p.Wait(SettingsState(3,"entry"));
@@ -101,12 +120,14 @@ sealed partial class Scenarios
             await LoginOpen(p,host);await p.Wait(SettingsState(4,"entry"));
             await p.Eval(Inside("openObject("+J(Settings)+")"));await p.Wait(Inside("windows.has("+J(Settings)+")"));
             await p.Wait(Inside(Page.State(Settings,"Count")+".saved.value===123"));
+            await FavoriteState(p,true);
             await RunEntry(p,host,4,"pack-entry",entry,"entry",true,true);
             await host.Configuration("configure sample 4 disabled portable",true);
             await p.Wait(SettingsState(5,"disabled"));
+            await FavoriteState(p,false);
             await RunEntry(p,host,5,"base-entry",W("Main"),"disabled",false,false);
             Same(source+"-offline",original);
         }
-        pass("native host-selected isolated local pack disable/install/dependency/entry and target selection, single confirmed delta, browser authority/stale refusal, retained drafts, exact Build/Run and source-offline replay");
+        pass("personal favorite excluded on unregister and restored on explicit reauthorization through host restart, native host-selected isolated local pack disable/install/dependency/entry and target selection, single confirmed delta, browser authority/stale refusal, retained drafts, exact Build/Run and source-offline replay");
     }
 }

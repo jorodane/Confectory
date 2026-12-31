@@ -42,10 +42,11 @@ internal static class FinalBuildSmoke
         Check(Incremental("Add",0).Id==add.Id,"incremental warm reuse");
         Check(!Directory.Exists(Path.Combine(app,".confectory")),"incremental compilation does not create final build state");
         string Revision()=>LegacyWorkspace.InspectSource(manifest).Revision;
-        JsonObject Final(string label,int contracts,int packs,int? links,string target="portable")
+        JsonObject Final(string label,int contracts,int packs,int? links,string target="portable",bool modsEnabled=false)
         {
             var sw=Stopwatch.StartNew();
-            var report=LegacyFinalBuild.Build(manifest,target,Revision());
+            var report=modsEnabled ? LegacyFinalBuild.Build(manifest,target,Revision(),modsEnabled:true)
+                : LegacyFinalBuild.Build(manifest,target,Revision());
             sw.Stop();
             var stats=report["statistics"]!;
             int Count(string operation)=>stats["targetInvocations"]?[operation]?.GetValue<int>()??0;
@@ -93,6 +94,13 @@ internal static class FinalBuildSmoke
         Check(catalog["coreProvidesRuntimeModLoader"]!.GetValue<bool>()==false,"existing mod-loader boundary retained");
         Check(originals.All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"final build and Run leave source bytes unchanged");
         var warm=Final("warm",0,0,0); Run(warm,"4,8");
+        var enabled=Final("mod-enabled",0,0,1,modsEnabled:true); Run(enabled,"4,8");
+        var enabledCatalog=Catalog(enabled);
+        Check(!catalog["modsEnabled"]!.GetValue<bool>() && enabledCatalog["modsEnabled"]!.GetValue<bool>() &&
+            !enabledCatalog["coreProvidesRuntimeModLoader"]!.GetValue<bool>() &&
+            !enabledCatalog["elements"]!.AsArray().Single(x=>x!["id"]!.GetValue<string>()==a+"Settings")!["externalModInheritanceAllowed"]!.GetValue<bool>(),
+            "saved revision exposes build intent without enabling a loader or granting absent inheritance policy");
+        Check(originals.All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"both build modes preserve sources");
         Write(lib,"add.csbody","return n+2;");
         using var arg=JsonDocument.Parse("[3]");
         Check(ws.RunTyped(add.Id,arg.RootElement).Value.GetInt64()==4,"saved body edit does not change previously compiled incremental artifact");

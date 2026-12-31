@@ -1,0 +1,3 @@
+implementation Confectory.MultiPlay::RebindBody for Confectory.MultiPlay::Rebind (string continuation,string route) -> string {
+body common "Rebind.csbody";
+}

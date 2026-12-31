@@ -1,0 +1,375 @@
+if(sources is not {Length:>0 and <=1048576}||string.IsNullOrEmpty(pose))throw new ArgumentException("Bounded exact sources and pose required");
+using var plan=System.Text.Json.JsonDocument.Parse(calls.Plan.Invoke(document,pose));
+using var files=System.Text.Json.JsonDocument.Parse(sources);
+var geometry=new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal);
+foreach(var file in files.RootElement.EnumerateObject()){
+    if(geometry.Count>=32||!geometry.TryAdd(file.Name,file.Value.GetString()??""))throw new ArgumentException("Duplicate or excessive geometry");
+}
+if(plan.RootElement.GetArrayLength()==1&&plan.RootElement[0].TryGetProperty("skin",out var skin)){
+    if(geometry.Count!=1||!geometry.TryGetValue(skin.GetProperty("id").GetString()!,out var encoded))
+        throw new ArgumentException("Exact GLB source required");
+    return SkinGlb(encoded,skin.GetProperty("hash").GetString()!,pose,skin,null);
+}
+var used=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+var vertices=new System.Collections.Generic.List<System.Text.Json.JsonElement>();
+var triangles=new System.Collections.Generic.List<int[]>();
+var groups=new System.Collections.Generic.List<object>();
+var encoding=new System.Text.UTF8Encoding(false,true);
+// v923 parents the model root to the sampled joint. Build a private
+// matrix for Attach, leaving the Rig sample and all sibling layers intact.
+using var sample=System.Text.Json.JsonDocument.Parse(pose);
+string LayerPose(string joint,System.Text.Json.JsonElement transform){
+    var bones=sample.RootElement.GetProperty("joints");
+    if(bones.GetArrayLength() is <1 or >32)throw new ArgumentException("Invalid pose");
+    var matrix=System.Linq.Enumerable.Single(bones.EnumerateArray(),j=>j.GetProperty("id").GetString()==joint).GetProperty("worldMatrix");
+    if(matrix.GetArrayLength()!=16)throw new ArgumentException("Invalid world matrix");
+    var world=new double[16];
+    for(int i=0;i<16;i++){
+        double v=matrix[i].GetDouble();
+        if(!double.IsFinite(v)||Math.Abs(v)>10000000)throw new ArgumentException("Invalid world matrix");
+        world[i]=v;
+    }
+    if(world[3]!=0||world[7]!=0||world[11]!=0||world[15]!=1)throw new ArgumentException("Affine joint required");
+    var t=transform.GetProperty("position");
+    var s=transform.GetProperty("scale");
+    var r=transform.GetProperty("rotation");
+    double Angle(string axis)=>r.GetProperty(axis).GetDouble()*Math.PI/180;
+    var (sx,cx)=Math.SinCos(Angle("x"));
+    var (sy,cy)=Math.SinCos(Angle("y"));
+    var (sz,cz)=Math.SinCos(Angle("z"));
+    // XYZ intrinsic Euler: rotate scaled points about Z, Y, X in that
+    // order, then translate in the joint's local coordinate system.
+    var combined=new double[16];
+    void Row(int n,double x,double y,double z,double w){
+        for(int i=0;i<4;i++)combined[4*n+i]=x*world[i]+y*world[i+4]+z*world[i+8]+w*world[i+12];
+    }
+    for(int n=0;n<3;n++){
+        double v=s.GetProperty(new[]{"x","y","z"}[n]).GetDouble();
+        double x=n==0?v:0,y=n==1?v:0,z=n==2?v:0;
+        (x,y)=(cz*x-sz*y,sz*x+cz*y);
+        (x,z)=(cy*x+sy*z,-sy*x+cy*z);
+        (y,z)=(cx*y-sx*z,sx*y+cx*z);
+        Row(n,x,y,z,0);
+    }
+    Row(3,t.GetProperty("x").GetDouble(),t.GetProperty("y").GetDouble(),t.GetProperty("z").GetDouble(),1);
+    return System.Text.Json.JsonSerializer.Serialize(new{schemaVersion=1,joints=new[]{new{id=joint,worldMatrix=combined}}});
+}
+foreach(var entry in plan.RootElement.EnumerateArray()){
+    string Field(string name)=>entry.GetProperty(name).GetString()!;
+    string id=Field("id"),joint=Field("joint");
+    if(!geometry.TryGetValue(id,out var obj)||encoding.GetByteCount(obj)>131072||
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(encoding.GetBytes(obj))).ToLowerInvariant()!=Field("hash"))
+        throw new ArgumentException("Exact mesh bytes required");
+    used.Add(id);
+    string localPose=entry.TryGetProperty("transform",out var transform)?LayerPose(joint,transform):pose;
+    using var result=System.Text.Json.JsonDocument.Parse(calls.Attach.Invoke(obj.TrimStart('\uFEFF'),localPose,joint));
+    var mesh=result.RootElement;
+    int start=vertices.Count,first=triangles.Count;
+    if(start+mesh.GetProperty("vertices").GetArrayLength()>2048||first+mesh.GetProperty("triangles").GetArrayLength()>4096)
+        throw new ArgumentException("Combined geometry exceeds attachment budget");
+    foreach(var point in mesh.GetProperty("vertices").EnumerateArray())vertices.Add(point.Clone());
+    foreach(var face in mesh.GetProperty("triangles").EnumerateArray())
+        triangles.Add(new[]{start+face[0].GetInt32(),start+face[1].GetInt32(),start+face[2].GetInt32()});
+    groups.Add(new{part=Field("part"),layer=Field("layer"),joint,start,count=vertices.Count-start,first,faces=triangles.Count-first});
+}
+if(used.Count!=geometry.Count)throw new ArgumentException("Unreferenced geometry");
+return System.Text.Json.JsonSerializer.Serialize(new{groups,vertices,triangles});
+
+// Shared verbatim with the trusted editor. No I/O or code from the GLB.
+// The skin palette indexes glTF nodes, never the order of RigMotion's sample.
+static string SkinGlb(string encoded,string hash,string poseJson,System.Text.Json.JsonElement? saved,string? bindJson)
+{
+    void Check(bool ok,string why="GLB 구조 또는 버퍼 범위가 잘못되었습니다."){if(!ok)throw new ArgumentException(why);}
+    void Scan(System.Text.Json.JsonElement e){
+        if(e.ValueKind==System.Text.Json.JsonValueKind.Object){
+            var seen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            foreach(var p in e.EnumerateObject()){
+                Check(seen.Add(p.Name)&&p.Name is not ("uri" or "extensions" or "extensionsRequired" or "extensionsUsed"),"외부 자료·확장·중복 속성은 지원하지 않습니다.");
+                Scan(p.Value);
+            }
+        }else if(e.ValueKind==System.Text.Json.JsonValueKind.Array)foreach(var x in e.EnumerateArray())Scan(x);
+    }
+    int N(System.Text.Json.JsonElement item,string name,int fallback=0)=>item.TryGetProperty(name,out var n)?n.GetInt32():fallback;
+    bool Has(System.Text.Json.JsonElement item,string name)=>item.TryGetProperty(name,out _);
+    var bytes=Convert.FromBase64String(encoded);
+    Check(bytes.Length is >=32 and <=524288&&Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()==hash,"관리 GLB의 크기나 SHA-256이 다릅니다.");
+    int I(int at)=>System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(at,4));
+    int size=I(12);
+    Check(I(0)==0x46546c67&&I(4)==2&&I(8)==bytes.Length&&size>0&&size%4==0&&size<=bytes.Length-28&&I(16)==0x4e4f534a);
+    int start=28+size;
+    Check(I(start-4)==0x004e4942&&I(start-8)==bytes.Length-start&&bytes.Length%4==0);
+    using var meta=System.Text.Json.JsonDocument.Parse(bytes.AsMemory(20,size));
+    var glb=meta.RootElement;Scan(glb);
+    var asset=glb.GetProperty("asset");
+    Check(asset.GetProperty("version").GetString()=="2.0"&&(!Has(asset,"minVersion")||asset.GetProperty("minVersion").GetString()=="2.0"));
+    foreach(var key in new[]{"textures","images","cameras"})
+        Check(!Has(glb,key),"텍스처와 카메라가 없는 단일 스킨만 연결할 수 있습니다.");
+    var buffers=glb.GetProperty("buffers");
+    Check(buffers.GetArrayLength()==1);
+    int length=N(buffers[0],"byteLength");
+    Check(length>0&&bytes.Length-start-length is >=0 and <=3);
+    var nodes=glb.GetProperty("nodes");var skins=glb.GetProperty("skins");var meshes=glb.GetProperty("meshes");
+    Check(nodes.GetArrayLength() is >0 and <=4096&&skins.GetArrayLength()==1&&meshes.GetArrayLength()==1&&
+        meshes[0].GetProperty("primitives").GetArrayLength() is >=1 and <=32&&!Has(meshes[0],"weights"),"메시 한 개와 삼각형 프리미티브 1~32개가 필요합니다.");
+    var palette=skins[0].GetProperty("joints");
+    int bones=palette.GetArrayLength();Check(bones is >=1 and <=32);
+    var parents=new int[nodes.GetArrayLength()];Array.Fill(parents,-1);
+    var jointSet=new System.Collections.Generic.HashSet<int>();
+    foreach(var index in palette.EnumerateArray()){
+        int n=index.GetInt32();Check(n>=0&&n<parents.Length&&jointSet.Add(n),"중복 또는 누락된 관절입니다.");
+    }
+    int node=-1;
+    for(int n=0;n<parents.Length;n++){
+        var item=nodes[n];
+        if(Has(item,"mesh")||Has(item,"skin")){
+            Check(node==-1&&N(item,"skin",-1)==0&&N(item,"mesh",-1)==0&&!jointSet.Contains(n),"단일 스킨 메시 노드가 필요합니다.");
+            node=n;
+        }
+        Check(!Has(item,"weights")&&!Has(item,"camera"));
+        if(item.TryGetProperty("children",out var children))foreach(var child in children.EnumerateArray()){
+            int ix=child.GetInt32();Check(ix>=0&&ix<parents.Length&&parents[ix]<0);parents[ix]=n;
+        }
+    }
+    Check(node>=0,"스킨 메시가 필요합니다.");
+    var roots=new System.Collections.Generic.HashSet<int>();
+    for(int n=0;n<parents.Length;n++){
+        int p=n;
+        for(int k=0;parents[p]>=0;k++){Check(k<parents.Length);p=parents[p];}
+        roots.Add(p);
+    }
+    if(glb.TryGetProperty("scenes",out var scenes)){
+        Check(scenes.GetArrayLength()==1&&N(glb,"scene")==0);
+        foreach(var x in scenes[0].GetProperty("nodes").EnumerateArray())Check(roots.Remove(x.GetInt32()));
+        Check(roots.Count==0);
+    }else Check(!Has(glb,"scene"));
+    var bases=new System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement>(StringComparer.Ordinal);
+    using var bind=System.Text.Json.JsonDocument.Parse(bindJson??"{\"joints\":[]}");
+    foreach(var bone in bind.RootElement.GetProperty("joints").EnumerateArray())bases.Add(bone.GetProperty("id").GetString()!,bone.GetProperty("bind"));
+    double[] Vector(System.Text.Json.JsonElement b,string key,double[] defaults){
+        if(!b.TryGetProperty(key,out var v))return defaults;
+        Check(v.GetArrayLength()==defaults.Length);
+        for(int k=0;k<defaults.Length;k++){defaults[k]=v[k].GetDouble();Check(double.IsFinite(defaults[k]));}
+        return defaults;
+    }
+    double[] Basis(System.Text.Json.JsonElement b){
+        if(Has(b,"matrix")){
+            Check(!Has(b,"rotation")&&!Has(b,"translation")&&!Has(b,"scale"));
+            return Vector(b,"matrix",new double[16]);
+        }
+        var q=Vector(b,"rotation",new double[]{0,0,0,1});
+        var t=Vector(b,"translation",new double[3]);var s=Vector(b,"scale",new double[]{1,1,1});
+        double x=q[0],y=q[1],z=q[2],w=q[3],norm=x*x+y*y+z*z+w*w;
+        Check(Math.Abs(norm-1)<=1e-5&&s[0]>0&&s[1]>0&&s[2]>0);
+        double a=2/norm;
+        return new double[]{(1-a*(y*y+z*z))*s[0],a*(x*y+z*w)*s[0],a*(x*z-y*w)*s[0],0,
+             a*(x*y-z*w)*s[1],(1-a*(x*x+z*z))*s[1],a*(y*z+x*w)*s[1],0,
+             a*(x*z+y*w)*s[2],a*(y*z-x*w)*s[2],(1-a*(x*x+y*y))*s[2],0,t[0],t[1],t[2],1};
+    }
+    var identity=new double[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    // Transforms of unrelated non-joint leaves have no effect on this skin.
+    Check(System.Linq.Enumerable.SequenceEqual(Basis(nodes[node]),identity),"메시 노드의 별도 변환은 지원하지 않습니다.");
+    int rootNode=-1;
+    foreach(int n in jointSet)if(!jointSet.Contains(parents[n])){Check(rootNode<0);rootNode=n;}
+    Check(rootNode>=0);
+    // A common exporter coordinate frame is already in the imported root.
+    // Compose it only for the bind check, never again during deformation.
+    double[] Product(double[] left,double[] right){
+        var result=new double[16];
+        for(int r=0;r<4;r++)for(int c=0;c<4;c++)for(int k=0;k<4;k++)
+            result[r*4+c]+=left[r*4+k]*right[k*4+c];
+        return result;
+    }
+    bool shared=parents[node]==parents[rootNode];
+    Check(shared||parents[node]<0,"메시의 상위 좌표계가 다릅니다.");
+    int ancestor=rootNode;
+    var frame=identity;
+    while(parents[ancestor]>=0){
+        ancestor=parents[ancestor];
+        var f=Basis(nodes[ancestor]);
+        if(System.Linq.Enumerable.SequenceEqual(f,identity))continue;
+        Check(shared&&f[3]==0&&f[7]==0&&f[11]==0&&f[12]==0&&f[13]==0&&f[14]==0&&f[15]==1,
+            "메시와 관절에 공통인 상위 회전만 지원합니다.");
+        for(int r=0;r<3;r++)for(int c=0;c<=r;c++){
+            double dot=0;for(int k=0;k<3;k++)dot+=f[r*4+k]*f[c*4+k];
+            Check(Math.Abs(dot-(r==c?1:0))<2e-7,"상위 노드에 전단 또는 배율이 있습니다.");
+        }
+        Check(f[0]*(f[5]*f[10]-f[6]*f[9])-f[1]*(f[4]*f[10]-f[6]*f[8])+f[2]*(f[4]*f[9]-f[5]*f[8])>0);
+        frame=Product(frame,f);
+    }
+    int top=N(skins[0],"skeleton",rootNode);Check(top==rootNode||top==ancestor);
+    string Key(int n)=>n==rootNode?"Root":"Joint"+n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    using var poseDoc=System.Text.Json.JsonDocument.Parse(poseJson);
+    var sampled=new System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement>(StringComparer.Ordinal);
+    foreach(var bone in poseDoc.RootElement.GetProperty("joints").EnumerateArray())Check(sampled.TryAdd(bone.GetProperty("id").GetString()!,bone));
+    Check(sampled.Count==bones,"관절 수가 원본과 다릅니다.");
+    var map=new System.Collections.Generic.List<object>();var world=new double[bones][];
+    for(int i=0;i<bones;i++){
+        int n=palette[i].GetInt32();string id=Key(n);string? parent=n==rootNode?null:Key(parents[n]);
+        Check(sampled.TryGetValue(id,out var bone)&&bone.GetProperty("parent").GetString()==parent,"원본 관절 ID 또는 부모가 다릅니다.");
+        if(saved is {} link){
+            var pair=link.GetProperty("joints")[i];
+            Check(link.GetProperty("node").GetInt32()==node&&pair.GetProperty("node").GetInt32()==n&&
+                pair.GetProperty("id").GetString()==id&&pair.GetProperty("parent").GetString()==parent,"저장된 관절 매핑이 원본과 다릅니다.");
+        }
+        if(bindJson!=null){
+            var local=Basis(nodes[n]);if(n==rootNode)local=Product(local,frame);var actual=Basis(bases[id]);
+            for(int j=0;j<16;j++)Check(Math.Abs(local[j]-actual[j])<=1e-6,"가져온 기준 자세와 확정 뼈대가 다릅니다.");
+        }
+        map.Add(new{node=n,id,parent});
+        Check(Has(bone,"worldMatrix"));
+        var m=world[i]=Vector(bone,"worldMatrix",new double[16]);
+        Check(m[3]==0&&m[7]==0&&m[11]==0&&m[15]==1&&Array.TrueForAll(m,v=>Math.Abs(v)<=1e7));
+    }
+    var views=glb.GetProperty("bufferViews");var access=glb.GetProperty("accessors");
+    var roles=new System.Collections.Generic.Dictionary<int,(int index,string role)>();
+    foreach(var view in views.EnumerateArray()){
+        int offset=N(view,"byteOffset"),len=N(view,"byteLength");
+        Check(N(view,"buffer",-1)==0&&offset>=0&&len>0&&offset<=length-len);
+    }
+    (int count,int type,Func<int,int,double> get) Reader(int a,string role,string shape,int channels){
+        Check(a>=0&&a<access.GetArrayLength());
+        var item=access[a];int viewId=N(item,"bufferView",-1);
+        Check(!Has(item,"sparse")&&item.GetProperty("type").GetString()==shape&&viewId>=0&&viewId<views.GetArrayLength(),"희소 또는 지원하지 않는 접근자입니다.");
+        int type=N(item,"componentType"),count=N(item,"count");
+        bool normalized=item.TryGetProperty("normalized",out var norm)&&norm.GetBoolean();
+        Check(count>0&&(role switch{
+            "weights" or "uv"=>type==5126?!normalized:normalized&&type is 5121 or 5123,
+            "joints"=>!normalized&&type is 5121 or 5123,
+            "index"=>!normalized&&type is 5121 or 5123 or 5125,
+            _=>type==5126&&!normalized}),"정점·관절·웨이트 또는 역바인드 타입이 잘못되었습니다.");
+        var view=views[viewId];
+        int word=type==5121?1:type==5123?2:4;
+        int offset=N(view,"byteOffset"),relative=N(item,"byteOffset"),width=channels*word,stride=N(view,"byteStride",width);
+        bool attribute=role!="index"&&role!="bind";
+        if(!roles.TryAdd(viewId,(a,role))){
+            var previous=roles[viewId];
+            Check(previous==(a,role)||attribute&&Has(view,"byteStride")&&previous.role is not ("index" or "bind"));
+        }
+        Check(!Has(view,"target")||role!="bind"&&N(view,"target")== (attribute?34962:34963));
+        Check(relative>=0&&relative%word==0&&(offset+(long)relative)%word==0&&
+            (attribute?relative%4==0&&stride%4==0&&stride>=width&&stride<=252:!Has(view,"byteStride"))&&
+            relative+(long)(count-1)*stride+width<=N(view,"byteLength"));
+        double Read(int row,int col){
+            int at=start+offset+relative+row*stride+col*word;
+            double v=type switch{5126=>(double)BitConverter.Int32BitsToSingle(I(at)),5125=>(uint)I(at),
+                5123=>bytes[at]+256*bytes[at+1],_=>bytes[at]};
+            Check(double.IsFinite(v),"GLB의 정점·웨이트·역바인드에 유한한 수가 필요합니다.");
+            return normalized?v/(word==1?255:65535):v;
+        }
+        return (count,type,Read);
+    }
+    var inverse=new double[bones][];
+    if(Has(skins[0],"inverseBindMatrices")){
+        var ib=Reader(N(skins[0],"inverseBindMatrices"),"bind","MAT4",16);
+        Check(ib.count==bones,"역바인드와 관절 개수가 다릅니다.");
+        for(int i=0;i<bones;i++){
+            var m=inverse[i]=new double[16];
+            for(int j=0;j<16;j++)m[j]=ib.get(i,j);
+            double det=m[0]*(m[5]*m[10]-m[9]*m[6])-m[4]*(m[1]*m[10]-m[9]*m[2])+m[8]*(m[1]*m[6]-m[5]*m[2]);
+            Check(m[3]==0&&m[7]==0&&m[11]==0&&m[15]==1&&det!=0,"특이하거나 아핀 형식이 아닌 역바인드입니다.");
+        }
+    }else Array.Fill(inverse,identity);
+    var primitives=meshes[0].GetProperty("primitives");
+    var vertices=new System.Collections.Generic.List<double[]>();
+    var triangles=new System.Collections.Generic.List<int[]>();
+    var normals=new System.Collections.Generic.List<double[]?>();
+    var uvs=new System.Collections.Generic.List<double[]?>();
+    var influences=new System.Collections.Generic.List<object>();
+    var groups=new System.Collections.Generic.List<object>();
+    var matrices=new double[bones][];
+    for(int i=0;i<bones;i++)matrices[i]=Product(inverse[i],world[i]);
+    int clips=glb.TryGetProperty("animations",out var animation)?animation.GetArrayLength():0;
+    int materialCount=glb.TryGetProperty("materials",out var materials)?materials.GetArrayLength():0;
+    bool extended=clips!=0||materialCount!=0||parents[node]>=0||primitives.GetArrayLength()>1;
+    int primitive=0;
+    foreach(var prim in primitives.EnumerateArray()){
+        var attrs=prim.GetProperty("attributes");
+        Check(N(prim,"mode",4)==4&&!Has(prim,"targets"),"기본 삼각형만 지원합니다.");
+        foreach(var prop in attrs.EnumerateObject())Check(prop.Name is "POSITION" or "JOINTS_0" or "WEIGHTS_0" or "NORMAL" or "TEXCOORD_0",
+            "위치·관절·웨이트·법선·UV 한 세트만 지원합니다.");
+        var pos=Reader(N(attrs,"POSITION",-1),"position","VEC3",3);
+        var ids=Reader(N(attrs,"JOINTS_0",-1),"joints","VEC4",4);
+        var weights=Reader(N(attrs,"WEIGHTS_0",-1),"weights","VEC4",4);
+        Check(vertices.Count+pos.count<=2048&&pos.count==ids.count&&ids.count==weights.count,"정점 2,048개 이하와 동일 개수의 관절·웨이트가 필요합니다.");
+        bool withNormals=Has(attrs,"NORMAL"),withUV=Has(attrs,"TEXCOORD_0");
+        extended|=withNormals||withUV;
+        var normal=withNormals?Reader(N(attrs,"NORMAL"),"normal","VEC3",3):default;
+        var uv=withUV?Reader(N(attrs,"TEXCOORD_0"),"uv","VEC2",2):default;
+        Check((!withNormals||normal.count==pos.count)&&(!withUV||uv.count==pos.count),"법선 또는 UV 개수가 다릅니다.");
+        int material=N(prim,"material",-1);
+        double[] color={1,1,1,1};
+        if(Has(prim,"material")){
+            Check(material>=0&&material<materialCount,"재질 번호가 범위를 벗어났습니다.");
+            var mat=materials[material];
+            Check(!mat.TryGetProperty("alphaMode",out var alpha)||alpha.GetString()=="OPAQUE","불투명 재질만 미리볼 수 있습니다.");
+            Check(!Has(mat,"normalTexture")&&!Has(mat,"occlusionTexture")&&!Has(mat,"emissiveTexture"));
+            if(mat.TryGetProperty("pbrMetallicRoughness",out var pbr)){
+                Check(!Has(pbr,"baseColorTexture")&&!Has(pbr,"metallicRoughnessTexture"));
+                color=Vector(pbr,"baseColorFactor",color);
+                Check(Array.TrueForAll(color,c=>c>=0&&c<=1),"기본 색상 범위가 잘못되었습니다.");
+            }
+        }
+        int startVertex=vertices.Count,first=triangles.Count;
+        var low=new[]{double.MaxValue,double.MaxValue,double.MaxValue};var high=new[]{double.MinValue,double.MinValue,double.MinValue};
+        double Coord(double[] m,int k,double x,double y,double z)=>x*m[k]+y*m[k+4]+z*m[k+8]+m[k+12];
+        for(int i=0;i<pos.count;i++){
+            var v=new double[3];var result=new double[3];var linear=withNormals?new double[9]:null;
+            for(int k=0;k<3;k++){v[k]=pos.get(i,k);low[k]=Math.Min(low[k],v[k]);high[k]=Math.Max(high[k],v[k]);}
+            double sum=0;
+            var influence=new System.Collections.Generic.Dictionary<string,double>(StringComparer.Ordinal);
+            for(int j=0;j<4;j++){
+                int ix=(int)ids.get(i,j);double w=weights.get(i,j);
+                Check(ix<bones,"웨이트가 가리키는 관절 번호가 없습니다.");
+                if(w==0)continue;
+                Check(w>0&&w<=1&&influence.TryAdd(Key(palette[ix].GetInt32()),w),"잘못된 웨이트 또는 중복 관절입니다.");
+                sum+=w;
+                if(linear!=null)for(int a=0;a<9;a++)linear[a]+=w*matrices[ix][a+a/3];
+                // glTF column-major bytes have the same indexing as Rig's
+                // transposed row-vector convention. Never add a mesh matrix.
+                var b=inverse[ix];double Local(int k)=>Coord(b,k,v[0],v[1],v[2]);
+                double x=Local(0),y=Local(1),z=Local(2);
+                for(int k=0;k<3;k++)result[k]+=w*Coord(world[ix],k,x,y,z);
+            }
+            Check(Math.Abs(sum-1)<=(weights.type==5126?1e-6:1e-12),"정점별 웨이트의 합이 1이 아닙니다.");
+            for(int k=0;k<3;k++){result[k]/=sum;Check(Math.Abs(result[k])<=1e7,"변형한 정점이 좌표 범위를 벗어났습니다.");}
+            vertices.Add(result);influences.Add(influence);
+            uvs.Add(withUV?new[]{uv.get!(i,0),uv.get(i,1)}:null);
+            if(linear==null)normals.Add(null);
+            else{
+                // Row normal times inverse transpose of the blended linear map.
+                var m=linear;var n=new[]{normal.get!(i,0),normal.get(i,1),normal.get(i,2)};
+                Check(Math.Abs(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]-1)<1e-4,"단위 법선이 필요합니다.");
+                double determinant=0;var transformed=new double[3];
+                for(int r=0;r<3;r++)for(int c=0;c<3;c++){
+                    int a=(r+1)%3*3,b=(r+2)%3*3,d=(c+1)%3,e=(c+2)%3;
+                    double cofactor=m[a+d]*m[b+e]-m[a+e]*m[b+d];
+                    if(r==0)determinant+=m[c]*cofactor;
+                    transformed[c]+=n[r]*cofactor;
+                }
+                double lengthSquared=0;foreach(double x in transformed)lengthSquared+=x*x;
+                Check(double.IsFinite(lengthSquared)&&lengthSquared>0&&determinant!=0,"법선 변환이 특이합니다.");
+                for(int c=0;c<3;c++)transformed[c]*=Math.Sign(determinant)/Math.Sqrt(lengthSquared);
+                normals.Add(transformed);
+            }
+        }
+        var positions=access[N(attrs,"POSITION")];
+        Check(Has(positions,"min")&&Has(positions,"max"));
+        var min=Vector(positions,"min",new double[3]);var max=Vector(positions,"max",new double[3]);
+        for(int k=0;k<3;k++)Check(low[k]==(float)min[k]&&high[k]==(float)max[k]);
+        int count=pos.count;Func<int,int> vertex=i=>i;
+        if(Has(prim,"indices")){
+            var ix=Reader(N(prim,"indices"),"index","SCALAR",1);
+            count=ix.count;vertex=i=>{
+                double n=ix.get(i,0);Check(n<pos.count&&!(ix.type==5121&&n==255),"삼각형 인덱스가 범위를 벗어났습니다.");return (int)n;};
+        }
+        Check(count%3==0&&count<=(4096-first)*3,"전체 삼각형이 4,096개를 넘거나 불완전합니다.");
+        for(int i=0;i<count;i+=3)triangles.Add(new[]{startVertex+vertex(i),startVertex+vertex(i+1),startVertex+vertex(i+2)});
+        groups.Add(new{part="Skin",layer="Skin",start=startVertex,count=pos.count,first,faces=count/3,primitive,material,color,withNormals,withUV});
+        primitive++;
+    }
+    if(extended)return System.Text.Json.JsonSerializer.Serialize(new{vertices,triangles,groups,node,joints=map,influences,
+        inverseBind=Has(skins[0],"inverseBindMatrices"),normals,uvs,clips,materialCount});
+    return System.Text.Json.JsonSerializer.Serialize(new{vertices,triangles,
+        groups=new[]{new{part="Skin",layer="Skin",start=0,count=vertices.Count,first=0,faces=triangles.Count}},
+        node,joints=map,influences,inverseBind=Has(skins[0],"inverseBindMatrices")});
+}

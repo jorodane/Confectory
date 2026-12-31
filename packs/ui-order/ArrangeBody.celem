@@ -1,0 +1,4 @@
+implementation Confectory.UIOrder::ArrangeBody for Confectory.UIOrder::Arrange (string elements, int[] viewport, string[] panels, string[] buttons) -> string {
+  import Confectory.UIOrder::ArrangeScrolled as ArrangeScrolled (string,int[],string[],string[],int[]) -> string;
+  body common "ArrangeDefault.csbody";
+}

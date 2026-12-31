@@ -1,0 +1,6 @@
+implementation Confectory.MeshBinding::BindLayerBody for Confectory.MeshBinding::BindLayer (string sourceId, string skeleton, string variantId, string variant, string document, string layerId, string sources) -> string {
+import Confectory.BoneVariant::ResolveBind as ResolveBind (string,string,string) -> string;
+import Confectory.MeshAuthoring::Plan as Plan (string,string) -> string;
+import Confectory.MeshAuthoring::Assemble as Assemble (string,string,string) -> string;
+body common "BindLayer.csbody";
+}

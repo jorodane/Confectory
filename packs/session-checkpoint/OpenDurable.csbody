@@ -1,0 +1,200 @@
+// Opt-in storage adapter. The operator passes this configuration only
+// through a private host channel. No certificate or secret is distributed
+// with the executable, project, route or checkpoint.
+var cfg=System.Text.Json.Nodes.JsonNode.Parse(options)!;
+string Get(string key)=>cfg[key]!.GetValue<string>();
+string slot=Get("slot"),contract=Get("contract"),expected="";
+bool managed=cfg["anchorMode"]!=null;
+string mode=managed?Get("anchorMode"):"";
+if(managed&&mode is not ("create" or "open"))throw new ArgumentException("Explicit anchor policy required");
+if(!managed)
+{
+    if(cfg["anchorKey"]!=null||Environment.GetEnvironmentVariable("CONFECTORY_SESSION_ANCHOR_ROOT")!=null)
+        throw new ArgumentException("Missing anchor mode");
+    expected=Get("expected");
+}
+int seconds=cfg["resumeSeconds"]!.GetValue<int>();
+if(seconds<1||string.IsNullOrWhiteSpace(contract))throw new ArgumentException();
+byte[] macKey=Convert.FromHexString(Get("storageKey"));
+if(macKey.Length!=32)throw new ArgumentException();
+byte[] anchorKey=managed?Convert.FromHexString(Get("anchorKey")):Array.Empty<byte>();
+if(managed&&(anchorKey.Length!=32||System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(macKey,anchorKey)))
+    throw new ArgumentException("Independent host key required");
+var cert=System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(Get("certificate"),Get("privateKey"));
+System.IO.FileStream? owner=null,anchorOwner=null;
+void Release()
+{
+    anchorOwner?.Dispose();
+    owner?.Dispose();
+    System.Security.Cryptography.CryptographicOperations.ZeroMemory(anchorKey);
+    cert.Dispose();
+    System.Security.Cryptography.CryptographicOperations.ZeroMemory(macKey);
+}
+try
+{
+    if(!cert.HasPrivateKey||DateTime.UtcNow<cert.NotBefore.ToUniversalTime()||DateTime.UtcNow>=cert.NotAfter.ToUniversalTime())
+        throw new InvalidOperationException("A current host certificate is required.");
+    string address=cfg["address"]?.GetValue<string>()??"127.0.0.1";
+    if(!calls.Endpoint.Invoke("bind",address,"","")||
+       (!System.Net.IPAddress.IsLoopback(System.Net.IPAddress.Parse(address))&&
+          Environment.GetEnvironmentVariable("CONFECTORY_MULTIPLAY_BIND")!=address)||
+       !calls.Endpoint.Invoke("pinned-local",address,"",Convert.ToBase64String(cert.RawData)))
+        throw new InvalidOperationException("Host binding and TLS identity differ.");
+    string pin=cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
+    // The MACs on both the slot and the independent anchor bind this
+    // deployment to its address, even for a certificate with many IP SANs.
+    // Preserve the existing 127.0.0.1 image and the wire certificate pin.
+    if(address!="127.0.0.1")pin="tls2."+address+"."+pin;
+    string project=Environment.GetEnvironmentVariable("CONFECTORY_RUNTIME_CHECKPOINT_ID")??"";
+    string format=(managed?"anchored-1/":"session-1/")+contract;
+    string[] Read()=>calls.Access.Invoke("read",slot,format,"","");
+    // Validate the host root, reserved slot and application contract before
+    // touching the sidecar. Access also checks for reparse points on each CAS.
+    Read();
+    string path=System.IO.Path.Combine(Environment.GetEnvironmentVariable("CONFECTORY_RUNTIME_CHECKPOINT_ROOT")!,"slot-"+slot+".owner");
+    var file=new System.IO.FileInfo(path);
+    if(file.LinkTarget!=null||(file.Exists&&(file.Attributes&System.IO.FileAttributes.ReparsePoint)!=0))
+        throw new System.IO.IOException("Invalid server ownership file");
+    owner=new System.IO.FileStream(path,System.IO.FileMode.OpenOrCreate,System.IO.FileAccess.ReadWrite,System.IO.FileShare.None);
+    var saved=Read();
+    long generation=long.Parse(saved[2],System.Globalization.CultureInfo.InvariantCulture);
+    // The host owns this record independently of the application data.
+    // pending is an exact, pre-authorized next image, never a wildcard
+    // allowing any later generation. The old digest stays until commit.
+    string directory=Environment.GetEnvironmentVariable("CONFECTORY_SESSION_ANCHOR_ROOT")??"";
+    string relative="session-"+slot+".json",anchorPath="",cursor="";
+    string Hash(byte[] bytes)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+    void CheckPath(string name)
+    {
+        for(string? p=name;p!=null;p=System.IO.Path.GetDirectoryName(p))
+        {
+            var entry=new System.IO.FileInfo(p);
+            if(entry.LinkTarget!=null||((System.IO.File.Exists(p)||System.IO.Directory.Exists(p))&&
+                (System.IO.File.GetAttributes(p)&System.IO.FileAttributes.ReparsePoint)!=0))
+                throw new System.IO.IOException("Host anchor requires owned paths");
+        }
+    }
+    string[] Inspect()
+    {
+        CheckPath(anchorPath);
+        CheckPath(System.IO.Path.Combine(directory,".confectory","source-transaction.lock"));
+        return calls.Snapshot.Invoke(anchorPath,4096);
+    }
+    string Record(long number,string active,string pending)
+    {
+        var context=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new{version=1,project,slot,format,pin,seconds,number,active,pending});
+        var sealedContext=System.Security.Cryptography.HMACSHA256.HashData(macKey,context);
+        string tag=Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(anchorKey,sealedContext));
+        return System.Text.Json.JsonSerializer.Serialize(new{version=1,number,active,pending,tag});
+    }
+    void Publish(long number,string active,string pending)
+    {
+        string record=Record(number,active,pending);
+        if(Inspect()[2]!=cursor)throw new System.IO.IOException("Host anchor changed");
+        var done=calls.Commit.Invoke(directory,new[]{relative},new[]{cursor},new[]{record});
+        string digest=Hash(System.Text.Encoding.UTF8.GetBytes(record));
+        if(done.Length!=1||done[0]!="applied"||Inspect()[2]!=digest)
+            throw new System.IO.IOException("Host anchor not confirmed");
+        cursor=digest;
+    }
+    bool recovering=false;
+    if(managed)
+    {
+        string dataRoot=Environment.GetEnvironmentVariable("CONFECTORY_RUNTIME_CHECKPOINT_ROOT")!;
+        if(!System.IO.Path.IsPathFullyQualified(directory)||!System.IO.Directory.Exists(directory)||
+           System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(directory))!=directory)
+            throw new System.IO.IOException("Explicit host anchor directory required");
+        string Prefix(string p)=>System.IO.Path.TrimEndingDirectorySeparator(p)+System.IO.Path.DirectorySeparatorChar;
+        if(Prefix(dataRoot).StartsWith(Prefix(directory),StringComparison.OrdinalIgnoreCase)||
+           Prefix(directory).StartsWith(Prefix(dataRoot),StringComparison.OrdinalIgnoreCase))
+            throw new System.IO.IOException("Independent host anchor directory required");
+        anchorPath=System.IO.Path.Combine(directory,relative);
+        string lockPath=anchorPath+".owner";
+        CheckPath(lockPath);
+        anchorOwner=new System.IO.FileStream(lockPath,System.IO.FileMode.OpenOrCreate,System.IO.FileAccess.ReadWrite,System.IO.FileShare.None);
+        var record=Inspect();
+        cursor=record[2];
+        if(mode=="create")
+        {
+            if(record[0]!="missing"||saved[0]!="missing")
+                throw new InvalidOperationException("Explicit creation requires two missing records");
+        }
+        else
+        {
+            if(record[0]!="exists")throw new InvalidOperationException("Trusted recovery anchor missing");
+            var row=System.Text.Json.Nodes.JsonNode.Parse(record[1])!;
+            long number=row["number"]!.GetValue<long>();
+            string active=row["active"]!.GetValue<string>(),pending=row["pending"]!.GetValue<string>();
+            string canonical=Record(number,active,pending);
+            if(number<0||!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                  System.Text.Encoding.UTF8.GetBytes(canonical),System.Text.Encoding.UTF8.GetBytes(record[1]))||
+               Hash(System.Text.Encoding.UTF8.GetBytes(canonical))!=cursor)
+                throw new System.IO.InvalidDataException("Unauthenticated host anchor");
+            if(!(generation==number&&active==saved[1])&&
+               !(pending!=""&&generation==checked(number+1)&&pending==saved[1]))
+                throw new System.IO.InvalidDataException("Checkpoint outside authorized generation and digest");
+            recovering=pending!="";
+        }
+        // A separately supplied outside cursor remains an additional constraint.
+        if(cfg["expected"]!=null&&Get("expected")!=saved[1])
+            throw new InvalidOperationException("External checkpoint cursor differs");
+        expected=saved[1];
+    }
+    else if(saved[1]!=expected)throw new InvalidOperationException("Explicit current checkpoint digest or missing required");
+    string scope="",members="",last="";
+    byte[] Tag(long number,string value)=>System.Security.Cryptography.HMACSHA256.HashData(macKey,
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{project,slot,format,pin,number,value}));
+    if(saved[0]=="exists")
+    {
+        var row=System.Text.Json.Nodes.JsonNode.Parse(saved[3])!;
+        last=row["value"]!.GetValue<string>();
+        if(!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            Tag(generation,last),Convert.FromHexString(row["tag"]!.GetValue<string>())))
+            throw new System.IO.InvalidDataException("Checkpoint cannot be authenticated");
+        var data=System.Text.Json.Nodes.JsonNode.Parse(last)!;
+        scope=data["scope"]!.GetValue<string>();
+        if(scope.Length!=64||data["lifetime"]!.GetValue<int>()!=seconds)throw new System.IO.InvalidDataException();
+        members=data["members"]!.GetValue<string>();
+        if(calls.Handle.Invoke(room,"","restore",data["snapshot"]!.GetValue<string>())!="restored")
+            throw new System.IO.InvalidDataException("Application rejected the snapshot");
+    }
+    else scope=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    // Finish or discard only an authenticated interrupted transition. An
+    // interrupted initial create with no image is completed by the first save.
+    if(recovering&&generation!=0)Publish(generation,expected,"");
+    void Commit(string members)
+    {
+        string snapshot=calls.Handle.Invoke(room,"","snapshot","{}");
+        string value=System.Text.Json.JsonSerializer.Serialize(new{scope,lifetime=seconds,members,snapshot});
+        if(managed&&Inspect()[2]!=cursor)throw new System.IO.IOException("Host anchor changed");
+        if(value==last)return;
+        long next=checked(generation+1);
+        string payload=System.Text.Json.JsonSerializer.Serialize(new{value,tag=Convert.ToHexString(Tag(next,value))});
+        string planned="";
+        if(managed)
+        {
+            var plan=calls.Access.Invoke("plan",slot,format,expected,payload);
+            if(plan[0]!="planned"||plan[2]!=next.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                throw new System.IO.IOException("Session image conflict");
+            planned=plan[1];
+            Publish(generation,expected,planned);
+        }
+        var result=calls.Access.Invoke("write",slot,format,expected,payload);
+        if(result[0]!="applied")throw new System.IO.IOException("Session checkpoint conflict");
+        if(managed)
+        {
+            if(result[1]!=planned)throw new System.IO.IOException("Unapproved session image");
+            Publish(next,planned,"");
+        }
+        generation=next;expected=result[1];last=value;
+    }
+    // A random ephemeral handle addresses the transfer. The caller's
+    // room is only used for the game callback and changes at each boot.
+    string handle=Guid.NewGuid().ToString("N");
+    string key="Confectory.MultiPlay.Durable."+handle;
+    AppDomain.CurrentDomain.SetData(key,new object[]{cert,scope,members,seconds,new System.Action<string>(Commit),new System.Action(Release),room,new System.Func<string>(()=>expected),address});
+    try{return calls.Open.Invoke(handle,inviteSeconds);}
+    finally{AppDomain.CurrentDomain.SetData(key,null);}
+}
+catch{Release();throw;}

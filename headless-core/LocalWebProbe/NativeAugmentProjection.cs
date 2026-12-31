@@ -43,7 +43,6 @@ internal static class NativeAugmentProjection
         new("NoEndScope","Confectory.SchemaEditing::EndScope","() -> void","return;"),
         new("NoSchemaCancel","Confectory.SchemaEditing::Cancel","(string owner) -> void","return;"),
         new("NoSourceConfirm","Confectory.ChangeSet::Confirm","(string handle,string[] selected,string target) -> string[]","throw new InvalidOperationException(\"No source mutation\");"),
-        new("NoYogiExactly","Confectory.YogiBox::Exactly","(string box,string workspace,string[] ids,string[] fields) -> void","throw new InvalidOperationException(\"No legacy Yogi UI\");"),
         new("LocalAugmentProvider","Confectory.Augment::Provider","(string operation,string requestID,string payload) -> string","""
             if(operation=="cancel")return "{}";
             if(operation!="generate")throw new ArgumentException("Local deterministic provider only");
@@ -55,6 +54,14 @@ internal static class NativeAugmentProjection
               ["summary"]="Local idea for "+target["id"]+" / "+field+"; approach "+(i+1)+"; direction: "+direction,
               ["rarity"]=new[]{"standard","variation","discovery"}[i],["effort"]="small",["risk"]="explicit implementation and verification required",
               ["tags"]=new System.Text.Json.Nodes.JsonArray("local","review"),["changes"]=new System.Text.Json.Nodes.JsonArray()});
+            // Only the variation offers the host's existing deterministic
+            // Worker candidate. No interpretation of free-form directions.
+            var value=System.Text.Json.Nodes.JsonNode.Parse((string)AppDomain.CurrentDomain.GetData("Example.Supervision.Variation")!)!;
+            if(value.ToJsonString().Length<=4096){
+              cards[1]!["title"]="검토 가능한 단일 속성 변경";
+              cards[1]!["changes"]!.AsArray().Add(new System.Text.Json.Nodes.JsonObject{
+                ["id"]=target["id"]!.DeepClone(),["field"]=field,["value"]=value});
+            }
             return new System.Text.Json.Nodes.JsonObject{["cards"]=cards}.ToJsonString();
             """)
     ];

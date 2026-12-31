@@ -7,16 +7,12 @@ using System.Text.Json.Nodes;
 // two-sided owner/path identity never turns an ordinary named schema into a copy.
 internal static class OwnedInformationDefinitions
 {
- internal const string Marker="editorOwnedDefinition";
+ internal const string Marker=OwnedInformationIdentity.Marker;
  static string Hash(string s)=>JsonData.HashBytes(Encoding.UTF8.GetBytes(s));
- internal static string ChildId(string owner,IEnumerable<string> path)=>owner+"_Properties_"+Hash(JsonSerializer.Serialize(path.ToArray()))[..24];
- static string Tag(string owner,IEnumerable<string> path)=>JsonSerializer.Serialize(new object[]{"owned-nested-v1",owner,path.ToArray()});
- static bool Marked(Element schema,string owner,string[] path)=>schema.Kind=="schema"&&schema.Parent is null&&schema.Id==ChildId(owner,path)&&schema.Values.TryGetValue(Marker,out var tag)&&tag.Value.ValueKind==JsonValueKind.String&&tag.Value.GetString()==Tag(owner,path);
- internal static bool PrivateSchema(Element schema)
- {
-  if(!schema.Values.TryGetValue(Marker,out var marker)||marker.Value.ValueKind!=JsonValueKind.String)return false;
-  try{var tag=JsonNode.Parse(marker.Value.GetString()!) as JsonArray;return tag?.Count==3&&tag[0]?.ToString()=="owned-nested-v1"&&tag[1] is JsonValue ownerValue&&ownerValue.TryGetValue<string>(out string? owner)&&owner is not null&&tag[2] is JsonArray steps&&steps.Count is >=1 and <=9&&steps.All(v=>v is JsonValue item&&item.TryGetValue<string>(out string? key)&&!string.IsNullOrEmpty(key)&&key.Length<=128)&&Marked(schema,owner,steps.Select(v=>v!.GetValue<string>()).ToArray());}catch(JsonException){return false;}
- }
+ internal static string ChildId(string owner,IEnumerable<string> path)=>OwnedInformationIdentity.ChildId(owner,path);
+ static string Tag(string owner,IEnumerable<string> path)=>OwnedInformationIdentity.Tag(owner,path);
+ static bool Marked(Element schema,string owner,string[] path)=>OwnedInformationIdentity.Matches(schema,owner,path);
+ internal static bool PrivateSchema(Element schema)=>OwnedInformationIdentity.Read(schema) is not null;
  static string Label(Element e,string key)=>e.Values.TryGetValue("editorFieldName_"+key,out var v)&&v.Value.ValueKind==JsonValueKind.String?v.Value.GetString()!:key;
  static string Icon(Element e,string key){if(!e.Values.TryGetValue("editorFieldIcon_"+key,out var v))return "";if(v.Value.ValueKind!=JsonValueKind.String)throw new ArgumentException("Unknown owned icon metadata preserved");string value=v.Value.GetString()!;DeclarationAuthoring.PresentationIcon(value,true);return value;}
  static void Exact(JsonObject row,params string[] names){if(row.Count!=names.Length||row.Any(p=>!names.Contains(p.Key,StringComparer.Ordinal)))throw new ArgumentException("Exact owned definition required");}

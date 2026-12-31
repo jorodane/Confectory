@@ -1,0 +1,1 @@
+object Sample.Screens::Context { module Sample.Screens::Input; provide Confectory.UIOrder::Activate with Sample.Screens::ActivateBody; }

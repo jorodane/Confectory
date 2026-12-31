@@ -1,0 +1,1 @@
+function Confectory.MultiPlay::Endpoint (string check,string address,string other,string certificate) -> bool {provide Confectory.MultiPlay::Endpoint with Confectory.MultiPlay::EndpointBody;description "Validate a local bind, peer subnet or DER certificate before admitting a TLS route.";}

@@ -1,0 +1,6 @@
+implementation Confectory.MultiPlay::ListenBody for Confectory.MultiPlay::Listen (string room,string authorityId) -> string[] {
+import Confectory.MultiPlay::Policy as Policy () -> string;
+import Confectory.MultiPlay::Handle as Handle (string,string,string,string) -> string;
+import Confectory.MultiPlay::Endpoint as Endpoint (string,string,string,string) -> bool;
+body common "Listen.csbody";
+}

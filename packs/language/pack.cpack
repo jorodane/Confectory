@@ -1,0 +1,16 @@
+pack Confectory.Language version "0.2.0" {
+  standalone false;
+  element Settings schema "Settings.celem";
+  element Sentence schema "Sentence.celem";
+  element Noun schema "Noun.celem";
+  element Resolve function "Resolve.celem";
+  element ResolveBody implementation "ResolveBody.celem";
+  element Format function "Format.celem";
+  element FormatBody implementation "FormatBody.celem";
+  element BindNumber function "BindNumber.celem";
+  element BindNumberBody implementation "BindNumberBody.celem";
+  element BindText function "BindText.celem";
+  element BindTextBody implementation "BindTextBody.celem";
+  element NumberText function "NumberText.celem";
+  element NumberTextBody implementation "NumberTextBody.celem";
+}

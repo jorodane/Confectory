@@ -1,0 +1,6 @@
+string language=locale.Trim().ToLowerInvariant().Replace('_','-').Split('-')[0];
+if(language is not ("ko" or "en" or "es" or "fr" or "de" or "it" or "pt" or "ru" or "ja" or "zh"))
+    throw new ArgumentException("Unsupported number language");
+string result=number.ToString("N0",System.Globalization.CultureInfo.GetCultureInfo(language));
+length=result.Length;
+return result;

@@ -1,0 +1,3 @@
+function Confectory.IntegerRange::Saturate (long value) -> int {
+provide Confectory.IntegerRange::Saturate with Confectory.IntegerRange::Compute;
+}

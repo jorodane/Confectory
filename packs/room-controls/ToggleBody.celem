@@ -1,0 +1,4 @@
+implementation Confectory.RoomControls::ToggleBody for Confectory.RoomControls::Toggle (string room) -> int {
+import Confectory.RoomControls::Control as Control (string,string,string) -> int;
+body common "Toggle.csbody";
+}

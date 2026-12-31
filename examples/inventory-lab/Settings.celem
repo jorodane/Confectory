@@ -1,0 +1,3 @@
+schema Example.InventoryLab::Settings {
+field Amount single general int;
+}

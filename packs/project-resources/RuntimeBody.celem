@@ -1,0 +1,3 @@
+implementation Confectory.ProjectResources::RuntimeBody for Confectory.ProjectResources::Runtime (string owner,string operation,string payload) -> string {
+body common "Runtime.csbody";
+}

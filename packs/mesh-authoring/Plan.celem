@@ -1,0 +1,4 @@
+function Confectory.MeshAuthoring::Plan (string document, string skeleton) -> string {
+description "Validate semantic parts, rigid layers and optional RigMotion rig or evaluated pose. Return ordered attachment references.";
+provide Confectory.MeshAuthoring::Plan with Confectory.MeshAuthoring::PlanBody;
+}

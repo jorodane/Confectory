@@ -1,0 +1,188 @@
+// This file is also linked by the editor host. Both adapters compile
+// the same authority. No workspace, ledger, roles or game data belong here.
+#if CONFECTORY_EDITOR_SESSION
+internal static class LocalSessionAuthority
+{
+    internal static System.Func<string,string,string,string> Create(int capacity, int inviteSeconds, bool countReservations)
+    {
+#else
+var durable=AppDomain.CurrentDomain.GetData("Confectory.MultiPlay.Durable."+room) as object[];
+bool countReservations=true;
+int capacity=System.Text.Json.Nodes.JsonNode.Parse(calls.Policy.Invoke())!["maxClients"]!.GetValue<int>();
+#endif
+if(capacity<1||capacity>128||inviteSeconds<1||inviteSeconds>300)
+    throw new ArgumentOutOfRangeException();
+var tickets=new System.Collections.Generic.Dictionary<string,(string Id,long End)>(StringComparer.Ordinal);
+var leases=new System.Collections.Generic.Dictionary<string,(string Id,bool Connected)>(StringComparer.Ordinal);
+// Never reassign a participating game identity to a new invitee in this host.
+// Capacity counts participant reservations, including disconnected leases.
+var retired=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+// The host capability owns admission. Never expose these operations to a guest.
+bool ended=false,admitting=false;
+string version=Key();
+var inactive=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+string Key()=>Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+// Only durable servers store scoped verifiers. Editor leases keep their
+// existing in-memory identities, membership ledger and grace policy.
+string Index(string id,string token)
+{
+#if !CONFECTORY_EDITOR_SESSION
+    if(durable!=null)return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[]{(string)durable[1],id,token})));
+#endif
+    return token;
+}
+#if !CONFECTORY_EDITOR_SESSION
+var deadlines=new System.Collections.Generic.Dictionary<string,long>(StringComparer.Ordinal);
+if(durable!=null && (string)durable[2]!="")
+{
+    var data=System.Text.Json.Nodes.JsonNode.Parse((string)durable[2])!;
+    var ids=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+    foreach(var entry in data["retired"]!.AsArray())
+    {
+        string who=entry!.GetValue<string>();
+        if(!ids.Add(who))throw new System.IO.InvalidDataException();
+        retired.Add(who);
+    }
+    foreach(var entry in data["members"]!.AsArray())
+    {
+        string who=entry!["id"]!.GetValue<string>(),digest=entry["digest"]!.GetValue<string>();
+        if(!ids.Add(who)||Convert.FromHexString(digest).Length!=32)throw new System.IO.InvalidDataException();
+        leases.Add(digest,(who,false));
+        deadlines.Add(digest,entry["until"]!.GetValue<long>());
+    }
+    if(data["inactive"] is {} suspended)
+        foreach(var entry in suspended.AsArray())
+        {
+            string who=entry!.GetValue<string>();
+            if(!ids.Add(who))throw new System.IO.InvalidDataException();
+            inactive.Add(who);
+        }
+    if(ids.Count>capacity)throw new System.IO.InvalidDataException();
+}
+void Renew(string digest)
+{
+    if(durable!=null)deadlines[digest]=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+1000L*(int)durable[3];
+}
+#else
+void Renew(string digest){}
+#endif
+string Change(string op,string id,string proof)
+{
+    lock(tickets)
+    {
+        if(ended)return "";
+        long now=System.Diagnostics.Stopwatch.GetTimestamp();
+        if(op=="end")
+        {
+            tickets.Clear();leases.Clear();retired.Clear();ended=true;return "ended";
+        }
+#if !CONFECTORY_EDITOR_SESSION
+        if(op=="checkpoint"&&durable!=null)
+        {
+            var members=new System.Text.Json.Nodes.JsonArray();
+            foreach(var item in leases)
+                members.Add(new System.Text.Json.Nodes.JsonObject {
+                    ["id"]=item.Value.Id,["digest"]=item.Key,["until"]=deadlines[item.Key]});
+            ((System.Action<string>)durable[4])((inactive.Count==0?System.Text.Json.JsonSerializer.Serialize(new{members,retired}):System.Text.Json.JsonSerializer.Serialize(new{members,retired,inactive})));
+            return "saved";
+        }
+#endif
+        if(op=="room-status")return version;
+        if(op=="room-open"||op=="room-close")
+        {
+            if(proof!=version||admitting==(op=="room-open"))return "";
+            admitting=!admitting;version=Key();
+            if(!admitting)
+            {
+                tickets.Clear();
+#if !CONFECTORY_EDITOR_SESSION
+                foreach(var leaseEntry in leases.Values)inactive.Add(leaseEntry.Id);
+                leases.Clear();deadlines.Clear();
+#endif
+                // The editor adapter removes only external sessions. Its local
+                // owner is authenticated and remains attached independently.
+            }
+            return version;
+        }
+        if(op=="room-live")return admitting?version:"";
+        if(!admitting&&(op=="issue"||op=="consume"||op=="renew"))return "";
+#if !CONFECTORY_EDITOR_SESSION
+        if(!admitting&&(op=="resume"||op=="attach"||op=="live"))return "";
+#endif
+        if(op=="pending-id"&&admitting)
+            return System.Linq.Enumerable.Any(tickets.Values,t=>t.Id==id&&t.End>now)?id:"";
+        if(op=="withdraw-id"&&admitting)
+        {
+            foreach(var pair in tickets)
+                if(pair.Value.Id==id){tickets.Remove(pair.Key);return pair.Value.End>now?id:"";}
+            return "";
+        }
+        if(op=="revoke")
+        {
+            foreach(var pair in tickets)
+                if(pair.Value.Id==id){tickets.Remove(pair.Key);if(inactive.Remove(id))retired.Add(id);return pair.Key;}
+            if(inactive.Remove(id)){retired.Add(id);return "revoked";}
+            foreach(var pair in leases)
+                if(pair.Value.Id==id){leases.Remove(pair.Key);retired.Add(id);return pair.Key;}
+            return "";
+        }
+        if(op=="issue"||op=="renew")
+        {
+            foreach(var t in System.Linq.Enumerable.ToArray(tickets))
+                if(now>=t.Value.End)tickets.Remove(t.Key);
+            if(string.IsNullOrWhiteSpace(id)||id.Length>128||retired.Contains(id)||inactive.Contains(id)!=(op=="renew")||
+               System.Linq.Enumerable.Count(tickets.Values,x=>!inactive.Contains(x.Id))+(countReservations?leases.Count+retired.Count+inactive.Count:0)>=capacity&&op!="renew")return "";
+            foreach(var t in tickets.Values)if(t.Id==id)return "";
+            foreach(var l in leases.Values)if(l.Id==id)return "";
+            string code=Key();
+            tickets.Add(code,(id,now+inviteSeconds*System.Diagnostics.Stopwatch.Frequency));
+            return code;
+        }
+        if(op=="withdraw"||op=="consume")
+        {
+            if(!tickets.TryGetValue(proof,out var ticket)||ticket.Id!=id)return "";
+            tickets.Remove(proof);
+            if(ticket.End<=now)return "";
+            if(op=="consume")inactive.Remove(id);
+            return id;
+        }
+        // attach is host-only after the adapter authenticated a member.
+        // The editor permits multiple independent views of one principal.
+        if(op=="attach")
+        {
+            if(leases.Count>=capacity||string.IsNullOrEmpty(id))return "";
+            string key=Key(),digest=Index(id,key);
+            leases.Add(digest,(id,true));Renew(digest);return key;
+        }
+        proof=Index(id,proof);
+        if(!leases.TryGetValue(proof,out var lease)||lease.Id!=id)return "";
+        if(op=="drop"){leases.Remove(proof);return id;}
+        if(op=="live")return lease.Connected?id:"";
+        if(op=="detach"&&lease.Connected){leases[proof]=(id,false);return id;}
+        if(op=="resume"&&!lease.Connected)
+        {
+#if !CONFECTORY_EDITOR_SESSION
+            if(durable!=null)
+            {
+                if(deadlines[proof]<=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())return "";
+                deadlines.Remove(proof);
+            }
+#endif
+            string next=Key(),digest=Index(id,next);
+            leases.Remove(proof);leases.Add(digest,(id,true));Renew(digest);return next;
+        }
+        return "";
+    }
+}
+#if CONFECTORY_EDITOR_SESSION
+        return Change;
+    }
+}
+#else
+string handle=Key();
+AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Authority."+handle,
+    new System.Func<string,string,string,string>(Change));
+try{return calls.Listen.Invoke(room,handle);}
+finally{AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Authority."+handle,null);}
+#endif

@@ -1,0 +1,3 @@
+schema Confectory.Language::Settings {
+  field DefaultContentLanguage single general string;
+}

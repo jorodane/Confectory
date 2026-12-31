@@ -1,0 +1,43 @@
+// One explicitly chosen bind target. Motion evaluation stays on the complete keyed pose.
+if(string.IsNullOrWhiteSpace(variantId)||variantId==sourceId||string.IsNullOrEmpty(layerId))
+    throw new ArgumentException("Distinct declarations and exact layer required");
+var rows=System.Text.Json.Nodes.JsonNode.Parse(calls.Plan.Invoke(document,skeleton))!.AsArray();
+var row=System.Linq.Enumerable.Single(rows,x=>x!["layer"]!.GetValue<string>()==layerId)!;
+string target=row["targetBone"]?.GetValue<string>()??throw new ArgumentException("Explicit bind target required");
+if(target!=sourceId&&(target!=variantId||string.IsNullOrEmpty(variant)))throw new ArgumentException("Unavailable bone target");
+var rig=System.Text.Json.Nodes.JsonNode.Parse(calls.ResolveBind.Invoke(sourceId,skeleton,target==sourceId?"":variant))!;
+var joints=rig["joints"]!.AsArray();
+var byId=System.Linq.Enumerable.ToDictionary(joints,j=>j!["id"]!.GetValue<string>(),j=>j!,StringComparer.Ordinal);
+var world=new System.Collections.Generic.Dictionary<string,System.Numerics.Matrix4x4>(StringComparer.Ordinal);
+var bones=new System.Text.Json.Nodes.JsonArray();
+// ResolveBind validated all local TRS values and the parent tree. Use the same
+// row-vector order, float precision and composed bounds as RigMotion.
+System.Numerics.Matrix4x4 Visit(string id){
+    if(world.TryGetValue(id,out var prior))return prior;
+    var bone=byId[id];var bind=bone["bind"]!;
+    string? parent=bone["parent"]?.GetValue<string>();
+    float N(string key,int i)=>(float)bind[key]![i]!.GetValue<double>();
+    System.Numerics.Vector3 V(string key)=>new(N(key,0),N(key,1),N(key,2));
+    var q=System.Numerics.Quaternion.Normalize(new(N("rotation",0),N("rotation",1),N("rotation",2),N("rotation",3)));
+    var m=System.Numerics.Matrix4x4.CreateScale(V("scale"))*System.Numerics.Matrix4x4.CreateFromQuaternion(q)*
+        System.Numerics.Matrix4x4.CreateTranslation(V("translation"));
+    if(parent!=null)m*=Visit(parent);
+    float[] matrix={m.M11,m.M12,m.M13,m.M14,m.M21,m.M22,m.M23,m.M24,m.M31,m.M32,m.M33,m.M34,m.M41,m.M42,m.M43,m.M44};
+    foreach(float n in matrix)if(!float.IsFinite(n)||Math.Abs(n)>10000000)throw new ArgumentException("Composed bind out of range");
+    world.Add(id,m);
+    bones.Add(System.Text.Json.JsonSerializer.SerializeToNode(new{id,parent,worldMatrix=matrix,worldPosition=new[]{m.M41,m.M42,m.M43}}));
+    return m;
+}
+foreach(var bone in joints)Visit(bone!["id"]!.GetValue<string>());
+string rigId=rig["id"]!.GetValue<string>();
+var pose=new System.Text.Json.Nodes.JsonObject{["schemaVersion"]=1,["rig"]=rigId,["joints"]=bones};
+string partId=row["part"]!.GetValue<string>();
+var layer=new System.Text.Json.Nodes.JsonObject{
+    ["id"]=layerId,["joint"]=row["joint"]!.DeepClone(),
+    ["mesh"]=new System.Text.Json.Nodes.JsonObject{["id"]=row["id"]!.DeepClone(),["hash"]=row["hash"]!.DeepClone()}};
+if(row["transform"] is {} offset)layer["transform"]=offset.DeepClone();
+var single=System.Text.Json.JsonSerializer.Serialize(new{schemaVersion=1,rig=rigId,
+    parts=new[]{new{id=partId,name=partId,parent=(string?)null,layers=new[]{layer}}}});
+string result=calls.Assemble.Invoke(single,pose.ToJsonString(),sources);
+return new System.Text.Json.Nodes.JsonObject{["targetBone"]=target,["pose"]=pose,
+    ["attachment"]=System.Text.Json.Nodes.JsonNode.Parse(result)}.ToJsonString();

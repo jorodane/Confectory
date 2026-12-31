@@ -182,6 +182,22 @@ sealed partial class Scenarios
         var fieldRestored=await Build(store,removedRevision+1,digest,"portable",authored:false);
         try{That(Element(fieldRestored,first)["typedData"]!["Transient"]!["scalar"].I()==3&&Element(fieldRestored,second)["typedData"]!["Transient"]!["scalar"].I()==4,"Restored field archive values");}
         finally{DeleteBuild(fieldRestored,tools.BuildTemp);}
+        await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
+        {
+            await using var p=await Login(server,"writerA");await p.Open(Settings);await p.Open(second);
+            await FormMode(p,Settings,"rename",schema);
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"0\"]')","Label");
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"1\"]')","Title");
+            await p.Button(Settings,"object:new");await FormReady(p,Settings);await p.Confirm(second,"Title","independent");
+            await p.Save(second,"Title","latest","latest");
+            await FormMode(p,Settings,"rename",schema);
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"0\"]')","Title");
+            await p.Fill(Page.Field(Settings,"object:new")+".querySelector('[data-field-name=\"1\"]')","Label");
+            await p.Button(Settings,"object:new");await FormReady(p,Settings);await p.Confirm(second,"Label","latest");
+        }
+        var renamedBack=await Build(store,Frames(store).Count,digest,"portable",authored:false);
+        try{That(Element(renamedBack,second)["typedData"]!["Label"]!["scalar"].S()=="latest"&&Element(renamedBack,second)["typedData"]!["Title"] is null,"Created schema field rename inverse lost latest value");}
+        finally{DeleteBuild(renamedBack,tools.BuildTemp);}
         var lifecycle=Frames(store).Where(frame=>frame.Commit["Changes"]![0]!["Target"]!["FieldId"].S()=="object:presence:Newschema:Firstobject").ToArray();
         That(lifecycle.Length==4&&lifecycle.Select(x=>x.Commit["Changes"]![0]!["BaseVersion"].I()).SequenceEqual([0,1,2,3]),"Repeated object lifecycle versions");
         pass("closed project pair/reuse and shared field evolution, field deletion/Undo, consumer-only conflict and parked stale drafts, repeated object deletion/Undo, old receipt refusal and offline Build");

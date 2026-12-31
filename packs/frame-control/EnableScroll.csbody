@@ -1,0 +1,3 @@
+var state=AppDomain.CurrentDomain.GetData(owner) as object[]??throw new ObjectDisposedException("Frame owner");
+if(state.Length<10)throw new InvalidOperationException("Frame owner lacks scroll input");
+((Action)state[9])();

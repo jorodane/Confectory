@@ -1,0 +1,1 @@
+implementation Confectory.FrameControl::EnableInputBody for Confectory.FrameControl::EnableInput (string owner,string[] keys) -> void {value runtimeCapability = "input"; body common "EnableInput.csbody";}

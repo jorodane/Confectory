@@ -66,7 +66,7 @@ The initial target pack produces framework-dependent .NET 10 assemblies, portabl
 
 In a restricted environment with a read-only home directory, set `DOTNET_CLI_HOME` to a writable directory before building. If MSBuild worker processes are restricted, use `dotnet build Confectory.sln -c Release -m:1 -p:UseSharedCompilation=false`.
 
-Generic schema/object/view declarations carry owned metadata and graph relationships only; this core does not claim complete product schema/UI semantics. The public catalog describes the linked surface. Whole-project authoring exports, mod build-mode controls and the object-specific external-mod inheritance flag are recorded requirements for their next stage. Compiled C# and target tools are trusted executable code; this bootstrap provides no security sandbox.
+Generic schema/object/view declarations carry owned metadata and graph relationships only; this core does not claim complete product schema/UI semantics. The public catalog describes the linked surface. Explicit final builds record mod intent and object-local external inheritance eligibility in the public catalog. Whole-project authoring exports and runtime mod loading remain separate. Compiled C# and target tools are trusted executable code; this bootstrap provides no security sandbox.
 
 
 ## Runnable pack checkpoints

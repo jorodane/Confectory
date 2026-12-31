@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup><TargetFramework>net10.0</TargetFramework><ApplicationManifest>app.manifest</ApplicationManifest><OutputType>Exe</OutputType><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><UseAppHost>false</UseAppHost><DebugType>none</DebugType><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
+ <ItemGroup><EmbeddedResource Include="game.zip;lab.zip;owner.html;lesson.json" /><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
+ <Target Name="MakeEntry" AfterTargets="Build">
+  <CreateAppHost AppHostSourcePath="$(MSBuildProjectDirectory)/../hostpack/apphost.exe" AppHostDestinationPath="$(MSBuildProjectDirectory)/../Editor/Practice.exe" AppBinaryName="tools\Edit.dll" IntermediateAssembly="$(TargetPath)" WindowsGraphicalUserInterface="false" Retries="1" RetryDelayMilliseconds="100" />
+ </Target>
+</Project>

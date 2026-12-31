@@ -41,7 +41,13 @@ sealed partial class Scenarios
             projects.Add(new{id="profile-"+profile.Name,label=profile.Name,root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval,frameRuntime=true});
         }
         File.WriteAllText(config,J(new{projects}));
-        await using var host=await StartHome(config,traceLinux:!large);
+        // Like the existing 4K/custom profile run, observe real native
+        // output without syscall tracing. The original bounded 300ms
+        // pipe/validation deadline must not be changed to accommodate
+        // the observer; this section makes no syscall-trace assertion.
+        // Ordinary Save/source/compiler trace coverage remains in the
+        // dedicated run-output, frame-runtime and editing scenarios.
+        await using var host=await StartHome(config,traceLinux:false);
         await using var p=await browser.NewPage("about:blank");
         await p.Navigate(host.Url);
         await p.Wait("typeof document.querySelector('#home-connect')?.onclick==='function'&&typeof syncRunOutput==='function'");

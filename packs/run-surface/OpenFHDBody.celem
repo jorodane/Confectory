@@ -1,1 +1,1 @@
-implementation Confectory.RunSurface::OpenFHDBody for Confectory.RunSurface::OpenFHD (string frameOwner) -> string {import Confectory.RunSurface::OpenProfile as OpenProfile (string,int) -> string;body common "OpenFHD.csbody";}
+implementation Confectory.RunSurface::OpenFHDBody for Confectory.RunSurface::OpenFHD (string frameOwner) -> string {import Confectory.RunSurface::OpenProfile as OpenProfile (string,int) -> string;value runtimeCapability = "surface"; value surfaceMaxAxis = 1920; value surfaceMaxPixels = 2073600; body common "OpenFHD.csbody";}

@@ -1,0 +1,3 @@
+implementation Golemancer.Logistics::Inventory for Golemancer.Logistics::Stock (int wood) -> int {
+  body common "Inventory.csbody";
+}

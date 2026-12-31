@@ -1,0 +1,3 @@
+implementation Confectory.IntegerRange::Compute for Confectory.IntegerRange::Saturate (long value) -> int {
+body common "Compute.csbody";
+}

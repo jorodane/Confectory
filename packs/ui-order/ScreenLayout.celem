@@ -1,0 +1,5 @@
+schema Confectory.UIOrder::ScreenLayout {
+  field Name single general string;
+  field Width single general int;
+  field Height single general int;
+}

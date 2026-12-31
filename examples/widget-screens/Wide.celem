@@ -1,0 +1,6 @@
+object Sample.Screens::Wide {
+  use schema Confectory.UIOrder::ScreenLayout;
+  data Name = "Wide";
+  data Width = 480;
+  data Height = 270;
+}

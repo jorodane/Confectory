@@ -41,6 +41,7 @@ public static partial class Generation
     public static string ImplementationSource(Element e, string body, string path, string members = "", FunctionSignature? entry = null, Element? feature = null, IReadOnlySet<string>? asyncImports = null)
     {
         if (feature is not null && BlueprintAsync.Has(feature)) return AsyncImplementationSource(e, feature, body, path, members, asyncImports);
+        members += ModuleInterfaces.ReceiverAdapter(e)+PortAdapter(e,asyncImports);
         bool execution = feature is not null && BlueprintExecutionBranches.Has(feature);
         string captured=BlueprintExecutionBranches.CaptureName(e.Signature!);
         // A lifted whole-body retains its public native Invoke for this/recursion.
@@ -75,7 +76,8 @@ public static partial class Generation
             """ + "\n";
     }
     public static string BindingSymbol(BindingKey key) => "B" + JsonData.Digest(new[] { key.Owner, key.Function })[..24];
-    public static string FinalSource(Planner plan)
+    public static string FinalSource(Planner plan)=>FinalSource(plan,null);
+    internal static string FinalSource(Planner plan,string? prologue)
     {
         var lines = new StringBuilder($"// Generated actual provider connections; {Abi}\n");
         foreach (var (key, node) in plan.Bindings.OrderBy(x => x.Key.Owner, StringComparer.Ordinal).ThenBy(x => x.Key.Function, StringComparer.Ordinal))
@@ -83,11 +85,11 @@ public static partial class Generation
             var fn = plan.Registry.Get(node.Function, "function"); var sig = fn.Signature!;
             string name = BindingSymbol(key), impl = Implementation(node.Implementation), prefix = sig.Return == "void" ? "" : "return ";
             bool execution = BlueprintExecutionBranches.Has(fn);
-            if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl);
+            if (BlueprintAsync.Has(fn)) AsyncBinding(lines, fn, name, impl, plan.Registry.Get(plan.Implementations[node.Implementation].Function!, "function"));
             else {
             lines.AppendLine($"internal sealed class {name} : {(execution ? BlueprintExecutionBranches.Interface(fn.Id) : Interface(fn.Id))}"); lines.AppendLine("{");
             lines.AppendLine($"    public {sig.Return} Invoke({Parameters(sig)})"); lines.AppendLine("    {");
-            lines.AppendLine($"        {prefix}(({Interface(fn.Id)})new {impl}(new {name}Imports())).Invoke({Arguments(sig)});");
+            lines.AppendLine($"        {prefix}(({Interface(plan.Implementations[node.Implementation].Function!)})new {impl}(new {name}Imports())).Invoke({Arguments(sig)});");
             lines.AppendLine("    }");
             if (execution) lines.AppendLine($"    public {BlueprintExecutionBranches.Result(fn.Id)} InvokeExecution({ExecutionParameters(sig)}) => (({BlueprintExecutionBranches.Interface(fn.Id)})new {impl}(new {name}Imports())).InvokeExecution({ExecutionArguments(sig)});");
             lines.AppendLine("}");
@@ -101,11 +103,11 @@ public static partial class Generation
         string invocation = $"new {BindingSymbol(new(entry, entry))}().Invoke()";
         lines.AppendLine("internal static class Program"); lines.AppendLine("{"); var entryFunction = plan.Registry.Get(entry);
         if (BlueprintAsync.Has(entryFunction)) {
-            lines.AppendLine("    public static async global::System.Threading.Tasks.Task<int> Main()"); lines.AppendLine("    {");
+            lines.AppendLine("    public static async global::System.Threading.Tasks.Task<int> Main()"); lines.AppendLine("    {"); if(prologue!=null)lines.AppendLine(prologue);
             lines.AppendLine("        var result = await new " + BindingSymbol(new(entry, entry)) + "().InvokeAsync();");
             lines.AppendLine(entryFunction.Signature!.Return == "int" ? "        return result." + BlueprintAsync.ReturnName(entryFunction.Signature) + ";" : "        return 0;");
         } else {
-            lines.AppendLine("    public static int Main()"); lines.AppendLine("    {");
+            lines.AppendLine("    public static int Main()"); lines.AppendLine("    {"); if(prologue!=null)lines.AppendLine(prologue);
             lines.AppendLine(entryFunction.Signature!.Return == "int" ? $"        return {invocation};" : $"        {invocation}; return 0;");
         }
         lines.AppendLine("    }"); lines.AppendLine("}");
@@ -119,12 +121,16 @@ public static partial class Generation
     };
 
     public static JsonObject PublicCatalog(Planner plan, Dictionary<string, JsonObject> packs, Dictionary<string, JsonObject> contracts, string target)
+        => PublicCatalog(plan, packs, contracts, target, modsEnabled: false);
+
+    internal static JsonObject PublicCatalog(Planner plan, Dictionary<string, JsonObject> packs, Dictionary<string, JsonObject> contracts, string target, bool modsEnabled)
     {
         List<JsonObject> elements = [];
         foreach (string id in plan.Reached.Order(StringComparer.Ordinal))
         {
             var e = plan.Registry.Effective(id);
             var item = JsonData.Object(new { id, kind = e.Kind, parent = e.Parent, description = e.Description });
+            if (e.Kind == "object") item[Element.ModInheritanceKey] = e.ExternalModInheritanceAllowed;
             if (e.Signature is not null) item["contract"] = JsonSerializer.SerializeToNode(e.Signature, JsonData.Options);
             if (e.Values.Count > 0) item["metadataValues"] = JsonSerializer.SerializeToNode(e.Values.ToDictionary(x => x.Key, x => new { value = x.Value.Value, origin = x.Value.Origin }), JsonData.Options);
             if (e.Fields.Count > 0) item["schemaFields"] = JsonSerializer.SerializeToNode(e.Fields.ToDictionary(p => p.Key, p => new { cardinality = p.Value.Cardinality, kind = p.Value.Kind, type = p.Value.Type, origin = p.Value.Origin }), JsonData.Options);
@@ -145,7 +151,7 @@ public static partial class Generation
             elements,
             functions = contracts.Keys.Order(StringComparer.Ordinal).Select(id => new { id, contract = plan.Registry.Get(id).Signature, interfaceType = Interface(id)["global::".Length..], executionBranches = BlueprintExecutionBranches.Read(plan.Registry.Get(id)), executionInterfaceType = BlueprintExecutionBranches.Has(plan.Registry.Get(id)) ? BlueprintExecutionBranches.Interface(id)["global::".Length..] : null, assembly = Path.GetFileName(contracts[id]["assembly"]!.GetValue<string>()) }).ToArray(),
             implementations = plan.Implementations.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new { id = x.Key, function = x.Value.Function, implementationType = Implementation(x.Key)["global::".Length..], assembly = Path.GetFileName(packs[PackPaths.Namespace(x.Key)]["implementationArtifacts"]![x.Key]!["assembly"]!.GetValue<string>()), bodySelection = x.Value.Bodies.ContainsKey(target) ? target : "common", sourceKind = (x.Value.Bodies.GetValueOrDefault(target) ?? x.Value.Bodies.GetValueOrDefault("common"))?.SourceKind }).ToArray(),
-            bindings = plan.Bindings.Values.ToArray(), coreProvidesRuntimeModLoader = false
+            bindings = plan.Bindings.Values.ToArray(), modsEnabled, coreProvidesRuntimeModLoader = false
         });
     }
 }

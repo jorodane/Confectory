@@ -2,7 +2,7 @@ const wordNS='http://schemas.openxmlformats.org/wordprocessingml/2006/main',xmlN
 const wordAll=(parent,name)=>[...parent.getElementsByTagNameNS(wordNS,name)];
 function wordAtoms(paragraph){const atoms=[];let length=0;const visit=parent=>{for(const child of parent.children){if(child.namespaceURI===wordNS&&['t','tab','br','cr'].includes(child.localName)){const text=child.localName==='t'?child.textContent:child.localName==='tab'?'\t':'\n';atoms.push({node:child,text,start:length,end:length+text.length});length+=text.length}else if(child.localName!=='drawing'&&child.localName!=='object')visit(child)}};visit(paragraph);return atoms}
 const wordText=paragraph=>wordAtoms(paragraph).map(atom=>atom.text).join('');
-const protectedParagraph=paragraph=>{if(['fldChar','instrText','delText','ins','del','sdt'].some(name=>wordAll(paragraph,name).length))return true;for(let node=paragraph;node;node=node.parentElement)if(node.namespaceURI===wordNS&&node.localName==='sdt')return true;return false;};
+const protectedParagraph=paragraph=>{if(['fldChar','instrText','delText','ins','del','sdt','drawing','object'].some(name=>wordAll(paragraph,name).length))return true;for(let node=paragraph;node;node=node.parentElement)if(node.namespaceURI===wordNS&&node.localName==='sdt')return true;return false;};
 function setWordText(textNode,text){
  const document=textNode.ownerDocument,parts=text.split(/(\n|\t)/),fragment=document.createDocumentFragment();
  for(const part of parts){const child=document.createElementNS(wordNS,part==='\n'?'w:br':part==='\t'?'w:tab':'w:t');if(part!=='\n'&&part!=='\t'){child.textContent=part;child.setAttributeNS(xmlNS,'xml:space','preserve')}fragment.append(child)}textNode.replaceWith(fragment);

@@ -81,6 +81,8 @@ sealed partial class Scenarios
             await p.Fill(Inside(form+".querySelector('[data-part=\"function-source\"]')"),"return value + 10;");
             await p.Click(Inside(Page.State(caller,"function:new")+".save"));await Open(p,created);
             await Save(p,created,"node:result","return value + 11;","return value + 11;");
+            await Save(p,created,"$node-icon:result","★","★");await Open(p,Id("Checkpointcell"));
+            await Save(p,Id("Checkpointcell"),"$argument-label:value","시험 입력","시험 입력");
             string objectAnchor=(await p.Eval(Inside("[...catalogEntries.values()].find(e=>e.operations?.includes('create-schema-object'))?.id"))).S();
             await Open(p,objectAnchor);string objectForm=Page.Field(objectAnchor,"object:new");
             await p.Fill(Inside(objectForm+".querySelector('[data-part=\"schema-name\"]')"),"Checkpointschema");
@@ -88,6 +90,7 @@ sealed partial class Scenarios
             await p.Fill(Inside(objectForm+".querySelector('[data-field-name=\"0\"]')"),"Count");
             await p.Fill(Inside(objectForm+".querySelector('[data-field-value=\"0\"]')"),"9");
             await p.Click(Inside(Page.State(objectAnchor,"object:new")+".save"));await Open(p,createdObject);
+            await Save(p,createdObject,"$editor-icon","◆","◆");
             await Save(p,caller,"body:common","Console.WriteLine(\"checkpoint=\"+calls.Checkpointcell.Invoke(7)); return 0;","Console.WriteLine(\"checkpoint=\"+calls.Checkpointcell.Invoke(7)); return 0;");
             long v1=await Version(p,one,"Count"),v2=await Version(p,two,"Count");
             var targets=Parse(J(new[]{new{id=one,field="Count",version=v1},new{id=two,field="Count",version=v2}})).AsArray();
@@ -127,6 +130,9 @@ sealed partial class Scenarios
             }
             else{full.Add(info["journalOpenMilliseconds"].D());fullCore.Add(replay["milliseconds"].D());}
             var projection=await Projection(p);
+            That(projection[created]!["fields"]!["$node-icon:result"]!["value"].S()=="★"&&
+                projection[Id("Checkpointcell")]!["fields"]!["$argument-label:value"]!["value"].S()=="시험 입력"&&
+                projection[createdObject]!["fields"]!["$editor-icon"]!["value"].S()=="◆","Dynamic presentation receipt missing during checkpoint replay");
             if(fullProjection is null)fullProjection=projection;
             else That(JsonNode.DeepEquals(fullProjection,projection),"Current values, target versions, dynamic catalog, history or group inverse differs");
             if(publish)

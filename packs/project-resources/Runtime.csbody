@@ -1,0 +1,123 @@
+// Process-local owner/handle lifetime, over the detached approved runtime
+// package only. Kind follows the native Request layout classification; it
+// is not a media decoder, code authority or a trust claim about contents.
+const int fileLimit=524288,totalLimit=4194304,countLimit=64;
+if(payload.Length>4096)throw new ArgumentException("runtime_resource_request_budget");
+var arg=System.Text.Json.Nodes.JsonNode.Parse(payload)?.AsObject()??throw new ArgumentException("runtime_resource_request");
+void Keys(System.Text.Json.Nodes.JsonObject row,params string[] keys)
+{
+ if(row.Count!=keys.Length||System.Linq.Enumerable.Any(keys,key=>!row.ContainsKey(key)))throw new ArgumentException("runtime_resource_fields");
+}
+string Text(System.Text.Json.Nodes.JsonNode? v)=>v?.GetValue<string>()??throw new ArgumentException("runtime_resource_text");
+bool Id(string v)=>System.Text.RegularExpressions.Regex.IsMatch(v,@"\A[a-f0-9]{32}\z");
+bool Hex(string v)=>System.Text.RegularExpressions.Regex.IsMatch(v,@"\A[a-f0-9]{64}\z");
+string Hash(byte[] data)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)).ToLowerInvariant();
+string Result(object value)=>System.Text.Json.JsonSerializer.Serialize(value);
+string Kind(string name,string type)
+{
+ string ext=name.Substring(name.LastIndexOf('.')+1).ToLowerInvariant();
+ return type.StartsWith("image/",StringComparison.OrdinalIgnoreCase)||Array.IndexOf(new[]{"png","jpg","jpeg","webp","gif","svg","bmp","avif"},ext)>=0?"image":
+ Array.IndexOf(new[]{"glb","gltf","obj","fbx","stl","ply","blend","dae","3ds","usd","usdz"},ext)>=0?"mesh":
+ type.StartsWith("text/",StringComparison.OrdinalIgnoreCase)||Array.IndexOf(new[]{"pdf","txt","md","json","csv","doc","docx","ppt","pptx","xls","xlsx","odt","rtf","yaml","yml"},ext)>=0?"document":"file";
+}
+// A bundled project uses only its selected entry assembly. Never scan
+// neighbouring assemblies or fall back to a device directory.
+var entry=System.Reflection.Assembly.GetEntryAssembly();
+bool embedded=entry is not null&&System.Linq.Enumerable.Contains(entry.GetManifestResourceNames(),"project-resources.json",StringComparer.Ordinal);
+if(!embedded&&OperatingSystem.IsAndroid())throw new InvalidOperationException("runtime_resource_project_missing");
+void Unlinked(string path)
+{
+ for(System.IO.FileSystemInfo? node=new System.IO.FileInfo(path);node is not null;node=node is System.IO.FileInfo f?f.Directory:((System.IO.DirectoryInfo)node).Parent)
+  if((node.Attributes&System.IO.FileAttributes.ReparsePoint)!=0||node.LinkTarget is not null)throw new System.IO.IOException("runtime_resource_link");
+}
+byte[] Exact(string logical,int limit,int? size=null)
+{
+ if(embedded)
+ {
+  using var input=entry!.GetManifestResourceStream(logical)??throw new System.IO.IOException("runtime_resource_missing");
+  if(input.Length<0||input.Length>limit||size is int required&&input.Length!=required)throw new System.IO.IOException("runtime_resource_size");
+  var content=new byte[(int)input.Length];input.ReadExactly(content);
+  if(input.ReadByte()!=-1)throw new System.IO.IOException("runtime_resource_size_changed");
+  return content;
+ }
+ string path=System.IO.Path.Combine(System.IO.Path.GetFullPath(AppContext.BaseDirectory),logical.Replace('/',System.IO.Path.DirectorySeparatorChar));
+ Unlinked(path);
+ using var file=new System.IO.FileStream(path,System.IO.FileMode.Open,System.IO.FileAccess.Read,System.IO.FileShare.Read);
+ long length=file.Length;
+ if(length<0||length>limit||size is int expected&&length!=expected)throw new System.IO.IOException("runtime_resource_size");
+ var bytes=new byte[(int)length];file.ReadExactly(bytes);
+ if(file.ReadByte()!=-1)throw new System.IO.IOException("runtime_resource_size_changed");
+ Unlinked(path);return bytes;
+}
+// One bounded registry shared by this pack in this process. A handle is
+// valid only in its owning registry entry. It is never a path.
+string slot="Confectory.ProjectResources.Runtime.v1"+(embedded?"."+entry!.ManifestModule.ModuleVersionId.ToString("N"):"");
+System.Collections.Generic.Dictionary<string,object[]> owners;
+lock(AppDomain.CurrentDomain)
+{
+ if(AppDomain.CurrentDomain.GetData(slot) is not System.Collections.Generic.Dictionary<string,object[]> existing)
+ {existing=new(StringComparer.Ordinal);AppDomain.CurrentDomain.SetData(slot,existing);}
+ owners=existing;
+}
+lock(owners)
+{
+ if(operation=="open")
+ {
+  Keys(arg);
+  if(owner!=""||owners.Count>=8)throw new InvalidOperationException("runtime_resource_owner_budget");
+  var manifest=System.Text.Json.Nodes.JsonNode.Parse(Exact("project-resources.json",262144))?.AsObject()??throw new ArgumentException("runtime_resource_manifest");
+  Keys(manifest,"schemaVersion","revision","resources");
+  long revision=manifest["revision"]!.GetValue<long>();
+  if(manifest["schemaVersion"]!.GetValue<int>()!=1||revision<0)throw new ArgumentException("runtime_resource_revision");
+  var rows=manifest["resources"]!.AsArray();
+  if(rows.Count>countLimit)throw new ArgumentException("runtime_resource_count");
+  var entries=new System.Collections.Generic.Dictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);int total=0;
+  foreach(var value in rows)
+  {
+   var row=value!.AsObject();Keys(row,"id","name","originalName","type","kind","size","hash");
+   string id=Text(row["id"]),name=Text(row["name"]),originalName=Text(row["originalName"]),type=Text(row["type"]),kind=Text(row["kind"]),hash=Text(row["hash"]);
+   int size=row["size"]!.GetValue<int>();
+   if(!Id(id)||!Hex(hash)||name.Length is <1 or >180||name!=name.Trim()||name.IndexOfAny(new[]{'/','\\'})>=0||System.Linq.Enumerable.Any(name,char.IsControl)||
+    type.Length>128||System.Linq.Enumerable.Any(type,char.IsControl)||originalName.Length is <1 or >180||originalName!=originalName.Trim()||originalName.IndexOfAny(new[]{'/','\\'})>=0||System.Linq.Enumerable.Any(originalName,char.IsControl)||kind!=Kind(originalName,type)||size<0||size>fileLimit||(total+=size)>totalLimit||!entries.TryAdd(id,row))
+    throw new ArgumentException("runtime_resource_identity");
+  }
+  string token=Guid.NewGuid().ToString("N");
+  owners.Add(token,new object[]{revision,entries,new System.Collections.Generic.Dictionary<string,object[]>(StringComparer.Ordinal)});
+  return Result(new{owner=token,revision,count=entries.Count});
+ }
+ if(!Id(owner))throw new ArgumentException("runtime_resource_owner");
+ if(operation=="close")
+ {
+  Keys(arg);return Result(new{closed=owners.Remove(owner)});
+ }
+ if(!owners.TryGetValue(owner,out var state))throw new ObjectDisposedException("runtime_resource_owner");
+ var index=(System.Collections.Generic.Dictionary<string,System.Text.Json.Nodes.JsonObject>)state[1];
+ var active=(System.Collections.Generic.Dictionary<string,object[]>)state[2];
+ long rev=(long)state[0];
+ if(operation=="load")
+ {
+  Keys(arg,"id","hash","kind");string id=Text(arg["id"]),hash=Text(arg["hash"]),kind=Text(arg["kind"]);
+  if(!Id(id)||!Hex(hash)||!index.TryGetValue(id,out var row)||Text(row["hash"])!=hash||Text(row["kind"])!=kind)
+   throw new ArgumentException("runtime_resource_exact_reference");
+  int size=row["size"]!.GetValue<int>();
+  if(active.Count>=countLimit||System.Linq.Enumerable.Sum(active.Values,v=>((byte[])v[1]).Length)+size>totalLimit)throw new InvalidOperationException("runtime_resource_load_budget");
+  byte[] bytes=Exact("assets/"+id,fileLimit,size);
+  if(Hash(bytes)!=hash)throw new System.IO.IOException("runtime_resource_hash");
+  string handle=Guid.NewGuid().ToString("N");active.Add(handle,new object[]{row,bytes});
+  return Result(new{handle,id,hash,kind,size,revision=rev});
+ }
+ if(operation=="read"||operation=="release")
+ {
+  Keys(arg,"handle");string handle=Text(arg["handle"]);
+  if(!Id(handle))throw new ArgumentException("runtime_resource_handle");
+  if(operation=="release")return Result(new{released=active.Remove(handle)});
+  if(!active.TryGetValue(handle,out var loaded))throw new ObjectDisposedException("runtime_resource_handle");
+  var row=(System.Text.Json.Nodes.JsonObject)loaded[0];
+  return Result(new{handle,id=Text(row["id"]),kind=Text(row["kind"]),hash=Text(row["hash"]),revision=rev,data=Convert.ToBase64String((byte[])loaded[1]),encoding="base64"});
+ }
+ if(operation=="snapshot")
+ {
+  Keys(arg);return Result(new{revision=rev,count=index.Count,loaded=active.Count,loadedBytes=System.Linq.Enumerable.Sum(active.Values,v=>((byte[])v[1]).Length)});
+ }
+ throw new ArgumentException("runtime_resource_operation");
+}

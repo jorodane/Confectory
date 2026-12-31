@@ -1,0 +1,3 @@
+function Confectory.Language::Resolve (string element,string kind,string requested) -> string {
+  provide Confectory.Language::Resolve with Confectory.Language::ResolveBody;
+}

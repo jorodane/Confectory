@@ -20,6 +20,23 @@ public sealed partial class PropertyBlueprintTests : TestCase
         f.Add("Api","object","Derived","object Api::Derived extends Api::Monster {}");
         f.Add("Api","object","Other","object Api::Other {use schema Api::Vitals;}");f.Sync();return RuntimeObjectContracts.Describe(f.Registry(),owner);
     }
+    public void test_property_port_requires_owner_lineage_and_exact_schema_origin()
+    {
+        var descriptor=Descriptor();
+        var hash=Field(descriptor,"health")["hash"]!.ToString();
+        var direct=RuntimeObjectContracts.ResolvePort(descriptor,Owner,"health",hash)!;
+        var derived=RuntimeObjectContracts.Describe(f.Registry(),"Api::Derived");
+        var inherited=RuntimeObjectContracts.ResolvePort(derived,Owner,"health",hash)!;
+        Equal("Api::Vitals/field:health",direct.Id);
+        Equal(direct.Id,inherited.Id);
+        Equal(Owner,inherited.DeclaredOn);
+        Equal("Api::Derived",inherited.Owner);
+        Equal(2,inherited.Lineage.Length);
+        True(RuntimeObjectContracts.ResolvePort(descriptor,"Api::Derived","health",hash)==null);
+        True(RuntimeObjectContracts.ResolvePort(RuntimeObjectContracts.Describe(f.Registry(),"Api::Other"),Owner,"health",hash)==null);
+        True(RuntimeObjectContracts.ResolvePort(derived,Owner,"reads",hash)==null);
+        True(RuntimeObjectContracts.ResolvePort(derived,Owner,"health",new string('0',64))==null);
+    }
     static JsonObject Field(JsonObject descriptor,string name)=>descriptor["fields"]!.AsArray().Single(f=>f!["name"]!.ToString()==name)!.AsObject();
     static JsonObject Code(string id,JsonObject sig,JsonObject args,params string[] imports)=>new(){["id"]=id,["kind"]="code",["control"]="next",["intent"]="Execute "+id,["signature"]=sig,["arguments"]=args,["implementation"]=id+".node.json",["imports"]=new JsonArray(imports.Select(x=>(JsonNode)JsonValue.Create(Model+"::"+x)!).ToArray())};
     static JsonObject Property(string id,JsonObject descriptor,string field,JsonObject target)=>new(){["id"]=id,["kind"]="property",["control"]="next",["intent"]="Read "+field+" at this node",["propertyOwner"]=descriptor["id"]!.DeepClone(),["field"]=field,["fieldContractHash"]=Field(descriptor,field)["hash"]!.DeepClone(),["signature"]=Sig(Field(descriptor,field)["clrType"]!.ToString(),new Parameter("object","target")),["arguments"]=new JsonObject{["target"]=target}};

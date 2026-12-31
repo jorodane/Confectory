@@ -1,0 +1,56 @@
+// The authored runtime, not the editor, chooses which application state
+// is checkpointed. Never serialize live Stage handles, epochs or workers.
+var catalog=System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"public-linkage.json")))!;
+int increment=System.Linq.Enumerable.Single(catalog["elements"]!.AsArray(),r=>r!["id"]!.ToString()=="Example.RuntimeCheckpointLab::Configuration")!["typedData"]!["Increment"]!["scalar"]!.GetValue<int>();
+if(increment<1||increment>100)throw new ArgumentException("Bounded demonstration increment required");
+const string contract="stage-scalar-v1";
+void Check(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+string J(object value)=>System.Text.Json.JsonSerializer.Serialize(value);
+System.Text.Json.Nodes.JsonNode Json(string value)=>System.Text.Json.Nodes.JsonNode.Parse(value)!;
+string[] Access(string op,string slot,string schema,string expected="",string data="")=>calls.Checkpoint.Invoke(op,slot,schema,expected,data);
+var current=Access("read","stage-a",contract);
+long prior=0;
+if(current[0]=="exists")
+{
+ var payload=Json(current[3]);
+ Check(payload.AsObject().Count==1&&payload["value"] is not null,"Exact application payload required");
+ prior=payload["value"]!.GetValue<long>();
+}
+else Check(current[0]=="missing"&&current[1]=="missing","Unexpected checkpoint state");
+string a="",b="";
+try
+{
+ a=calls.Create.Invoke("Example.RuntimeCheckpointLab::Definition",J(new{initialValue=prior,returnPolicy="preserve"}));
+ b=calls.Create.Invoke("independent",J(new{initialValue=5,returnPolicy="preserve"}));
+ Check(a!=b&&calls.Enter.Invoke(a)&&calls.Enter.Invoke(b),"New independent runtime owners");
+ long first=calls.Epoch.Invoke(a),other=calls.Epoch.Invoke(b);
+ Check(calls.Write.Invoke(a,first,checked(prior+increment))&&calls.Read.Invoke(b)[0]==5,"Independent active state");
+ // Existing native phase boundary and transition semantics.
+ var advanced=Json(calls.Advance.Invoke(a,first,.03));
+ Check(advanced["accepted"]!.GetValue<bool>()&&advanced["timing"]![2]!.GetValue<double>()==3,"Native Stage fixed cadence");
+ var transition=Json(calls.Transition.Invoke(a,b,"stop-prior"));
+ Check(transition["accepted"]!.GetValue<bool>()&&!calls.Write.Invoke(a,first,999)&&calls.Write.Invoke(b,other,6),"Stop-prior transition fencing");
+ Check(calls.Enter.Invoke(a)&&calls.Epoch.Invoke(a)!=first&&calls.Read.Invoke(a)[0]==prior+increment,"Preserved return of native Stage");
+ Check(Json(calls.Stop.Invoke(a))["accepted"]!.GetValue<bool>()&&Json(calls.Snapshot.Invoke(a))["status"]!.ToString()=="stopped","Checkpoint requires stable stopped Stage");
+ long saved=calls.Read.Invoke(a)[0];
+ var published=Access("write","stage-a",contract,current[1],J(new{value=saved}));
+ Check(published[0]=="applied"&&published[1]!=current[1]&&Json(published[3])["value"]!.GetValue<long>()==saved,"Exact application checkpoint");
+ Check(Access("write","stage-a",contract,current[1],J(new{value=999}))[0]=="conflict","Stale checkpoint rewrite accepted");
+ var observed=Access("read","stage-a",contract);
+ Check(observed[1]==published[1]&&observed[2]==published[2]&&Json(observed[3])["value"]!.GetValue<long>()==saved,"Stale write changed durable data");
+ try{_ = Access("read","stage-a","different-contract");throw new InvalidOperationException("Contract mismatch accepted");}
+ catch(System.IO.InvalidDataException){}
+ var independent=Access("read","stage-b",contract);
+ if(independent[0]=="missing")independent=Access("write","stage-b",contract,"missing",J(new{value=calls.Read.Invoke(b)[0]}));
+ Check(independent[0] is "exists" or "applied"&&Json(independent[3])["value"]!.GetValue<long>()==6&&
+     Access("read","stage-a",contract)[1]==observed[1],"Independent checkpoint slot affected another slot");
+ Check(Json(calls.Close.Invoke(a))["accepted"]!.GetValue<bool>(),"Close A");
+ Check(calls.Epoch.Invoke(a)==0&&!calls.Write.Invoke(a,first,999)&&calls.Read.Invoke(b)[0]==6,"Close fencing and independent stage");
+ Check(Json(calls.Close.Invoke(b))["accepted"]!.GetValue<bool>(),"Close B");
+ Console.WriteLine("RUNTIME_CHECKPOINT "+J(new{prior,saved,increment,generation=long.Parse(observed[2],System.Globalization.CultureInfo.InvariantCulture),hash=observed[1],owner=a,independent=6,closed=true}));
+}finally
+{
+ if(a!="")_=calls.Close.Invoke(a);
+ if(b!="")_=calls.Close.Invoke(b);
+}
+return 0;

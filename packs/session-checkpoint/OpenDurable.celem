@@ -1,0 +1,4 @@
+function Confectory.SessionCheckpoint::OpenDurable (string room,int inviteSeconds,string options) -> string[] {
+description "Pinned TLS room on loopback or an explicitly selected private IPv4 address with authenticated runtime checkpoint. Operator only. Supply an independent cursor or an explicit create/open host anchor policy. Requires a game snapshot and restore handler.";
+provide Confectory.SessionCheckpoint::OpenDurable with Confectory.SessionCheckpoint::OpenDurableBody;
+}

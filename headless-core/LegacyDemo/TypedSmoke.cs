@@ -50,6 +50,26 @@ internal static class TypedSmoke
             using var doc=JsonDocument.Parse(args);
             return ws.RunTyped(a.Id,doc.RootElement).Value;
         }
+        // Independent invocation workspaces. Only compiler units cross the boundary.
+        ActionUnits.Report Private(ActionUnits.Unit[] units,string target,int expected,int count)
+        {
+            using var writer=new StringWriter();
+            var code=new ActionUnits(writer,units);
+            using var runner=new LegacyWorkspace(manifest,Path.Combine(root,Guid.NewGuid().ToString("N"))){PrivateUnits=code};
+            var c=runner.CompileTyped(ns+"Zero",ns+"ZeroBody",target);
+            code.Seal();
+            var report=JsonSerializer.Deserialize<ActionUnits.Report>(writer.ToString())!;
+            using var args=JsonDocument.Parse("[]");
+            Check(c.Success&&c.CompilerInvocations==count&&report.Compiled==count&&report.Reused==1-count&&
+                runner.RunTyped(c.Artifact!.Id,args.RootElement).Value.GetInt32()==expected,"private typed "+target+" -> "+expected+" count="+count+" hash="+report.Code);
+            return report;
+        }
+        var initialCode=Private([],"portable",42,1);
+        Private(initialCode.Units,"linux",91,1);
+        var poisoned=initialCode.Units[0] with{Image=[0]};
+        try{Private([poisoned],"portable",42,0);throw new Exception("Tampered unit accepted");}
+        catch(InvalidDataException){Console.WriteLine("PASS private cache altered bytes rejected");}
+        Private(initialCode.Units,"portable",42,0);
         var zero=Compile("Zero"); Check(Run(zero,"[]").GetInt32()==42,"zero");
         var mix=Compile("Mix"); Check(Run(mix,"[2,3,\"sum=\",true,4,5]").GetString()=="sum=14","multi");
         var flag=Compile("Flag"); Check(!Run(flag,"[true]").GetBoolean(),"bool");
@@ -68,6 +88,9 @@ internal static class TypedSmoke
         Check(Compile("Zero",0).Id==zero.Id,"warm reuse");
         string file=Path.Combine(app,"Zero.csbody");
         File.WriteAllText(file,"return 43;");
+        var nextCode=Private(initialCode.Units,"portable",43,1);
+        Check(nextCode.Code!=initialCode.Code,"private typed body invalidation");
+        Private(nextCode.Units,"portable",43,0);
         Check(Run(zero,"[]").GetInt32()==42,"edited source does not run");
         var next=Compile("Zero"); Check(next.Id!=zero.Id && Run(next,"[]").GetInt32()==43,"changed body");
         Check(Compile("Mix",0).Id==mix.Id,"unrelated artifact reuse");

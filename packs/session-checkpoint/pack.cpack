@@ -1,0 +1,8 @@
+pack Confectory.SessionCheckpoint version "0.1.0" {
+standalone false;
+dependency Confectory.FileStream version "0.1.0";
+dependency Confectory.MultiPlay version "0.1.0";
+dependency Confectory.RuntimeCheckpoint version "0.1.0";
+element OpenDurable function "OpenDurable.celem";
+element OpenDurableBody implementation "OpenDurableBody.celem";
+}

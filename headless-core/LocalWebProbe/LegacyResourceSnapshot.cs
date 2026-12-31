@@ -19,7 +19,7 @@ internal static class LegacyResourceSnapshot
         return row;
     }
     static string Text(JsonNode? node)=>node?.GetValue<string>()??throw new InvalidDataException("Legacy resource text required");
-    static string Kind(string name,string type)
+    internal static string Kind(string name,string type)
     {
         string ext=name[(name.LastIndexOf('.')+1)..].ToLowerInvariant();
         return type.StartsWith("image/",StringComparison.OrdinalIgnoreCase)||new[]{"png","jpg","jpeg","webp","gif","svg","bmp","avif"}.Contains(ext)?"image":

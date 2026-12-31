@@ -75,6 +75,12 @@ public sealed class Element
     public Dictionary<string, SchemaField> Fields { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, SchemaDatum> Data { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, MetadataValue> Values { get; set; } = new(StringComparer.Ordinal);
+    public const string ModInheritanceKey = "externalModInheritanceAllowed";
+    // Object-local opt-in. Visibility, ordinary inheritance and the build
+    // mode cannot grant it on behalf of this declaration.
+    [JsonIgnore] public bool ExternalModInheritanceAllowed =>
+        Kind == "object" && Values.TryGetValue(ModInheritanceKey, out var flag) &&
+        flag.Origin == Id && flag.Value.ValueKind == JsonValueKind.True;
     public Dictionary<string, Import> Imports { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, Body> Bodies { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> Options { get; set; } = new(StringComparer.Ordinal);

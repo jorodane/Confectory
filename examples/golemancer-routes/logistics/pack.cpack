@@ -1,0 +1,7 @@
+pack Golemancer.Logistics version "1" {
+  standalone false;
+  element Stock function "Stock.celem";
+  element Inventory implementation "Inventory.celem";
+  element Carry function "Carry.celem";
+  element Delivery implementation "Delivery.celem";
+}

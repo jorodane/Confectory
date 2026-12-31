@@ -1,0 +1,6 @@
+object Sample.Screens::Compact {
+  use schema Confectory.UIOrder::ScreenLayout;
+  data Name = "Compact";
+  data Width = 300;
+  data Height = 180;
+}

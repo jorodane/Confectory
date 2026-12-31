@@ -1,0 +1,1 @@
+function Confectory.MultiPlay::Revoke (string server,string participant) -> string {provide Confectory.MultiPlay::Revoke with Confectory.MultiPlay::RevokeBody;description "Invalidate one outstanding ticket or active or disconnected participant lease.";}

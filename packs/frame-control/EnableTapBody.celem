@@ -1,0 +1,1 @@
+implementation Confectory.FrameControl::EnableTapBody for Confectory.FrameControl::EnableTap (string owner) -> void {body common "EnableTap.csbody";}

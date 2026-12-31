@@ -61,7 +61,10 @@ sealed partial class Scenarios
             if((await p.Eval("document.querySelector('#global-common').checked"))!.GetValue<bool>()!=common)await Click(p,"common");
             await p.Wait("!globalSending&&!globalState.pending&&globalPendingSequence===null");
             int seq=(await p.Eval("globalState.sequence")).I()+1;
-            await p.Eval("document.querySelector('#global-message').focus()");await p.Enter();
+            // Common memory still goes through the visible confirmation.
+            // Exercise the original optional explicit preview API separately.
+            if(common){await p.Eval("document.querySelector('#global-message').focus()");await p.Enter();}
+            else await p.Eval("globalCommand('prepare',{text:"+J(input)+"})");
             await p.Wait("globalState?.sequence==="+seq+"&&!globalState.pending&&!globalSending&&globalPendingSequence===null",30);
             That((await p.Eval(state+".prepared.request.context.projectId===''&&"+state+".prepared.request.message==="+J(input)))!.GetValue<bool>(),"Global request scope differs");
         }
@@ -85,12 +88,22 @@ sealed partial class Scenarios
             var forged=await Post(p,"/home/global-helper/command",new{action="approve",expectedSequence=(await p.Eval("globalState.sequence")).I(),helper="chief",other="wrong"});
             That(forged["status"].I()==200,"Native command transport failed");await p.Wait("!globalState.pending&&"+state+".accepted===false");
             That(!File.Exists(HistoryPath("chief")),"Forged preview persisted turn");
-            await Prepare(p,"first global message");await Command(p,"approve");
+            int firstSequence=(await p.Eval("globalState.sequence")).I();
+            object Direct(string profile,bool common)=>new{action="send",expectedSequence=firstSequence,helper="chief",profile,version=1,text="out of scope",common};
+            That((await Post(p,"/home/global-helper/command",Direct("other",false)))["status"].I()==409&&
+                (await Post(p,"/home/global-helper/command",Direct("local",true)))["status"].I()==400&&!File.Exists(HistoryPath("chief")),
+                "Send bypassed active profile or common-memory approval");
+            await Fill(p,"message","first global message");
+            await p.Eval("document.querySelector('#global-message').focus()");await p.Enter();
+            await p.Wait("globalState.sequence==="+(firstSequence+1)+"&&!globalState.pending&&!globalSending&&globalPendingSequence===null");
+            That((await p.Eval(state+".prepared===null&&"+state+".view.history.length===1&&document.querySelector('#global-message').value===''&&document.querySelector('#global-approve').hidden"))!.GetValue<bool>(),
+                "Ordinary Enter did not send exactly once without extra approval");
             That((await p.Eval(state+".reply.includes('first global message')&&"+state+".reply.includes('history: 0, common: 0')&&"+state+".historyStatus==='saved'"))!.GetValue<bool>(),"Native global provider reply absent");
             await Prepare(p,"second global message",true);
             That((await p.Eval(state+".prepared.request.context.memory.length===1&&"+state+".prepared.request.context.memory[0].text==='global-common-marker'&&"+state+".prepared.request.history.length===1"))!.GetValue<bool>(),"Exact explicit common/history context absent");
             await Command(p,"approve");
             That((await p.Eval(state+".reply.includes('history: 1, common: 1')&&"+state+".view.history.length===2"))!.GetValue<bool>(),"Confirmed global history missing");
+            That((await p.Eval("!document.querySelector('#global-common').checked"))!.GetValue<bool>(),"One-time common memory choice carried forward");
             await Prepare(p,"stale global message",true);
             string historyFile=HistoryPath("chief");byte[] approvedHistory=File.ReadAllBytes(historyFile);
             File.AppendAllText(historyFile," ");
@@ -103,6 +116,17 @@ sealed partial class Scenarios
             await Recruit(p,"CHIEF","independent case-sensitive identity");await Select(p,"CHIEF");await Prepare(p,"other helper");
             That((await p.Eval(state+".prepared.request.history.length===0&&"+state+".prepared.request.context.memory.length===0"))!.GetValue<bool>(),"Distinct global Helper leaked private history");
             await Command(p,"approve");That(File.Exists(HistoryPath("CHIEF"))&&File.Exists(HistoryPath("chief")),"Case-distinct history collision");
+            await Fill(p,"message","repeat");await Command(p,"send");
+            That((await p.Eval(state+".prepared===null&&"+state+".view.history.length===2&&"+state+".reply.includes('history: 1, common: 0')"))!.GetValue<bool>(),
+                "Same-scope button Send required another approval");
+            // An acknowledgement must not delete a newer edit even when
+            // the user types exactly the same text again.
+            await Fill(p,"message","same again");
+            int next=(await p.Eval("globalState.sequence")).I()+1;
+            await p.Eval("(()=>{const field=document.querySelector('#global-message');document.querySelector('#global-send').click();field.value='same again';field.dispatchEvent(new Event('input',{bubbles:true}))})()");
+            await p.Wait("globalState.sequence==="+next+"&&!globalState.pending&&!globalSending&&globalPendingSequence===null");
+            That((await p.Eval(state+".view.history.length===3&&document.querySelector('#global-message').value==='same again'"))!.GetValue<bool>(),
+                "A late Send receipt deleted a newer identical draft");
             That((await Post(p,"/home/agents/disconnect",new{id="local",version=1}))["status"].I()==409,"Active global Agent profile was not fenced");
             await Command(p,"close");
         }
@@ -163,7 +187,17 @@ sealed partial class Scenarios
                     !warm.Contains(global,StringComparison.Ordinal)&&!warm.Contains(profiles+"/",StringComparison.Ordinal)&&
                     !warm.Contains(fresh+"/",StringComparison.Ordinal),"AI-free ordinary Save touched compiler, Agent/Helper or source storage");
             }
-            await p.Click("document.querySelector('#run')");await p.Wait("editors.get('plain').jobs.some(j=>j.state==='awaiting-approval')");
+            // The iframe durable receipt precedes Home's asynchronous
+            // confirmed revision projection. Explicit Run must submit
+            // revision 1, not the previous Home revision.
+            await p.Wait("selected==='plain'&&editors.get('plain').info.revision===1&&!document.querySelector('#run').disabled");
+            await p.Click("document.querySelector('#run')");
+            try{await p.Wait("editors.get('plain').jobs.some(j=>j.state==='awaiting-approval')");}
+            catch(TimeoutException error)
+            {
+                var runObservation=await p.Eval("(()=>{const e=editors.get('plain');return {selected,revision:e?.info?.revision,requesting:e?.requesting,target:e?.target,disabled:document.querySelector('#run').disabled,status:document.querySelector('#status').textContent,jobs:e?.jobs.map(j=>({state:j.state,revision:j.revision}))}})()");
+                throw new TimeoutException("AI-free explicit Run approval not reached: "+runObservation,error);
+            }
             string job=(await p.Eval("editors.get('plain').jobs.find(j=>j.state==='awaiting-approval').id")).S();
             var review=await host.Review(job);await host.Command("approve "+job+" "+review["approval"].S());
             await p.Wait("editors.get('plain').jobs.some(j=>j.id==="+J(job)+"&&j.state==='completed')",120);
@@ -171,6 +205,6 @@ sealed partial class Scenarios
             That(!Directory.Exists(Path.Combine(freshStore,"supervision"))&&Frames(store).Count==0,"AI-free Build created Helper state or project memory mutated project");
             Same(fresh,initial);Same(source,original);Same(global,globalBefore);
         }
-        pass("native independent global Helper recruitment, separate explicit common/context preview and actual completed Agent reply, history persistence/cancel/identity isolation, project Helper separation and AI-free project direct Save and explicit Build/Run");
+        pass("native one-action global Send/Enter, exact profile, newer draft retained, independent global Helper recruitment, separate explicit common/context preview and actual completed Agent reply, history persistence/cancel/identity isolation, project Helper separation and AI-free project direct Save and explicit Build/Run");
     }
 }

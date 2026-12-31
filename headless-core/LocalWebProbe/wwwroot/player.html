@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Confectory · Play</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#0a1017;color:#e7eff7}*{box-sizing:border-box}body{margin:0}
+[hidden]{display:none!important}main{height:100dvh;display:flex;flex-direction:column}
+header,footer,.options{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;padding:.7rem 1rem;background:#141f2b}
+header{border-bottom:1px solid #283b49}header strong{color:#74edcc;letter-spacing:.1em}#guide{flex:1;font-size:.9rem}
+button,input,select{font:inherit;border:1px solid #455769;background:#1b2b39;color:inherit;border-radius:7px;padding:.4rem .75rem}
+button{cursor:pointer}button:disabled{opacity:.6;cursor:default}button:hover{border-color:#74edcc}
+#listen{background:#74edcc;color:#081f1c;border-color:transparent;font-weight:650}input{width:6.5em}
+#run-output-content{flex:1;min-height:0;display:flex;flex-direction:column}
+.stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;grid-template:100% / 100%;margin:.7rem}
+canvas{height:100%;width:100%;object-fit:contain;image-rendering:pixelated;outline:0}
+canvas:focus-visible{outline:1px solid #74edcc}#run-captions{position:absolute;bottom:6%;max-width:90%;max-height:90%;overflow:hidden;overflow-wrap:anywhere;padding:.25rem .6rem;background:#000d;pointer-events:none;text-align:center}
+footer{font-size:.87rem;justify-content:space-between;color:#c0cfdd}details{width:100%}summary{cursor:pointer}
+.options{padding:.5em 0}#run-keys{font-size:inherit}#run-actions{flex:1}
+#transfer{background:#132131;color:#e0f4ff;border:1px solid #577088;border-radius:12px;width:min(26rem,80vw);overflow-wrap:anywhere}
+#transfer::backdrop{background:#061021aa}#transfer input{width:min(13rem,80%)}#transfer button{margin:.3rem .15rem}#transfer p{line-height:1.45}#transfer-open{color:#74edcc}
+</style></head>
+<body><main>
+<header><strong>PLAY</strong><span id="guide" role="status">게임 연결 중…</span>
+<button id="transfer-open" hidden>참가 관리</button><button id="listen" disabled>소리 켜기</button><button id="quit">종료</button></header>
+<dialog id="transfer" aria-labelledby="transfer-title">
+<strong id="transfer-title">게임 참가</strong><p id="transfer-who"></p><p role="status" id="transfer-message"></p>
+<button id="transfer-copy" hidden>비공개 초대장 복사</button><button id="transfer-withdraw" hidden>초대 회수</button>
+<label id="transfer-field" hidden>초대장 <input type="password" id="transfer-input" placeholder="여기에 붙여넣기" maxlength="2400" autocomplete="off"></label>
+<button id="transfer-join" hidden>참가</button><button id="transfer-leave" hidden>연결 끊기</button><button id="transfer-resume" hidden>재접속</button>
+<button id="transfer-close">게임으로</button>
+</dialog>
+<section id="run-output-content">
+<div class="stage"><canvas hidden id="run-surface" aria-label="게임 화면" tabindex="0"></canvas><output id="run-captions" hidden></output></div>
+<footer>
+<div id="run-actions" hidden><small id="run-keys"></small></div>
+<label id="run-caption-options" hidden>자막 <select id="run-caption-mode"><option value="both">모두</option><option value="standard">일반</option><option value="closed">폐쇄</option><option value="off">끄기</option></select></label>
+<details><summary>실행 정보 · 해상도</summary>
+<div class="options"><span id="run-surface-status"></span><small id="run-fit"></small><span id="run-audio-status"></span></div>
+<div class="options" id="run-size-controls" hidden>
+<label>너비 <input id="run-width" type="number" min="240"></label>
+<label>높이 <input id="run-height" type="number" min="240"></label>
+<button id="run-resize">적용</button><span id="run-size-status"></span></div></details>
+</footer></section>
+<button hidden id="run-audio-toggle" disabled></button><button hidden id="run-output-toggle"></button>
+</main><script src="/press-input.js"></script><script src="/player.js"></script><script src="/run-output.js"></script></body></html>

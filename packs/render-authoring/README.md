@@ -46,3 +46,65 @@ The native consumer uses the returned samples with the existing
 RunSurface output contract. Earlier exact picture-capable pack
 captures retain their own earlier Command implementation; the
 new command is not silently installed in an old project.
+
+## Optional Concept workflow in Home
+
+Open the admitted Render document. **Concept · 제작 방향** edits the
+existing object Concept expression and the six directional and structural
+harness notes. Existing textual references are retained. This is the
+RenderAuthoring Concept metadata, separate from classification in Finder.
+
+In the host editor **그림 선택** lists authorized managed PNGs. The
+reference selector previews one image locally in this window. Closing
+the window releases the preview. It creates no track, export dependency
+or project edit. To use an image, explicitly choose it as **기본 완성 그림**
+or assign it to a frame and Save. Importing a file into managed storage
+remains its own explicit operation with its own resource revision. A
+resource export that includes the entire library can still include any
+managed file. The reference preview confers no special privacy on an
+already shared file.
+
+When the corresponding native documents are admitted and readable,
+**Rig · Motion 열기** and **Mesh · Part 열기** reuse their existing
+workspace windows. Open these directly at any time without a Concept,
+reference or prior image step. Existing Part bindings use confirmed OBJ
+identities and a selected joint. See the [RigMotion workflow](../rig-motion/README.md)
+for loading a previously authored Action. No generation service is involved.
+
+## Static managed sprites
+
+The optional native `Confectory.RenderAuthoring::Sprite` schema carries a display name, an exact managed PNG descriptor in SourceImage (empty when unassigned), an integer top-left pixel rectangle X/Y/Width/Height and a bottom-left pivot PivotX/PivotY in thousandths. The project owns Sprite instances and their qualified IDs. An opting-in UIOrder project can bind its button Image to `sprite:<qualified object ID>` or continue to supply the original direct PNG descriptor. The widget editor admits only explicitly linked, complete local Sprite instances with the exact schema. Its asset selection and editing require the existing Home owner role.
+
+The raster command accepts an optional six-integer `sprite` array in that same order alongside the required SHA-256 hash. It decodes the approved source and returns a cropped RGBA raster plus the pixel anchor originX/originY measured from the top left. The consuming project controls placement, clipping and hit policy. The unchanged hash-only request continues to decode the full picture for existing render consumers.
+
+### Sprite source lifetime in Home
+
+Choose a managed PNG when creating a Sprite. Its confirmed source stays fixed, including after restart. A declaration imported with a source is treated as bound too. Edit the region, pivot or density independently. To use a different atlas, create another Sprite and rebind the intended button or picture frame.
+
+Existing empty declarations support first assignment. For those legacy slots only, the owner's resource usage dialog can explicitly retarget selected references to another approved PNG that fits all retained crops. A slot used by a confirmed frame is protected. Swaps preserve asset bytes and use the normal field versions and grouped inverse. A later widget reference blocks an inverse that would clear its source. Live save constraints do not rewrite previously accepted journal entries.
+
+### Pixels per unit
+
+The extended Sprite schema adds a finite double `PixelsPerUnit` from 0.001 through 100000. New Sprites start at 100. Home shows the implicit 100 read-only for the earlier eight-field schema. The selected width and height divided by this density give the Sprite's local extent. Editing the crop or density updates this measurement independently of atlas dimensions and editor zoom.
+
+For `raster`, add `pixelsPerUnit` alongside the PNG hash and six-value `sprite` rectangle to obtain `unitWidth`, `unitHeight` and the unrounded bottom-left `pivotUnitsX` and `pivotUnitsY`. Existing calls retain their response shape. The integer raster origin still uses the top left. Neither the cropped RGBA nor pixel-space UI and picture placement changes with density. This operation can also measure a frame from a rendered Part strip. It leaves the source mesh and projection unchanged.
+
+## Sprite sources on picture frames
+
+A frame's `picture` can now hold exactly one qualified project Sprite
+link, for example `{"sprite":"Example.RigAsset::Poster"}`, or the
+original managed PNG descriptor. The object-level still remains a direct
+PNG. The existing `picture` command returns the chosen frame and that
+source. The native track still owns frame IDs, timing, order and KeyPose
+matching. No new clock, source bytes, crop copy or transform track is
+stored on a frame.
+
+In local Home, the owner selects a linked Sprite with a confirmed PNG.
+The journal checks the project ID, exact Sprite contract and nonempty
+source on every affected document or source change. The build carries
+the confirmed typed values and immutable PNG. The game resolves the
+Sprite ID and sends the crop and pivot through the existing raster
+command. Two crops can share one PNG. The current PNG-only reusable
+pack exporter refuses project-local Sprite links, as it cannot include
+their owning declaration through that path. Older picture-only Command
+implementations do not offer these frame sources.

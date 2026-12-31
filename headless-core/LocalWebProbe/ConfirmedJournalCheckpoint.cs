@@ -53,7 +53,7 @@ internal sealed class ConfirmedJournalCheckpoint(string store,TargetJournalDirec
     static void RequireWindowsDirectory(string path)
     {
         using var handle=WindowsFixtureFiles.Open(path,true,pinDirectory:true);
-        RequireWindowsSecurity(new DirectoryInfo(path).GetAccessControl());
+        RequireWindowsSecurity(new DirectoryInfo(WindowsLocalPath.Native(path)).GetAccessControl());
     }
     [SupportedOSPlatform("windows")]
     static void RequireWindowsSecurity(FileSystemSecurity acl)

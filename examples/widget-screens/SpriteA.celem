@@ -1,0 +1,12 @@
+object Sample.Screens::SpriteA {
+  use schema Confectory.RenderAuthoring::Sprite;
+  data Name = "SpriteA";
+  data SourceImage = "";
+  data X = 0;
+  data Y = 0;
+  data Width = 1;
+  data Height = 1;
+  data PivotX = 500;
+  data PivotY = 500;
+  data PixelsPerUnit = 100;
+}

@@ -1,0 +1,5 @@
+implementation Confectory.ResourceInspection::MediaInfoBody for Confectory.ResourceInspection::MediaInfo (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 picture, Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 clip, out int width) -> int {
+import Confectory.ResourceInspection::SampleCount as Frames (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795) -> int;
+import Confectory.ResourceInspection::Width as Width (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795) -> int;
+body common "MediaInfo.csbody";
+}

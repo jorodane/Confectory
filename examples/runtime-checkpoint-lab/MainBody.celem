@@ -1,0 +1,14 @@
+implementation Example.RuntimeCheckpointLab::MainBody for Example.RuntimeCheckpointLab::Main () -> int {
+import Confectory.RuntimeCheckpoint::Access as Checkpoint (string,string,string,string,string) -> string[];
+import Confectory.Stage::Create as Create (string,string) -> string;
+import Confectory.Stage::Enter as Enter (string) -> bool;
+import Confectory.Stage::Epoch as Epoch (string) -> long;
+import Confectory.Stage::Write as Write (string,long,long) -> bool;
+import Confectory.Stage::Read as Read (string) -> long[];
+import Confectory.Stage::Stop as Stop (string) -> string;
+import Confectory.Stage::Close as Close (string) -> string;
+import Confectory.Stage::Snapshot as Snapshot (string) -> string;
+import Confectory.Stage::Transition as Transition (string,string,string) -> string;
+import Confectory.Stage::Advance as Advance (string,long,double) -> string;
+body common "MainBody.csbody";
+}

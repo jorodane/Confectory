@@ -14,7 +14,7 @@ public static class LocalSigning
     public static ProcessStartInfo SigningCommand(string format,string tool,string input,string output,string key,string alias,string storePassword,string keyPassword)
     {
         if(format is not ("apk" or "aab")||alias.Length==0||alias.StartsWith('-')||alias.Any(char.IsControl))throw new ArgumentException("Invalid signing selection.");
-        var start=new ProcessStartInfo(tool){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
+        var start=new ProcessStartInfo(tool){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
         string[] args=format=="aab"
             ? new[]{"-keystore",key,"-storepass:env",StoreVariable,"-keypass:env",KeyVariable,"-signedjar",output,input,alias}
             : new[]{"sign","--ks",key,"--ks-key-alias",alias,"--ks-pass","env:"+StoreVariable,"--key-pass","env:"+KeyVariable,"--out",output,input};
@@ -71,7 +71,7 @@ public static class LocalSigning
         catch(Exception){if(ownsSigned&&signed is not null&&File.Exists(signed))File.Delete(signed);Console.Error.WriteLine("Signing failed. No successful signing report was written; check your local tools, key alias and passwords. Unsigned export retained.");return 1;}
         finally{if(temporary is not null&&File.Exists(temporary))File.Delete(temporary);}
     }
-    static ProcessStartInfo Command(string tool,params string[] args){var p=new ProcessStartInfo(tool){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};foreach(var arg in args)p.ArgumentList.Add(arg);p.Environment.Remove(StoreVariable);p.Environment.Remove(KeyVariable);return p;}
+    static ProcessStartInfo Command(string tool,params string[] args){var p=new ProcessStartInfo(tool){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};foreach(var arg in args)p.ArgumentList.Add(arg);p.Environment.Remove(StoreVariable);p.Environment.Remove(KeyVariable);return p;}
     static void Run(ProcessStartInfo start)
     {
         using var process=Process.Start(start)??throw new InvalidOperationException("Cannot start signing tool.");process.StandardInput.Close();

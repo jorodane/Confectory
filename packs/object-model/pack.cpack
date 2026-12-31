@@ -7,4 +7,5 @@ element Write function "Write.celem";element WriteBody implementation "WriteBody
 element Set function "Set.celem";element SetBody implementation "SetBody.celem";
 element BindReference function "BindReference.celem";element BindReferenceBody implementation "BindReferenceBody.celem";
 element RefCell function "RefCell.celem";element RefCellBody implementation "RefCellBody.celem";
+element DispatchIndex function "DispatchIndex.celem";element DispatchIndexBody implementation "DispatchIndexBody.celem";
 }

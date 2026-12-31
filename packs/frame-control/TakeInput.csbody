@@ -1,0 +1,1 @@
+var state=AppDomain.CurrentDomain.GetData(owner) as object[]??throw new ObjectDisposedException("Frame owner");if(state.Length<8)throw new InvalidOperationException("No logical input support");return ((Func<string>)state[7])();

@@ -56,7 +56,8 @@ export class FloorNavigation{
  constructor(){this.step=1;this.cells=new Set();this.obstacles=[]}
  key(x,z){return x+','+z}
  addRect(x,z,w,d){const s=this.step;for(let ix=Math.ceil((x-w/2)/s);ix<=Math.floor((x+w/2)/s);ix++)for(let iz=Math.ceil((z-d/2)/s);iz<=Math.floor((z+d/2)/s);iz++)this.cells.add(this.key(ix,iz))}
- block(x,z,w,d){this.obstacles.push({x,z,w:w+.55,d:d+.55})}
+ obstacleBounds(x,z,w,d){return {x,z,w:w+.55,d:d+.55}}
+ block(x,z,w,d){this.obstacles.push(this.obstacleBounds(x,z,w,d))}
  finish(){for(const key of this.cells){const [x,z]=key.split(',').map(Number);if(this.obstacles.some(o=>Math.abs(x*this.step-o.x)<o.w/2&&Math.abs(z*this.step-o.z)<o.d/2))this.cells.delete(key)}}
  nearest(p){const x=Math.round(p.x/this.step),z=Math.round(p.z/this.step);if(this.cells.has(this.key(x,z)))return {x,z};for(let r=1;r<=20;r++){let best=null,distance=Infinity;for(let dx=-r;dx<=r;dx++)for(const dz of [-r,r])if(this.cells.has(this.key(x+dx,z+dz))&&dx*dx+dz*dz<distance){best={x:x+dx,z:z+dz};distance=dx*dx+dz*dz}for(let dz=-r+1;dz<r;dz++)for(const dx of [-r,r])if(this.cells.has(this.key(x+dx,z+dz))&&dx*dx+dz*dz<distance){best={x:x+dx,z:z+dz};distance=dx*dx+dz*dz}if(best)return best}return null}
  path(from,to,diagonal=false){
@@ -436,19 +437,24 @@ export class OfficeWorld{
   const spot={...this.local(room,x,z),rotation,seated:true,seatHeight:.565*scale,id:room.id+':'+x+':'+z,chair:group};this.chairs.push({group,rotation});if(rest)this.restSpots.push(spot);return spot;
  }
  bench(room,x,z,rotation){
+  if(this.o.furnitureDesign('bench'))return this.builtInProp(room,'bench',x,z,'벤치',rotation);
   const id='built:'+room.id+':bench:'+x+':'+z,saved=this.o.layout.decorations[id]||{};if(saved.deleted)return;const prop={id,roomId:room.id,kind:'bench',x:saved.x??x,z:saved.z??z,rotation:saved.rotation??rotation,scale:saved.scale??1,color:saved.color},group=new THREE.Group();group.position.set(prop.x,0,prop.z);group.rotation.y=prop.rotation;group.scale.setScalar(prop.scale);room.group.add(group);
   this.box(group,0,.48,0,2.5,.17,.76,prop.color||'#bea57b');this.box(group,0,.83,-.36,2.5,.7,.14,'#9e8262');
   for(const side of [-1,1]){this.box(group,side*1.05,.24,0,.14,.48,.6,'#6d766c');this.box(group,side*1.16,.67,0,.12,.12,.76,'#d3be98')}
-  for(const offset of [-.58,.58])this.restSpots.push({...this.local(room,prop.x+Math.cos(prop.rotation)*offset*prop.scale,prop.z-Math.sin(prop.rotation)*offset*prop.scale),rotation:prop.rotation,seated:true,seatHeight:.565*prop.scale,id:id+':'+offset});
+  this.o.registerSeats(prop,room,group);
   this.registerDecoration(group,'벤치',room,prop);
  }
  registerDecoration(group,name,room,prop){const id=prop.id,pick={kind:'decor',id};group.name='office-decor-'+name;this.decorations.set(id,{name,room,group,prop});group.traverse(mesh=>{if(mesh.isMesh&&!mesh.userData.pick){mesh.userData.pick=pick;this.o.pickables.push(mesh)}})}
  builtInProp(room,kind,x,z,name,rotation=0){const id='built:'+room.id+':'+kind+':'+x+':'+z,saved=this.o.layout.decorations[id]||{};if(saved.deleted)return;const prop={id,roomId:room.id,kind,x:saved.x??x,z:saved.z??z,rotation:saved.rotation??rotation,scale:saved.scale??1,color:saved.color},group=this.o.addPropModel(prop,room,false);this.registerDecoration(group,name,room,prop)}
  planter(room,x,z,rotation=0,defaults=null){
-  const id='built:'+room.id+':planter:'+x+':'+z,saved=this.o.layout.decorations[id]||{};if(saved.deleted)return;const prop={id,roomId:room.id,kind:'planter',x:saved.x??defaults?.x??x,z:saved.z??defaults?.z??z,rotation:saved.rotation??defaults?.rotation??rotation,scale:saved.scale??1,color:saved.color},group=new THREE.Group(),length=4.4;group.position.set(prop.x,0,prop.z);group.rotation.y=prop.rotation;group.scale.setScalar(prop.scale);room.group.add(group);
+  const id='built:'+room.id+':planter:'+x+':'+z,saved=this.o.layout.decorations[id]||{};if(saved.deleted)return;const prop={id,roomId:room.id,kind:'planter',x:saved.x??defaults?.x??x,z:saved.z??defaults?.z??z,rotation:saved.rotation??defaults?.rotation??rotation,scale:saved.scale??1,color:saved.color};
+  if(this.o.furnitureDesign('planter')){
+   this.registerDecoration(this.o.addPropModel(prop,room,false),'긴 화단',room,prop);return
+  }
+  const group=new THREE.Group(),length=4.4;group.position.set(prop.x,0,prop.z);group.rotation.y=prop.rotation;group.scale.setScalar(prop.scale);room.group.add(group);
   this.box(group,0,.34,0,length,.68,1.05,prop.color||'#8d7256');this.box(group,0,.71,0,length-.18,.11,.88,'#554d3e');
   for(const u of [-1.7,-.85,0,.85,1.7]){this.box(group,u,.97,0,.14,.52,.14,'#648662');this.box(group,u,1.24,0,.62,.56,.56,u%2?'#719267':'#7c9d70');this.box(group,u+.12,1.5,-.08,.32,.25,.3,'#a1b98a')}
-  this.obstacle(room,prop.x,prop.z,(Math.abs(Math.sin(prop.rotation))>.5?1.1:length)*prop.scale,(Math.abs(Math.sin(prop.rotation))>.5?length:1.1)*prop.scale);this.registerDecoration(group,'긴 화단',room,prop);
+  this.obstacle(room,prop.x,prop.z,(Math.abs(Math.sin(prop.rotation))>.5?1.1:length)*prop.scale,(Math.abs(Math.sin(prop.rotation))>.5?length:1.1)*prop.scale);this.nav.obstacles.at(-1).furniture=prop;this.registerDecoration(group,'긴 화단',room,prop);
  }
  lounge(room){
   const g=room.group;

@@ -1,0 +1,6 @@
+function Confectory.ResourceInspection::Advance (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 clip, int position, int step, out int remaining) -> int {
+description "Advance a sample cursor by a signed offset, clamped to the clip, and return the remaining sample count.";
+value resourceKind_clip = "file";
+value resourceFormat_clip = "wav";
+provide Confectory.ResourceInspection::Advance with Confectory.ResourceInspection::AdvanceBody;
+}

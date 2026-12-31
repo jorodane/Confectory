@@ -1,3 +1,4 @@
+using Confectory.Core;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -35,13 +36,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         "int" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
         "string" => value.ValueKind == JsonValueKind.String,
         SchemaAddTarget.Type => SchemaAddTarget.Shape(value),
-        RigAssetCatalog.RigType or RigAssetCatalog.RenderType => RigAssetCatalog.Valid(type,value),
+        RigAssetCatalog.RigType or RigAssetCatalog.RenderType or RigAssetCatalog.PartType or RigAssetCatalog.VariantType => RigAssetCatalog.Valid(type,value),
         AuthoredSourceTarget.Type => value.ValueKind == JsonValueKind.String && AuthoredSourceTarget.Valid(value.GetString()!),
         "bool" or OverlayCompound.Type => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
         _ => CreatedValue.Array(type)&&CreatedValue.TryArray(type,value,out _)
     };
 
-    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false, string? objectSchema = null)
+    public static byte[] Import(string sourceRoot, string project, string store, bool compound = false, string? implementation = null, string? cell = null, bool reconstruction = false, bool approved = false, string? approval = null, bool authored = false, bool compoundChildren = false, bool schemaFields = false, bool dynamicFields = false, string? objectSchema = null,string? managedPacks=null,bool managedAuthoring=false)
     {
         string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot));
         string destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(store));
@@ -58,8 +59,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             Contains(source, Path.GetFullPath(Path.GetTempPath()))))
             throw new IOException("Approved root project and disjoint temporary build location required");
 
-        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema) :
-            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema) :
+        byte[] bytes = OperatingSystem.IsLinux() ? ImportLinux(source, project, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema,managedPacks,managedAuthoring) :
+            OperatingSystem.IsWindows() ? ImportWindows(source, project, destination, implementation, cell, reconstruction, approved, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema,managedPacks,managedAuthoring) :
             throw new PlatformNotSupportedException();
         if (!compound) return bytes;
         var baseline = JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)!;
@@ -75,13 +76,19 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         return bytes;
     }
 
-    internal static byte[] EnrollCreator(byte[] bytes,string hash)
+    internal static byte[] EnrollCreator(byte[] bytes,string hash,bool closedDataOnly=false)
     {
         if(hash.Length!=64||hash.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
             throw new InvalidDataException("Exact creator enrollment required");
         var baseline=JsonSerializer.Deserialize<TargetProjectBaseline>(bytes)??throw new InvalidDataException("Baseline required");
-        if(baseline.CreatorHash is not null||baseline.Reconstruction?.Selection is not {Authored:true} selection||
-            !ObjectCreationSpec.Integrated(selection.ObjectSchema))throw new InvalidDataException("New approved integrated baseline required");
+        // Enrollment is still immutable and follows the host's exact
+        // approved admission. Closed data-only collaboration is a
+        // separate explicit opt-in, not permission to admit authored code
+        // or infer the stricter proof from an arbitrary stored project.
+        if(baseline.CreatorHash is not null||baseline.Reconstruction?.Selection is not { } selection||
+            (closedDataOnly?selection.Authored||selection.ObjectSchema!=ObjectCreationSpec.DataScope:
+                !selection.Authored||!ObjectCreationSpec.Integrated(selection.ObjectSchema)))
+            throw new InvalidDataException("New exact approved integrated baseline required");
         var enrolled=JsonSerializer.SerializeToUtf8Bytes(baseline with{CreatorHash=hash,DurableCollaboration=true});
         if(enrolled.Length>MaxBytes)throw new IOException("Enrolled baseline exceeds byte limit");
         return enrolled;
@@ -90,13 +97,13 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     static string ProjectRelative(string root, string project) => Path.GetRelativePath(root, Path.GetFullPath(project)).Replace(Path.DirectorySeparatorChar, '/');
 
     [SupportedOSPlatform("linux")]
-    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema)
+    static byte[] ImportLinux(string source, string project, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema,string? managedPacks,bool managedAuthoring)
     {
         ReconstructionInputs? inputs = null;
         DeclarationInventory Admit(Func<string, byte[]> observe)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, observe, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema,managedPacks,managedAuthoring)
                 : ReconstructionInputs.Admit(observe);
             inputs = admitted.Inputs;
             return admitted.Inventory;
@@ -108,7 +115,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
     }
 
     [SupportedOSPlatform("windows")]
-    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema)
+    static byte[] ImportWindows(string source, string project, string destination, string? implementation, string? cell, bool reconstruction, bool approved, string? approval, bool authored, bool compoundChildren, bool schemaFields, bool dynamicFields, string? objectSchema,string? managedPacks,bool managedAuthoring)
     {
         using var files = new WindowsProjectSource(source, destination);
         ReconstructionInputs? inputs = null;
@@ -116,7 +123,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if (reconstruction || approved)
         {
             var admitted = approved
-                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema)
+                ? ReconstructionInputs.AdmitApproved(ProjectRelative(source, project), implementation, cell, files.Observe, approval, authored, compoundChildren, schemaFields, dynamicFields, objectSchema,managedPacks,managedAuthoring)
                 : ReconstructionInputs.Admit(files.Observe);
             inventory = admitted.Inventory;
             inputs = admitted.Inputs;
@@ -146,6 +153,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if(typed is null&&nominalAuthoring)typed=reconstruction!.TypedData();
         typed?.EnableDefaults();
         typed?.EnablePaths();
+        var managed=ManagedPackScope.Admit(reconstruction);
         var projection = objects.Select(item =>
         {
             bool ownedLeaf = item.Id.StartsWith(projectNamespace + "::", StringComparison.Ordinal) && !parents.Contains(item.Id) &&
@@ -154,7 +162,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
                 .Where(field => field is { Kind: "general", Cardinality: "single", HasValue: true } &&
                     field.Scalar is { } value && !WideNumeric.Type(field.Type)&&Valid(field.Type, value))
                 .Select(field => new TargetProjectField(field.Name, field.Type,
-                    ownedLeaf && field.DatumOrigin == item.Id && AdmissibleEdit(field.Type, field.Scalar!.Value),
+                    (ownedLeaf && field.DatumOrigin == item.Id && AdmissibleEdit(field.Type, field.Scalar!.Value))||managed?.Writable(new(item.Id,field.Name))==true,
                     field.Scalar!.Value))
                 .ToArray();
             var wide=item.Fields.Where(field=>field is {Kind:"general",Cardinality:"single",HasValue:true}&&WideNumeric.Type(field.Type)&&
@@ -183,7 +191,9 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         foreach(var scope in graphs)
         {
             if (projection.Any(item => item.Id == scope.ObjectId)) throw new InvalidDataException("Blueprint identity conflict");
-            projection = [.. projection, scope.Descriptor()];
+            var descriptor=scope.Descriptor();
+            if(managed?.Owns(scope.ObjectId)==true&&reconstruction?.Selection?.ManagedTopology!=true||scope.Imported?.IsPropertyGraph==true&&PackPaths.Namespace(scope.ObjectId)!=projectNamespace)descriptor=descriptor with{Fields=descriptor.Fields.Select(field=>field with{Writable=false}).ToArray()};
+            projection = [.. projection, descriptor];
         }
         foreach (var group in (reconstruction?.AuthoredTargets() ?? []).GroupBy(target => target.Target.ObjectId))
         {
@@ -217,6 +227,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             projection[index] = projection[index] with { Fields = [.. projection[index].Fields, creation.Descriptor()] };
         }
         if(typed?.HasDefaults==true)projection=[..projection,..typed.DefaultObjects()];
+        managed?.VerifyProjection(projection);
         verify();
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new TargetProjectBaseline(name, authority, projection, graph, reconstruction,references?.HasFields==true,references?.HasFunctionFields==true,typed?.HasFields==true,typed?.HasDefaults==true,typed?.HasPaths==true,fixedTypedCreation,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,ObjectCreationSpec.Integrated(reconstruction?.Selection?.ObjectSchema),nominalAuthoring,nominalAuthoring,nominalAuthoring));
         if (bytes.Length > MaxBytes) throw new IOException("Overlay baseline exceeds byte limit");
@@ -263,7 +274,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         if(SchemaDefaultsProjection)catalog?.EnableDefaults();
         if(CompoundPathProjection)catalog?.EnablePaths();
         catalog?.AdmitMixedScalars(Objects);
-        if(CompoundPathProjection&&catalog?.HasPaths!=true)throw new InvalidDataException("Approved compound paths required");
+        catalog?.EnableOwnedTrees(Reconstruction);
+        if(CompoundPathProjection&&catalog?.HasAdmittedPaths!=true)throw new InvalidDataException("Approved compound paths required");
         if(SchemaDefaultsProjection&&catalog?.HasDefaults!=true)throw new InvalidDataException("Approved schema defaults required");
         return catalog;
     }
@@ -286,8 +298,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
         return creation;
     }
     public ReferenceFieldCatalog? ReferenceFields()=>ReferenceProjection?Reconstruction?.ReferenceFields(FunctionReferenceProjection):null;
-    public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references)=>
-        field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value)==true:
+    public static bool AdmissibleEdit(TargetProjectField field,JsonElement value,NominalTypeCatalog? nominal,RevisionTarget target,ReferenceFieldCatalog? references,WidgetLayouts? widgets=null)=>
+        field.Type==ReferenceFieldCatalog.Type?field.ReferenceSchema is not null&&references?.Valid(target,value,widgets)==true:
         field.EnumId is { } id?field.Type=="enum"&&nominal?.Valid(id,value)==true:AdmissibleEdit(field.Type,value);
 
     public static (TargetProjectBaseline Baseline, string SchemaIdentity, Action Verify) Open(
@@ -305,6 +317,8 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             throw new InvalidDataException("Invalid immutable creator enrollment");
         if(baseline.DurableCollaboration&&baseline.CreatorHash is null)throw new InvalidDataException("Collaboration requires creator enrollment");
         baseline.Reconstruction?.VerifySources();
+        var managed=ManagedPackScope.Admit(baseline.Reconstruction);
+        managed?.VerifyProjection(baseline.Objects);
         RigAssetCatalog.VerifyProjection(baseline.Reconstruction?.RigAssets(),baseline.Objects);
         if(baseline.Reconstruction?.Selection is not null)baseline.Reconstruction.NominalTypes().VerifyProjection(baseline.Objects);
         else if(baseline.Objects.Any(item=>item.Fields.Any(field=>field.Type=="enum"||field.EnumId is not null)))
@@ -338,7 +352,7 @@ internal sealed record TargetProjectBaseline(string Name, string SourceAuthority
             var fields = descriptor.Fields.Where(field => field.Type != AuthoredSourceTarget.Type).ToArray();
             if (fields is not [var field] || field.Name != compound.TargetCell ||
                 (compound.Plain?field.Type!="string"||field.Writable||field.Value.ValueKind!=JsonValueKind.String||field.Value.GetString()!="native":
-                field.Type != OverlayCompound.Type || !field.Writable || field.Value.ValueKind != JsonValueKind.True))
+                field.Type != OverlayCompound.Type || field.Writable==(managed?.Owns(compound.ObjectId)==true&&baseline.Reconstruction?.Selection?.ManagedTopology!=true) || field.Value.ValueKind != JsonValueKind.True))
                 throw new InvalidDataException("Compound baseline descriptor mismatch");
         }
         if(baseline.Objects.Any(item=>!graphIds.Contains(item.Id)&&item.Fields.Any(field=>field.Type==OverlayCompound.Type)))

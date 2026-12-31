@@ -1,0 +1,11 @@
+schema Confectory.RenderAuthoring::Sprite {
+  field Name single general string;
+  field SourceImage single general string;
+  field X single general int;
+  field Y single general int;
+  field Width single general int;
+  field Height single general int;
+  field PivotX single general int;
+  field PivotY single general int;
+  field PixelsPerUnit single general double;
+}

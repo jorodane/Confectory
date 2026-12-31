@@ -64,19 +64,40 @@ public static class PackPaths
     public static string Resolve(string path) => Resolve(path,null);
     // One read-proof pass can observe shared path components once. This map
     // must be fresh for each pass, never a persistent filesystem cache.
+    // Optional synchronous measurement. Never remember names or reuse
+    // filesystem evidence between passes.
+    [ThreadStatic] static PathCounters? diagnostics;
+    public sealed class PathCounters : IDisposable
+    {
+        readonly PathCounters? outer=diagnostics;
+        public PathCounters(){diagnostics=this;}
+        public long Calls {get;internal set;}
+        public long Observations {get;internal set;}
+        internal long Ticks;
+        public long Milliseconds=>(long)(Ticks*1000d/Stopwatch.Frequency);
+        public void Dispose(){diagnostics=outer;}
+    }
     internal static string Resolve(string path,Dictionary<string,string>? components)
     {
-        string full = Path.GetFullPath(path), current = Path.GetPathRoot(full)!;
-        foreach (string component in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        var measure=diagnostics;
+        long started=measure is null?0:Stopwatch.GetTimestamp();
+        if(measure!=null)measure.Calls++;
+        try
         {
-            string next=Path.Combine(current,component);
-            if(components is not null&&components.TryGetValue(next,out var observed)){current=observed;continue;}
-            current=next;
-            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
-            if (info.LinkTarget is not null) current = info.ResolveLinkTarget(true)!.FullName;
-            if(components is not null)components[next]=current;
+            string full = Path.GetFullPath(path), current = Path.GetPathRoot(full)!;
+            foreach (string component in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string next=Path.Combine(current,component);
+                if(components is not null&&components.TryGetValue(next,out var observed)){current=observed;continue;}
+                if(measure!=null)measure.Observations++;
+                current=next;
+                FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+                if (info.LinkTarget is not null) current = info.ResolveLinkTarget(true)!.FullName;
+                if(components is not null)components[next]=current;
+            }
+            return current;
         }
-        return current;
+        finally { if(measure!=null)measure.Ticks+=Stopwatch.GetTimestamp()-started; }
     }
     public static string Owned(string root, string path, SourceLocation? loc = null) => Owned(root,path,loc,null);
     internal static string Owned(string root, string path, SourceLocation? loc,Dictionary<string,string>? components)
@@ -155,11 +176,53 @@ public sealed class Documents(string cache, BuildStatistics statistics, Func<str
 {
     public Documents(string cache, BuildStatistics statistics) : this(cache, statistics, null, null) { }
     public Documents(string cache, BuildStatistics statistics, Func<string, byte[]>? sourceReader) : this(cache,statistics,sourceReader,null) { }
+    // Only a private, synthetic registry over already admitted bytes. This
+    // factory cannot fall through to a disk read, even on an unregistered path.
+    public static Documents ForCapturedTree(BuildStatistics stats,string root,IReadOnlyDictionary<string,byte[]> files)
+    {
+        byte[] Read(string path)
+        {
+            string name=Path.GetRelativePath(root,path).Replace(Path.DirectorySeparatorChar,'/');
+            if(Path.IsPathRooted(name)||name is "." or ".."||name.StartsWith("../",StringComparison.Ordinal)||!files.TryGetValue(name,out var bytes))
+                throw new InvalidDataException("Outside captured registry");
+            return bytes;
+        }
+        return new Documents("",stats,Read){CapturedComponents=new(StringComparer.Ordinal)};
+    }
     internal bool ExactMemo=>exactMemo is not null;
     private Dictionary<string,string>? exactSourceComponents;
     // An explicitly indexed read transaction is followed by its complete
     // physical ownership/byte proof. Share only path components in this pass.
     internal void EnableExactSourceComponents(){if(sourceReader is not null&&exactMemo is not null)exactSourceComponents??=new(StringComparer.Ordinal);}
+
+    // One synchronous projection over already captured bytes. Close before
+    // ValidateExactRegistration and VerifySources, which observe from scratch.
+    internal Dictionary<string,string>? CapturedComponents {get;private set;}
+    public sealed class CapturedPaths : IDisposable
+    {
+        readonly Documents owner;
+        readonly Dictionary<string,string> map=new(StringComparer.Ordinal);
+        internal CapturedPaths(Documents documents)
+        {
+            owner=documents;
+            owner.CapturedComponents=map;
+        }
+        Dictionary<string,string> Active=>owner.CapturedComponents==map?map:
+            throw new ObjectDisposedException(nameof(CapturedPaths));
+        public string Resolve(string path)=>PackPaths.Resolve(path,Active);
+        public string Owned(string root,string path,SourceLocation loc)=>PackPaths.Owned(root,path,loc,Active);
+        public void Dispose()
+        {
+            if(owner.CapturedComponents==map)owner.CapturedComponents=null;
+            map.Clear();
+        }
+    }
+    public CapturedPaths BeginCapturedRead()
+    {
+        if(sourceReader==null||exactMemo==null||exactSourceComponents!=null||CapturedComponents!=null)
+            throw new InvalidOperationException("Isolated captured source required");
+        return new CapturedPaths(this);
+    }
 
     private const string Format = "csharp-declarations-v4-utf8-bom";
     private static string Decode(byte[] bytes)
@@ -169,9 +232,9 @@ public sealed class Documents(string cache, BuildStatistics statistics, Func<str
     }
     private string ResolveDocument(string input)
     {
-        if(timing is null)return PackPaths.Resolve(input,exactSourceComponents);
+        if(timing is null)return PackPaths.Resolve(input,CapturedComponents??exactSourceComponents);
         long start=Stopwatch.GetTimestamp();
-        try{return PackPaths.Resolve(input,exactSourceComponents);}
+        try{return PackPaths.Resolve(input,CapturedComponents??exactSourceComponents);}
         finally{timing(DocumentReadPhase.PathResolve,Stopwatch.GetTimestamp()-start);}
     }
     private T ParseDocument<T>(byte[] bytes,string path,Func<string,string,T> parse)
@@ -250,14 +313,17 @@ public static class Processes
         throw new BuildError("TOOL_EXECUTION", "Install .NET 10 or set CONFECTORY_DOTNET to its dotnet executable");
     }
     public static ProcessResult Run(IReadOnlyList<string> command, string? input = null, string? directory = null, int timeoutSeconds = 120)
-        => RunAsync(command, input, directory, timeoutSeconds).GetAwaiter().GetResult();
-    private static async Task<ProcessResult> RunAsync(IReadOnlyList<string> command, string? input, string? directory, int timeoutSeconds)
+        => RunAsync(command, input, directory, timeoutSeconds,null).GetAwaiter().GetResult();
+    public static ProcessResult RunWithEnvironment(IReadOnlyList<string> command,IReadOnlyDictionary<string,string> environment,int timeoutSeconds=120)
+        => RunAsync(command,null,null,timeoutSeconds,environment).GetAwaiter().GetResult();
+    private static async Task<ProcessResult> RunAsync(IReadOnlyList<string> command, string? input, string? directory, int timeoutSeconds,IReadOnlyDictionary<string,string>? environment)
     {
-        var start = new ProcessStartInfo(command[0]) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var start = new ProcessStartInfo(command[0]) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         if (directory is not null) start.WorkingDirectory = directory;
         foreach (string arg in command.Skip(1)) start.ArgumentList.Add(arg);
         start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
         start.Environment["DOTNET_SKIP_FIRST_TIME_EXPERIENCE"] = "1";
+        if(environment is not null)foreach(var pair in environment)start.Environment[pair.Key]=pair.Value;
         using var process = Process.Start(start) ?? throw new IOException("Could not start target tool");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);

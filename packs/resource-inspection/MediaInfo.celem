@@ -1,0 +1,8 @@
+function Confectory.ResourceInspection::MediaInfo (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 picture, Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 clip, out int width) -> int {
+description "Read sample count and image width from two exact resources.";
+value resourceKind_clip = "file";
+value resourceFormat_clip = "wav";
+value resourceKind_picture = "image";
+value resourceFormat_picture = "png";
+provide Confectory.ResourceInspection::MediaInfo with Confectory.ResourceInspection::MediaInfoBody;
+}

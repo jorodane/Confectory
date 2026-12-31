@@ -1,0 +1,30 @@
+object Sample.Screens::Inset {
+  use schema Confectory.UIOrder::CanvasLayout;
+  data Name = "Inset";
+  data Id = 3;
+  data X = -62;
+  data Y = 0;
+  data Width = 26;
+  data Height = 20;
+  data Order = 0;
+  data AnchorX = 100;
+  data AnchorY = 50;
+  data PivotX = 100;
+  data PivotY = 50;
+  data AnchorMaxX = -1;
+  data AnchorMaxY = -1;
+  data MarginLeft = 0;
+  data MarginRight = 0;
+  data MarginTop = 0;
+  data MarginBottom = 0;
+  data ParentId = 1;
+  data Layout = "canvas";
+  data Gap = 0;
+  data GridColumns = 2;
+  data PaddingLeft = 0;
+  data PaddingRight = 0;
+  data PaddingTop = 0;
+  data PaddingBottom = 0;
+  data ScrollContentWidth = 0;
+  data ScrollContentHeight = 0;
+}

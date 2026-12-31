@@ -1,0 +1,3 @@
+function Confectory.IntegerScale::Apply (int amount, int factor) -> int {
+provide Confectory.IntegerScale::Apply with Confectory.IntegerScale::Compute;
+}

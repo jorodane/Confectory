@@ -1,0 +1,9 @@
+implementation Confectory.RoomControls::ControlBody for Confectory.RoomControls::Control (string operation,string room,string participant) -> int {
+import Confectory.MultiPlay::OpenSession as Open (string,int) -> string[];
+import Confectory.MultiPlay::Admission as Admission (string,string,string) -> string;
+import Confectory.MultiPlay::Invite as Invite (string,string) -> string;
+import Confectory.MultiPlay::Connect as Connect (string,string) -> string;
+import Confectory.MultiPlay::Disconnect as Disconnect (string) -> void;
+import Confectory.MultiPlay::Continuation as Resume (string) -> string;
+body common "Control.csbody";
+}

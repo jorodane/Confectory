@@ -1,0 +1,3 @@
+function Confectory.RunAudio::CaptionLines (string standard,string closed,int first,int frames) -> string {
+  provide Confectory.RunAudio::CaptionLines with Confectory.RunAudio::CaptionLinesBody;
+}

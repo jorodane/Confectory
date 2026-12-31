@@ -1,0 +1,3 @@
+function Confectory.UIOrder::Activate (int value) -> int {
+  description "Optional typed value-change event contract; the consumer explicitly chooses a linked Module/provider and owns dispatch.";
+}

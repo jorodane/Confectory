@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Confectory.Core;
 using Confectory.Headless.Legacy;
@@ -17,37 +18,72 @@ internal sealed class SemanticProjectCatalog
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? DisplayName=null,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ViewTarget=false,
         [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResponsibleHelper=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? WorkerRevision=null);
-    public sealed record FunctionVariant(string Target,string SourceKind);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? WorkerRevision=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? TransferPacks=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? TransferredTo=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Icon=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] NativePresentation.PinProjection? PinPresentation=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Dictionary<string,NativePresentation.SchemaIcon>? FieldIcons=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? PresentationSchema=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] OwnedInformationCatalog.Info? OwnedDefinition=null,
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ConceptLabels=null);
+    public sealed record FunctionVariant(string Target,string SourceKind,string? Owner=null);
     public sealed record FunctionDocument(string Function,string Signature,Parameter[] Inputs,string ReturnType,
-        string? Provider,string? Implementation,FunctionVariant[] Variants);
+        string? Provider,string? Implementation,FunctionVariant[] Variants,string? AsyncCompletion=null,JsonArray? PublicBranches=null);
     readonly Dictionary<string,FunctionDocument> functionDocuments=new(StringComparer.Ordinal);
-    NativeContextAction[] contextActions=[];
+    readonly Dictionary<string,Dictionary<string,FunctionVariant>> declaredVariants=new(StringComparer.Ordinal);
+    readonly Dictionary<string,string> implementationParents=new(StringComparer.Ordinal);
+    readonly Dictionary<string,List<string>> implementationChildren=new(StringComparer.Ordinal);
+    internal NativeContextAction.Menu ContextMenu{get;private set;}=new([],new(StringComparer.Ordinal));
     public NativeViewSettings ViewSettings{get;private set;}=new([]);
     public NativeProjectView[] ProjectViews(Func<string,bool> visible)=>ViewSettings.Views(visible);
-    public NativeContextAction[] ContextActions(Func<string,bool> visible)=>contextActions.Where(action=>visible(action.Owner)&&visible(action.Function)&&visible(action.Provider)).ToArray();
     public FunctionDocument? Document(string id,Func<string,bool> visible)
     {
         if(!functionDocuments.TryGetValue(id,out var document)||!visible(document.Function))return null;
         return document with {Provider=document.Provider is { } provider&&visible(provider)?provider:null,
             Implementation=document.Implementation is { } implementation&&visible(implementation)?implementation:null,
-            Variants=(document.Implementation??document.Provider) is { } source&&visible(source)?document.Variants:[]};
+            Variants=(document.Implementation??document.Provider) is { } source&&visible(source)?document.Variants.Where(variant=>variant.Owner is null||visible(variant.Owner)).ToArray():[]};
     }
-    public void SetFunctionDocument(string function,string implementation,FunctionSignature signature,bool blueprint)
+    public void SetFunctionDocument(string function,string implementation,FunctionSignature signature,bool blueprint,bool scoped=false)
     {
-        var variants=new[]{new FunctionVariant("common",blueprint?"blueprint":"csharp")};
-        var doc=new FunctionDocument(function,signature.Format(),signature.Args.ToArray(),signature.Return,implementation,null,variants);
+        var variants=new[]{new FunctionVariant("common",blueprint?"blueprint":"csharp",implementation)};
+        declaredVariants[implementation]=variants.ToDictionary(variant=>variant.Target,StringComparer.Ordinal);
+        var doc=new FunctionDocument(function,signature.Format(),signature.Args.ToArray(),signature.Return,scoped?null:implementation,scoped?implementation:null,variants);
         functionDocuments[function]=doc;functionDocuments[implementation]=doc with {Implementation=implementation};
     }
-    public void AddFunctionVariant(string implementation,string target)
+    public void SetAdditionalProviderDocument(string function,string implementation,FunctionSignature signature,bool blueprint=false,string[]? targets=null)
     {
-        if(functionDocuments.TryGetValue(implementation,out var doc))
-        {
-            var variants=doc.Variants.Where(variant=>variant.Target!=target).Append(new(target,"csharp")).OrderBy(variant=>variant.Target,StringComparer.Ordinal).ToArray();
-            functionDocuments[implementation]=doc with {Variants=variants};
-            if(functionDocuments.TryGetValue(doc.Function,out var feature)&&feature.Provider==implementation)functionDocuments[doc.Function]=feature with {Variants=variants};
-        }
+        var variants=(targets??["common"]).Select(target=>new FunctionVariant(target,blueprint?"blueprint":"csharp",implementation)).ToArray();
+        declaredVariants[implementation]=variants.ToDictionary(variant=>variant.Target,StringComparer.Ordinal);
+        functionDocuments[implementation]=new(function,signature.Format(),signature.Args.ToArray(),signature.Return,null,implementation,variants);
     }
+    FunctionVariant[] EffectiveVariants(string implementation)
+    {
+        var found=new Dictionary<string,FunctionVariant>(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);
+        for(string? id=implementation;id is not null&&seen.Add(id);id=implementationParents.GetValueOrDefault(id))
+            if(declaredVariants.TryGetValue(id,out var local))
+                foreach(var variant in local.Values)found.TryAdd(variant.Target,variant);
+        return found.Values.OrderBy(variant=>variant.Target,StringComparer.Ordinal).ToArray();
+    }
+    public string[] SetFunctionVariantPresence(string implementation,string target,bool present,string sourceKind="csharp",string? owner=null)
+    {
+        if(!declaredVariants.TryGetValue(implementation,out var local))return [];
+        if(present)local[target]=new(target,sourceKind,owner??implementation);else local.Remove(target);
+        var changed=new HashSet<string>(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);var pending=new Queue<string>();pending.Enqueue(implementation);
+        while(pending.TryDequeue(out var id))
+        {
+            if(!seen.Add(id))continue;
+            if(functionDocuments.TryGetValue(id,out var doc))
+            {
+                var variants=EffectiveVariants(id);functionDocuments[id]=doc with {Variants=variants};changed.Add(id);
+                if(functionDocuments.TryGetValue(doc.Function,out var feature)&&(feature.Provider==id||feature.Implementation==id))
+                {functionDocuments[doc.Function]=feature with {Variants=variants};changed.Add(doc.Function);}
+            }
+            foreach(string child in implementationChildren.GetValueOrDefault(id)??[])pending.Enqueue(child);
+        }
+        return changed.Order(StringComparer.Ordinal).ToArray();
+    }
+    public void AddFunctionVariant(string implementation,string target)=>SetFunctionVariantPresence(implementation,target,true);
     public sealed record Definition(long Version,JsonElement Value);
     public SchemaParentCatalog? SchemaParents{get;private set;}
     public sealed record Relation(string RelationKind,string Id,string Kind);
@@ -66,6 +102,7 @@ internal sealed class SemanticProjectCatalog
         if(inputs?.Selection is { } selection)
         {
             bool integrated=ObjectCreationSpec.Integrated(selection.ObjectSchema);
+            var managed=ManagedPackScope.Admit(inputs);
             var declarations=new Dictionary<string,Element>(StringComparer.Ordinal);
             Manifest? project=null;
             foreach(var (manifest,path) in inputs.CatalogManifests())
@@ -73,7 +110,7 @@ internal sealed class SemanticProjectCatalog
                 bool local=manifest.Kind=="project";
                 if(local){catalog.projectNamespace=manifest.Namespace;project=manifest;}
                 if(!local&&!integrated)continue;
-                string ownership=local?"local":"registered-pack";
+                string ownership=local?"local":managed?.Owns(manifest.Namespace+"::<pack>")==true?"managed-pack":"registered-pack";
                 if(integrated&&!local)
                 {
                     string packId="pack:"+manifest.Namespace;
@@ -122,14 +159,30 @@ internal sealed class SemanticProjectCatalog
             if(integrated||semanticScope)catalog.IndexRelations(declarations);
             if(project is not null)
             {
-                catalog.contextActions=NativeContextAction.Discover(project,declarations);
+                Registry? native=null;
+                catalog.ContextMenu=NativeContextAction.Discover(project,declarations,
+                    id=>(native??=TypedDataCatalog.CapturedRegistry(inputs)).Effective(id));
                 catalog.ViewSettings=new(NativeProjectView.Bindings(project,declarations),project,declarations,inputs);
                 var implementations=declarations.Values.Where(element=>element.Kind=="implementation"&&element.Function is not null).ToLookup(element=>element.Function!,StringComparer.Ordinal);
+                foreach(var impl in declarations.Values.Where(element=>element.Kind=="implementation"))
+                {
+                    catalog.declaredVariants[impl.Id]=impl.Bodies.ToDictionary(pair=>pair.Key,
+                        pair=>new FunctionVariant(pair.Key,pair.Value.SourceKind,impl.Id),StringComparer.Ordinal);
+                    if(impl.Parent is { } parent)
+                    {
+                        catalog.implementationParents[impl.Id]=parent;
+                        if(!catalog.implementationChildren.TryGetValue(parent,out var children))catalog.implementationChildren[parent]=children=[];
+                        children.Add(impl.Id);
+                    }
+                    if(impl.Bodies.Count==0&&catalog.EffectiveVariants(impl.Id).Any(v=>v.SourceKind=="blueprint"))catalog.kinds[impl.Id]="blueprint";
+                }
+                foreach(var impl in declarations.Values.Where(element=>element.Kind=="implementation"))
+                    if(catalog.EffectiveVariants(impl.Id).Any(v=>v.SourceKind=="blueprint"))catalog.kinds[impl.Id]="blueprint";
                 foreach(var function in declarations.Values.Where(element=>element.Kind=="function"&&element.Signature is not null))
                 {
                     var signature=function.Signature!;
                     string? provider=function.Provides.GetValueOrDefault(function.Id)?.Id;
-                    FunctionVariant[] Variants(string id)=>declarations.TryGetValue(id,out var impl)?impl.Bodies.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Select(pair=>new FunctionVariant(pair.Key,pair.Value.SourceKind)).ToArray():[];
+                    FunctionVariant[] Variants(string id)=>catalog.EffectiveVariants(id);
                     var doc=new FunctionDocument(function.Id,signature.Format(),signature.Args.ToArray(),signature.Return,provider,null,provider is null?[]:Variants(provider));
                     catalog.functionDocuments[function.Id]=doc;
                     foreach(var implementation in implementations[function.Id])
@@ -199,7 +252,7 @@ internal sealed class SemanticProjectCatalog
     }
     public void SetRelationship(string id,string relation,string destination,bool present)
     {
-        string reverseKind=relation=="contain"?"contained-by":"used-by";
+        string reverseKind=relation switch{"contain"=>"contained-by","module"=>"module-user",_=>"used-by"};
         if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
         if(!relations.TryGetValue(destination,out var back))relations.Add(destination,back=[]);
         forward.RemoveAll(edge=>edge.RelationKind==relation&&edge.Id==destination);
@@ -237,12 +290,13 @@ internal sealed class SemanticProjectCatalog
     static JsonElement Text(object value)=>JsonSerializer.SerializeToElement(JsonSerializer.Serialize(value,Indented));
     public IEnumerable<string> DefinitionIds=>definitions.Keys;
     public Definition? ReadDefinition(string id)=>definitions.GetValueOrDefault(id);
-    public void Register(string id,string kind,string? group=null)
+    public void Register(string id,string kind,string? group=null,string? managedOwner=null)
     {
         kinds[id]=kind;
         if(group is not null)browserGroups[id]=group;
         else browserGroups.TryAdd(id,kind switch {"function" or "implementation" or "blueprint"=>"feature","schema" or "enum"=>"info","module"=>"module",_=>"concept"});
-        if(projectNamespace is not null)provenance.TryAdd(id,(projectNamespace,"local",false));
+        if(managedOwner is not null)provenance.TryAdd(id,(managedOwner,"managed-pack",false));
+        else if(projectNamespace is not null)provenance.TryAdd(id,(projectNamespace,"local",false));
     }
     public bool IsSchema(string id)=>kinds.GetValueOrDefault(id)=="schema";
     public object[] SchemaDescriptors(IEnumerable<string> authorized)=>authorized
@@ -260,6 +314,64 @@ internal sealed class SemanticProjectCatalog
     public bool SetContract(string id,string kind,object definition,long version)
     {
         bool added=!definitions.ContainsKey(id);Register(id,kind);definitions[id]=new(version,Text(definition));return added;
+    }
+    readonly Dictionary<string,System.Text.Json.Nodes.JsonObject> reusableGraphs=new(StringComparer.Ordinal);
+    internal System.Text.Json.Nodes.JsonObject? ReusableGraph(string id)=>reusableGraphs.GetValueOrDefault(id);
+    internal void PublishReusablePack(ReusablePackExport.Admission admission,long version)
+    {
+        var imported=Admit(admission.Inputs,null,true);
+        var ids=admission.Ids.ToHashSet(StringComparer.Ordinal);
+        var variants=ReusablePackExport.GraphVariants(admission.Inputs,admission.Parts);
+        foreach(var id in ids.Where(id=>!variants.Any(variant=>variant.Id==id&&variant.Owner!=id)))
+        {
+            kinds.Add(id,imported.kinds[id]);
+            provenance.Add(id,imported.provenance[id]);
+            if(imported.browserGroups.TryGetValue(id,out var group))browserGroups.Add(id,group);
+            if(imported.definitions.TryGetValue(id,out var definition))definitions.Add(id,definition with{Version=version});
+            if(imported.functionDocuments.TryGetValue(id,out var document))functionDocuments.Add(id,document);
+            if(imported.declaredVariants.TryGetValue(id,out var declared))declaredVariants.Add(id,declared);
+            if(imported.implementationParents.TryGetValue(id,out var parent))implementationParents.Add(id,parent);
+            if(imported.implementationChildren.TryGetValue(id,out var children))implementationChildren.Add(id,children);
+            if(imported.relations.TryGetValue(id,out var edges))relations[id]=edges.ToList();
+        }
+        foreach(var (id,edges) in imported.relations.Where(pair=>!ids.Contains(pair.Key)))
+        {
+            var added=edges.Where(edge=>ids.Contains(edge.Id)).ToArray();
+            if(added.Length==0)continue;
+            if(!relations.TryGetValue(id,out var current))relations[id]=current=[];
+            current.AddRange(added);
+        }
+        foreach(var (manifest,path) in admission.Inputs.CatalogManifests().Where(row=>admission.Parts.Any(part=>part.Namespace==row.Manifest.Namespace)))
+        foreach(var locator in manifest.Elements.Values)
+        {
+            var element=admission.Inputs.CatalogDeclaration(path,locator);
+            if(element.Kind=="object")
+                definitions[element.Id]=new(version,Text(new{id=element.Id,kind="object",element.Parent,
+                    schemas=element.Uses.Where(use=>use.Kind=="schema").Select(use=>use.Id).ToArray(),
+                    data=element.Data,metadata=element.Values.ToDictionary(row=>row.Key,row=>row.Value.Value)}));
+        }
+        foreach(var variant in variants)
+        {
+            reusableGraphs.Add(variant.Id,variant.Graph);
+            if(variant.Id==variant.Owner)continue;
+            Register(variant.Id,"blueprint","feature");
+            provenance[variant.Id]=provenance[variant.Owner];
+            definitions[variant.Id]=new(version,Text(new{id=variant.Id,kind="blueprint",implementation=variant.Owner,target=variant.Target}));
+            if(functionDocuments.TryGetValue(variant.Owner,out var doc))functionDocuments.Add(variant.Id,doc);
+            relations[variant.Id]=[new("implementation",variant.Owner,kinds[variant.Owner])];
+        }
+    }
+    internal void RemoveReusablePack(ReusablePackExport.Admission admission)
+    {
+        var ids=admission.Ids.ToHashSet(StringComparer.Ordinal);
+        foreach(string id in ids)
+        {
+            kinds.Remove(id);provenance.Remove(id);browserGroups.Remove(id);definitions.Remove(id);
+            functionDocuments.Remove(id);declaredVariants.Remove(id);implementationParents.Remove(id);
+            implementationChildren.Remove(id);relations.Remove(id);reusableGraphs.Remove(id);
+        }
+        foreach(var edges in relations.Values)edges.RemoveAll(edge=>ids.Contains(edge.Id));
+        foreach(var children in implementationChildren.Values)children.RemoveAll(ids.Contains);
     }
     public void PublishImportedPack(LocalPackSnapshot pack,long version)
     {
@@ -300,6 +412,7 @@ internal sealed class SemanticProjectCatalog
                 if(relations.TryGetValue(prior.Id,out var reverse))reverse.RemoveAll(edge=>edge.RelationKind=="module-user"&&edge.Id==id);
             old.RemoveAll(edge=>edge.RelationKind=="module"&&edge.Id!=module);
         }
+        if(module.Length==0)return;
         if(!relations.TryGetValue(id,out var forward))relations.Add(id,forward=[]);
         if(!relations.TryGetValue(module,out var back))relations.Add(module,back=[]);
         if(!forward.Any(edge=>edge.RelationKind=="module"&&edge.Id==module)){forward.Add(new("module",module,"module"));back.Add(new("module-user",id,"object"));}
@@ -324,6 +437,25 @@ internal sealed class SemanticProjectCatalog
     {
         var schemas=relations.GetValueOrDefault(id)?.Where(edge=>edge.RelationKind=="use"&&edge.Kind=="schema").Select(edge=>edge.Id).Distinct().ToArray()??[];
         return schemas is [var schema]&&permitted(schema)?schema:null;
+    }
+    // A presentation-only effective schema fallback, with the complete
+    // visible object inheritance/use chain. Never choose one of several
+    // native applied schemas or infer an unknown hidden relation.
+    public string? EffectivePresentationSchema(string id,Func<string,bool> permitted)
+    {
+        var schemas=new HashSet<string>(StringComparer.Ordinal);
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        string? current=id;
+        while(current is not null)
+        {
+            if(!permitted(current)||!seen.Add(current)||kinds.GetValueOrDefault(current)!="object")return null;
+            var edges=relations.GetValueOrDefault(current)??[];
+            foreach(var schema in edges.Where(edge=>edge.RelationKind=="use"&&edge.Kind=="schema").Select(edge=>edge.Id))
+                if(!permitted(schema)||schemas.Add(schema)&&schemas.Count>1)return null;
+            var parents=edges.Where(edge=>edge.RelationKind=="extends").Select(edge=>edge.Id).Distinct(StringComparer.Ordinal).ToArray();
+            if(parents.Length>1)return null;current=parents.SingleOrDefault();
+        }
+        return schemas.Count==1?schemas.Single():null;
     }
     public string? VisibleRelation(string id,string relation,Func<string,bool> permitted)=>
         relations.TryGetValue(id,out var edges)?edges.FirstOrDefault(edge=>edge.RelationKind==relation&&permitted(edge.Id))?.Id:null;

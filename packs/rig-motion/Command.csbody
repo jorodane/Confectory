@@ -1,5 +1,5 @@
 
-if(operation=="capabilities")return "{\"schemaVersion\":1,\"translation3D\":true,\"unitQuaternion\":true,\"scale3D\":true,\"nonAnatomicalJoints\":true,\"cubicBezierTiming\":true,\"orthographicPreview\":true,\"skinning\":false,\"IK\":false,\"retarget\":false,\"imageGeneration\":false,\"productionRendering\":false}";
+if(operation=="capabilities")return "{\"schemaVersion\":1,\"jointTracksV1\":true,\"actionPlaybackV1\":true,\"translation3D\":true,\"unitQuaternion\":true,\"scale3D\":true,\"nonAnatomicalJoints\":true,\"cubicBezierTiming\":true,\"orthographicPreview\":true,\"skinning\":false,\"IK\":false,\"retarget\":false,\"imageGeneration\":false,\"productionRendering\":false}";
 if(document.Length>131072||arguments.Length>4096)throw new ArgumentException("Bounded Rig/Motion payload");
 var data=System.Text.Json.Nodes.JsonNode.Parse(document)!.AsObject();var args=System.Text.Json.Nodes.JsonNode.Parse(arguments)!.AsObject();
 void Fields(System.Text.Json.Nodes.JsonObject node,params string[] allowed){foreach(var entry in node)if(Array.IndexOf(allowed,entry.Key)<0)throw new ArgumentException("Unsupported field: "+entry.Key);}
@@ -13,14 +13,100 @@ if(operation=="project"){
 }
 Fields(data,"schemaVersion","id","joints","actions");string rig=ID(data["id"]);var joints=data["joints"]!.AsArray();var actions=data["actions"]!.AsArray();if(joints.Count<1||joints.Count>32||actions.Count<1||actions.Count>16)throw new ArgumentException("Bounded joint/action count");
 var jointMap=new System.Collections.Generic.Dictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);int roots=0;
-foreach(var item in joints){var joint=item!.AsObject();Fields(joint,"id","parent","bind");string id=ID(joint["id"]);if(!jointMap.TryAdd(id,joint))throw new ArgumentException("Duplicate joint ID");if(joint["parent"] is null)roots++;else ID(joint["parent"]);Transform(joint["bind"]);}if(roots!=1)throw new ArgumentException("One rooted Rig hierarchy required");
+foreach(var item in joints){var joint=item!.AsObject();Fields(joint,"id","parent","bind","name");
+ if(joint.ContainsKey("name")){
+  string label=joint["name"]?.GetValue<string>()??throw new ArgumentException("Joint name required");
+  if(label.Length<1||label.Length>64||label!=label.Trim()||System.Linq.Enumerable.Any(label,c=>char.IsControl(c)))throw new ArgumentException("Invalid joint name");
+ }
+ string id=ID(joint["id"]);if(!jointMap.TryAdd(id,joint))throw new ArgumentException("Duplicate joint ID");if(joint["parent"] is null)roots++;else ID(joint["parent"]);Transform(joint["bind"]);}if(roots!=1)throw new ArgumentException("One rooted Rig hierarchy required");
 var visited=new System.Collections.Generic.Dictionary<string,int>(StringComparer.Ordinal);var order=new System.Collections.Generic.List<string>();void Visit(string id,int depth){if(depth>32)throw new ArgumentException("Hierarchy depth bound");if(visited.TryGetValue(id,out int mark)){if(mark==1)throw new ArgumentException("Cyclic hierarchy");return;}visited[id]=1;string? parent=jointMap[id]["parent"]?.GetValue<string>();if(parent is not null){if(!jointMap.ContainsKey(parent))throw new ArgumentException("Missing parent joint");Visit(parent,depth+1);}visited[id]=2;order.Add(id);}foreach(string id in jointMap.Keys)Visit(id,0);
 var actionMap=new System.Collections.Generic.Dictionary<string,System.Text.Json.Nodes.JsonObject>(StringComparer.Ordinal);var durations=new System.Collections.Generic.Dictionary<string,double>(StringComparer.Ordinal);
-foreach(var item in actions){var action=item!.AsObject();Fields(action,"id","meaning","keyPoses","deltas");string id=ID(action["id"]);if(!actionMap.TryAdd(id,action))throw new ArgumentException("Duplicate action ID");string meaning=action["meaning"]?.GetValue<string>()??"";if(string.IsNullOrWhiteSpace(meaning)||meaning.Length>512)throw new ArgumentException("Action meaning required");var poses=action["keyPoses"]!.AsArray();var deltas=action["deltas"]!.AsArray();if(poses.Count<2||poses.Count>32||deltas.Count!=poses.Count-1)throw new ArgumentException("Consecutive KeyPose/AnimationDelta sequence required");var poseIDs=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);foreach(var p in poses){var pose=p!.AsObject();Fields(pose,"id","transforms");if(!poseIDs.Add(ID(pose["id"])))throw new ArgumentException("Duplicate KeyPose ID");var transforms=pose["transforms"]!.AsObject();if(transforms.Count!=jointMap.Count)throw new ArgumentException("Complete per-joint KeyPose required");foreach(var t in transforms){if(!jointMap.ContainsKey(t.Key))throw new ArgumentException("Unknown KeyPose joint");Transform(t.Value);}}double total=0;for(int n=0;n<deltas.Count;n++){var delta=deltas[n]!.AsObject();Fields(delta,"from","to","duration","easing");if(ID(delta["from"])!=poses[n]!["id"]!.GetValue<string>()||ID(delta["to"])!=poses[n+1]!["id"]!.GetValue<string>())throw new ArgumentException("Delta must connect consecutive poses");double duration=delta["duration"]!.GetValue<double>();if(!double.IsFinite(duration)||duration<.001||duration>600)throw new ArgumentException("Bounded positive duration seconds");total+=duration;var curve=Vector(delta["easing"],4,4);if(curve[0]<0||curve[0]>1||curve[2]<curve[0]||curve[2]>1)throw new ArgumentException("Monotonic cubic-Bezier x controls required");}if(total>3600)throw new ArgumentException("Motion duration bound");durations[id]=total;}
+foreach(var item in actions){var action=item!.AsObject();Fields(action,"id","meaning","keyPoses","deltas","duration","jointTracksV1","loop","frameRate");string id=ID(action["id"]);if(!actionMap.TryAdd(id,action))throw new ArgumentException("Duplicate action ID");string meaning=action["meaning"]?.GetValue<string>()??"";if(string.IsNullOrWhiteSpace(meaning)||meaning.Length>512)throw new ArgumentException("Action meaning required");var poses=action["keyPoses"]!.AsArray();var deltas=action["deltas"]!.AsArray();if(poses.Count<2||poses.Count>32||deltas.Count!=poses.Count-1)throw new ArgumentException("Consecutive KeyPose/AnimationDelta sequence required");var poseIDs=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);foreach(var p in poses){var pose=p!.AsObject();Fields(pose,"id","transforms");if(!poseIDs.Add(ID(pose["id"])))throw new ArgumentException("Duplicate KeyPose ID");var transforms=pose["transforms"]!.AsObject();if(transforms.Count!=jointMap.Count)throw new ArgumentException("Complete per-joint KeyPose required");foreach(var t in transforms){if(!jointMap.ContainsKey(t.Key))throw new ArgumentException("Unknown KeyPose joint");Transform(t.Value);}}double total=0;for(int n=0;n<deltas.Count;n++){var delta=deltas[n]!.AsObject();Fields(delta,"from","to","duration","easing");if(ID(delta["from"])!=poses[n]!["id"]!.GetValue<string>()||ID(delta["to"])!=poses[n+1]!["id"]!.GetValue<string>())throw new ArgumentException("Delta must connect consecutive poses");double duration=delta["duration"]!.GetValue<double>();if(!double.IsFinite(duration)||duration<.001||duration>600)throw new ArgumentException("Bounded positive duration seconds");total+=duration;var curve=Vector(delta["easing"],4,4);if(curve[0]<0||curve[0]>1||curve[2]<curve[0]||curve[2]>1)throw new ArgumentException("Monotonic cubic-Bezier x controls required");}if(total>3600)throw new ArgumentException("Motion duration bound");
+// The optional playback end may hold the final pose, never retime a key.
+// Documents without it keep the original sum-of-deltas contract.
+if(action.ContainsKey("duration")){
+    double endTime=action["duration"]?.GetValue<double>()??throw new ArgumentException("Playback duration required");
+    if(!double.IsFinite(endTime)||endTime<.01||endTime>600||endTime<total)
+        throw new ArgumentException("Playback duration must include the last complete key");
+    total=endTime;
+}
+if(action.ContainsKey("loop")&&action["loop"]?.GetValue<bool>()==null)
+    throw new ArgumentException("Action loop must be a boolean");
+int declaredRate=0;
+if(action.ContainsKey("frameRate")){
+    declaredRate=action["frameRate"]?.GetValue<int>()??0;
+    if(declaredRate is <1 or >240||total<.01||total>600||total*declaredRate>36000)
+        throw new ArgumentException("Invalid action frame rate");
+}
+// jointTracksV1 is opt-in. Missing tracks retain the complete pose curve,
+// present empty tracks use the bind transform. Neither shifts picture keys.
+if(action.ContainsKey("jointTracksV1")){
+    var lanes=action["jointTracksV1"]?.AsObject()??throw new ArgumentException("Tracks required");
+    int clipRate=declaredRate;
+    foreach(var entry in lanes){
+        if(!jointMap.ContainsKey(entry.Key))throw new ArgumentException("Unknown track joint");
+        var lane=entry.Value!.AsObject();Fields(lane,"frameRate","keys");
+        int rate=lane["frameRate"]!.GetValue<int>();
+        if(clipRate!=0&&rate!=clipRate)throw new ArgumentException("All tracks share the action frame rate");
+        clipRate=rate;
+        if(rate<1||rate>240||total<.01||total>600||total*rate>36000)throw new ArgumentException("Track timing out of range");
+        int last=-1,limit=Math.Max(1,(int)Math.Floor(total*rate+.5));
+        foreach(var node in lane["keys"]!.AsArray()){
+            var key=node!.AsObject();Fields(key,"frame","translation","degrees","scale");
+            int frame=key["frame"]!.GetValue<int>();
+            if(frame<=last||frame>limit)throw new ArgumentException("Sorted unique frames inside the clip required");
+            last=frame;
+            Vector(key["translation"],3,10000);Vector(key["degrees"],3,100000);
+            foreach(double value in Vector(key["scale"],3,100))if(value<.001)throw new ArgumentException("Invalid joint key scale");
+        }
+    }
+}
+durations[id]=total;}
 if(operation=="validate")return data.ToJsonString();
-if(operation!="evaluate")throw new ArgumentException("Unsupported Rig/Motion operation");Fields(args,"action","time","loop");string selected=ID(args["action"]);if(!actionMap.TryGetValue(selected,out var motion))throw new ArgumentException("Unknown action");double time=args["time"]!.GetValue<double>();if(!double.IsFinite(time)||time<0||time>1e9)throw new ArgumentException("Bounded nonnegative time required");bool loop=args["loop"]!.GetValue<bool>();double durationTotal=durations[selected];double at=loop?time%durationTotal:Math.Min(time,durationTotal);var sequence=motion["deltas"]!.AsArray();int segment=0;double begin=0;while(segment<sequence.Count-1&&at>begin+sequence[segment]!["duration"]!.GetValue<double>()){begin+=sequence[segment]!["duration"]!.GetValue<double>();segment++;}double fraction=Math.Clamp((at-begin)/sequence[segment]!["duration"]!.GetValue<double>(),0,1);var easing=Vector(sequence[segment]!["easing"],4,4);
+if(operation!="evaluate")throw new ArgumentException("Unsupported Rig/Motion operation");Fields(args,"action","time","loop");string selected=ID(args["action"]);if(!actionMap.TryGetValue(selected,out var motion))throw new ArgumentException("Unknown action");double time=args["time"]!.GetValue<double>();if(!double.IsFinite(time)||time<0||time>1e9)throw new ArgumentException("Bounded nonnegative time required");// Evaluate always supplies an explicit loop. Command may use the authored default.
+if(!args.ContainsKey("loop")&&!motion.ContainsKey("loop"))throw new ArgumentException("Provide loop for a legacy action");
+bool loop=args.ContainsKey("loop")?args["loop"]?.GetValue<bool>()??throw new ArgumentException("Invalid loop"):motion["loop"]!.GetValue<bool>();double durationTotal=durations[selected];double at=loop?time%durationTotal:Math.Min(time,durationTotal);var sequence=motion["deltas"]!.AsArray();int segment=0;double begin=0;while(segment<sequence.Count-1&&at>begin+sequence[segment]!["duration"]!.GetValue<double>()){begin+=sequence[segment]!["duration"]!.GetValue<double>();segment++;}double fraction=Math.Clamp((at-begin)/sequence[segment]!["duration"]!.GetValue<double>(),0,1);var easing=Vector(sequence[segment]!["easing"],4,4);
 double Bezier(double t,double a,double b){double u=1-t;return 3*u*u*t*a+3*u*t*t*b+t*t*t;}double lo=0,hi=1;for(int n=0;n<48;n++){double mid=(lo+hi)/2;if(Bezier(mid,easing[0],easing[2])<fraction)lo=mid;else hi=mid;}double blend=fraction==0?0:fraction==1?1:Bezier((lo+hi)/2,easing[1],easing[3]);
 var posesForMotion=motion["keyPoses"]!.AsArray();var start=posesForMotion[segment]!["transforms"]!.AsObject();var end=posesForMotion[segment+1]!["transforms"]!.AsObject();var matrices=new System.Collections.Generic.Dictionary<string,System.Numerics.Matrix4x4>(StringComparer.Ordinal);var resultJoints=new System.Text.Json.Nodes.JsonArray();
-foreach(string id in order){var a=start[id]!.AsObject();var b=end[id]!.AsObject();var ta=Vector(a["translation"],3,10000);var tb=Vector(b["translation"],3,10000);var sa=Vector(a["scale"],3,100);var sb=Vector(b["scale"],3,100);var qa=Vector(a["rotation"],4,1);var qb=Vector(b["rotation"],4,1);double[] p=new double[3],s=new double[3];for(int n=0;n<3;n++){p[n]=ta[n]+(tb[n]-ta[n])*blend;s[n]=sa[n]+(sb[n]-sa[n])*blend;if(!double.IsFinite(p[n])||Math.Abs(p[n])>10000||s[n]<.001||s[n]>100)throw new ArgumentException("Bezier overshoot exceeds transform bounds");}var q=System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.Slerp(new((float)qa[0],(float)qa[1],(float)qa[2],(float)qa[3]),new((float)qb[0],(float)qb[1],(float)qb[2],(float)qb[3]),(float)blend));var matrix=System.Numerics.Matrix4x4.CreateScale((float)s[0],(float)s[1],(float)s[2])*System.Numerics.Matrix4x4.CreateFromQuaternion(q)*System.Numerics.Matrix4x4.CreateTranslation((float)p[0],(float)p[1],(float)p[2]);string? parent=jointMap[id]["parent"]?.GetValue<string>();if(parent is not null)matrix*=matrices[parent];float[] values={matrix.M11,matrix.M12,matrix.M13,matrix.M14,matrix.M21,matrix.M22,matrix.M23,matrix.M24,matrix.M31,matrix.M32,matrix.M33,matrix.M34,matrix.M41,matrix.M42,matrix.M43,matrix.M44};foreach(float v in values)if(!float.IsFinite(v)||Math.Abs(v)>10000000)throw new ArgumentException("Composed hierarchy transform bound");matrices[id]=matrix;resultJoints.Add(new System.Text.Json.Nodes.JsonObject{["id"]=id,["parent"]=parent,["local"]=System.Text.Json.JsonSerializer.SerializeToNode(new{translation=p,rotation=new[]{q.X,q.Y,q.Z,q.W},scale=s}),["worldPosition"]=System.Text.Json.JsonSerializer.SerializeToNode(new[]{matrix.M41,matrix.M42,matrix.M43}),["worldMatrix"]=System.Text.Json.JsonSerializer.SerializeToNode(values)});}
+var tracks=motion["jointTracksV1"]?.AsObject();
+foreach(string id in order){
+    var a=start[id]!.AsObject();var b=end[id]!.AsObject();
+    double weight=blend;
+    bool angles=false;
+    if(tracks?[id] is {} channel){
+        var keys=channel["keys"]!.AsArray();
+        if(keys.Count==0)a=b=jointMap[id]["bind"]!.AsObject();
+        else{
+            int fps=channel["frameRate"]!.GetValue<int>();
+            double frame=at==durationTotal?Math.Max(1,Math.Floor(durationTotal*fps+.5)):at*fps;
+            int left=0,right=keys.Count;
+            while(left<right){
+                int mid=(left+right)/2;
+                if(keys[mid]!["frame"]!.GetValue<int>()<frame)left=mid+1;else right=mid;
+            }
+            a=keys[Math.Max(0,left-1)]!.AsObject();b=keys[Math.Min(left,keys.Count-1)]!.AsObject();
+            int first=a["frame"]!.GetValue<int>(),last=b["frame"]!.GetValue<int>();
+            weight=last==first?0:Math.Clamp((frame-first)/(last-first),0,1);
+            angles=true;
+        }
+    }
+    var ta=Vector(a["translation"],3,10000);var tb=Vector(b["translation"],3,10000);
+    var sa=Vector(a["scale"],3,100);var sb=Vector(b["scale"],3,100);
+    double[] p=new double[3],s=new double[3];
+    for(int n=0;n<3;n++){
+        p[n]=ta[n]+(tb[n]-ta[n])*weight;s[n]=sa[n]+(sb[n]-sa[n])*weight;
+        if(!double.IsFinite(p[n])||Math.Abs(p[n])>10000||s[n]<.001||s[n]>100)throw new ArgumentException("Transform exceeds bounds");
+    }
+    System.Numerics.Quaternion q;
+    if(angles){
+        var x=Vector(a["degrees"],3,100000);var y=Vector(b["degrees"],3,100000);
+        for(int n=0;n<3;n++)x[n]=(x[n]+(((y[n]-x[n]+180)%360+360)%360-180)*weight)*Math.PI/360;
+        double i=Math.Sin(x[0]),j=Math.Sin(x[1]),k=Math.Sin(x[2]),u=Math.Cos(x[0]),v=Math.Cos(x[1]),w=Math.Cos(x[2]);
+        q=System.Numerics.Quaternion.Normalize(new((float)(i*v*w+u*j*k),(float)(u*j*w-i*v*k),(float)(u*v*k+i*j*w),(float)(u*v*w-i*j*k)));
+    }else{
+        var qa=Vector(a["rotation"],4,1);var qb=Vector(b["rotation"],4,1);
+        q=System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.Slerp(new((float)qa[0],(float)qa[1],(float)qa[2],(float)qa[3]),new((float)qb[0],(float)qb[1],(float)qb[2],(float)qb[3]),(float)weight));
+    }
+    var matrix=System.Numerics.Matrix4x4.CreateScale((float)s[0],(float)s[1],(float)s[2])*System.Numerics.Matrix4x4.CreateFromQuaternion(q)*System.Numerics.Matrix4x4.CreateTranslation((float)p[0],(float)p[1],(float)p[2]);string? parent=jointMap[id]["parent"]?.GetValue<string>();if(parent is not null)matrix*=matrices[parent];float[] values={matrix.M11,matrix.M12,matrix.M13,matrix.M14,matrix.M21,matrix.M22,matrix.M23,matrix.M24,matrix.M31,matrix.M32,matrix.M33,matrix.M34,matrix.M41,matrix.M42,matrix.M43,matrix.M44};foreach(float v in values)if(!float.IsFinite(v)||Math.Abs(v)>10000000)throw new ArgumentException("Composed hierarchy transform bound");matrices[id]=matrix;resultJoints.Add(new System.Text.Json.Nodes.JsonObject{["id"]=id,["parent"]=parent,["local"]=System.Text.Json.JsonSerializer.SerializeToNode(new{translation=p,rotation=new[]{q.X,q.Y,q.Z,q.W},scale=s}),["worldPosition"]=System.Text.Json.JsonSerializer.SerializeToNode(new[]{matrix.M41,matrix.M42,matrix.M43}),["worldMatrix"]=System.Text.Json.JsonSerializer.SerializeToNode(values)});}
 return new System.Text.Json.Nodes.JsonObject{["schemaVersion"]=1,["rig"]=rig,["action"]=selected,["time"]=at,["duration"]=durationTotal,["segment"]=segment,["fraction"]=blend,["joints"]=resultJoints}.ToJsonString();
 

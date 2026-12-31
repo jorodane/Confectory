@@ -1,0 +1,3 @@
+implementation Confectory.MultiPlay::CheckpointCursorBody for Confectory.MultiPlay::CheckpointCursor (string server) -> string {
+body common "CheckpointCursor.csbody";
+}

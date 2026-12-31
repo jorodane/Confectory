@@ -1,0 +1,4 @@
+function Confectory.MeshAuthoring::Assemble (string document, string pose, string sources) -> string {
+description "Pose all confirmed rigid parts from exact UTF-8 OBJ copies in one RigMotion sample.";
+provide Confectory.MeshAuthoring::Assemble with Confectory.MeshAuthoring::AssembleBody;
+}

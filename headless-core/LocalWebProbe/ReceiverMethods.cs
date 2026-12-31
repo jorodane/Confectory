@@ -1,0 +1,139 @@
+using Confectory.Core;
+using Confectory.Headless.Legacy;
+using Confectory.Headless.Core;
+using System.Text.Json;
+
+internal sealed partial class TypedDataCatalog
+{
+    // The setter is a separate capability. A readable port never proves that
+    // the selected pack also implements the mutation ABI on this target.
+    internal bool HasPropertySetter
+    {
+        get
+        {
+            try
+            {
+                if(!HasObjectFactory)return false;
+                var f=registry.Get(FeatureBlueprint.PropertySetter,"function");
+                var b=registry.Get(f.Id+"Body","implementation");
+                return f.Signature?.Format(false)=="(object, string, string, string, object) -> void"&&
+                    f.Provides.GetValueOrDefault(f.Id)?.Id==b.Id&&b.Function==f.Id&&f.Signature.Matches(b.Signature)&&
+                    b.Bodies.Count==1&&b.Bodies.TryGetValue("common",out var body)&&body.SourceKind=="csharp";
+            }
+            catch(BuildError){return false;}
+        }
+    }
+}
+
+internal sealed partial class FunctionCreation
+{
+    // A statically bound provider on the selected owner, not a virtual
+    // lookup. Do not convert a data ID into an instance or import a raw body.
+    public sealed record MethodBinding(string Function,string Signature,string Input,string Write,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? PackVersion=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Binding=null);
+
+    // Replay must match the selected provider and every planned target.
+    // Frame calls have a different completion contract. A managed resource
+    // requires an independent grant and cannot become an ordinary pin here.
+    static string BindingKey(PackCall pack)=>WorkerSourceRecipe.Hash(JsonSerializer.Serialize(new{
+        pack.Id,pack.Version,pack.Implementation,pack.Targets,signature=pack.Signature.Format()}));
+    FunctionSignature? DispatchSignature(MethodBinding method,Func<RevisionTarget,bool>? visible)
+    {
+        if(packCalls.TryGetValue(method.Function,out var pack))
+            return pack.Frame==null&&!referenceCalls.ContainsKey(method.Function)&&pack.Version==method.PackVersion&&
+                pack.Targets.Count>0&&BindingKey(pack)==method.Binding&&visible?.Invoke(EntryBody)!=false?pack.Signature:null;
+        return method.PackVersion==null&&method.Binding==null&&widgetFunctions.TryGetValue(method.Function,out var local)&&
+            !composed.ContainsKey(method.Function)&&!frameFunctions.ContainsKey(method.Function)&&
+            (visible==null||VisibleReferenceFunction(method.Function,visible))?local.Signature:null;
+    }
+
+    bool MethodAllowed(ReadPort port,MethodBinding method,Func<RevisionTarget,bool>? visible)
+    {
+        if(DispatchSignature(method,visible) is not {} signature||signature.Format()!=method.Signature)return false;
+        var args=signature.Args;
+        if(!Primitive(signature.Return)||args.Any(a=>!Primitive(a.Type)||a.IsRef||a.Name.StartsWith("__cf",StringComparison.Ordinal))||
+           !args.Any(a=>!a.IsOut&&a.Type==port.Type&&a.Name==method.Input))return false;
+        return method.Write=="$none"||referenceTypes?.HasPropertySetter==true&&
+            (method.Write=="$return"?signature.Return==port.Type:
+                args.Any(a=>a.IsOut&&a.Name==method.Write&&a.Type==port.Type));
+    }
+
+    internal IEnumerable<object> MethodChoices(ReadPort[] ports,Func<RevisionTarget,bool> visible,Func<RevisionTarget,bool> writable)
+    {
+        foreach(var p in ports)
+        foreach(var (id,signature) in widgetFunctions.Select(k=>(k.Key,k.Value.Signature))
+            .Concat(packCalls.Values.Select(k=>(k.Id,k.Signature))).OrderBy(k=>k.Item1,StringComparer.Ordinal))
+        foreach(var input in signature.Args.Where(a=>!a.IsOut&&a.Type==p.Type))
+        {
+            var pack=packCalls.GetValueOrDefault(id);
+            var read=new MethodBinding(id,signature.Format(),input.Name,"$none",pack?.Version,pack==null?null:BindingKey(pack));
+            if(!MethodAllowed(p,read,visible))continue;
+            IEnumerable<string> writes=signature.Args.Where(a=>a.IsOut).Select(a=>a.Name).Prepend("$return");
+            yield return new{p.Supplier,method=read,implementation=pack?.Implementation,targets=pack?.Targets,writes=writable(new(p.Owner,p.Field))?
+                writes.Where(w=>MethodAllowed(p,read with{Write=w},visible)).ToArray():Array.Empty<string>()};
+        }
+    }
+
+    Definition? ProjectMethod(JsonElement data,ReferenceLink source,ReadPort port)
+    {
+        bool external=Shape(data,"function","signature","input","write","packVersion","binding");
+        if(!external&&!Shape(data,"function","signature","input","write")||
+           StringAt(data,"function") is not {} id||StringAt(data,"signature") is not {} signature||
+           StringAt(data,"input") is not {} input||StringAt(data,"write") is not {} write)return null;
+        if(external!=packCalls.ContainsKey(id))return null;
+        var m=new MethodBinding(id,signature,input,write,external?StringAt(data,"packVersion"):null,external?StringAt(data,"binding"):null);
+        if(!MethodAllowed(port,m,null))return null;
+        var fn=DispatchSignature(m,null)!;
+        var api=new FunctionSignature(fn.Args.Where(a=>a.Name!=input).ToList(),fn.Return);
+        string Q(string value)=>JsonSerializer.Serialize(value);
+        string target=$"__cfTarget,{Q(port.Owner)},{Q(port.FieldId)},{Q(port.FieldHash)}";
+        string read=$"({port.Type})calls.Read.Invoke({target})";
+        string args=string.Join(",",fn.Args.Select(a=>a.Name==input?read:a.IsOut?"out @"+a.Name:"@"+a.Name));
+        string body=$"var __cfTarget=calls.Receiver.Invoke().Target;\nvar __cfResult=calls.Dispatch.Invoke({args});\n";
+        if(write!="$none")
+        {
+            string value=write=="$return"?"__cfResult":"@"+write;
+            body+=$"calls.CommitValue.Invoke({target},{value});\n{value}={read};\n";
+        }
+        body+="return __cfResult;";
+        return AuthoredSourceTarget.Valid(body)?new(api,body,Reference:source with{Operation="method",Port=port with{Method=m}}):null;
+    }
+
+    string MethodImports(ReadPort port)=>port.Method is not {} m?"":
+        $"import {m.Function} as Dispatch {DispatchSignature(m,null)!.Format(false)}; "+
+        (m.Write=="$none"?"":$"import {FeatureBlueprint.PropertySetter} as CommitValue (object, string, string, string, object) -> void; ");
+}
+
+internal sealed partial class TargetCollaborationProbe
+{
+    object? VisibleDeclaration(Role role,string id)
+    {
+        if(functions?.Reference(id)?.Reference is not {} link||!role.Read.Contains(link.Owner)||
+           !role.Read.Contains(link.Schema)||!CanReadField(role,new(link.Owner,link.Field)))return null;
+        return link.Port!=null&&!functions.CanReadPort(link.Port,t=>McpTargetVisible(role,t))?null:link;
+    }
+
+    // Project only visible live property sites. Never include a descriptor's
+    // entire field array, object data, hidden dependencies or other drafts.
+    object? ReceiverOrigins(Role role,string id,RevisionTarget? field=null)
+    {
+        if(blueprints.FindScope(id) is not {} scope||field!=null&&field!=scope.ViewTarget||
+           scope.Observed?.NativePropertyContracts is not {} contracts||!role.Read.Contains(id)||
+           !CanReadField(role,scope.ViewTarget))return null;
+        var ports=new Dictionary<string,RuntimeObjectContracts.PropertyPort>(StringComparer.Ordinal);
+        foreach(var entry in BlueprintTree.Nodes(scope.View(journal)))
+        {
+            var node=entry.Node;
+            if(!FeatureBlueprint.IsPropertyNode(node["kind"]?.ToString())||
+               node["propertyOwner"]?.ToString() is not {} owner||node["field"]?.ToString() is not {} name||
+               node["fieldContractHash"]?.ToString() is not {} hash||
+               contracts[owner] is not System.Text.Json.Nodes.JsonObject descriptor||
+               descriptor["dependencies"]!.AsArray().Any(x=>!role.Read.Contains(x!.ToString()))||
+               !CanReadField(role,new(owner,name))||
+               RuntimeObjectContracts.ResolvePort(descriptor,owner,name,hash) is not {} port)continue;
+            ports.Add(entry.Key,port);
+        }
+        return ports.Count==0?null:ports;
+    }
+}

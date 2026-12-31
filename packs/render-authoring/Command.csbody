@@ -6,7 +6,8 @@ if(operation=="raster")
 {
     if(document.Length>699052||arguments.Length>256)throw new ArgumentException("Bounded managed PNG required");
     var proof=System.Text.Json.Nodes.JsonNode.Parse(arguments)!.AsObject();
-    if(proof.Count!=1||proof["hash"]?.GetValue<string>() is not { } hash||
+    bool measured=proof.ContainsKey("sprite")&&proof.ContainsKey("pixelsPerUnit");
+    if(proof.Count!=(measured?3:proof.ContainsKey("sprite")?2:1)||proof["hash"]?.GetValue<string>() is not { } hash||
         !System.Text.RegularExpressions.Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z"))throw new ArgumentException("Exact PNG hash required");
     byte[] bytes=Convert.FromBase64String(document);
     if(bytes.Length<45||bytes.Length>512*1024||Convert.ToBase64String(bytes)!=document||
@@ -103,6 +104,27 @@ if(operation=="raster")
         (row,prior)=(prior,row);
     }
     if(zlib.ReadByte()!=-1)throw new ArgumentException("PNG scanline budget differs");
+    if(proof.ContainsKey("sprite")){
+        // Top-left pixel crop; pivot is measured from the crop's bottom left in thousandths.
+        var rect=System.Text.Json.JsonSerializer.Deserialize<int[]>(proof["sprite"]!.ToJsonString())!;
+        if(rect.Length!=6)throw new ArgumentException("Sprite rectangle and pivot required");
+        int left=rect[0],top=rect[1],w=rect[2],h=rect[3];
+        if(w<1||h<1||left<0||top<0||left>width-w||top>height-h||
+            rect[4] is <0 or >1000||rect[5] is <0 or >1000)throw new ArgumentException("Invalid sprite crop or pivot");
+        byte[] region=new byte[w*h*4];
+        for(int y=0;y<h;y++)Buffer.BlockCopy(pixels,((top+y)*width+left)*4,region,y*w*4,w*4);
+        if(measured){
+            double ppu=proof["pixelsPerUnit"]?.GetValue<double>()??0;
+            if(!double.IsFinite(ppu)||ppu<.001||ppu>100000)throw new ArgumentException("Invalid Sprite density");
+            // Keep the pivot exact in local units. Only raster placement rounds to a pixel.
+            double unitWidth=w/ppu,unitHeight=h/ppu;
+            return System.Text.Json.JsonSerializer.Serialize(new{width=w,height=h,pixelsPerUnit=ppu,unitWidth,unitHeight,
+                pivotUnitsX=unitWidth*rect[4]/1000,pivotUnitsY=unitHeight*rect[5]/1000,
+                originX=(w*rect[4]+500)/1000,originY=(h*(1000-rect[5])+500)/1000,rgba=Convert.ToBase64String(region)});
+        }
+        return System.Text.Json.JsonSerializer.Serialize(new{width=w,height=h,
+            originX=(w*rect[4]+500)/1000,originY=(h*(1000-rect[5])+500)/1000,rgba=Convert.ToBase64String(region)});
+    }
     return System.Text.Json.JsonSerializer.Serialize(new{width,height,rgba=Convert.ToBase64String(pixels)});
 }
 if(document.Length>131072)throw new ArgumentException("Bounded render definition");var data=System.Text.Json.Nodes.JsonNode.Parse(document)!.AsObject();
@@ -123,9 +145,18 @@ var chain=new System.Collections.Generic.List<string>();for(string? id=categoryI
 var orders=new System.Collections.Generic.HashSet<int>();foreach(var layer in layers.Values)if(!orders.Add(layer["order"]!.GetValue<int>()))throw new ArgumentException("Unique resolved layer order required");var phenotype=obj["phenotype"]?.AsArray()??new System.Text.Json.Nodes.JsonArray();if(phenotype.Count>32)throw new ArgumentException("Phenotype bound");var states=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);foreach(var item in phenotype){var state=item!.AsObject();Fields(state,"id","action");if(!states.Add(ID(state["id"]))||!actions.ContainsKey(ID(state["action"])))throw new ArgumentException("Phenotype must reference available action");}
 // Optional managed-picture metadata. No filesystem, URL, decoding or
 // generation authority belongs to this pure pack.
-void Picture(System.Text.Json.Nodes.JsonNode? value)
+void Picture(System.Text.Json.Nodes.JsonNode? value,bool frameSource=false)
 {
  var picture=value?.AsObject()??throw new ArgumentException("Exact picture reference required");
+ // A track can follow a project Sprite instead of freezing a copy of its
+ // PNG or crop. Registry membership belongs to the admitting project.
+ if(frameSource&&picture.ContainsKey("sprite")){
+  Fields(picture,"sprite");
+  string target=picture["sprite"]?.GetValue<string>()??"";
+  if(target.Length>256||!System.Text.RegularExpressions.Regex.IsMatch(target,@"\A[A-Za-z_][A-Za-z0-9_.]*::[A-Za-z_][A-Za-z0-9_]*\z"))
+   throw new ArgumentException("Qualified project Sprite required");
+  return;
+ }
  Fields(picture,"id","hash");string id=picture["id"]?.GetValue<string>()??"",hash=picture["hash"]?.GetValue<string>()??"";
  if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-f0-9]{32}\z")||
     !System.Text.RegularExpressions.Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z"))throw new ArgumentException("Managed picture identity/hash required");
@@ -145,16 +176,16 @@ foreach(var entry in tracks)
  if(bound?(rig is null||resolvedAction["motion"] is null):resolvedAction["motion"] is not null)
     throw new ArgumentException("Rig-bound Actions require KeyPose tracks; independent pictures require no motion");
  var frames=track["frames"]!.AsArray();if(frames.Count<1||frames.Count>32)throw new ArgumentException("Bounded picture frames");
- var poses=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);double total=0;
+ var poses=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);decimal total=0;
  foreach(var item in frames)
  {
   var frame=item!.AsObject();Fields(frame,bound?new[]{"id","picture","keyPose"}:new[]{"id","picture","duration"});
-  if(!frameIds.Add(ID(frame["id"])))throw new ArgumentException("Unique stable picture frame ID required");Picture(frame["picture"]);
+  if(!frameIds.Add(ID(frame["id"])))throw new ArgumentException("Unique stable picture frame ID required");Picture(frame["picture"],true);
   if(bound){if(!poses.Add(ID(frame["keyPose"])))throw new ArgumentException("Unique KeyPose picture association required");}
   else
   {
-   double duration=frame["duration"]!.GetValue<double>();
-   if(!double.IsFinite(duration)||duration<.001||duration>600||(total+=duration)>3600)throw new ArgumentException("Bounded picture duration required");
+   decimal duration=frame["duration"]!.GetValue<decimal>();
+   if(duration<.001m||duration>600||(total+=duration)>3600)throw new ArgumentException("Bounded picture duration required");
   }
  }
 }
@@ -182,9 +213,14 @@ if(operation=="picture")
  else
  {
   if(args["keyPose"] is not null)throw new ArgumentException("Independent picture track has no KeyPose");
-  total=System.Linq.Enumerable.Sum(frames,f=>f!["duration"]!.GetValue<double>());at=loop?time%total:Math.Min(time,total);
-  double boundary=0;frame=frames[frames.Count-1]!;
-  foreach(var item in frames){boundary+=item!["duration"]!.GetValue<double>();if(at<boundary){frame=item;break;}}
+  // Use the authored JSON seconds through the half-open boundary test.
+  // Binary 1.4 % 1 is below .4 and would hold the old image for a tick.
+  decimal period=System.Linq.Enumerable.Sum(frames,f=>f!["duration"]!.GetValue<decimal>());
+  decimal seconds=args["time"]!.GetValue<decimal>();
+  decimal sample=loop?seconds%period:Math.Min(seconds,period);
+  decimal boundary=0;frame=frames[frames.Count-1]!;
+  foreach(var item in frames){boundary+=item!["duration"]!.GetValue<decimal>();if(sample<boundary){frame=item;break;}}
+  at=(double)sample;total=(double)period;
  }
  return new System.Text.Json.Nodes.JsonObject{["mode"]=mode,["action"]=action,["frame"]=frame["id"]!.DeepClone(),["keyPose"]=frame["keyPose"]?.DeepClone(),["picture"]=frame["picture"]!.DeepClone(),["time"]=at,["duration"]=total}.ToJsonString();
 }

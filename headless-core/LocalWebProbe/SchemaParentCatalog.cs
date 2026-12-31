@@ -177,17 +177,30 @@ internal sealed class SchemaParentCatalog
     public string? Previous(string id)=>previous.GetValueOrDefault(id);
     public string[] Choices(string id,Func<string,bool> visible)=>targets.Where(parent=>parent!=id&&!active.Contains(parent)&&visible(parent))
         .Order(StringComparer.Ordinal).Prepend("").ToArray();
+    static bool SameEffective(IReadOnlyDictionary<string,SchemaField> left,IReadOnlyDictionary<string,SchemaField> right)=>
+        left.Count==right.Count&&left.All(row=>right.TryGetValue(row.Key,out var field)&&field.Cardinality==row.Value.Cardinality&&
+            field.Kind==row.Value.Kind&&field.Type==row.Value.Type&&field.Origin==row.Value.Origin);
+    // Target-only negotiation cannot inspect a draft parent. Permit a
+    // populated ancestry proposal only when the admitted in-memory graph
+    // has at least one exact equivalent alternative. Actual selection is
+    // revalidated after grant.
+    public bool CanProposePopulated(string id)=>!HasPopulated(id)||targets.Any(parent=>
+        parent!=id&&parent!=parents[id]&&!active.Contains(parent)&&Effective(id,parent) is { } candidate&&SameEffective(Fields(id),candidate));
     public string? MigrationBlocker(RevisionTarget target,JsonElement value)
     {
         if(!IsTarget(target))return "Schema is not admitted for local contract migration";
         if(!CanEdit(target.ObjectId))return "Schema has dependent child declarations; their contracts are not covered by this migration";
-        if(HasPopulated(target.ObjectId))return "Clear confirmed optional inherited values before changing their declaring contract";
         if(value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=256} parent)
             return "Choose a valid local schema parent";
         if(parent.Length!=0&&(!targets.Contains(parent)||active.Contains(parent)))
             return "The selected parent is not an admitted reusable schema contract";
         if(Effective(target.ObjectId,parent) is not { } next)
             return "The selected parent creates a cycle or incompatible field cardinality, kind or exact type";
+        // Only a proven equivalent ancestry may retain populated values.
+        // Keeping the exact declaring origin is required, not merely a
+        // similarly named/typed field from another contract.
+        if(HasPopulated(target.ObjectId)&&!SameEffective(Fields(target.ObjectId),next))
+            return "Clear confirmed optional inherited values before changing their declaring contract";
         if(!active.Contains(target.ObjectId))return null;
         // Every existing effective field, including its declaring origin,
         // must be identical. Optional expansion is permitted only for the
@@ -216,7 +229,9 @@ internal sealed class SchemaParentCatalog
             if(IsTarget(change.Target))
             {
                 string id=change.Target.ObjectId,old=parents[id],next=change.Value.GetString()!;
-                previous[id]=old;Count(old,-1);parents[id]=next;Count(next,1);epochs[id]=checked(change.BaseVersion+1);
+                bool keepEpoch=HasPopulated(id)&&Effective(id,next) is { } candidate&&SameEffective(Fields(id),candidate);
+                previous[id]=old;Count(old,-1);parents[id]=next;Count(next,1);
+                if(!keepEpoch)epochs[id]=checked(change.BaseVersion+1);
             }
             else if(IsValue(change.Target))
             {

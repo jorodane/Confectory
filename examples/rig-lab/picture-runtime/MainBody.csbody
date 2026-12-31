@@ -15,34 +15,65 @@ if(paired&&(rig is null||motion is null))throw new InvalidOperationException("Na
 var resources=System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"web-resources.json")))!.AsObject();
 var selected=new System.Text.Json.Nodes.JsonObject();
 var refs=new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal);
+// Resolve the same project Sprite for every use. Cache by semantic ID:
+// two different crops of one immutable PNG must not alias one another.
+var sources=new System.Collections.Generic.Dictionary<string,(string Asset,int[]? Region,double? Density)>(StringComparer.Ordinal);
+string Key(System.Text.Json.Nodes.JsonNode picture)=>picture["sprite"]?.ToString()??picture["id"]!.ToString();
 void Add(System.Text.Json.Nodes.JsonNode? picture)
 {
     if(picture is null)return;
+    string key=Key(picture);
+    int[]? region=null;double? density=null;
+    if(picture["sprite"] is not null){
+        if(sources.ContainsKey(key))return;
+        var entry=System.Linq.Enumerable.Single(catalog["elements"]!.AsArray(),e=>e!["id"]!.ToString()==key)!;
+        if(!key.StartsWith("Example.RigAsset::",StringComparison.Ordinal)||
+            entry["typedDataContracts"]?["SourceImage"]?["origin"]?.ToString()!="Confectory.RenderAuthoring::Sprite")
+            throw new InvalidOperationException("Expected a linked project Sprite");
+        var data=entry["typedData"]!;
+        region=Array.ConvertAll(new[]{"X","Y","Width","Height","PivotX","PivotY"},name=>data[name]!["scalar"]!.GetValue<int>());
+        density=data["PixelsPerUnit"]?["scalar"]?.GetValue<double>();
+        picture=System.Text.Json.Nodes.JsonNode.Parse(data["SourceImage"]!["scalar"]!.GetValue<string>())!;
+    }
     string id=picture["id"]!.ToString(),hash=picture["hash"]!.ToString(),path="assets/"+id;
     if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-f0-9]{32}\z")||
         resources[path] is not System.Text.Json.Nodes.JsonObject item||item["file"]?.ToString()!=path||item["sha256"]?.ToString()!=hash||
         item["mime"]?.ToString()!="application/octet-stream")
         throw new InvalidOperationException("Exact packaged picture descriptor required");
     if(refs.TryGetValue(id,out var prior)&&prior!=hash)throw new InvalidOperationException("Conflicting picture identity");
-    refs[id]=hash;selected[path]=item.DeepClone();
+    refs[id]=hash;selected[path]=item.DeepClone();sources[key]=(id,region,density);
 }
 Add(visual["picture"]);foreach(var t in tracks)foreach(var frame in t!["frames"]!.AsArray())Add(frame!["picture"]);
 selected["index.html"]=new System.Text.Json.Nodes.JsonObject{["mime"]="text/html",["base64"]="PGh0bWw+PC9odG1sPg=="};
 string descriptor=new System.Text.Json.Nodes.JsonObject{["id"]="managed-pictures",["version"]="1",["entry"]="index.html",["endpoints"]=new System.Text.Json.Nodes.JsonArray(),
     ["resourceDirectory"]=AppContext.BaseDirectory,["resources"]=selected}.ToJsonString();
 string assetOwner=calls.OpenAssets.Invoke("picture-runtime",descriptor);
-var rasters=new System.Collections.Generic.Dictionary<string,(int Width,int Height,byte[] Pixels)>(StringComparer.Ordinal);
+var rasters=new System.Collections.Generic.Dictionary<string,(int Width,int Height,byte[] Pixels,int? OriginX,int? OriginY)>(StringComparer.Ordinal);
 try
 {
     long decodedBytes=0;
-    foreach(var item in refs)
+    foreach(var item in sources)
     {
-        var asset=calls.Resource.Invoke(assetOwner,"assets/"+item.Key);
-        if(asset[0]!="application/octet-stream"||asset[2].ToLowerInvariant()!=item.Value)throw new InvalidOperationException("Pack resource identity differs");
-        var raster=System.Text.Json.Nodes.JsonNode.Parse(calls.Render.Invoke("raster",asset[1],System.Text.Json.JsonSerializer.Serialize(new{hash=item.Value})))!;
+        var source=item.Value;
+        string hash=refs[source.Asset];
+        var asset=calls.Resource.Invoke(assetOwner,"assets/"+source.Asset);
+        if(asset[0]!="application/octet-stream"||asset[2].ToLowerInvariant()!=hash)throw new InvalidOperationException("Pack resource identity differs");
+        string proof=source.Region==null?System.Text.Json.JsonSerializer.Serialize(new{hash}):
+            source.Density is double ppu?System.Text.Json.JsonSerializer.Serialize(new{hash,sprite=source.Region,pixelsPerUnit=ppu}):
+            System.Text.Json.JsonSerializer.Serialize(new{hash,sprite=source.Region});
+        var raster=System.Text.Json.Nodes.JsonNode.Parse(calls.Render.Invoke("raster",asset[1],proof))!;
+        // This viewport is pixel-addressed. Report the local extent alongside
+        // the raster without treating display zoom as a world projection.
+        if(source.Density.HasValue){
+            Console.WriteLine("SPRITE "+System.Text.Json.JsonSerializer.Serialize(new{
+                pixelsPerUnit=raster["pixelsPerUnit"]!.GetValue<double>(),
+                unitWidth=raster["unitWidth"]!.GetValue<double>(),unitHeight=raster["unitHeight"]!.GetValue<double>(),
+                pivotUnitsX=raster["pivotUnitsX"]!.GetValue<double>(),pivotUnitsY=raster["pivotUnitsY"]!.GetValue<double>()}));
+        }
         byte[] pixels=Convert.FromBase64String(raster["rgba"]!.ToString());
         if((decodedBytes+=pixels.Length)>32*1024*1024)throw new InvalidOperationException("Bounded decoded picture cache exceeded");
-        rasters[item.Key]=(raster["width"]!.GetValue<int>(),raster["height"]!.GetValue<int>(),pixels);
+        rasters[item.Key]=(raster["width"]!.GetValue<int>(),raster["height"]!.GetValue<int>(),pixels,
+            raster["originX"]?.GetValue<int>(),raster["originY"]?.GetValue<int>());
     }
 }
 finally{if(!calls.CloseAssets.Invoke(assetOwner))throw new InvalidOperationException("Resource owner not closed");}
@@ -64,17 +95,20 @@ try
             projected=sample["projected"];
         }
         var frame=System.Text.Json.Nodes.JsonNode.Parse(calls.Render.Invoke("picture",definition,args.ToJsonString()))!;
-        var raster=rasters[frame["picture"]!["id"]!.ToString()];
+        var raster=rasters[Key(frame["picture"]!)];
         byte[] pixels=new byte[width*height*4];
         void Point(int x,int y,int rgb){if(x<0||y<0||x>=width||y>=height)return;int off=(y*width+x)*4;pixels[off]=(byte)(rgb>>16);pixels[off+1]=(byte)(rgb>>8);pixels[off+2]=(byte)rgb;pixels[off+3]=255;}
         for(int y=0;y<height;y++)for(int x=0;x<width;x++)Point(x,y,0x17212b);
         int pane=paired?width/2:width;
-        double scale=Math.Min((double)pane/raster.Width,(double)height/raster.Height);
+        double scale=raster.OriginX.HasValue?1:Math.Min((double)pane/raster.Width,(double)height/raster.Height);
         int w=Math.Max(1,(int)(raster.Width*scale)),h=Math.Max(1,(int)(raster.Height*scale));
-        for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+        int left=raster.OriginX is int ox?pane/2-ox:(pane-w)/2;
+        int top=raster.OriginY is int oy?height/2-oy:(height-h)/2;
+        for(int y=Math.Max(0,-top);y<Math.Min(h,height-top);y++)
+        for(int x=Math.Max(0,-left);x<Math.Min(w,pane-left);x++)
         {
             int src=(y*raster.Height/h*raster.Width+x*raster.Width/w)*4;
-            int dst=((y+(height-h)/2)*width+x+(pane-w)/2)*4,a=raster.Pixels[src+3];
+            int dst=((y+top)*width+x+left)*4,a=raster.Pixels[src+3];
             for(int c=0;c<3;c++)pixels[dst+c]=(byte)((raster.Pixels[src+c]*a+pixels[dst+c]*(255-a)+127)/255);
         }
         if(projected is not null)

@@ -1,0 +1,1 @@
+function Confectory.MeshBinding::BindLayer (string sourceId, string skeleton, string variantId, string variant, string document, string layerId, string sources) -> string { description "One explicitly targeted rigid layer in bind space, with its exact OBJ."; }

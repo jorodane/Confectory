@@ -42,3 +42,36 @@ Explicit QHD: `OpenQHD(frameOwner)` selects profile3, at most2560 per axis/36864
 Explicit4K: `Open4K(frameOwner)` selects profile4 with axis4096/8847360 RGBA8 pixels. ConfigureSize/RequestedSize and actual frame ACK remain required. Default/HD/FHD/QHD remain unchanged. At most45 verified parts use the existing packet/pipe/authentication limits. See `docs/V8_RUN_4K.md` and `examples/4k-output`.
 
 OpenCustom(frameOwner) explicitly enables profile5:8192 axes,8847360 pixels, same RGBA/packet/I/O bounds as4K. The complete8192-square range is outside this budget. Legacy Open/OpenHD/OpenFHD/OpenQHD/Open4K and profiles0–4 keep their contracts. Paired native/UI readers must recognize8192; old readers reject it.
+
+### Input across paint changes
+
+An interactive producer may use `PresentInteractive(owner,width,height,rgba,layoutHash)`.
+The last argument is the lowercase SHA-256 of the exact input layout. Include
+hit order, clipping, scroll offsets and any mutable routing state. Publish this
+identity with the pixels and check it again on the owner thread when consuming
+a tap. The widget sample has immutable routes and hashes its ordered UIOrder
+tree. Only paint may change while queued contacts refer to the same layout.
+
+Home keeps up to 16 previous verified pixel digests for this layout within the
+same publisher and acknowledged viewport. It invalidates them on a change of
+layout, publisher or size command. A producer without the optional identity
+retains the exact current pixel digest check. A frame receipt confirms consumption,
+including a hit-test miss. It does not prove an action fired.
+
+### Optional packed interactive frames
+
+An explicit PresentWords import is available alongside PresentInteractive.
+It takes the owner, dimensions, an int[] containing one RGBA8 word per
+pixel (red in bits 0–7, alpha in bits 24–31), the input layout hash and a
+long basis. Supply basis 0 for a full image. The caller owns the array and
+must not mutate it during the call. The surface snapshots it once, so a
+producer can immediately reuse it, even while a subscriber holds the prior
+frame. An empty array repeats only the same surface's last packed image.
+Pass its exact returned revision, dimensions and layout. Every publication
+returns a new revision. Resizing the image or changing layout needs a full
+publication. Only the surface's owner thread may use this path. A foreign
+provider without this binding keeps its string ABI. No lookup by alias alone
+selects a new pack. Timed Widget documents opt in with this additional import
+on the approved entry implementation.
+
+    import Confectory.RunSurface::PresentWords as PresentWords (string,int,int,int[],string,long) -> long;

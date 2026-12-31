@@ -59,7 +59,13 @@ The live page-size guidance also requires 16KB support for 64-bit native librari
 dotnet targets\android-export\bin\Release\net10.0\Confectory.AndroidExport.dll --inspect-package "C:\YourExport\bin\Release\net10.0-android\org.yourcompany.yourapp.aab"
 ```
 
-It lists actual arm64/x86_64 `.so` ELF LOAD alignment and RELRO-end checks; exit1 means failed/absent coverage. It explicitly does **not** claim APK ZIP alignment, 16KB device runtime, or Play acceptance. Follow Google's separate ZIP/bundletool/device checks. Actual SDK manifest target, native libraries, current upload-key registration and Play Console validation remain necessary. Upload the verified signed AAB yourself to your selected Play testing track; the workflow does not access your account or upload anything.
+Exit 1 still reports a strict raw alignment failure or absent coverage. The
+separate `androidStatic16KiBCompatible` result checks the Android LOAD and
+RELRO layout rules, including isolated RELRO segments. See the [ARM64
+layout verification](ANDROID_16KB_LAYOUT_20261212.md) for the distinction
+and the independent ZIP and device checks.
+
+Actual SDK manifest target, native libraries, current upload-key registration and Play Console validation remain necessary. Upload the verified signed AAB yourself to your selected Play testing track; the workflow does not access your account or upload anything.
 
 ## Verification and ownership ledger
 

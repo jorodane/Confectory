@@ -1,0 +1,5 @@
+implementation Confectory.MultiPlay::OpenSessionBody for Confectory.MultiPlay::OpenSession (string room,int inviteSeconds) -> string[] {
+import Confectory.MultiPlay::Listen as Listen (string,string) -> string[];
+import Confectory.MultiPlay::Policy as Policy () -> string;
+body common "OpenSession.csbody";
+}

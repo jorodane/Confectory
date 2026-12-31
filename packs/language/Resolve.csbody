@@ -1,0 +1,24 @@
+// Resolve one linked native definition. Never identify a definition by translated text.
+if(kind!="Sentence"&&kind!="Noun")throw new ArgumentException("Language kind");
+using var doc=System.Text.Json.JsonDocument.Parse(element);
+var row=doc.RootElement;
+if(row.GetProperty("kind").GetString()!="object")throw new ArgumentException("Language object");
+var data=row.GetProperty("typedData");
+var fields=row.GetProperty("typedDataContracts");
+string Get(string key){
+    var field=fields.GetProperty(key);
+    if(field.GetProperty("origin").GetString()!="Confectory.Language::"+kind||
+        field.GetProperty("kind").GetString()!="general"||field.GetProperty("type").GetString()!="string"||
+        field.GetProperty("cardinality").GetString()!="single")throw new ArgumentException("Language contract");
+    return data.GetProperty(key).GetProperty("scalar").GetString()!;
+}
+var locales=new[]{"ko","en","es","fr","de","it","pt","ru","ja","zh"};
+string preferred=Get("DefaultLocale");
+if(Array.IndexOf(locales,preferred)<0)throw new ArgumentException("Default locale");
+string request=requested.Trim().Replace('_','-').ToLowerInvariant();
+foreach(string code in System.Linq.Enumerable.Concat(new[]{request,request.Split('-')[0],preferred,"ko","en"},locales)){
+    if(Array.IndexOf(locales,code)<0)continue;
+    string value=Get(char.ToUpperInvariant(code[0])+code[1..]);
+    if(!string.IsNullOrWhiteSpace(value))return value;
+}
+return kind=="Noun"?"⟦단어 표기 없음⟧":"";

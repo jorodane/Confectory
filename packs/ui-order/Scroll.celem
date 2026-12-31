@@ -1,0 +1,3 @@
+function Confectory.UIOrder::Scroll (string frame, int x, int y, int dx, int dy, bool wheel) -> int[] {
+  provide Confectory.UIOrder::Scroll with Confectory.UIOrder::ScrollBody;
+}

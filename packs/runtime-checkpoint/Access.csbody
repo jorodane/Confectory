@@ -1,0 +1,67 @@
+// This optional runtime pack stores application-owned data, never editor
+// declarations, process handles or implicit Stage/world state.
+string root=Environment.GetEnvironmentVariable("CONFECTORY_RUNTIME_CHECKPOINT_ROOT")??"";
+string identity=Environment.GetEnvironmentVariable("CONFECTORY_RUNTIME_CHECKPOINT_ID")??"";
+bool Hex(string value)=>value.Length==64&&System.Linq.Enumerable.All(value,c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+if(!Hex(identity)||!System.IO.Path.IsPathFullyQualified(root)||!System.IO.Directory.Exists(root)||
+    System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(root))!=root)
+ throw new InvalidOperationException("Explicit host-owned runtime checkpoint storage required");
+if(!System.Text.RegularExpressions.Regex.IsMatch(slot,@"\A[a-z][a-z0-9-]{0,31}\z")||
+    string.IsNullOrWhiteSpace(contract)||contract.Length>128||System.Linq.Enumerable.Any(contract,char.IsControl))
+ throw new ArgumentException("Bounded slot and exact application data contract required");
+if(operation is not ("read" or "plan" or "write")||operation=="read"&&(expected!=""||payload!="")||
+    operation!="read"&&expected!="missing"&&!Hex(expected))
+ throw new ArgumentException("Explicit checkpoint operation and expected exact hash required");
+void NoLinks(string path)
+{
+ for(string? current=path;current is not null;current=System.IO.Path.GetDirectoryName(current))
+ {
+  var info=new System.IO.FileInfo(current);
+  if(info.LinkTarget is not null)throw new System.IO.IOException("Runtime checkpoint link refused");
+  if((System.IO.File.Exists(current)||System.IO.Directory.Exists(current))&&
+    (System.IO.File.GetAttributes(current)&System.IO.FileAttributes.ReparsePoint)!=0)
+    throw new System.IO.IOException("Runtime checkpoint reparse point refused");
+ }
+}
+string relative="slot-"+slot+".json",path=System.IO.Path.Combine(root,relative);
+NoLinks(path);
+const int limit=65536;
+string[] Read()
+{
+ NoLinks(path);
+ var snapshot=calls.Snapshot.Invoke(path,limit);
+ if(snapshot.Length!=3)throw new System.IO.InvalidDataException("Exact storage snapshot required");
+ if(snapshot[0]=="missing"&&snapshot[2]=="missing")return new[]{"missing","missing","0",""};
+ if(snapshot[0]!="exists"||!Hex(snapshot[2]))throw new System.IO.InvalidDataException("Exact checkpoint bytes required");
+ using var document=System.Text.Json.JsonDocument.Parse(snapshot[1],new System.Text.Json.JsonDocumentOptions{MaxDepth=32});
+ var row=document.RootElement;
+ if(row.ValueKind!=System.Text.Json.JsonValueKind.Object||System.Linq.Enumerable.Count(row.EnumerateObject())!=6||
+    row.GetProperty("version").GetInt32()!=1||row.GetProperty("project").GetString()!=identity||
+    row.GetProperty("slot").GetString()!=slot||row.GetProperty("contract").GetString()!=contract||
+    !row.GetProperty("generation").TryGetInt64(out long generation)||generation<1||
+    row.GetProperty("payload").ValueKind is not (System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array))
+  throw new System.IO.InvalidDataException("Runtime checkpoint identity, version or contract differs");
+ return new[]{"exists",snapshot[2],generation.ToString(System.Globalization.CultureInfo.InvariantCulture),row.GetProperty("payload").GetRawText()};
+}
+var prior=Read();
+if(operation=="read")return prior;
+if(prior[1]!=expected)return new[]{"conflict","","",""};
+if(System.Text.Encoding.UTF8.GetByteCount(payload)>32768)throw new ArgumentException("Bounded runtime checkpoint data required");
+using var data=System.Text.Json.JsonDocument.Parse(payload,new System.Text.Json.JsonDocumentOptions{MaxDepth=24});
+if(data.RootElement.ValueKind is not (System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array))
+ throw new ArgumentException("Structured application data required");
+long next=checked(long.Parse(prior[2],System.Globalization.CultureInfo.InvariantCulture)+1);
+string text=System.Text.Json.JsonSerializer.Serialize(new{version=1,project=identity,slot,contract,generation=next,payload=data.RootElement});
+if(System.Text.Encoding.UTF8.GetByteCount(text)>limit)throw new ArgumentException("Checkpoint envelope bound");
+// The caller may authorize this exact next image before publication.
+string digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+if(operation=="plan")return new[]{"planned",digest,next.ToString(System.Globalization.CultureInfo.InvariantCulture),""};
+NoLinks(path);
+var result=calls.Commit.Invoke(root,new[]{relative},new[]{expected},new[]{text});
+if(result.Length>0&&result[0]=="conflict")return new[]{"conflict","","",""};
+if(result.Length!=1||result[0]!="applied")throw new System.IO.IOException("Uncertain runtime checkpoint write result");
+var confirmed=Read();
+if(confirmed[0]!="exists"||confirmed[2]!=next.ToString(System.Globalization.CultureInfo.InvariantCulture)||
+    confirmed[1]!=digest)
+ throw new System.IO.IOException("Checkpoint confirmation differs; retain evidence");
+confirmed[0]="applied";return confirmed;

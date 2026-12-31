@@ -1,0 +1,3 @@
+implementation Confectory.MultiPlay::AdmissionBody for Confectory.MultiPlay::Admission (string server,string operation,string value) -> string {
+body common "Admission.csbody";
+}

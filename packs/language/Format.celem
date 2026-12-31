@@ -1,0 +1,3 @@
+function Confectory.Language::Format (string program,string requested,string values) -> string {
+  provide Confectory.Language::Format with Confectory.Language::FormatBody;
+}

@@ -1,0 +1,14 @@
+implementation Example.MultiPlayLab::MainBody for Example.MultiPlayLab::Main () -> int {
+import Example.MultiPlayLab::Start as Open (string,int) -> string[];
+import Confectory.MultiPlay::Admission as Admission (string,string,string) -> string;
+import Confectory.MultiPlay::Invite as Invite (string,string) -> string;
+import Confectory.MultiPlay::Revoke as Revoke (string,string) -> string;
+import Confectory.MultiPlay::Continuation as Continuation (string) -> string;
+import Confectory.MultiPlay::CloseServer as Close (string) -> void;
+import Confectory.MultiPlay::Connect as Connect (string,string) -> string;
+import Confectory.MultiPlay::Exchange as Exchange (string,string) -> string;
+import Confectory.MultiPlay::Disconnect as Disconnect (string) -> void;
+import Confectory.MultiPlay::Rebind as Rebind (string,string) -> string;
+import Confectory.MultiPlay::CheckpointCursor as Cursor (string) -> string;
+body common "MainBody.csbody";
+}

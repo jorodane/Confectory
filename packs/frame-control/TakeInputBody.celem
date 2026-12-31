@@ -1,0 +1,1 @@
+implementation Confectory.FrameControl::TakeInputBody for Confectory.FrameControl::TakeInput (string owner) -> string {body common "TakeInput.csbody";}

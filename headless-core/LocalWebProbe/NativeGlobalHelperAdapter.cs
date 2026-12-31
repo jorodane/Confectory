@@ -68,6 +68,21 @@ internal static class NativeGlobalHelperAdapter
                 Console.WriteLine("SUPERVISION_CLOSED "+sequence);Console.Out.Flush();return 0;
               }
               if(HelperHash()!=authorityHash)throw new InvalidOperationException("Helper store changed; reopen required");
+              void Prepare(){
+                if(string.IsNullOrWhiteSpace(text)||text.Length>512)throw new ArgumentException();
+                var context=Context(id,common);var history=History(id);
+                if(history.Turns.Count>=24)throw new InvalidOperationException("History capacity");
+                string request=Encode(new{kind="helper-global",helper=id,message=text,context,history=history.Turns});
+                if(request.Length>49152)throw new InvalidOperationException("Context capacity");
+                prepared=Json(Encode(new{id=Guid.NewGuid().ToString("N"),helper=id,common,request=Json(request)}));
+                helperHash=HelperHash();historyHash=history.Hash;reply="";historyStatus="";View(id,common);
+              }
+              // Ordinary Send covers the bounded private conversation only.
+              // Use exactly the same prepared identity and CAS as manual approval.
+              if(action=="send"){
+                if(common||extra!=""||other!="")throw new UnauthorizedAccessException();
+                Prepare();other=prepared!["id"]!.ToString();action="approve";
+              }
               if(action=="recruit"){
                 if(!Identity(id)||string.IsNullOrWhiteSpace(text)||string.IsNullOrWhiteSpace(extra))throw new ArgumentException();
                 var roster=Json(calls.HelperCommand.Invoke(helpers,owner,"list","{}")).AsArray();
@@ -81,13 +96,7 @@ internal static class NativeGlobalHelperAdapter
               }else if(action=="context"){
                 prepared=null;reply="";historyStatus="";View(id,common);
               }else if(action=="prepare"){
-                if(string.IsNullOrWhiteSpace(text)||text.Length>512)throw new ArgumentException();
-                var context=Context(id,common);var history=History(id);
-                if(history.Turns.Count>=24)throw new InvalidOperationException("History capacity");
-                string request=Encode(new{kind="helper-global",helper=id,message=text,context,history=history.Turns});
-                if(request.Length>49152)throw new InvalidOperationException("Context capacity");
-                prepared=Json(Encode(new{id=Guid.NewGuid().ToString("N"),helper=id,common,request=Json(request)}));
-                helperHash=HelperHash();historyHash=history.Hash;reply="";historyStatus="";View(id,common);
+                Prepare();
               }else if(action=="cancel"){
                 if(prepared?["id"]?.ToString()!=other)throw new InvalidOperationException();
                 prepared=null;reply="";historyStatus="cancelled";

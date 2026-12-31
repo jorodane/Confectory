@@ -40,12 +40,12 @@ sealed partial class Scenarios
         var(digest,_)=await tools.Inspect(source,store,scope,project);
         foreach(var (text,expected) in new[]{
             (originalManifest.Replace("../contract/pack.cpack","../../contract/pack.cpack"),"Registry escapes the approved source root"),
-            (originalManifest.Replace("target windows Confectory.Build.DotNet::Portable","target windows Confectory.Build.DotNet::Linux"),"existing .NET target mappings"),
+            (originalManifest.Replace("target windows Confectory.Build.DotNet::Portable","target windows Confectory.Build.DotNet::Linux"),"Standalone project with exact supported native target mappings required"),
             (originalManifest.Replace("registry Alt.Contract \"../contract/pack.cpack\";",""),"MISSING_NAMESPACE")})
         {
             Write(source,"app/project.cproj",text);
             var rejected=await tools.Command(tools.Dotnet,[tools.Dll,"--inspect-overlay-reconstruction",source,project,store],timeout:30,useTemp:true);
-            That(rejected.Code!=0&&rejected.Err.Contains(expected,StringComparison.Ordinal),"Wrong target/dependency refusal: "+expected);
+            That(rejected.Code!=0&&rejected.Err.Contains(expected,StringComparison.Ordinal),"Wrong target/dependency refusal: "+expected+"; actual exit "+rejected.Code+"; stderr "+rejected.Err);
         }
         Write(source,"app/project.cproj",originalManifest);
         Write(source,"contract/pack.cpack",files["contract/pack.cpack"].Replace("Alt.Contract","Alt.Imposter"));

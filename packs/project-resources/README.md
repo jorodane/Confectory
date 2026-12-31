@@ -94,3 +94,34 @@ remain unchanged; archive editing and content/current/backup stay1MiB.
 See docs/V7_RESOURCE_OFFICE_PARTS.md for exact paired-reader and lifecycle limits.
 
 Explicit accumulated imports now retain up to8MiB of original copies (64 files), while each file and selected import remain4MiB. Only an explicit import crossing4MiB promotes the same owned catalog to version2; v1 reads/writes stay unchanged, and v2 is never silently downgraded after deletion. The catalog snapshot is bounded12MiB within the unchanged16MiB atomic CommitPlan. Older readers reject v2 without rewriting it. Existing immutable import IDs/receipts, layout/content/deletion CAS and source ownership remain required.
+
+## Detached runtime references
+
+The optional `Runtime(owner,operation,payload)` provider consumes the
+exact `project-resources.json` generated alongside the existing inert
+WebUI descriptor by explicit snapshot Build/Run/export. It never opens
+the editor's resource store. `Runtime("", "open", "{}")` returns a private
+process-local owner and the captured resource revision. `load` takes
+the exact stable `id`, `hash` and native `kind` (document, image, mesh,
+file) and verifies the bounded artifact bytes. `read` takes the returned
+opaque `handle`, returning a copy as base64; `release` invalidates just
+that handle; `close` releases all of the owner's handles. `snapshot`
+returns revision and loaded count/byte size. Duplicate release or close
+returns false. Neither another owner nor a retired handle can read its
+bytes. Load rejects a wrong identity/type/hash, links or changed data.
+A display-name rename never changes the original classification.
+
+For Home Android bundles the selected ProjectPack entry assembly carries
+its own filtered index and `assets/<id>` bytes. Runtime resolves those
+logical names in that assembly alone and refuses a missing index on
+Android. No editor workspace is required. The registry is scoped to the
+binding module and its owners. This separates lookups for trusted packs
+within one app, with no OS isolation from arbitrary code in the app.
+See [Android export](../../targets/android-export/README.md) for linked types.
+
+These are typed inert resource references, not decoder/GPU handles or an
+execution grant. The original native kind classification describes the
+import metadata, not a proof that arbitrary media bytes are valid. The
+trusted authored consumer chooses the appropriate decoder. The private
+compiled artifact and same-account process remain a trust boundary, not
+a sandbox; no browser-specified root, file path or editor data is used.

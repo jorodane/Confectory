@@ -228,6 +228,26 @@ sealed partial class Scenarios
             await p.Button(created,secondN);await q.Button(created,label);await r.Confirm(created,secondN,new{node=callOne});await r.Confirm(created,label,new{constant="최종"});
             await BindingSave(p,created,"arg:"+callTwo+":ready",new{constant=false});
             await BindingSave(p,created,"$return-binding",new{node=callTwo});
+            // The document and public layout editors share operand controls.
+            // The pin remains one delta, including its nested producer.
+            var expression=new{binary=new{@operator="+",operands=new object[]{new{node=callOne},new{constant=2}}}};
+            await p.Click(Cell(callTwo)+".querySelector('[data-input-pin=n]')");
+            string target=Page.State(created,secondN);
+            await p.Wait("!"+target+".bindingForm.edit.disabled && "+target+".bindingForm.choice.value==="+J("node:"+callOne));
+            // A graph update can recycle the pin row between mouse-down and mouse-up.
+            // Observe the actual hit, then require a stable button for dispatch.
+            await p.Eval("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+            await p.PointerClick(target+".bindingForm.edit");
+            await p.PointerClick("document.getElementById('linear-expression-document')");
+            await p.Fill("document.getElementById('linear-source-document-1')","constant");
+            await p.Fill("document.getElementById('linear-value-document-1')","2");
+            await p.PointerClick("document.querySelector('dialog[data-binding-editor] > button')");
+            await p.Wait(Page.State(created,secondN)+".dirty");
+            await p.Button(created,secondN);await p.Confirm(created,secondN,expression);
+            await r.Confirm(created,secondN,expression);
+            await BindingDraft(p,created,secondN,new{constant=1});
+            await RejectSubmit(p,created,secondN,new{binary=new{@operator="+",operands=new object[]{new{node=callTwo},new{constant=2}}}},store,"Invalid field value");
+            await p.Button(created,secondN,"초안 취소");
             // A live dependent prevents deleting its producer.
             await p.Input(created,"cell:presence:"+callOne,"false");await p.Button(created,"cell:presence:"+callOne,"셀 삭제 저장");
             await p.Wait(Page.State(created,"cell:presence:"+callOne)+".state.textContent.includes('graph_dependency')");
@@ -239,13 +259,13 @@ sealed partial class Scenarios
         await using(var server=await tools.Server(source,store,digest,resume:true,trace:true))
         {
             await using var r=await Login(server,"reader");await r.Open(created);
-            await r.Confirm(created,"arg:"+callTwo+":n",new{node=callOne});await r.Confirm(created,"$return-binding",new{node=callTwo});
+            await r.Confirm(created,"arg:"+callTwo+":n",new{binary=new{@operator="+",operands=new object[]{new{node=callOne},new{constant=2}}}});await r.Confirm(created,"$return-binding",new{node=callTwo});
         }
         var receipt=await Build(store,revision,digest,"portable");
         try
         {
             string output=receipt["stdout"].S();
-            That(output.Contains("bonus=11",StringComparison.Ordinal)&&output.Contains("external:최종:False:13",StringComparison.Ordinal)&&output.Contains("compose=13",StringComparison.Ordinal),"Actual chained call output: "+output);
+            That(output.Contains("bonus=11",StringComparison.Ordinal)&&output.Contains("external:최종:False:15",StringComparison.Ordinal)&&output.Contains("compose=15",StringComparison.Ordinal),"Actual chained call output: "+output);
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}

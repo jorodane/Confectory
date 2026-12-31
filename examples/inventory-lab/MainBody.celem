@@ -1,0 +1,15 @@
+implementation Example.InventoryLab::MainBody for Example.InventoryLab::Main () -> int {
+import Confectory.Inventory::Create as CreateInventory (string[],int[]) -> string;
+import Confectory.Inventory::Apply as Apply (string,string[],int[]) -> bool;
+import Confectory.Inventory::Snapshot as Stock (string) -> string;
+import Confectory.Inventory::Close as CloseInventory (string) -> void;
+import Confectory.Harvest::Create as CreatePlant (string) -> string;
+import Confectory.Harvest::Collect as Collect (string,string) -> bool;
+import Confectory.Harvest::Step as Step (string,double) -> void;
+import Confectory.Harvest::Snapshot as PlantState (string) -> string;
+import Confectory.Harvest::Close as ClosePlant (string) -> void;
+import Confectory.Recipe::Create as CreateRecipe (string) -> string;
+import Confectory.Recipe::Craft as Craft (string,string) -> bool;
+import Confectory.Recipe::Close as CloseRecipe (string) -> void;
+body common "MainBody.csbody";
+}

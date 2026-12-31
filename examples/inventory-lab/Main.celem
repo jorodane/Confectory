@@ -1,0 +1,1 @@
+function Example.InventoryLab::Main () -> int { provide Example.InventoryLab::Main with Example.InventoryLab::MainBody; }

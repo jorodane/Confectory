@@ -6,4 +6,23 @@ element Create function "Create.celem"; element CreateBody implementation "Creat
 element Update function "Update.celem"; element UpdateBody implementation "UpdateBody.celem";
 element Compose function "Compose.celem"; element ComposeBody implementation "ComposeBody.celem";
 element Hit function "Hit.celem"; element HitBody implementation "HitBody.celem";
+element HitPath function "HitPath.celem"; element HitPathBody implementation "HitPathBody.celem";
+element PanelLayout schema "PanelLayout.celem";
+element ControlLayout schema "ControlLayout.celem";
+element Activate function "Activate.celem";
+element ScreenLayout schema "ScreenLayout.celem";
+element CanvasLayout schema "CanvasLayout.celem";
+element TextMask function "TextMask.celem"; element TextMaskBody implementation "TextMaskBody.celem";
+element AlignedTextMask function "AlignedTextMask.celem"; element AlignedTextMaskBody implementation "AlignedTextMaskBody.celem";
+element MeasureLabel function "MeasureLabel.celem"; element MeasureLabelBody implementation "MeasureLabelBody.celem";
+element EmbeddedLayout schema "EmbeddedLayout.celem";
+element ImageLayout schema "ImageLayout.celem";
+element ImageBounds function "ImageBounds.celem"; element ImageBoundsBody implementation "ImageBoundsBody.celem";
+element TextLayout schema "TextLayout.celem";
+element ButtonLayout schema "ButtonLayout.celem";
+element PressedBinding schema "PressedBinding.celem";
+element Arrange function "Arrange.celem";
+element ArrangeBody implementation "ArrangeBody.celem";
+element ArrangeScrolled function "ArrangeScrolled.celem"; element ArrangeScrolledBody implementation "ArrangeScrolledBody.celem";
+element Scroll function "Scroll.celem"; element ScrollBody implementation "ScrollBody.celem";
 }

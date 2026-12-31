@@ -7,15 +7,28 @@ public sealed partial class Builder
     public Dictionary<string, JsonObject> InformationContracts { get; } = new(StringComparer.Ordinal);
     readonly Dictionary<string, InformationStructs.Definition> informationTypes = new(StringComparer.Ordinal);
     readonly HashSet<string> informationCompiling = new(StringComparer.Ordinal);
+    readonly Dictionary<string,string[]> propertyInformation=new(StringComparer.Ordinal);
+    void PreparePropertyInformation(IEnumerable<Element> implementations)
+    {
+        propertyInformation.Clear();
+        foreach(var implementation in implementations)
+        {
+            if(!implementation.Bodies.TryGetValue(Target,out var body)&&!implementation.Bodies.TryGetValue("common",out body))continue;
+            if(body.SourceKind!="blueprint")continue;
+            string path=PackPaths.Owned(Path.GetDirectoryName(Registry.Paths[PackPaths.Namespace(body.Origin)])!,body.Path,body.Loc);
+            propertyInformation[implementation.Id]=(blueprint??=new BlueprintCompilation(Registry,Target,Tool,capturedBytes)).PropertySignatureTypes(path);
+        }
+    }
     void PrepareInformation(IEnumerable<string> functions)
     {
         InformationContracts.Clear(); informationTypes.Clear(); informationCompiling.Clear();
-        foreach (string function in functions)
-            foreach (string type in InformationStructs.SignatureTypes(Registry.Get(function, "function").Signature!))
-            {
-                foreach (var definition in InformationStructs.ResolveAll(Registry, type, function)) informationTypes.TryAdd(definition.ClrType, definition);
-                if (informationTypes.Count > 256) throw new BuildError("INFORMATION_CLR_BUDGET", "At most 256 selected information value types");
-            }
+        foreach(var (source,types) in functions.Select(function=>(function,InformationStructs.SignatureTypes(Registry.Get(function,"function").Signature!)))
+            .Concat(propertyInformation.Select(pair=>(pair.Key,pair.Value.AsEnumerable()))))
+        foreach(string type in types)
+        {
+            foreach(var definition in InformationStructs.ResolveAll(Registry,type,source))informationTypes.TryAdd(definition.ClrType,definition);
+            if(informationTypes.Count>256)throw new BuildError("INFORMATION_CLR_BUDGET","At most 256 selected information value types");
+        }
     }
     JsonObject InformationContract(string ns)
     {
@@ -35,13 +48,16 @@ public sealed partial class Builder
         string name = "Information_" + Generation.Symbol(ns);
         string key = JsonData.Digest(new object[] { ArtifactLayout, InformationStructs.Profile, Tool.Identity, ns, selected.Select(d => new[] { d.Id, d.Source }).ToArray() });
         if (references.Count > 0) key = JsonData.Digest(new object[] { key, InformationStructs.CompoundProfile, references.Select(p => new[] { p.Key, p.Value["key"]!.GetValue<string>() }).ToArray() });
-        var artifacts = cache.Get(key) ?? cache.Produce(key, work => Tool.Invoke("compile-contract", new { output = work, name,
+        if(contractCache!=cache)selectUnit?.Invoke(key);
+        var artifacts = contractCache.Get(key) ?? contractCache.Produce(key, work => Tool.Invoke("compile-contract", new { output = work, name,
             sources = selected.Select(d => WriteSource(Path.Combine(work, Generation.Symbol(InformationStructs.SourceKey(d)) + ".cs"), d.Source)).ToArray(), references = references.Values.Select(p => p["reference"]!.GetValue<string>()).ToArray() })["artifacts"]!.AsObject());
         if (!artifacts.ContainsKey("assembly") || !artifacts.ContainsKey("reference")) throw new BuildError("TOOL_PROTOCOL", "Information compilation must return assembly and reference");
         var result = JsonData.Object(artifacts); result["key"] = key; result["pack"] = ns; InformationContracts[ns] = result; return result;
         } finally { informationCompiling.Remove(ns); }
     }
-    JsonObject InformationReferences(IEnumerable<string> functions)
+    JsonObject InformationReferences(IEnumerable<string> functions)=>InformationReferencesForTypes(functions.SelectMany(id=>InformationStructs.SignatureTypes(Registry.Get(id,"function").Signature!)));
+    JsonObject PropertyInformationReferences(IEnumerable<Element> implementations)=>InformationReferencesForTypes(implementations.SelectMany(e=>propertyInformation.GetValueOrDefault(e.Id)??[]));
+    JsonObject InformationReferencesForTypes(IEnumerable<string> types)
     {
         var result = new JsonObject();
         void Add(string ns) {
@@ -51,7 +67,7 @@ public sealed partial class Builder
             // reference closure, including types used by another function.
             foreach (var dependency in informationTypes.Values.Where(d => PackPaths.Namespace(d.Id) == ns).SelectMany(d => d.Dependencies ?? [])) Add(PackPaths.Namespace(dependency.Id));
         }
-        foreach (string ns in functions.SelectMany(id => InformationStructs.SignatureTypes(Registry.Get(id, "function").Signature!)).Select(type => PackPaths.Namespace(informationTypes[type].Id)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) Add(ns);
+        foreach (string ns in types.Select(type => PackPaths.Namespace(informationTypes[type].Id)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) Add(ns);
         return result;
     }
     static IEnumerable<string> InformationFiles(IEnumerable<JsonObject> contracts, string kind) => contracts.SelectMany(contract => new[] { "informationContracts", "supportingContracts" }.SelectMany(name => (contract[name] as JsonObject ?? new()).Select(p => p.Value![kind]!.GetValue<string>()))).Distinct(StringComparer.Ordinal);

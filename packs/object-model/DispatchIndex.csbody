@@ -1,0 +1,18 @@
+if(target is not object[] {Length:3} instance||instance[0] is not "Confectory.ObjectModel.Instance/v2"||
+   instance[1] is not System.Text.Json.Nodes.JsonObject live||
+   instance[2] is not System.Collections.Generic.Dictionary<string,object>||
+   contracts==null||string.IsNullOrEmpty(owner))
+    throw new ArgumentException("Live receiver contract required");
+int selected=-1;
+var seen=new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+for(int i=0;i<contracts.Length;i++){
+    if(System.Text.Json.Nodes.JsonNode.Parse(contracts[i]) is not System.Text.Json.Nodes.JsonObject row||
+       row["schema"]?.GetValue<int>()!=1||row["kind"]?.ToString()!="object"||
+       row["id"]?.GetValue<string>() is not string id||!seen.Add(id)||
+       row["lineage"] is not System.Text.Json.Nodes.JsonArray path||path.Count is <1 or >64||
+       path[0]?.ToString()!=id||!System.Linq.Enumerable.Any(path,x=>x?.ToString()==owner))
+        throw new ArgumentException("Invalid virtual receiver set");
+    if(System.Text.Json.Nodes.JsonNode.DeepEquals(row,live))selected=i;
+}
+if(selected<0)throw new ArgumentException("Receiver is outside the linked contract");
+return selected;

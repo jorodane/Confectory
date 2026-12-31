@@ -9,6 +9,22 @@ public static class RuntimeObjectContracts
     public const string ReferenceProfile = "information-object-reference-v1";
     public static JsonObject Describe(Registry registry, string id, string? source = null) => DescribeCore(registry, id, source, false);
     public static JsonObject DescribeReference(Registry registry, string id, string? source = null) => DescribeCore(registry, id, source, true);
+    public sealed record PropertyPort(string Owner,string DeclaredOn,string Origin,string Id,string Hash,string[] Lineage);
+    // Only for descriptors already admitted by Describe / ForGraph. A field
+    // hash also matches unrelated objects sharing a schema, so require the
+    // actual nominal lineage. Never resolve declaration data as live values.
+    public static PropertyPort? ResolvePort(JsonObject descriptor,string owner,string field,string hash)
+    {
+        if(descriptor["kind"]?.ToString() is not ("object" or "concept")||
+            descriptor["lineage"] is not JsonArray path||descriptor["fields"] is not JsonArray fields)return null;
+        string[] ids=path.Select(x=>x!.GetValue<string>()).ToArray();
+        if(ids.Length==0||ids[0]!=descriptor["id"]?.ToString()||!ids.Contains(owner,StringComparer.Ordinal))return null;
+        var match=fields.SingleOrDefault(row=>row!["name"]?.ToString()==field);
+        if(match==null||match["hash"]?.ToString()!=hash||match["origin"]?.ToString() is not {} origin||
+            match["id"]?.ToString()!=origin+"/field:"+field)return null;
+        return new(ids[0],owner,origin,origin+"/field:"+field,hash,ids);
+    }
+
     static JsonObject DescribeCore(Registry registry, string id, string? source, bool reference)
     {
         var declared = registry.Get(id, source: source);

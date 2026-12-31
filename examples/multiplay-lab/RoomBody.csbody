@@ -1,0 +1,45 @@
+// The authored room owns game state, independently of editor collaboration.
+var state=AppDomain.CurrentDomain.GetData("Example.MultiPlayLab.Room."+room) as object[]??throw new InvalidOperationException("Unknown local room");
+lock(state[0])
+{
+ var positions=(System.Collections.Generic.Dictionary<string,int>)state[1];
+ var online=(System.Collections.Generic.HashSet<string>)state[2];
+ string J(object value)=>System.Text.Json.JsonSerializer.Serialize(value);
+ // Persist only authored values. Presence belongs to the current process.
+ if(operation=="snapshot"&&participant=="")
+     return J(new{version=1,step=(int)state[3],revision=(long)state[4],positions});
+ if(operation=="restore"&&participant==""&&online.Count==0&&positions.Count==0)
+ {
+     var row=System.Text.Json.Nodes.JsonNode.Parse(payload)!;
+     long number=row["revision"]!.GetValue<long>();
+     int size=(int)state[3];
+     if(number<0||row["version"]!.GetValue<int>()!=1||row["step"]!.GetValue<int>()!=size)
+         throw new System.IO.InvalidDataException();
+     var restored=new System.Collections.Generic.Dictionary<string,int>(StringComparer.Ordinal);
+     foreach(var pair in row["positions"]!.AsObject())
+     {
+         int value=pair.Value!.GetValue<int>();
+         if(string.IsNullOrWhiteSpace(pair.Key)||pair.Key.Length>64||value%size!=0)throw new System.IO.InvalidDataException();
+         restored.Add(pair.Key,value);
+     }
+     state[1]=restored;state[4]=number;
+     return "restored";
+ }
+ if(operation=="join")
+ {
+  if(!online.Add(participant))return J(new{state="refused"});
+  positions.TryAdd(participant,0);
+  return J(new{state="joined"});
+ }
+ if(operation=="leave"){online.Remove(participant);return J(new{state="left"});}
+ if(operation!="message"||!online.Contains(participant))throw new InvalidOperationException("Inactive participant");
+ var command=System.Text.Json.Nodes.JsonNode.Parse(payload)!;
+ string input=command["input"]?.ToString()??"";
+ if(input=="right")positions[participant]=checked(positions[participant]+(int)state[3]);
+ else if(input=="left")positions[participant]=checked(positions[participant]-(int)state[3]);
+ else if(input!="observe")return J(new{state="error"});
+ long revision=(long)state[4];
+ if(input=="observe")return J(new{state="active",revision,position=positions[participant],positions,online=online.Count});
+ state[4]=++revision;
+ return J(new{state="active",revision,position=positions[participant],changed=participant,online=online.Count});
+}

@@ -1,0 +1,12 @@
+{
+  "Entry": "Blank.Panel::Entry",
+  "Widget": true,
+  "Screen": "Board",
+  "State": "Points",
+  "Type": "int",
+  "Initial": 0,
+  "Buttons": [
+    {"Id":"Left","Label":"획득","Key":"Enter","Function":"Boost","Input":"amount","Expression":"amount + step","Literals":[{"Name":"step","Literal":2}]},
+    {"Id":"Right","Label":"초기화","Key":"Space","Function":"Reset","Input":"n","Expression":"n * 0"}
+  ]
+}

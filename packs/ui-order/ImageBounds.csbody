@@ -1,0 +1,17 @@
+// Use the layout's logical pixels, independent of viewport zoom. A scaled
+// rectangle can exceed the slot. The caller samples only the visible regions.
+bool Pair(int[] pair)=>pair.Length==2&&Array.TrueForAll(pair,n=>n is >=1 and <=8192);
+if(bounds.Length!=4||bounds[2] is <1 or >8192||bounds[3] is <1 or >8192||
+   !Pair(original)||!Pair(display)||!double.IsFinite(scale)||scale is <0.01 or >16)
+    throw new ArgumentException("Image layout bounds");
+double w=bounds[2],h=bounds[3];
+if(fit=="contain"){
+    double factor=Math.Min(w/original[0],h/original[1]);
+    w=original[0]*factor;h=original[1]*factor;
+}else if(fit=="fixed"){
+    w=display[0];h=display[1];
+}else if(fit!="stretch")throw new ArgumentException("Image fit");
+int Length(double n)=>Math.Clamp((int)Math.Floor(n*scale+0.5),1,fit=="fixed"?8192:8192*16);
+int width=Length(w),height=Length(h);
+return new[]{checked(bounds[0]+(int)Math.Floor((bounds[2]-width)/2.0)),
+    checked(bounds[1]+(int)Math.Floor((bounds[3]-height)/2.0)),width,height};

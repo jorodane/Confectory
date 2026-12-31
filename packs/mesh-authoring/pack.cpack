@@ -1,0 +1,11 @@
+pack Confectory.MeshAuthoring version "0.1.0" {
+standalone false;
+element Attach function "Attach.celem";
+element AttachBody implementation "AttachBody.celem";
+element PartSchema schema "PartSchema.celem";
+element PartDocument object "PartDocument.celem";
+element Plan function "Plan.celem";
+element PlanBody implementation "PlanBody.celem";
+element Assemble function "Assemble.celem";
+element AssembleBody implementation "AssembleBody.celem";
+}

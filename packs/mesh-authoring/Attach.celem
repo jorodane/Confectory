@@ -1,0 +1,4 @@
+function Confectory.MeshAuthoring::Attach (string geometry, string pose, string joint) -> string {
+description "Pose a rigid triangle OBJ attachment in joint-local coordinates using a sampled RigMotion pose. Returns world positions and indexed triangles.";
+provide Confectory.MeshAuthoring::Attach with Confectory.MeshAuthoring::AttachBody;
+}

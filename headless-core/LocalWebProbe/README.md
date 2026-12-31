@@ -4373,7 +4373,16 @@ replaced by the Main Helper; slow/unreachable alone is insufficient.
 Native Recover inherits immutable profile, retains active Worker/task/run
 and advances actual controller epoch. Stale actor/epoch is refused.
 Explicit current-controller handoff returns authority to original
-supervisor. Chief loss recovery is not implemented. ChiefJournal
+supervisor. If only the Main Helper disconnects, close that Helper channel
+and explicitly confirm the end of supervision in Home. A fresh paired
+project Helper with proposal access can request claim. The owner must
+approve the exact request. The task pack advances the controller epoch.
+The existing chief and current controller can read a restricted worklog.
+request-work highlights a remaining task for a separate owner decision.
+Neither operation applies an edit or starts a worker. Fresh execution
+and review are required. Chief-only capabilities stay with the original
+identity and are paused while a different controller supervises the work.
+Close the replacement channel before explicitly returning control. ChiefJournal
 shows actual separate directions/recovery history; the Augment
 control checks native chief-only authorization. This test surface bounds
 tasks to 32 and native storage to the existing supported private
@@ -4419,15 +4428,34 @@ Augment pack's Open/Reroll/Select/Command, with a fixed read-only
 projection of confirmed field metadata and a deterministic local
 provider. The actual planner must bind every selected workspace and
 mutation tool to the read-only adapter; all source mutators refuse.
-Three narrative cards display rarity (idea deviation, not quality),
+Three cards display rarity (idea deviation, not quality),
 risk, effort, and tags. Select creates an actual native ready Task,
 not a source change or completed implementation; repeat selection does
 not duplicate it. Skip clears current batch, reroll captures current
 scope, stale selected fields refuse selection. The private
 `supervision/augment` history reopens alongside task history.
-The cards deliberately contain no generated changes; their ordinary
-implementation and source review are future work. No external model
-or user-authored execution runs in this path.
+In a creator-enrolled project with local supervision enabled, open
+an object and start the local Helper session. On the Main Helper
+card select an open object's writable scalar and choose **범위 열기**.
+The selector is local. Only the explicitly chosen ID and field go
+to the host, which checks eligibility and reads the confirmed value.
+Draft input stays in the editor. Choose **세 카드 다시 제안** with
+an optional direction, or enter an idea and choose **내 제안 추가**.
+Custom ideas use the existing Augment journal. The panel shows the
+latest 12 active custom cards for that field and the total count.
+Skipping generated cards keeps custom ideas. Archiving a custom
+idea keeps its selected task. Select **Task 배정** to create the
+ready task and **편집기로 이동** to return to its field. This opens
+the ordinary editor with any local draft intact. Only a matching
+ready selection can be cancelled through **시작 전 배정 취소**.
+The diagnostic Start and Cancel commands cannot substitute for
+implementing a plan or cancelling its native selection.
+
+On a supported int, bool or string, the variation card shows an exact
+before/after candidate from the ordinary deterministic scalar Worker.
+The remaining cards and custom ideas are narrative only. Direction text
+is context and cannot prescribe code or authorize an edit. No external
+model or user-authored execution runs in this path.
 
 Native local acceptance sections:
 
@@ -4646,13 +4674,22 @@ existing deterministic-only supervision behavior. Participant
 sessions cannot access the private profile routes. None of this
 changes ordinary human Save or the project data journal.
 
-Focused owned-fixture acceptance, from repository root:
+Switching providers within one profile keeps the previous method,
+installation selection and unsaved fields in this browser tab. Return
+to the original provider to read its check result. After Cancel, wait
+for the owned process to exit, check **승인된 설치의 계정 없는 오프라인 확인**
+and use **연결 확인** again. A switch alone needs no settings save.
+Only the visible provider is saved. Saving or resetting clears parked
+alternatives. No permission checkbox transfers between providers.
+
+Focused owned-fixture acceptance from the repository root
 
 ```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=agent-reconnect
 dotnet run --project headless-core/NativeAcceptance -c Release -- --section=agent-connections
 ```
 
-The full NativeAcceptance command includes it. The version-only
+The full NativeAcceptance command includes both. The version-only
 executable and protocol fixture are repository-owned synthetic
 processes, not actual account/provider checks. Tests cover cancellation,
 timeout, stale revisions, offline refusal, profile persistence,
@@ -4857,16 +4894,24 @@ inherited credential environment and no actual account/network
 session. This session selects one current local mock profile;
 persistent per-Helper Agent reassignment is not yet implemented.
 
-Choose the Helper, optionally record scoped **common** memory, type
-a message, and click **대화 내용 확인**. The exact owner-private preview
-contains the message, public immutable Helper profile, only explicitly
-included common memory and completed history for that Helper, with
-an empty project identity. Common-memory inclusion is off by default.
-Cancel retains the input and does not run a provider. Approval checks
-the exact current preview identity, context and physical history
-version before running the native Agent. Only completed provider
-events become replies, and the separate native FileStream conditional
-write records the completed turn; no automatic replay on reopen.
+Choose the Helper, type a message and use **보내기** or Enter.
+A checked local mock profile authorizes the bounded conversation.
+One gesture prepares and starts the exact message with that Helper's
+immutable profile, completed conversation history and empty project
+identity. To add common memory for one message, select **이번 대화에
+공통 기억 포함**, inspect **공통 기억 포함 내용 확인** and explicitly
+approve the preview. Cancel keeps the input without dispatch.
+Both paths check the exact request identity, context and physical
+history version. Only completed provider events become replies.
+The native FileStream conditional write records the completed turn.
+Reopen never automatically replays it.
+
+With Agent profiles enabled, Home checks the selected profile and
+project binding again at dispatch. If readiness expires, the draft
+remains available. Close the session, recheck the local profile and
+reopen before sending. A profile saved on disk does not extend the
+ten-minute check across restart. Read and draft permissions for
+project tools require their own exact project and target scope.
 A failed/stale preview does not silently overwrite history. A failed
 history save is distinct from a received reply. Limits are explicit:
 32 global Helpers, 24 completed turns per Helper, bounded context and
@@ -5131,8 +5176,21 @@ revisions:
 dotnet $probe --export-local-runtime $store $revision $resourceRevision $approval portable $sourceApproval $newRuntimeDirectory
 ```
 
-The existing native .NET target compiles and links the project; no
-execution occurs at export. The output contains the app DLL,
+For a **fixed** desktop package choose **배포 → 고정형 · 통합 DLL**
+before **Export**, or use a different fresh folder with the same arguments.
+
+```powershell
+dotnet $probe --export-local-runtime-fixed $store $revision $resourceRevision $approval portable $sourceApproval $newFixedDirectory
+```
+
+Home records `fixedApplication` in the host approval. Both exports use
+the same confirmed snapshots and do not run the product. The fixed
+layout compiles the selected packs into `Confectory.App.dll` and embeds
+the confirmed public catalog. The JSON sidecar, runtime configuration
+and approved assets still ship. A compiler pinned before the fixed-link
+capability cannot issue this output. See the [deployment contract](../../docs/MOD_EXTENSION_BOUNDARY.md#desktop-deployment-layouts).
+
+The default modular output contains the app DLL,
 executable linked pack/contract DLLs, .NET 10 runtime configuration,
 unchanged native public linkage, and a SHA-256 file receipt
 (`runtime-package.json`). It is independent of the original source and
@@ -6479,3 +6537,1092 @@ nonprimitive consumer/contract shapes, provider dispatch changes,
 and groups involving arbitrary authored references remain outside
 this proof. No physical original deletion or separate persistence
 format.
+
+### Recovery: admitted pack inventory and bounded managed-pack data
+
+Home project settings show counts of the captured project declarations,
+registered packs, direct/transitive declared dependencies, and unregistered
+approved local candidates; per pack, version, captured declaration kinds,
+dependency versions, reverse declared dependencies, and enabled target
+mappings. These are admitted manifest facts, **not** an actual compilation
+plan. Explicit Build still decides the native plan. Imported manifest metadata
+is captured on accepted import/replay; settings reads do not reparse source
+manifests or load project DLLs. No host-wide filesystem enumeration occurs.
+
+A host may explicitly approve a sorted comma-separated list (one to eight)
+of already captured **direct registered non-engine dependency packs** in an
+existing integrated project. To inspect from the repository, using the usual
+source/project/new-store variables:
+
+```powershell
+$inspection = dotnet $probe --inspect-overlay-reconstruction $source $project $store --integrated --managed-packs=My.Lib,My.Shared | ConvertFrom-Json
+dotnet $probe --project-overlay-approved-test $source $project $store $inspection.approval 8765 --integrated --managed-packs=My.Lib,My.Shared
+```
+
+The exact same list is part of the approval digest and is required in the
+Home slot's optional `managedPacks` string alongside its existing manifest
+and approval. The ordinary resume command uses the immutable saved scope.
+This restores only existing directly declared int/string/bool properties
+on eligible non-inherited objects with directly declared same-pack schemas.
+Object IDs retain their owning namespaces. The root ProjectPack remains the
+default for creation; other declarations/fields, unapproved registered packs,
+direct legacy writers, inheritance and cross-pack schema changes remain
+read-only or outside this new scope. No source write or compile during ordinary
+Save. Explicit Build verifies the actual scalar token change in the isolated
+copy of the exact approved declaration. No automatic permission escalation,
+claim of global installed-pack management, or external pack download.
+
+#### Optional managed authoring upgrade
+
+The previous data-only managed scope remains unchanged. For an existing
+approved integrated project, `--managed-authoring` is a separate explicit
+approval bit (append it after `--managed-packs=...` to both inspection and
+first open; in Home set `managedAuthoring: true` with the same exact digest).
+There is no automatic upgrade of an existing data-only store.
+
+This enables existing directly owned C# bodies on supported native target
+variants and existing admitted common Blueprint code-node bodies where the
+feature and direct provider belong to the same managed pack. Native graph
+topology, contract changes, inheritance, and unapproved packs remain outside
+this scope. Body edits use the ordinary source journal and explicit Build/
+source approval; there is no compilation on Save.
+
+Category/concept creation uses the original semantic declaration transaction.
+The normal form still defaults to ProjectPack; explicitly select a managed
+pack with its own distinct captured manifest directory to create there.
+The stable qualified reservation and native filename are independently
+checked in that pack, so an equal local name in another pack is not a
+collision. The new declaration's description is editable thereafter.
+General managed cross-pack relationship editing, inheritance, new function/
+Blueprint declaration creation remain outside this increment. The bounded
+new Schema/Object and nominal declaration authoring below reuses the native
+managed manifest ownership proof.
+
+#### Atomic isolated Category/Concept transfer (recovery subset)
+
+Use the same explicit `--integrated --managed-packs=... --managed-authoring`
+approval. A freshly confirmed ProjectPack category or concept with no classification,
+inheritance or children can move to a selected managed pack in the
+closed-source/metadata proof profile. Up to sixteen exact inbound
+confirmed native `use` edges from ProjectPack may be retargeted to the
+new ID (the root has the exact admitted direct pack dependency).
+Outbound references, containment and reverse dependencies are refused.
+The local name stays the same, but the native qualified ID changes.
+In the existing Category/Concept form, choose the same name, kind,
+confirmed description (and category group), specify the alternate
+owner pack, and fill **팩 이전** with the original local name.
+This is an ordinary atomic Save with peer target-only conflict consent,
+not a separate copy operation or a direct-human Review. An existing
+destination, stale/changed description, unsupported active reference or
+unproved body/metadata refuses the operation; source and draft remain intact.
+
+After confirmation the old identity is retired and the new ID is
+registered. To reverse it, open the destination declaration and use
+its structural group preview/Undo. Only the original author and an exact
+unchanged, isolated destination under the maintained proof are eligible.
+The preview shows the two different presence values (destination removed,
+source restored) and affected native relationship targets. The exact old
+use edges are restored and the new ones retired atomically. A later destination description edit or unproved
+dependency blocks Undo, rather than dropping that value. Independent
+object edits survive. Restart reconstructs the receipts and their
+inverse eligibility from the same journal; neither source manifest is
+edited by Save. Explicit Build/Run materializes the live native
+declaration in its appropriate pack. Imported existing declarations,
+connected declaration groups beyond inbound uses, ABI migration, reverse/repeat
+transfers, and carrying later destination edits through Undo are not
+enabled. Both retired identities stay reserved.
+
+The focused native browser acceptance is:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=pack-transfer
+```
+
+Linux actual Chromium and native Build/Run were exercised; Windows
+win-x64 build evidence is distinguished from native Windows execution
+in the reconstruction roadmap.
+
+#### New managed Schema/Object, Information, Kind and Module
+
+The same explicit host `--managed-authoring` approval now also permits
+new declarations in the selected existing managed packs. The normal forms
+still default to ProjectPack. Choose the managed pack in the new schema/
+object, Kind or Information/Module form only when intentionally authoring
+there. Namespace-qualified names reserve the actual owner manifest, so
+the same local name in different packs is independent. A confirmed managed
+schema is listed with a pack-qualified key (for example
+`Integrated.Lib/Managedschema`) for creating another same-pack consumer
+or adding an eligible primitive field. Primitive pair fields are int,
+string and bool in this recovery slice; native shared consumer indexes
+apply a field addition as one confirmed transaction.
+
+Standalone Information, Kind and Module definitions use the existing
+native contract and member-identity validation. Information can grow
+under the existing dependency proof and be used by a new same-pack
+object; Kind preserves the existing stable CLR member identities;
+managed Module creation selects compatible same-pack function/provider
+contracts. The root may explicitly attach that Module through its already
+admitted dependency. The acceptance actually compiles and invokes the
+selected managed default provider, not a mock implementation. Existing
+captured managed objects retain the earlier eligible scalar data editing.
+Captured managed contract editing is limited to the additional,
+proof-based operations below. Managed new function/Blueprint declarations,
+inherited/cross-pack consumer migrations and arbitrary source reference
+retargeting are not enabled. The private Build tree receives the native registrations;
+ordinary Save continues to use confirmed deltas only.
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=managed-declarations
+```
+
+#### Captured managed native contracts
+
+For admitted existing managed packs, the native v2 Kind editor permits
+display-name and display-order changes while preserving every member ID,
+numeric reservation and generated CLR source/shape. Captured member
+addition/removal or renumbering is refused. The native flat Module editor
+permits changing a default implementation to another verified same-pack
+provider of the unchanged function contract; all known direct consumers,
+target coverage and interface shape must still validate. Imported Module
+inheritance/requirements/attachment structure edits remain disabled.
+Source reconstruction replaces only the exact parsed native member
+literal or default provider token. No physical source is edited by Save.
+
+With the additional closed-source/metadata proof, the existing schema
+field-addition form can select an eligible captured managed schema
+(`Integrated.Lib/ExternalSchema`) or unconsumed Information schema. Add an
+int, string or bool field and its initial value. All existing direct
+same-pack consumers receive that value in one confirmed revision.
+Every captured qualified schema occurrence must correspond to its
+declaration or indexed direct use, with no other generated CLR nominal
+reference. No field removal, arbitrary conversion or inherited/cross-pack
+consumer migration is allowed. Opaque source or other unproved structure changes
+close further migration (including after restart); existing values and
+confirmed earlier migrations remain intact.
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=imported-managed-contracts
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=managed-schema-migration
+```
+
+#### Explicit reusable native pack source export
+
+Use the already-approved managed editor store and exact current revision.
+If authored function or graph source changed, use the existing
+`--inspect-overlay-authored` receipt at that exact revision and the
+explicit exact source approval; use `-` only when that receipt reports no
+source approval required. Select a namespace admitted with
+`--managed-authoring` and a new, disjoint local destination directory.
+
+```powershell
+dotnet $probe --export-reusable-native-pack $store $revision $approval $sourceApprovalOrDash $managedNamespace $newDirectory
+```
+
+The result is a native source tree, not a compiled runtime or editor
+project archive. `reusable-pack.json` describes the selected pack,
+versioned dependency closure, relative manifest locations under
+`packs/<namespace>/`, exact revision and per-file SHA256/size. The CLI
+returns the receipt digest. It writes only the selected pack and exact
+non-engine native declared dependency closure, preserving original
+pack-relative paths, supported C# bodies and admitted common Blueprint
+records. It refuses ambiguous dependency versions, unsupported native
+forms, referenced managed pictures, stale/unauthorized approval and
+existing destinations. No compiler, execution, journal, unrelated source,
+DLL, unconfirmed drafts or external publishing occurs. Native declared
+source closure is not a proof of arbitrary authored C# runtime file/asset
+dependencies; those are not copied or inferred.
+
+Re-register the exported manifest paths explicitly in a separate native
+project and declare the selected pack dependency using the recorded
+version. The receiving project's existing host inspection and exact
+approval remain required. The export itself is not a new broad automatic
+import authority. The focused actual source-export/independent
+re-registration and native Build/Run test is:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=reusable-pack-export
+```
+
+### Connected contract migration: positional rename and grouped inverse
+
+In closed-source admitted stores, the existing connected-function
+contract editor now accepts either an exact type-preserving reorder or
+one positional parameter rename. A rename cannot also reorder, change
+types/modes, add/remove parameters or alter the return contract. The
+eligible unbound-origin locally owned function must have all consumers
+tracked as native call cells. Its current body must be a positively
+recognized literal return or the existing exact primitive identity /
+integer parameter-expression grammar. The native parser validates
+the new contract; token substitution is permitted only in that narrow
+grammar and the resulting expression must pass the same proof. Arbitrary
+C# sources are not rewritten.
+
+The existing proposal covers the function contract and body plus every
+tracked call marker, its named bindings and structural basis (including
+archived cells). No proposed values are sent before approval. One
+confirmed journal entry updates the contract, call signatures and
+native argument names, and the body when necessary. A binding keeps its
+original semantic target ID and current value; the graph pins use
+the updated native argument name. Native lowering checks active and
+archived variants before durable append. Source files and compiler
+are not accessed during ordinary Save. The existing **값 그룹 Undo 저장**
+operation proposes the inverse signature and remaps the current proven
+body and all current consumers, without reverting later independent
+binding values. Unknown ABI references, unproved sources or incompatible
+changes remain blocked. This is not arbitrary mixed transaction support
+or general C# refactoring. See the following section for the separate
+explicit arity/type migration forms.
+
+Focused native acceptance (actual browser, journal, restart and
+explicit Build/Run):
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=connected-contract-migration
+```
+
+### Connected parameter addition, removal and type replacement
+
+The same connected-function editor also accepts a single primitive
+by-value parameter addition, removal or same-name type replacement.
+The return type and ordering of all unchanged parameters must be
+identical. Removal and replacement require that the old parameter is
+unused in the closed literal/identity/integer-expression body; the
+body bytes are retained without guessed source rewriting or conversion.
+For addition or replacement, extend the JSON contract with **one
+explicit native binding per tracked call** (including archived cells):
+
+```json
+{
+  "parameters": [{"name":"n","type":"int"},{"name":"extra","type":"int"}],
+  "returns":"int",
+  "bindings":[
+    {"objectId":"Project.Local::Caller_Body","fieldId":"insert:result:exit:return","value":{"constant":12}},
+    {"objectId":"Project.Local::Other_Body","fieldId":"insert:after:exit:return","value":{"input":"value"}}
+  ]
+}
+```
+
+Use the actual call target IDs listed by the connected-contract editor,
+not the illustrative IDs above. Values must satisfy the existing
+native call insertion binding grammar and exact declared type in the
+particular caller/scope. No implicit defaults, coercions or guessed
+bindings: missing/duplicate/unknown sites and incompatible native
+graph lowering are rejected before durable append. To remove an unused
+parameter, submit the desired parameters/return without a bindings
+array. The existing last-group Undo generates its own inverse receipt;
+it is not a general user-supplied archived-value facility.
+
+New/retyped inputs obtain new deterministic semantic identities;
+unchanged inputs retain their IDs and confirmed values. Removed inputs
+are inactive, with their journal values retained. The exact immediate
+inverse can restore the removed identities and last confirmed values
+instead of recreating them from the original call marker. If a required
+exact archived binding is no longer available (e.g. another call was
+added after removal), the inverse refuses rather than guessing.
+Graph projection revisions remain monotonic even when edited inputs
+are removed. The affected target basis includes call markers, active
+and inverse binding dependencies and known eligible graph input guards.
+A peer's conflicting local draft may rebut; if the peer consents to a
+removal, its local draft is retained in an inactive field.
+
+### Proven schema field lifecycle, equivalent ancestry and composite declaration groups
+
+The existing object/schema creation form provides a field rename /
+inverse mode. Choose the admitted schema, enter the current name in
+field-name slot 0 and the distinct new name in slot 1, and confirm.
+The proposal contains both semantic field target names, all indexed
+consumers and the schema revision, not locally drafted values. One
+durable receipt retires the old fields, initializes/restores the new
+fields from their latest confirmed values and updates the native
+definition. The exact reverse rename restores the old field IDs using
+the latest confirmed values under the new name. Other historic
+tombstones cannot be reused as a destination. A peer may rebut; a
+consenting peer's removed field draft stays inactive and is not
+silently migrated. Removal/restore can repeat, using the latest
+archive and incrementing receipt version.
+
+This applies only to the existing closed primitive created-schema
+scope, and to captured flat primitive schemas with the complete
+direct consumer proof and parser-verified exact field/data statements:
+single-pack literal-only local projects and explicitly managed packs
+with closed source and native reference proof. Managed proof
+invalidation still prevents further changes. Captured source remains
+immutable; explicit private Build applies exact statement removals,
+additions and remaining scalar edits. Data-only live reference
+lifetime, inherited/nominal field name changes, unknown ABI metadata,
+case-only names and arbitrary code rewriting remain outside the new
+lifecycle.
+
+An active schema with confirmed optional inherited values may switch
+to a reusable parent only when the complete effective field set,
+declaring origin, cardinality, kind and type are exactly equivalent.
+The existing target-only proposal includes optional consumer fields;
+a valid equivalent switch and its inverse preserve those values and
+their existing epoch/identity. Different or disappearing contracts
+still require explicit unset before parent changes; no coercion.
+
+In the native declaration group panel, an eligible schema or function
+root may explicitly select one additional closed native root. Preview
+shows the exact combined members; confirmation writes one atomic
+revision for both disjoint groups, retaining existing separate native
+contracts and reference blockers. The original author can undo the
+complete union from its initiating root (also after restart/checkpoint).
+A partial group or individual restoration of the other root cannot
+change the retired union. This is not arbitrary dependent-group
+inference or unrestricted mixed structural/scalar edits.
+
+#### Inherited Function/Blueprint owner and Windows/Linux body lifecycle (recovery)
+
+In the integrated authored-project profile, a locally owned function may
+have an exact-signature function ancestor and a default provider with
+a multi-level native implementation ancestry for the **same function ID**.
+Admission proves the local ancestor declarations, exact named typed
+signature, common fallback, and empty initial implementation import/tool
+context; ambiguous ownership, foreign ancestry, property/async/public
+execution graphs, and multiple common graph owners in an inheritance chain
+are not generalized by this slice.
+
+Function documents show each effective variant's declaring implementation.
+Opening the variant opens the actual source owner, including the native
+common Blueprint and its nested cell sources. A descendant does not get a
+duplicate editable inherited body or a synthetic copy of a graph. The
+native compiler keeps the physical graph owner's private-cell identity
+even while invoking a selected descendant, without relaxing the existing
+explicit native context validation.
+
+For admitted Windows/Linux targets, the actual owner can add a separate
+C# specialization, including over an inherited common body. Existing
+directly declared C# specializations with proven source/statement identity
+also have a versioned include/remove/Undo control. Removing a target
+retains its latest confirmed source (and any local peer draft), disables
+its ordinary edit, and lets native nearest-ancestor target/common
+selection apply. Undo is an explicit new confirmed save of the same
+presence target: it restores the retained body, not the original source
+text. A presence proposal affects the exact body target and its version;
+an overlapping local peer draft may rebut. No proposed text is included
+in preflight. Normal Save does not read original files, invoke the builder,
+or load project DLLs. After restart the authoritative journal regenerates
+catalog variants and active/archive controls. Only explicit approved
+Build removes/adds statements in the private candidate and validates the
+actual native selection; the source project remains unchanged.
+
+Focused native regression: `dotnet run --project headless-core/NativeAcceptance -c Release -- --section=inherited-implementations`.
+The test exercises real Chromium/Edge sessions, exact source ownership,
+common and specialized results, removal and inverse, and source-offline
+restart. Target-specific **Blueprint graph** creation/removal, generalized
+foreign-pack or object/Module provider migration, arbitrary shared context
+changes, and Android/browser variant lifecycle remain separate unsupported
+areas. A win-x64 cross-build is not native Windows execution.
+
+#### Closed mixed structural retirement and native composed Views (recovery)
+
+The data-only closed project profile permits known inert local View
+presentation metadata (`editorName`, `editorWindow`, `editorMain`)
+in addition to the existing literal-only source proof. A captured
+primitive schema and its exact direct consumers can include their
+admitted local bound leaf Views in the same native declaration group.
+The reverse native declaration and manifest checks still veto incoming
+references outside the group. A later rebind outside the captured
+membership, independent retirement or an outside active View blocks
+the exact plan; no guessed dependency is silently dropped.
+
+The group preview can select up to three additional independently
+proven native schema/function bundles (four total). The originating
+root owns the exact ordered group and its inverse. All target versions
+and affected-target consent remain mandatory; no partial deletion
+or independent member Undo. A captured View's confirmed metadata and
+target survive group removal; the final private build omits its
+registration and restores its last confirmed declaration on Undo.
+Only a proven closed lifetime transaction is supported here, not
+arbitrary simultaneous field-type/ABI migrations.
+
+An authored local native View with one to eight distinct admitted leaf
+`contain view` edges, `editorName`, and `editorWindow` equal to
+`base-ui-stack` or `base-ui-grid` can be directly edited. The confirmed
+composition is one semantic journal target: title, layout and ordered
+child IDs. Child presentations borrow the existing private per-object
+draft and saved versions, including on close/reopen. A composition
+Undo restores the exact previous confirmed title/layout/child list as
+a new ordinary Save with target-only conflict negotiation. A live
+contained leaf cannot be removed independently. Confirmed containment
+and reverse navigation are updated without source rereads.
+
+A composition may declare the existing native
+`Confectory.BaseUI::Controls` Module only when the host-selected
+captured declaration matches the fixed repository Module contract.
+The explicit native Build retains that role and normal scoped provider
+resolution. Browser presentation does not execute imported providers:
+it uses the existing approved ElementView/BaseUI bundle when available,
+with canonical Universal controls and layout fallback otherwise.
+This is **not** an arbitrary Module renderer ABI, nested arbitrary
+composition, or a per-window compilation path. The optional compiled
+browser renderer requires the existing explicit bundle approval and
+WASM workload; no new SDK installation is performed by Save or open.
+
+Focused acceptance:
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=mixed-view-groups`
+and
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=composite-views`.
+
+#### Host-approved native Module composition (bounded BrowserWasm layout)
+
+A local composed View can use a separately registered, immutable layout Module
+whose native contracts are the existing `Confectory.BaseUI::Grid` and `Stack`.
+This is not an arbitrary DOM or plugin ABI. The explicitly host-selected
+`pack.cpack` must declare exactly one Module, two matching standard native
+implementations with common C# bodies and the exact BaseUI dependency. The
+renderer bundle is prepared separately from ordinary project Build and Save;
+no browser path or source submission is accepted.
+
+With the existing BrowserWasm build tool and .NET WASM workload installed:
+
+```powershell
+dotnet run --project headless-core/LocalWebProbe -c Release -- --inspect-module-renderer <host-selected-pack.cpack> <Namespace::Module>
+dotnet run --project headless-core/LocalWebProbe -c Release -- --prepare-module-renderer <host-selected-pack.cpack> <Namespace::Module> <inputDigest-from-inspect> <new-local-bundle-directory>
+$env:CONFECTORY_MODULE_RENDERER_BUNDLE = '<new-local-bundle-directory>'
+$env:CONFECTORY_MODULE_RENDERER_DIGEST = '<digest-from-prepare>'
+```
+
+Inspect the trusted source before approving its digest. This is a local
+host approval, not a sandbox for building arbitrary third-party project
+tools. Only the known native BrowserWasm target is used. The served bundle
+must match its complete receipt, the captured immutable project dependency
+bytes, and the BaseUI function signatures. The custom pack and BaseUI must
+not be enrolled in managed authoring. An absent or invalid/revoked approval
+uses the normal canonical controls and default layout without running the
+custom renderer. The opaque-origin iframe receives only mode, width and child
+count; it does not receive objects, drafts, authentication or field values.
+Layout results are validated before applying geometry. The bundle is local
+approved executable code served on loopback, not a confidentiality boundary
+for the renderer's own source or a general untrusted-code security promise.
+The supported geometry is limited to the existing Grid and Stack contracts.
+Custom DOM, arbitrary Module contracts, OS-native renderers and live-managed
+provider rebinding remain outside this path.
+
+#### Start the local project in a composed View
+
+In an approved local Home project, choose **새 네이티브 View → 합성 View**
+on the creation owner or open a registered local composition from Finder.
+Select the child Views in order. Choose **메뉴 배치** for regular openings
+and **다음 프로젝트 시작 화면** for a fresh workspace. Both use the original
+BaseUI vertical stack or grid. Choose the optional approved Module through
+the existing role selector. Save the declaration. A leaf or composition
+already designated as the starting screen must be cleared first. An
+ambiguous imported assignment leaves the default workspace in place.
+
+A fresh workspace opens a presentation instance. Restoring an existing
+personal layout, including an empty one, takes precedence. **독립 창**
+in the project menu can use the other layout concurrently. Both instances
+edit the same local object fields. The regular Save and Undo on the
+composition cover its title, layout, opening choice and ordered child IDs.
+The Module role remains a separately revisioned binding.
+
+Home and the standalone editor serve the same approved browser bundles
+over loopback. The project can separately import a native Function in
+the View's scope for explicit Build/Run. An imported composition may retain explicit
+`provide` bindings for both Grid and Stack when their IDs exactly match
+the captured immutable Module defaults. The role stays locked on such
+a declaration. A Module selection by itself leaves Function provider
+precedence unchanged. Choosing a startup View never starts that executable. A job already captured for host approval continues
+to use its captured revision even if another edit is saved during review.
+
+Run `dotnet run --project headless-core/NativeAcceptance -c Release -- --section=module-renderer`
+for the full Home check with the existing ElementView bundle variables
+set. Leave the custom Module variables unset to prepare the test pack
+from the fixture. Without the ElementView bundle variables the test
+checks the fallback and native Run only.
+
+InstantTable semantic columns match an authorized canonical schema declaration
+origin, native path and exact type contract. Two derived schemas inheriting
+the same field can share the column; unrelated matching names/types cannot.
+Legacy local table column definitions migrate only on a unique match; an
+ambiguous column remains unavailable for explicit selection. Old prepared
+fill bases are never silently rewritten.
+
+#### Related-object InstantTable and Home resources
+
+The InstantTable toolbar's **confirmed referenced object properties**
+checkbox adds one-hop singular reference columns. The reference field
+identity and target property identity define the column. The displayed
+owner is the actual current confirmed referenced object, not the
+logical row's object. Two cells referencing the same owner share the
+same canonical input, version and local draft. A cell Save or selected
+duplicate aliases commits that owner field once. A confirmed reference
+retarget updates the relationship, not the old owner's draft. Unresolved,
+unavailable or unauthorized targets have no editable projection.
+Reference arrays, recursively traversed paths and implicit ref-creation
+are outside the supported scope. The approved BrowserWasm table adapter
+receives one canonical owner/path value, with logical aliases validated
+against it; it is not a second source of state.
+
+For Home shared display metadata, the operator can add an optional
+absolute, independent private store to the existing host catalog JSON:
+
+```json
+{
+  "homeCards": "C:\\ConfectoryLocal\\HomeCards"
+}
+```
+
+The path must be separate from every selected project source, working
+store, registered pack, export and provider store. The first explicit
+card save creates the private store, not a project. Card names,
+descriptions, true PNG icons (64 KiB, max 512×512) and favorite flags are
+host-owned presentation metadata, independent of semantic project
+names and source files. The shared store is bound to the exact catalog
+identity, and refuses a mismatched/corrupt or stale revision; an existing
+catalog change needs explicit migration (not silently reset). Only
+unlocked authorized host projects may edit cards. Card refresh reads
+the shared metadata. If `homeCards` is absent, the same controls use
+personal browser-local presentation only, clearly labelled as such.
+Sorting remains personal display state and has no project revision.
+Actual native folder picker/reveal, catalog registration editing and
+manual favorite drag ordering remain outstanding.
+
+The managed resource panel's **text edit** and **restore prior text**
+are explicit resource operations. A supported current verified text
+asset (`.txt/.md/.csv/.json/.xml`, raw size up to 64 KiB) is edited in a
+private local draft, not a project declaration. UTF-8 (with/without BOM)
+and BOM-tagged UTF-16 LE/BE retain the original encoding, BOM and
+established newline convention. A restore uses the exact saved earlier
+bytes, not a normalized re-encoding. The server validates the stable
+resource UUID, resource revision, content hash and command; a failed
+stale request retains the text. The separate confirmed resource journal
+retains old content and the exact latest inverse; it does not overwrite
+the imported source or implicitly compile. Logical rename/move is
+independent. A project package exports only its selected confirmed
+resource snapshot, not a redefinition of old history. Current raw
+copy/storage caps still apply; no automatic byte GC. PDF, DOCX/XLSX,
+rich-format editing, default device I/O and arbitrary executable
+documents are not part of this recovery.
+
+### Register another local project folder in Home (host only)
+
+The existing catalog and admitted stores are not edited or moved. Close the
+old host only after preserving its local drafts; registration creates a new
+catalog directory for the expanded project list, not a new project or an
+overlay. The selected existing directory must contain its native
+`project.cproj` and supported, locally owned declared inputs.
+
+Windows PowerShell (native folder picker if SourceFolder is omitted):
+
+```powershell
+.\headless-core\Register-LocalHomeProject.ps1 -Catalog $catalog -NewStore $newStore -Id 'another' -Label 'Another project' -NewCatalogDirectory $newCatalogDirectory
+```
+
+The store and catalog output must each be fresh, disjoint directories with
+existing safe parents. Enter the displayed exact review digest. Registration
+does not open the project; launch the new catalog using
+`Start-LocalEditor.ps1 -Catalog $newCatalog -ProjectId another`.
+For Linux or an explicit Windows folder, use `-SourceFolder` with the host
+PowerShell wrapper when available, or directly use the same portable .NET CLI:
+
+```text
+dotnet LocalWebProbe.dll --inspect-home-registration CATALOG SOURCE_FOLDER NEW_STORE ID LABEL NEW_CATALOG_DIRECTORY [--frame-runtime]
+dotnet LocalWebProbe.dll --register-home-project CATALOG SOURCE_FOLDER NEW_STORE ID LABEL NEW_CATALOG_DIRECTORY EXACT_REVIEW [--frame-runtime]
+```
+
+For a game that already implements the cooperative FrameControl protocol,
+pass `-FrameRuntime` to the wrapper or append `--frame-runtime` to both CLI
+commands. This choice is bound to the registration review and defaults to
+off. It enables interactive Run for this project only. Build and Run still
+require their own explicit host approvals. See
+[the creator integration test](../NativeAcceptance/CreatorJourney.cs).
+
+The review binds the old catalog bytes, selected folder admission digest, ID,
+label and output locations; registration rechecks it before publishing
+`catalog.json`. Existing project sources, confirmed overlays and prior catalog
+remain intact. Host catalog membership changes require a host restart; no
+browser path or registration endpoint exists. Catalogs with provider/LAN
+configuration are refused by this narrow local registration flow. When the
+prior catalog has a host card ledger, the expanded catalog starts a new card
+scope (old ledger is preserved, not migrated). Native Windows FolderBrowserDialog
+must still be exercised on a real Windows host.
+
+### Confirmed resource data in explicit Build/Run
+
+The local project toolbar has a normally unchecked “확정 자료 포함” option.
+For owner-only ordinary final-pack Build/Run, checking it captures all
+confirmed managed resources at one exact resource revision, in addition to
+the declaration revision. The console review binds both the detached snapshot
+and its resource digest; approve exactly as for a normal explicit Build/Run.
+The resulting native output includes the existing `web-resources.json`
+manifest and `assets/<id>` copies (inert byte data, not executable files).
+Later resource edits cannot alter an already reviewed or built snapshot.
+Edits, Save, Undo and resource preview do not compile. This is independent
+of runtime package Export and the automatic referenced-Rig-picture path.
+No automatic arbitrary-resource code execution, browser upload of a build
+path, creator-enrolled collaboration export, context/Stage invocation or
+development-function DLL mode is enabled by this option.
+
+### Local PDF / DOCX / XLSX resource editing
+
+In a registered project's Home toolbar, open **자료**, choose a disposable
+file and select **사본 보관**. Select the managed resource (not its original).
+PDFs display the actual pinned local PDF.js canvas and page controls. For
+supported DOCX/XLSX packages, **Office 값 편집** opens the original native
+paragraph/cell value editor. **확정 저장** creates one exact resource-content
+revision; **이전 텍스트 복원** restores the prior exact resource bytes. Opening,
+typing, changing pages and cancelling the local draft do not write the
+resource. An intervening confirmed change requires reloading; a stale draft
+is not silently committed.
+
+The current managed limit is 512 KiB per raw file and 4 MiB cumulative.
+Word protected fields/complex structural edits and Excel formulas,
+protected/merged/array-formula sheets and new cell structure are not
+editable. Formula caches are invalidated and recalculation metadata is
+updated; the editor does not execute formulas. Other Office archive
+formats, active/signed/macros, external relationships and full desktop
+Office rendering fidelity are not claimed. Original file contents and
+the separate declaration revision remain unchanged.
+
+### Native runtime resource handle and local Experiment A/B
+
+When an explicit approved Build/Run or runtime Export includes managed
+resources, the native output contains the old inert `web-resources.json`
+plus `project-resources.json`. The latter binds the captured resource
+revision, stable IDs, original import kind (document/image/mesh/file),
+size and exact SHA-256. A display-name rename does not change the kind.
+An explicitly registered project may import the existing
+`Confectory.ProjectResources::Runtime(string,string,string)->string`
+provider. Open, load by ID/hash/kind, read, release and close operate
+only on the built artifact's owned bytes. See the pack README for the
+bounded payloads; the provider does not decode media or confer execution
+authority. It does not prevent retirement of an unreferenced editor
+asset merely because an earlier independent output owns its copy.
+
+For a supported registered direct typed Finder context function, open
+the ordinary object's context function input popup, fill case A, choose
+**Experiment A/B 입력**, fill case B and select **A/B 비교 실행 요청**.
+The same selected object IDs, exact function/provider/signature and both
+typed values appear in one host approval. The two calls use one explicitly
+compiled native artifact in separate new local OS processes; each output
+has its own A/B result. No comparison input is saved to the project, and
+ordinary Save has no Review. The existing direct by-value context
+contract applies. Consecutive explicit A/B requests in the same Home
+session reuse an exact approved compiled artifact when the confirmed
+revision, selected function/provider/objects, target and source approval
+are unchanged. Every new pair requires host approval and runs in fresh
+processes. Independent full game sessions, arbitrary source input and
+nonlocal/creator-enrolled comparison access are not added by this bounded
+local feature.
+
+The optional authored `examples/physics-lab/experiment` demonstrates a
+different kind of experiment: two independent native Physics2D worlds
+with confirmed schema-backed CaseA/CaseB gravity/placement/radius/
+restitution and synchronized logical frame control through the existing
+RunSurface pack. It is a real native sample, not an editor physics
+implementation or multiplayer. Select a disposable dependency-contained
+copy with host FrameRuntime enabled, edit the two scene objects,
+explicitly Build/Run and use Pause/Step/Resume. A running revision is
+isolated from subsequent editor Save.
+
+For a detached placement experiment, the host may additionally opt in
+with a project entry's `experiment` settings. For the disposable sample
+above, the settings are:
+
+```json
+{
+  "objects": ["Example.PhysicsExperiment::CaseA", "Example.PhysicsExperiment::CaseB"],
+  "fields": ["Gravity", "InitialX", "InitialY", "Radius", "Restitution"],
+  "xField": "InitialX", "yField": "InitialY",
+  "minX": 0.6, "maxX": 5.4, "minY": 1, "maxY": 3,
+  "keys": ["ArrowLeft", "ArrowRight"]
+}
+```
+
+The host explicitly selects and approves the source copy and native
+FrameRuntime; `runtimeExportRoot` must also be configured to export.
+Open the Home scene experiment panel, select the object for A/B, drag
+placement or edit local typed values, add logical input frames, set the
+bounded frame count and request Run. Approval covers the complete
+normalized plan and exact confirmed revision. A plan JSON can be saved
+locally and reopened only against its matching admitted basis. Export
+produces the actual native runtime plus exact hashed plan; it does not
+modify the project's confirmed data. The sample's input sequence is
+predeclared logical input, not unrestricted live keyboard capture. The
+source consumer chooses which object/values/keys are meaningful; the core
+does not infer a game, arbitrary dependency closure or physics behavior.
+Use `dotnet run --project headless-core/NativeAcceptance -c Release -- --section=scene-experiment`
+for the complete disposable browser exercise.
+
+Successive scene Runs on the exact same approved source revision, target
+and resource basis use the same validated private native artifact; the
+new plan is attached to a fresh runtime copy. No compiler runs for such a
+reuse. A changed or incomplete artifact is refused. Export is a separately
+approved cold native Build/export. Reuse is scoped to the current Home
+session, not a permanent artifact service.
+
+The scene Run includes a separate **A+B 공유 입력** panel when the actual
+native runtime enables logical input. Focus that panel and press an
+allowed key (or click its button). While paused, the key waits for the
+next actual Step; both independent worlds consume it in that frame.
+One pending input at a time is bounded and sequence checked; no global
+key capture or automatic replay. Saved scene plans contain their
+predeclared input list, not an automatic recording of live key pulses.
+
+Set host-confirmed `experiment.collectDependencies:true` only when the
+configured scene objects are independent optional local manifest
+`always` roots. The native Planner omits the unselected optional roots,
+retaining all other explicit roots and reachable dependencies. The
+selected root set is in the exact Run approval and artifact reuse key.
+This does not infer arbitrary authored C# references; a host must verify
+the optional-root semantics before enabling it.
+
+#### Host-approved native source package and empty managed pack
+
+Prepared local launch catalogs now keep `sourceExportRoot` separate from
+runtime `runtimeExportRoot`, source, store and resource/checkpoint
+locations. **소스 패키지 내보내기** makes an owner-only Home job:
+the exact confirmed project revision and asset revision are approved in
+the host console, copied into an independent source-only native package,
+and confirmed by the child receipt (`compiled=false`, exact resource
+digest). No ordinary Save starts this job. Catalogs without a configured
+source root do not expose the button. Restoring explicitly uses a fresh
+directory and exact receipt digest; see the [launcher commands](../README.md#source-packages-fresh-reusable-packs-and-uiorder-hierarchy).
+The host may choose one qualified, new, non-engine empty managed pack at
+new-project preparation or in a **fresh restored copy**. This is not a
+live rewrite of an existing admitted source tree or history, and does
+not grant permission to previously registered external packs.
+
+#### Live native empty managed pack registration
+
+For the explicitly admitted local owner (non-enrolled Home), the Packs
+panel shows the exact `inspect-managed-pack SLOT NAMESPACE REVISION`
+command. The host console produces an exact single-use approval bound to
+the slot, namespace and confirmed revision. `approve-managed-pack`
+commits a single canonical owner record under the host-only project
+target. It carries no browser-selected path, source or executable.
+Duplicate/stale or browser-forged scope cannot grant a pack. The existing
+journal and checkpoint replay rebuild ownership, reservation indexes and
+the native typed registry before dependent declaration edits. In the
+case of a durable-write/projection failure, an uncertain result requires
+restart and confirmed-history inspection rather than reporting a
+rejected no-op.
+
+The confirmed owner list is applied in-place to available declaration
+forms without submitting or replacing local drafts. Explicit Build and
+native source/reusable export reconstruct the manifest in the isolated
+source tree, before materializing the declarations owned by it. Ordinary
+registration, data/body edits, and confirmation never compile or write
+original source. Function ownership covers fixed primitive unbound C# and native
+Blueprint creation under the explicitly selected owner. The ordinary
+form continues to default to ProjectPack. Existing immutable imported-pack
+registration/revocation and source package restore retain their
+independent trust boundary. See the exact current managed authoring
+profile below.
+
+
+#### Managed native target graphs, additional providers and shared calls
+
+A fresh explicit `--integrated --managed-packs=... --managed-authoring`
+approval admits eligible same-owner inherited native implementations
+through the existing ancestry proof as well as direct native bodies.
+Previously confirmed narrower approvals replay without upgrading their
+authority. Original pack files remain read-only.
+
+For a newly authored managed primitive function with a common native
+C# or Blueprint body and a public default, its implementation document
+offers **Windows/Linux Blueprint** when the approved target exists and
+the native slot is vacant. Enter the initial return-cell source and
+Save; this registers the actual native target graph, not a second function.
+Open its independent target scope to edit cells and connections. The
+presence toggle removes the complete target declaration from explicit
+Build; the retained scope is read-only except for restoring presence.
+Undo restores the last confirmed node bodies and structure, not the
+initial template. A C# body and a graph cannot claim the same target.
+Canonical native calls in such newly authored graph variants contribute
+a checked union of imports with the active common Blueprint. Captured
+multi-variant implementations with unproved shared imports remain
+restricted; arbitrary cross-owner inheritance is not admitted.
+
+An explicitly created managed Module-scoped primitive function can
+receive another same-owner C# provider through its function document's
+additional provider form. Enter the new provider name and common body.
+This creates only the implementation, preserving the existing exact
+function ID and signature without a public default. Use the normal
+Module default or object override editor to choose the confirmed provider.
+Eligible Windows/Linux C# specialization uses the original exact target
+contract. Provider deletion and arbitrary captured provider contract
+authoring are not extended by this operation.
+
+For newly authored, unbound managed C# functions whose complete native
+call sites and authored bodies satisfy the existing closed-contract
+proof, the function document exposes the connected contract editor.
+Confirmed native root and managed calls, including retained inactive
+new target graph calls, migrate exact named bindings in one receipt.
+Existing code-body analysis and explicit added-argument requirements
+remain in force. A function with any confirmed target specialization
+(including retained, removed bodies) is not eligible for this
+migration. Do not infer arbitrary C# or external ABI references.
+
+These are ordinary human Saves: only target IDs/version metadata in
+pre-approval notices, local draft conflict decisions, no self Review,
+no original source read or compiler during Save. Explicit Build
+reconstructs the exact selected target from confirmed receipts.
+The focused native C# runner can exercise:
+
+```powershell
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=managed-target-graph-creation
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=managed-additional-provider
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=managed-inherited-implementations
+dotnet run --project headless-core/NativeAcceptance -c Release -- --section=managed-shared-calls
+```
+
+#### Restored Home search, icon and listing/background lifecycle
+
+The authenticated catalog's effective card title and description can
+be searched locally, case-insensitively, in both available and recent
+cards. The query is a browser-local presentation preference; no
+request, source scan, listing modification or project Save is performed
+by searching. Clearing it restores the same approved catalog.
+
+Card settings retain existing exact small PNG receipts and additionally
+accept the original symbol/emoji or local PNG/JPEG/WebP icon selection.
+Larger/other admitted raster selections are decoded in the browser and
+normalized to the original 128x128 static WebP profile, which the host
+validates with the existing native RasterIcon contract. Icons are not
+remote URLs or source paths. A single Unicode grapheme uses the native
+glyph constraints. The explicit card Save and stale/duplicate revision
+protocol remain separate from project data. The project header shows
+the effective confirmed card label and icon.
+
+**프로젝트 숨기기** returns to Home without closing the editor, its local
+drafts or ongoing jobs. The hidden-project list refers to the same live
+editor instances; it is not a server-side panel-open registry. Explicit
+close still uses the established draft and job checks. Independently,
+the confirmed **목록에서 제외** action changes only the card listing
+projection, with a separate explicit confirmation and a reversible
+listing restore. For durable host cards this uses the same exact
+card revision; without configured host cards it is private browser
+presentation state. Neither action deletes project files, removes the
+host approval or terminates an existing session. Uncreated template
+slots and locked projects cannot be excluded through the host card API.
+This intentionally does not unregister an approved source path.
+
+#### Optional rigid mesh and picture authoring in Home
+
+The supported [RigMotion](../../packs/rig-motion/README.md) and
+[RenderAuthoring](../../packs/render-authoring/README.md) pair still
+works on its own. Finished PNGs can enter the picture editor without
+a Rig. For rigid parts, the host's approved project must also register
+the immutable [MeshAuthoring pack](../../packs/mesh-authoring/README.md)
+and declare a direct dependency on version `0.1.0`. The host compares
+the native declarations and implementation bytes at admission. An
+editable provider, a different binding or missing pack does not enable
+the tool. Use an owner session in local project Home.
+
+1. In **프로젝트 자료**, choose the joint-local triangle OBJ and press
+   **사본 보관**. The authoring subset accepts UTF-8 files up to 128 KiB
+   with positions, triangles and comments. Other managed formats remain
+   available as ordinary resources.
+2. Open the Rig document. Expand **선택형 Mesh · 관절에 부착** under a
+   front or side view. Click **확정 OBJ 목록** and choose the part and
+   joint. Click **확정 미리보기**, then choose an Action, scrub or play.
+   Each view has its own selection, time, camera and display mode. The
+   controls read confirmed versions only. Refresh the list if the Rig
+   changes. The selection lives in the local presentation.
+3. Stop at a frame. **현재 포즈 맞춤** reframes the view if motion went
+   outside its initial bounds. Compare the solid mesh, wireframe, bones,
+   and combined overlay. **2D PNG 사본 준비** uses only the solid surface
+   over transparent pixels at 320 by 220. An empty or clipped projection
+   cannot be baked. **3D OBJ 사본 준비** uses the same sample's world
+   positions and original triangle order independently of the camera.
+4. Inspect the staged filename in the resource panel, then choose
+   **사본 보관** or cancel. No preview or staging writes project data.
+   A pending resource operation takes priority. Use the existing Render
+   document's confirmed PNG list to assign the copy to a still or a
+   KeyPose track and Save. Each output is a new independent asset.
+   The source OBJ is not a dependency of the finished PNG.
+5. Explicit Run still needs approval. The existing picture-only snapshot
+   path takes referenced pictures. A project that needs the original mesh
+   can explicitly include managed resources and call ProjectResources
+   and MeshAuthoring in its own runtime implementation. Including all
+   resources also includes any other managed assets.
+
+The native end-to-end case is
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=rig-mesh-attachment`.
+It uses a disposable real-format project, a locally created tetrahedral
+part, and the existing rig-lab hierarchy. No account or model is involved.
+
+### Persistent Part hierarchy
+
+The [PartDocument example](../../packs/mesh-authoring/README.md#named-parts-and-part-layers)
+adds one optional object to the approved native Rig and Render project.
+Its initial parts list must be empty and the Rig ID must match. Bind the
+managed resources after opening the project. The earlier attachment-only
+pack still supports the temporary front and side attachment tools.
+
+1. Open the Part object as the local Home owner. Choose **확정 OBJ와
+   관절 목록** after the OBJ copies are confirmed.
+2. Choose **새 Part**, give it a name, set its parent or **최상위**,
+   select a joint and OBJ, and press **Part 추가**. To add a child,
+   choose **새 Part** again and select its parent. The tree lists
+   descendants below their parents. **이름·상위 변경** edits this tree.
+   A parent with children cannot be removed.
+3. Select a Part and layer. Use **관절·외형 교체** to swap equipment or
+   bind it to a different joint. **레이어 추가** gives the same Part
+   another independently bound appearance. These buttons change the
+   browser draft. Ordinary Save confirms the whole document as one
+   target. It checks hierarchy, joints, managed IDs, hashes and geometry.
+   A referenced OBJ cannot be retired. A Rig edit that removes a bound
+   joint is rejected. No joint or equipment binding is guessed.
+4. Choose an Action and time and press **확정 포즈 · 세 방향과 3D**.
+   The latest confirmed document supplies three 320 × 220 projections
+   and one combined world-space mesh. A pending Part edit stays local.
+   Click one PNG or OBJ button and inspect the proposed resource copy.
+   Confirm or cancel it before staging another. A finished PNG can go
+   directly into the existing picture workflow.
+5. For an independent runtime using the original OBJ data, include
+   managed resources explicitly and approve the Build/Run. The executable
+   uses ProjectResources to load the referenced copies and calls the
+   same pack's Assemble Function with the chosen RigMotion sample.
+
+Run the disposable Home workflow from the repository root with
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=rig-part-hierarchy`.
+
+### Promote a computed frame and prepare a Motion sequence
+
+Use an editable **Rig** document. Choose the front or side preview, an
+Action and an interior time. Stop playback and sample again if necessary.
+Select the corresponding view beside **중간 프레임을 키로**, enter a new
+KeyPose ID and press the button. The selected key now carries all joint
+local transforms from the displayed native sample. Edit its transforms
+in the same controls as any other key.
+
+The editor subdivides the existing AnimationDelta using elapsed seconds
+and the original cubic timing curve. It checks the split against the
+native eased fraction. It rejects duplicate IDs, endpoints, intervals
+under one millisecond, unsupported curve splits, stale Rig versions,
+and motions with an exact KeyPose picture track that would need an
+additional picture. It does not infer a replacement image. A pending
+Rig draft must be saved or cancelled first.
+
+* Promotion edits the local draft. Use ordinary Save to make the new
+  key and both adjacent deltas a single confirmed Rig change. Preview
+  continues to use the confirmed document.
+* **직전 Rig 변경 되돌리기** stages the previous whole Rig document from
+  the retained confirmed history. Inspect it and Save to confirm the
+  inverse, or discard the draft. This requires current read and write
+  permission, a matching current version and an isolated Rig change.
+  Repeating it after saving the inverse stages the other version.
+
+For an approved Part hierarchy, open its editor, load the OBJ and joint
+list, and select an Action. Enter two to six increasing times in seconds,
+for example `0, 0.35, 0.5, 1`, and select **확정 프레임 묶음과 3D**.
+The frame list is local. If the revision changes between samples or a
+time falls outside the motion, the editor discards the entire result.
+
+Each orthographic view fits the complete sequence once. Its transparent
+PNG strip contains 320 × 220 frames in time order, left to right.
+**3D 재생** displays the corresponding world meshes at their selected
+time offsets. Pause, scrub or rotate the view. Camera rotation changes
+the projection only. A strip or the current static OBJ can be staged
+for explicit resource confirmation. The strip contains pixels only.
+Timing remains in the Motion and the chosen sample list. No external
+animation container, custom clip format or new runtime loader is used.
+Finished pictures still work directly without a Rig.
+
+### Local project Helper cards and project chat
+
+Use an enrolled project with the existing creator proof and explicit
+`localSupervision` setting. Start the local Helper session. In the Helper
+panel, hover a Helper and hover or focus a dot on the profile. A queued
+assignment, running Worker and result awaiting verification use distinct
+states. On a supervisor handoff the current controller has the dot. The
+detail retains the original team. A disconnected team is marked as such.
+Completed, cancelled and interrupted records stay in task history.
+
+Choose a listed location to open the owner's existing field editor. This
+uses the current authorized catalog and the same local drafts, including
+parked edits. A recommendation and an open panel confer no assignment.
+For a compound task, dependency entries are informational. For an actual
+proposal choose **이 작업의 변경 검토** to inspect the result. This only
+opens Review. Existing owner approval, peer conflict checks and confirmed
+Save rules still apply. Direct human Save has no Worker review step.
+
+In project chat the scope note distinguishes the host archive from
+messages received during this connection. A full guest can see new
+messages and download attachments from that session. Changing roles,
+reconnecting or rejoining starts a fresh chat view. A scoped observer
+has no project chat. No Helper profile or task stream is sent to guests.
+This workflow uses the deterministic local provider only.
+
+#### Main Helper · Augment decisions
+
+In an explicitly enabled local project open the confirmed property scope
+and reroll. Enter a reason on a card to **보류**, **기각** or **대체**.
+For replacement, choose the other current proposal first. Assign the
+alternative separately if desired. A held proposal stays selectable
+while current. New rerolls still supersede the previous generated batch.
+Use the individual ready Task's reason field and **시작 전 배정 취소**
+to withdraw its assignment. Neither archive nor replacement cancels
+any existing Task. Staged or implemented work requires its ordinary
+review and impact workflow.
+
+Expand **이 속성의 방향과 결정 이력** for six decisions at a time.
+Older decisions and the latest page are available after reopening the same
+project and property. Only reasons deliberately submitted with that action
+are recorded. The panel reports the native verified implementation tags.
+Narrative ideas cannot earn implementation tags. Assignment alone also
+leaves the tags empty. No YogiBox, chat or automatic collection
+is needed to record a decision.
+
+#### Verify a local Augment implementation
+
+1. Select a confirmed scalar in **범위 열기**. Choose **세 카드 다시 제안**.
+   Check the exact value change on the variation and choose **Task 배정**.
+2. On that same Task choose **로컬 Worker 변경안 만들기** and **로컬 결과 받기**.
+   Use **상태 갱신** if the local fixture is still running.
+3. Choose **변경 검토 / 확정 내역 확인**. Review the actual Worker result.
+   Approval goes through the normal local and peer draft checks. A
+   refusal leaves the proposal unconfirmed. No change is made to
+   unrelated documents. Direct human Save remains direct.
+4. After approval and confirmation choose **변경 검토 / 확정 내역 확인**
+   again to read the confirmed revision. Choose **구현 검증**.
+   The Main Helper must still have this scope open. The existing receipt,
+   Worker identity and field version must match. This verifies just the
+   claimed scalar change, without running project code or certifying a
+   narrative goal. **검증 기록 다시 연결** retries a missing history record
+   for a completed Task without dispatching or saving again.
+5. Open **이 속성의 방향과 결정 이력**. A verified entry records the
+   confirmed revision. Later edits to that field invalidate the displayed
+   build tags. Even changing the value back does not restore the old
+   receipt. The earlier decision stays in the same history.
+
+The targeted browser check is
+`dotnet run --project headless-core/NativeAcceptance -c Release -- --section=worker-scalar-proposal`.
+
+#### Verify one assigned Blueprint cell locally
+
+Use the enrolled owner's existing Main Helper session with local supervision.
+The deterministic provider can propose a one-step increment for a registered,
+owned, synchronous common code cell whose signature is `() -> int` and whose
+body is one supported integer literal return. The integer must fit before
+and after the increment. No account or network provider is needed.
+
+1. Open its Blueprint, select the cell in the scope picker and choose
+   **확정 셀 확인**. Check the intent and signature, enter a reason and
+   choose **이 셀만 Task 배정**. This creates a ready Task with no body.
+   You can still cancel before dispatch.
+2. On that Task choose **이 셀 확정 본문만 허용 · 로컬 Worker 정수 상수 +1 제안**.
+   This separately authorizes the local recipe for the exact source version
+   and definition. Choose **로컬 결과 받기** and **상태 갱신** as needed.
+3. Choose **변경 검토 / 확정 내역 확인**. Compare both values for the
+   named cell before approving. Peer conflicts use normal collaboration.
+   A rebuttal retains the proposed edit for retry. Existing local changes
+   are never replaced by the review. Human edits still save directly.
+4. Once confirmed, reopen the receipt on the same Task. Choose
+   **확정 셀 독립 컴파일 요청**. Inspect the Home console approval including
+   the task, implementation, cell, hashes and revision. Use its exact
+   approval command to compile that cell on the portable target.
+   This does not run the project. If the project advances or the host is
+   restarted before acceptance, request a fresh check. An edited cell
+   or changed contract requires a new inspection and assignment.
+5. After success, check the goal and choose **컴파일 확인 및 목표 달성 승인**
+   to finish that same Task. The compiler evidence remains in WorkerTasks.
+   Use the separate approved Run action for a behavioral test.
+
+The bounded fixture cannot propose arbitrary C#, edits to other cells,
+graph changes, generated nodes, target-specific or asynchronous bodies.
+The general Worker Start action still cannot dispatch a node Task.

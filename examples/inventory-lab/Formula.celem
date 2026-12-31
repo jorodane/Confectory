@@ -1,0 +1,4 @@
+object Example.InventoryLab::Formula {
+use schema Example.InventoryLab::Settings;
+data Amount = 2;
+}

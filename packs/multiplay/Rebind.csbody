@@ -1,0 +1,15 @@
+var saved=System.Text.Json.Nodes.JsonNode.Parse(continuation)!;
+var current=System.Text.Json.Nodes.JsonNode.Parse(route)!;
+string pin=saved["pin"]!.GetValue<string>(),scope=saved["scope"]!.GetValue<string>();
+string address=saved["host"]!.GetValue<string>();
+if(pin.Length!=64||scope.Length!=64||saved["kind"]?.ToString()!="resume"||
+   !saved["proof"]!.GetValue<string>().StartsWith((address=="127.0.0.1"?"tls1.":"tls2."+address+".")+pin+"."+scope+".",StringComparison.Ordinal)||
+   current["host"]?.ToString()!=address||
+   current["pin"]?.ToString()!=pin||current["scope"]?.ToString()!=scope)
+    throw new ArgumentException("Expected a continuation and matching durable route.");
+int port=current["port"]!.GetValue<int>();
+string room=current["room"]!.GetValue<string>();
+if(port<1||port>65535||!Guid.TryParseExact(room,"N",out _))throw new ArgumentException("Invalid loopback route");
+saved["room"]=room;
+saved["port"]=port;
+return saved.ToJsonString();

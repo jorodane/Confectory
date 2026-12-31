@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace Confectory.Core;
 
 // Build-scoped, immutable observations. This never edits graph/node/legacy sources.
-internal sealed class BlueprintCompilation(Registry registry, string target, TargetTool tool)
+internal sealed class BlueprintCompilation(Registry registry, string target, TargetTool tool, Func<string,byte[]>? capturedBytes=null)
 {
     private readonly Dictionary<string, string> nodeOwners = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> observations = new(StringComparer.Ordinal);
@@ -20,7 +20,7 @@ internal sealed class BlueprintCompilation(Registry registry, string target, Tar
     private string Read(string path)
     {
         byte[] bytes;
-        try { bytes = File.ReadAllBytes(path); }
+        try { bytes = capturedBytes?.Invoke(path)??File.ReadAllBytes(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { throw new BuildError("BLUEPRINT_SOURCE_READ", ex.Message, new(path)); }
         string hash = JsonData.HashBytes(bytes);
@@ -41,6 +41,19 @@ internal sealed class BlueprintCompilation(Registry registry, string target, Tar
         if (current.Kind != "function" || current.Id != id || FeatureBlueprint.ContractHash(current) != FeatureBlueprint.ContractHash(known))
             throw new BuildError("BLUEPRINT_SOURCE_CHANGED", "Function contract changed after planning", new(path));
         return source;
+    }
+
+    // Selected native property cells may introduce CLR value types
+    // absent from the public function signature. Observe the same graph
+    // bytes that Assemble will verify, not a separate source inventory.
+    public string[] PropertySignatureTypes(string path)
+    {
+        var graph=JsonNode.Parse(Read(path))?.AsObject()??throw new BuildError("BLUEPRINT_GRAPH","Graph object required",new(path));
+        return BlueprintTree.Nodes(graph).Where(entry=>FeatureBlueprint.IsPropertyNode(entry.Node["kind"]?.ToString()))
+            .SelectMany(entry=>InformationStructs.SignatureTypes(
+                System.Text.Json.JsonSerializer.Deserialize<FunctionSignature>(entry.Node["signature"],JsonData.Options)
+                ??throw new BuildError("BLUEPRINT_GRAPH","Property node signature required",new(path))))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     }
 
     public string Assemble(Element implementation, Body body, string path, string? nodeId = null)
@@ -66,6 +79,28 @@ internal sealed class BlueprintCompilation(Registry registry, string target, Tar
         var graph = JsonNode.Parse(Read(path))?.AsObject() ?? throw new BuildError("BLUEPRINT_GRAPH", "Graph object required", new(path));
         string requestedProfile=graph["profile"]?.GetValue<string>()??"";
         if(tool.Info["blueprintProfile"]?.ToString()!=requestedProfile&&!(tool.Info["blueprintProfiles"] is JsonArray profiles&&profiles.Any(p=>p?.ToString()==requestedProfile)))throw new BuildError("BLUEPRINT_TARGET_UNSUPPORTED","Selected compiler does not validate this Blueprint profile",body.Loc);
+        if(requestedProfile==VirtualCall.FrameProfile){
+            if(nodeId!=null)throw new BuildError("FRAME_DISPATCH_NODE","Dispatch rows are scoped calls, not editable node sources",body.Loc);
+            var observed=new HashSet<string>(StringComparer.Ordinal);
+            var site=VirtualCall.VerifyFrame(registry,implementation,graph,id=>{
+                if(!observed.Add(id))return true;
+                var known=registry.Get(id);
+                var parsed=new Parser(Read(known.Loc.File),known.Loc.File).ParseElement();
+                if(JsonData.Digest(parsed)!=JsonData.Digest(known))
+                    throw new BuildError("BLUEPRINT_SOURCE_CHANGED","Dispatch dependency changed after selection",known.Loc);
+                return true;
+            });
+            string Relative(string file)=>Path.GetRelativePath(Path.GetDirectoryName(registry.ProjectPath)!,file).Replace('\\','/');
+            Receipts[implementation.Id]=System.Text.Json.JsonSerializer.SerializeToNode(new{
+                state="source-assembled",profile=requestedProfile,feature=implementation.Function,target,
+                compilerIdentity=tool.Identity,graphMap=new{path=Relative(path),sha256=observations[path]},
+                inputs=observations.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>new{path=Relative(p.Key),sha256=p.Value}),
+                nodes=site.Site.Alternatives.Select((a,i)=>new{id="VirtualCase"+i,includedInSource=true,receiver=a.Receiver,implementation=a.Implementation}),
+                sourceMap=site.Site.Alternatives.Select((a,i)=>new{node="VirtualCase"+i,path=Relative(path),jsonPointer="/nodes/"+i})
+            });
+            EnsureUnchanged();
+            return site.Site.Body;
+        }
         var implementations = new JsonObject();
         var nodePaths = new HashSet<string>(StringComparer.Ordinal);
         var tree = BlueprintTree.Nodes(graph).ToDictionary(e => e.Key, StringComparer.Ordinal);
@@ -100,16 +135,26 @@ internal sealed class BlueprintCompilation(Registry registry, string target, Tar
             if(JsonData.Digest(parsed)!=JsonData.Digest(known))throw new BuildError("BLUEPRINT_SOURCE_CHANGED","Property declaration changed after planning",known.Loc);
         }
         var bodyContext = FeatureBlueprint.ImplementationContext(implementation);
-        if (body.Origin != implementation.Id && tree.Values.Any(e => e.Node["implementationContext"] is not null))
+        if (body.Origin != implementation.Id)
         {
-            // Inherited records retain the declaring parent's context and hash.
-            // The selected child's native boundary must match exactly; neither
-            // aliases nor imported scopes can be inferred from inherited code.
-            var declared = FeatureBlueprint.ImplementationContext(registry.Effective(body.Origin));
-            var selected = declared.DeepClone().AsObject(); selected["implementation"] = implementation.Id;
-            if (!JsonNode.DeepEquals(bodyContext, selected))
-                throw new BuildError("BLUEPRINT_INHERITED_CONTEXT", "Inherited Blueprint native parameters or imports differ; select an explicit compatible body", body.Loc);
-            bodyContext = declared;
+            if(tree.Values.Any(e => e.Node["implementationContext"] is not null))
+            {
+                // Inherited native records retain the declaring parent's context and hash.
+                // The selected child's native boundary must match exactly.
+                var declared = FeatureBlueprint.ImplementationContext(registry.Effective(body.Origin));
+                var selected = declared.DeepClone().AsObject(); selected["implementation"] = implementation.Id;
+                if (!JsonNode.DeepEquals(bodyContext, selected))
+                    throw new BuildError("BLUEPRINT_INHERITED_CONTEXT", "Inherited Blueprint native parameters or imports differ; select an explicit compatible body", body.Loc);
+                bodyContext = declared;
+            }
+            else
+            {
+                // Nested private definitions include the source owner's path
+                // even without explicitly context-bound cells. Keep the selected
+                // invocation's imports and signature, but retain the physical
+                // ancestor identity so its node records are not re-hashed.
+                bodyContext["implementation"] = body.Origin;
+            }
         }
         var request = new JsonObject
         {
@@ -173,14 +218,14 @@ internal sealed class BlueprintCompilation(Registry registry, string target, Tar
 
     public void EnsureUnchanged(bool verifyCompiler = false)
     {
-        if (verifyCompiler && new TargetTool(registry, target).Identity != tool.Identity)
+        if (verifyCompiler && tool.CurrentIdentity() != tool.Identity)
             throw new BuildError("BLUEPRINT_COMPILER_CHANGED", "Compiler profile changed during this build; retain the prior artifact", tool.Element.Loc);
         foreach (string path in missingSources)
             if (File.Exists(path)) throw new BuildError("BLUEPRINT_SOURCE_CHANGED", "A previously missing node source appeared during this build", new(path));
         foreach (var (path, hash) in observations)
         {
             byte[] bytes;
-            try { bytes = File.ReadAllBytes(path); }
+            try { bytes = capturedBytes?.Invoke(path)??File.ReadAllBytes(path); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { throw new BuildError("BLUEPRINT_SOURCE_CHANGED", ex.Message, new(path)); }
             if (hash != JsonData.HashBytes(bytes))

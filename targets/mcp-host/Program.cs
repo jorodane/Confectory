@@ -8,6 +8,8 @@ using System.Text.RegularExpressions;
 
 // A protocol adapter only. Domain tools execute in the existing, explicitly
 // opened EditorHome capability. No project files, account store or shell here.
+if(args.FirstOrDefault()=="--codex-catalogue")return await CodexSession.Catalogue(args);
+if(args.FirstOrDefault() is "--codex-helper" or "--codex-home" or "--codex-saved")return await CodexSession.Run(args);
 string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Confectory", "MCP", "instances");
 if (args.Length == 2 && args[0] == "--instances") directory = Path.GetFullPath(args[1]);
 else if (args.Length != 0) { Console.Error.WriteLine("Usage: Confectory.Mcp [--instances <private discovery directory>]"); return 2; }
@@ -15,7 +17,7 @@ var adapter = new Adapter(directory);
 await adapter.Run();
 return 0;
 
-sealed class Adapter(string directory)
+sealed class Adapter(string directory,bool embedded=false)
 {
     const int MaxFrame = 8388608;
     long completedBytes;
@@ -31,6 +33,10 @@ sealed class Adapter(string directory)
     string observedScope = "";
     volatile bool initialized, ready;
     static bool EngineTool(string name) => name is "engine_project_options" or "engine_project_propose" or "engine_project_status";
+    static bool WorkspaceStageTool(string name) => name is "workspace_request_build" or "workspace_request_pack" or "workspace_stage_media" or "workspace_helper" or "workspace_stage_assignment" or "workspace_request_proposal" or "workspace_stage" or "workspace_create" or
+        "workspace_stage_declaration" or "workspace_stage_declaration_group" or "workspace_stage_view_layout" or "workspace_stage_view_target" or "workspace_stage_view" or "workspace_stage_object" or "workspace_stage_field" or
+        "workspace_stage_membership" or "workspace_stage_button" or "workspace_stage_screen" or "workspace_stage_state" or "workspace_stage_binding" or "workspace_stage_widget" or "workspace_stage_panel" or "workspace_stage_method" or "workspace_stage_function" or "workspace_stage_relation" or "workspace_stage_group_removal";
+    static bool WorkspaceTool(string name) => WorkspaceStageTool(name)||name is "workspace_list" or "workspace_read" or "workspace_inspect" or "workspace_changes";
     string EngineStamp(){lock(bindingGate)return selectionGeneration+":"+Text(binding,"instance");}
 
     static string Text(JsonNode? node, string key) => node?[key]?.GetValue<string>() ?? "";
@@ -39,13 +45,27 @@ sealed class Adapter(string directory)
     {
         lock (outputGate) { Console.Out.WriteLine(value.ToJsonString()); Console.Out.Flush(); }
     }
-    void Changed() => Write(new() { ["jsonrpc"] = "2.0", ["method"] = "notifications/tools/list_changed" });
+    void Changed() { if(!embedded)Write(new() { ["jsonrpc"] = "2.0", ["method"] = "notifications/tools/list_changed" }); }
     static JsonObject ToolResult(JsonNode? value, bool error = false) => new()
     {
         ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = value?.ToJsonString() ?? "null" }), ["isError"] = error
     };
     static JsonObject Failure(string code) => ToolResult(new JsonObject { ["code"] = code, ["message"] = code switch
     {
+        "context_contract_changed" => "허용된 함수나 공급자 또는 확정 리비전이 바뀌었습니다. Home에서 다시 선택해야 합니다.",
+        "current_approved_context_required" => "workspace_changes(contextAction:true)의 단일 계약 또는 choices 목록에서 함수·공급자·서명·소유 객체·리비전과 approvedTargets를 확인하세요. 대상이 없으면 현 연결에서 소유자 Build가 필요합니다.",
+        "field_conflict" => "대상 필드 버전이 바뀌었습니다. 현재 값을 확인하세요.",
+        "result_destination" => "허용된 직접 속성 또는 독립 상태의 Initial을 선택하세요.",
+        "result_type" => "출력 이름과 대상 타입을 확인하세요.",
+        "duplicate_destination" => "각 객체와 필드는 한 번만 선택하세요.",
+        "unchanged_result" => "이미 같은 값인 대상은 제외하세요.",
+        "result_contract" => "함수 계약, 실행 대상과 승인한 리비전을 확인하세요.",
+        "result_unavailable" => "본인에게 허용된 완료 호출을 확인하세요. 자동으로 재실행하지 마세요.",
+        "panel_locked" => "승인한 구성만 사용할 수 있습니다. 다른 구성에는 소유자의 새 연결이 필요합니다.",
+        "panel_request_closed" => "이미 요청했거나 연결된 도구입니다. 기존 요청의 상태를 확인하세요.",
+        "direct_view_unavailable" => "현재 Action과 연결할 직접 객체가 아닙니다. workspace_list(objectName)에서 읽을 수 있는 직접 객체를 고르고 현재 actionId를 확인하세요.",
+        "view_changed_or_busy" => "편집창 또는 연결이 바뀌었거나 호출 진행 중입니다. 호출 종료 후 workspace_changes(actionId)에서 최신 viewId와 연결 버전을 확인하세요.",
+        "binding_contract" => "변경할 입력 이름, $result, $caption만 한 번씩 지정하세요. 기존 필드와 같은 연결은 생략하세요.",
         "engine_not_running" => "Confectory의 AI 연결에서 Codex를 선택하고 엔진 연결을 준비하세요. 프로젝트는 나중에 선택할 수 있습니다.",
         "instance_not_found" => "연결할 엔진을 다시 조회하고 표시된 instanceId를 선택하세요.",
         "engine_unavailable" => "엔진이 닫혔거나 응답하지 않습니다. 앱의 연결 상태를 확인한 뒤 다시 연결하세요.",
@@ -128,12 +148,22 @@ sealed class Adapter(string directory)
             else throw new ProtocolException(-32601, "Method not found");
         }
         catch (ProtocolException ex) { reply["error"] = Error(ex.Code, ex.Message); }
-        catch (OperationCanceledException) { reply["result"] = Failure(method == "tools/call" && Text(parameters, "name") is "workspace_stage" or "workspace_create" ? "write_outcome_unknown" : "cancelled"); }
+        catch (OperationCanceledException) { reply["result"] = Failure(method == "tools/call" && WorkspaceStageTool(Text(parameters, "name")) && !(Text(parameters,"name")=="workspace_helper"&&parameters["arguments"]?["operation"]?.ToString()=="wait") ? "write_outcome_unknown" : "cancelled"); }
         catch { reply["result"] = Failure("operation_refused"); }
         finally { if (entered) slots.Release(); pending.TryRemove(key, out _); cts.Dispose(); }
         int replyBytes = Encoding.UTF8.GetByteCount(reply.ToJsonString());
         if (replyBytes > MaxFrame) reply = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = request["id"]!.DeepClone(), ["result"] = Failure("result_budget") };
-        if (!completed.ContainsKey(key)) { Interlocked.Add(ref completedBytes, Math.Min(replyBytes, MaxFrame));completed[key] = (fingerprint, reply, engine); }
+        if (!completed.ContainsKey(key))
+        {
+            // Keep the request ID reserved without replaying one-time pairing data,
+            // user messages or old tool results after a Helper turn ends.
+            bool ephemeral = method=="tools/call" && (Text(parameters,"name")=="workspace_helper" ||
+                parameters["arguments"] is JsonObject arguments && arguments.ContainsKey("turn"));
+            var cached = ephemeral ? new JsonObject { ["jsonrpc"]="2.0", ["id"]=request["id"]!.DeepClone(),
+                ["result"]=Failure("operation_refused") } : reply;
+            Interlocked.Add(ref completedBytes,Math.Min(replyBytes,MaxFrame));
+            completed[key]=(fingerprint,cached,engine);
+        }
         if (!lifetime.IsCancellationRequested) Write(reply);
     }
     static JsonObject Descriptor(string name, string description, JsonObject properties, params string[] required) => new()
@@ -141,7 +171,7 @@ sealed class Adapter(string directory)
         ["name"] = name, ["description"] = description, ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = properties, ["required"] = new JsonArray(required.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray()), ["additionalProperties"] = false },
         ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["openWorldHint"] = false }
     };
-    async Task<JsonArray> Tools(CancellationToken token)
+    internal async Task<JsonArray> Tools(CancellationToken token)
     {
         var tools = new JsonArray(
             Descriptor("confectory_instances", "Find explicitly prepared local Confectory engines; never opens project files", new()),
@@ -152,11 +182,20 @@ sealed class Adapter(string directory)
         if (selected is null) return tools;
         var response = await Send(selected, "tools/list", new(), token);
         if (response["ok"]?.GetValue<bool>() != true) return tools;
-        if (response["result"] is not JsonArray definitions || definitions.Count > 9) throw new InvalidDataException();
+        if (response["result"] is not JsonArray definitions || definitions.Count > 28) throw new InvalidDataException();
+        var names = definitions.Select(row => Text(row,"name")).ToHashSet(StringComparer.Ordinal);
+        // Count only known optional extensions outside the original pack/media bound.
+        // A new method or channel declaration must not hide every tool on a valid scope.
+        int previous = definitions.Count - names.Count(name => name is "workspace_request_build" or
+            "workspace_stage_view" or "workspace_stage_view_layout" or "workspace_stage_view_target" or
+            "workspace_stage_field" or "workspace_stage_method" or "workspace_helper" or "workspace_stage_assignment");
+        if (names.Count != definitions.Count || previous > 20 ||
+            previous == 20 && !names.Contains("workspace_request_pack") ||
+            previous >= 19 && !names.Contains("workspace_stage_media")) throw new InvalidDataException();
         foreach (var row in definitions)
         {
-            string name = Text(row, "name");if (!EngineTool(name)&&name is not ("workspace_list" or "workspace_read" or "workspace_inspect" or "workspace_stage" or "workspace_create" or "workspace_changes") || row?["parameters"] is not JsonObject schema) throw new InvalidDataException();
-            tools.Add(new JsonObject { ["name"] = name, ["description"] = Text(row, "description"), ["inputSchema"] = schema.DeepClone(), ["annotations"] = new JsonObject { ["readOnlyHint"] = name is not ("workspace_stage" or "workspace_create" or "engine_project_propose"), ["destructiveHint"] = false, ["openWorldHint"] = false } });
+            string name = Text(row, "name");if (!EngineTool(name)&&!WorkspaceTool(name) || row?["parameters"] is not JsonObject schema) throw new InvalidDataException();
+            tools.Add(new JsonObject { ["name"] = name, ["description"] = Text(row, "description"), ["inputSchema"] = schema.DeepClone(), ["annotations"] = new JsonObject { ["readOnlyHint"] = !WorkspaceStageTool(name)&&name!="engine_project_propose", ["destructiveHint"] = false, ["openWorldHint"] = false } });
         }
         return tools;
     }
@@ -177,7 +216,7 @@ sealed class Adapter(string directory)
         if (status["scope"] is not JsonObject scope) return "no_project_scope";
         return Text(scope, "id") == Text(arguments, "scopeId") && Text(scope, "projectId") == Text(arguments, "projectId") && Text(scope, "id").Length == 32 ? null : "scope_changed";
     }
-    async Task<JsonObject> Call(string name, JsonObject arguments, string requestId, CancellationToken token)
+    internal async Task<JsonObject> Call(string name, JsonObject arguments, string requestId, CancellationToken token)
     {
         if (name == "confectory_disconnect") {JsonObject? old;lock(bindingGate){old=binding;binding=null;selectionGeneration++;}if(old is not null)await Send(old,"engine/forget",new(){["clientId"]=client},token);Changed();return ToolResult(new JsonObject { ["connected"] = false }); }
         if (name == "confectory_instances")
@@ -207,12 +246,12 @@ sealed class Adapter(string directory)
             lock(bindingGate)if(selectedGeneration!=selectionGeneration)return Failure("engine_changed");
             return response["ok"]?.GetValue<bool>()==true?ToolResult(response["result"]):Failure(Text(response,"code"));
         }
-        if (name is not ("workspace_list" or "workspace_read" or "workspace_inspect" or "workspace_stage" or "workspace_create" or "workspace_changes")) return Failure("operation_refused");
+        if (!WorkspaceTool(name)) return Failure("operation_refused");
         string? scopeError = await CheckScope(arguments, token);if (scopeError is not null) return Failure(scopeError);
         var result = await Send(selected, "tools/call", new() { ["name"] = name, ["callId"] = client + ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(requestId))).ToLowerInvariant(), ["arguments"] = arguments.DeepClone() }, token);
-        lock (bindingGate) if (selectedGeneration != selectionGeneration) return Failure(name is "workspace_stage" or "workspace_create" ? "write_outcome_unknown" : "scope_changed");
-        if (result["ok"]?.GetValue<bool>() == true) { scopeError = await CheckScope(arguments, token);return scopeError is null ? ToolResult(result["result"]) : Failure(name is "workspace_stage" or "workspace_create" ? "write_outcome_unknown" : scopeError); }
-        string code = Text(result, "code");return Failure((name is "workspace_stage" or "workspace_create") && (code is "engine_unavailable" or "invalid_engine_response") ? "write_outcome_unknown" : code);
+        lock (bindingGate) if (selectedGeneration != selectionGeneration) return Failure(WorkspaceStageTool(name) ? "write_outcome_unknown" : "scope_changed");
+        if (result["ok"]?.GetValue<bool>() == true) { scopeError = await CheckScope(arguments, token);return scopeError is null ? ToolResult(result["result"]) : Failure(WorkspaceStageTool(name) ? "write_outcome_unknown" : scopeError); }
+        string code = Text(result, "code");return Failure(WorkspaceStageTool(name) && (code is "engine_unavailable" or "invalid_engine_response") ? "write_outcome_unknown" : code);
     }
     IEnumerable<JsonObject> Discover()
     {
@@ -240,7 +279,8 @@ sealed class Adapter(string directory)
     }
     static async Task<JsonObject> Send(JsonObject instance, string operation, JsonObject payload, CancellationToken token)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(operation == "status" ? 2000 : 12000);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);bool waiting=operation=="tools/call"&&Text(payload,"name")=="workspace_helper"&&Text(payload["arguments"],"operation")=="wait";
+        timeout.CancelAfter(waiting?100000:operation=="status"?2000:12000);
         try
         {
             Stream stream;

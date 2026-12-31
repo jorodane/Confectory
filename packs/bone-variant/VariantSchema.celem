@@ -1,0 +1,1 @@
+schema Confectory.BoneVariant::VariantSchema { value dataFormat = "bone-variant-json-v1"; }

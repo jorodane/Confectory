@@ -1,0 +1,5 @@
+pack Golemancer.Craft version "1" {
+  standalone false;
+  element Assemble function "Assemble.celem";
+  element Workbench implementation "Workbench.celem";
+}

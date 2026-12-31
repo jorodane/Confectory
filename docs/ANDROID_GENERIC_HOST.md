@@ -1,5 +1,10 @@
 # Generic Android product host increment
 
+> 2026-12-12 update. The [ARM64 recheck](ANDROID_16KB_LAYOUT_20261212.md)
+> distinguishes raw end addresses from Android's isolated RELRO case.
+> Earlier package observations below are historical and refer to different hashes.
+
+
 Intended pack/contracts: Confectory.Window existing CreateSurfaces/SurfaceDimensions/Close/Reopen/Place and RenderInput Pump/Draw/MeasureText/DrawText; Confectory.NativeUI existing Request; Confectory.ProjectEntry existing Request. Public function IDs/signatures are retained. HostLoop common controller publishes object[]{Func<bool> step, Action dispose}; Activity schedules that controller on Android Choreographer. Exporter supplies separate generated PackEntry.Run invoking the actual ProjectPack entry; GenericActivity contains no product namespace, model aliases, action/menu/control definitions.
 
 Android declares one OS Activity surface. One requested surface works; multiple desktop windows and manual Reopen fail explicitly. Android owns positioning. Activity main looper owns Canvas/native fields/events. Target bodies resolve delegates installed by that owner. Existing SurfaceBridge sample fallback remains for already generated sample integrations; it is not evidence of the actual product port.

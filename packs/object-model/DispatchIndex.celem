@@ -1,0 +1,1 @@
+function Confectory.ObjectModel::DispatchIndex (object target,string owner,string[] contracts) -> int {provide Confectory.ObjectModel::DispatchIndex with Confectory.ObjectModel::DispatchIndexBody;}

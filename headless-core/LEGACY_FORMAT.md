@@ -426,12 +426,12 @@ A failed final compilation leaves the previous successful report and outputs
 runnable. Incremental artifacts are intentionally a separate cache and are
 not promoted into the final pack build's ABI or cache.
 
-MOD_EXTENSION_BOUNDARY.md records the eventual mod-enabled/disabled build
-mode and per-object external-mod-inheritance opt-in as requirements whose
-serialized policy is not yet defined. The existing final public catalog's
-`coreProvidesRuntimeModLoader: false` is retained and verified. No new mode,
-object-policy flag, loader, patch or external inheritance semantics are
-introduced.
+The saved-source adapter forwards an explicit `modsEnabled` Boolean to
+the final Builder. The default is false. The catalog exposes each linked
+object's own `externalModInheritanceAllowed` opt-in independently of mode.
+The [compile-time contract](../docs/MOD_EXTENSION_BOUNDARY.md) retains
+`coreProvidesRuntimeModLoader: false` in both builds. No runtime external
+inheritance, patching, policy enforcement or discovery is provided.
 
 ## Existing Blueprint execution through explicit final Build
 

@@ -1,0 +1,3 @@
+function Confectory.UIOrder::ArrangeScrolled (string elements, int[] viewport, string[] panels, string[] buttons, int[] offsets) -> string {
+  provide Confectory.UIOrder::ArrangeScrolled with Confectory.UIOrder::ArrangeScrolledBody;
+}

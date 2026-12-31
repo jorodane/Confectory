@@ -1,0 +1,15 @@
+if(asset.Format!="png"||asset.Kind!="image")throw new ArgumentException("Expected a managed PNG");
+System.Text.Json.JsonElement Request(string owner,string operation,object payload)=>
+    System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(
+        calls.Resource.Invoke(owner,operation,System.Text.Json.JsonSerializer.Serialize(payload)));
+string token=Request("","open",new{}).GetProperty("owner").GetString()!;
+try
+{
+    var handle=Request(token,"load",new{id=asset.Id,hash=asset.Hash,kind=asset.Kind}).GetProperty("handle").GetString();
+    var bytes=Request(token,"read",new{handle}).GetProperty("data").GetBytesFromBase64();
+    if(bytes.Length<33||!bytes.AsSpan(0,16).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82}))
+        throw new ArgumentException("Invalid PNG header");
+    int width=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16,4));
+    return width>0?width:throw new ArgumentException("Invalid PNG width");
+}
+finally{Request(token,"close",new{});}

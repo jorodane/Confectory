@@ -3,19 +3,28 @@
   "files": {
     "office.js": {
       "originalSha256": "30c7bfb54933f89497cda48e3e66564fc8578b05bf9a1cc4dc187f842b7dfbdf",
-      "changes": true
+      "changes": true,
+      "wardrobe": "Local cast revision for geometry changes behind stable part references",
+      "presets": "v923 office.js 61-76, 192, 203-204: fixed-grid bounds sampling for wall clock and fountain, existing lobby copy checked",
+      "greenPresets": "v923 office.js 61-76, 188-193 and office-world.js 439-441: sample plant, long planter and café table. Keep legacy lobby planter until edited.",
+      "fixedSeats": "v923 office.js 65, 215: fixed lounge seat anchors via worldAction. Keep existing placement and restClaim IDs. No editable or executable actions.",
+      "seatInformation": "v923 office.js 169-176, 463, 534. Read-only radial for fixed lounge seats. Resolve live anchors only. No target or activity information, commands or claims.",
+      "visibility": "v923/dist/office.js 112-130 and office-actors.js 202-208, pause hidden local presentation, keep observed-only tasks and access"
     },
     "office-world.js": {
       "originalSha256": "b3e3385313136ee43fbec06a336247ea01a89f9d30183ddb3e4aefa1ef74d81d",
-      "changes": false
+      "changes": true
     },
     "office-actors.js": {
       "originalSha256": "cf1c81443d341e34b123b47de1b7652911dcc51b48352e584d8ed9f166d2bc91",
-      "changes": true
+      "changes": true,
+      "visibility": "v923/dist/office.js 112-130 and office-actors.js 202-208, pause hidden local presentation, keep observed-only tasks and access"
     },
     "voxel-character.js": {
       "originalSha256": "089591c160cc5d2dcebb586fc747f1148f223a9eadf446070e1c0f02d6bbfd9b",
-      "changes": false
+      "changes": true,
+      "v923RendererSha256": "ef790eb8a7e0e9a60665494c52ced1bfa58bb1f578b92b0324d0b4449f6d0ef9",
+      "extraction": "v923 voxelGeometry, character, part preview and editor (6, 9-44, 47-82), native dialog, private library only, item file export (46,51,63,78) and strict v1 item validation; legacy preview and texture fallback retained, shared preview poses from line 39, private model/color overrides with unchanged part references, explicit private original-save caption, character v2 validation and fitted-only file export (109)"
     },
     "assets/three.module-0.160.1.js": {
       "originalSha256": "3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6",
@@ -28,7 +37,37 @@
     "office.css": {
       "source": "style.css",
       "originalSha256": "4ae2e9f849e556cf95c7d33bbf69f0bfc2c921d13b860e5f8dac4e7956261fbd",
-      "extraction": "office / workspace-view selector rules and their media wrappers only; host placement isolation appended"
+      "extraction": "office / workspace-view selector rules and their media wrappers only; host placement isolation appended",
+      "v923FurnitureStyles": "6b84ac0e19dcb2dd82d917fe8b8314a8ba4e061f93c57f98575b794391c5408a",
+      "v923PartStyles": "6b84ac0e19dcb2dd82d917fe8b8314a8ba4e061f93c57f98575b794391c5408a",
+      "v923PickerStyles": "style.css:5248 (combobox and picker, without in-place edit)"
+    },
+    "voxel-grid.js": {
+      "source": "v923/dist/voxel-grid.js",
+      "originalSha256": "d8af51089235a9c5e9b47cca9b0310b4886d7cd9d90194936b37aba37c1654cd",
+      "changes": false
+    },
+    "office-furniture-model.js": {
+      "source": "v923/dist/office-furniture-model.js",
+      "originalSha256": "77f6099281c6d8512a148c2feccf0d3070c02e1cf14856b29ac6f9721f9d9bbb",
+      "changes": false
+    },
+    "office-furniture.js": {
+      "source": "v923/dist/office-furniture.js",
+      "originalSha256": "64afb489303e32eb9dfcbff41429d8560d01c356f670ff2898806cad07d7784a",
+      "changes": true,
+      "fixedSeatPreview": "v923 office-furniture.js 59-71: read-only seated mannequin and facing arrow. Reuse the fixed anchors and surface validator. No action authoring or execution."
+    },
+    "voxel-character-model.js": {
+      "source": "v923/dist/voxel-character-model.js",
+      "originalSha256": "0e94f48a5bc140d567a983e0a916a4630a04f1379cbc2ecc644e314f5fca114d",
+      "changes": false
+    },
+    "wardrobe.js": {
+      "source": "v923/dist/voxel-character.js",
+      "originalSha256": "ef790eb8a7e0e9a60665494c52ced1bfa58bb1f578b92b0324d0b4449f6d0ef9",
+      "extraction": "89-110: private picker and creation, per-Helper fitting history, view controls; no shared edits, model and skin/eye controls (89, 94, 108), explicit item file import via private new-part preview (109), exact-ID private item editing and guarded wearer validation (100,104-105), preview and atomic private character import (86-88,109)",
+      "changes": true
     }
   }
 }

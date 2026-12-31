@@ -1,0 +1,3 @@
+function Confectory.RunAudio::PumpClip (string owner,int frames) -> void {
+  provide Confectory.RunAudio::PumpClip with Confectory.RunAudio::PumpClipBody;
+}

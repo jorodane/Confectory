@@ -41,6 +41,16 @@ internal static class LinuxSourceFiles
                 throw new IOException("Existing unlinked directory required");
     }
 
+    internal static LinuxStatx ObserveOwnedDirectory(string path)
+    {
+        RequireDirectories(path);
+        var status=StatPath(path);
+        if((status.Mode&0xf000)!=0x4000||status.Uid!=EffectiveUid()||(status.Mode&0x12)!=0||
+            (status.Mode&0x1c0)!=0x1c0)
+            throw new IOException("Locally owned non-shared writable directory required");
+        return status;
+    }
+
     internal static void RequireOrdinaryPath(string path) => RequireOrdinary(StatPath(path));
 
     private static void RequireOrdinary(LinuxStatx status)

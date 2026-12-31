@@ -15,14 +15,14 @@ public sealed class Registry
 
     public Registry(string projectPath, Documents documents, BuildStatistics statistics)
     {
-        Documents = documents; Statistics = statistics; ProjectPath = PackPaths.Resolve(projectPath);
+        Documents = documents; Statistics = statistics; ProjectPath = PackPaths.Resolve(projectPath,documents.CapturedComponents);
         Project = documents.Manifest(ProjectPath);
         if (Project.Kind != "project") throw new BuildError("PROJECT_INPUT", "Build input must be a ProjectPack", Project.Loc);
         Register(ProjectPath, Project, Project.Namespace);
         foreach (var (ns, locator) in Project.Registry)
         {
             if (Packs.ContainsKey(ns)) throw new BuildError("DUPLICATE_NAMESPACE", $"Namespace {ns} is registered more than once", locator.Loc);
-            string path = PackPaths.Resolve(Path.Combine(Path.GetDirectoryName(ProjectPath)!, locator.Path));
+            string path = PackPaths.Resolve(Path.Combine(Path.GetDirectoryName(ProjectPath)!, locator.Path),documents.CapturedComponents);
             Register(path, documents.Manifest(path), ns);
         }
         ValidateDependencies();
@@ -114,7 +114,7 @@ public sealed class Registry
                 exactRegistrationComponents??=new(StringComparer.Ordinal);exactRegistrations??=[];
                 string resolved=PackPaths.Owned(root,locator.Path,locator.Loc,exactRegistrationComponents);
                 exactRegistrations.Add((root,locator.Path,locator.Loc,resolved));
-            }else PackPaths.Owned(root,locator.Path,locator.Loc);
+            }else PackPaths.Owned(root,locator.Path,locator.Loc,Documents.CapturedComponents);
         }
     }
     private Action<string>? validationRead;
@@ -146,9 +146,13 @@ public sealed class Registry
         validationRead?.Invoke(id);
         if (!Elements.TryGetValue(id, out var element))
         {
-            string path = PackPaths.Owned(Path.GetDirectoryName(Paths[ns])!, locator.Path, locator.Loc,validationRead is not null?exactValidationComponents:null);
+            string path = PackPaths.Owned(Path.GetDirectoryName(Paths[ns])!, locator.Path, locator.Loc,validationRead is not null?exactValidationComponents:Documents.CapturedComponents);
             element = Documents.Element(path);
             if (element.Id != id || element.Kind != locator.Kind) throw new BuildError("LOCATOR_MISMATCH", $"Locator {id} {locator.Kind} points to {element.Id} {element.Kind}", element.Loc);
+            // Validate even declarations read from an earlier document cache.
+            if (element.Values.TryGetValue(Element.ModInheritanceKey, out var flag) &&
+                (element.Kind != "object" || flag.Value.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)))
+                throw new BuildError("MOD_INHERITANCE_POLICY", "externalModInheritanceAllowed requires a Boolean value on an object", flag.Loc);
             if (element.Kind == "function") {
                 try { _ = BlueprintExecutionBranches.Read(element); }
                 catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.Text.Json.JsonException or FormatException or OverflowException) { throw new BuildError("EXECUTION_BRANCH_CONTRACT", error.Message, element.Loc); }
@@ -188,7 +192,11 @@ public sealed class Registry
                 if (p.Fields.TryGetValue(name, out var inherited) && (field.Cardinality != inherited.Cardinality || field.Kind != inherited.Kind || field.Type != inherited.Type))
                     throw new BuildError("SCHEMA_INHERITANCE", $"Inherited field {name} contract changed", field.Loc);
             e.Fields = Merge(p.Fields, e.Fields); e.Data = Merge(p.Data, e.Data);
-            e.Values = Merge(p.Values, e.Values); e.Provides = Merge(p.Provides, e.Provides); e.Requires = Merge(p.Requires, e.Requires);
+            e.Values = Merge(p.Values, e.Values);
+            // An inherited generic value must never look like a local grant.
+            if (e.Values.TryGetValue(Element.ModInheritanceKey, out var flag) && flag.Origin != id)
+                e.Values.Remove(Element.ModInheritanceKey);
+            e.Provides = Merge(p.Provides, e.Provides); e.Requires = Merge(p.Requires, e.Requires);
             e.Defaults = Merge(p.Defaults, e.Defaults); e.Imports = Merge(p.Imports, e.Imports); e.Bodies = Merge(p.Bodies, e.Bodies); e.Options = Merge(p.Options, e.Options);
             e.Modules = [..p.Modules, ..e.Modules]; e.Includes = [..p.Includes, ..e.Includes]; e.Uses = [..p.Uses, ..e.Uses]; e.Contains = [..p.Contains, ..e.Contains];
             if (!e.DescriptionPresent) e.Description = p.Description;
@@ -345,9 +353,68 @@ public sealed class Planner(Registry registry, string target)
                 Bind(scope ?? throw new BuildError("IMPLEMENTATION_SCOPE", $"No consumer scope for function use in {id}", reference.Loc), reference.Id);
         }
         foreach (var reference in effective.Modules.Concat(effective.Includes)) Visit(reference.Id, "module", reference.Origin ?? id, reference.Loc, false, scope);
-        foreach (var (fn, provider) in effective.Provides) Registry.Implementation(fn, provider.Id, provider.Origin ?? id, provider.Loc);
+        foreach (var (fn, provider) in effective.Provides) ResolveProvider(fn, provider.Id, provider.Origin ?? id, provider.Loc);
         if (e.Kind == "module") Module(id);
         else if (active && e.Kind is not ("implementation" or "buildtarget")) foreach (string fn in ModulesFor(id).Required.Keys) Bind(id, fn);
+    }
+    // Only an explicit object override of a required slot can name a public
+    // function. A raw implementation still has to implement its own nominal ABI.
+    internal Element ResolveProvider(string slot, string provider, string source, SourceLocation loc)
+    {
+        // Preserve the normal fast path, including the original diagnostics for missing locators.
+        int separator = provider.IndexOf("::", StringComparison.Ordinal);
+        if (separator < 0 || !Registry.Packs.TryGetValue(provider[..separator], out var pack) ||
+            !pack.Elements.TryGetValue(provider[(separator + 2)..], out var locator) || locator.Kind != "function")
+            return Registry.Implementation(slot, provider, source, loc);
+        var candidate = Registry.Get(provider, "function", source, loc);
+        var contract = Registry.Get(slot, "function", source, loc);
+        var owner = Registry.Get(source, "object");
+        var frame = BlueprintAsync.Frame(contract);
+        // A self-supplying frame contract may also be required by a module.
+        // Its global binding remains the default outside that receiver.
+        if (slot == provider || contract.Parent != null ||
+            contract.Provides.Count != 0 && (frame == null || contract.Provides.Count != 1 || !contract.Provides.ContainsKey(slot)) ||
+            !owner.Provides.TryGetValue(slot, out var selection) || selection.Id != provider ||
+            !ModulesFor(source).Required.ContainsKey(slot) || candidate.Parent != null ||
+            candidate.Modules.Count != 0 || candidate.Includes.Count != 0 || candidate.Uses.Count != 0 ||
+            candidate.Contains.Count != 0 || candidate.Imports.Count != 0 ||
+            candidate.Provides.Count != 1 || !candidate.Provides.TryGetValue(provider, out var link) ||
+            !contract.Signature!.Matches(candidate.Signature) ||
+            BlueprintAsync.Has(contract) && frame == null ||
+            !System.Text.Json.Nodes.JsonNode.DeepEquals(BlueprintAsync.Read(contract), BlueprintAsync.Read(candidate)) ||
+            frame != null && candidate.Signature!.Format() != contract.Signature.Format() ||
+            contract.Signature.Args.Zip(candidate.Signature!.Args).Any(p=>p.First.IsOut && p.First.Name!=p.Second.Name) ||
+            BlueprintExecutionBranches.Has(contract) || BlueprintExecutionBranches.Has(candidate))
+            throw new BuildError("MODULE_CONTRACT", $"Incompatible public provider {provider} for {slot}", loc);
+        // Follow only self-contained, nominal public imports. In particular,
+        // no inherited receiver or ambient slot may satisfy a donor dependency.
+        var path = new HashSet<string>(StringComparer.Ordinal);
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        var work = new Stack<(Element Feature, bool Exit)>();
+        work.Push((candidate, false));
+        while(work.TryPop(out var item))
+        {
+            var f = item.Feature;
+            if(item.Exit){path.Remove(f.Id);done.Add(f.Id);continue;}
+            if(done.Contains(f.Id))continue;
+            if(!path.Add(f.Id) || f.Parent!=null || f.Modules.Count!=0 || f.Includes.Count!=0 ||
+               f.Uses.Count!=0 || f.Contains.Count!=0 || f.Requires.Count!=0 || f.Defaults.Count!=0 ||
+               f.Imports.Count!=0 || f.Provides.Count!=1 || !f.Provides.TryGetValue(f.Id,out var chosen) ||
+               f.Values.Count!=(frame==null?0:1) || BlueprintExecutionBranches.Has(f) ||
+               BlueprintAsync.Has(f)!=(frame!=null) || BlueprintAsync.Frame(f)!=frame)
+                throw new BuildError("MODULE_CONTRACT", $"Invalid dependency for {provider}", loc);
+            var impl = Registry.Implementation(f.Id,chosen.Id,f.Id,chosen.Loc);
+            if(impl.Parent!=null || impl.Uses.Count!=0 || impl.Contains.Count!=0 ||
+               impl.Modules.Count!=0 || impl.Provides.Count!=0 || PackPaths.Namespace(impl.Id)!=PackPaths.Namespace(f.Id) ||
+               impl.Bodies.Values.Any(v=>v.SourceKind!="blueprint" && (frame!=null || v.SourceKind!="csharp")))
+                throw new BuildError("MODULE_CONTRACT", $"Unsupported public implementation for {provider}",loc);
+            work.Push((f,true));
+            foreach(var import in impl.Imports.Values){
+                if(import.Scope!=null)throw new BuildError("MODULE_CONTRACT","A scoped receiver cannot be rebound implicitly",import.Loc);
+                work.Push((Registry.Get(import.Id,"function",impl.Id,import.Loc),false));
+            }
+        }
+        return Registry.Implementation(provider,link.Id,provider,link.Loc);
     }
     public void Bind(string owner, string function)
     {
@@ -368,28 +435,39 @@ public sealed class Planner(Registry registry, string target)
             if (choices.Count > 1) throw new BuildError("DEFAULT_CONFLICT", $"Conflicting defaults for {function} in {owner}: {string.Join(", ", choices.Keys.Order(StringComparer.Ordinal))}", ownerElement.Loc);
             provider = choices.Values.Single(); source = provider.Id;
         }
-        var impl = Registry.Implementation(function, provider.Id, source, provider.Loc);
+        var impl = ResolveProvider(function, provider.Id, source, provider.Loc);
         if (!impl.Bodies.ContainsKey(Target) && !impl.Bodies.ContainsKey("common")) throw new BuildError("MISSING_TARGET_IMPLEMENTATION", $"{impl.Id} has neither {Target} nor common body", impl.Loc);
         var node = new Binding(owner, function, impl.Id);
         Bindings[key] = node;
-        Visit(owner); Visit(function, "function", active: false); Visit(impl.Id, "implementation", consumer: owner);
+        Visit(owner); Visit(function, "function", active: false); // Imports of a referenced function stay in its original public scope.
+        string consumer = impl.Function == function ? owner : impl.Function!;
+        Visit(impl.Id, "implementation", consumer: consumer);
         foreach (var (alias, imported) in impl.Imports)
         {
-            string scope = imported.Scope ?? owner;
+            string scope = imported.Scope ?? consumer;
             Visit(imported.Id, "function", imported.Origin, imported.Loc, false);
             if (imported.Scope is not null) Visit(scope, source: imported.Origin, loc: imported.Loc);
             Bind(scope, imported.Id); node.Imports[alias] = [scope, imported.Id];
         }
     }
-    public Planner Plan()
+    public Planner Plan()=>Plan(null);
+    public Planner Plan(IReadOnlySet<string>? omittedAlways)
     {
         var p = Registry.Project;
         if (p.Entry is null) throw new BuildError("MISSING_ENTRY", "ProjectPack must declare an entry function", p.Loc);
         var entry = Registry.Get(p.Entry, "function", p.Namespace + "::<project>", p.Loc);
         if (entry.Signature!.Args.Count != 0 || entry.Signature.Return is not ("int" or "void")) throw new BuildError("ENTRY_CONTRACT", "Entry contract must be () -> int or () -> void", entry.Loc);
+        // Explicit scene-only root selection: remove only declared local
+        // object Always roots. All normal entry/import/schema/module edges
+        // remain authoritative, and visits can still reach an omitted root.
+        if (omittedAlways is not null)
+            foreach (var id in omittedAlways)
+                if (!p.Always.Any(r=>r.Id==id) || PackPaths.Namespace(id)!=p.Namespace || Registry.Get(id).Kind!="object")
+                    throw new BuildError("SCENE_ROOT", "Only explicit local object Always roots can be omitted", p.Loc);
         Bind(p.Entry, p.Entry);
         foreach (var reference in p.Always)
         {
+            if (omittedAlways?.Contains(reference.Id)==true) continue;
             Visit(reference.Id, source: p.Namespace + "::<project>", loc: reference.Loc);
             if (Registry.Get(reference.Id).Kind == "function") Bind(reference.Id, reference.Id);
         }

@@ -1,0 +1,4 @@
+implementation Confectory.ResourceInspection::SampleCountBody for Confectory.ResourceInspection::SampleCount (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 clip) -> int {
+import Confectory.ProjectResources::Runtime as Resource (string,string,string) -> string;
+body common "SampleCount.csbody";
+}

@@ -12,7 +12,7 @@ internal sealed record OverlayCompound(string Graph, Dictionary<string, byte[]> 
     public const string Field = CompoundDraft.Cell;
     public const string Type = "compound";
 
-    [JsonIgnore] public string ObjectId => Imported?.Implementation ?? Id;
+    [JsonIgnore] public string ObjectId => Imported?.ScopeId ?? Id;
     [JsonIgnore] public bool Plain => Imported?.Cell=="";
     [JsonIgnore] public string TargetCell => Plain?"$graph":Imported?.Cell ?? Field;
 

@@ -1,0 +1,3 @@
+implementation Confectory.RunAudio::DecodeWaveBody for Confectory.RunAudio::DecodeWave (string wave,string sha256,int volume) -> string {
+  body common "DecodeWave.csbody";
+}

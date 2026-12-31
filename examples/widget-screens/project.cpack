@@ -1,0 +1,34 @@
+project Sample.Screens version "0.1.0" {
+standalone true; entry Sample.Screens::Main;
+registry Confectory.Build.DotNet "../../targets/dotnet/pack.cpack"; dependency Confectory.Build.DotNet version "0.1.0";
+target portable Confectory.Build.DotNet::Portable; target linux Confectory.Build.DotNet::Linux; target windows Confectory.Build.DotNet::Portable;
+registry Confectory.UIOrder "../../packs/ui-order/pack.cpack"; dependency Confectory.UIOrder version "0.1.0";
+registry Confectory.BaseUI "../../packs/base-ui/pack.cpack"; dependency Confectory.BaseUI version "0.1.0";
+registry Confectory.WindowPlacement "../../packs/window-placement/pack.cpack"; dependency Confectory.WindowPlacement version "0.1.0";
+registry Confectory.RuntimeBase "../../packs/runtime-base/pack.cpack"; dependency Confectory.RuntimeBase version "0.1.0";
+registry Confectory.RenderAuthoring "../../packs/render-authoring/pack.cpack"; dependency Confectory.RenderAuthoring version "0.1.0";
+registry Confectory.FrameControl "../../packs/frame-control/pack.cpack"; dependency Confectory.FrameControl version "0.1.0";
+registry Confectory.RunSurface "../../packs/run-surface/pack.cpack"; dependency Confectory.RunSurface version "0.1.0";
+registry Confectory.RunAudio "../../packs/run-audio/pack.cpack"; dependency Confectory.RunAudio version "0.1.0";
+registry Confectory.Language "../../packs/language/pack.cpack"; dependency Confectory.Language version "0.2.0";
+element SentenceTools object "SentenceTools.celem";
+element ContentLanguage object "ContentLanguage.celem"; always Sample.Screens::ContentLanguage;
+element Greeting object "Greeting.celem"; always Sample.Screens::Greeting;
+element Guide object "Guide.celem"; always Sample.Screens::Guide;
+element Main function "Main.celem";
+element MainBody implementation "MainBody.celem";
+element Input module "Input.celem";
+element ActivateBody implementation "ActivateBody.celem";
+element Context object "Context.celem";
+element Compact object "Compact.celem"; always Sample.Screens::Compact;
+element Wide object "Wide.celem"; always Sample.Screens::Wide;
+element Left object "Left.celem"; always Sample.Screens::Left;
+element Right object "Right.celem"; always Sample.Screens::Right;
+element Inset object "Inset.celem"; always Sample.Screens::Inset;
+element SpriteA object "SpriteA.celem"; always Sample.Screens::SpriteA;
+element SpriteB object "SpriteB.celem"; always Sample.Screens::SpriteB;
+element Start object "Start.celem"; always Sample.Screens::Start;
+element Back object "Back.celem"; always Sample.Screens::Back;
+element Primary object "Primary.celem"; always Sample.Screens::Primary;
+element Secondary object "Secondary.celem"; always Sample.Screens::Secondary;
+}

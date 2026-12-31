@@ -18,7 +18,7 @@ internal static class WindowsOwnedFile
 
         // The ACL and owner are supplied to the creation operation itself.
         // CreateNew cannot replace any pre-existing path.
-        var stream=new FileInfo(path).Create(FileMode.CreateNew,FileSystemRights.FullControl,FileShare.None,4096,FileOptions.None,security);
+        var stream=new FileInfo(WindowsLocalPath.Native(path)).Create(FileMode.CreateNew,FileSystemRights.FullControl,FileShare.None,4096,FileOptions.None,security);
         try
         {
             var observed=stream.GetAccessControl();
@@ -31,5 +31,36 @@ internal static class WindowsOwnedFile
             return stream;
         }
         catch { stream.Dispose();throw; }
+    }
+}
+
+// The editor and the journal keep their ordinary absolute paths. Only the
+// final Windows file-system call receives an extended-length *local* path.
+// Device paths skip normalization, so never prepend a prefix to user input
+// with aliases, alternate streams, traversal or relative components.
+internal static class WindowsLocalPath
+{
+    internal static string Native(string path)
+    {
+        if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' ||
+            path[2] != '\\' || path.AsSpan(2).IndexOfAny('/', ':', '\0') >= 0)
+            throw new IOException("A canonical local Windows drive path is required");
+        if (path.Length > 32766 - 4)
+            throw new PathTooLongException("Extended Windows path exceeds the UTF-16 limit");
+        if (path.Length > 3)
+        {
+            foreach (string part in path[3..].Split('\\'))
+            {
+                if (part.Length > 255) throw new PathTooLongException("NTFS component exceeds 255 UTF-16 code units");
+                if (part.Length == 0 || part[^1] is ' ' or '.' || part.Any(char.IsControl) ||
+                    part.IndexOfAny(['<','>','"','|','?','*']) >= 0)
+                    throw new IOException("Ambiguous Windows path component");
+                var stem = part.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+                if (stem is "CON" or "AUX" or "NUL" or "PRN" or "CONIN$" or "CONOUT$" ||
+                    stem.Length == 4 && stem[..3] is ("COM" or "LPT") && "0123456789¹²³".Contains(stem[3]))
+                    throw new IOException("Windows device name in path");
+            }
+        }
+        return @"\\?\" + path;
     }
 }

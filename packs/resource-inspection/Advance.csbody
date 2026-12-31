@@ -1,0 +1,4 @@
+int length=calls.Frames.Invoke(clip);
+int cursor=(int)Math.Clamp((long)position+step,0L,(long)length);
+remaining=length-cursor;
+return cursor;

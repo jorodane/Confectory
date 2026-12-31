@@ -1,0 +1,7 @@
+implementation Confectory.UIOrder::ArrangeScrolledBody for Confectory.UIOrder::ArrangeScrolled (string elements, int[] viewport, string[] panels, string[] buttons, int[] offsets) -> string {
+  import Confectory.UIOrder::Create as Create () -> string;
+  import Confectory.UIOrder::Update as Update (string,string,string) -> string;
+  import Confectory.UIOrder::Compose as Compose (string,int[]) -> string;
+  import Confectory.BaseUI::ClipRegions as ClipRegions (int[],int[]) -> int[];
+  body common "Arrange.csbody";
+}

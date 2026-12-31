@@ -4,4 +4,39 @@
     <AssemblyName>Confectory.Mcp</AssemblyName>
     <Version>0.2.0</Version>
   </PropertyGroup>
+  <UsingTask TaskName="GenerateExternalChatPolicy" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Folder ParameterType="System.String" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text="#nullable enable\ninternal static partial class CodexSession {\n";
+        Action<string,string,string> method=(file,signature,imports)=>{
+          var body=File.ReadAllText(Path.Combine(Folder,file+".csbody"));
+          text+="private static string "+signature+"{\n"+(imports==""?"":"var calls=new {"+imports+"};\n")+body+"\n}\n";
+        };
+        var selection="Selection=(Func<string,bool,string>)Selection";
+        var verification="Verification=(Func<string,string,string,string>)Verification";
+        method("ValidateSelection","Selection(string config,bool requireModel)","");
+        method("AccountIdentity","Identity(string account)","");
+        method("PluginIsolation","PluginIsolation(string effective)","");
+        method("ValidateConfig","Validate(string config)",selection);
+        method("Permission","Permission(string config)","Validate=(Func<string,string>)Validate,"+verification);
+        method("../ai-connection/Authorize","Authorize(string policy,string projectId,string approvals)","");
+        method("Verification","Verification(string config,string operation,string payload)",selection+",Provider=(Func<string,string,string,string,string>)Provider");
+        method("Provider","Provider(string config,string execution,string operation,string payload)",selection+","+verification+
+          ",Identity=(Func<string,string>)Identity,PluginIsolation=(Func<string,string>)PluginIsolation,Scope=(Func<string,string>)(id=>Active(id).Scope()),Definitions=(Func<string,string>)(id=>Active(id).Definitions),Tool=(Func<string,string,string,string,string>)InvokeTool");
+        text+="}\n";
+        if(!File.Exists(OutputFile)||File.ReadAllText(OutputFile)!=text)File.WriteAllText(OutputFile,text);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateExternalChat" BeforeTargets="CoreCompile">
+    <GenerateExternalChatPolicy Folder="$(MSBuildProjectDirectory)/../../packs/agent-codex"
+      OutputFile="$(MSBuildProjectDirectory)/$(IntermediateOutputPath)OwnedChat.g.cs" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)OwnedChat.g.cs" /></ItemGroup>
+  </Target>
 </Project>

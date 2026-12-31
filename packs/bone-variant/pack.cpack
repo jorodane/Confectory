@@ -1,0 +1,8 @@
+pack Confectory.BoneVariant version "0.1.0" {
+standalone false;
+dependency Confectory.RigMotion version "0.1.0";
+element VariantSchema schema "VariantSchema.celem";
+element VariantDocument object "VariantDocument.celem";
+element ResolveBind function "ResolveBind.celem";
+element ResolveBindBody implementation "ResolveBindBody.celem";
+}

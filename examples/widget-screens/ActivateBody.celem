@@ -1,0 +1,1 @@
+implementation Sample.Screens::ActivateBody for Confectory.UIOrder::Activate (int value) -> int { body common "Activate.csbody"; }

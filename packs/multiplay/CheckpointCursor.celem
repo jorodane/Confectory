@@ -1,0 +1,4 @@
+function Confectory.MultiPlay::CheckpointCursor (string server) -> string {
+description "Host-only SHA-256 cursor for the latest committed durable room image. Retain separately from the image.";
+provide Confectory.MultiPlay::CheckpointCursor with Confectory.MultiPlay::CheckpointCursorBody;
+}

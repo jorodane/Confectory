@@ -1,0 +1,84 @@
+// Off-screen counterpart of Window.DrawText. A bounded coverage mask can be
+// cached by the caller without retaining a native window, font or device.
+if(width is <1 or >8192||text.Length>160||System.Linq.Enumerable.Any(text,char.IsControl)||text.IndexOfAny(new[]{'\u2028','\u2029'})>=0)
+    throw new ArgumentException("Single line text layout");
+const int rows=24;
+byte[] mask=new byte[width*rows];
+if(text.Length==0||width<=8)return Convert.ToBase64String(mask);
+if(OperatingSystem.IsLinux()){
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern IntPtr cairo_image_surface_create(int format,int w,int h);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern int cairo_image_surface_get_stride(IntPtr surface);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern IntPtr cairo_image_surface_get_data(IntPtr surface);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern void cairo_surface_flush(IntPtr surface);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern void cairo_surface_destroy(IntPtr surface);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern IntPtr cairo_create(IntPtr surface);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern void cairo_destroy(IntPtr cr);
+    [System.Runtime.InteropServices.DllImport("libcairo.so.2")]static extern void cairo_move_to(IntPtr cr,double x,double y);
+    [System.Runtime.InteropServices.DllImport("libpangocairo-1.0.so.0")]static extern IntPtr pango_cairo_create_layout(IntPtr cr);
+    [System.Runtime.InteropServices.DllImport("libpangocairo-1.0.so.0")]static extern void pango_cairo_show_layout(IntPtr cr,IntPtr layout);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_text(IntPtr layout,byte[] bytes,int length);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_alignment(IntPtr layout,int alignment);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_width(IntPtr layout,int units);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_ellipsize(IntPtr layout,int mode);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_get_pixel_size(IntPtr layout,out int w,out int h);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern IntPtr pango_font_description_from_string(string font);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_font_description_free(IntPtr font);
+    [System.Runtime.InteropServices.DllImport("libpango-1.0.so.0")]static extern void pango_layout_set_font_description(IntPtr layout,IntPtr font);
+    [System.Runtime.InteropServices.DllImport("libgobject-2.0.so.0")]static extern void g_object_unref(IntPtr value);
+    IntPtr surface=cairo_image_surface_create(2,width,rows),cr=IntPtr.Zero,layout=IntPtr.Zero,font=IntPtr.Zero;
+    try{
+        cr=cairo_create(surface);
+        layout=pango_cairo_create_layout(cr);
+        font=pango_font_description_from_string("Sans 16px");
+        pango_layout_set_font_description(layout,font);
+        pango_layout_set_width(layout,(width-8)*1024);
+        if(centered)pango_layout_set_alignment(layout,1);
+        pango_layout_set_ellipsize(layout,3);
+        var bytes=System.Text.Encoding.UTF8.GetBytes(text);
+        pango_layout_set_text(layout,bytes,bytes.Length);
+        pango_layout_get_pixel_size(layout,out _,out int height);
+        cairo_move_to(cr,4,(rows-height)/2);
+        pango_cairo_show_layout(cr,layout);
+        cairo_surface_flush(surface);
+        int stride=cairo_image_surface_get_stride(surface);
+        IntPtr pixels=cairo_image_surface_get_data(surface);
+        if(pixels==IntPtr.Zero||stride<width)throw new InvalidOperationException("Text surface unavailable");
+        for(int y=0;y<rows;y++)System.Runtime.InteropServices.Marshal.Copy(pixels+y*stride,mask,y*width,width);
+    }finally{
+        if(font!=IntPtr.Zero)pango_font_description_free(font);
+        if(layout!=IntPtr.Zero)g_object_unref(layout);
+        if(cr!=IntPtr.Zero)cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+    }
+}else if(OperatingSystem.IsWindows()){
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleDC(IntPtr unused);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern IntPtr CreateDIBSection(IntPtr dc,int[] info,uint usage,out IntPtr pixels,IntPtr section,uint offset);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern bool DeleteDC(IntPtr dc);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern bool GdiFlush();
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern uint SetTextColor(IntPtr dc,uint rgb);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]static extern uint SetBkColor(IntPtr dc,uint rgb);
+    [System.Runtime.InteropServices.DllImport("gdi32.dll",ExactSpelling=true,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]static extern IntPtr CreateFontW(int h,int w,int angle,int orientation,int weight,uint italic,uint underline,uint strike,uint charset,uint output,uint clip,uint quality,uint pitch,string family);
+    [System.Runtime.InteropServices.DllImport("user32.dll",ExactSpelling=true,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]static extern int DrawTextW(IntPtr dc,string s,int count,int[] rect,uint flags);
+    IntPtr dc=CreateCompatibleDC(IntPtr.Zero),bitmap=IntPtr.Zero,font=IntPtr.Zero;
+    try{
+        if(dc==IntPtr.Zero)throw new InvalidOperationException("Text device unavailable");
+        bitmap=CreateDIBSection(dc,new[]{40,width,-rows,0x200001,0,0,0,0,0,0},0,out IntPtr pixels,IntPtr.Zero,0);
+        font=CreateFontW(-16,0,0,0,400,0,0,0,1,0,0,4,0,"Segoe UI");
+        if(bitmap==IntPtr.Zero||pixels==IntPtr.Zero||font==IntPtr.Zero||SelectObject(dc,bitmap)==IntPtr.Zero||SelectObject(dc,font)==IntPtr.Zero)
+            throw new InvalidOperationException("Text bitmap unavailable");
+        var colors=new int[mask.Length];
+        System.Runtime.InteropServices.Marshal.Copy(colors,0,pixels,colors.Length);
+        SetTextColor(dc,0xffffff);SetBkColor(dc,0);
+        // DT_NOPREFIX keeps ampersands literal. Single line, vertical center, end ellipsis.
+        if(DrawTextW(dc,text,text.Length,new[]{4,0,width-4,rows},centered?0x8825u:0x8824u)==0||!GdiFlush())throw new InvalidOperationException("Text rendering failed");
+        System.Runtime.InteropServices.Marshal.Copy(pixels,colors,0,colors.Length);
+        for(int i=0;i<mask.Length;i++)mask[i]=(byte)(colors[i]&255);
+    }finally{
+        if(dc!=IntPtr.Zero)DeleteDC(dc);
+        if(font!=IntPtr.Zero)DeleteObject(font);
+        if(bitmap!=IntPtr.Zero)DeleteObject(bitmap);
+    }
+}else throw new PlatformNotSupportedException("UIOrder software text requires the Linux or Windows provider");
+return Convert.ToBase64String(mask);

@@ -1,0 +1,56 @@
+// Pure evaluation of a compiled sentence. Neither paths nor editor samples
+// form part of this interface. BindNumber and BindText build the value map.
+if(program.Length>131072||values.Length>65536||requested.Length>35)throw new ArgumentException("Sentence limits");
+using var compiled=System.Text.Json.JsonDocument.Parse(program,new System.Text.Json.JsonDocumentOptions{MaxDepth=5});
+var plan=compiled.RootElement;
+if(plan.GetProperty("version").GetInt32()!=1||string.IsNullOrEmpty(plan.GetProperty("sentence").GetString()))
+    throw new ArgumentException("Sentence contract");
+var languages=new[]{"ko","en","es","fr","de","it","pt","ru","ja","zh"};
+var kinds=new System.Collections.Generic.Dictionary<string,bool>(StringComparer.Ordinal);
+var rows=new System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement>(StringComparer.Ordinal);
+foreach(var row in plan.GetProperty("rows").EnumerateObject()){
+    if(Array.IndexOf(languages,row.Name)<0||row.Value.GetArrayLength()>65)throw new ArgumentException("Translation contract");
+    rows.Add(row.Name,row.Value);
+    foreach(var piece in row.Value.EnumerateArray()){
+        if(piece.ValueKind==System.Text.Json.JsonValueKind.String)continue;
+        string id=piece.GetProperty("id").GetString()!;
+        bool numeric=piece.GetProperty("number").GetBoolean();
+        if(!Guid.TryParseExact(id,"N",out _)||kinds.TryGetValue(id,out var old)&&old!=numeric)throw new ArgumentException("Invalid slot");
+        kinds[id]=numeric;
+    }
+}
+string first=plan.GetProperty("preferred").GetString()!;
+if(Array.IndexOf(languages,first)<0)throw new ArgumentException("Default language");
+string locale=requested.Trim().Replace('_','-').Split('-')[0].ToLowerInvariant();
+foreach(string code in System.Linq.Enumerable.Concat(new[]{locale,first},languages))
+    if(rows.ContainsKey(code)){locale=code;break;}
+using var argsDoc=System.Text.Json.JsonDocument.Parse(values==""?"{}":values);
+var bound=new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal);
+foreach(var p in argsDoc.RootElement.EnumerateObject()){
+    if(!kinds.TryGetValue(p.Name,out bool numeric))throw new ArgumentException("Unknown slot");
+    string text="";
+    if(p.Value.ValueKind!=System.Text.Json.JsonValueKind.Null){
+        if(numeric){
+            if(p.Value.ValueKind!=System.Text.Json.JsonValueKind.Number)throw new ArgumentException("Number required");
+            // Decimal digits are never converted through a binary float.
+            string raw=p.Value.GetRawText();
+            if(raw.Length>30||raw.IndexOfAny(new[]{'e','E'})>=0||
+               raw.Contains('.')&&raw.Length-raw.IndexOf('.')>13||
+               !decimal.TryParse(raw,System.Globalization.NumberStyles.AllowLeadingSign|System.Globalization.NumberStyles.AllowDecimalPoint,
+                 System.Globalization.CultureInfo.InvariantCulture,out decimal n)||
+               n.ToString("0.############",System.Globalization.CultureInfo.InvariantCulture)!=
+                   ((raw.Contains('.')?raw.TrimEnd('0').TrimEnd('.'):raw) switch{"-0"=>"0",var canonical=>canonical}))
+                throw new ArgumentException("Expected exact decimal with at most 12 fractional digits");
+            text=n.ToString("#,0.############",System.Globalization.CultureInfo.GetCultureInfo(locale));
+        }else text=p.Value.GetString()!;
+    }
+    bound.Add(p.Name,text);
+}
+if(bound.Count!=kinds.Count)throw new ArgumentException("Missing binding. Use null for an explicitly empty slot");
+if(rows.Count==0)return "";
+var output=new System.Text.StringBuilder();
+foreach(var piece in rows[locale].EnumerateArray()){
+    output.Append(piece.ValueKind==System.Text.Json.JsonValueKind.String?piece.GetString():bound[piece.GetProperty("id").GetString()!]);
+    if(output.Length>4096)throw new ArgumentException("Formatted sentence too long");
+}
+return output.ToString();

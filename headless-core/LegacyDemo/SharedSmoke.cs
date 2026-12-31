@@ -48,6 +48,23 @@ internal static class SharedSmoke
             var value=ws.RunShared(closure.Id,input.RootElement).Value;
             Check(value.GetProperty("Count").GetInt64()==n && value.GetProperty("Text").GetString()=="keep","shared type identity and cross-pack call "+n);
         }
+        ActionUnits.Report Private(ActionUnits.Unit[] prior,int expected,long n)
+        {
+            using var writer=new StringWriter();
+            var code=new ActionUnits(writer,prior);
+            using var runner=new LegacyWorkspace(manifest,Path.Combine(root,Guid.NewGuid().ToString("N"))){PrivateUnits=code};
+            var c=runner.CompileShared(caller,"portable");
+            if(!c.Success)throw new InvalidOperationException(c.Diagnostics);
+            code.Seal();
+            var report=JsonSerializer.Deserialize<ActionUnits.Report>(writer.ToString())!;
+            var value=runner.RunShared(c.Closure!.Id,input.RootElement).Value;
+            Check(c.CompilerInvocations==expected&&report.Compiled==expected&&report.Reused==6-expected&&value.GetProperty("Count").GetInt64()==n,
+                $"private shared {n} count={expected} reuse={report.Reused} hash={report.Code} built="+string.Join(",",c.BuiltOwners));
+            return report;
+        }
+        var cold=Private([],6,23);
+        var warm=Private(cold.Units,0,23);
+        Check(warm.Code==cold.Code,"private shared byte identity");
         var first=Build(6);
         Check(first.Binaries.Count(b=>b.Role=="contract")==2 && first.Binaries.Count(b=>b.Role=="implementation")==3,"two pack contracts and independent implementations");
         Run(first,23);
@@ -59,6 +76,9 @@ internal static class SharedSmoke
         Check(sources.All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"compile/run source bytes unchanged");
         Write(lib,"bump.csbody","item.Count += (int)mood + 10; return item;");
         Run(first,23);
+        var changed=Private(warm.Units,2,33);
+        Check(changed.Units.IntersectBy(warm.Units.Select(u=>u.Hash),u=>u.Hash).Count()==4,
+            "unchanged implementation and contract hashes retained");
         var second=Build(2);
         Check(first.Binaries.Where(b=>b.Role=="contract" || b.Owner=="Shared.App::CallerBody" || b.Owner=="Shared.Lib::ProbeBody").All(b=>second.Binaries.Contains(b)),"body edit preserves contracts and unrelated implementation");
         Run(second,33);

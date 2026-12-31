@@ -40,6 +40,16 @@ internal static class ModuleSmoke
         Body("other","return n + 3;");
         L("UnusedBody","implementation",$"implementation {l}UnusedBody for {other} (int n) -> int {{ body common \"unused.csbody\"; }}");
         Body("unused","return -999;");
+        L("Available","function",$"function {l}Available {named} {{ provide {l}Available with {l}AvailableBody; }}");
+        L("AvailableBody","implementation",$"implementation {l}AvailableBody for {l}Available {named} {{ body common \"available.csbody\"; body linux \"available-linux.csbody\"; }}");
+        Body("available","item.Count += 7; return item;");
+        Body("available-linux","item.Count += 8; return item;");
+        L("Pipeline","function",$"function {l}Pipeline {named} {{ provide {l}Pipeline with {l}PipelineBody; }}");
+        L("PipelineBody","implementation",$"implementation {l}PipelineBody for {l}Pipeline {named} {{ import {other} as Step (int) -> int; body common \"pipeline.csbody\"; }}");
+        Body("pipeline","item.Count += calls.Step.Invoke(2); return item;");
+        L("Loop","function",$"function {l}Loop {named} {{ provide {l}Loop with {l}LoopBody; }}");
+        L("LoopBody","implementation",$"implementation {l}LoopBody for {l}Loop {named} {{ import {l}Loop as Again {unnamed}; body common \"loop.csbody\"; }}");
+        Body("loop","return item;");
         L("ForeignHolder","schema",$"schema {l}ForeignHolder {{ field Link single reference {l}Payload; }}");
         L("ForeignTarget","object",$"object {l}ForeignTarget {{ use schema {l}Payload; data Count = 60; data Text = \"foreign\"; }}");
         L("ForeignParent","object",$"object {l}ForeignParent {{ module {rules}; use schema {l}ForeignHolder; data Link = {l}ForeignTarget; }}");
@@ -63,6 +73,12 @@ internal static class ModuleSmoke
         A("ChildChoice","object",$"object {a}ChildChoice extends {a}Explicit {{ provide {adjust} with {l}DefaultBody; }}");
         A("ChildRef","object",$"object {a}ChildRef extends {a}Default {{ data Link = {a}TargetBase; }}");
         A("MissingParent","object",$"object {a}MissingParent extends {a}Absent {{ }}");
+        A("UsesPipeline","object",$"object {a}UsesPipeline {{ module {rules}; provide {adjust} with {l}Pipeline; provide {other} with {l}UnusedBody; }}");
+        A("UsesLoop","object",$"object {a}UsesLoop {{ module {rules}; provide {adjust} with {l}Loop; }}");
+        A("Linked","object",$"object {a}Linked {{ module {rules}; provide {adjust} with {l}Available; }}");
+        A("DerivedLink","object",$"object {a}DerivedLink extends {a}Linked {{ }}");
+        A("InvalidLink","object",$"object {a}InvalidLink {{ module {rules}; provide {adjust} with {other}; }}");
+        A("WrongImplementation","object",$"object {a}WrongImplementation {{ module {rules}; provide {adjust} with {l}AvailableBody; }}");
         A("CycleA","object",$"object {a}CycleA extends {a}CycleB {{ }}");
         A("CycleB","object",$"object {a}CycleB extends {a}CycleA {{ }}");
         A("WrongReference","object",$"object {a}WrongReference extends {a}Default {{ data Link = {a}WrongTarget; }}");
@@ -186,6 +202,40 @@ internal static class ModuleSmoke
         Check(first.Binaries.Where(b=>b.Role=="contract" || b.Owner==l+"OtherBody").All(b=>changed.Binaries.Contains(b)),"body edit preserves contract and unrelated slot DLL");
         Run(changed,37);
         Check(Build(a+"Explicit","portable",0).Id==explicitCommon.Id,"unrelated owner closure unchanged");
+        Reject(a+"UsesLoop",rules,"MODULE_CONTRACT");
+        var pipeline=ws.CompileModule(a+"UsesPipeline",rules,"portable");
+        if(!pipeline.Success)throw new Exception(pipeline.Diagnostics);
+        Check(ws.RunModule(pipeline.Closure!.Id,other,integer.RootElement).Value.GetInt32()==-999&&
+            ws.RunModule(pipeline.Closure.Id,adjust,input.RootElement).Value.GetProperty("Count").GetInt64()==15,
+            "receiver override does not capture a public pipeline import");
+        Reject(a+"InvalidLink",rules,"MODULE_CONTRACT");
+        Reject(a+"WrongImplementation",rules,"IMPLEMENTATION_ID");
+        foreach(var (receiver,platform,expected) in new[]{("Linked","portable",17),("DerivedLink","linux",18)})
+        {
+            var result=ws.CompileModule(a+receiver,rules,platform);
+            if(!result.Success)throw new Exception(result.Diagnostics);
+            var linked=result.Closure!;
+            Check(linked.Slots!.Single(s=>s.Function==adjust).Implementation==l+"AvailableBody","independent provider binding");
+            Run(linked,expected);
+            if(receiver=="Linked")
+            {
+                var shared=ws.CompileModule(a+"DerivedLink",rules,platform);
+                var unit=linked.Binaries.Single(b=>b.Owner==l+"AvailableBody");
+                Check(shared.Success&&shared.Closure!.Binaries.Contains(unit)&&
+                    shared.BuiltOwners.All(id=>!id.StartsWith("implementation:",StringComparison.Ordinal)),
+                    "shared provider DLL "+unit.Hash+" reused without recompilation across receivers");
+                Run(shared.Closure!,expected);
+                Body("available","item.Count += 9; return item;");
+                var updated=ws.CompileModule(a+receiver,rules,platform);
+                Check(updated.Success&&updated.CompilerInvocations==2&&
+                    updated.BuiltOwners.Contains("implementation:"+l+"AvailableBody")&&
+                    updated.BuiltOwners.Contains("link:"+a+receiver),
+                    "body edit compiles only provider + link "+string.Join(", ",updated.BuiltOwners));
+                Run(updated.Closure!,19);
+                Run(linked,expected);
+            }
+            Console.WriteLine($"PASS existing public implementation {receiver} {platform} => {expected}");
+        }
         Body("default","return invalid;");
         var failed=ws.CompileModule(a+"Default",rules,"portable");
         Check(!failed.Success && failed.Closure is null && failed.CompilerInvocations==1,"failed build did not publish closure");
@@ -208,7 +258,7 @@ internal static class ModuleSmoke
         foreach(var file in Directory.GetFiles(lib)) File.Copy(file,Path.Combine(validLib,Path.GetFileName(file)));
         string validManifest=Path.Combine(validApp,"project.cproj");
         string manifestText=File.ReadAllText(validManifest);
-        foreach(string name in new[]{"MissingParent","CycleA","CycleB","WrongReference","MissingReference","WrongKind"})
+        foreach(string name in new[]{"MissingParent","CycleA","CycleB","WrongReference","MissingReference","WrongKind","UsesLoop","InvalidLink","WrongImplementation"})
             manifestText=manifestText.Replace($"element {name} object \"{name}.celem\";","",StringComparison.Ordinal);
         File.WriteAllText(validManifest,manifestText);
         var beforeSave=Directory.GetFiles(validApp).Concat(Directory.GetFiles(validLib)).ToDictionary(p=>p,File.ReadAllBytes);

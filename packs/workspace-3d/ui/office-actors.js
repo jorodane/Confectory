@@ -54,7 +54,7 @@ export const actorMethods={
   this.paintActorAppearance(actor);
   const pick={kind:role,id};actor.group.traverse(mesh=>{if(mesh.isMesh){mesh.userData.pick=pick;this.pickables.push(mesh)}});
   actor.shadow=new THREE.Mesh(this.shadowGeometry,this.shadowMaterial);actor.shadow.rotation.x=-Math.PI/2;actor.shadow.position.y=.08;actor.group.add(actor.shadow);
-  this.label(role==='worker'?helper.name+' · '+workerLabel:helper.name,role,id,()=>actor.group.position.clone().add(new THREE.Vector3(0,role==='worker'?1.42:2.8,0)),'준비 중',role==='helper'?helper.image:'');this.actors.push(actor);return actor;
+  this.label(role==='worker'?helper.name+' · '+workerLabel:helper.name,role,id,()=>actor.group.position.clone().add(new THREE.Vector3(0,role==='worker'?1.42:2.8,0)),'준비 중',role==='helper'?helper.image:'');this.labelItems.at(-1).actor=actor;this.actors.push(actor);return actor;
  },
  paintActorAppearance(actor){
   actor.body.visible=this.showHelperCharacters;
@@ -196,11 +196,12 @@ export const actorMethods={
   return kind==='receive'?'지시 확인 중':kind==='report'?['error','conflict'].includes(actor.activity.state)?'문제 보고':'진행 보고':kind==='awaitReply'?'도우미 응답 대기':kind==='standby'?'도우미 곁에서 대기':kind==='observe'?'작업 구경 중':kind==='read'?theme.read:kind==='collect'?theme===zones.resource?'자료 꺼내기':theme===zones.info?'서류 꺼내기':theme===zones.concept?'표본 꺼내기':'부품 꺼내기':kind==='deposit'?'수조에 표본 투입':kind==='work'?theme.write:'대기';
  },
  updateActors(time,dt){
-  if(this.edit){this.world.tick(time,dt,this.actors);return}
-  const firstArrival=this.helperActors.filter(a=>a.arriving).sort((a,b)=>a.arrivalOrder-b.arrivalOrder)[0];
-  for(const host of this.helperActors)host.commanding=this.workerActors.find(w=>w.host===host&&!w.path.length&&['receive','report'].includes(w.task.kind)&&Math.hypot(w.group.position.x-host.group.position.x,w.group.position.z-host.group.position.z)<2.3);
+  const visible=this.visibleActors||this.actors;
+  if(this.edit){this.world.tick(time,dt,visible);return}
+  const firstArrival=this.helperActors.filter(a=>!a.presentationHidden&&a.arriving).sort((a,b)=>a.arrivalOrder-b.arrivalOrder)[0];
+  for(const host of this.helperActors)if(!host.presentationHidden)host.commanding=this.workerActors.find(w=>w.host===host&&!w.path.length&&['receive','report'].includes(w.task.kind)&&Math.hypot(w.group.position.x-host.group.position.x,w.group.position.z-host.group.position.z)<2.3);
   for(const chair of this.world.chairs)chair.group.rotation.y=chair.rotation;
-  for(const actor of this.actors){
+  for(const actor of visible){
    if(actor.role==='worker'&&actor.host.arriving&&!this.bridge.observedOnly){actor.group.visible=false;actor.suspended=true;continue}
    if(actor.suspended){actor.suspended=false;actor.group.visible=true;this.placeActor(actor,null,{x:actor.host.group.position.x+.8,z:actor.host.group.position.z});this.routeActor(actor)}
    if(actor.role==='helper'&&actor.arriving&&actor.arrivalPhase==='queue'&&actor===firstArrival){actor.arrivalPhase='approach';this.routeActor(actor)}
@@ -225,7 +226,7 @@ export const actorMethods={
    }
    this.poseActor(actor,time,dt,moving);
   }
-  this.world.tick(time,dt,this.actors);
+  this.world.tick(time,dt,visible);
  },
  poseActor(actor,time,dt,moving){
   const still=!actor.path.length&&!actor.blocked,kind=actor.task.kind,worker=actor.role==='worker',theme=this.rooms.get(actor.roomId)?.zone,work=worker&&still&&kind==='work',read=worker&&still&&kind==='read',rest=!worker&&still&&kind==='rest',coffee=still&&kind==='coffee',admire=still&&kind==='admire',sitting=still&&kind==='sit',badge=!worker&&still&&actor.arriving&&actor.arrivalPhase==='badge';

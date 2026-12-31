@@ -1,0 +1,3 @@
+function Confectory.UIOrder::HitPath (string frame, int x, int y) -> int[] {
+  provide Confectory.UIOrder::HitPath with Confectory.UIOrder::HitPathBody;
+}

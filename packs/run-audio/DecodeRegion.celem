@@ -1,0 +1,3 @@
+function Confectory.RunAudio::DecodeRegion (string wave,string sha256,int volume,int first,int end) -> string {
+  provide Confectory.RunAudio::DecodeRegion with Confectory.RunAudio::DecodeRegionBody;
+}

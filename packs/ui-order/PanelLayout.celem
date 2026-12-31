@@ -1,0 +1,9 @@
+schema Confectory.UIOrder::PanelLayout {
+  description "Authored rectangle, order and stable runtime panel identity.";
+  field Id single general int;
+  field X single general int;
+  field Y single general int;
+  field Width single general int;
+  field Height single general int;
+  field Order single general int;
+}

@@ -1,0 +1,7 @@
+schema Example.PhysicsExperiment::Scene {
+field Gravity single general double;
+field InitialX single general double;
+field InitialY single general double;
+field Radius single general double;
+field Restitution single general double;
+}

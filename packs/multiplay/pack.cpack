@@ -1,5 +1,7 @@
 pack Confectory.MultiPlay version "0.1.0" {
 standalone false;
+element Endpoint function "Endpoint.celem";
+element EndpointBody implementation "EndpointBody.celem";
 element Policy function "Policy.celem";
 element PolicyBody implementation "PolicyBody.celem";
 element Handle function "Handle.celem";
@@ -14,4 +16,20 @@ element Exchange function "Exchange.celem";
 element ExchangeBody implementation "ExchangeBody.celem";
 element Disconnect function "Disconnect.celem";
 element DisconnectBody implementation "DisconnectBody.celem";
+element Listen function "Listen.celem";
+element ListenBody implementation "ListenBody.celem";
+element OpenSession function "OpenSession.celem";
+element OpenSessionBody implementation "OpenSessionBody.celem";
+element Admission function "Admission.celem";
+element AdmissionBody implementation "AdmissionBody.celem";
+element Invite function "Invite.celem";
+element InviteBody implementation "InviteBody.celem";
+element Revoke function "Revoke.celem";
+element RevokeBody implementation "RevokeBody.celem";
+element Continuation function "Continuation.celem";
+element ContinuationBody implementation "ContinuationBody.celem";
+element Rebind function "Rebind.celem";
+element RebindBody implementation "RebindBody.celem";
+element CheckpointCursor function "CheckpointCursor.celem";
+element CheckpointCursorBody implementation "CheckpointCursorBody.celem";
 }

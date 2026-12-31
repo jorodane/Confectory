@@ -1,0 +1,3 @@
+function Confectory.IntegerOffset::Apply (int amount, int step) -> int {
+provide Confectory.IntegerOffset::Apply with Confectory.IntegerOffset::Compute;
+}

@@ -35,11 +35,17 @@ sealed partial class Scenarios
         }
         var runs=new List<PerfRun>();int iteration=0;
         foreach(int count in new[]{10,400,400,10})runs.Add(await Perf(cases[count],count,iteration++.ToString(),false));
-        var audits=new List<Dictionary<string,int>>();
+        var audits=new List<Dictionary<string,int>>();var auditTraces=new List<string>();
         if(OperatingSystem.IsLinux())
         {
-            foreach(int count in new[]{10,400})audits.Add((await Perf(cases[count],count,"audit",true)).Trace!);
-            foreach(string trace in Directory.EnumerateFiles(tools.Evidence,"trace-*.log"))
+            foreach(int count in new[]{10,400})audits.Add((await Perf(cases[count],count,"audit",true,auditTraces)).Trace!);
+            // A cumulative run's evidence directory also contains earlier
+            // explicit Build/Run and approved WASM renderer traces. Only
+            // the four actually owned performance edit/restart processes
+            // are relevant to this ordinary-Save audit.
+            That(auditTraces.Count==4&&auditTraces.Distinct(StringComparer.Ordinal).Count()==4,"Missing distinct performance edit/restart trace receipts");
+            record("TRACE performance: four exact edit/restart traces; earlier sections excluded");
+            foreach(string trace in auditTraces)
             {
                 var lines=File.ReadAllLines(trace);
                 That(lines.Count(x=>x.Contains("execve(",StringComparison.Ordinal))==1,"Unexpected compiler/process launch in editing host trace");
@@ -62,7 +68,7 @@ sealed partial class Scenarios
                 linux_audits_small_large=OperatingSystem.IsLinux()?audits:null,runs,summary},new JsonSerializerOptions{WriteIndented=true}));
         pass("integrated 15/405-object timing, same six panels, single-field confirmed frames and restart");
     }
-    async Task<PerfRun> Perf(PerfCase fixture,int count,string iteration,bool audit)
+    async Task<PerfRun> Perf(PerfCase fixture,int count,string iteration,bool audit,List<string>? auditTraces=null)
     {
         string source=fixture.Source,store=Path.Combine(tools.Root,$"perf-{count}-{iteration}-store");
         var (digest,approvalMs)=await tools.Inspect(source,store);
@@ -73,7 +79,7 @@ sealed partial class Scenarios
         string baseline=Path.Combine(store,"baseline.json");string baselineHash;
         await using(var server=await tools.Server(source,store,digest,trace:audit))
         {
-            Add("admission_ms",server.Admission);trace=server.Trace;if(trace is not null)traceOffset=new FileInfo(trace).Length;
+            Add("admission_ms",server.Admission);Add("save_dispatch_prepare_ms",server.SaveDispatchPrepareMs);trace=server.Trace;if(trace is not null)traceOffset=new FileInfo(trace).Length;
             baselineHash=Convert.ToHexString(SHA256.HashData(ReadObservedBytes(baseline)));Add("baseline_bytes",new FileInfo(baseline).Length);
             await using var p=await browser.NewPage(server.Url);await using var q=await browser.NewPage(server.Url);
             await p.Eval("performance.setResourceTimingBufferSize(4096)");
@@ -105,7 +111,10 @@ sealed partial class Scenarios
                 var resources=await Resources(p,saved["start"].D(),"/api/submit");
                 var submit=resources.Single(r=>r["path"].S()=="/api/submit");
                 var propose=resources.Single(r=>r["path"].S()=="/api/propose");
-                Add("save_durable_ack_ms",submit["end"].D()-saved["start"].D());
+                double ack=submit["end"].D()-saved["start"].D();
+                Add("save_durable_ack_ms",ack);
+                Add(i==0?"first_save_ui_ms":"warm_save_ui_ms",saved["ms"].D());
+                Add(i==0?"first_save_durable_ack_ms":"warm_save_durable_ack_ms",ack);
                 Add("save_response_bytes",submit["bytes"].D()+propose["bytes"].D());
                 await q.Wait("window.perfPeer!==null");Add("peer_visible_ms",(await q.Eval("window.perfPeer")).D()-saved["epoch"].D());
                 await q.Confirm(ids[0],"Count",value);
@@ -137,6 +146,11 @@ sealed partial class Scenarios
             resumeTrace=server.Trace;await using var reader=await Login(server,"reader");await reader.Open(ids[0]);await reader.Confirm(ids[0],"Count",99+saves);
         }
         if(resumeTrace is not null)That(!File.ReadAllText(resumeTrace).Contains(source+"/",StringComparison.Ordinal),"Restart read original source");
+        if(auditTraces is not null)
+        {
+            That(audit&&trace is not null&&resumeTrace is not null,"Performance trace receipt unavailable");
+            auditTraces.Add(trace!);auditTraces.Add(resumeTrace!);
+        }
         return new(count+5,samples.ToDictionary(x=>x.Key,x=>x.Value.ToArray()),traceResult);
     }
     static async Task<JsonNode[]> Resources(Page page,double start,string endpoint)

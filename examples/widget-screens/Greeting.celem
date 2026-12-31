@@ -1,0 +1,15 @@
+object Sample.Screens::Greeting {
+  use schema Confectory.Language::Sentence;
+  data Name = "인사말";
+  data DefaultLocale = "ko";
+  data Ko = "안녕하세요";
+  data En = "Hello";
+  data Es = "";
+  data Fr = "";
+  data De = "";
+  data It = "";
+  data Pt = "";
+  data Ru = "";
+  data Ja = "";
+  data Zh = "";
+}

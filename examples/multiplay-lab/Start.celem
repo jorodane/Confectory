@@ -1,0 +1,3 @@
+function Example.MultiPlayLab::Start (string room,int inviteSeconds) -> string[] {
+provide Example.MultiPlayLab::Start with Example.MultiPlayLab::StartBody;
+}

@@ -31,14 +31,19 @@ public static class DirectNodeSave
     }
 
     internal static byte[] ReplaceSource(byte[] bytes, string text)
+        => ReplaceRegion(bytes, "source", text, false);
+
+    // Overlay reconstruction only: the legacy direct-file command retains
+    // its original strict four-property envelope.
+    internal static byte[] ReplaceRegion(byte[] bytes, string region, string text, bool allowHelpers = true)
     {
         if (text.Contains('\0')) throw new ArgumentException("Node text may not contain NUL");
         _ = new UTF8Encoding(false, true).GetBytes(text);
-        var literal = SourceLiteral(bytes);
+        var literal = RegionLiteral(bytes, region, allowHelpers);
         if (literal.Text == text) return bytes;
         byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(text);
         byte[] candidate = [.. bytes.AsSpan(0, literal.Start), .. encoded, .. bytes.AsSpan(literal.End)];
-        if (SourceLiteral(candidate).Text != text)
+        if (RegionLiteral(candidate, region, allowHelpers).Text != text)
             throw new InvalidDataException("Candidate node text does not round-trip");
         return candidate;
     }
@@ -46,7 +51,12 @@ public static class DirectNodeSave
     // Strict JSON envelope and exact byte offsets. Never reserialize the
     // surrounding record, including escaped property names and formatting.
     internal static (int Start, int End, string Text) SourceLiteral(byte[] bytes)
+        => RegionLiteral(bytes, "source", false);
+
+    internal static (int Start, int End, string Text) RegionLiteral(byte[] bytes, string region, bool allowHelpers = true)
     {
+        if (region != "source" && !(allowHelpers && region == "helpers"))
+            throw new ArgumentException("Known authored region required");
         _ = new UTF8Encoding(false, true).GetString(bytes);
         var reader = new Utf8JsonReader(bytes);
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
@@ -58,7 +68,7 @@ public static class DirectNodeSave
             if (reader.TokenType != JsonTokenType.PropertyName)
                 throw new InvalidDataException("Node record property required");
             string name = reader.GetString()!;
-            if (!names.Add(name) || name is not ("schema" or "node" or "definitionHash" or "source"))
+            if (!names.Add(name) || (name is not ("schema" or "node" or "definitionHash" or "source") && !(allowHelpers && name == "helpers")))
                 throw new InvalidDataException("Unique known node record properties required");
             if (!reader.Read()) throw new InvalidDataException("Node record value required");
             if (name == "schema")
@@ -70,10 +80,10 @@ public static class DirectNodeSave
             {
                 if (reader.TokenType != JsonTokenType.String) throw new InvalidDataException("Node record string required");
                 string text = reader.GetString()!;
-                if (name == "source") source = (checked((int)reader.TokenStartIndex), checked((int)reader.BytesConsumed), text);
+                if (name == region) source = (checked((int)reader.TokenStartIndex), checked((int)reader.BytesConsumed), text);
             }
         }
-        if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || names.Count != 4 || source is null)
+        if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || !names.IsSupersetOf(new[]{"schema","node","definitionHash","source"}) || source is null)
             throw new InvalidDataException("Complete single node record required");
         return source.Value;
     }

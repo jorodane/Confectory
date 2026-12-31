@@ -1,0 +1,1 @@
+stage Example.RuntimeCheckpointLab::Definition { description "Reusable stage lifecycle demonstration with explicit native checkpoint data"; contain object Example.RuntimeCheckpointLab::Configuration; }

@@ -1,0 +1,240 @@
+using System.Text.Json.Nodes;
+using static Check;
+
+sealed partial class Scenarios
+{
+    const string literalRoot="Blank.Panel::Widget__Board",gainId=literalRoot+"__Left";
+    static Task<JsonNode> StageInputs(NativeMcpClient client,string scopeId,string entry,string other="Reset",object? pins=null,bool error=false,string tool="workspace_stage_widget")=>
+        client.Tool(tool,new{scopeId,projectId="shared",revision=0,entry,screen="Board",state="Points",type="int",initial=0,
+            buttons=new object[]{
+                new{id="Left",key="Enter",label="획득",function="Boost",input="amount",expression="amount + step",
+                    literals=pins??new[]{new{name="step",literal=2}}},
+                new{id="Right",key="Space",label="초기화",function=other,input="n",expression="n * 0"}}},error);
+
+    static async Task CheckInputs(NativeMcpClient client,string scopeId,string entry,JsonNode spec)
+    {
+        var tool=await client.Descriptor(spec["editableDocument"].S());
+        var buttons=tool["inputSchema"]!["properties"]!["buttons"]!;
+        var legacy=(await client.Descriptor("workspace_stage_panel"))["inputSchema"]!["properties"]!["buttons"]!;
+        That(buttons["minItems"].I()==1&&buttons["maxItems"].I()==2&&legacy["minItems"].I()==2&&
+            spec["widgetButtonCounts"]!.AsArray().Select(x=>x.I()).SequenceEqual(new[]{1,2}),
+            "Widget action cardinality or legacy contract differs");
+        var schema=tool["inputSchema"]!["properties"]!["buttons"]!["items"]!["properties"]!["literals"]!;
+        That(schema["maxItems"].I()==3&&schema["items"]!["properties"]!["literal"]!["type"].S()=="integer"&&
+            spec["widgetInputs"].S().Contains("literals"),"Widget input schema not discoverable");
+        foreach(object bad in new object[]{Array.Empty<int>(),new[]{new{name="step",literal=true}},new[]{new{name="amount",literal=3}},
+            new[]{new{name="step",literal=2},new{name="step",literal=4}},new[]{new{name="step",literal=2147483648L}},
+            new[]{new{name="calls",literal=2}},new[]{new{name="unused",literal=2}}})
+            await StageInputs(client,scopeId,entry,pins:bad,error:true);
+        await StageInputs(client,scopeId,entry,error:true,tool:"workspace_stage_panel");
+        Console.WriteLine("LITERAL tools/list + blankPanel; bad name, duplicate, missing, range, type and legacy panel refused");
+    }
+
+    static string LayoutElement(string selector)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J("document.querySelector("+J(selector)+")")+")";
+    static async Task OpenInputButton(Page p,int expected)
+    {
+        string Find(string selector)=>LayoutElement(selector);
+        await p.Fill(Find("#catalog-search"),literalRoot);
+        string root=Find("[data-select-id='"+literalRoot+"']");
+        await p.Wait(root);
+        if(!(await p.Eval(root+".checked"))!.GetValue<bool>())await p.Click(root);
+        await p.Wait("!"+Find("#layout-open")+".disabled");
+        await p.Click(Find("#layout-open"));
+        var row=Find("[data-layout-select='"+gainId+"']");
+        // The hierarchy can render temporary rows before uiCatalog.open
+        // replaces the selection. Wait for the actual document first.
+        await p.Wait("document.querySelector('iframe[data-project=shared]').contentWindow.eval("+
+            J("uiCatalog.root==="+J(literalRoot)+"&&!layoutState.loading&&layoutState.ids.has("+J(gainId)+")")+")");
+        await p.Wait(row);
+        if(!(await p.Eval(row+".checked"))!.GetValue<bool>())await p.Click(row);
+        await p.Wait(row+"?.checked");
+        var edit=Find("[data-call-edit='"+gainId+"']");
+        await p.Wait(edit+"&&!"+edit+".disabled");
+        await p.Click(edit);
+        await p.Wait(Find("#widget-call-function")+"?.value==='Blank.Panel::Boost'&&"+Find("[data-call-literal=step]")+"?.value==="+J(expected.ToString())+
+            "&&"+Find("#widget-call-result")+".value==="+J(literalRoot));
+    }
+
+    // Start at a normal confirmed event, not a pre-built graph.
+    async Task AuthorEvent(Page p,NativeMcpClient client,string scopeId,string store,string draft)
+    {
+        const string projectId="shared",model="editors.get('shared')",flow="Blank.Panel::Twosteps";
+        string Field()=>Page.State(gainId,"Action");
+        string Control(string css)=>ChainInside(Field()+"?.section.querySelector("+J(css)+")");
+        string Item(string id)=>LayoutElement("#"+id);
+        async Task<JsonNode> Current()=> (await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
+        JsonNode Button(JsonNode spec)=>spec["controls"]!.AsArray().Single(b=>b!["id"].S()==gainId)!;
+        var spec=await Current();var before=Button(spec)["binding"]!.DeepClone();
+        await p.Eval(ChainInside(Page.OpenAction(gainId)));
+        var create=Control("[data-sequence-from]");
+        await p.Click(create);
+        await p.Wait(Item("linear-source-step_1-step")+"?.value==='input:step'");
+        await p.Click(Item("chain-cancel"));await p.Wait("!"+Item("chain-editor"));
+        That(Frames(store).Count==6,"Opening event flow saved data");
+        await p.Click(create);await p.Wait(Item("linear-name"));
+        await p.Fill(Item("linear-name"),"Twosteps");
+        await p.Fill(Item("linear-fn-step_2"),before["$ref"].S());
+        await p.Fill(Item("linear-source-step_2-amount"),"node:step_1");
+        await p.Fill(Item("linear-source-step_2-step"),"constant");
+        await p.Fill(Item("linear-value-step_2-step"),"1");
+        await p.Click(Item("chain-save"));
+        await p.Wait(model+".info.revision===7&&!"+Item("chain-editor"));
+        var ready=await Current();
+        var plan=ready["compositions"]!.AsArray().Single(c=>c!["id"].S()==flow)!;
+        That(JsonNode.DeepEquals(Button(ready),Button(spec))&&plan["uses"]!.AsArray().Count==0&&
+            plan["execution"]!["entry"].S()=="step_1"&&plan["cells"]![1]!["pins"]!["amount"]!["node"].S()=="step_1","Unexpected event migration");
+        var pick=Control("select[aria-label='동일 서명의 실행 흐름']");
+        await p.Wait(pick+"?.options.length===2");
+        await p.Fill(pick,flow);
+        await p.Click(pick+".nextElementSibling");await p.Wait(ChainInside(Field()+".dirty"));
+        That(Frames(store).Count==7,"Rebinding auto-saved");
+        await p.Click(ChainInside(Field()+".save"));await p.Wait(model+".info.revision===8");
+        var bound=await Current();before["$ref"]=flow;
+        That(JsonNode.DeepEquals(Button(bound)["binding"],before)&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==1&&
+            Frames(store).Last().Commit["WorkerOrigin"]==null,"Bindings lost");
+        await p.Fill(Item("catalog-search"),"step_2");
+        var result=ChainInside("[...document.querySelectorAll('#browse-list [data-finder-call]')].find(b=>b.dataset.finderCall==="+J(gainId)+"&&b.textContent.includes('step_2'))");
+        await p.Click(result);
+        var graph=Page.State(plan["body"].S(),"$graph");
+        await p.Wait(ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_2')?.box.dataset.selected==='true'"));
+        That((await p.Eval(ChainInside(draft+".dirty&&"+draft+".input.value==='return 987654;'")))!.GetValue<bool>()&&Frames(store).Count==8,"Finder disturbed draft or history");
+        Console.WriteLine("EVENT from ordinary call > separate graph r7 > explicit single binding r8; exact second occurrence via Finder; client confirmed graph");
+    }
+    const string GainRequest="획득 버튼을 누르면 2점이 아니라 3점씩 오르게 해줘";
+    async Task EditInputs(Page p,NativeMcpClient client,string scopeId,string store,string draft,Func<string,bool,Task> review,bool extraPacks)
+    {
+        const string projectId="shared",model="editors.get('shared')";
+        string Inside(string js)=>"document.querySelector('iframe[data-project=shared]').contentWindow.eval("+J(js)+")";
+        string Find(string selector)=>LayoutElement(selector);
+        async Task<JsonNode> Binding(int expected){
+            var widget=(await client.Tool("workspace_list",new{scopeId,projectId}))["widget"]!;
+            var control=widget["controls"]!.AsArray().Single(x=>x!["id"].S()==gainId)!;
+            var action=control["binding"]!;
+            var inputs=action["arguments"]!;
+            That(action["$ref"].S()=="Blank.Panel::Boost"&&action["signature"].S()=="(int amount, int step) -> int"&&
+                inputs[0]!["source"].S()==literalRoot&&inputs[1]!["name"].S()=="step"&&inputs[1]!["literal"].I()==expected&&
+                action["result"].S()==literalRoot&&!control["compatible"]!.AsArray().Any(x=>x.S()=="Blank.Panel::Boost"),"Invalid binding "+action);
+            return control;
+        }
+        Task<JsonNode> Propose(JsonNode control,int revision,int step,bool error=false){
+            var value=control["binding"]!.DeepClone();value["arguments"]![1]!["literal"]=step;
+            return client.Tool("workspace_stage",new{scopeId,projectId,revision,
+                changes=new[]{new{id=gainId,field="Action",version=control["version"].I(),value}}},error);
+        }
+        var tools=await client.Descriptor("workspace_list");
+        That(tools["inputSchema"]!["properties"]!["goal"]!=null,"Missing goal tool");
+        int toolBytes=client.ReplyBytes,start=client.Requests;
+        var matches=await client.Tool("workspace_list",new{scopeId,projectId,goal=GainRequest});
+        int searchSize=client.PayloadBytes,searchWire=client.ReplyBytes;
+        var hit=matches["matches"]!.AsArray().Single()!;
+        That(hit["label"].S()=="획득"&&hit["id"].S()==gainId&&hit["literals"]![0].S()=="step"&&
+            matches["revision"].I()==1&&matches["widget"]==null&&!matches.ToJsonString().Contains("::Boost"),"Wrong match");
+        var contract=await client.Tool(matches["next"].S(),new{scopeId,projectId,id=hit["id"].S(),bindingRevision=matches["revision"].I()});
+        int detailSize=client.PayloadBytes,detailWire=client.ReplyBytes,requests=client.Requests-start;
+        That(requests==2&&contract["inputs"]![1]!["type"].S()=="int"&&contract["resultType"].S()=="int"&&
+            contract["binding"]!["arguments"]![1]!["literal"].I()==2&&contract["stage"].S()=="workspace_stage","Missing typed inputs");
+        var full=await client.Tool("workspace_list",new{scopeId,projectId});
+        That(full["widget"]!["functions"]!.AsArray().Any(f=>f!["id"].S()==MathId)==extraPacks&&
+            searchSize<1024&&detailSize<2048&&searchSize+detailSize<client.PayloadBytes,"Unexpected catalog");
+        Console.WriteLine($"DISCOVERY extraPacks={extraPacks} calls={requests} UTF8 payload/wire goal={searchSize}/{searchWire} contract={detailSize}/{detailWire} full={client.PayloadBytes}/{client.ReplyBytes} tools/list wire={toolBytes}");
+        var cross=await client.Tool("workspace_list",new{scopeId,projectId,goal=GainRequest,screenId="Other.Panel::Widget__Board"});
+        That(cross["matches"]!.AsArray().Count==0,"Screen mismatch");
+        await client.Tool("workspace_list",new{scopeId,projectId="elsewhere",goal=GainRequest},true);
+        await client.Tool("workspace_inspect",new{scopeId,projectId,id=literalRoot,bindingRevision=1},true);
+        Task<JsonNode> Preview(int bindingRevision,string name,object literal,bool fail=false)=>
+            client.Tool("workspace_inspect",new{scopeId,projectId,id=gainId,bindingRevision,preview=new{name,literal}},fail);
+        await Preview(1,"step","3",true);await Preview(1,"amount",3,true);await Preview(1,"step",2,true);
+        await Preview(1,"step",2147483648L,true);await Preview(1,"missing",3,true);
+        var pending=await client.Tool("workspace_changes",new{scopeId,projectId});
+        var preview=await Preview(1,"step",3);
+        var proposed=preview["proposal"]!;
+        That(proposed["changes"]![0]!["value"]!["arguments"]![1]!["literal"].I()==3&&
+            (await client.Tool("workspace_changes",new{scopeId,projectId})).AsArray().Count==pending.AsArray().Count&&
+            Frames(store).Count==1,"Preflight had side effects");
+        Task<JsonNode> Stage(JsonNode plan)=>client.Tool(contract["stage"].S(),new{scopeId,projectId,revision=plan["revision"],changes=plan["changes"]});
+        string declined=(await Stage(proposed))["task"].S();
+        await review(declined,true);await p.Click("document.getElementById('worker-reject')");
+        await p.Wait(model+".mcpState.proposals.some(x=>x.task==="+J(declined)+"&&x.rejected)");
+        That(Frames(store).Count==1,"Owner rejection changed state");
+        var before=await Binding(2);
+        // Exercise the caption-only route when unrelated packs are present.
+        // The platform/control ID is used only to assert the journal target.
+        async Task VisibleGain()
+        {
+            await p.Click(Find("#game-inputs"));
+            var visible=Inside("[...document.querySelectorAll('#game-input-picker section button')].find(b=>b.textContent.startsWith('획득 · Enter'))");
+            await p.Wait(visible+"?.textContent.includes('step = 2')");
+            await p.Click(visible);
+        }
+        if(extraPacks){
+            // The human search path must work before any layout is open.
+            await ReviewPanel(p,false);
+            await p.Click(Find("#find-placement"));
+            await p.Fill(Find(".find-placement input"),"Step");
+            string caller=Inside("[...document.querySelectorAll('.find-placement [data-finder-call]')].find(b=>b.textContent.includes('획득')&&b.textContent.includes('step = 2'))");
+            await p.Wait(caller+"?.dataset.finderCall==="+J(gainId));
+            await FlowPointer(p,caller,"Step Finder");
+            await p.Wait(Inside("document.activeElement?.dataset.callLiteral==='step'&&document.activeElement.value==='2'"));
+            await p.Click(Find("#widget-call-cancel"));await p.Click(Find("#layout-close"));
+            That(Frames(store).Count==1,"Searching wrote to the journal");
+            Console.WriteLine("FINDER Step > confirmed caller > focused literal 2, cancel unchanged");
+            await VisibleGain();
+        }else await OpenInputButton(p,2);
+        string input=Find(extraPacks?"#widget-call-editor [data-call-literal]:not([hidden])":"[data-call-literal=step]");
+        await p.Wait(input+"?.value==='2'&&"+input+".getAttribute('aria-label').includes('step')");
+        await p.Fill(input,"2147483648");await p.Click(Find("#widget-call-apply"));
+        await p.Wait(Find("#widget-call-editor output")+".textContent.includes('32')");
+        await p.Fill(input,"3");await p.Click(Find("#widget-call-cancel"));
+        await p.Wait(Inside("!$('widget-call-editor')&&!layoutDirty().length"));
+        async Task Change(int revision){
+            if(extraPacks){await p.Click(Find("#layout-close"));await VisibleGain();}
+            else await p.Click(Find("[data-call-edit='"+gainId+"']"));
+            await p.Wait(input+"?.value==='2'");
+            await p.Fill(input,"3");await p.Click(Find("#widget-call-apply"));
+            await p.Wait(Inside("layoutDirty().length===1&&!$('layout-save').disabled"));
+            That(Frames(store).Count==revision-1,"Unexpected auto-save");await Binding(2);
+            await p.Click(Find("#layout-save"));await p.Wait(model+".info.revision==="+revision+"&&!"+Find("#layout-undo")+".disabled");
+            var frame=Frames(store).Last().Commit;
+            var change=frame["Changes"]!.AsArray().Single()!;
+            That(frame["WorkerOrigin"]==null&&change["Target"]!["ObjectId"].S()==gainId&&change["Target"]!["FieldId"].S()=="Action","Owner scope");
+            await Binding(3);
+        }
+        await Change(2);await p.Click(Find("#layout-undo"));await p.Wait(model+".info.revision===3&&"+Inside("!layoutDirty().length"));
+        await Binding(2);
+        if(extraPacks){
+            await p.Click(Find("#layout-close"));
+            await p.Fill(Find("#catalog-search"),"획득");
+            var opener=Find("#browse-list [data-browse-id='"+gainId+"']");
+            await p.Wait(opener);await p.Click(opener);
+            var cell=Find("[data-event-call='"+gainId+"']");
+            var pin=cell+".querySelector('[data-input-pin=step]')";
+            await p.Wait(cell+"?.getClientRects().length&&"+pin+"?.textContent.includes('2')");
+            await p.Click(pin);
+            var literal=Find("dialog[data-call-port=step] input");
+            await p.Wait(literal+"?.value==='2'");
+            await FlowPointer(p,literal,"event literal");
+            await p.Fill(literal,"3");await p.Click(Find("dialog[data-call-port=step] button:last-child"));
+            await p.Wait(pin+".textContent.includes('3')&&!"+Find("dialog[data-call-port]"));
+            await Binding(2);
+            var save=Inside("[...document.querySelector('[data-event-call=\\\""+gainId+"\\\"]').closest('.field').querySelectorAll('button')].find(b=>b.textContent==='저장')");
+            await p.Click(save);
+            await p.Wait(model+".info.revision===4");
+            await Binding(3);
+            Console.WriteLine("CELL confirmed caller > step pin > draft, user Save, MCP reads 3");
+        }else{await Change(4);await p.Click(Find("#layout-close"));}
+        await Propose(before,1,4,true);
+        await Preview(1,"step",3,true);await Binding(3);
+        var refreshed=await Preview(4,"step",4);
+        That(refreshed["binding"]!["arguments"]![1]!["literal"].I()==3,"Stale binding");
+        string task=(await Stage(refreshed["proposal"]!))["task"].S();
+        if(extraPacks)await ReviewPanel(p,true);
+        await review(task,true);await Binding(3);
+        await p.Click("document.getElementById('worker-approve')");await p.Wait(model+".info.revision===5");
+        await Binding(4);
+        await p.Click(Find("#history-toggle"));await p.Wait(Find("[data-call-undo='5']"));await p.Click(Find("[data-call-undo='5']"));
+        await p.Wait(model+".info.revision===6");await Binding(3);
+        That(Frames(store).Skip(1).All(x=>x.Commit["Changes"]!.AsArray().Single()!["Target"]!["ObjectId"].S()==gainId)&&
+            (await p.Eval(Inside(draft+".dirty&&"+draft+".input.value==='return 987654;'")))!.GetValue<bool>(),"Other changes or draft lost");
+        Console.WriteLine("LITERAL "+(extraPacks?"게임 버튼 편집 > 획득 > step":"Finder > UIOrder > Action")+" : cancel, Save 3, Undo 2, Save 3; MCP stale refused, re-read, approved 4, Undo 3; only one button changed");
+    }
+}

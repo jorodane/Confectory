@@ -1,0 +1,12 @@
+object Example.RigAsset::Poster {
+  use schema Confectory.RenderAuthoring::Sprite;
+  data Name = "Poster";
+  data SourceImage = "";
+  data X = 0;
+  data Y = 0;
+  data Width = 1;
+  data Height = 1;
+  data PivotX = 500;
+  data PivotY = 500;
+  data PixelsPerUnit = 100;
+}

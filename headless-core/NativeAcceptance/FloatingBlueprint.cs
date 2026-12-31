@@ -20,11 +20,34 @@ sealed partial class Scenarios
         {
             port=server.Port;await p.Navigate(server.Url);await p.Viewport(1600,1000);await p.Login(server.Token("writerA"));
             await using var q=await Login(server,"writerB");await using var r=await Login(server,"reader");
+            await q.Viewport(1600,1000);
+            const string surface="document.querySelector('#workspace-surface')";
+            string entry="document.querySelector("+J("[data-browse-id=\""+obj+"\"]")+")";
+            await q.Fill("document.querySelector('#catalog-search')","Anchorone");
+            await q.Wait(entry+"!==null");
+            await q.PointerDragTo(entry,surface);
+            await q.Wait(Row(obj)+"?.card.isConnected",5);
+            That((await q.Eval(Row(obj)+".geometry.x>350&&"+Row(obj)+".geometry.y>100"))!.GetValue<bool>(),"Drop ignored pointer position");
+            await q.Input(obj,"Count","39");await q.Eval("window.dragDraft="+Page.State(obj,"Count")+".input");
+            await Monitor(q);
+            await q.PointerDrag(Header(obj),-120,-60);
+            var shiftedX=(await q.Eval(Row(obj)+".geometry.x")).I();
+            await q.PointerDragTo(entry,surface);
+            That((await q.Eval(Row(obj)+".geometry.x")).I()>shiftedX&&
+                (await q.Eval("windows.size===1&&"+Page.State(obj,"Count")+".input===dragDraft"))!.GetValue<bool>(),"Repositioning cloned or ignored an open object");
+            await q.Close(obj);
+            await q.PointerDragTo(entry,"document.querySelector('#catalog-search')");
+            That((await q.Eval("!windows.has("+J(obj)+")"))!.GetValue<bool>(),"Drop outside workspace opened panel");
+            await q.PointerDragTo(entry,surface);
+            await q.Wait(Row(obj)+"?.card.isConnected",5);
+            That((await q.Eval("recorded.length===0&&"+Page.State(obj,"Count")+".input===dragDraft&&dragDraft.value==='39'"))!.GetValue<bool>(),"Reopening by drag lost draft or notified server");
+            await q.Button(obj,"Count","초안 취소");
+            await q.Close(obj);await q.PointerClick(entry);await q.Wait(Row(obj)+"?.card.isConnected",5);
             foreach(var page in new[]{p,q,r})foreach(var id in new[]{obj,other,graph})await page.Open(id);
             await p.Wait("workspaceMode==='floating'&&"+Cell("before")+"!==null&&"+Cell("group")+"!==null&&"+Cell("after")+"!==null");
             That((await p.Eval(VisualField("node:before")+"?.dataset.cellId==='before'&&"+VisualField(insert)+"?.dataset.from==='after'"))!.GetValue<bool>(),"Real controls not attached to native cell/edge");
             await p.Input(other,"Count","78");await p.Eval("window.retainedOther="+Page.State(other,"Count")+".input");
-            await Monitor(p);await Monitor(q);
+            await Monitor(p);
             await p.PointerClick(Tab(obj));
             var before=Parse((await p.Eval("JSON.stringify("+Row(obj)+".geometry)")).S());
             await p.PointerDrag(Header(obj),140,65);
@@ -46,7 +69,7 @@ sealed partial class Scenarios
             await p.Wait("!document.querySelector('#window-popup').hidden&&popupOwner?.id==="+J(obj));
             That((await p.Eval("(()=>{const e=document.querySelector('#window-popup'),b=e.getBoundingClientRect();return e.contains(document.elementFromPoint(b.left+10,b.top+10))})()"))!.GetValue<bool>(),"Popup obscured by active panel");
             await p.Escape();await p.Wait("document.querySelector('#window-popup').hidden");
-            await p.PointerClick(Row(obj)+".menu");await p.PointerClick("document.querySelector('#window-popup [role=menuitem]')");
+            await p.PointerClick(Row(obj)+".menu");await p.PointerClick("Array.from(document.querySelectorAll('#window-popup [role=menuitem]')).find(item=>item.textContent==='접기')");
             await p.Wait(Row(obj)+".collapsed&&document.querySelector('#window-popup').hidden");
             await p.PointerClick(Tab(obj));await p.Wait("!"+Row(obj)+".collapsed");
             savedGeometry=(await p.Eval("JSON.stringify("+Row(obj)+".geometry)")).S();
@@ -122,6 +145,6 @@ sealed partial class Scenarios
             Same(source+"-offline",original);
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
-        pass("floating workspace real pointer drag/resize/focus stack, topmost popup/escape, local geometry and draft DOM lifecycle, native vertical cell/edge editing, grouped nested collapse/selection and shared view switch, delete/Undo/restart and real Build/Run");
+        pass("Finder object drop, reposition and closed draft reopen, floating workspace real pointer drag/resize/focus stack, topmost popup/escape, local geometry and draft DOM lifecycle, native vertical cell/edge editing, grouped nested collapse/selection and shared view switch, delete/Undo/restart and real Build/Run");
     }
 }

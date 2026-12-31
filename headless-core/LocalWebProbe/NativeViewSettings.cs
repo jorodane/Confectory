@@ -12,9 +12,15 @@ internal sealed class NativeViewSettings
     const string Prefix="view:create:",Claim="$declaration";
     readonly string? ns;
     readonly HashSet<string> names=new(StringComparer.OrdinalIgnoreCase),paths=new(StringComparer.OrdinalIgnoreCase),activeObjects=new(StringComparer.Ordinal),knownObjects=new(StringComparer.Ordinal),created=new(StringComparer.Ordinal),retired=new(StringComparer.Ordinal);
+    readonly HashSet<string> groupRetired=new(StringComparer.Ordinal);
     readonly Dictionary<string,Element> templates=new(StringComparer.Ordinal);
     readonly ClosedContractProof closure;
     readonly HashSet<string> importedRetirable=new(StringComparer.Ordinal);
+    // Imported leaf templates carry presentation only. Record the exact
+    // approved dependency version next to the existing template index.
+    internal sealed record MenuTemplate(string Id,string Version,string? Title,string Renderer);
+    readonly Dictionary<string,MenuTemplate> menuTemplates=new(StringComparer.Ordinal);
+    public MenuTemplate? Menu(string id)=>menuTemplates.GetValueOrDefault(id);
     public string? Anchor{get;}
     internal sealed record Creation(string Target,string? Template,string? Name,string? Menu,string? Main);
     static string FileName(string name)=>"overlay-view-"+name+".celem";
@@ -23,6 +29,13 @@ internal sealed class NativeViewSettings
     static readonly string[] Keys=["editorName","editorWindow","editorMain"];
     readonly Dictionary<string,NativeProjectView.Binding> bindings;
     readonly Dictionary<string,NativeProjectView.Settings> initial,current;
+    readonly NativeViewComposition composition;
+    bool liveValidation;
+    // Older imported compositions could historically lose a child renderer
+    // through an accepted leaf metadata edit. Replay those exact existing
+    // receipts without rewriting them; prohibit new live changes and require
+    // the strict rule throughout every newly created composition's history.
+    public void EnableLiveValidation()=>liveValidation=true;
     public NativeViewSettings(NativeProjectView.Binding[] items,Manifest? project=null,IReadOnlyDictionary<string,Element>? declarations=null,ReconstructionInputs? inputs=null)
     {
         closure=new(inputs);
@@ -41,13 +54,20 @@ internal sealed class NativeViewSettings
             Anchor=declarations.Values.Count(item=>item.Kind=="view")<=32
                 ?activeObjects.Order(StringComparer.Ordinal).FirstOrDefault()??FunctionCreation.Admit(inputs)?.Anchor:null;
             foreach(var template in declarations.Values.Where(item=>NativeProjectView.Inert(item)&&item.Parent is null&&item.Uses.Count==0&&
-                project.Dependencies.ContainsKey(PackPaths.Namespace(item.Id))))templates.Add(template.Id,template);
+                project.Dependencies.ContainsKey(PackPaths.Namespace(item.Id))))
+            {
+                templates.Add(template.Id,template);
+                if(NativeProjectView.Layout(NativeProjectView.Text(template,"editorWindow")) is {} renderer)
+                    menuTemplates.Add(template.Id,new(template.Id,project.Dependencies[PackPaths.Namespace(template.Id)].Version,
+                        NativeProjectView.Text(template,"editorName"),renderer));
+            }
         }
         bindings=items.ToDictionary(item=>item.View.Id,StringComparer.Ordinal);
         initial=items.Where(item=>item.Local&&Keys.All(key=>!item.View.Values.TryGetValue(key,out var val)||val.Value.ValueKind==JsonValueKind.String)&&
             Shape(NativeProjectView.Settings.Read(item.View),item,false))
             .ToDictionary(item=>item.View.Id,item=>NativeProjectView.Settings.Read(item.View),StringComparer.Ordinal);
         current=new(initial,StringComparer.Ordinal);
+        composition=new(project,declarations,inputs,items.Select(item=>item.View.Id),id=>Present(id)&&bindings.TryGetValue(id,out var binding)&&NativeProjectView.Describe(binding,current.GetValueOrDefault(id))?.Renderer is not null,LeafOpeningElsewhere);
         // Imported removal requires a positive closed source proof, not
         // merely the absence of a generated function. Block opaque metadata,
         // every native inbound edge and any extra qualified source occurrence.
@@ -81,16 +101,20 @@ internal sealed class NativeViewSettings
         return true;
     }
     static JsonElement Text(NativeProjectView.Settings value)=>JsonSerializer.SerializeToElement(value,Web);
-    public bool Target(RevisionTarget target)=>initial.ContainsKey(target.ObjectId)&&
+    public bool Target(RevisionTarget target)=>composition.Target(target)||initial.ContainsKey(target.ObjectId)&&
         (target.FieldId is Field or TargetField||target.FieldId==Presence&&HasPresence(target.ObjectId));
-    public bool Present(string id)=>!retired.Contains(id);
+    public bool Present(string id)=>!retired.Contains(id)&&!groupRetired.Contains(id)&&composition?.Present(id)!=false;
     public string[] ActiveBindingsFor(string id)=>bindings.Values.Where(binding=>Present(binding.View.Id)&&binding.Target==id).Select(binding=>binding.View.Id).ToArray();
     public bool HasActiveBinding(string id)=>bindings.Values.Any(binding=>Present(binding.View.Id)&&binding.Target==id);
     public string? TemplateId(string id)=>bindings.GetValueOrDefault(id)?.Template?.Id;
+    public string[]? CompositionChildren(string id)=>composition.Children(id);
+    public string? CompositionModule(string id)=>composition.Module(id);
+    public string[] CompositionModules(Func<string,bool> visible)=>composition.ModuleChoices(visible);
+    public string? PreviousComposition(string id)=>composition.Previous(id);
     public string? BoundTarget(string id)=>bindings.GetValueOrDefault(id)?.Target;
     public bool Created(string id)=>created.Contains(id);
     bool HasPresence(string id)=>created.Contains(id)||importedRetirable.Contains(id);
-    public bool CanEdit(RevisionTarget target)=>Target(target)&&(target.FieldId==Presence?HasPresence(target.ObjectId)&&(!Present(target.ObjectId)||
+    public bool CanEdit(RevisionTarget target)=>composition.Target(target)?composition.CanEdit(target):!groupRetired.Contains(target.ObjectId)&&Target(target)&&(target.FieldId==Presence?HasPresence(target.ObjectId)&&(!Present(target.ObjectId)||
         (created.Contains(target.ObjectId)?closure.Allows(target.ObjectId):closure.AllowsOwned(target.ObjectId))):Present(target.ObjectId));
     public bool Eligible(string id)=>activeObjects.Contains(id);
     public string[] Choices(Func<string,bool> visible)=>activeObjects.Where(visible).Order(StringComparer.Ordinal).ToArray();
@@ -98,7 +122,7 @@ internal sealed class NativeViewSettings
     bool CanName(string name)=>ns is not null&&Regex.IsMatch(name,@"\A[A-Z][a-z0-9]{0,31}\z",RegexOptions.CultureInvariant)&&!names.Contains(name)&&!paths.Contains(FileName(name))&&!created.Contains(Id(name));
     public string? Marker(RevisionTarget target)=>Anchor is not null&&target.ObjectId==Anchor&&target.FieldId.StartsWith(Prefix,StringComparison.Ordinal)&&CanName(target.FieldId[Prefix.Length..])?target.FieldId[Prefix.Length..]:null;
     public RevisionTarget[] Claims(RevisionTarget target)=>Marker(target) is { } name?[new(Id(name),Claim)]:[];
-    public RevisionTarget[] Affected(RevisionTarget target)=>target.FieldId==Presence&&Target(target)?[new(target.ObjectId,Field),new(target.ObjectId,TargetField)]:[];
+    public RevisionTarget[] Affected(RevisionTarget target)=>composition.Target(target)?composition.Affected(target):target.FieldId==Presence&&Target(target)?[new(target.ObjectId,Field),new(target.ObjectId,TargetField)]:[];
     static bool Exact(JsonElement value,string[] keys)
     {
         if(value.ValueKind!=JsonValueKind.Object||value.GetRawText().Length>4096)return false;
@@ -124,23 +148,39 @@ internal sealed class NativeViewSettings
             return Shape(Settings(next),binding,true)&&OpeningAvailable(id,next.Main)?next:null;
         }catch(Exception error) when(error is BuildError or JsonException or ArgumentException){return null;}
     }
-    bool OpeningAvailable(string id,string? main)=>NativeProjectView.Layout(main) is null||!RawViews().Any(view=>view.Id!=id&&view.Opening is not null);
+    bool LeafOpeningElsewhere(string id)=>RawViews().Any(view=>view.Id!=id&&view.Opening is not null);
+    bool OpeningAvailable(string id,string? main)=>NativeProjectView.Layout(main) is null||!LeafOpeningElsewhere(id)&&composition.OpeningCount()==0;
     public RevisionChange[]? Plan(RevisionTarget target,JsonElement value,Func<RevisionTarget,bool> contains)
     {
-        if(Marker(target) is not { } name||bindings.Count>=32||ReadCreation(Id(name),value) is null||contains(target)||contains(new(Id(name),Claim))||contains(new(Id(name),"$contract")))return null;
+        if(Marker(target) is not { } name||contains(target)||contains(new(Id(name),Claim))||contains(new(Id(name),"$contract")))return null;
+        bool leaf=ReadCreation(Id(name),value) is not null;
+        if(leaf?bindings.Count>=32:composition.ReadCreation(Id(name),value) is null)return null;
         return [new(target,0,value),new(new(Id(name),Claim),0,JsonSerializer.SerializeToElement("view:declaration"))];
     }
     public bool CanInitialize(RevisionTarget target,JsonElement value)
     {
-        if(Marker(target) is { } name)return ReadCreation(Id(name),value) is not null;
+        if(Marker(target) is { } name)return ReadCreation(Id(name),value) is not null||composition.ReadCreation(Id(name),value) is not null;
         if(target.FieldId==Claim&&ns is not null&&target.ObjectId.StartsWith(ns+"::",StringComparison.Ordinal)&&CanName(target.ObjectId[(ns.Length+2)..]))
             return value.ValueKind==JsonValueKind.String&&value.GetString()=="view:declaration";
         return Valid(target,value);
     }
     public bool IsCreation(RevisionCommit commit)=>Marker(commit.Changes[0].Target) is not null;
+    public string? DependencyBlocker(RevisionTarget target,JsonElement value)
+    {
+        if(!composition.InUse(target.ObjectId)||!bindings.TryGetValue(target.ObjectId,out var binding))return null;
+        const string error="Invalid View settings: an active composition requires this child renderer; remove its containment edge first";
+        if(target.FieldId==Presence&&value.ValueKind==JsonValueKind.False)return error;
+        if(target.FieldId==Field&&Exact(value,["name","menu","main"]))
+        {
+            try{if(value.Deserialize<NativeProjectView.Settings>(Web) is { } candidate&&NativeProjectView.Describe(binding,candidate)?.Renderer is null)return error;}
+            catch(JsonException){}
+        }
+        return null;
+    }
     public bool Valid(RevisionTarget target,JsonElement value)
     {
-        if(!CanEdit(target))return false;
+        if(composition.Target(target))return composition.Valid(target,value);
+        if(!CanEdit(target)||(liveValidation||composition.InUseByCreated(target.ObjectId))&&DependencyBlocker(target,value) is not null)return false;
         if(target.FieldId==TargetField)return value.ValueKind==JsonValueKind.String&&value.GetString() is { } id&&activeObjects.Contains(id)&&id!=bindings[target.ObjectId].Target;
         if(target.FieldId==Presence)return value.ValueKind is JsonValueKind.True or JsonValueKind.False&&value.GetBoolean()!=Present(target.ObjectId)&&
             (!value.GetBoolean()||activeObjects.Contains(bindings[target.ObjectId].Target)&&OpeningAvailable(target.ObjectId,current[target.ObjectId].Main));
@@ -151,10 +191,27 @@ internal sealed class NativeViewSettings
             return candidate is not null&&Shape(candidate,bindings[target.ObjectId],true)&&candidate!=current[target.ObjectId]&&OpeningAvailable(target.ObjectId,candidate.Main);
         }catch(JsonException){return false;}
     }
+    public bool GroupValid(HashSet<string> members,bool restore)
+    {
+        var views=members.Where(bindings.ContainsKey).ToArray();
+        if(views.Any(id=>!initial.ContainsKey(id)||created.Contains(id)||retired.Contains(id)||
+            groupRetired.Contains(id)!=restore||!members.Contains(bindings[id].Target)))return false;
+        return !restore||views.Count(id=>NativeProjectView.Layout(current[id].Main) is not null)+
+            RawViews().Count(view=>view.Opening is not null)+composition.OpeningCount()<=1;
+    }
     public bool ValidateCommit(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state,ObjectCreationSpec? objects=null)
     {
-        if(commit.Changes.Any(change=>change.Target.FieldId==SemanticDeclarationCreation.Presence&&
-            change.Value.ValueKind==JsonValueKind.False&&HasActiveBinding(change.Target.ObjectId)))return false;
+        if(commit.Changes.Any(change=>(change.Target.FieldId is Presence or SemanticDeclarationCreation.Presence)&&
+            change.Value.ValueKind==JsonValueKind.False&&composition.InUse(change.Target.ObjectId)&&
+            (liveValidation||composition.InUseByCreated(change.Target.ObjectId)||composition.InUseByPriorFlat(change.Target.ObjectId))))return false;
+        if(commit.Changes.Any(change=>composition.Target(change.Target)))return commit.Changes is [var compositionEdit]&&Valid(compositionEdit.Target,compositionEdit.Value);
+        var group=commit.Changes.Where(change=>change.Target.FieldId==SemanticDeclarationCreation.Presence).ToArray();
+        var members=group.Select(change=>change.Target.ObjectId).ToHashSet(StringComparer.Ordinal);
+        if(group.Any(change=>change.Value.ValueKind==JsonValueKind.False&&ActiveBindingsFor(change.Target.ObjectId).Any(id=>!members.Contains(id))))return false;
+        if(group.Any(change=>bindings.ContainsKey(change.Target.ObjectId))&&
+            (!SemanticDeclarationCreation.GroupShape(commit.Changes.Select(change=>change.Target))||
+             group.Any(change=>change.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))||
+             group.Any(change=>change.Value.GetBoolean()!=group[0].Value.GetBoolean())||!GroupValid(members,group[0].Value.GetBoolean())))return false;
         if(objects is not null&&commit.Changes.Any(change=>objects.IsRetirement(change.Target,change.Value,out var id,out bool present)&&!present&&bindings.Values.Any(binding=>Present(binding.View.Id)&&binding.Target==id)))return false;
         if(IsCreation(commit))return Plan(commit.Changes[0].Target,commit.Changes[0].Value,state.ContainsKey) is { } expected&&expected.Length==commit.Changes.Length&&
             expected.Zip(commit.Changes).All(pair=>pair.First.Target==pair.Second.Target&&pair.First.BaseVersion==pair.Second.BaseVersion&&JsonElement.DeepEquals(pair.First.Value,pair.Second.Value));
@@ -165,19 +222,29 @@ internal sealed class NativeViewSettings
     {
         if(Marker(commit.Changes[0].Target) is { } name)
         {
-            string id=Id(name);var definition=ReadCreation(id,commit.Changes[0].Value)!;
-            var element=new Parser(Source(id,definition),"<confirmed-view>").ParseElement();
-            bindings.Add(id,new(element,definition.Template is null?null:templates[definition.Template],definition.Target,true));
-            initial.Add(id,Settings(definition));current.Add(id,Settings(definition));created.Add(id);
+            string id=Id(name);
+            if(composition.ReadCreation(id,commit.Changes[0].Value) is { } composed)composition.Create(id,composed);
+            else
+            {
+                var definition=ReadCreation(id,commit.Changes[0].Value)??throw new InvalidDataException("Confirmed View creation differs");
+                var element=new Parser(Source(id,definition),"<confirmed-view>").ParseElement();
+                bindings.Add(id,new(element,definition.Template is null?null:templates[definition.Template],definition.Target,true));
+                initial.Add(id,Settings(definition));current.Add(id,Settings(definition));composition.RegisterLeaf(id);
+            }
+            created.Add(id);
         }
+        composition.Observe(commit);
         foreach(var change in commit.Changes)
         {
-            if(Target(change.Target))
+            if(Target(change.Target)&&!composition.Target(change.Target))
             {
                 if(change.Target.FieldId==Field)current[change.Target.ObjectId]=change.Value.Deserialize<NativeProjectView.Settings>(Web)!;
                 else if(change.Target.FieldId==TargetField)bindings[change.Target.ObjectId]=bindings[change.Target.ObjectId] with{Target=change.Value.GetString()!};
                 else if(change.Value.GetBoolean())retired.Remove(change.Target.ObjectId);else retired.Add(change.Target.ObjectId);
             }
+            if(change.Target.FieldId==SemanticDeclarationCreation.Presence&&bindings.ContainsKey(change.Target.ObjectId)&&
+                change.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {if(change.Value.GetBoolean())groupRetired.Remove(change.Target.ObjectId);else groupRetired.Add(change.Target.ObjectId);}
             if(change.Target.FieldId==SemanticDeclarationCreation.Presence&&knownObjects.Contains(change.Target.ObjectId)&&
                 change.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
             {if(change.Value.GetBoolean())activeObjects.Add(change.Target.ObjectId);else activeObjects.Remove(change.Target.ObjectId);}
@@ -193,19 +260,25 @@ internal sealed class NativeViewSettings
     IEnumerable<NativeProjectView> RawViews()=>bindings.Values.Where(binding=>Present(binding.View.Id)).Select(binding=>NativeProjectView.Describe(binding,current.GetValueOrDefault(binding.View.Id))).OfType<NativeProjectView>();
     public NativeProjectView[] Views(Func<string,bool> visible)
     {
-        var views=RawViews().ToArray();
+        var leaves=RawViews().ToDictionary(view=>view.Id,StringComparer.Ordinal);
+        var views=leaves.Values.Concat(composition.Views(leaves)).ToArray();
         if(views.Count(view=>view.Opening is not null)!=1)views=views.Select(view=>view with{Opening=null}).ToArray();
-        return views.Where(view=>visible(view.Id)&&visible(view.Target)&&(view.Template is null||visible(view.Template))).ToArray();
+        var byId=views.ToDictionary(view=>view.Id,StringComparer.Ordinal);
+        bool Allowed(NativeProjectView view)=>visible(view.Id)&&(view.Module is null||visible(view.Module))&&
+            (view.Children is { } children?children.All(id=>byId.TryGetValue(id,out var child)&&Allowed(child)):
+                visible(view.Target)&&(view.Template is null||visible(view.Template)));
+        return views.Where(Allowed).ToArray();
     }
     public string? Title(string id)
     {
-        if(!bindings.TryGetValue(id,out var binding))return null;
+        if(!bindings.TryGetValue(id,out var binding))return composition.Title(id);
         string? title=current.TryGetValue(id,out var settings)?settings.Name??(binding.Template is null?null:NativeProjectView.Text(binding.Template,"editorName")):
             binding.View.Values.ContainsKey("editorName")?NativeProjectView.Text(binding.View,"editorName"):binding.Template is null?null:NativeProjectView.Text(binding.Template,"editorName");
         return title is {Length:>0 and <=160}&&!string.IsNullOrWhiteSpace(title)?title:null;
     }
     public IEnumerable<(string Id,TargetProjectField Field)> Fields()
     {
+        foreach(var item in composition.Fields())yield return item;
         foreach(var pair in initial)
         {
             yield return (pair.Key,new(Field,Type,true,Text(pair.Value)));
@@ -213,24 +286,18 @@ internal sealed class NativeViewSettings
             if(HasPresence(pair.Key))yield return (pair.Key,new(Presence,"bool",true,JsonSerializer.SerializeToElement(true)));
         }
     }
-    public RevisionValue Value(RevisionTarget target,RevisionJournal journal)=>journal.Contains(target)?journal.Get(target):new(0,target.FieldId==Field?Text(initial[target.ObjectId]):
+    public RevisionValue Value(RevisionTarget target,RevisionJournal journal)=>composition.Target(target)?composition.Value(target,journal):journal.Contains(target)?journal.Get(target):new(0,target.FieldId==Field?Text(initial[target.ObjectId]):
         JsonSerializer.SerializeToElement(target.FieldId==Presence?(object)true:bindings[target.ObjectId].View.Uses.Single().Id));
-    public sealed record Edit(string Id,NativeProjectView.Settings Settings,string Target,string? Template,bool Created,bool Present);
+    public sealed record Edit(string Id,NativeProjectView.Settings Settings,string Target,string? Template,bool Created,bool Present,NativeViewComposition.Definition? Composition=null,string? CompositionModule=null);
     public Edit[] Edits(RevisionJournal journal)
     {
-        // Replay reads only the durable receipts. Existing settings remain compatible.
-        foreach(var commit in journal.Targets(Anchor??"").Where(target=>target.FieldId.StartsWith(Prefix,StringComparison.Ordinal)))
-        {
-            string id=Id(commit.FieldId[Prefix.Length..]);if(created.Contains(id))continue;
-            var definition=journal.Get(commit).Value.Deserialize<Creation>(Web)!;
-            var element=new Parser(Source(id,definition),"<reconstruct-view>").ParseElement();
-            bindings.Add(id,new(element,definition.Template is null?null:templates[definition.Template],definition.Target,true));
-            initial.Add(id,Settings(definition));created.Add(id);
-        }
+        // Called on the same verified replayed index. The creation and
+        // later metadata receipts already established exact dependency
+        // order, including newly created leaf and composition declarations.
         return initial.Where(pair=>created.Contains(pair.Key)||journal.Contains(new(pair.Key,Field))||journal.Contains(new(pair.Key,TargetField))||journal.Contains(new(pair.Key,Presence))).Select(pair=>
             new Edit(pair.Key,journal.Contains(new(pair.Key,Field))?journal.Get(new(pair.Key,Field)).Value.Deserialize<NativeProjectView.Settings>(Web)!:pair.Value,
                 journal.Contains(new(pair.Key,TargetField))?journal.Get(new(pair.Key,TargetField)).Value.GetString()!:bindings[pair.Key].Target,
-                bindings[pair.Key].Template?.Id,created.Contains(pair.Key),!journal.Contains(new(pair.Key,Presence))||journal.Get(new(pair.Key,Presence)).Value.GetBoolean())).ToArray();
+                bindings[pair.Key].Template?.Id,created.Contains(pair.Key),!journal.Contains(new(pair.Key,Presence))||journal.Get(new(pair.Key,Presence)).Value.GetBoolean())).Concat(composition.Edits(journal)).ToArray();
     }
     static readonly Regex Tokens=new(@"//[^\n]*|""(?:[^""\\]|\\.)*""|[A-Za-z_][A-Za-z_0-9]*|[{};=]|[^\s]",RegexOptions.CultureInvariant);
     public static void Materialize(string manifest,Dictionary<string,byte[]> files,Edit[] edits)
@@ -246,7 +313,8 @@ internal sealed class NativeViewSettings
                 if(!edit.Present)continue;
                 string name=edit.Id.Split("::")[1],file=FileName(name),destination=Path.Combine(Path.GetDirectoryName(manifest)!,file);
                 if(project.Elements.ContainsKey(name)||files.ContainsKey(destination))throw new InvalidDataException("Native View registration collision");
-                string source=Source(edit.Id,new(edit.Target,edit.Template,edit.Settings.Name,edit.Settings.Menu,edit.Settings.Main));
+                string source=edit.Composition is { } composition?NativeViewComposition.Source(edit.Id,composition,edit.CompositionModule):
+                    Source(edit.Id,new(edit.Target,edit.Template,edit.Settings.Name,edit.Settings.Menu,edit.Settings.Main));
                 _=new Parser(source,destination).ParseElement();var createdBytes=LegacyRead.Encode(source,false);
                 using(var stream=new FileStream(destination,FileMode.CreateNew,FileAccess.Write))stream.Write(createdBytes);
                 files.Add(destination,createdBytes);var prior=files[manifest];
@@ -256,7 +324,9 @@ internal sealed class NativeViewSettings
             }
             if(PackPaths.Namespace(edit.Id)!=project.Namespace||!project.Elements.TryGetValue(edit.Id.Split("::")[1],out var locator)||locator.Kind!="view")
                 throw new InvalidDataException("Native View metadata owner differs");
-            string path=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,locator.Path));byte[] original=files[path];string text=LegacyRead.Decode(original);
+            string path=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest)!,locator.Path));
+            if(edit.Composition is not null){NativeViewComposition.Materialize(path,files,edit);continue;}
+            byte[] original=files[path];string text=LegacyRead.Decode(original);
             var originalElement=new Parser(text,path).ParseElement();
             foreach(var (key,value) in new[]{(Keys[0],edit.Settings.Name),(Keys[1],edit.Settings.Menu),(Keys[2],edit.Settings.Main)})
             {

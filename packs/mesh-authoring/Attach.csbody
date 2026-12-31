@@ -1,0 +1,70 @@
+// A rigid Part Layer attachment, never automatic skin weights. Consume
+// RigMotion's sampled row-vector matrix once, including its parent chain.
+if (geometry is not {Length:>0 and <=131072} || pose is not {Length:>0 and <=131072} ||
+    joint is not {Length:>0 and <=64}) throw new ArgumentException("Bounded geometry, sampled pose and joint required");
+using var doc=System.Text.Json.JsonDocument.Parse(pose);
+var root=doc.RootElement;
+if(root.GetProperty("schemaVersion").GetInt32()!=1)throw new ArgumentException("RigMotion v1 required");
+var joints=root.GetProperty("joints");
+if(joints.GetArrayLength() is <1 or >32)throw new ArgumentException("Invalid pose");
+double[]? transform=null;
+foreach(var bone in joints.EnumerateArray())
+{
+    if(bone.GetProperty("id").GetString()!=joint)continue;
+    if(transform!=null)throw new ArgumentException("Ambiguous joint");
+    var world=bone.GetProperty("worldMatrix");
+    if(world.GetArrayLength()!=16)throw new ArgumentException("Missing transform");
+    transform=new double[16];
+    for(int i=0;i<16;i++)
+    {
+        double v=world[i].GetDouble();
+        if(!double.IsFinite(v)||Math.Abs(v)>10000000)throw new ArgumentException("Invalid world matrix");
+        transform[i]=v;
+    }
+}
+if(transform is not { } m||m[3]!=0||m[7]!=0||m[11]!=0||m[15]!=1)throw new ArgumentException("Exact affine joint required");
+var invariant=System.Globalization.CultureInfo.InvariantCulture;
+double Number(string token)
+{
+    if(token.Length>40||!double.TryParse(token,System.Globalization.NumberStyles.Float,invariant,out double v)||
+        !double.IsFinite(v)||Math.Abs(v)>10000)throw new ArgumentException("Invalid OBJ vertex");
+    return v;
+}
+var vertices=new System.Collections.Generic.List<double[]>();
+var triangles=new System.Collections.Generic.List<int[]>();
+int Index(string token)
+{
+    if(!int.TryParse(token,System.Globalization.NumberStyles.None,invariant,out int index)||index<1||index>vertices.Count)
+        throw new ArgumentException("Expected an existing positive vertex index");
+    return index-1;
+}
+using var reader=new System.IO.StringReader(geometry);
+while(reader.ReadLine() is { } line)
+{
+    if(line.Length>1024)throw new ArgumentException("Overlong OBJ line");
+    int comment=line.IndexOf('#');
+    if(comment>=0)line=line.Substring(0,comment);
+    var parts=line.Split(new char[]{' ','\t'},StringSplitOptions.RemoveEmptyEntries);
+    if(parts.Length==0)continue;
+    if(parts is ["v",var first,var second,var third]&&vertices.Count<2048)
+    {
+        double x=Number(first),y=Number(second),z=Number(third);
+        var point=new double[3];
+        for(int i=0;i<3;i++)
+        {
+            double coordinate=x*m[i]+y*m[4+i]+z*m[8+i]+m[12+i];
+            if(!double.IsFinite(coordinate)||Math.Abs(coordinate)>10000000)throw new ArgumentException("World vertex out of range");
+            point[i]=coordinate;
+        }
+        vertices.Add(point);
+    }
+    else if(parts is ["f",var one,var two,var three]&&triangles.Count<4096)
+    {
+        int a=Index(one),b=Index(two),c=Index(three);
+        if(a==b||b==c||a==c)throw new ArgumentException("Repeated face vertex");
+        triangles.Add(new[]{a,b,c});
+    }
+    else throw new ArgumentException("Only bounded v and triangular f records are supported");
+}
+if(triangles.Count==0)throw new ArgumentException("Missing triangles");
+return System.Text.Json.JsonSerializer.Serialize(new{joint,vertices,triangles});

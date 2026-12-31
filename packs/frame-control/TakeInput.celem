@@ -1,0 +1,1 @@
+function Confectory.FrameControl::TakeInput (string owner) -> string {provide Confectory.FrameControl::TakeInput with Confectory.FrameControl::TakeInputBody;}

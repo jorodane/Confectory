@@ -1,0 +1,4 @@
+implementation Example.MultiPlayLab::StartBody for Example.MultiPlayLab::Start (string room,int inviteSeconds) -> string[] {
+import Confectory.SessionCheckpoint::OpenDurable as Open (string,int,string) -> string[];
+body common "Start.csbody";
+}

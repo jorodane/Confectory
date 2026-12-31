@@ -1,0 +1,6 @@
+pack Confectory.IntegerScale version "2" {
+standalone false;
+dependency Confectory.IntegerRange version "1";
+element Apply function "Apply.celem";
+element Compute implementation "Compute.celem";
+}

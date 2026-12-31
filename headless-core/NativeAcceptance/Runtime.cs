@@ -140,22 +140,28 @@ sealed class HostTools(string repo,string root,string evidence,string dotnet)
         {
             var line=await p.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(180));
             Check.That(line?.StartsWith("READY ",StringComparison.Ordinal)==true,"Probe failed to start: "+(p.HasExited?await stderr:"no READY"));
-            var tokens=Check.Parse(line![6..])["tokens"]!.AsObject().ToDictionary(x=>x.Key,x=>x.Value.S());
+            var receipt=Check.Parse(line![6..]);var tokens=receipt["tokens"]!.AsObject().ToDictionary(x=>x.Key,x=>x.Value.S());
+            double prepareMs=receipt["saveDispatchPrepareMs"]?.D()??0;
             var url=$"http://127.0.0.1:{port}/";
             using var client=new HttpClient(){Timeout=TimeSpan.FromSeconds(2)};
-            for(int i=0;;i++)
+            var readiness=Stopwatch.StartNew();
+            while(true)
             {
-                try{using var response=await client.GetAsync(url);if(response.IsSuccessStatusCode)break;}
+                if(p.HasExited)throw new IOException("Probe exited before HTTP readiness");
+                var remaining=TimeSpan.FromSeconds(30)-readiness.Elapsed;
+                if(remaining<=TimeSpan.Zero)throw new IOException("Probe HTTP readiness exceeded 30 seconds");
+                using var attempt=new CancellationTokenSource(remaining);
+                try{using var response=await client.GetAsync(url,attempt.Token);if(response.IsSuccessStatusCode)break;}
                 catch(HttpRequestException){}
-                if(i==100)throw new IOException("Probe HTTP readiness timeout");
+                catch(TaskCanceledException){}
                 await Task.Delay(50);
             }
-            return new ProbeServer(p,stderr,url,tokens,tracePath,sw.Elapsed.TotalMilliseconds,source);
+            return new ProbeServer(p,stderr,url,tokens,tracePath,sw.Elapsed.TotalMilliseconds,source,prepareMs);
         }
         catch{await OwnedProcesses.Stop(p);p.Dispose();throw;}
     }
 }
-sealed class ProbeServer(Process p,Task<string> stderr,string url,Dictionary<string,string> tokens,string? trace,double admission,string source):IAsyncDisposable
+sealed class ProbeServer(Process p,Task<string> stderr,string url,Dictionary<string,string> tokens,string? trace,double admission,string source,double prepareMs):IAsyncDisposable
 {
     public string Url=>url;
     public int Port=>new Uri(url).Port;
@@ -163,6 +169,7 @@ sealed class ProbeServer(Process p,Task<string> stderr,string url,Dictionary<str
     public string? Trace=>trace;
     readonly long traceOffset=trace is null?0:new FileInfo(trace).Length;
     public double Admission=>admission;
+    public double SaveDispatchPrepareMs=>prepareMs;
     public async ValueTask DisposeAsync()
     {
         await OwnedProcesses.Stop(p);await stderr;p.Dispose();
@@ -204,7 +211,7 @@ sealed class Browser: IAsyncDisposable
         string profile=persistentProfile??Path.Combine(tools.Root,"browser-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(profile);
         if(persistentProfile is not null&&File.Exists(Path.Combine(profile,"DevToolsActivePort")))File.Delete(Path.Combine(profile,"DevToolsActivePort"));
         var args=new List<string>{"--headless=new","--remote-debugging-port=0","--remote-debugging-address=127.0.0.1","--user-data-dir="+profile,
-            "--no-first-run","--no-default-browser-check","--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1","--disable-component-update","--disable-sync","--disable-extensions","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows","about:blank"};
+            "--no-first-run","--no-default-browser-check","--disable-background-networking","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"+(fixtureCertificatePin==null?"":", EXCLUDE 127.0.0.2"),"--disable-component-update","--disable-sync","--disable-extensions","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows","about:blank"};
         if(OperatingSystem.IsLinux())args.Add("--no-sandbox");
         if(fixtureCertificatePin is not null)args.Add("--ignore-certificate-errors-spki-list="+fixtureCertificatePin);
         var b=new Browser(tools.Start(Executable(),args));
@@ -218,7 +225,7 @@ sealed class Browser: IAsyncDisposable
         }
         catch{await b.DisposeAsync();throw;}
     }
-    public async Task<JsonNode> Send(string method,object? parameters=null,string? session=null)
+    public async Task<JsonNode> Send(string method,object? parameters=null,string? session=null,Action<JsonNode>? observe=null)
     {
         int id=++sequence;
         var message=new Dictionary<string,object?>{{"id",id},{"method",method},{"params",parameters??new{}}};
@@ -232,7 +239,10 @@ sealed class Browser: IAsyncDisposable
             WebSocketReceiveResult part;
             do{part=await socket.ReceiveAsync(new ArraySegment<byte>(buffer),timeout.Token);if(part.MessageType==WebSocketMessageType.Close)throw new IOException("Chromium connection closed");data.Write(buffer,0,part.Count);}while(!part.EndOfMessage);
             var response=Check.Parse(Encoding.UTF8.GetString(data.ToArray()));
-            if(response["id"]?.GetValue<int>()!=id)continue;
+            if(response["id"]?.GetValue<int>()!=id){
+                if(observe!=null&&response["sessionId"]?.GetValue<string>()==session)observe(response);
+                continue;
+            }
             if(response["error"] is { } error)throw new IOException("DevTools "+method+": "+error);
             return response["result"]??new JsonObject();
         }
@@ -261,6 +271,77 @@ sealed class Browser: IAsyncDisposable
 }
 sealed class Page(Browser browser,string session,string? context,string? persistentTarget=null): IAsyncDisposable
 {
+    // Inspect only seat geometry on the live, approved renderer. No product
+    // test endpoint, actor reads, task calls or changes to the world.
+    int? seatContext;
+    public async Task<string> OfficeSeatGeometry(string frame,string expectedPreview="")
+    {
+        const string group="seat-geometry";
+        try
+        {
+            if(seatContext is null)
+            {
+                var url=(await Eval(frame+".src")).S();
+                var tree=await browser.Send("Page.getFrameTree",session:session);
+                var target=tree["frameTree"]!["childFrames"]!.AsArray().Single(f=>f!["frame"]!["url"].S()==url)!["frame"]!["id"].S();
+                await browser.Send("Runtime.enable",null,session,ev=>{
+                    if(ev["method"]?.GetValue<string>()!="Runtime.executionContextCreated")return;
+                    var ctx=ev["params"]!["context"]!;
+                    var aux=ctx["auxData"];
+                    if(aux?["isDefault"]?.GetValue<bool>()==true&&aux["frameId"].S()==target)seatContext=ctx["id"].I();
+                });
+                await browser.Send("Runtime.disable",session:session);
+                if(seatContext is null)throw new InvalidOperationException("Missing project execution context");
+            }
+            var prototype=await browser.Send("Runtime.evaluate",new{
+                expression="import('/renderer/workspace3d/office-world.js').then(m=>m.OfficeWorld.prototype)",
+                contextId=seatContext,awaitPromise=true,objectGroup=group},session);
+            var worlds=await browser.Send("Runtime.queryObjects",new{
+                prototypeObjectId=prototype["result"]!["objectId"]!.S(),objectGroup=group},session);
+            const string projection="""
+                function(expectedPreview){
+                  const live=this.filter(w=>w.o.world===w&&w.o.active&&!w.disposed);
+                  if(live.length!==1)throw Error('Expected one visible world, found '+live.length+' of '+this.length);
+                  const w=live[0], rows=w.restSpots.map(s=>{
+                    const placement=w.decorations.get(s.propId)||w.o.propGroups.get(s.propId);
+                    if(!placement||!s.seated||!s.actionId||s.chair&&s.chair!==placement.group)
+                      throw Error('Missing seat attachment');
+                    const {group:g,room}=placement;
+                    return [s.id,s.propId,s.actionId,s.x,s.z,s.rotation,s.seatHeight,room.id,
+                      g.position.x,g.position.z,g.rotation.y,g.scale.x];
+                  });
+                  if(rows.length!==19||new Set(rows.map(r=>r[0])).size!==19)
+                    throw Error('Expected 16 original and three added seats, got '+rows.length);
+                  if(expectedPreview){
+                    const b=w.o.furnitureBuilder,g=b?.actionPreview,F=globalThis.ConfectoryOfficeFurniture;
+                    if(!g||g.parent!==b.scene||b.el.querySelector('[data-builder-seat]').value!==expectedPreview||
+                        b.design.actions?.length||g.children.some(c=>b.meshes.includes(c)))
+                      throw Error('Missing overlay or preview entered editable data');
+                    const arrow=g.children.find(m=>m.material.color.getHexString()==='ffe1a0'&&m.scale.z===1.1);
+                    if(!arrow||g.children.length!==12||!g.children.some(m=>m.material.color.getHexString()==='68d6ce')||
+                        Math.abs(g.scale.x*F.unit-.5)>1e-9)throw Error('Missing seated pose or direction marker');
+                    const dir=arrow.getWorldDirection(g.position.clone());
+                    const p=g.position.clone().sub(F.origin(b.design)).multiplyScalar(F.unit);
+                    const matching=rows.filter(r=>r[2]===expectedPreview);
+                    if(!matching.length)throw Error('No placed seats for '+expectedPreview);
+                    for(const [id,,,x,z,angle,h,roomId,lx,lz,turn,scale] of matching){
+                      const room=w.o.rooms.get(roomId).group.position,c=Math.cos(turn),s=Math.sin(turn);
+                      const deltas=[room.x+lx+scale*(p.x*c+p.z*s)-x,room.z+lz+scale*(p.z*c-p.x*s)-z,
+                        p.y*scale-h,Math.atan2(dir.x,dir.z)+turn-angle];
+                      if(!deltas.every(d=>Math.abs(d)<1e-9))throw Error('Overlay mismatch '+id+' '+deltas);
+                    }
+                  }
+                  return JSON.stringify(rows);
+                }
+                """;
+            var result=await browser.Send("Runtime.callFunctionOn",new{
+                objectId=worlds["objects"]!["objectId"]!.S(),functionDeclaration=projection,arguments=new[]{new{value=expectedPreview}},returnByValue=true},session);
+            if(result["exceptionDetails"] is {} error)throw new InvalidOperationException("Seat snapshot failed "+error);
+            return result["result"]!["value"]!.S();
+        }
+        finally{await browser.Send("Runtime.releaseObjectGroup",new{objectGroup=group},session);}
+    }
+
     public async Task<JsonNode?> Eval(string expression)
     {
         var response=await browser.Send("Runtime.evaluate",new{expression,awaitPromise=true,returnByValue=true},session);
@@ -277,6 +358,12 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         if(Uri.TryCreate(url,UriKind.Absolute,out var launch)&&System.Text.RegularExpressions.Regex.IsMatch(launch.Fragment,@"\A#launch=[a-f0-9]{48}\z"))
             expected=launch.GetLeftPart(UriPartial.Query); // launch fragment is deliberately removed
         if(url!="about:blank")await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(expected)+"&&document.readyState!=='loading'&&typeof (document.querySelector('#connect')||document.querySelector('#home-connect'))?.onclick==='function'");
+    }
+    public async Task NavigateStatic(string url)
+    {
+        await Eval("window.__nativeNavigationSentinel=true");
+        await browser.Send("Page.navigate",new{url},session);
+        await Wait("window.__nativeNavigationSentinel!==true&&location.href==="+Check.J(url)+"&&document.readyState!=='loading'",60);
     }
     public async Task ThrottleNetwork(int bytesPerSecond)
     {
@@ -305,6 +392,16 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         await Wait("(()=>{const el="+selector+";return el&&!el.disabled&&!el.hidden&&el.offsetParent!==null&&!el.closest('[inert]')})()");
         await Eval("(()=>{const el="+selector+";if(!el||el.disabled||el.closest('[inert]'))throw Error('Click unavailable');el.click()})()");
     }
+    public async Task ChooseFileInFrame(string expression,string path,Func<Task> openPicker)
+    {
+        await browser.Send("Page.setInterceptFileChooserDialog",new{enabled=true},session);
+        try{await openPicker();}
+        finally{await browser.Send("Page.setInterceptFileChooserDialog",new{enabled=false},session);}
+        var result=await browser.Send("Runtime.evaluate",new{expression},session);
+        var objectId=result["result"]?["objectId"]?.GetValue<string>()??throw new InvalidOperationException("File input disappeared: "+result);
+        try{await browser.Send("DOM.setFileInputFiles",new{objectId,files=new[]{path}},session);}
+        finally{await browser.Send("Runtime.releaseObject",new{objectId},session);}
+    }
     public async Task ChooseFile(string selector,string path)
     {
         var document=await browser.Send("DOM.getDocument",session:session);
@@ -313,17 +410,28 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         await browser.Send("DOM.setFileInputFiles",new{nodeId=node["nodeId"].I(),files=new[]{path}},session);
     }
     public async Task Viewport(int width,int height)=>_ = await browser.Send("Emulation.setDeviceMetricsOverride",new{width,height,deviceScaleFactor=1,mobile=false},session);
-    async Task<(double X,double Y)> PointerPosition(string selector)
+    async Task<(double X,double Y)> PointerPosition(string selector,bool hover=false)
     {
         await Wait("Boolean("+selector+")");
-        await Eval("("+selector+").scrollIntoView({block:'nearest',inline:'nearest'})");
+        // For hover, let the browser dispatch the scroll we requested before
+        // entering a tile. A queued panel scroll would dismiss its new card.
+        // Keep the real hit test and pointer dispatch after layout settles.
+        if(hover)
+            await Eval("(async e=>{const {left,top}=e.getBoundingClientRect();e.scrollIntoView({block:'nearest',inline:'nearest'});"+
+                "const moved=e.getBoundingClientRect();if(left!==moved.left||top!==moved.top)"+
+                "await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))})("+selector+")");
+        else await Eval("("+selector+").scrollIntoView({block:'nearest',inline:'nearest'})");
         var point=await Eval("(()=>{const e="+selector+",r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return {x,y,hit:e.contains(document.elementFromPoint(x,y))}})()");
         Check.That(point?["hit"]?.GetValue<bool>()==true,"Pointer target is not topmost: "+selector);
         return(point!["x"].D(),point["y"].D());
     }
+    public async Task HoverAt(double x,double y)
+    {
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x,y},session);
+    }
     public async Task Hover(string selector)
     {
-        var(x,y)=await PointerPosition(selector);
+        var(x,y)=await PointerPosition(selector,hover:true);
         await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x,y},session);
     }
     public async Task Enter(bool shift=false)
@@ -331,6 +439,16 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         int modifiers=shift?8:0;
         await browser.Send("Input.dispatchKeyEvent",new{type="keyDown",key="Enter",code="Enter",windowsVirtualKeyCode=13,modifiers,text="\r"},session);
         await browser.Send("Input.dispatchKeyEvent",new{type="keyUp",key="Enter",code="Enter",windowsVirtualKeyCode=13,modifiers},session);
+    }
+    public async Task PointerContextMenu(string selector)
+    {
+        var(x,y)=await PointerPosition(selector);
+        await PointerContextAt(x,y);
+    }
+    public async Task PointerContextAt(double x,double y)
+    {
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="right",buttons=2,clickCount=1},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x,y,button="right",buttons=0,clickCount=1},session);
     }
     public async Task PointerClick(string selector)
     {
@@ -341,10 +459,57 @@ sealed class Page(Browser browser,string session,string? context,string? persist
     public async Task PointerDoubleClick(string selector)
     {
         var(x,y)=await PointerPosition(selector);
+        await PointerDoubleClickAt(x,y);
+    }
+    public async Task PointerDoubleClickAt(double x,double y)
+    {
         for(int click=1;click<=2;click++){
             await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=click},session);
             await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x,y,button="left",buttons=0,clickCount=click},session);
         }
+    }
+    public async Task TouchMode(bool enabled)=>_ = await browser.Send("Emulation.setTouchEmulationEnabled",new{enabled,maxTouchPoints=2},session);
+    public async Task TouchPoints(string type,params (int id,double x,double y)[] points)=>
+        _ = await browser.Send("Input.dispatchTouchEvent",new{type,touchPoints=points.Select(p=>new{p.id,p.x,p.y}).ToArray()},session);
+    public async Task TouchSwipe(double x,double y,double upX,double upY)
+    {
+        await browser.Send("Emulation.setTouchEmulationEnabled",new{enabled=true},session);
+        try{
+            await browser.Send("Input.dispatchTouchEvent",new{type="touchStart",touchPoints=new[]{new{x,y,id=1}}},session);
+            await browser.Send("Input.dispatchTouchEvent",new{type="touchMove",touchPoints=new[]{new{x=upX,y=upY,id=1}}},session);
+            await browser.Send("Input.dispatchTouchEvent",new{type="touchEnd",touchPoints=Array.Empty<object>()},session);
+        }finally{await browser.Send("Emulation.setTouchEmulationEnabled",new{enabled=false},session);}
+    }
+    public async Task WheelAt(double x,double y,int delta,int horizontal=0)
+    {
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseWheel",x,y,deltaX=horizontal,deltaY=delta},session);
+    }
+    public async Task PanAt(double x,double y,double dx,double dy,string button)
+    {
+        await MouseContact(x,y,true,button);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx,y=y+dy,button,buttons=button=="right"?2:4},session);
+        await MouseContact(x+dx,y+dy,false,button);
+    }
+    public async Task MoveHeld(double x,double y,int modifiers=0)
+    {
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x,y,button="left",buttons=1,modifiers},session);
+    }
+    public async Task MouseButtons(string type,double x,double y,string button,int buttons,int modifiers=0)
+    {
+        await browser.Send("Input.dispatchMouseEvent",new{type,x,y,button,buttons,modifiers,clickCount=type=="mouseMoved"?0:1},session);
+    }
+    public async Task MouseContact(double x,double y,bool down,string button="left",int modifiers=0)
+    {
+        int mask=button switch{"left"=>1,"right"=>2,"middle"=>4,"back"=>8,"forward"=>16,_=>throw new ArgumentException(nameof(button))};
+        await browser.Send("Input.dispatchMouseEvent",new{type=down?"mousePressed":"mouseReleased",x,y,button,buttons=down?mask:0,modifiers,clickCount=1},session);
+    }
+    public async Task TouchContact(double x,double y,bool cancel=false)
+    {
+        await browser.Send("Emulation.setTouchEmulationEnabled",new{enabled=true},session);
+        try{
+            await browser.Send("Input.dispatchTouchEvent",new{type="touchStart",touchPoints=new[]{new{x,y,id=1}}},session);
+            await browser.Send("Input.dispatchTouchEvent",new{type=cancel?"touchCancel":"touchEnd",touchPoints=Array.Empty<object>()},session);
+        }finally{await browser.Send("Emulation.setTouchEmulationEnabled",new{enabled=false},session);}
     }
     public async Task PointerClickAt(double x,double y)
     {
@@ -358,6 +523,67 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1},session);
         for(int i=1;i<=8;i++)await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx*i/8.0,y=y+dy*i/8.0,button="left",buttons=1},session);
         await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=x+dx,y=y+dy,button="left",buttons=0,clickCount=1},session);
+    }
+    public async Task DropFinderFiles(string project,int index,params string[] files)
+    {
+        string frame="document.querySelector('iframe[data-project="+project+"]')";
+        string In(string js)=>frame+".contentWindow.eval("+Check.J(js)+")";
+        string finders="document.querySelectorAll('[data-finder-window]')";
+        if((await Eval(In(finders+".length"))).I()<=index){
+            if((await Eval(In("document.querySelector('#finder').hidden")))!.GetValue<bool>())await Click(In("document.querySelector('#finder-toggle')"));
+            await Click(In("document.querySelector('#finder-new')"));
+        }
+        string card=In(finders+"["+index+"]");
+        await Wait("!!"+card);
+        var point=await Eval("(el=>{el.scrollIntoView({block:'nearest'});const d=el.ownerDocument,f=d.defaultView.frameElement,"+
+            "r=el.getBoundingClientRect(),o=f.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+18,X=x+o.left+f.clientLeft,Y=y+o.top+f.clientTop;"+
+            "return {x:X,y:Y,hit:el.contains(d.elementFromPoint(x,y))&&document.elementFromPoint(X,Y)===f}})("+card+")");
+        Check.That(point!["hit"]!.GetValue<bool>(),"Independent Finder obscured "+point);
+        double x=point["x"].D(),y=point["y"].D();
+        foreach(string type in new[]{"dragEnter","dragOver","drop"}){
+            await browser.Send("Input.dispatchDragEvent",new{type,x,y,data=new{items=Array.Empty<object>(),files,dragOperationsMask=1}},session);
+            if(type=="dragOver")await Wait(card+".hasAttribute('data-resource-drop-hint')");
+        }
+        await Wait("!"+card+".hasAttribute('data-resource-drop-hint')");
+    }
+    public async Task ProjectDragOffset(string source,int dx,int dy,bool cancel,bool alt,Func<Task> observe)
+    {
+        var point=await Eval("(e=>{e.scrollIntoView({block:'center',inline:'nearest'});const f=e.ownerDocument.defaultView.frameElement,"+
+            "r=e.getBoundingClientRect(),o=f.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;"+
+            "return {x:o.left+f.clientLeft+x,y:o.top+f.clientTop+y,hit:e.ownerDocument.elementFromPoint(x,y)?.outerHTML.slice(0,130),ok:e===e.ownerDocument.elementFromPoint(x,y)}})("+source+")");
+        Check.That(point!["ok"]!.GetValue<bool>(),"Handle obscured "+point);
+        double x=point["x"].D(),y=point["y"].D();
+        int modifiers=alt?1:0;
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button="left",buttons=1,clickCount=1,modifiers},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+dx,y=y+dy,button="left",buttons=1,modifiers},session);
+        await observe();
+        if(cancel)await Escape();
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=x+dx,y=y+dy,button="left",buttons=0,clickCount=1,modifiers},session);
+    }
+    // Home embeds the real editor in a same-origin iframe. CDP pointer
+    // coordinates are relative to the top-level viewport, including borders.
+    public async Task ProjectPointer(string source,string? destination=null,bool cancel=false,int destinationY=50,Func<Task>? beforeRelease=null)
+    {
+        async Task<(double X,double Y)> Point(string selector,int percent=50)
+        {
+            await Wait("Boolean("+selector+")");
+            var point=await Eval("(e=>{const frame=e.ownerDocument.defaultView.frameElement,offset=frame.getBoundingClientRect(),"+
+                "r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height*"+percent+"/100,X=offset.left+frame.clientLeft+x,Y=offset.top+frame.clientTop+y;"+
+                "return {x:X,y:Y,hit:document.elementFromPoint(X,Y)===frame&&e.contains(e.ownerDocument.elementFromPoint(x,y))}})("+selector+")");
+            Check.That(point!["hit"]!.GetValue<bool>(),"Project pointer obscured "+selector+" "+point);
+            return(point["x"].D(),point["y"].D());
+        }
+        await Eval("("+source+").scrollIntoView({block:'nearest',inline:'nearest'})");
+        var (x,y)=await Point(source);
+        var (tx,ty)=destination is null?(x,y):await Point(destination,destinationY);
+        string button=destination is null?"right":"left";
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x,y},session);
+        await browser.Send("Input.dispatchMouseEvent",new{type="mousePressed",x,y,button,buttons=destination is null?2:1,clickCount=1},session);
+        if(destination!=null)for(int i=1;i<=10;i++)
+            await browser.Send("Input.dispatchMouseEvent",new{type="mouseMoved",x=x+(tx-x)*i/10,y=y+(ty-y)*i/10,button,buttons=1},session);
+        if(beforeRelease!=null)await beforeRelease();
+        if(cancel)await Escape();
+        await browser.Send("Input.dispatchMouseEvent",new{type="mouseReleased",x=tx,y=ty,button,buttons=0,clickCount=1},session);
     }
     public async Task PointerDragTo(string source,string destination)
     {
@@ -408,10 +634,28 @@ sealed class Page(Browser browser,string session,string? context,string? persist
         var result=await browser.Send("Page.captureScreenshot",new{format="png",captureBeyondViewport=false},session);
         File.WriteAllBytes(path,Convert.FromBase64String(result["data"].S()));
     }
-    public async Task KeyPress(string key,string code,int virtualKey)
+    public async Task<string> ReadFixtureClipboard()
     {
-        await browser.Send("Input.dispatchKeyEvent",new{type="keyDown",key,code,windowsVirtualKeyCode=virtualKey,nativeVirtualKeyCode=virtualKey},session);
-        await browser.Send("Input.dispatchKeyEvent",new{type="keyUp",key,code,windowsVirtualKeyCode=virtualKey,nativeVirtualKeyCode=virtualKey},session);
+        await browser.Send("Browser.grantPermissions",new{browserContextId=context??(await browser.Send("Target.getTargetInfo",session:session))["targetInfo"]!["browserContextId"].S(),permissions=new[]{"clipboardReadWrite","clipboardSanitizedWrite"}});
+        return (await Eval("navigator.clipboard.readText()")).S();
+    }
+    public async Task ComposeText(string text)
+    {
+        await browser.Send("Input.imeSetComposition",new{text,selectionStart=text.Length,selectionEnd=text.Length},session);
+    }
+    public async Task CommitText(string text)
+    {
+        await browser.Send("Input.insertText",new{text},session);
+    }
+    public async Task PhysicalKey(bool down,string key,string code,int virtualKey,int modifiers=0,bool autoRepeat=false)
+    {
+        await browser.Send("Input.dispatchKeyEvent",new{type=down?"keyDown":"keyUp",key,code,windowsVirtualKeyCode=virtualKey,nativeVirtualKeyCode=virtualKey,modifiers,autoRepeat},session);
+    }
+    public Task KeyPress(string key,string code,int virtualKey)=>KeyPress(key,code,virtualKey,0);
+    public async Task KeyPress(string key,string code,int virtualKey,int modifiers)
+    {
+        await PhysicalKey(true,key,code,virtualKey,modifiers);
+        await PhysicalKey(false,key,code,virtualKey,modifiers);
     }
     public async Task Escape()
     {

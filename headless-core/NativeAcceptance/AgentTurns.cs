@@ -63,9 +63,14 @@ sealed partial class Scenarios
         string key=await Profile("ready",false);
         That((await Post("turn/run",Use(key,true)))["status"].I()==409,"Read-only scope proposed");
         That((await Post("turn/run",Use(key,false,other)))["status"].I()==409,"Different target authorized");
+        await p.Eval("(()=>{const send=window.fetch;window.turnPosts=[];window.fetch=(path,opt)=>{if(path.startsWith('/home/agents/')&&opt?.method==='POST')turnPosts.push(path);return send(path,opt)}})()");
         await Click("turn-read");await p.Wait("!agentTurnPending.size&&document.querySelector('#agent-scope-result').textContent.includes('completed-fixture')");
         var read=(await p.Eval("JSON.parse(document.querySelector('#agent-scope-result').textContent)"))!;
         That(read["calls"].I()==1&&read["basis"]!["before"].I()==before&&read["candidate"] is null,"Read turn disclosed draft or unexpected data");
+        await Click("turn-read");
+        await p.Wait("!agentTurnPending.size&&document.querySelector('#agent-scope-result').textContent.includes('completed-fixture')");
+        That((await p.Eval("agentScope()?.scope==="+J(key)+"&&turnPosts.length===2&&turnPosts.every(p=>p==='/home/agents/turn/run')"))!.GetValue<bool>(),
+            "Second in-scope read repeated authorization or replaced the grant");
         key=await Grant("ready",true);await Click("turn-draft");
         await p.Wait("!agentTurnPending.size&&document.querySelector('#agent-scope-result').textContent.includes('completed-fixture')");
         var draft=(await p.Eval("JSON.parse(document.querySelector('#agent-scope-result').textContent)"))!;
@@ -89,16 +94,39 @@ sealed partial class Scenarios
         await p.Click(Inside(otherField+".save"));await p.Wait(Inside(otherField+".saved.value===83&&!"+otherField+".dirty"));
         await p.Wait("!agentTurnPending.size&&document.querySelector('#agent-scope-result').textContent.includes('completed-fixture')",30);
         That((await p.Eval("JSON.parse(document.querySelector('#agent-scope-result').textContent).candidate")).I()==72,"Disjoint confirmed Save invalidated exact scalar turn");
+        // The same grant spans multiple sends. Replay the *actual* first
+        // cancel envelope after the next send reaches the confirmed read.
+        await p.Eval("(()=>{const original=window.fetch;window.cancels=[];window.fetch=(path,opt)=>{if(path==='/home/agents/turn/cancel')cancels.push(JSON.parse(opt.body));return original(path,opt)}})()");
         await Start();await Click("turn-cancel");await NoResult();
+        await p.Wait("!agentSending&&cancels.length===1");
+        That((await p.Eval("document.querySelector('#agent-error').textContent.includes('취소')"))!.GetValue<bool>(),"Missing cancellation reason");
+        var firstCancel=(await p.Eval("cancels[0]"))!;
+        await Start();
+        That((await Post("turn/cancel",firstCancel))["status"].I()==409,"A delayed cancel interrupted a later turn under the same grant");
+        await p.Wait("!agentTurnPending.size&&document.querySelector('#agent-scope-result').textContent.includes('completed-fixture')",30);
+        That((await p.Eval("agentScope()?.scope==="+J(key)+"&&JSON.parse(document.querySelector('#agent-scope-result').textContent).candidate===72"))!.GetValue<bool>(),
+            "Retry lost the active grant or produced an incorrect result");
+        await Fill("provider","Confectory.Local::DeterministicFixture");
+        That((await p.Eval("!agentScope()&&['turn-read','turn-draft','scope-read','scope-preview'].every(id=>document.querySelector('#agent-'+id).disabled)&&!document.querySelector('#agent-scope-result').textContent"))!.GetValue<bool>(),
+            "Changed provider retained dispatch controls for the saved Codex grant");
+        await Fill("provider","Confectory.Agent.Codex::Connection");
+        await p.Wait("agentScope()?.scope==="+J(key)+"&&!document.querySelector('#agent-turn-draft').disabled");
         await Start();await Click("scope-revoke");await NoResult();
         That((await Post("turn/run",Use(key,true)))["status"].I()==409,"Revoked scope replayed");
         key=await Profile("turn-hang",true);await Start();await NoResult();
+        That((await p.Eval("document.querySelector('#agent-error').textContent.includes('초과')&&!document.querySelector('#agent-turn-draft').disabled"))!.GetValue<bool>(),
+            "Timeout not distinguished from cancellation or retry disabled");
+        await Start();await Click("turn-cancel");await NoResult();
+        // Two UI gestures and the deliberately replayed first request.
+        That((await p.Eval("agentScope()?.scope==="+J(key)+"&&cancels.length===3&&JSON.stringify(cancels[0])===JSON.stringify(cancels[1])&&"+
+            "cancels[2].scope===agentScope().scope&&cancels[0].turn&&cancels[2].turn&&cancels[0].turn!==cancels[2].turn"))!.GetValue<bool>(),
+            "Timeout recovery replaced scope, reused a turn id or cancelled automatically");
         That(Frames(store).Count==2,"Fixture process made persistent changes");
         var invite=await host.ParticipantReply("invite shared Guest viewer",true);
         await using var guest=await browser.NewPage(host.Url+"project/shared/");
         await guest.Fill("document.querySelector('#token')",invite["invitation"].S());await guest.Click("document.querySelector('#join')");await guest.Wait("connected");
         That((await guest.Eval("(async()=>String((await fetch('/home/agents/turn/run',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:"+J(J(Use(key,true)))+"})).status))()")).S()=="401","Guest accessed scoped fixture turn");
         Same(source,original);
-        pass("owned protocol fixture turn read and typed draft tools with current exact scope, unauthorized tool/target/value refusal, no local draft disclosure, independent Save and same-target stale refusal, duplicate/cancel/revoke/timeout boundaries, no commit and guest denial");
+        pass("exact turn cancellation, delayed stop refused, provider switch and timeout recovery, owned protocol fixture turn read and typed draft tools with current exact scope, unauthorized tool/target/value refusal, no local draft disclosure, independent Save and same-target stale refusal, duplicate/cancel/revoke/timeout boundaries, no commit and guest denial");
     }
 }

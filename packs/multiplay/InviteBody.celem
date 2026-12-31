@@ -1,0 +1,3 @@
+implementation Confectory.MultiPlay::InviteBody for Confectory.MultiPlay::Invite (string server,string participant) -> string {
+body common "Invite.csbody";
+}

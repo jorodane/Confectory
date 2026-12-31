@@ -1,0 +1,4 @@
+implementation Confectory.ResourceInspection::AdvanceBody for Confectory.ResourceInspection::Advance (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795 clip, int position, int step, out int remaining) -> int {
+import Confectory.ResourceInspection::SampleCount as Frames (Confectory.Information.Ea6cd44e0f68210e918d91829.E088f949f3ef2db56043eb795) -> int;
+body common "Advance.csbody";
+}

@@ -28,7 +28,7 @@ internal sealed class LocalIncidentLedger : IDisposable
         targets is {Length:>0 and <=64}&&basis is not null&&targets.Length+basis.Length<=64&&
         targets.Concat(basis).All(t=>t is not null&&Key(t.Id)&&Key(t.Field)&&t.Version>=0)&&
         targets.Concat(basis).Select(t=>(t.Id,t.Field)).Distinct().Count()==targets.Length+basis.Length;
-    static bool JobShape(Job? j)=>j is not null&&Hex(j.Id,48)&&j.Revision>=0&&j.Target is "portable" or "windows" or "linux"&&
+    static bool JobShape(Job? j)=>j is not null&&Hex(j.Id,48)&&j.Revision>=0&&j.Target is "portable" or "windows" or "linux" or "browser"&&
         j.Kind is "build" or "run" or "export" or "context" or "stage"&&Stamp(j.ObservedAt)&&
         j.Diagnostics is {Length:<=10}&&j.Diagnostics.Distinct(StringComparer.Ordinal).Count()==j.Diagnostics.Length&&
         j.Diagnostics.All(d=>d is {Length:6}&&d.StartsWith("CS",StringComparison.Ordinal)&&d[2..].All(char.IsAsciiDigit))&&

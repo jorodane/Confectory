@@ -1,0 +1,260 @@
+if(string.IsNullOrWhiteSpace(room))throw new ArgumentException("Explicit room required.");
+var policy=System.Text.Json.Nodes.JsonNode.Parse(calls.Policy.Invoke())!;
+if(policy["transport"]!.GetValue<string>()!="loopback-tcp"||policy["topology"]!.GetValue<string>()!="local-star")throw new NotSupportedException("This provider supports loopback TCP/local star only.");
+int maxClients=policy["maxClients"]!.GetValue<int>(),maxBytes=policy["maxBytes"]!.GetValue<int>(),timeout=policy["timeoutMs"]!.GetValue<int>(),idle=policy["idleMs"]!.GetValue<int>();
+if(maxClients<1||maxClients>16||maxBytes<256||maxBytes>65536||timeout<100||timeout>60000||idle<timeout||idle>900000)throw new ArgumentException("Invalid bounded local policy.");
+string Read(System.IO.Stream stream){byte[] header=new byte[4];stream.ReadExactly(header);int size=System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header);if(size<=0||size>maxBytes)throw new System.IO.InvalidDataException("Message bound exceeded.");byte[] bytes=new byte[size];stream.ReadExactly(bytes);return new System.Text.UTF8Encoding(false,true).GetString(bytes);}
+void Write(System.IO.Stream stream,string text){byte[] bytes=System.Text.Encoding.UTF8.GetBytes(text);if(bytes.Length==0||bytes.Length>maxBytes)throw new System.IO.InvalidDataException("Message bound exceeded.");byte[] header=new byte[4];System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header,bytes.Length);stream.Write(header);stream.Write(bytes);stream.Flush();}
+
+var authority=AppDomain.CurrentDomain.GetData("Confectory.MultiPlay.Authority."+authorityId) as System.Func<string,string,string,string>;
+if(authorityId!=""&&authority==null)throw new InvalidOperationException("Session host missing.");
+var connected=new System.Collections.Generic.Dictionary<string,System.Net.Sockets.TcpClient>(StringComparer.Ordinal);
+string token=Guid.NewGuid().ToString("N"),secret=Guid.NewGuid().ToString("N");
+var stop=new System.Threading.CancellationTokenSource();
+var durable=authority==null?null:AppDomain.CurrentDomain.GetData("Confectory.MultiPlay.Durable."+room) as object[];
+// A transient invitation host uses the TLS admission path without persistence.
+var ephemeral=authority==null?null:AppDomain.CurrentDomain.GetData("Confectory.MultiPlay.Pinned."+room) as object[];
+var transport=durable??ephemeral;
+string address=durable!=null?(string)durable[8]:ephemeral!=null?"127.0.0.2":"127.0.0.1";
+var localAddress=System.Net.IPAddress.Parse(address);
+if(!System.Net.IPAddress.IsLoopback(localAddress)&&(durable==null||policy["optInTransport"]?.ToString()!="private-ipv4-tls"))
+    throw new NotSupportedException("The selected policy does not provide private IPv4 TLS.");
+var listener=new System.Net.Sockets.TcpListener(localAddress,0);
+bool ValidHost()=>transport==null||calls.Endpoint.Invoke("bind",address,"","")&&
+    calls.Endpoint.Invoke("pinned-local",address,"",Convert.ToBase64String(((System.Security.Cryptography.X509Certificates.X509Certificate2)transport[0]).RawData));
+string gameRoom=durable!=null?(string)durable[6]:ephemeral!=null?(string)ephemeral[2]:room;
+// Only the committed image can be served. On uncertain commit, fence the
+// entire room; the host must close and explicitly reopen a verified image.
+void Fence()
+{
+    stop.Cancel();listener.Stop();
+}
+void Save()
+{
+    if(durable==null)return;
+    try
+    {
+        if(authority!("checkpoint","","")!="saved")throw new System.IO.IOException();
+    }
+    catch{Fence();throw;}
+}
+Save();
+var wake=new System.Threading.SemaphoreSlim(0,1);
+if(authority==null)listener.Start(maxClients);
+var sockets=new System.Collections.Concurrent.ConcurrentDictionary<string,System.Net.Sockets.TcpClient>();
+var workers=new System.Collections.Generic.List<System.Threading.Tasks.Task>();
+void Serve(System.Net.Sockets.TcpClient socket,string id,string generation)
+{
+    string participant="",lease="";
+    bool joined=false;
+    void Leave()
+    {
+        lock(connected)
+        {
+            if(!joined)return;
+            joined=false;
+            if(authority!=null&&(!connected.TryGetValue(participant,out var current)||current!=socket))return;
+            connected.Remove(participant);
+            authority?.Invoke("detach",participant,lease);
+            calls.Handle.Invoke(gameRoom,participant,"leave","{}");
+        }
+    }
+    try
+    {
+        socket.ReceiveTimeout=timeout;socket.SendTimeout=timeout;
+        using var tls=transport==null?null:new System.Net.Security.SslStream(socket.GetStream(),false);
+        if(tls!=null)
+            tls.AuthenticateAsServer((System.Security.Cryptography.X509Certificates.X509Certificate2)transport![0],false,
+                System.Security.Authentication.SslProtocols.Tls12|System.Security.Authentication.SslProtocols.Tls13,false);
+        System.IO.Stream stream=tls==null?socket.GetStream():tls;
+        var hello=System.Text.Json.Nodes.JsonNode.Parse(Read(stream))!;
+        participant=hello["participant"]!.GetValue<string>();
+        if(hello["room"]!.GetValue<string>()!=room||string.IsNullOrWhiteSpace(participant)||participant.Length>64)return;
+        string reply;
+        if(authority==null)
+        {
+            // Legacy trusted-room transport, never enabled on session listeners.
+            if(hello["secret"]!.GetValue<string>()!=secret)return;
+            reply=calls.Handle.Invoke(gameRoom,participant,"join","{}");
+            joined=System.Text.Json.Nodes.JsonNode.Parse(reply)?["state"]?.ToString()=="joined";
+        }
+        else
+        {
+            lock(connected)
+            {
+                string proof=hello["proof"]!.GetValue<string>();
+                if(transport!=null&&hello["scope"]?.ToString()!=(string)transport[1])return;
+                if(proof.Length!=48||stop.IsCancellationRequested||generation==""||authority("room-live","","")!=generation)return;
+                if(hello["kind"]?.ToString()=="invite"&&authority("consume",participant,proof)==participant)
+                    lease=authority("attach",participant,"");
+                else if(hello["kind"]?.ToString()=="resume")lease=authority("resume",participant,proof);
+                if(lease=="")return;
+                try
+                {
+                    var result=System.Text.Json.Nodes.JsonNode.Parse(calls.Handle.Invoke(gameRoom,participant,"join","{}"))!;
+                    if(result["state"]?.ToString()!="joined")throw new InvalidOperationException();
+                    connected.Add(participant,socket);
+                    joined=true;
+                    Save();
+                }
+                catch{if(durable!=null)Fence();throw;}
+                reply=System.Text.Json.JsonSerializer.Serialize(new{state="joined",resume=lease});
+            }
+        }
+        Write(stream,reply);
+        socket.ReceiveTimeout=idle;
+        while(joined&&!stop.IsCancellationRequested)
+        {
+            string request=Read(stream);
+            if(System.Text.Json.Nodes.JsonNode.Parse(request)?["control"]?.GetValue<string>()=="close")
+            {
+                Leave();Write(stream,"{\"state\":\"left\"}");break;
+            }
+            string result;
+            try
+            {
+                if(authority==null)result=calls.Handle.Invoke(gameRoom,participant,"message",request);
+                else lock(connected)
+                {
+                    if(stop.IsCancellationRequested||authority("live",participant,lease)!=participant)return;
+                    try
+                    {
+                        result=calls.Handle.Invoke(gameRoom,participant,"message",request);
+                        Save();
+                    }
+                    catch
+                    {
+                        // Unexpected game exceptions may have changed memory.
+                        // Never publish those changes through a later request.
+                        if(durable!=null)Fence();
+                        throw;
+                    }
+                }
+            }
+            catch(Exception error)
+            {
+                if(durable!=null)
+                {
+                    if(stop.IsCancellationRequested)return;
+                    result="{\"state\":\"error\"}";
+                }
+                else result=new System.Text.Json.Nodes.JsonObject{["state"]="error",["message"]=error.Message}.ToJsonString();
+            }
+            Write(stream,result);
+        }
+    }
+    catch(Exception){ }
+    finally
+    {
+        if(joined){try{Leave();}catch(Exception){ }}
+        else if(lease!=""&&authority!=null&&authority("live",participant,lease)==participant)
+            authority("drop",participant,lease);
+        sockets.TryRemove(id,out _);socket.Dispose();
+    }
+}
+var accept=System.Threading.Tasks.Task.Run(async()=>
+{
+    try
+    {
+        while(!stop.IsCancellationRequested)
+        {
+            string generation=authority?.Invoke("room-live","","")??"legacy";
+            if(generation==""){await wake.WaitAsync(stop.Token);continue;}
+            System.Net.Sockets.TcpClient socket;
+            try
+            {
+                System.Threading.Tasks.ValueTask<System.Net.Sockets.TcpClient> accepting;
+                lock(connected)
+                {
+                    if(stop.IsCancellationRequested||authority!=null&&authority("room-live","","")!=generation)continue;
+                    accepting=listener.AcceptTcpClientAsync(stop.Token);
+                }
+                socket=await accepting;
+            }
+            catch(Exception e) when((e is System.Net.Sockets.SocketException or ObjectDisposedException or InvalidOperationException)&&
+                  (stop.IsCancellationRequested||authority!=null&&authority("room-live","","")!=generation)){continue;}
+            if(authority!=null&&authority("room-live","","")!=generation){socket.Dispose();continue;}
+            if(transport!=null&&(socket.Client.RemoteEndPoint is not System.Net.IPEndPoint remote||
+                !calls.Endpoint.Invoke("peer",address,remote.Address.ToString(),"")||
+                DateTime.UtcNow>=((System.Security.Cryptography.X509Certificates.X509Certificate2)transport[0]).NotAfter.ToUniversalTime()))
+            {socket.Dispose();continue;}
+            if(stop.IsCancellationRequested||sockets.Count>=maxClients){socket.Dispose();continue;}
+            string id=Guid.NewGuid().ToString("N");sockets[id]=socket;
+            var worker=System.Threading.Tasks.Task.Run(()=>Serve(socket,id,generation));
+            lock(workers){workers.RemoveAll(task=>task.IsCompleted);workers.Add(worker);}
+        }
+    }
+    catch(OperationCanceledException){ }catch(ObjectDisposedException){ }catch(System.Net.Sockets.SocketException) when(stop.IsCancellationRequested){ }
+});
+var route=new System.Text.Json.Nodes.JsonObject{["host"]=address,["port"]=authority==null?((System.Net.IPEndPoint)listener.LocalEndpoint).Port:0,["room"]=room,["maxBytes"]=maxBytes,["timeoutMs"]=timeout};
+if(authority==null)route["secret"]=secret;
+if(transport!=null)
+{
+    route["scope"]=(string)transport[1];
+    route["pin"]=((System.Security.Cryptography.X509Certificates.X509Certificate2)transport[0]).GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256);
+}
+string Control(string op,string participant)
+{
+    lock(connected)
+    {
+        if(op=="cursor"&&durable!=null&&!stop.IsCancellationRequested)
+            return ((System.Func<string>)durable[7])();
+        if(authority!=null&&!stop.IsCancellationRequested&&op is "status" or "open" or "close")
+        {
+            if(op!="status"){
+                if(op=="open"&&!ValidHost())throw new InvalidOperationException("Host address or certificate unavailable");
+                if(authority("room-"+op,"",participant)=="")throw new InvalidOperationException("Stale room transition");
+                try
+                {
+                    if(op=="open")
+                    {
+                        listener.Start(maxClients);
+                        route["port"]=((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                        if(wake.CurrentCount==0)wake.Release();
+                    }
+                    else
+                    {
+                        listener.Stop();route["port"]=0;
+                        foreach(var member in connected)
+                        {
+                            member.Value.Dispose();
+                            calls.Handle.Invoke(gameRoom,member.Key,"leave","{}");
+                        }
+                        connected.Clear();
+                        foreach(var peer in sockets.Values)peer.Dispose();
+                        Save();
+                    }
+                }
+                catch{Fence();throw;}
+            }
+            return System.Text.Json.JsonSerializer.Serialize(new{open=authority("room-live","","")!="",version=authority("room-status","",""),route});
+        }
+        if(authority==null||stop.IsCancellationRequested||string.IsNullOrWhiteSpace(participant)||participant.Length>64)
+            throw new InvalidOperationException("A live invitation host and participant are required.");
+        if(op=="pending")return authority("pending-id",participant,"")==participant?"pending":"absent";
+        if(op=="withdraw")
+        {
+            if(authority("room-live","","")!=""&&authority("withdraw-id",participant,"")==participant)return "withdrawn";
+            return "absent";
+        }
+        if(op=="revoke")
+        {
+            string previous=authority("revoke",participant,"");
+            if(previous!="")
+            {
+                Save();
+                if(connected.TryGetValue(participant,out var active))active.Dispose();
+            }
+            return previous==""?"absent":"revoked";
+        }
+        if(op!="issue"&&op!="renew")throw new InvalidOperationException();
+        string ticket=authority(op,participant,"");
+        if(ticket=="")throw new InvalidOperationException("Already reserved or room full");
+        var endpoint=route.DeepClone();
+        endpoint["kind"]="invite";endpoint["proof"]=transport==null?ticket:(address=="127.0.0.1"?"tls1.":"tls2."+address+".")+route["pin"]+"."+route["scope"]+"."+ticket;
+        return endpoint.ToJsonString();
+    }
+}
+AppDomain.CurrentDomain.SetData("Confectory.MultiPlay.Server."+token,new object[]{listener,stop,sockets,workers,accept,
+    new System.Func<string,string,string>(Control),new System.Action(()=>{authority?.Invoke("end","","");wake.Dispose();if(ephemeral!=null)((IDisposable)ephemeral[0]).Dispose();if(durable!=null)((System.Action)durable[5])();})});
+return new[]{token,route.ToJsonString()};

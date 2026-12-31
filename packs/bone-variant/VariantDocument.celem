@@ -1,0 +1,1 @@
+object Confectory.BoneVariant::VariantDocument { use schema Confectory.BoneVariant::VariantSchema; value document = ""; }

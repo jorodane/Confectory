@@ -1,0 +1,2 @@
+var state=AppDomain.CurrentDomain.GetData("Confectory.MultiPlay.Client."+client) as object[]??throw new ObjectDisposedException("MultiPlay client");
+return (string)state[4] is {Length:>0} endpoint?endpoint:throw new InvalidOperationException("Not a session endpoint.");

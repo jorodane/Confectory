@@ -1,0 +1,4 @@
+implementation Confectory.RoomControls::AcceptBody for Confectory.RoomControls::Accept (string room, string participant) -> int {
+import Confectory.RoomControls::Control as Control (string,string,string) -> int;
+body common "Accept.csbody";
+}

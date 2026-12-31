@@ -165,7 +165,10 @@ sealed partial class Scenarios
             await p.Click(E("table-save-selected"));await p.Wait("tableGroup===null&&"+E("table-status")+".textContent.includes('묶음 확정 저장')");
             await r.Confirm(one,"Link",Ref(Id("Base")));await r.Confirm(two,"Link",Ref(Id("Base")));
             That(Frames(store).Count==before+1,"Reference group was not atomic");
-            await Column(p,"$path:Payload/Label");
+            var nestedLabel=await Column(p,"$path:Payload/Label");
+            await p.Click(Sort(nestedLabel)+".closest('th').querySelector('.table-definition')");
+            await p.Click("document.querySelector("+J("#window-popup [data-definition-owner='"+Id("TablePayload")+"']")+")");
+            await p.Wait("activePanel==="+J(Id("TablePayload"))+"&&document.activeElement.dataset.definitionField==='Label'");
             await ExactNative(p,one,J("initial-one"),"Payload","Label");
             string leaf=Cell(one,"$path:Payload/Label")+".querySelector('[data-typed-path]')";
             await p.Fill(leaf,"edited-one");await p.Wait(Page.State(one,"$path:Payload/Label")+".dirty");

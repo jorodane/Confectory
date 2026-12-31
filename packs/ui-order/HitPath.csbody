@@ -1,0 +1,57 @@
+// Preserve Hit's window, control and blocked values. In a referenced
+// surface append each (containing panel, placement) pair from the outside in.
+if(frame.Length>1048576)throw new ArgumentException("UI Order hit frame budget");
+if(!frame.Contains("\"sources\"",StringComparison.Ordinal))return calls.Hit.Invoke(frame,x,y);
+using var doc=System.Text.Json.JsonDocument.Parse(frame);
+var scene=doc.RootElement;
+if(!scene.TryGetProperty("sources",out var sources)||!scene.TryGetProperty("paint",out var layers))
+    return calls.Hit.Invoke(frame,x,y);
+var path=new System.Collections.Generic.List<int>{0,0,0};
+int[] Result(int panel,int control){
+    path[0]=panel;
+    path[1]=control;
+    return path.ToArray();
+}
+bool Contains(System.Text.Json.JsonElement regions){
+    for(int i=0;i<regions.GetArrayLength();i+=4){
+        int left=regions[i].GetInt32(),top=regions[i+1].GetInt32();
+        if(x>=left&&y>=top&&(long)x-left<regions[i+2].GetInt32()&&(long)y-top<regions[i+3].GetInt32())return true;
+    }
+    return false;
+}
+// Test the clipped area, but sample relative to the original slot. Each
+// rasterization step selects a whole source pixel at the destination centre.
+int Sample(int pixel,int origin,int span,int extent){
+    if(span<=0||extent<1||extent>8192||pixel<origin||(long)pixel-origin>=span)
+        throw new ArgumentException("Invalid embedded UI bounds");
+    return (int)((2L*(pixel-(long)origin)+1)*extent/(2L*span));
+}
+while(true){
+    bool descend=false;
+    for(int i=layers.GetArrayLength()-1;i>=0&&!descend;i--){
+        var layer=layers[i];
+        int panel=layer.GetProperty("id").GetInt32();
+        var controls=layer.GetProperty("controls");
+        for(int j=controls.GetArrayLength()-1;j>=0;j--){
+            var control=controls[j];
+            if(!Contains(control.GetProperty("regions")))continue;
+            int id=control.GetProperty("id").GetInt32();
+            if(control.TryGetProperty("sourcePanel",out var target)){
+                if(path.Count>=3+2*32)throw new ArgumentException("Embedded UI path budget");
+                int surface=control.TryGetProperty("surface",out var variant)?variant.GetInt32():target.GetInt32();
+                var source=sources.GetProperty(surface.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                var b=control.GetProperty("bounds");
+                x=Sample(x,b[0].GetInt32(),b[2].GetInt32(),source.GetProperty("w").GetInt32());
+                y=Sample(y,b[1].GetInt32(),b[3].GetInt32(),source.GetProperty("h").GetInt32());
+                path.Add(panel);path.Add(id);
+                layers=source.GetProperty("layers");
+                descend=true;
+                break;
+            }
+            if(control.TryGetProperty("input",out var input)&&input.GetBoolean())return Result(panel,id);
+        }
+        // A canvas background covers earlier siblings. Images and text do not own input.
+        if(!descend&&Contains(layer.GetProperty("regions")))return Result(panel,0);
+    }
+    if(!descend)return Result(0,0);
+}

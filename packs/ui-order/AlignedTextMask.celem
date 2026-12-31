@@ -1,0 +1,4 @@
+function Confectory.UIOrder::AlignedTextMask (string text, int width, bool centered) -> string {
+  description "Left or centered single-line literal coverage for a software UIOrder control. Base64 A8, width by 24 pixels. Top left origin, four-pixel inline padding, ellipsis.";
+  provide Confectory.UIOrder::AlignedTextMask with Confectory.UIOrder::AlignedTextMaskBody;
+}

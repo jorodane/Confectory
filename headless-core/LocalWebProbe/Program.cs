@@ -5,6 +5,70 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Confectory.Headless.Legacy;
 
+// Keep a one-shot Action worker out of the web server's large async startup path.
+if(args is ["--execute-home-context-snapshot" or "--execute-home-frame-context-snapshot" or "--execute-home-await-context-snapshot",var contextStore,var contextRevision,var contextApproval,var contextTarget,var contextSnapshot,var contextSource,var contextDigest,.. var unitHeader]&&
+    long.TryParse(contextRevision,out long contextRev)&&contextRev>=0)
+{
+    var started=System.Diagnostics.Stopwatch.StartNew();
+    ActionUnits.Packet? packet=null;
+    Task<(string Stamp,long Ms,ActionUnits.Attestation Evidence)>? compiler=null;
+    if(unitHeader.Length!=0){
+        if(unitHeader is not ["--private-units" or "--check-private-units",var size,var digest]||
+           !int.TryParse(size,out var count)||count is <2 or >ActionUnits.WireLimit)
+            throw new InvalidDataException("Invalid private compilation header");
+        char[] text=new char[count];
+        if(Console.In.ReadBlock(text,0,count)!=count||Confectory.Core.JsonData.Digest(new string(text))!=digest)
+            throw new InvalidDataException("Private compiler units changed");
+        // Hint only. Never load user code, read input values or cache a grant on this task.
+        // The signed-off invocation still has to match the full descriptor below.
+        if(unitHeader[0]=="--check-private-units")
+            compiler=Task.Run(() => {
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                var proof=new ActionUnits.Attestation();
+                return (proof.CompilerStamp(),watch.ElapsedMilliseconds,proof);
+            });
+        packet=text.AsSpan().SequenceEqual(ActionUnits.EmptyPacket)
+            ?new([],null):JsonSerializer.Deserialize<ActionUnits.Packet>(new string(text))??throw new InvalidDataException();
+        ActionUnits.Check(packet.Units);
+    }
+    using var lifetime=new CancellationTokenSource();
+    var buffer=new char[16385];int length=0;
+    if(args[0]=="--execute-home-frame-context-snapshot"){
+        while(length<buffer.Length){
+            int ch=Console.In.Read();
+            if(ch<0)throw new EndOfStreamException();
+            if(ch=='\n')break;
+            buffer[length++]=(char)ch;
+        }
+        _=Task.Run(()=>{
+            if(Console.In.ReadLine() is null or "cancel")
+                try{lifetime.Cancel();}catch(ObjectDisposedException){}
+        });
+    }else length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    if(length>16384)throw new InvalidDataException("Context request exceeds limit");
+    var context=JsonSerializer.Deserialize<ContextInvocation>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        ??throw new InvalidDataException("Context invocation required");
+    if(Confectory.Core.JsonData.Digest(context)!=contextDigest)throw new InvalidDataException("Context approval binding differs");
+    var decodedMs=started.ElapsedMilliseconds;
+    try{
+        if(compiler!=null){
+            if(packet?.Prepared==null)throw new InvalidDataException("Missing private descriptor");
+            if(OverlayBuild.TryPrivateDispatch(contextStore,contextRev,contextApproval,contextTarget,contextSnapshot,
+                contextSource=="-"?null:contextSource,context,packet,compiler,started,decodedMs,lifetime.Token))return;
+        }
+        OverlayBuild.Reconstruct(contextStore,contextRev,contextApproval,true,contextTarget,contextSource=="-"?null:contextSource,contextSnapshot,context,frameCancellation:lifetime.Token,actionUnits:packet?.Units,decodedMs:decodedMs);
+    }catch(System.Reflection.TargetInvocationException error) when(args[0]!="--execute-home-context-snapshot"){
+        Environment.ExitCode=error.InnerException is OperationCanceledException canceled
+            ?lifetime.IsCancellationRequested&&canceled.CancellationToken==lifetime.Token?71:72
+            :73;
+    }
+    return;
+}
+
+await RunHost(args);
+
+static async Task RunHost(string[] args)
+{
 // Loopback-only synthetic collaboration and explicitly selected sample execution.
 if(args is ["--prepare-element-view",var elementViewOutput])
 {
@@ -14,6 +78,14 @@ if(args is ["--verify-element-view",var elementViewBundle,var elementViewDigest]
 {
     Console.WriteLine(JsonSerializer.Serialize(NativeElementViewBundle.Inspect(elementViewBundle,elementViewDigest)));return;
 }
+if(args is ["--inspect-module-renderer",var rendererPack,var rendererModule])
+{
+    Console.WriteLine(JsonSerializer.Serialize(NativeElementViewBundle.InspectModule(rendererPack,rendererModule)));return;
+}
+if(args is ["--prepare-module-renderer",var renderPack,var renderModule,var renderApproval,var renderOutput])
+{
+    Console.WriteLine(JsonSerializer.Serialize(NativeElementViewBundle.PrepareModule(renderPack,renderModule,renderApproval,renderOutput)));return;
+}
 if(args is ["--prepare-workspace3d"])
 {
     Console.WriteLine(JsonSerializer.Serialize(await NativeWorkspaceBundle.Prepare()));return;
@@ -21,6 +93,10 @@ if(args is ["--prepare-workspace3d"])
 if(args is ["--verify-workspace3d-bundle",var fixedBundle])
 {
     Console.WriteLine(JsonSerializer.Serialize(NativeWorkspaceBundle.Inspect(fixedBundle)));return;
+}
+if(args is ["--owned-codex-chat-peer",..var peerFlags])
+{
+    OfflineCodexChat.Peer(peerFlags);return;
 }
 if(args is ["--agent-offline-fixture",var offlineMode,var offlineAction])
 {
@@ -62,35 +138,66 @@ if(args is ["--execute-home-function-build-snapshot",var fnStore,var fnRevision,
         packCache:fnRoot=="-"?null:new(fnRoot,fnDigest=="-"?null:fnDigest),developmentFunctions:true);
     return;
 }
-if(args is ["--execute-home-build-cache",var cacheStore,var cacheRevision,var cacheApproval,var cacheTarget,var cacheMode,var cacheSnapshot,var cacheSource,var cacheRoot,var cacheDigest]&&
-    long.TryParse(cacheRevision,out long cacheRev)&&cacheRev>=0&&cacheMode is "build" or "run")
+if(args is ["--check-home-node-snapshot",var nodeStore,var nodeRevision,var nodeApproval,var nodeSnapshot,var nodeSource,var nodeDigest]&&
+    long.TryParse(nodeRevision,out long nodeRev)&&nodeRev>=0)
 {
-    OverlayBuild.Reconstruct(cacheStore,cacheRev,cacheApproval,cacheMode=="run",cacheTarget,cacheSource=="-"?null:cacheSource,cacheSnapshot,
-        packCache:new(cacheRoot,cacheDigest=="-"?null:cacheDigest));
+    var input=new char[8193];int count=Console.In.ReadBlock(input,0,input.Length);
+    if(count==input.Length||JsonSerializer.Deserialize<WorkerNodeCheck>(new string(input,0,count),new JsonSerializerOptions(JsonSerializerDefaults.Web)) is not { } check||
+        check.BuildRevision!=nodeRev||!check.Field.StartsWith("node:",StringComparison.Ordinal)||Confectory.Core.JsonData.Digest(check)!=nodeDigest)
+        throw new InvalidDataException("Exact confirmed node check required");
+    OverlayBuild.Reconstruct(nodeStore,nodeRev,nodeApproval,false,"portable",nodeSource=="-"?null:nodeSource,nodeSnapshot,nodeCheck:check);
+    return;
+}
+// This optional flag belongs exclusively to approved desktop snapshot builds.
+bool homeModsEnabled=args is ["--execute-home-build-cache" or "--execute-home-run-snapshot" or
+    "--execute-home-run-snapshot-resources" or "--execute-home-run-snapshot-all-resources", .., "--mods-enabled"];
+if(homeModsEnabled)args=args[..^1];
+if(args is ["--execute-home-build-cache",var cacheStore,var cacheRevision,var cacheApproval,var cacheTarget,var cacheMode,var cacheSnapshot,var cacheSource,var cacheRoot,var cacheDigest]&&
+    long.TryParse(cacheRevision,out long cacheRev)&&cacheRev>=0&&cacheMode is "build" or "run" or "frame")
+{
+    OverlayBuild.Reconstruct(cacheStore,cacheRev,cacheApproval,cacheMode!="build",cacheTarget,cacheSource=="-"?null:cacheSource,cacheSnapshot,
+        interactiveFrame:cacheMode=="frame",packCache:new(cacheRoot,cacheDigest=="-"?null:cacheDigest),modsEnabled:homeModsEnabled);
     return;
 }
 if(args is ["--execute-home-run-snapshot",var executeStore,var executeRevision,var executeApproval,var executeTarget,var executeMode,var executeSnapshot,var executeSource]&&
     long.TryParse(executeRevision,out long executing)&&executing>=0&&executeMode is "build" or "run" or "stage" or "frame")
 {
-    OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode!="build",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot,interactiveStage:executeMode=="stage",interactiveFrame:executeMode=="frame");
+    OverlayBuild.Reconstruct(executeStore,executing,executeApproval,executeMode!="build",executeTarget,executeSource=="-"?null:executeSource,executeSnapshot,interactiveStage:executeMode=="stage",interactiveFrame:executeMode=="frame",modsEnabled:homeModsEnabled);
     return;
 }
-if(args is ["--execute-home-run-snapshot-resources",var pictureStore,var pictureRevision,var pictureApproval,var pictureTarget,var pictureMode,var pictureSnapshot,var pictureSource,var pictureResourceRevision,var pictureDigest]&&
+if(args is [var resourceCommand,var pictureStore,var pictureRevision,var pictureApproval,var pictureTarget,var pictureMode,var pictureSnapshot,var pictureSource,var pictureResourceRevision,var pictureDigest,.. var unitArgs]&&(resourceCommand is "--execute-home-run-snapshot-resources" or "--execute-home-run-snapshot-all-resources")&&
     long.TryParse(pictureRevision,out long pictureRev)&&pictureRev>=0&&long.TryParse(pictureResourceRevision,out long pictureResources)&&pictureResources>=0&&pictureMode is "build" or "run" or "frame")
 {
-    // Exact detached owner snapshot; never an HTTP asset upload.
-    var buffer=new char[6*1024*1024+1];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    ApprovedPackBuildCache.Request? units=unitArgs switch
+    {
+        [] or ["-","-"]=>null,
+        [var pictureUnitRoot,var digest] when pictureUnitRoot!="-" => new(pictureUnitRoot,digest=="-"?null:digest),
+        _=>throw new InvalidDataException("Invalid resource compiler cache")
+    };
+    // Play keeps stdin for lifetime control after the detached snapshot.
+    var buffer=new char[6*1024*1024+1];
+    int count=buffer.Length;
+    if(pictureMode=="frame"&&Environment.GetEnvironmentVariable(DesktopPlayer.LengthVariable) is {} size&&
+       (!int.TryParse(size,out count)||count<=0||count>=buffer.Length))throw new InvalidDataException("Invalid Play resource length");
+    int length=Console.In.ReadBlock(buffer,0,count);
+    if(count!=buffer.Length&&length!=count)throw new EndOfStreamException("Incomplete Play resource snapshot");
     if(length>=buffer.Length)throw new InvalidDataException("Resource snapshot exceeds limit");
     var resources=JsonSerializer.Deserialize<ManagedResourceLedger.ExportCopy>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
         ??throw new InvalidDataException("Resource snapshot required");
     if(resources.Revision!=pictureResources||Confectory.Core.JsonData.Digest(resources)!=pictureDigest)
         throw new InvalidDataException("Exact approved resource snapshot required");
     OverlayBuild.Reconstruct(pictureStore,pictureRev,pictureApproval,pictureMode!="build",pictureTarget,pictureSource=="-"?null:pictureSource,pictureSnapshot,
-        resourceRevision:pictureResources,approvedResources:resources,interactiveFrame:pictureMode=="frame");
+        resourceRevision:pictureResources,approvedResources:resources,packCache:units,interactiveFrame:pictureMode=="frame",allApprovedResources:resourceCommand=="--execute-home-run-snapshot-all-resources",modsEnabled:homeModsEnabled);
     return;
 }
-if(args is ["--execute-home-runtime-export",var exportSnapshot,var exportRevision,var exportApproval,var exportTarget,var exportSnapshotDigest,var exportSource,var exportResourceRevision,var exportResourceDigest,var exportDestination]&&
-    long.TryParse(exportRevision,out long exportRev)&&exportRev>=0&&long.TryParse(exportResourceRevision,out long exportResources)&&exportResources>=0)
+ApprovedPackBuildCache.Request? publicationCache=null;
+if(args is ["--execute-home-runtime-export" or "--execute-home-fixed-export", .., "--publication-cache",var publicationRoot,var publicationDigest]&&args.Length==13)
+{
+    publicationCache=new(publicationRoot,publicationDigest=="-"?null:publicationDigest);
+    args=args[..^3];
+}
+if(args is [var exportCommand,var exportSnapshot,var exportRevision,var exportApproval,var exportTarget,var exportSnapshotDigest,var exportSource,var exportResourceRevision,var exportResourceDigest,var exportDestination]&&
+    exportCommand is "--execute-home-runtime-export" or "--execute-home-fixed-export" or "--execute-home-source-export"&&long.TryParse(exportRevision,out long exportRev)&&exportRev>=0&&long.TryParse(exportResourceRevision,out long exportResources)&&exportResources>=0)
 {
     // Local owned child stdin only. Never accepts resource bytes via an
     // HTTP request or browser-provided path.
@@ -101,18 +208,72 @@ if(args is ["--execute-home-runtime-export",var exportSnapshot,var exportRevisio
     if(resources.Revision!=exportResources||Confectory.Core.JsonData.Digest(resources)!=exportResourceDigest)
         throw new InvalidDataException("Exact approved resource snapshot required");
     OverlayBuild.Reconstruct(exportSnapshot,exportRev,exportApproval,false,exportTarget,exportSource=="-"?null:exportSource,exportSnapshotDigest,
-        resourceRevision:exportResources,runtimeDirectory:exportDestination,approvedResources:resources);
+        resourceRevision:exportResources,runtimeDirectory:exportCommand!="--execute-home-source-export"?exportDestination:null,
+        packageDirectory:exportCommand=="--execute-home-source-export"?exportDestination:null,approvedResources:resources,
+        packCache:publicationCache,fixedApplication:exportCommand=="--execute-home-fixed-export");
     return;
 }
-if(args is ["--execute-home-context-snapshot",var contextStore,var contextRevision,var contextApproval,var contextTarget,var contextSnapshot,var contextSource,var contextDigest]&&
-    long.TryParse(contextRevision,out long contextRev)&&contextRev>=0)
+if(args is ["--execute-home-scene-experiment-snapshot",var sceneStore,var sceneRevision,var sceneApproval,var sceneTarget,var sceneSnapshot,var sceneSource,var sceneDigest,var sceneMode,var sceneOutput]&&
+    long.TryParse(sceneRevision,out long sceneRev)&&sceneRev>=0&&sceneMode is "run" or "export")
 {
-    var buffer=new char[16385];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
-    if(length>16384)throw new InvalidDataException("Context request exceeds limit");
-    var context=JsonSerializer.Deserialize<ContextInvocation>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
-        ??throw new InvalidDataException("Context invocation required");
-    if(Confectory.Core.JsonData.Digest(context)!=contextDigest)throw new InvalidDataException("Context approval binding differs");
-    OverlayBuild.Reconstruct(contextStore,contextRev,contextApproval,true,contextTarget,contextSource=="-"?null:contextSource,contextSnapshot,context);
+    var buffer=new char[6*1024*1024+1];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    if(length>=buffer.Length)throw new InvalidDataException("Scene experiment snapshot exceeds limit");
+    var request=JsonSerializer.Deserialize<SceneExperiment.Request>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        ??throw new InvalidDataException("Scene experiment request required");
+    if(request.Plan is null||request.Plan.Revision!=sceneRev||Confectory.Core.JsonData.Digest(request)!=sceneDigest||
+        (sceneMode=="export"?(sceneOutput=="-"||request.Resources is null):sceneOutput!="-"))
+        throw new InvalidDataException("Exact owned scene experiment approval required");
+    OverlayBuild.Reconstruct(sceneStore,sceneRev,sceneApproval,sceneMode=="run",sceneTarget,sceneSource=="-"?null:sceneSource,sceneSnapshot,
+        resourceRevision:request.Resources?.Revision,approvedResources:request.Resources,runtimeDirectory:sceneMode=="export"?sceneOutput:null,
+        interactiveFrame:sceneMode=="run",scenePlan:request.Plan,sceneCache:request.Reuse);
+    return;
+}
+if(args is ["--execute-home-comparison-case",var comparisonRoot,var comparisonLabel,var comparisonCaseDigest])
+{
+    ContextExperimentCase.Run(comparisonRoot,comparisonLabel,comparisonCaseDigest);return;
+}
+if(args is ["--execute-home-comparison-snapshot",var compareStore,var compareRevision,var compareApproval,var compareTarget,var compareSnapshot,var compareSource,var compareDigest]&&
+    long.TryParse(compareRevision,out long compareRev)&&compareRev>=0)
+{
+    var buffer=new char[65537];int length=Console.In.ReadBlock(buffer,0,buffer.Length);
+    if(length>65536)throw new InvalidDataException("Comparison request exceeds limit");
+    var request=JsonSerializer.Deserialize<ContextComparisonRequest>(new string(buffer,0,length),new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        ??throw new InvalidDataException("Comparison request required");
+    var comparison=request.Comparison;
+    if(comparison is null||comparison.A is null||comparison.B is null||!ContextComparison.Same(comparison.A,comparison.B)||Confectory.Core.JsonData.Digest(request)!=compareDigest)
+        throw new InvalidDataException("Exact comparison approval binding differs");
+    OverlayBuild.Reconstruct(compareStore,compareRev,compareApproval,true,compareTarget,compareSource=="-"?null:compareSource,compareSnapshot,comparison.A,compareWith:comparison.B,comparisonCache:request.Reuse);
+    return;
+}
+if(args is ["--import-reusable-native-registration-resources",var importStore,var importApproval,var importPackage,var importReceipt,var importRevisionText])
+{
+    if(!long.TryParse(importRevisionText,out long importRevision)||importRevision<0)throw new ArgumentException("Exact consumer resource revision required");
+    OverlayBuild.ImportReusableRegistration(importStore,importApproval,importPackage,importReceipt,importRevision);return;
+}
+if(args is ["--verify-reusable-native-registration-resources",var resourceConsumerStore,var resourceConsumerApproval,var resourcePackageRoot,var resourceReceiptDigest,var consumerResourceText])
+{
+    if(!long.TryParse(consumerResourceText,out long consumerResources)||consumerResources<0)throw new ArgumentException("Exact consumer resource revision required");
+    OverlayBuild.VerifyReusableRegistration(resourceConsumerStore,resourceConsumerApproval,resourcePackageRoot,resourceReceiptDigest,consumerResources);return;
+}
+if(args is ["--export-reusable-native-pack-resources",var resourceStore,var resourceProjectText,var resourceRevText,var resourceApproval,var resourceSourceApproval,var resourceSelected,var resourceDestination])
+{
+    if(!long.TryParse(resourceProjectText,out long resourceProjectRevision)||resourceProjectRevision<0||
+        !long.TryParse(resourceRevText,out long resourceRevision)||resourceRevision<0)throw new ArgumentException("Exact project and resource revisions required");
+    OverlayBuild.Reconstruct(resourceStore,resourceProjectRevision,resourceApproval,execute:false,target:"portable",
+        sourceApproval:resourceSourceApproval=="-"?null:resourceSourceApproval,packExportDirectory:resourceDestination,packNamespace:resourceSelected,resourceRevision:resourceRevision);
+    return;
+}
+if(args is ["--verify-reusable-native-registration",var consumerStore,var consumerApproval,var packageRoot,var receiptDigest])
+{
+    OverlayBuild.VerifyReusableRegistration(consumerStore,consumerApproval,packageRoot,receiptDigest);return;
+}
+if(args.FirstOrDefault()=="--export-reusable-native-pack")
+{
+    if(args is not [_,var exportStore,var revisionText,var approval,var sourceApproval,var selected,var destination]||
+        !long.TryParse(revisionText,out long revision)||revision<0)
+        throw new ArgumentException("Usage: --export-reusable-native-pack STORE REVISION APPROVAL SOURCE_APPROVAL_OR_DASH MANAGED_NAMESPACE NEW_DIRECTORY");
+    OverlayBuild.Reconstruct(exportStore,revision,approval,execute:false,target:"portable",sourceApproval:sourceApproval=="-"?null:sourceApproval,
+        packExportDirectory:destination,packNamespace:selected);
     return;
 }
 if(args.FirstOrDefault()=="--export-local-editor-package")
@@ -130,18 +291,26 @@ if(args.FirstOrDefault()=="--export-local-editor-package-legacy-resources")
     OverlayBuild.Reconstruct(store,revision,approval,execute:false,sourceApproval:sourceApproval=="-"?null:sourceApproval,packageDirectory:destination,resourceRevision:0,legacyResources:new(manifest,digest));
     return;
 }
-if(args.FirstOrDefault()=="--export-local-runtime")
+if(args.FirstOrDefault() is "--export-local-runtime" or "--export-local-runtime-fixed")
 {
     if(args is not [_,var store,var revisionText,var resourceText,var approval,var target,var sourceApproval,var destination]||
         !long.TryParse(revisionText,out long revision)||revision<0||!long.TryParse(resourceText,out long resourceRevision)||resourceRevision<0)
-        throw new ArgumentException("Usage: --export-local-runtime STORE REVISION RESOURCE_REVISION APPROVAL TARGET SOURCE_APPROVAL_OR_DASH NEW_DIRECTORY");
-    OverlayBuild.Reconstruct(store,revision,approval,execute:false,target:target,sourceApproval:sourceApproval=="-"?null:sourceApproval,runtimeDirectory:destination,resourceRevision:resourceRevision);
+        throw new ArgumentException("Usage: --export-local-runtime[-fixed] STORE REVISION RESOURCE_REVISION APPROVAL TARGET SOURCE_APPROVAL_OR_DASH NEW_DIRECTORY");
+    OverlayBuild.Reconstruct(store,revision,approval,execute:false,target:target,sourceApproval:sourceApproval=="-"?null:sourceApproval,runtimeDirectory:destination,resourceRevision:resourceRevision,fixedApplication:args[0]=="--export-local-runtime-fixed");
     return;
 }
 if(args.FirstOrDefault()=="--restore-local-editor-package")
 {
-    if(args is not [_,var package,var digest,var destination])throw new ArgumentException("Usage: --restore-local-editor-package PACKAGE EXACT_DIGEST NEW_DIRECTORY");
-    LocalEditorPackage.Restore(package,digest,destination);return;
+    if(args.Length is not (4 or 5))throw new ArgumentException("Usage: --restore-local-editor-package PACKAGE EXACT_DIGEST NEW_DIRECTORY [EMPTY_MANAGED_PACK_NAMESPACE]");
+    LocalEditorPackage.Restore(args[1],args[2],args[3],args.Length==5?args[4]:null);return;
+}
+if(args.FirstOrDefault() is "--inspect-home-registration" or "--register-home-project")
+{
+    bool inspect=args[0]=="--inspect-home-registration";
+    int count=inspect?7:8;
+    bool frame=args.Length==count+1&&args[^1]=="--frame-runtime";
+    if(args.Length!=count&&!frame)throw new ArgumentException("Usage: --inspect-home-registration CATALOG SOURCE_FOLDER NEW_STORE ID LABEL NEW_CATALOG_DIRECTORY [--frame-runtime]; --register-home-project same paths EXACT_REVIEW [--frame-runtime]");
+    LocalHomeRegistration.Register(args[1],args[2],args[3],args[4],args[5],args[6],inspect?null:args[7],frame);return;
 }
 if(args.FirstOrDefault()=="--prepare-local-editor-project")
 {
@@ -151,8 +320,8 @@ if(args.FirstOrDefault()=="--prepare-local-editor-project")
 }
 if(args.FirstOrDefault()=="--prepare-local-editor-new")
 {
-    if(args is not [_,var workspace,var name])throw new ArgumentException("Usage: --prepare-local-editor-new NEW_WORKSPACE NAME");
-    LocalProjectInitialization.PrepareEditorNew(workspace,name);return;
+    if(args.Length is not (3 or 4))throw new ArgumentException("Usage: --prepare-local-editor-new NEW_WORKSPACE NAME [EMPTY_MANAGED_PACK_NAMESPACE]");
+    LocalProjectInitialization.PrepareEditorNew(args[1],args[2],args.Length==4?args[3]:null);return;
 }
 if(args.FirstOrDefault()=="--prepare-local-editor-example")
 {
@@ -170,6 +339,10 @@ if(args.FirstOrDefault()=="--initialize-local-project")
 if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-overlay-approved-test")
 {
     bool inspect = args[0] == "--inspect-overlay-reconstruction";
+    bool managedAuthoring=args.LastOrDefault()=="--managed-authoring";
+    if(managedAuthoring)args=args[..^1];
+    string? managedPacks=args.LastOrDefault() is string managedOption&&managedOption.StartsWith("--managed-packs=",StringComparison.Ordinal)?managedOption["--managed-packs=".Length..]:null;
+    if(managedPacks is not null)args=args[..^1];
     bool dataOnly=args.LastOrDefault()=="--integrated-data-only";
     bool integrated=dataOnly||args.LastOrDefault()=="--integrated";
     if(integrated)args=args[..^1];
@@ -204,7 +377,7 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
     if (!inspect && (!int.TryParse(args[5], out approvedPort) || approvedPort is < 1024 or > 65535))
         throw new ArgumentException("Invalid loopback port");
     byte[] baseline = TargetProjectBaseline.Import(args[1], args[2], args[3], implementation: implementation,
-        cell: cell, approved: true, approval: inspect ? null : args[4], authored: authoredMode, compoundChildren: childMode, schemaFields: schemaMode, dynamicFields: dynamicMode, objectSchema: objectSchema);
+        cell: cell, approved: true, approval: inspect ? null : args[4], authored: authoredMode, compoundChildren: childMode, schemaFields: schemaMode, dynamicFields: dynamicMode, objectSchema: objectSchema,managedPacks:managedPacks,managedAuthoring:managedAuthoring);
     if (inspect)
     {
         var captured = JsonSerializer.Deserialize<TargetProjectBaseline>(baseline)!.Reconstruction!;
@@ -213,7 +386,7 @@ if (args.FirstOrDefault() is "--inspect-overlay-reconstruction" or "--project-ov
             files = captured.Files.Keys.Order(StringComparer.Ordinal).ToArray(),
             target = targets.Contains("portable", StringComparer.Ordinal) ? "portable" : null, targets,
             authored=captured.Selection?.Authored??authoredMode,compoundChildren=captured.Selection?.CompoundChildren??childMode,
-            schemaFields=schemaMode,dynamicFields=dynamicMode,objectSchema,
+            schemaFields=schemaMode,dynamicFields=dynamicMode,objectSchema,managedPacks,managedAuthoring,
             integrated,derivedAnchor=integrated?captured.ObjectCreation()?.Anchor:null,
             implementation=captured.Selection?.Implementation,cell=captured.Selection?.Cell,
             blueprints=integrated?captured.EditableBlueprints().Select(row=>new {id=row.Blueprint.Implementation,cell=row.Blueprint.Cell}).ToArray():null }));
@@ -241,12 +414,29 @@ if(args is ["--emit-overlay-nominal-blueprint-fixture"])
     DeclaredBlueprintFixture.WriteNominal();
     return;
 }
-if(args is ["--emit-overlay-native-property-value-fixture"]){ReconstructionInputs.EmitPropertyValueFixture();return;}
+if(args is ["--emit-overlay-native-property-value-fixture"] or ["--emit-overlay-native-property-value-migration-fixture"]){ReconstructionInputs.EmitPropertyValueFixture(args[0].Contains("migration",StringComparison.Ordinal));return;}
 if(args is ["--emit-overlay-native-property-reference-fixture"]){ReconstructionInputs.EmitPropertyReferenceFixture();return;}
+if(args is ["--emit-context-reference-fixture"]){ReconstructionInputs.EmitPropertyFixture(references:true);return;}
 if(args is ["--emit-overlay-native-property-fixture"] or ["--emit-overlay-native-property-nested-fixture"]){ReconstructionInputs.EmitPropertyFixture(args[0]=="--emit-overlay-native-property-nested-fixture");return;}
-if(args is ["--emit-overlay-integrated-fixture"] or ["--emit-overlay-plain-io-fixture"] or ["--emit-overlay-native-switch-fixture"] or ["--emit-overlay-native-async-fixture"])
+if(args is ["--emit-overlay-reusable-lifecycle-caller"]){DeclaredBlueprintFixture.WriteReusableLifecycleCaller();return;}
+if(args is ["--emit-overlay-reusable-lifecycle-variants"]){DeclaredBlueprintFixture.WriteReusableLifecycleVariants();return;}
+if(args is ["--emit-overlay-reusable-live-fixture"]){DeclaredBlueprintFixture.WriteReusableLive();return;}
+if(args is ["--emit-overlay-managed-serial-variants"]){DeclaredBlueprintFixture.WriteLocalSerialVariants(true);return;}
+if(args is ["--emit-overlay-local-serial-variants"]){DeclaredBlueprintFixture.WriteLocalSerialVariants();return;}
+if(args is ["--emit-overlay-reusable-async-variants"]){DeclaredBlueprintFixture.WriteReusableAsyncVariants();return;}
+if(args is ["--emit-overlay-local-actions-fixture"])
 {
-    ReconstructionInputs.EmitIntegratedFixture(args[0]=="--emit-overlay-plain-io-fixture",args[0]=="--emit-overlay-native-switch-fixture",args[0]=="--emit-overlay-native-async-fixture");
+    ReconstructionInputs.EmitIntegratedFixture(plainIo:true,localActions:true);return;
+}
+if(args is ["--emit-overlay-integrated-fixture"] or ["--emit-overlay-plain-io-fixture"] or ["--emit-overlay-native-switch-fixture"] or ["--emit-overlay-native-nested-ref-fixture"] or ["--emit-overlay-native-entry-sync-fixture"] or ["--emit-overlay-native-public-return-fixture"] or ["--emit-overlay-native-public-closed-fixture"] or ["--emit-overlay-native-async-fixture"] or ["--emit-overlay-native-async-routes-fixture"] or ["--emit-overlay-imported-call-fixture"] or ["--emit-overlay-captured-wrapper-fixture"] or ["--emit-overlay-scoped-copy-fixture"] or ["--emit-overlay-scoped-variant-copy-fixture"] or ["--emit-overlay-scoped-nested-copy-fixture"] or ["--emit-overlay-scoped-closed-variants-fixture"] or ["--emit-overlay-scoped-closed-methods-fixture"])
+{
+    ReconstructionInputs.EmitIntegratedFixture(args[0]=="--emit-overlay-plain-io-fixture",args[0]=="--emit-overlay-native-switch-fixture",args[0]=="--emit-overlay-native-async-fixture",args[0]=="--emit-overlay-imported-call-fixture",args[0]=="--emit-overlay-scoped-copy-fixture",args[0]=="--emit-overlay-scoped-variant-copy-fixture",args[0]=="--emit-overlay-scoped-nested-copy-fixture",args[0]=="--emit-overlay-scoped-closed-variants-fixture",args[0]=="--emit-overlay-scoped-closed-methods-fixture",args[0] is "--emit-overlay-native-public-return-fixture" or "--emit-overlay-native-public-closed-fixture",args[0]=="--emit-overlay-captured-wrapper-fixture",args[0]=="--emit-overlay-native-nested-ref-fixture",args[0]=="--emit-overlay-native-entry-sync-fixture",args[0]=="--emit-overlay-native-public-closed-fixture",asyncRoutes:args[0]=="--emit-overlay-native-async-routes-fixture");
+    return;
+}
+if(args is ["--emit-overlay-managed-blueprint-fixture"])
+{
+    Console.WriteLine(JsonSerializer.Serialize(DeclaredBlueprintFixture.Files(false,"Integrated.Lib","Managedgraph","ManagedgraphBody","graph")
+        .ToDictionary(pair=>pair.Key,pair=>Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(pair.Value)))));
     return;
 }
 if(args is ["--emit-overlay-relocation-fixture"]){ReconstructionInputs.EmitRelocationFixture();return;}
@@ -491,6 +681,7 @@ _ = Task.Run(async () =>
 });
 using var expiry = new Timer(_ => state.Expire(), null, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250));
 await app.RunAsync();
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 record CompoundRequest(string Revision);

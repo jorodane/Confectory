@@ -1,0 +1,31 @@
+schema Confectory.UIOrder::ImageLayout {
+  field Name single general string;
+  field Image single general string;
+  field ImageFit single general string;
+  field SizeToContent single general bool;
+  field ImageScale single general double;
+  field ImageDisplayWidth single general int;
+  field ImageDisplayHeight single general int;
+  field Id single general int;
+  field ParentId single general int;
+  field Order single general int;
+  field X single general double;
+  field Y single general double;
+  field Width single general int;
+  field Height single general int;
+  field AnchorX single general double;
+  field AnchorY single general double;
+  field PivotX single general double;
+  field PivotY single general double;
+  field AnchorMaxX single general double;
+  field AnchorMaxY single general double;
+  field MarginLeft single general double;
+  field MarginRight single general double;
+  field MarginTop single general double;
+  field MarginBottom single general double;
+  field Sizing single general string;
+  field FillWidth single general double;
+  field FillHeight single general double;
+  field CanvasFitWidth single general int;
+  field CanvasFitHeight single general int;
+}

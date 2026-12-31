@@ -8,7 +8,7 @@ internal static class UnsignedPackage
         string? zipalign=settings.Format=="apk"?FindZipalign():null;
         // Never supply signing properties or passwords to MSBuild. Package is deliberately unsigned.
         // Installed .NET Android SDK normally signs public Build; the IDE flag suppresses that step.
-        var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("CONFECTORY_ANDROID_DOTNET") ?? Environment.GetEnvironmentVariable("CONFECTORY_DOTNET") ?? "dotnet") { WorkingDirectory=output, UseShellExecute=false };
+        var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("CONFECTORY_ANDROID_DOTNET") ?? Environment.GetEnvironmentVariable("CONFECTORY_DOTNET") ?? "dotnet") { WorkingDirectory=output, UseShellExecute=false,CreateNoWindow=true };
         foreach(string arg in new[]{"build", "Confectory.Android.csproj", "-t:Package", "-c", "Release", "-p:BuildingInsideVisualStudio=true", "-p:AndroidKeyStore=true", "-p:AndroidBuildApplicationPackage=true", "-p:AndroidPackageFormats="+settings.Format, "-p:AndroidPackageFormat="+settings.Format, "-p:EmbedAssembliesIntoApk=true", "-p:RunAOTCompilation=false"}) start.ArgumentList.Add(arg);
         using var process=Process.Start(start) ?? throw new InvalidOperationException("Cannot start Android packaging tool.");
         process.WaitForExit();
@@ -40,7 +40,7 @@ internal static class UnsignedPackage
     }
     static int Run(string executable,params string[] args)
     {
-        var start=new ProcessStartInfo(executable){UseShellExecute=false};foreach(string arg in args)start.ArgumentList.Add(arg);
+        var start=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true};foreach(string arg in args)start.ArgumentList.Add(arg);
         using var process=Process.Start(start)??throw new InvalidOperationException("Cannot start official APK alignment tool.");process.WaitForExit();return process.ExitCode;
     }
 }

@@ -5,7 +5,7 @@ using Confectory.Core;
 
 internal sealed partial record ReconstructionInputs
 {
-    public static void EmitPropertyValueFixture()
+    public static void EmitPropertyValueFixture(bool migration=false)
     {
         const string n="Integrated.Values::",model="Confectory.ObjectModel::";
         var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
@@ -36,10 +36,23 @@ internal sealed partial record ReconstructionInputs
               element Main function "main.celem"; element MainBody implementation "main-body.celem";
             }
             """);
-        Add("info.celem",$"schema {n}Info {{ field n single general int; }}");
+        if(migration)
+        {
+            string text=Encoding.UTF8.GetString(files["project.cproj"]);
+            files["project.cproj"]=Encoding.UTF8.GetBytes(text.Insert(text.LastIndexOf('}'),
+                $" element InfoBase schema \"info-base.celem\"; element Mood enum \"mood.celem\"; element Other object \"other.celem\"; always {n}Monster; always {n}Other; "));
+            Add("info-base.celem",$"schema {n}InfoBase {{ field n single general int; }}");
+            Add("info.celem",$"schema {n}Info extends {n}InfoBase {{ }}");
+            var rows=new[]{new{id="ready",name="Ready"},new{id="done",name="Done"}};
+            var numbers=new Dictionary<string,int>{{"ready",12},{"done",23}};
+            Add("mood.celem",$"enum {n}Mood {{ value editorEnumProfile=\"nominal-members-native-v2\"; value editorEnumValues={JsonSerializer.Serialize(JsonSerializer.Serialize(rows))}; value editorEnumNumbers={JsonSerializer.Serialize(JsonSerializer.Serialize(numbers))}; }}");
+        }
+        else Add("info.celem",$"schema {n}Info {{ field n single general int; }}");
         Add("twin.celem",$"schema {n}Twin {{ field n single general int; }}");
-        Add("vitals.celem",$"schema {n}Vitals {{ field health single general int; field samples multiple general int; field detail single compound {n}Info; field details multiple compound {n}Info; }}");
-        Add("monster.celem",$"object {n}Monster {{ use schema {n}Vitals; data health = 999; data samples = [99]; data detail = {{ n = 5; }}; data details = [{{ n = 8; }}]; }}");
+        Add("vitals.celem",$"schema {n}Vitals {{ field health single general int; field samples multiple general int; field detail single compound {n}Info; field details multiple compound {n}Info; "+(migration?$"field mood single enum {n}Mood; ":"")+"}");
+        string data="data health = 999; data samples = [99]; data detail = { n = 5; }; data details = [{ n = 8; }]; "+(migration?"data mood = \"ready\"; ":"");
+        Add("monster.celem",$"object {n}Monster {{ use schema {n}Vitals; "+data+"}");
+        if(migration)Add("other.celem",$"object {n}Other {{ use schema {n}Vitals; "+data.Replace("999","777").Replace("n = 5","n = 6")+"}");
         Add("evaluate.celem",feature);Add("evaluate-body.celem",implementation);
         Add("main.celem",$"function {n}Main () -> int {{ provide {n}Main with {n}MainBody; }}");
         Add("main-body.celem",$"implementation {n}MainBody for {n}Main () -> int {{ "+
@@ -87,6 +100,17 @@ internal sealed partial record ReconstructionInputs
             new JsonObject{["id"]="consume",["kind"]="code",["control"]="next",["intent"]="Use native values",["implementation"]="consume.node.json",
                 ["signature"]=Signature("int",new("int[]","samples"),new(type,"detail"),new(type+"[]","details")),
                 ["arguments"]=new JsonObject{["samples"]=Bind("node","read_samples"),["detail"]=Bind("node","read_detail"),["details"]=Bind("node","read_details")}});
+        if(migration)
+        {
+            var consume=nodes[^1]!.AsObject();nodes.RemoveAt(nodes.Count-1);
+            nodes.Add(Property("read_health","property","health"));
+            nodes.Add(Property("read_mood","property","mood"));
+            consume["signature"]!["args"]!.AsArray().Add(JsonSerializer.SerializeToNode(new Parameter("int","health"),JsonData.Options));
+            consume["signature"]!["args"]!.AsArray().Add(JsonSerializer.SerializeToNode(new Parameter(InformationStructs.Type(n+"Mood"),"mood"),JsonData.Options));
+            consume["arguments"]!["health"]=Bind("node","read_health");
+            consume["arguments"]!["mood"]=Bind("node","read_mood");nodes.Add(consume);
+            files["main.csbody"]=Encoding.UTF8.GetBytes("return 0;");
+        }
         var edges=new JsonArray();
         for(int i=0;i<nodes.Count;i++)edges.Add(new JsonObject{["from"]=nodes[i]!["id"]!.ToString(),["to"]=i+1==nodes.Count?"exit:done":nodes[i+1]!["id"]!.ToString(),["port"]="next"});
         var graph=new JsonObject{["schema"]=1,["profile"]=FeatureBlueprint.PropertyRefProfile,["feature"]=n+"Evaluate",
@@ -100,7 +124,7 @@ internal sealed partial record ReconstructionInputs
             ["implementationContext"]=FeatureBlueprint.ImplementationContext(new Parser(implementation,"<fixture>").ParseElement()),["bodyTarget"]="common"});
         if(definitions["state"]?.ToString()!="node-definitions")throw new InvalidDataException(definitions.ToJsonString());
         string hash=definitions["nodes"]!.AsArray().Single(node=>node?["id"]?.ToString()=="consume")!["definitionHash"]!.GetValue<string>();
-        Add("consume.node.json",JsonSerializer.Serialize(new{schema=1,node="consume",definitionHash=hash,source="return samples[0]+detail.n+details[0].n;"}));
+        Add("consume.node.json",JsonSerializer.Serialize(new{schema=1,node="consume",definitionHash=hash,source=migration?"return health;":"return samples[0]+detail.n+details[0].n;"}));
         Add("graph.json",graph.ToJsonString());Console.WriteLine(JsonSerializer.Serialize(files));
     }
 }

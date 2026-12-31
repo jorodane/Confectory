@@ -1,0 +1,9 @@
+implementation Confectory.SessionCheckpoint::OpenDurableBody for Confectory.SessionCheckpoint::OpenDurable (string room,int inviteSeconds,string options) -> string[] {
+import Confectory.MultiPlay::OpenSession as Open (string,int) -> string[];
+import Confectory.MultiPlay::Handle as Handle (string,string,string,string) -> string;
+import Confectory.RuntimeCheckpoint::Access as Access (string,string,string,string,string) -> string[];
+import Confectory.FileStream::BoundedSnapshot as Snapshot (string,int) -> string[];
+import Confectory.FileStream::Commit as Commit (string,string[],string[],string[]) -> string[];
+import Confectory.MultiPlay::Endpoint as Endpoint (string,string,string,string) -> bool;
+body common "OpenDurable.csbody";
+}

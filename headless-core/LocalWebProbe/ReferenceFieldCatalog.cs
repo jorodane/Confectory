@@ -26,15 +26,8 @@ internal sealed class ReferenceFieldCatalog
             inputs.CatalogDeclaration(row.Path,locator).Fields.Values.Any(field=>(field.Kind=="reference"||includeFunction&&field.Kind=="function")))))return result;
         string root=Path.Combine(PackPaths.Resolve(Path.GetTempPath()),"confectory-reference-catalog-"+Guid.NewGuid().ToString("N"));
         string project=Path.Combine(root,inputs.Selection!.Project);
-        byte[] ReadCaptured(string path)
-        {
-            string relative=Path.GetRelativePath(root,path).Replace(Path.DirectorySeparatorChar,'/');
-            return inputs.Files.TryGetValue(relative,out var bytes)?bytes:throw new InvalidDataException("Unapproved reference catalog input");
-        }
-        // The core Documents reader accepts exact captured bytes without
-        // needing a physical materialized project or a persistent cache.
         var statistics=new BuildStatistics();
-        var registry=new Registry(project,new Documents("",statistics,ReadCaptured),statistics);
+        var registry=new Registry(project,Documents.ForCapturedTree(statistics,root,inputs.Files),statistics);
         var objects=registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="object")
             .Select(row=>registry.Get(pack.Namespace+"::"+row.Key,"object"))).ToArray();
         var implementations=includeFunction?registry.Packs.Values.SelectMany(pack=>pack.Elements.Where(row=>row.Value.Kind=="implementation")
@@ -104,14 +97,16 @@ internal sealed class ReferenceFieldCatalog
         return result;
     }
 
+    internal IEnumerable<RevisionTarget> DirectTargets=>entries.Keys;
     public bool HasFields=>entries.Count!=0;
     public bool HasFunctionFields=>entries.Values.Any(entry=>entry.Field.ReferenceKind=="function");
     public TargetProjectField[] Fields(string id)=>entries.Where(row=>row.Key.ObjectId==id).Select(row=>row.Value.Field).ToArray();
     public string[] Choices(RevisionTarget target)=>entries.TryGetValue(target,out var entry)?entry.Choices.Order(StringComparer.Ordinal).ToArray():[];
     public RevisionTarget[] TargetsForChoice(string id)=>choiceTargets.TryGetValue(id,out var list)?list.ToArray():[];
-    public bool Valid(RevisionTarget target,JsonElement value)=>entries.TryGetValue(target,out var entry)&&entry.Field.Writable&&
+    public bool Valid(RevisionTarget target,JsonElement value,WidgetLayouts? widgets=null)=>entries.TryGetValue(target,out var entry)&&entry.Field.Writable&&
         value.ValueKind==JsonValueKind.Object&&value.EnumerateObject().Count()==1&&value.TryGetProperty("$ref",out var reference)&&
-        reference.ValueKind==JsonValueKind.String&&entry.Choices.Contains(reference.GetString()!);
+        reference.ValueKind==JsonValueKind.String&&reference.GetString() is {} id&&
+        (entry.Choices.Contains(id)||entry.Field.ReferenceSchema==WidgetLayouts.Panel&&widgets?.AuthoredParent(target,id)==true);
     public void VerifyProjection(IEnumerable<TargetProjectObject> objects)
     {
         var present=objects.SelectMany(item=>item.Fields.Where(f=>f.Type==Type||f.ReferenceSchema is not null||f.ReferenceKind is not null)

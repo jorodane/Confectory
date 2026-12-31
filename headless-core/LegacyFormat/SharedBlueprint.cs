@@ -12,12 +12,75 @@ namespace Confectory.Headless.Legacy;
 internal static class SharedBlueprint
 {
     internal sealed record Lowered(string Code, string Evidence, JsonArray? NodeSources);
+    // The portable Action compiler needs the same proof as the authoring
+    // receipt. An initializer alone never proves a branch produced a value.
+    static bool AssignedJoin(JsonObject graph)
+    {
+        // Acyclic synchronous graphs only. A local can have several stores
+        // on disjoint arms, never two on the same path. Intersect the must
+        // sets and union the may sets at every join, without enumerating paths.
+        if(graph["profile"]?.ToString()!=FeatureBlueprint.NestedProfile||
+           graph["locals"] is not JsonArray {Count:>0 and <=64} locals||
+           graph["nodes"] is not JsonArray {Count:>0 and <=256} nodes||
+           graph["edges"] is not JsonArray {Count:>0 and <=512} edges||
+           graph["entry"]?.ToString() is not {} entry)return false;
+        var declared=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var item in locals)
+            if(item is not JsonObject local||local.ContainsKey("source")||
+               local["type"]?.ToString() is not ("int" or "bool" or "string")||
+               local["id"]?.ToString() is not {} name||!declared.Add(name))return false;
+        var cells=new Dictionary<string,JsonObject>(StringComparer.Ordinal);
+        foreach(var node in nodes)
+            if(node is not JsonObject cell||cell["kind"]?.ToString() is not ("call" or "code" or "export" or "set")||
+               cell["id"]?.ToString() is not {} id||id=="exit:return"||!cells.TryAdd(id,cell))return false;
+        var incoming=cells.Keys.ToDictionary(id=>id,_=>0);
+        var outgoing=cells.Keys.ToDictionary(id=>id,_=>new Dictionary<string,string>());
+        foreach(var edge in edges){
+            if(edge?["from"]?.ToString() is not {} from||!outgoing.TryGetValue(from,out var ports)||
+               edge["port"]?.ToString() is not {} port||edge["to"]?.ToString() is not {} to||
+               !ports.TryAdd(port,to))return false;
+            if(to!="exit:return"){
+                if(!incoming.ContainsKey(to))return false;
+                incoming[to]++;
+            }
+        }
+        if(!incoming.TryGetValue(entry,out var count)||count!=0)return false;
+        var queue=new Queue<string>();queue.Enqueue(entry);
+        var must=new Dictionary<string,HashSet<string>>{[entry]=[]};
+        var may=new Dictionary<string,HashSet<string>>{[entry]=[]};
+        int seen=0;
+        while(queue.TryDequeue(out var id)){
+            seen++;
+            var cell=cells[id];var ports=outgoing[id];
+            if(cell["control"]?.ToString()=="branch" ?
+                cell["kind"]?.ToString()!="call"||ports.Count!=2||!ports.ContainsKey("true")||!ports.ContainsKey("false") :
+                ports.Count!=1||!ports.ContainsKey("next"))return false;
+            if(cell["arguments"] is not JsonObject args||
+               args.Any(a=>a.Value?["local"]?.ToString() is {} read&&!must[id].Contains(read)))return false;
+            if(cell["iteration"]?["count"]?["local"]?.ToString() is {} bound&&!must[id].Contains(bound))return false;
+            if(cell["kind"]?.ToString()=="set"){
+                if(cell["local"]?.ToString() is not {} slot||!declared.Contains(slot)||!may[id].Add(slot))return false;
+                must[id].Add(slot);
+            }
+            foreach(var next in ports.Values){
+                if(next=="exit:return")continue;
+                if(!must.TryGetValue(next,out var common)){
+                    must[next]=new(must[id]);may[next]=new(may[id]);
+                }else{
+                    common.IntersectWith(must[id]);may[next].UnionWith(may[id]);
+                }
+                if(--incoming[next]==0)queue.Enqueue(next);
+            }
+        }
+        // The core assembler below checks types, exports and node dominance.
+        return seen==nodes.Count&&graph["exits"]?["return"]?["node"] is JsonValue;
+    }
     internal static Lowered Lower(LegacyRead read, Element implementation, Body body,
-        string path, string target, TargetTool tool)
+        string path, string target, TargetTool tool,bool reviewedFrame=false)
     {
         var registry = read.Registry!;
         var feature = registry.Get(implementation.Function!, "function");
-        if (body.Origin != implementation.Id || BlueprintAsync.Has(feature) ||
+        if (body.Origin != implementation.Id || (reviewedFrame?BlueprintAsync.Frame(feature)==null:BlueprintAsync.Has(feature)) ||
             BlueprintExecutionBranches.Has(feature))
             throw new InvalidOperationException("Direct synchronous Blueprint body required");
         if (tool.Element.Id != "Confectory.Build.DotNet::" + (target == "portable" ? "Portable" : "Linux") ||
@@ -34,11 +97,12 @@ internal static class SharedBlueprint
         bool Supported(JsonObject current, int depth)
         {
             string? profile = current["profile"]?.ToString();
+            bool assigned=depth==0&&current.ContainsKey("locals")&&AssignedJoin(current);
             if (depth > 8 || profile is not (FeatureBlueprint.Profile or FeatureBlueprint.NestedProfile or FeatureBlueprint.PropertySetProfile) ||
                 (tool.Info["blueprintProfile"]?.ToString() != profile &&
                     !(tool.Info["blueprintProfiles"] is JsonArray profiles && profiles.Any(p => p?.ToString() == profile))) ||
                 current["nodes"] is not JsonArray nodes ||
-                current.Any(p => p.Key is not ("schema" or "profile" or "feature" or "contractHash" or "entry" or "nodes" or "edges" or "exits")))
+                current.Any(p => !(assigned&&p.Key=="locals")&&p.Key is not ("schema" or "profile" or "feature" or "contractHash" or "entry" or "nodes" or "edges" or "exits")))
                 return false;
             foreach (var item in nodes)
             {
@@ -48,9 +112,14 @@ internal static class SharedBlueprint
                 bool composite = node["kind"]?.ToString() == "graph";
                 bool codeNode = node["kind"]?.ToString() == "code";
                 bool property = node["kind"]?.ToString() is "property" or "property-set";
-                if (node["kind"]?.ToString() != "call" && !composite && !property && !codeNode ||
+                bool store=assigned&&node["kind"]?.ToString()=="set";
+                bool export = depth == 0 && node["kind"]?.ToString() == "export" &&
+                    node["control"]?.ToString() == "next" && node["output"] is JsonValue name &&
+                    feature.Signature!.Args.Any(p => p.IsOut && p.Name == name.ToString() && p.Type is "int" or "bool");
+                if (!export && !store && node["kind"]?.ToString() != "call" && !composite && !property && !codeNode ||
                     node.Any(p => p.Key is not ("id" or "kind" or "control" or "intent" or "signature" or "arguments") &&
-                        !(property ? p.Key is "propertyOwner" or "field" or "fieldContractHash" : codeNode ? p.Key == "implementation" : p.Key == (composite ? "graph" : "feature"))))
+                        !(store && p.Key=="repeatBlock") &&
+                        !(p.Key=="iteration" && node["kind"]?.ToString()=="call" && node["control"]?.ToString()=="next") && !(export ? p.Key=="output" : store ? p.Key=="local" : property ? p.Key is "propertyOwner" or "field" or "fieldContractHash" : codeNode ? p.Key == "implementation" : p.Key == (composite ? "graph" : "feature"))))
                     return false;
                 if (codeNode && (node["implementation"] is not JsonValue ||
                     node["signature"]?["args"] is not JsonArray codeArgs ||
@@ -64,8 +133,8 @@ internal static class SharedBlueprint
             }
             return true;
         }
-        if (!Supported(graph, 0))
-            throw new InvalidOperationException("Independent Blueprint supports only original synchronous call nodes, private call composites and scalar property get/set and owned authored code nodes; unsupported node records and advanced profiles require final Build");
+        if (reviewedFrame?graph["profile"]?.ToString()!=BlueprintAsync.Profile:!Supported(graph, 0))
+            throw new InvalidOperationException("Independent Blueprint supports only original synchronous call nodes, assigned scalar branch joins, private call composites and scalar property get/set and owned authored code nodes; unsupported node records and advanced profiles require final Build");
         var contracts = new JsonObject();
         string Source(string id) => new UTF8Encoding(false, true).GetString(read.Read(read.ElementPath(id)));
         foreach (var import in implementation.Imports.Values)
@@ -80,7 +149,7 @@ internal static class SharedBlueprint
                 field["type"]?.ToString() is not ("bool" or "int" or "long" or "float" or "double" or "string"))
                 throw new InvalidOperationException("Independent property access requires a single general scalar field");
         }
-        var records = ReadOwnedNodes(read, implementation, body, path, graph);
+        var records = ReadOwnedNodes(read, implementation, body, path, graph, reviewedFrame);
         var result = FeatureBlueprint.Execute(new JsonObject
         {
             ["operation"] = "featureBlueprintAssemble",
@@ -106,11 +175,12 @@ internal static class SharedBlueprint
         var nodeSources = result["nodeSources"]!.AsArray();
         if (nodeSources.Count != records.Count ||
             nodeSources.Any(n => n?["helpers"]?.ToString() != "" || n?["preserveImplementationContext"]?.GetValue<bool>() == true) ||
-            (explicitEntry && graph["profile"]?.ToString() is not (FeatureBlueprint.NestedProfile or FeatureBlueprint.PropertySetProfile)) ||
-            result["members"]!.ToString().Length != 0)
+            (explicitEntry && graph["profile"]?.ToString() is not (FeatureBlueprint.NestedProfile or FeatureBlueprint.PropertySetProfile or BlueprintAsync.Profile)) ||
+            !reviewedFrame && result["members"]!.ToString().Length != 0)
             throw new InvalidOperationException("Unsupported independent Blueprint lowering output");
         string code = Generation.ImplementationSource(implementation, result["body"]!.ToString(), "graph:" + feature.Id,
-            entry: explicitEntry ? feature.Signature : null, feature: feature);
+            members:result["members"]!.ToString(),entry: explicitEntry ? feature.Signature : null, feature: feature,
+            asyncImports: reviewedFrame?implementation.Imports.Values.Select(i=>i.Id).ToHashSet(StringComparer.Ordinal):null);
         string evidence = JsonData.Digest(new { feature = feature.Id, target, tool = tool.Identity,
             graph = JsonData.HashBytes(bytes), generator = result["generator"]!.ToString(), bodyHash = result["bodyHash"]!.ToString() });
         if (propertyContracts.Count != 0) evidence = JsonData.Digest(new { evidence, properties = propertyContracts.ToJsonString() });
@@ -120,16 +190,16 @@ internal static class SharedBlueprint
     // Only direct project-owned records; do not borrow an imported or shared
     // node, declaration, implementation body, symlink or hard link. Scan
     // registered raw body variants only when authored records are selected.
-    internal static JsonObject ReadOwnedNodes(LegacyRead read, Element implementation, Body body, string graphPath, JsonObject graph)
+    internal static JsonObject ReadOwnedNodes(LegacyRead read, Element implementation, Body body, string graphPath, JsonObject graph,bool reviewedFrame=false)
     {
         var records = new JsonObject();
         var selected = BlueprintTree.Nodes(graph).Where(e => e.Node["kind"]?.ToString() == "code").ToArray();
         if (selected.Length == 0) return records;
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Authored node proof is Linux-only");
         var registry = read.Registry!;
-        if (PackPaths.Namespace(implementation.Id) != registry.Project.Namespace)
+        if (!reviewedFrame && PackPaths.Namespace(implementation.Id) != registry.Project.Namespace)
             throw new InvalidOperationException("Independent authored node requires a project-owned implementation");
-        string root = Path.GetDirectoryName(read.Source)!;
+        string root = reviewedFrame?Path.GetDirectoryName(registry.Paths[PackPaths.Namespace(implementation.Id)])!:Path.GetDirectoryName(read.Source)!;
         if (Path.IsPathRooted(body.Path) || Path.GetFullPath(Path.Combine(root, body.Path)) != graphPath ||
             !LinuxSourceFiles.Capture(graphPath).Bytes.AsSpan().SequenceEqual(read.Read(graphPath)))
             throw new IOException("Direct project-owned graph source required");

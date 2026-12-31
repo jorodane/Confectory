@@ -1,0 +1,37 @@
+// Consume a gesture only in the first scrollable ancestor of the
+// visible hit. A clamped gesture is still a scroll, never a press.
+if(Math.Abs((long)dx)>16384||Math.Abs((long)dy)>16384)throw new ArgumentException("Scroll distance");
+var hit=calls.HitPath.Invoke(frame,x,y);
+if(hit[0]<=0||hit[2]!=0)return Array.Empty<int>();
+using var doc=System.Text.Json.JsonDocument.Parse(frame);
+if(!doc.RootElement.TryGetProperty("scroll",out var rows))return Array.Empty<int>();
+int target=0;
+bool Matches(System.Text.Json.JsonElement row){
+    if(!row.TryGetProperty("path",out var path))return hit.Length==3&&row.GetProperty("id").GetInt32()==hit[0];
+    if(row.GetProperty("panel").GetInt32()!=hit[0]||path.GetArrayLength()!=hit.Length-3)return false;
+    for(int i=0;i<path.GetArrayLength();i++)if(path[i].GetInt32()!=hit[i+3])return false;
+    return true;
+}
+foreach(var row in rows.EnumerateArray()){
+    if(!Matches(row))continue;
+    target=row.GetProperty("owner").GetInt32();
+    break;
+}
+if(target==0)return Array.Empty<int>();
+var result=new System.Collections.Generic.List<int>();
+foreach(var row in rows.EnumerateArray()){
+    int N(string key)=>row.GetProperty(key).GetInt32();
+    int a=N("x"),b=N("y");
+    if(target==N("id")){
+        // Wheel steps use content units. A drag measures displacement
+        // in the enclosing viewport, inverted at the actual scroll owner.
+        if(!wheel&&target<0){
+            int Local(int value,string axis)=>(int)Math.Clamp(Math.Floor(value*row.GetProperty(axis).GetDouble()+0.5),-8192,8192);
+            dx=Local(dx,"scaleX");dy=Local(dy,"scaleY");
+        }
+        a=Math.Clamp(a+(wheel&&N("axis")==1&&dx==0?dy:dx),0,N("maxX"));
+        b=Math.Clamp(b+dy,0,N("maxY"));
+    }
+    result.Add(N("id"));result.Add(a);result.Add(b);
+}
+return result.ToArray();
