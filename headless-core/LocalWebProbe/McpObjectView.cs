@@ -67,9 +67,9 @@ internal sealed partial class TargetCollaborationProbe
             var results=new[]{new{source="$return",type=d.ReturnType}}.Concat(
                 d.Outputs.Select(p=>new{source=p.Name,type=p.Type})).ToArray();
             var reason=EditorReason(d,choices);
-            return new{example,schema,fieldsByType=choices,more,inputs,results,reason,
+            return new{example,schema,fieldsByType=choices,more,inputs,results,reason,layouts=NativeProjectView.Layouts,
                 next=reason!=null?"workspace_inspect another direct object or use explicit invoke":
-                    "registerView: choose field from fieldsByType[type] for at least one editor input. Choose resultSource and same-type output. Optional readouts [{source,label}] display other results without field writes. Optional string caption. To update, pass the current replaceViewId.",
+                    "registerView: choose a layout from layouts and a field from fieldsByType[type] for at least one editor input. Choose resultSource and same-type output. Optional readouts [{source,label}] display other results without field writes. Optional string caption. To update, pass the current replaceViewId.",
                 chatNext="Use chat controls with setChat and an explicit resultSource after owner pairing. Use the binding and version from workspace_changes(actionId)."};
         }
     }
@@ -116,7 +116,7 @@ internal sealed partial class LocalMcpBridge
         JsonObject? Inputs=null,string? RequestId=null,string? MenuTicket=null);
     static JsonObject EditorSchema()=>new(){
         ["actionId"]=String(32),["replaceViewId"]=String(32),["example"]=String(512),["schema"]=String(512),["title"]=String(64),
-        ["layout"]=new JsonObject{["enum"]=new JsonArray("element-view-card","element-view-table")},
+        ["layout"]=new JsonObject{["enum"]=JsonSerializer.SerializeToNode(NativeProjectView.Layouts)},
         ["button"]=String(48),["resultSource"]=String(128),["readouts"]=ReadoutSchema(),["output"]=String(128),["caption"]=String(128),
         ["controls"]=new JsonObject{["type"]="array",["minItems"]=1,["maxItems"]=8,
             ["items"]=new JsonObject{["type"]="object",["properties"]=new JsonObject{
@@ -147,7 +147,7 @@ internal sealed partial class LocalMcpBridge
         var layout=NativeProjectView.Layout(Text(action,"layout",32));
         var args=r.Tool.Declaration.Inputs;
         var replace=action.ContainsKey("replaceViewId")?Text(action,"replaceViewId",32):null;
-        if(!Live(s,r)||(replace==null&&s.Editors.Count>=12)||layout is not ("element-view-card" or "element-view-table")||
+        if(!Live(s,r)||(replace==null&&s.Editors.Count>=12)||layout is null||
             action["controls"] is not JsonArray {Count:>=1 and <=8} rows||rows.Count!=args.Length)
             throw new McpRefusal("operation_refused");
         var names=new HashSet<string>(StringComparer.Ordinal);
@@ -369,7 +369,8 @@ internal sealed partial class LocalMcpBridge
             }
             var fields=s.State.ViewFields(view,request.ObjectId,r.Tool);
             if(request.Operation=="open"&&request.Inputs is null&&request.RequestId is null)
-                return Results.Json(new{view=view.Describe(r.Tool),fields});
+                return Results.Json(new{presentation=NativeProjectView.ForSession(view.ViewId,view.Title,request.ObjectId,view.Layout),
+                    view=view.Describe(r.Tool),fields});
             if(request.Operation=="result"&&request.Inputs is null&&request.RequestId is {} key&&
                 s.EditorRuns.TryGetValue(key,out var previous)&&previous.View==view.ViewId&&previous.Object==request.ObjectId&&previous.MenuTicket==request.MenuTicket)
                 return Results.Json(previous.Call.View());

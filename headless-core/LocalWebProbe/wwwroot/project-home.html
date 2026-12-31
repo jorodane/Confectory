@@ -6639,26 +6639,37 @@ function objectToolAccess(frame,project,objectId){
   if(selected!==project||!editor?.ready||editor.frame.contentWindow!==frame||
      !editor.mcpAvailable||!editor.mcpState?.allowActions)return null;
   const version=editor.mcpState.scopeVersion;
-  return viewId=>{
-    const query=helperViewQuery(editor,frame,objectId,viewId);
-    const check=()=>{
-      if(!editor.mcpState?.allowActions||editor.mcpState.scopeVersion!==version)
-        throw Error('현재 세션의 개인 편집창을 다시 선택하세요.');
-    };
-    return async(...args)=>{check();const value=await query(...args);check();return value};
+  const check=()=>{
+    if(selected!==project||editors.get(project)!==editor||!editor.ready||editor.frame.contentWindow!==frame)
+      throw Error('원래 프로젝트로 복귀하세요.');
+    if(!editor.mcpState?.allowActions||editor.mcpState.scopeVersion!==version)
+      throw Error('현재 세션의 편집창을 다시 선택하세요.');
+  };
+  return viewId=>async(operation,args={})=>{
+    check();
+    const result=await request('/home/mcp/view',{...args,id:project,viewId,objectId,operation}).catch(error=>{
+      if(error.status===409)throw Error('요청 거부 · 도구 권한과 확정 버전을 확인하세요. 편집창이 교체됐다면 MCP 목록에서 최신 창을 여세요.');
+      throw error;
+    });
+    check();
+    return result;
   };
 }
-function helperViewQuery(editor,frame,objectId,viewId){
-      return async function query(operation,args={}){
-        if(selected!==editor.id||editors.get(editor.id)!==editor||!editor.ready||editor.frame.contentWindow!==frame)
-          throw Error('원래 프로젝트로 복귀하세요.');
-        const result=await request('/home/mcp/view',{id:editor.id,viewId,objectId,operation,...args}).catch(error=>{
-          if(error.status===409)throw Error('요청 거부 · 도구 권한과 확정 버전을 확인하세요. 편집창이 교체됐다면 MCP 목록에서 최신 창을 여세요.');
-          throw error;
-        });
-        if(selected!==editor.id||editors.get(editor.id)!==editor||!editor.ready||editor.frame.contentWindow!==frame)throw Error('작업실이 변경되었습니다.');
-        return result;
-      }
+function objectEditorCommand(editor,frame,pick,viewId,label){
+  const open=button(label,async()=>{
+    const objectId=pick.value;
+    open.disabled=pick.disabled=true;
+    try{
+      const query=objectToolAccess(frame,editor.id,objectId)?.(viewId);
+      if(!query)throw Error('현재 세션의 도구 권한을 확인하세요.');
+      const config=await query('open');
+      if(!open.isConnected||pick.value!==objectId||!editor.mcpOpen)return;
+      await frame.openHelperEditor(objectId,config,query);
+      if(editor.mcpOpen&&selected===editor.id)$('mcp-panel-close').click();
+    }catch(e){if(selected===editor.id&&open.isConnected)status('편집창을 열 수 없습니다. '+e.message)}
+    finally{open.disabled=pick.disabled=false}
+  });
+  return open;
 }
 function filterWorkshop(){
   const words=$('workshop-filter').value.normalize().toLowerCase().split(/\s+/);
@@ -6728,17 +6739,7 @@ function showWorkshop(editor,workshop){
       const objects=new Set([item.example,...(frame.helperSubjects?.(spec.schema)||[])]);
       for(const id of objects)pick.add(new Option(id,id));
       const feedback=line('small','같은 스키마의 대상 · 열 때 속성과 접근 권한을 확인합니다.');
-      const open=button('선택한 객체에서 열기',async()=>{
-        const objectId=pick.value;open.disabled=true;pick.disabled=true;
-        try{
-          const query=objectToolAccess(frame,editor.id,objectId)(item.key);
-          const config=await query('open');
-          if(!editor.mcpOpen||!row.isConnected)return;
-          await frame.openHelperEditor(objectId,config,query);
-          if(selected===editor.id&&editor.mcpOpen)$('mcp-panel-close').click();
-        }catch{if(selected===editor.id)feedback.textContent='같은 팩의 직접 객체와 연결된 속성, 확정 버전과 권한을 확인하세요.'}
-        finally{open.disabled=false;pick.disabled=false}
-      });
+      const open=objectEditorCommand(editor,frame,pick,item.key,'선택한 객체에서 열기');
       const withdraw=button('메뉴 해제 및 권한 회수',()=>decide('withdraw'));withdraw.dataset.workshopWithdraw='';
       row.append(pick,open,withdraw);
     }
@@ -6762,18 +6763,7 @@ function showObjectEditors(editor,views){
     pick.dataset.helperView=view.viewId;pick.setAttribute('aria-label','편집할 객체 ID');
     for(const id of options[index])pick.append(new Option(id,id));
     if(options[index].includes(prior.get(view.viewId)))pick.value=prior.get(view.viewId);
-    const open=button('객체 편집창 열기',async()=>{
-      const objectId=pick.value;
-      const query=helperViewQuery(editor,frame,objectId,view.viewId);
-      open.disabled=true;
-      try{
-        const config=await query('open');
-        if(!line.isConnected||pick.value!==objectId||!editor.mcpOpen)return;
-        await frame.openHelperEditor(objectId,config,query);
-        if(editor.mcpOpen&&selected===editor.id)$('mcp-panel-close').click();
-      }catch(e){status('편집창을 열 수 없습니다. 대상과 도구 권한을 확인하세요. '+e.message)}
-      finally{open.disabled=false}
-    });
+    const open=objectEditorCommand(editor,frame,pick,view.viewId,'객체 편집창 열기');
     open.dataset.openHelper=view.viewId;line.append(label,route,pick,open);area.append(line);
   });
 }

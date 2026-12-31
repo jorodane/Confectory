@@ -272,6 +272,9 @@ small{display:block;min-height:1.2rem;overflow-wrap:anywhere}
 .property-grid[data-view-layout="element-view-table"]>.field>.confirmed{grid-column:1;grid-row:2}
 .property-grid[data-view-layout="element-view-table"]>.field>button{justify-self:start}
 
+.property-grid:is([data-view-layout="base-ui-grid"],[data-view-layout="base-ui-stack"]):not([data-native-form]){display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+.property-grid[data-view-layout="base-ui-grid"]:not([data-native-form]){grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+.property-grid[data-view-layout]>.field :is(input,select,output){max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
 .property-grid[data-native-form]{display:grid;align-items:start;gap:6px}
 .property-grid[data-native-form]>.field{min-width:0;overflow-wrap:anywhere;border:1px solid var(--edge);border-radius:.35rem;background:#182a34}
 .property-grid[data-native-form]>.field>label{min-width:0;overflow-wrap:anywhere}
@@ -670,6 +673,9 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
   /* Leave the header and its hit area above the horizontal scrollbar.
      The panel container can scroll when Logs and the tab strip share a short frame. */
   .workbench #workspace-surface[data-mode]{flex:1 0 0;min-height:5rem;height:auto;scrollbar-width:thin}
+  /* A detached window is clamped to the surface. Keep the body reachable
+     with Logs open and scroll the outer workspace on short screens. */
+  .workbench #workspace-surface:has(>#floating-windows>.window:not([hidden]):not([data-collapsed=true])){min-height:15rem}
   #conversation-tabs button{padding-block:2px}
   .workbench>#status{padding-block:1px;max-height:1.6em;white-space:nowrap;scrollbar-width:thin}
 }
@@ -9212,8 +9218,9 @@ function addField(row,name,saved){
   field.callKey=saved.callKey;field.canRelink=saved.canRelink;
   field.checkpointProof=draftProof(field,saved);
   mountCompositionPicker(field);
-  field.save=button('저장',()=>field.gameCall||field.displayRevision!=null?
-    beginTableGroup([field],null,null,true,null,field.gameCall&&!layoutState.open?field.eventCall?.report:null):propose(field));
+  field.commit=afterSave=>field.gameCall||field.displayRevision!=null?
+    beginTableGroup([field],null,null,true,null,field.gameCall&&!layoutState.open?field.eventCall?.report:null):propose(field,null,afterSave);
+  field.save=button('저장',()=>field.commit());
   field.reset=button('초안 취소',()=>{
     if(field.publicCall){
       const visit=field.publicCall;clean(field);field.state.textContent='';renderAffected(field);
@@ -16269,7 +16276,7 @@ function unsettled(){return Boolean(tableState.fill)||Boolean(workerGroup)||Bool
 function rememberLayout(){
   if(!layoutKey||restoring||changingSpace||embeddedWorkspace&&(deskCanvas.dragging()||deskTouch.busy()||windowGesture))return;
   try{
-    const panels=orderedPanels().filter(row=>!row.helper).map(row=>({id:row.id,...sheetLayout(row),...finderLayout(row),collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',blueprintPresentation:saveBlueprintPresentation(row),functionLocation:saveFunctionLocation(row),viewSelection:row.viewSelection||null,viewInstance:row.source?{placement:!!row.propertyPlacement,view:row.instanceView,target:row.source.id,opening:row.openingInstance===true}:null,scroll:localScroll(row),space:row.space,asTab:row.asTab,detached:!!row.detached,access:row.access}));
+    const panels=orderedPanels().filter(row=>!row.sessionView).map(row=>({id:row.id,...sheetLayout(row),...finderLayout(row),collapsed:!!row.collapsed,wide:!!row.wide,geometry:row.geometry,z:row.z||0,blueprintMode:row.blueprintMode||'cells',blueprintPresentation:saveBlueprintPresentation(row),functionLocation:saveFunctionLocation(row),viewSelection:row.viewSelection||null,viewInstance:row.source?{placement:!!row.propertyPlacement,view:row.instanceView,target:row.source.id,opening:row.openingInstance===true}:null,scroll:localScroll(row),space:row.space,asTab:row.asTab,detached:!!row.detached,access:row.access}));
     sessionStorage.setItem(layoutKey,JSON.stringify({panels:panels.slice(0,MaxLayoutPanels),active:activePanel,mode:workspaceMode,
       ...(embeddedWorkspace?spaceSnapshot():{}),surfaceScroll:{x:$('workspace-surface').scrollLeft,y:$('workspace-surface').scrollTop}}));
     if(panels.length>MaxLayoutPanels)status('창 복원 목록은 처음 '+MaxLayoutPanels+'개까지 보관됩니다.');
@@ -18862,7 +18869,7 @@ async function openHomePackEntry(project,owner,id){
 // its last used location. Only explicit placement creates a second host.
 // A filtered personal or pack View is not a general object editor.
 function generalPlacement(row){
-  return row.propertyPlacement&&!row.helper;
+  return row.propertyPlacement;
 }
 function documentUnit(row,name){
   const field=(row.source||row).fields.get(name);
@@ -19283,19 +19290,23 @@ let nativeProjectionRevision=0,nativeViewPreparationTimer=null,nativeViewPrepara
 function nativeViewCall(operation,value={}){return nativeElementViewRuntime.call(operation,value)}
 function elementViewMode(renderer){return renderer==='element-view-table'?'table':renderer==='element-view-card'?'card':null}
 function nativeFormMode(renderer){return renderer==='base-ui-grid'?'grid':renderer==='base-ui-stack'?'stack':null}
-function approvedViewSelected(){return tableState.open&&!tableState.loading&&tableState.ids.some(id=>catalogEntries.has(id))||availableProjectViews().some(view=>[view.renderer,view.opening].some(mode=>elementViewMode(mode)||nativeFormMode(mode)))}
+function approvedViewSelected(){
+  if([...viewInstances.values()].some(r=>r.sessionView&&liveViewRow(r)&&canWrite&&catalogEntries.has(r.source.id)))return true;
+  return tableState.open&&!tableState.loading&&tableState.ids.some(id=>catalogEntries.has(id))||availableProjectViews().some(view=>[view.renderer,view.opening].some(mode=>elementViewMode(mode)||nativeFormMode(mode)))}
 function viewRendererLabel(renderer){return ({'element-view-card':'카드 View','element-view-table':'테이블 View','base-ui-grid':'BaseUI Grid','base-ui-stack':'BaseUI Stack'})[renderer]||'Universal'}
 
-function nativeViewSnapshot(source){
-  const fields=[...source.fields.values()].filter(field=>isPropertyField(source,field));
+function nativeViewSnapshot({source,projection,output}){
+  // A tool and a full View can display the same source concurrently.
+  // Never overwrite the full projection or pass unrelated fields to a tool.
+  const fields=[...source.fields.values()].filter(field=>(!output||field.name===output)&&isPropertyField(source,field));
   const order=[...fields].sort((a,b)=>Number(b.dirty)-Number(a.dirty));
   const text=order.map(field=>field.name+' = '+String(field.input?.value??field.saved.value??'')).join(' | ').slice(0,4096);
   // Maintain a local exact change basis, even when the original native
   // Labels ABI truncates its visible summary. Never upload this basis.
   const signature=JSON.stringify(fields.map(field=>[field.name,field.saved.version,field.input?.value,!!field.dirty]));
-  let prior=nativeProjectionVersions.get(source.id);
-  if(!prior||prior.signature!==signature){prior={signature,revision:++nativeProjectionRevision};nativeProjectionVersions.set(source.id,prior)}
-  return {id:source.id,kind:source.entry?.kind||'object',text,basis:String(prior.revision),dirty:fields.some(field=>field.dirty)};
+  let prior=nativeProjectionVersions.get(projection);
+  if(!prior||prior.signature!==signature){prior={signature,revision:++nativeProjectionRevision};nativeProjectionVersions.set(projection,prior)}
+  return {id:projection,kind:source.entry?.kind||'object',text,basis:String(prior.revision),dirty:fields.some(field=>field.dirty)};
 }
 function liveViewRow(row){return row.compositeParent?row.compositeParent.compositionView?.slots.get(row.instanceView)===row&&liveViewRow(row.compositeParent):windows.get(row.id)===row}
 function nativeViewCurrent(row,state){
@@ -19306,19 +19317,18 @@ function nativeViewDimensions(row){
   return {width:Math.max(1,Math.min(4096,Math.round(nativeElementViews.get(row)?.panel.clientWidth||row.card.clientWidth||row.geometry?.width||320))),
     height:Math.max(600,Math.min(4096,Math.round(row.card.clientHeight||row.geometry?.height||600)))};
 }
-function nativeViewStatus(source){return [...source.fields.values()].some(field=>field.dirty)?'로컬 초안 · 저장 전':'확정 데이터'}
 function paintNativeView(state,result){
   // Original ElementView defines fourteen rectangle/label slots, but the
   // old prototype's last ten commands include self-Confirm. Do not expose
   // them. The first four native readonly rows precede the canonical editor.
-  if(result.info?.[1]!==state.source.id||result.info?.[2]!==state.mode||result.info?.[3]!==result.view||
+  if(result.info?.[1]!==state.projection||result.info?.[2]!==state.mode||result.info?.[3]!==result.view||
      !Array.isArray(result.layout)||result.layout.length!==70||!Array.isArray(result.labels)||result.labels.length!==14)
     throw Error('네이티브 View 계약 불일치');
   const layout=result.layout,top=layout[1],height=layout[16]+layout[18]-top;
   if(layout.slice(0,20).some(n=>!Number.isInteger(n))||height<1||height>4096)throw Error('네이티브 View 배치 불일치');
   state.panel.style.height=height+'px';
   for(let i=0;i<4;i++){
-    const j=i*5,slot=state.slots[i];slot.textContent=result.labels[i];
+    const j=i*5,slot=state.slots[i];slot.textContent=i===1&&state.output?state.source.id:result.labels[i];
     slot.style.left=layout[j]+'px';slot.style.top=(layout[j+1]-top)+'px';
     slot.style.width=layout[j+2]+'px';slot.style.height=layout[j+3]+'px';
     slot.style.background='#'+layout[j+4].toString(16).padStart(6,'0');
@@ -19331,9 +19341,9 @@ function disposeNativeElementView(row){
   if(nativeElementViewRuntime&&state.handle){
     try{nativeViewCall('close',{view:state.handle})}catch{}
   }
-  if(nativeElementViewRuntime&&![...nativeElementViews.values()].some(v=>v.source.id===state.source.id)){
-    try{nativeViewCall('drop',{id:state.source.id})}catch{}
-    nativeProjectionVersions.delete(state.source.id);
+  if(nativeElementViewRuntime&&![...nativeElementViews.values()].some(v=>v.projection===state.projection)){
+    try{nativeViewCall('drop',{id:state.projection})}catch{}
+    nativeProjectionVersions.delete(state.projection);
   }
 }
 function clearNativeForm(state){
@@ -19471,7 +19481,7 @@ function syncNativeView(row,source,renderer){
     panel.style.cssText='position:relative;min-height:18px;overflow:hidden;color:#fff;pointer-events:none;grid-column:1/-1';panel.dataset.nativePreparing='true';
     const slots=Array.from({length:4},()=>{const slot=document.createElement('div');slot.style.cssText='position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:16px;padding:0 4px;box-sizing:border-box';panel.append(slot);return slot});
     (row.source?row.body:row.properties).insertBefore(panel,row.source?row.properties:row.properties.children[1]||null);
-    state={source,mode,panel,slots,handle:null,queued:false,result:null,dimensions:null,basis:null};
+    state={source,projection:row.sessionView?row.id:source.id,output:row.sessionView?.output,mode,panel,slots,handle:null,queued:false,result:null,dimensions:null,basis:null};
     nativeElementViews.set(row,state);
     const observer=new ResizeObserver(()=>{if(nativeElementViews.get(row)===state)syncNativeView(row,source,renderer)});observer.observe(row.card);state.observer=observer;
   }
@@ -19479,11 +19489,11 @@ function syncNativeView(row,source,renderer){
   const active=state;
   loadNativeElementView().then(()=>{
     active.queued=false;if(!nativeViewCurrent(row,active))return;
-    const snapshot=nativeViewSnapshot(source),signature=JSON.stringify(snapshot),dims=nativeViewDimensions(row),status=nativeViewStatus(source);
+    const snapshot=nativeViewSnapshot(active),signature=JSON.stringify(snapshot),dims=nativeViewDimensions(row),status=snapshot.dirty?'로컬 초안 · 저장 전':'확정 데이터';
     if(active.basis!==signature){nativeViewCall('upsert',snapshot);active.basis=signature}
     let result;
     if(!active.handle){
-      result=nativeViewCall('create',{id:source.id,mode,...dims,status});active.handle=result.view;
+      result=nativeViewCall('create',{id:snapshot.id,mode,...dims,status});active.handle=result.view;
     }else if(!active.dimensions||active.dimensions.width!==dims.width||active.dimensions.height!==dims.height)
       result=nativeViewCall('resize',{view:active.handle,...dims,status});
     else result=nativeViewCall('poll',{view:active.handle,status});
@@ -19638,7 +19648,10 @@ function configureArray(input,type){
   input.title=type+' · JSON 배열 0~128개 · 순서와 중복 유지';
 }
 async function openHelperEditor(id,config,query,menu=null){
-  const owner=session,{fields,view}=config;
+  const owner=session,{fields,view,presentation}=config;
+  if(presentation?.target!==id||presentation.id!==view.viewId||presentation.renderer!==view.layout||
+      (!nativeFormMode(presentation.renderer)&&!elementViewMode(presentation.renderer)))
+    throw Error('현재 객체의 편집창 정의를 다시 확인하세요.');
   if(!connected||!homeActive||!canWrite||viewInstances.size>=32)throw Error('현재 작업실에 편집창을 열 수 없습니다.');
   if(officeState.view||officeState.loading)showPanels();
   await openObject(id,true);
@@ -19647,10 +19660,10 @@ async function openHelperEditor(id,config,query,menu=null){
     source.deleted||source.reconnectBlocked||!target||!isPropertyField(source,target)||viewInstances.size>=32)
     throw Error('대상 또는 권한이 변경되었습니다.');
   const originals=new Map(fields.map(item=>[item.field,source.fields.get(item.field)]));
-  const row=mountPresentation(source,null,null,false,view);
-  const panel=document.createElement('section');panel.dataset.helperObject=id;
-  const identity=document.createElement('p'),message=document.createElement('p'),form=document.createElement('div'),controls=new Map();
-  message.setAttribute('role','status');form.className='property-grid';form.dataset.viewLayout=view.layout;
+  const row=mountPresentation(source,presentation,null,false,{presentation,output:view.output,schema:view.schema});
+  const panel=row.body;panel.dataset.helperObject=id;
+  const identity=document.createElement('p'),message=document.createElement('p'),form=document.createDocumentFragment(),controls=new Map();
+  message.setAttribute('role','status');
   const confirmed=key=>{
     const value=fields.find(field=>field.field===key).value;
     return Array.isArray(value)?JSON.stringify(value):value;
@@ -19670,7 +19683,7 @@ async function openHelperEditor(id,config,query,menu=null){
     note.dataset.referenceField=item.field;form.append(note);
     return ()=>field&&documents.get(item.listOwner||id)===origin&&origin.fields.get(item.field)===field&&!field.dirty&&!field.incoming&&!field.pending&&field.saved.version===item.version;
   });
-  panel.append(identity,form);
+  panel.prepend(identity);
   let epoch=0,active=null,restore=null;
   function live(){
     return connected&&owner===session&&windows.get(row.id)===row&&documents.get(id)===source&&!source.deleted&&!source.reconnectBlocked&&canWrite;
@@ -19752,7 +19765,7 @@ async function openHelperEditor(id,config,query,menu=null){
   });
   const undo=button('이 창에서 저장한 값 되돌리기',()=>{
     if(!restore||!live()||target.dirty||target.pending||target.incoming||target.input.disabled||
-      source.fields.get(view.output)!==target||restore.version!==target.saved.version||restore.after!==target.saved.value)return;
+      source.fields.get(view.output)!==target||restore.version!==target.saved.version)return;
     update(restore.before);restore=null;undo.hidden=true;
     invalidate('저장 전 값으로 복원한 개인 초안입니다. 저장으로 확정하세요.');
   });
@@ -19775,28 +19788,29 @@ async function openHelperEditor(id,config,query,menu=null){
     });
     transfer.dataset.reviewChat='';panel.append(transfer);
   }
-  panel.append(message,undo);row.body.insertBefore(panel,row.properties);
-  const save=row.mirrors.get(view.output)?.actions.get('save');
-  if(save)save.onclick=()=>{
-    if(!live()||target.save.disabled||target.save.hidden||source.fields.get(view.output)!==target)return;
-    const before=target.saved.value,after=target.type==='int'?Number(target.input.value):target.input.value==='true';
-    propose(target,null,(note,version)=>{
-      if(!version||!live())return;
-      restore={before,after,version};undo.hidden=false;
+  row.properties.prepend(form);
+  panel.append(message,undo);
+  // Observe the ordinary field commit only. An inverse stays a private
+  // draft until the owner saves it through the same field.
+  row.saveReceipt=field=>{
+    const before=field.saved.value;
+    return (note,version)=>{
+      if(!version||!live()||field!==target)return;
+      restore={before,version};undo.hidden=false;
       invalidate('저장 완료 · 새 호출은 최신 확정본에 등록한 도구로 시작하세요.');
-    });
+    };
   };
   message.textContent='세션 전용 · 속성은 확정값을 읽습니다. 반환값은 적용 전까지 미리보기입니다.';
   focusPanel(row,true);
 }
-function mountPresentation(source,view=null,restoredId=null,opening=false,helper=null){
+function mountPresentation(source,view=null,restoredId=null,opening=false,sessionView=null){
   const id=typeof restoredId==='string'&&/^view-instance:[a-f0-9-]{36}$/.test(restoredId)&&!windows.has(restoredId)?restoredId:'view-instance:'+crypto.randomUUID();
   const card=document.createElement('section');card.className='window';card.dataset.id=id;if(view)card.dataset.instanceView=view.id;else card.dataset.propertyPlacement='true';
-  const row={id,source,helper,openingInstance:!!(opening&&view?.children&&view.opening),compositionInstance:!!view?.children,instanceView:view?.id,propertyPlacement:!view,viewTitle:view?.title||panelName(source),card,fields:new Map(),mirrors:new Map(),order:nextPanelOrder++};
+  const row={id,source,sessionView,openingInstance:!!(opening&&view?.children&&view.opening),compositionInstance:!!view?.children,instanceView:view?.id,propertyPlacement:!view,viewTitle:view?.title||panelName(source),card,fields:new Map(),mirrors:new Map(),order:nextPanelOrder++};
   mountPanelFrame(row);
   const tools=document.createElement('div');tools.className='project-view-toolbar';
   if(!view?.children)tools.append(button(view?'Universal':'전체 편집기',()=>openObject(source.id)));
-  if(view)tools.append(button('View 선언',()=>openObject(view.id)));
+  if(view&&!sessionView)tools.append(button('View 선언',()=>openObject(view.id)));
   row.instanceStatus=document.createElement('small');row.properties=document.createElement('div');row.properties.className='property-grid';
   row.body.append(tools,row.instanceStatus,row.properties);
   // An explicit new View window belongs to the same floating layer as
@@ -19804,10 +19818,12 @@ function mountPresentation(source,view=null,restoredId=null,opening=false,helper
   viewInstances.set(id,row);showRow(row,true,false,!!view&&!restoredId&&!opening);pruneCache();return row;
 }
 function renderViewInstance(row){
-  const source=row.source,view=row.propertyPlacement?null:availableProjectViews().find(item=>item.id===row.instanceView&&item.target===source.id&&item.renderer);
-  const available=(row.propertyPlacement?canMirror(source):!!view)&&!source.deleted&&!source.reconnectBlocked;
+  const {source,sessionView}=row;
+  const view=sessionView?.presentation??(row.propertyPlacement?null:availableProjectViews().find(item=>item.id===row.instanceView));
+  const available=(row.propertyPlacement?canMirror(source):view?.target===source.id&&!!view.renderer)&&
+    !source.deleted&&!source.reconnectBlocked&&(!sessionView||canWrite&&source.entry?.schema===sessionView.schema&&catalogEntries.has(source.id));
   if(!row.propertyPlacement)syncNativeView(row,source,available?view.renderer:null);
-  else row.viewTitle=row.helper?'도우미 · '+row.helper.title+' · '+shortName(source.id):panelName(source);
+  else row.viewTitle=panelName(source);
   row.viewTitle=view?.title||row.viewTitle;const heading=row.propertyPlacement?row.viewTitle:row.viewTitle+' · '+shortName(source.id);if(row.title.firstChild?.nodeType===Node.TEXT_NODE){if(row.title.firstChild.nodeValue!==heading)row.title.firstChild.nodeValue=heading}else row.title.prepend(document.createTextNode(heading));
   const bodyOnly=row.propertyPlacement&&['implementation','function','blueprint'].includes(source.entry?.kind);
   if(bodyOnly&&available&&source.entry?.document){
@@ -19826,11 +19842,11 @@ function renderViewInstance(row){
     row.flowFields=new Map();row.nativeFields=document.createElement('div');row.body.append(row.nativeFields);
   }
   row.instanceStatus.textContent=available?(bodyOnly?'함수 본문 · 같은 로컬 초안':'공유 객체 · 같은 로컬 초안'):'View 사용 불가 · Universal에서 계속 편집하세요.';
-  row.properties.dataset.viewLayout=row.helper?.layout||view?.renderer||'';
+  row.properties.dataset.viewLayout=view?.renderer||'';
   const wanted=new Set();
   if(available)for(const field of source.fields.values()){
     const cell=projectGraph&&field.type==='source'&&field.name.startsWith('node:');
-    if(row.helper&&field.name!==row.helper.output)continue;
+    if(sessionView&&field.name!==sessionView.output)continue;
     if(bodyOnly?!sourceBody(field)&&!cell:!isPropertyField(source,field))continue;
     wanted.add(field.name);
     const editable=bodyOnly||(['int','long','float','double','string','bool','enum','reference','typed-data'].includes(field.type)&&!field.bindingForm&&!field.compoundForm);
@@ -19863,7 +19879,14 @@ function renderViewInstance(row){
       }
       if(editable||still){
         for(const key of ['save','reset','rebase','approve','deny','referenceOpen','dataUndo','bodyUndo'])if(field[key]){
-          const control=button(field[key].textContent,()=>{if(!field[key].disabled&&!field[key].hidden)field[key].click()});control.dataset.mirrorAction=key;actions.set(key,control);section.append(control);
+          const control=button(field[key].textContent,()=>{
+            if(field[key].disabled||field[key].hidden||source.fields.get(field.name)!==field)return;
+            if(key==='save'&&row.saveReceipt){
+              if(!liveViewRow(row))return;
+              return field.commit(row.saveReceipt(field));
+            }
+            field[key].click();
+          });control.dataset.mirrorAction=key;actions.set(key,control);section.append(control);
         }
       }else section.append(button('Universal에서 편집',()=>openObject(source.id)));
       section.append(state);(cell?row.nativeFields:row.properties).append(section);mirror={name:field.name,field,section,input,confirmed,state,actions,typedMirror,still};row.mirrors.set(field.name,mirror);if(cell)row.blueprintNeedsLayout=true;
@@ -33859,7 +33882,7 @@ const deskCanvas=(()=>{
       if(state!==spaceState()||!enabled())return;
       const rows=orderedPanels().filter(r=>onCanvas(r)&&(sub.has(r.space)||placedHere(r)&&keys.has(panelKey(r))));
       // Keep placement metadata only. No snapshot of a field, draft or source.
-      removed={state,items,sub,links:detach(state,keys),panels:rows.map(r=>({id:r.id,space:r.space,
+      removed={state,items,sub,links:detach(state,keys),panels:rows.filter(r=>!r.sessionView).map(r=>({id:r.id,space:r.space,
         placement:r.propertyPlacement,view:r.instanceView,target:r.source?.id,access:r.access,geometry:{...r.geometry},collapsed:r.collapsed,wide:r.wide,scroll:localScroll(r)}))};
       state.items=state.items.filter(i=>!keys.has(i.id));
       for(const row of rows)hideRow(row);

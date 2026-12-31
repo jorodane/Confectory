@@ -616,8 +616,11 @@ sealed partial class Scenarios
                 var fields=await FieldsFor(oneId);
                 var controls=fields["inputs"]!.AsArray().Select(pin=>pin!["editor"]!.DeepClone()).ToArray();
                 controls.Single(c=>c["name"].S()=="n")["field"]="Count";
-                var origin=(await Act(new{operation="registerView",actionId=tool,example=oneId,schema=fields["schema"].S(),title="계산",layout="element-view-card",
-                    button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{new{source="active",label="사용 여부"}}}))["viewId"].S();
+                var declaration=new{operation="registerView",actionId=tool,example=oneId,schema=fields["schema"].S(),title="계산",layout="base-ui-stack",
+                    button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{new{source="active",label="사용 여부"}}};
+                That(fields["layouts"]!.AsArray().Select(v=>v.S()).SequenceEqual(new[]{"element-view-card","element-view-table","base-ui-grid","base-ui-stack"}),"Layout discovery differs");
+                await Act(declaration with{layout="html"},true);
+                var origin=(await Act(declaration))["viewId"].S();
                 var reverse=(await FindViews(secondObject,"계산"))["matches"]!.AsArray().Single()!;
                 var template=reverse["templates"]!.AsArray().Single()!["viewId"].S();
                 That(reverse["actionId"].S()==tool&&template==origin&&reverse["next"].S()=="adaptView"&&
@@ -701,7 +704,9 @@ sealed partial class Scenarios
                     await PopupPointer("[data-private-open='"+handle+"']");
                     var obj=Query("[data-helper-object='"+id+"']");
                     await p.Wait(Inside(obj+"!=null"));
+                    await CheckBoundView(p,Inside,obj,id,"base-ui-stack");
                     await p.Fill(Inside(obj+".querySelector('[data-helper-input=delta]')"),"-5");
+                    if(id==twoId)await p.Capture(Path.Combine(tools.Evidence,"private-stack.png"));
                     await p.Click(Inside(obj+".querySelector('[data-helper-run]')"));await Job(host,p,"context");
                     await p.Wait(Inside(obj+".textContent.includes('bonus · 반환값 "+value+"')"));
                     await p.Wait(Inside(obj+".textContent.includes('사용 여부 [active] true')"));
@@ -1658,7 +1663,7 @@ sealed partial class Scenarios
                 foreach(var invalid in new object[]{new[]{bonusPin,bonusPin},new[]{bonusPin with{source="active"}},
                     new[]{bonusPin with{source="Bonus"}},new[]{new{source="bonus",label="가산",field="Count"}},Array.Empty<object>()})
                     await Act(Panel(invalid),true);
-                var editor=(await Act(new{operation="registerView",actionId=tool,example,schema=fields["schema"].S(),title="계산",layout="element-view-card",
+                var editor=(await Act(new{operation="registerView",actionId=tool,example,schema=fields["schema"].S(),title="계산",layout=workshop?"base-ui-grid":"element-view-card",
                     button="계산",output="Count",resultSource="bonus",controls,readouts=new[]{sumPin with{label="기본값"}}}))["viewId"].S();
                 if(workshop){
                     await Workshop(host,p,Job,client,instances,scopeId,tool,editor,example,store);

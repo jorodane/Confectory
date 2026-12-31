@@ -3,6 +3,26 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    // Exercise actual mounted controls and the native pack when approved.
+    // The ephemeral identity must never enter project or workspace metadata.
+    static async Task CheckBoundView(Page page,Func<string,string> frame,string node,string id,string layout)
+    {
+        string expression="viewInstances.get("+node+".closest('.window').dataset.id)";
+        string inspect="(r=>r&&r.source===documents.get("+J(id)+")&&r.sessionView.presentation.target===r.source.id&&"+
+            "r.properties.dataset.viewLayout==="+J(layout)+"&&r.properties.contains("+node+".querySelector('output'))&&"+
+            "r.mirrors.size===1&&r.mirrors.has(r.sessionView.output)&&!r.propertyPlacement&&"+
+            "!projectViews.some(v=>v.id===r.instanceView)&&!sessionStorage.getItem(layoutKey)?.includes(r.instanceView))("+expression+")";
+        await page.Wait(frame(inspect));
+        bool native=Environment.GetEnvironmentVariable("CONFECTORY_ELEMENTVIEW_BUNDLE")!=null;
+        if(native){
+            string check=layout.StartsWith("base-ui-",StringComparison.Ordinal)?
+                "nativeFormViews.get(r)?.result?.provider==='Confectory.BaseUI'&&r.properties.dataset.nativeForm==="+J(layout[8..])+
+                "&&nativeFormViews.get(r).result.count===r.properties.querySelectorAll(':scope>.field').length":
+                "nativeElementViews.get(r)?.handle&&nativeElementViews.get(r).projection===r.id&&nativeElementViews.get(r).output===r.sessionView.output";
+            await page.Wait(frame("(r=>"+check+")("+expression+")"),120);
+        }
+        Console.WriteLine("VIEW shared declaration, single output, private placement "+layout+" native="+native);
+    }
     async Task Workshop(HomeHost host,Page p,Func<HomeHost,Page,string,Task<string>> job,NativeMcpClient author,
         string instances,string scopeId,string tool,string editor,string example,string store)
     {
@@ -42,6 +62,7 @@ sealed partial class Scenarios
         var catalog=await Find(peer,"Measure Count");
         That(catalog.Count==1&&(await Find(author)).Count==0&&(await Find(peer,"absent")).Count==0,"Audience or search mismatch");
         var row=catalog.Single()!;
+        That(row["declaration"]!["layout"].S()=="base-ui-grid","Shared layout lost");
         That(row["registration"]!["example"].S()==example&&row["declaration"]!["example"]==null,"Unexpected object exposure");
         foreach(var hidden in new[]{editor,tool,"기본값","계산","987654",code})
             That(!catalog.ToJsonString(System.Text.Json.JsonSerializerOptions.Web).Contains(hidden),"Private editor data disclosed");
@@ -71,10 +92,18 @@ sealed partial class Scenarios
         var obj=Q("[data-helper-object='"+example+"']");
         await p.Wait(Frame(obj+"!=null"));
         That(!(await p.Eval(Frame("!!"+obj+".querySelector('[data-review-chat]')")))!.GetValue<bool>(),"Leaked cross-chat handoff");
-        await p.Fill(Frame(obj+".querySelector('[data-helper-input=delta]')"),"-5");
-        await p.Click(Frame(obj+".querySelector('[data-helper-run]')"));await job(host,p,"context");
+        await CheckBoundView(p,Frame,obj,example,"base-ui-grid");
+        string delta=Frame(obj+".querySelector('[data-helper-input=delta]')");
+        await FlowPointer(p,delta,"bound input with Logs open");
+        await p.Fill(delta,"-5");
+        await p.Capture(Path.Combine(tools.Evidence,"workshop-short.png"));
+        await p.Viewport(1380,940);
+        await p.Wait(Frame(obj+".clientHeight>120"));
+        await p.Eval(Frame(obj+".scrollTop=0"));
+        await p.Capture(Path.Combine(tools.Evidence,"workshop-grid.png"));
+        await FlowPointer(p,Frame(obj+".querySelector('[data-helper-run]')"),"invoke workshop function");await job(host,p,"context");
         await p.Wait(Frame(obj+".textContent.includes('bonus · 반환값 9')"));
-        await p.Click(Frame(obj+".querySelector('[data-helper-apply]')"));
+        await FlowPointer(p,Frame(obj+".querySelector('[data-helper-apply]')"),"apply reviewed output");
         string count="documents.get("+J(example)+").fields.get('Count')";
         await p.Wait(Frame(count+".dirty&&"+count+".input.value==='9'"));
         var cmd=(await peer.Tool("workspace_changes",new{scopeId,projectId,actionId,viewId,example}))["action"]!;

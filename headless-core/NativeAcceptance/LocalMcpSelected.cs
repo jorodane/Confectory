@@ -462,7 +462,9 @@ sealed partial class Scenarios
             await p.Eval(Inner(Page.OpenAction(two)));await p.Fill(Inner(Page.State(two,"health")+".input"),"90517");
             await p.Wait(Q("[data-helper-view]"));await p.Fill(Q("[data-helper-view]"),one);await p.Click(Q("[data-open-helper]"));
             var obj=Q("[data-helper-object='"+one+"']");
-            await p.Wait(Inner(obj+"!=null"));await p.Click(Inner(obj+".querySelector('[data-helper-run]')"));await Job(host,p,2,999);
+            await p.Wait(Inner(obj+"!=null"));
+            await CheckBoundView(p,Inner,obj,one,"element-view-card");
+            await p.Click(Inner(obj+".querySelector('[data-helper-run]')"));await Job(host,p,2,999);
             await p.Wait(Inner(obj+".textContent.includes('1006')"));await p.Click(Inner(obj+".querySelector('[data-helper-apply]')"));
             var f="documents.get("+J(one)+").fields.get('health')";
             var save=Inner(obj+".closest('.window').querySelector('[data-mirror-action=save]')");
