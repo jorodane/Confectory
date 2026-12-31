@@ -4,6 +4,70 @@ using static Check;
 
 sealed partial class Scenarios
 {
+    static async Task<string> ManagedPicture(Page page,string field,int width=0,int height=0)
+    {
+        string match=width==0?"true":$"item.width==={width}&&item.height==={height}";
+        return (await page.Eval("("+field+").ownerDocument.defaultView.eval("+J("JSON.stringify(pictureRef(layoutState.pictures.find(item=>"+match+")))")+")")).S();
+    }
+
+    async Task PickWidgetSource(Page page,string field,string value,string? search=null,bool checkAtlas=false)
+    {
+        string Dialog(string q="")=>"("+field+").ownerDocument.querySelector("+J(".picture-source-dialog[open]"+q)+")";
+        await page.Wait(field+"?.matches('button[aria-haspopup=dialog]')===true");
+        if((await page.Eval(field+".value")).S()==value)return;
+        await page.Click(field);
+        if(value.Length==0)await page.Click(Dialog(" [data-source-clear]"));
+        else{
+            bool sprite=value.StartsWith("sprite:",StringComparison.Ordinal);
+            string key=sprite?value:Parse(value)["id"].S();
+            if(search!=null){
+                await page.Fill(Dialog(" input[type=search]"),search);
+                await page.Wait(Dialog()+".querySelectorAll('[data-source-id]').length===1");
+            }
+            await page.Click(Dialog(" [data-source-id='"+key+"']"));
+            await page.Wait(Dialog(" [data-source-apply]")+"?.disabled===false");
+            if(sprite)await page.Wait(Dialog(" canvas")+"?.hidden===false");
+            if(search!=null){
+                if(checkAtlas)await page.Wait("((c)=>c.width===12&&c.height===8&&Array.from(c.getContext('2d').getImageData(0,0,1,1).data).join() === '12,32,150,255')("+Dialog(" canvas")+")");
+                await page.Capture(Path.Combine(tools.Evidence,"visual-source.png"));
+            }
+            await page.Click(Dialog(" [data-source-apply]"));
+        }
+        await page.Wait("!"+Dialog());
+    }
+
+    static async Task BrowseLayout(Page page,Func<string,string> find,string ns,params string[] names)
+    {
+        if((await page.Eval(find("#finder")+".hidden"))!.GetValue<bool>())await page.Click(find("#finder-toggle"));
+        await page.Click(find("#finder-areas [data-area='']"));
+        foreach(var name in names){
+            await page.Fill(find("#catalog-search"),ns+name);
+            var select=find($"[data-select-id='{ns+name}']");
+            await page.Wait(select+"!=null");
+            if(!(await page.Eval(select+".checked"))!.GetValue<bool>())await page.Click(select);
+        }
+        await page.Fill(find("#catalog-search"),"");
+        await page.Click(find("#layout-open"));
+    }
+
+    static async Task BrowseSprite(Page page,Func<string,string> find,string? name=null,bool pointer=false)
+    {
+        Task Click(string selector)=>pointer?FlowPointer(page,find(selector),selector):page.Click(find(selector));
+        if((await page.Eval(find("#finder")+".hidden"))!.GetValue<bool>())await Click("#finder-toggle");
+        await Click("#finder-areas [data-area=visual]");
+        await page.Fill(find("#visual-kind"),"Sprite");
+        if(name==null){
+            await Click("#finder-create");
+            await Click("[data-sprite-new]");
+            await page.Wait(find("[data-sprite-source]")+"?.disabled===false");
+            return;
+        }
+        await page.Fill(find("#catalog-search"),name);
+        await page.Wait(find("[data-visual-source]")+"?.innerText.includes("+J(name)+")");
+        await Click("[data-visual-source]");
+        await page.Wait(find("[data-sprite-stage], [data-layout-properties]")+"?.isConnected");
+    }
+
     static byte[] SpriteAtlas(){
         // Coordinate-encoded RGB makes even a one-pixel shift observable.
         var rows=new List<byte>();
@@ -210,7 +274,7 @@ sealed partial class Scenarios
             var invite=await host.ParticipantReply("invite screens Reader viewer",true);
             await using var peer=await browser.NewPage(host.Url+"project/screens/");
             await peer.Fill(Q("#token"),invite["invitation"].S());await peer.Click(Q("#join"));await peer.Wait("connected");
-            await peer.Wait(Q("#sprite-open")+".hidden");
+            await peer.Wait("!visualFinder.spriteOwner");
             That(await Api(peer,"/project/screens/api/layout-hierarchy",new{panels=Array.Empty<string>(),spritesOnly=true})==403&&
                 Frames(store).Count==8&&(await p.Eval(F("SourceImage")+".value")).S().Contains(asset),"Viewer access or source change");
             Console.WriteLine("Viewer Sprite tool hidden, Sprite hierarchy 403. Pivot and crop restored after restart.");
@@ -261,8 +325,7 @@ sealed partial class Scenarios
         }
         async Task Preview(Page p)
         {
-            await p.Eval(Inside("finderSelection.clear();for(const name of ['Start','Back','Compact'])finderSelection.add('Sample.Screens::'+name);renderSelection()"));
-            await p.Click(C("#layout-open"));
+            await BrowseLayout(p,C,ns,"Start","Back","Compact");
             await p.Wait(Inside("!layoutState.loading&&layoutState.sprites.length==="+(2+created)));
             foreach(var id in new[]{sprite,"SpriteB"})await p.Click(C($"[data-layout-select='{ns+id}']"));
         }
@@ -304,14 +367,10 @@ sealed partial class Scenarios
                 await p.Fill(Field(id,"PivotX"),a?"0.25":"0.75");
                 await p.Fill(Field(id,"PivotY"),a?"0.25":"0.5");
             }
-            if(author){
-                await p.Fill(C("[data-query-key='image-Sample.Screens::Start']"),"등불");
-                await p.Wait("Array.from("+Field("Start","Image")+".options).filter(o=>o.value.startsWith('sprite:')&&!o.hidden).length===1");
-            }
-            await p.Fill(Field("Start","Image"),Link("A"));await p.Fill(Field("Back","Image"),Link("B"));
+            await PickWidgetSource(p,Field("Start","Image"),Link("A"),author?"등불":null,checkAtlas:author);await PickWidgetSource(p,Field("Back","Image"),Link("B"));
             if(author){
                 await p.Fill(Field(sprite,"Name"),"푸른 빛");
-                await p.Wait(Field("Start","Image")+".selectedOptions[0].textContent.includes('푸른 빛')&&"+Field("Start","Image")+".value==="+J(Link("A")));
+                await p.Wait(Field("Start","Image")+".textContent.includes('푸른 빛')&&"+Field("Start","Image")+".value==="+J(Link("A")));
             }
             await Check(p);
         }
@@ -325,8 +384,10 @@ sealed partial class Scenarios
         await using(var p=await Owner(host))
         {
             if(author){
-                await p.Click(C("#sprite-open"));await p.Wait(Inside("layoutState.spritesOnly&&!layoutState.loading&&layoutState.ids.size===0"));
-                await p.Click(C("[data-sprite-import]"));await p.Wait(model+".resources!=null");
+                await BrowseSprite(p,C,pointer:true);
+                That((await p.Eval(Inside("!layoutState.open&&!layoutState.sprites.length&&!layoutState.contentIds.size")))!.GetValue<bool>(),"Creation opened an unrelated inspector");
+                await FlowPointer(p,C("[data-sprite-dialog] button:first-of-type"),"import through project resources");
+                await p.Wait(model+".resources!=null");
                 await p.ChooseFile("#resource-file",path);await p.Wait(model+".resourceDraft!=null");
                 await p.Click(Q("#resource-cancel"));await p.Wait(model+".resourceDraft===null&&"+model+".resources.revision===0");
                 That(Frames(store).Count==0,"Temporary atlas selection became persistent");
@@ -340,13 +401,16 @@ sealed partial class Scenarios
                 const string form="documents.get(schemaEditBootstrap.get('Confectory.RenderAuthoring/Sprite')?.owner)?.fields.get('object:new')";
                 try{
                     foreach(bool cancel in new[]{true,false}){
-                        await p.Click(C("[data-sprite-new]"));await p.Fill(C("[data-sprite-source]"),asset);
+                        if(!cancel)await BrowseSprite(p,C,pointer:true);
+                        await p.Wait("[..."+C("[data-sprite-source]")+".options].some(o=>o.value==="+J(asset)+")");
+                        await p.Fill(C("[data-sprite-source]"),asset);
                         await p.Wait(C("[data-sprite-dialog] img")+".naturalWidth===32");
                         await p.Fill(C("[data-sprite-name]"),"ＳｐｒｉｔｅＡ");await p.Wait(C("[data-sprite-confirm]")+".disabled");
                         await p.Fill(C("[data-sprite-name]"),"등불");
-                        await p.Click(C(cancel?"[data-sprite-cancel]":"[data-sprite-confirm]"));
+                        if(!cancel)await p.Capture(Path.Combine(tools.Evidence,"visual-create.png"));
+                        await FlowPointer(p,C(cancel?"[data-sprite-cancel]":"[data-sprite-confirm]"),cancel?"cancel":"create");
                         await p.Wait(C("[data-sprite-dialog]")+"===null");
-                        if(cancel)That(Frames(store).Count==0&&(await p.Eval(Inside("layoutState.sprites.length===2&&layoutState.pictures.length===1")))!.GetValue<bool>(),"Cancelled sprite left a declaration or a second resource");
+                        if(cancel)That(Frames(store).Count==0&&(await p.Eval(Inside("!layoutState.open&&!layoutState.contentIds.size")))!.GetValue<bool>(),"Cancelled sprite left a declaration or a second resource");
                     }
                     await p.Wait(Inside("layoutState.sprites.length===3&&layoutState.selected.size===1"));
                     string id=(await p.Eval(Inside("[...layoutState.selected][0]"))).S();
@@ -354,8 +418,11 @@ sealed partial class Scenarios
                     sprite=id[ns.Length..];
                     await p.Wait(Field(sprite,"SourceImage")+".disabled&&"+Field(sprite,"SourceImage")+".options.length===1");
                     await p.Wait(Field(sprite,"Name")+".value==='등불'&&"+Field(sprite,"SourceImage")+".value==="+J(image));
-                    await p.Fill(C("[data-query-key=sprite-browser]"),"등불");
-                    await p.Wait(C($"[data-layout-select='{id}']")+".offsetParent!==null&&"+C("[data-layout-select='Sample.Screens::SpriteB']")+".offsetParent===null");
+                    await p.Capture(Path.Combine(tools.Evidence,"visual-open.png"));
+                    await p.Click(C("#layout-close"));
+                    await BrowseSprite(p,C,"등불",true);
+                    await p.Wait(Field(sprite,"Name")+"?.value==='등불'");
+                    await p.Capture(Path.Combine(tools.Evidence,"visual-return.png"));
                     That(Frames(store).Count==1,"Sprite creation split across revisions");
                     await p.Click(C("#layout-close"));
                 }catch{
@@ -363,12 +430,12 @@ sealed partial class Scenarios
                 }
             }
             await Preview(p);await Crop(p);
-            await p.Fill(Field("Back","Image"),Link("A"));
+            await PickWidgetSource(p,Field("Back","Image"),Link("A"));
             await p.Fill(Field(sprite,"X"),"5");
             await p.Wait(Inside("[...$('layout-canvas').querySelectorAll('[data-sprite] img')].filter(i=>i.style.left==='-5px').length===2"));
-            await p.Fill(Field("Back","Image"),image);
+            await PickWidgetSource(p,Field("Back","Image"),image);
             await p.Wait(C("[data-layout-id='Sample.Screens::Back'] img")+".style.width==='100%'");
-            await p.Fill(Field(sprite,"X"),"2");await p.Fill(Field("Back","Image"),Link("B"));
+            await p.Fill(Field(sprite,"X"),"2");await PickWidgetSource(p,Field("Back","Image"),Link("B"));
             await p.Click(C("#layout-close"));await Preview(p);await Check(p);
             That(Frames(store).Count==created,"Crop leaked before Save");
             long offset=host.Trace is null?0:new FileInfo(host.Trace).Length;
@@ -476,7 +543,7 @@ sealed partial class Scenarios
                 await p.Click(Q("#home-button"));await p.Wait("!document.querySelector('#catalog').hidden");
                 await p.Click(Q("#project-list [data-open-project=other]"));await p.Wait("editors.get('other')?.ready");
                 const string other="document.querySelector('iframe[data-project=other]').contentWindow";
-                await p.Click(other+".document.getElementById('sprite-open')");
+                await BrowseSprite(p,css=>other+".document.querySelector("+J(css)+")","SpriteA");
                 await p.Wait(other+".eval("+J("layoutState.spritesOnly&&!layoutState.loading&&layoutState.sprites.length===2&&layoutState.pictures.length===0&&!catalogEntries.has('"+ns+sprite+"')")+")");
                 string denied="(async()=>{const t={id:schemaEditBootstrap.get('Confectory.RenderAuthoring/Sprite').owner,field:'reuse:create:Confectory.RenderAuthoring/Sprite:Foreign',version:0};"+
                     "const r=await call('/api/propose',t);try{await call('/api/submit',{...t,proposal:r.proposal,value:{Name:'Foreign',SourceImage:"+J(image)+",X:0,Y:0,Width:32,Height:16,PivotX:500,PivotY:500,PixelsPerUnit:'100'}});return 'accepted'}catch(e){return e.message}})()";

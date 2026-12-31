@@ -145,7 +145,7 @@ sealed partial class Scenarios
         await using(var page=await Open(host,false)){
             await Preview(page);
             await page.Click(C("[data-layout-select='"+ids[1]+"']"));
-            await page.Fill(Field(1,"Image"),"");await page.Wait(Node(1)+".querySelector('img')===null");
+            await PickWidgetSource(page,Field(1,"Image"),"");await page.Wait(Node(1)+".querySelector('img')===null");
             await CheckTextPlay(page,host,6,ids[1],entry=>{
                 var data=entry["typedData"]!;
                 That(data["ImageFit"]!["scalar"].S()=="stretch"&&data["Image"]!["scalar"].S()==image,"Draft leaked into build");
@@ -253,7 +253,7 @@ sealed partial class Scenarios
         }
         async Task StackAndGrid(Page page){
             await page.Click(C("[data-layout-select='"+ids[4]+"']"));
-            async Task Set(int n,string key,string value)=>await page.Fill(Field(n,key),value);
+            Task Set(int n,string key,string value)=>key=="Image"?PickWidgetSource(page,Field(n,key),value):page.Fill(Field(n,key),value);
             for(int i=0;i<2;i++){
                 await Set(3,"Layout","grid");await Set(3,"Height","120");await Set(3,"AnchorMaxX","50");
                 await Set(4,"Layout","row");await Set(4,"Gap","4");
@@ -319,7 +319,7 @@ sealed partial class Scenarios
             await Nav("ArrowLeft",37,"build");await page.Wait(viewport+".scrollTop===0");
             await Nav("ArrowRight",39,"general");await page.Wait(viewport+".scrollTop===101");
             await Nav("End",35,"build");await Nav("ArrowLeft",37,"packs");await Nav("Home",36,"general");
-            await page.Escape();await page.Wait(Q("#project-settings")+".hidden&&document.activeElement==="+Q("#settings-toggle"));
+            await page.Escape();await page.Wait(Q("#project-settings")+".hidden&&!document.querySelector('#project-menu:popover-open')&&document.activeElement==="+Q("#project-title"));
             await page.Click(Q("#settings-toggle"));
             await page.Wait(viewport+".scrollTop===101&&"+entry+".value==='Unsubmitted'");
             await Nav("ArrowRight",39,"images");
@@ -375,7 +375,7 @@ sealed partial class Scenarios
             await page.Click(C("[data-layout-select='"+ids[0]+"']"));
             var blocked=await page.Eval(Inside("(async()=>{const f=documents.get("+J(ids[0])+").fields.get('Width'),t=target(f,f.saved.version);const r=await call('/api/propose',t);try{await call('/api/submit',{...t,proposal:r.proposal,value:21});return false}catch(e){return e.message.includes('위젯')}})()"));
             That(blocked!.GetValue<bool>()&&Frames(store).Count==6,"Inconsistent width admitted");
-            await page.Fill(Field(0,"Image"),image);await Slot(page,0,0,0,24,8);await Slot(page,1,28,0,72,30);
+            await PickWidgetSource(page,Field(0,"Image"),image);await Slot(page,0,0,0,24,8);await Slot(page,1,28,0,72,30);
             await CheckSettings(page);
             await CheckTextPlay(page,host,6,ids[0],entry=>{
                 var data=entry["typedData"]!;

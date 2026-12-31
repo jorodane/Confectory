@@ -42,8 +42,7 @@ sealed partial class Scenarios
         }
         async Task Preview(Page p)
         {
-            await p.Eval(Inside("finderSelection.clear();for(const name of ['Start','Back','Compact','Primary','Secondary','Left','Right','Inset'])finderSelection.add('Sample.Screens::'+name);renderSelection()"));
-            await p.Click(C("#layout-open"));
+            await BrowseLayout(p,C,ns,"Start","Back","Compact","Primary","Secondary","Left","Right","Inset");
             await p.Wait(Inside("layoutState.screens.length===2&&!layoutState.loading&&layoutState.ids.size===9"));
         }
         async Task Change(Page p,string image)
@@ -75,7 +74,7 @@ sealed partial class Scenarios
             await p.Fill(Field("Start","AnchorX"),"100");
             await p.Fill(Field("Start","PivotX"),"100");
             await p.Fill(Field("Compact","Width"),"320");
-            await p.Fill(Field("Start","Image"),image);
+            await PickWidgetSource(p,Field("Start","Image"),image);
             await p.Wait(Inside("layoutDirty().length===25&&!$('layout-save').disabled"));
         }
         string widget=Q("[data-layout-id='Sample.Screens::Start']");
@@ -111,8 +110,8 @@ sealed partial class Scenarios
             await p.Wait(Field("Primary","KeyCode")+".value==='Enter'");
             await p.Click(C(capture));await p.KeyPress(" ","Space",32);await p.Wait(C(dialog+" button")+".disabled&&"+C(dialog+" p")+".textContent.includes('이미')");
             await p.KeyPress("a","KeyA",65);await p.Click(C(dialog+" button"));
-            await p.Fill(Field("Primary","Sound"),Sound(first,"knock"));
-            await p.Fill(Field("Secondary","Sound"),Sound(second,"bell"));
+            await PickWidgetSource(p,Field("Primary","Sound"),Sound(first,"knock"));
+            await PickWidgetSource(p,Field("Secondary","Sound"),Sound(second,"bell"));
             await p.Fill(Field("Secondary","Volume"),"50");
             await p.Wait(Inside("layoutDirty().length===4&&!$('layout-save').disabled"));
         }
@@ -132,8 +131,10 @@ sealed partial class Scenarios
             var bad=Wave("knock");bad[24]=0;unused=await Import("wrong-rate",bad,4);
             await p.Click(Q("#resource-close"));
             await Preview(p);
-            That((await p.Eval(Field("Primary","Sound")+".options.length")).I()==3,"Unsupported wave exposed");
-            image=(await p.Eval(Field("Start","Image")+".options[1].value")).S();That(Parse(image)["id"].S()==asset,"Wrong picture identity");
+            await p.Click(Field("Primary","Sound"));
+            await p.Wait(Inside("document.querySelectorAll('.picture-source-dialog [data-source-id]').length===2"));
+            await p.Click(C(".picture-source-dialog [data-source-cancel]"));
+            image=await ManagedPicture(p,Field("Start","Image"));That(Parse(image)["id"].S()==asset,"Wrong picture identity");
             // Ordinary object-field submissions must enforce the same constraints as the preview.
             foreach(var (key,value) in new[]{("Name"," ＢＡＣＫ "),("Image",J(new{id=asset,hash=new string('0',64)}))})
             {
@@ -179,9 +180,9 @@ sealed partial class Scenarios
         await using(var p=await Owner(host))
         {
             await Preview(p);await CheckPreview(p);await p.Wait(Field("Start","Name")+".value==='Play'&&"+Field("Start","Image")+".value==="+J(image));
-            await p.Fill(Field("Compact","Width"),"350");await p.Fill(Field("Start","Image"),"");
+            await p.Fill(Field("Compact","Width"),"350");await PickWidgetSource(p,Field("Start","Image"),"");
             await p.Wait(Field("Primary","KeyCode")+".value==='KeyA'&&"+Field("Primary","Sound")+".value==="+J(Sound(first,"knock")));
-            await p.Fill(Field("Primary","Sound"),Sound(second,"bell"));await p.Fill(Field("Primary","KeyCode"),"KeyB");
+            await PickWidgetSource(p,Field("Primary","Sound"),Sound(second,"bell"));await p.Fill(Field("Primary","KeyCode"),"KeyB");
             await p.Fill(Field("Right","ParentId"),"0");
             await p.Fill(Field("Back","MarginLeft"),"90");
             await p.Wait(Inside("layoutDirty().length===6"));
@@ -218,6 +219,20 @@ sealed partial class Scenarios
             await p.Wait("runOutput.audioAvailable&&"+job+".frame.inputEnabled&&"+job+".frame.mode==='running'");
             That((await p.Eval("runOutput.context===null&&runOutput.samplesScheduled===0"))!.GetValue<bool>(),"Audio started without explicit user gesture");
             await p.Eval("window.stream=[];const start=AudioBufferSourceNode.prototype.start;AudioBufferSourceNode.prototype.start=function(...args){const b=this.buffer;if(b.sampleRate!==16000||b.numberOfChannels!==1)throw Error('format');window.stream.push(...b.getChannelData(0).map(x=>x*32768));return start.apply(this,args)}");
+            await p.Eval("""
+                (()=>{
+                    const surface=document.getElementById('run-surface');
+                    const events=window.outputEvents=[];
+                    const record=event=>{
+                        if(events.length===32)events.shift();
+                        events.push([Math.round(performance.now()),event,document.activeElement.id,surface.checkVisibility(),
+                            document.getElementById('run-surface-status').textContent.slice(0,80),
+                            document.getElementById('run-audio-status').textContent.slice(0,80)]);
+                    };
+                    for(const type of ['focus','blur'])surface.addEventListener(type,()=>record(type));
+                    new MutationObserver(()=>record('visibility')).observe(surface,{attributes:true,attributeFilter:['hidden']});
+                })()
+                """);
             await p.PointerClick(Q("#run-audio-toggle"));await p.Wait("runOutput?.context?.state==='running'&&!!runOutput.audioCursor");
             await p.Eval(canvas+".focus()");await p.Wait("document.activeElement==="+canvas+"&&"+job+".frame.tapEnabled");
             await p.KeyPress("b","KeyB",66);
@@ -227,7 +242,7 @@ sealed partial class Scenarios
                 if(vk!=0)await p.KeyPress(key,code,vk);
                 try{await p.Wait(job+".frame.inputAck==="+ack+"&&"+job+".frame.inputOutcome==='applied'&&window.stream.length>="+expected.Length/2+"&&"+canvas+".getContext('2d').getImageData("+x+",0,1,1).data.join(',')==='32,208,112,255'",30);
                 }catch(TimeoutException){
-                    var observed=await p.Eval("({ack:"+job+".frame.inputAck,mode:"+job+".frame.mode,samples:stream.length,scheduled:runOutput?.samplesScheduled,context:runOutput?.context?.state,label:document.querySelector('#run-audio-status').textContent})");
+                    var observed=await p.Eval("({events:window.outputEvents,ack:"+job+".frame.inputAck,mode:"+job+".frame.mode,samples:stream.length,scheduled:runOutput?.samplesScheduled,context:runOutput?.context?.state,label:document.querySelector('#run-audio-status').textContent})");
                     File.WriteAllText(Path.Combine(tools.Evidence,"widget-audio-timeout.json"),J(new{code,ack,expectedSamples=expected.Length/2,observed}));
                     throw;
                 }
@@ -302,8 +317,8 @@ sealed partial class Scenarios
                         "(()=>{const c="+canvas+".getContext('2d');return c.getImageData("+(6*(count-1))+",0,2,1).data.join(',')==='32,208,112,255,22,33,45,255'})()",30);
                 }catch(TimeoutException){
                     var observed=await p.Eval("(()=>{const c="+canvas+",r=c.getBoundingClientRect(),row=c.getContext('2d').getImageData(0,0,c.width,1).data,f="+job+".frame;"+
-                        "return {ack:f.inputAck,seq:f.inputSequence,outcome:f.inputOutcome,pending:f.inputPending,queued:runOutput?.inputs.length,warning:runOutput?.inputWarning,"+
-                        "focused:document.activeElement===c,left:r.left,top:r.top,bar:Array.from(row).findIndex((v,i)=>i%4===0&&v!==32)/4,contacts:window.contacts}})()");
+                        "return {events:window.outputEvents,ack:f.inputAck,seq:f.inputSequence,outcome:f.inputOutcome,pending:f.inputPending,queued:runOutput?.inputs.length,warning:runOutput?.inputWarning,"+
+                        "focused:document.activeElement===c,active:document.activeElement.tagName+'#'+document.activeElement.id,focus:document.hasFocus(),visible:c.checkVisibility(),left:r.left,top:r.top,bar:Array.from(row).findIndex((v,i)=>i%4===0&&v!==32)/4,contacts:window.contacts}})()");
                     File.WriteAllText(Path.Combine(tools.Evidence,"widget-input-timeout.json"),J(new{ack,count,observed}));
                     throw;
                 }

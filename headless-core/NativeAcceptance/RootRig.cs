@@ -304,6 +304,7 @@ sealed partial class Scenarios
                 if(first)That(draft=="return 718;"&&(await page.Eval(Inside(bone+".dirty")))!.GetValue<bool>(),"Expected separate draft");
                 if((await page.Eval(F("#finder")+".hidden"))!.GetValue<bool>())await page.Click(F("#finder-toggle"));
                 await page.Click(F("#finder-areas [data-area=visual]"));await page.Fill(F("#visual-kind"),"Bone");
+                await page.Click(F("#finder-create"));
                 var launch=F("#new-root-rig");
                 string R(string key)=>K("root-"+key);
                 if(!(await page.Eval("!"+launch+".hidden"))!.GetValue<bool>())
@@ -334,7 +335,7 @@ sealed partial class Scenarios
                   """));
                 That(refused!.GetValue<bool>()&&Frames(store).Count==0,"Invalid registration did not fail atomically");
                 Console.WriteLine("Root stale token, foreign owner, missing action, cycle, duplicate, scale, duration, PNG rejected r0");
-                await page.Click(launch);await page.Wait(R("joint")+"?.options.length===1");
+                await page.Click(F("#finder-create"));await page.Click(launch);await page.Wait(R("joint")+"?.options.length===1");
                 created=(await page.Eval(F("dialog[data-root-rig]")+".dataset.rootRig")).S();
                 render="Example.RigAsset::D"+created[^24..];parts="Example.RigAsset::P"+created[^24..];
                 await page.Fill(R("name"),"Rig");if(!late)await page.Click(R("parts"));
@@ -403,7 +404,7 @@ sealed partial class Scenarios
                     var old=await page.Eval(Inside(Plan(created)));
                     if((await page.Eval(F("#finder")+".hidden"))!.GetValue<bool>())await page.Click(F("#finder-toggle"));
                     await page.Click(F("#finder-areas [data-area=visual]"));await page.Fill(F("#visual-kind"),"Bone");
-                    await page.Click(launch);await page.Wait(R("joint")+"?.options.length===1");
+                    await page.Click(F("#finder-create"));await page.Click(launch);await page.Wait(R("joint")+"?.options.length===1");
                     second=(await page.Eval(F("dialog[data-root-rig]")+".dataset.rootRig")).S();
                     await page.Fill(R("name"),"Rig");await page.Fill(R("action"),"Open");await page.Fill(R("meaning"),"Open");
                     await page.Fill(R("seconds"),"1");await page.Click(R("Start"));await page.Click(R("End"));

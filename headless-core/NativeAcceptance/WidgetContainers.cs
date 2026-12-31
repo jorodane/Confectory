@@ -147,7 +147,7 @@ sealed partial class Scenarios
                 Console.WriteLine("I02 r"+revision+" "+kind+" "+id+" under "+parent);
                 return id;
             }
-            async Task Set(string id,string field,string value)=>await page.Fill(Field(id,field),value);
+            Task Set(string id,string field,string value)=>field=="Image"?PickWidgetSource(page,Field(id,field),value):page.Fill(Field(id,field),value);
             if(buttonsOnly){
                 canvas=await Add("캔버스","canvas",left,"Pad",1);
                 string action=C("[data-button-action]"),image=C("[data-image-source]"),create=C("[data-button-create]");
@@ -175,7 +175,7 @@ sealed partial class Scenarios
                 foreach(var id in new[]{canvas,first})
                     if(!(await page.Eval(Select(id)+".checked"))!.GetValue<bool>())await page.Click(Select(id));
                 await Expect(page,first,"Action",ns+"ActivateBody");await Expect(page,first,"Panel",canvas);
-                picture=(await page.Eval("[..."+Field(first,"Image")+".options].find(o=>o.textContent.endsWith('12×4')).value")).S();
+                picture=await ManagedPicture(page,Field(first,"Image"),12,4);
                 for(int i=0;i<2;i++){
                     await Expect(page,first,"Text","");await Expect(page,first,"Image","");
                     await Set(canvas,"Width","100");await Set(canvas,"Height","80");
@@ -336,7 +336,7 @@ sealed partial class Scenarios
                     pass("First ButtonLayout using the explicitly scoped module provider, zero initial controls, Home restart and grouped Undo");
                     return;
                 }
-                await page.Fill(Field(first,"Text"),"i");await page.Fill(Field(first,"Image"),"");
+                await page.Fill(Field(first,"Text"),"i");await PickWidgetSource(page,Field(first,"Image"),"");
                 await CheckTextPlay(page,host,5,first,entry=>{
                     var data=entry["typedData"]!;
                     That(data["Panel"]!["reference"].S()==canvas&&data["Action"]!["reference"].S()==ns+"ActivateBody"&&

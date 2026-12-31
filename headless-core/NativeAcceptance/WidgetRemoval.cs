@@ -92,8 +92,8 @@ sealed partial class Scenarios
                 finally{Console.WriteLine("step "+revision+" "+J(await p.Eval(C("#widget-message")+".textContent"))+" "+J(await p.Eval(Inside("[...layoutState.ids].map(shortName)"))));}
             }
             if(!(await p.Eval(Select("Start")+".checked"))!.GetValue<bool>())await p.Click(Select("Start"));
-            image=(await p.Eval(Field("Start","Image")+".options[1].value")).S();
-            await p.Fill(Field("Start","Image"),image);await p.Click(C("#layout-save"));
+            image=await ManagedPicture(p,Field("Start","Image"));
+            await PickWidgetSource(p,Field("Start","Image"),image);await p.Click(C("#layout-save"));
             await p.Wait(model+".info.revision===1");
             await p.Click(C("[data-add-layout-embed='"+ns+"Inset']"));
             await p.Fill(C("[data-embed-source]"),ns+"Right");await p.Fill(C("[data-embed-name]"),"Shared");

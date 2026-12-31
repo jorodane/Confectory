@@ -733,7 +733,7 @@ sealed partial class Scenarios
             await using var peer=await browser.NewPage(host.Url+"project/art/");
             await peer.Fill(Q("#token"),invite["invitation"].S());await peer.Click(Q("#join"));await peer.Wait("connected");
             await peer.Open(rig);
-            await peer.Wait(Page.State(rig,"document")+".input.disabled&&"+Q("#sprite-open")+".hidden");
+            await peer.Wait(Page.State(rig,"document")+".input.disabled&&!visualFinder.spriteOwner");
             That((await peer.Eval("!visualFinder.matches("+J(parts)+")&&!visualFinder.matches("+J(sprite)+")&&!"+Page.State(rig,"document")+".dirty"))!.GetValue<bool>(),"Restricted visual source");
             That(!(await peer.Eval("visualFinder.editable(catalogEntries.get("+J(rig)+"))"))!.GetValue<bool>(),"Reader labelled writable");
             That(await Api(peer,"/project/art/api/rig/mesh-choices")==403,"Guest mesh access");
@@ -1196,8 +1196,18 @@ sealed partial class Scenarios
         string pick=Track("mesh"),layer="",baseLayer="";
         async Task Choices(Page page)
         {
-            await page.Click(Track("mesh-load"));await page.Wait(pick+".options.length===4&&!"+pick+".disabled");
-            That((await page.Eval("((e)=>new Set([...e.options].map(o=>o.text)).size===4&&[...e.options].slice(1).every(o=>o.text.startsWith('base.obj')))("+pick+")"))!.GetValue<bool>(),"Unresolved names in Motion layer list");
+            await page.Click(Track("mesh-load"));
+            await page.Wait(pick+".options.length===5&&!"+pick+".disabled");
+            That((await page.Eval("((e)=>new Set([...e.options].map(o=>o.text)).size===5&&e.options[0].value===''&&"+
+                "[...e.options].slice(1,4).every(o=>o.text.startsWith('base.obj'))&&e.options[4].value==='@all')("+pick+")"))!.GetValue<bool>(),
+                "Expected the skeleton, three distinct confirmed layers and their combined preview");
+        }
+        async Task SkeletonOnly(Page page)
+        {
+            // The last confirmed sample stays cached. Inspect what the active lens draws.
+            await page.Fill(pick,"");
+            await page.Wait(Inside("!"+view+".busy")+"&&"+pick+".value===''&&"+
+                Track("mesh-info")+".textContent===''&&"+Track("mesh-point")+".textContent===''");
         }
         async Task<JsonNode> Attached(Page page,string key,string seconds)
         {
@@ -1364,12 +1374,12 @@ sealed partial class Scenarios
             That(JsonNode.DeepEquals(await p.Eval(Inside(rs+".rigEditor.views[1].value.motionAttachment.vertices")),Slice(samples[1],1))&&
                 meshPhoto!=await Surface(p,Track("projection")),"Side pose or projection mismatch");
             await p.Fill(Track("plane"),"front");
-            await p.Fill(pick,"");await p.Wait(Inside("!"+view+".busy&&!"+view+".value.motionAttachment"));
+            await SkeletonOnly(p);
             That(meshWire!=await Surface(p,Key("free")),"Wire still drawn on deselect");
             var noWire=await Surface(p,Key("free"));
             await p.Fill(pick,layer);await Attached(p,layer,"0.5");
             That(meshWire==await Surface(p,Key("free")),"Re-select did not restore wire");
-            await p.Fill(pick,"");await p.Wait(Inside("!"+view+".busy&&!"+view+".value.motionAttachment"));
+            await SkeletonOnly(p);
             That(noWire==await Surface(p,Key("free")),"Skeleton-only view not restored");
             That(plain==await Surface(p,Track("projection")),"Deselect did not restore skeleton");
             await p.Fill(Key("free-source"),"edit");await p.Click(Key("free-toggle"));
@@ -1431,6 +1441,7 @@ sealed partial class Scenarios
             await DragJoint(p,front,x,y,-12,10,false);
             await p.Wait(Inside(rs+".dirty"));
             var direct=await Pose(p,"0.35");
+            await p.Wait(pick+".disabled");await Choices(p);await p.Fill(pick,layer);
             var meshBefore=await Attached(p,layer,"0.35");
             That(JsonNode.DeepEquals(meshBefore[0],clamp),"Unsaved Rig changed confirmed Mesh origin");
             That(Coordinates(direct).SequenceEqual(Coordinates(originalPose))&&Frames(store).Count==5,"Draft movement leaked to approved pose");
@@ -1450,6 +1461,7 @@ sealed partial class Scenarios
             edited=(await p.Eval(Inside(rs+".input.value"))).S();await SaveRig(p,6);
             var updated=await Pose(p,"0.35");
             await RaisedTime(p);
+            await p.Wait(pick+".disabled");await Choices(p);await p.Fill(pick,layer);
             That(JsonNode.DeepEquals((await Attached(p,layer,"0.35"))[0],updated["joints"]!.AsArray().Single(j=>j!["id"].S()=="clamp")!["worldPosition"]),
                 "Saved Raised key did not move attached mesh");
             var now=updated["joints"]!.AsArray().Single(j=>j!["id"].S()=="clamp")!["worldPosition"]!;
@@ -1481,6 +1493,7 @@ sealed partial class Scenarios
             That((await p.Eval(Inside(rs+".input.value"))).S()==promoted&&Frames(store).Count==6,"Undo did not restore exact prior draft");
             await SaveRig(p,7);
             That(Coordinates(await Pose(p,"0.35")).Zip(Coordinates(originalPose!)).All(pair=>Math.Abs(pair.First-pair.Second)<.00002),"Undo lost sampled pose");
+            await p.Wait(pick+".disabled");await Choices(p);await p.Fill(pick,layer);
             var undone=await Attached(p,layer,"0.35");
             That(!JsonNode.DeepEquals(undone,resumed)&&JsonNode.DeepEquals(undone[0],originalPose!["joints"]!.AsArray().Single(j=>j!["id"].S()=="clamp")!["worldPosition"]),"Inverse lost Part attachment");
             Console.WriteLine("Raised 0.35s confirmed layer followed saved clamp, offline restart and direct inverse");
@@ -1641,8 +1654,9 @@ sealed partial class Scenarios
             await p.Capture(Path.Combine(tools.Evidence,"child-draft.png"));
             await SaveRig(p,16);
             await p.Fill(C("part"),Parse(saved)["parts"]![1]!["id"].S());
-            await p.Fill(C("joint"),"tower");await p.Click(C("replace"));
+            await p.Fill(C("joint"),"tower");
             await p.Wait(C("geometry")+".textContent.includes('확정 목록')");
+            await p.Click(C("replace"));await p.Wait(C("geometry")+".textContent.includes('확정 목록')");
             That((await p.Eval(Inside(field+".input.value"))).S()==saved&&Frames(store).Count==16,"Stale Rig list changed Part");
             await p.Click(C("revert"));
             Console.WriteLine("r16 stale r15 joint selection refused before staging a Part edit.");
@@ -1844,7 +1858,7 @@ sealed partial class Scenarios
             await OpenRig(p);var pose20=await Pose(p,"0.5");
             async Task<JsonNode> CurrentLayer()
             {
-                await p.Click(Track("mesh-load"));await p.Wait(pick+".options.length===5&&!"+pick+".disabled");
+                await p.Click(Track("mesh-load"));await p.Wait(pick+".options.length===6&&"+pick+".options[5].value==='@all'&&!"+pick+".disabled");
                 await p.Fill(pick,layer);return await Attached(p,layer,"0.5");
             }
             Console.WriteLine("r20 after reboot, editable clip "+(await p.Eval(Key("action")+".value")).S()+", confirmed Open 0.5s");
@@ -1953,7 +1967,7 @@ sealed partial class Scenarios
         {
             That((await p.Eval(Inside(field+".saved.value"))).S()==rerouted,"Restart failed to replay Part reattachment");
             await OpenRig(p);var pose=await Pose(p,"0.5");
-            await p.Click(Track("mesh-load"));await p.Wait(pick+".options.length===5");
+            await p.Click(Track("mesh-load"));await p.Wait(pick+".options.length===6&&"+pick+".options[5].value==='@all'");
             await p.Fill(pick,layer);var mesh=await Attached(p,layer,"0.5");
             JsonNode? Origin(string joint)=>pose["joints"]!.AsArray().Single(j=>j!["id"].S()==joint)!["worldPosition"];
             That(JsonNode.DeepEquals(mesh[0],Origin("counterweight")),"Restart used a sibling");

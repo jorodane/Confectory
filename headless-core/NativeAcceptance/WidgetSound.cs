@@ -37,8 +37,7 @@ sealed partial class Scenarios
             return p;
         }
         async Task Preview(Page p){
-            await p.Eval(Inside("finderSelection.clear();for(const name of ['Primary','Secondary','Left','Right'])finderSelection.add('Sample.Screens::'+name);renderSelection()"));
-            await p.Click(C("#layout-open"));await p.Wait(Inside("!layoutState.loading&&layoutState.waves.length===2&&layoutState.bindings.length===2"));
+            await BrowseLayout(p,C,ns,"Primary","Secondary","Left","Right");await p.Wait(Inside("!layoutState.loading&&layoutState.waves.length===2&&layoutState.bindings.length===2"));
         }
         async Task Listen(Page p,string name){
             string button=C("[data-wave-preview='"+ns+name+"']");
@@ -147,9 +146,9 @@ sealed partial class Scenarios
             Console.WriteLine("CUE_PAIR Home: 2048 samples, EOF+1 rejected, exact 160 accepted, 159 rejected, empty vs zero, Esc and stale same-track guard, projected [200,640), audio and sibling IDs intact");
         }
         async Task Arrange(Page p){
-            await p.Fill(A("Sound"),fileA);await p.Fill(A("TrimStartSample"),"0.0125");await p.Fill(A("TrimEndSample"),"0.061");
+            await PickWidgetSource(p,A("Sound"),fileA);await p.Fill(A("TrimStartSample"),"0.0125");await p.Fill(A("TrimEndSample"),"0.061");
             await p.Fill(A("Volume"),"75");await p.Click(A("Loop"));
-            await p.Fill(B("Sound"),fileB);await p.Fill(B("TrimStartSample"),"0.0225");await p.Fill(B("Volume"),"40");
+            await PickWidgetSource(p,B("Sound"),fileB);await p.Fill(B("TrimStartSample"),"0.0225");await p.Fill(B("Volume"),"40");
             await p.Fill(Mode("Closed"),"single");
             await p.Fill(Track("Closed","[data-caption-part=text]"),"[탁]");
             await p.Fill(Track("Closed","[data-caption-part=speaker]"),"직접 화자");
@@ -251,7 +250,7 @@ sealed partial class Scenarios
             var spriteQuery=new{panels=Array.Empty<string>(),spritesOnly=true};
             That(await Api(observer,path+"layout-hierarchy",spriteQuery)==403&&await Api(editor,path+"layout-hierarchy",spriteQuery)==403&&
                 await Api(editor,path+"propose",new{id=anchor,field="reuse:create:Confectory.RenderAuthoring/Sprite:Other",version=0})==403&&
-                (await editor.Eval("$('sprite-open').hidden"))!.GetValue<bool>(),"Sprite authoring escaped the owner scope");
+                (await editor.Eval("!visualFinder.spriteOwner"))!.GetValue<bool>(),"Sprite authoring escaped the owner scope");
             That(await Api(observer,path+"read",new{id})==403&&await Api(observer,path+"layout-hierarchy",query)==403&&
                 await Api(editor,path+"layout-hierarchy",query)==403&&await Api(editor,path+"propose",new{id=anchor,field="reuse:create:Confectory.Language/Sentence:Extra",version=1})==403&&
                 (await observer.Eval("catalogEntries.size===1&&$('language-open').hidden&&!catalogEntries.has("+J(id)+")"))!.GetValue<bool>(),"Definition leaked outside participant scope");

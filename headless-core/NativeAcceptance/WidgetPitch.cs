@@ -26,14 +26,7 @@ sealed partial class Scenarios
             await p.Wait(model+"?.ready===true");await p.Fill(Q("#run-target"),OperatingSystem.IsLinux()?"linux":"windows");
         }
         async Task Layout(Page p){
-            foreach(var name in new[]{"Primary","Secondary","Left","Right"}){
-                await p.Fill(C("#catalog-search"),ns+name);
-                var select=C($"[data-select-id='{ns+name}']");
-                await p.Wait(select+"!=null");
-                if(!(await p.Eval(select+".checked"))!.GetValue<bool>())await p.Click(select);
-            }
-            await p.Fill(C("#catalog-search"),"");
-            await p.Click(C("#layout-open"));
+            await BrowseLayout(p,C,ns,"Primary","Secondary","Left","Right");
             await p.Wait(Inside("!layoutState.loading&&layoutState.waves.length===4")+"&&"+A("PlaybackRate")+"&&"+B("PitchSemitones"));
         }
         Task Listen(Page p,string name)=>Press(p,C("[data-wave-preview='"+ns+name+"']"));
@@ -147,7 +140,7 @@ sealed partial class Scenarios
                 foreach(string name in new[]{"Primary","Secondary"}){
                     string F(string key)=>Field(name,key);
                     string Track(string child)=>C($"[data-layout-properties='{ns+name}'] [data-caption-track='StandardCaptions'] "+child);
-                    await p.Fill(F("Sound"),asset);
+                    await PickWidgetSource(p,F("Sound"),asset);
                     await p.Wait("!"+F("PlaybackRate")+".disabled");
                     if(name=="Primary"){
                         await p.Fill(F("PlaybackRate"),"0.25");await p.Wait(C("#layout-save")+".disabled");
@@ -326,6 +319,7 @@ sealed partial class Scenarios
             await p.Fill(search,"ＶＡＲＩＡＮＴＳ");
             await p.KeyPress("ArrowDown","ArrowDown",40);await p.Wait(Inside("document.activeElement")+"==="+Tile(other));
             await p.KeyPress("Enter","Enter",13);await p.Wait("!"+apply+".disabled&&"+Inside("audioLog.length===0"));
+            await p.Capture(Path.Combine(tools.Evidence,"visual-audio.png"));
             await Press(p,listen);
             await p.Wait(Inside("audioLog[0]?.node.context.state==='running'&&audioLog[0].seconds===5&&!audioLog[0].loop&&audioLog[0].samples.length===80000&&audioLog[0].samples[0]===-27000&&audioLog[0].samples[4010]===-12000"));
             await Check(asset,3);await p.Escape();

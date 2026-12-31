@@ -135,10 +135,10 @@ sealed partial class Scenarios
                 await using(var p=await Owner(host)){
                     await Open(p,slot);
                     asset=await Import(p,slot,atlas,1);await p.Click("document.querySelector('#resource-close')");
-                    await p.Click(Q("#sprite-open"));await p.Wait(E("layoutState.spritesOnly&&!layoutState.loading&&layoutState.pictures.length===1"));
                     async Task<string> Create(bool first){
                         string name=first?"첫 그림":"다음 그림";
-                        await p.Click(Q("[data-sprite-new]"));await p.Fill(Q("[data-sprite-source]"),asset);
+                        if(!first)await p.Click(Q("#layout-close"));
+                        await BrowseSprite(p,Q);await p.Fill(Q("[data-sprite-source]"),asset);
                         await p.Wait(Q("[data-sprite-dialog] img")+".naturalWidth===32");
                         await p.Fill(Q("[data-sprite-name]"),name);await p.Click(Q("[data-sprite-confirm]"));
                         int rev=first?1:3;
@@ -186,8 +186,7 @@ sealed partial class Scenarios
                 await using(var host=await StartHome(config))
                 await using(var p=await Owner(host)){
                     await Open(p,slot);
-                    await p.Click(Q("#sprite-open"));await p.Wait(E("layoutState.spritesOnly&&!layoutState.loading"));
-                    await p.Click(Q($"[data-layout-select='{a}']"));
+                    await BrowseSprite(p,Q,"첫 그림");
                     string density=Q($"[data-layout-properties='{a}'] [data-layout-field=PixelsPerUnit]");
                     await p.Wait(density+"?.value==='12.5'");
                     await p.Wait(Q($"[data-sprite-fixed='{a}']")+".disabled");

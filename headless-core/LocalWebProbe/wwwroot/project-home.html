@@ -2744,7 +2744,7 @@ const settingsTabs=(()=>{
       editor.settingsOpen=false;editor.settingsOrigin=null;
       if(owner===editor)renderSettings(editor);
       editor.pictureBrowse=null;editor.languageBrowse=null;
-      if(focus)$('settings-toggle').focus({preventScroll:true});
+      if(focus)$('project-title').focus({preventScroll:true});
     }
   };
 })();
@@ -2790,10 +2790,11 @@ async function toggleSettings(focus=false){
     const retry=editor.settingsDenied;
     if(focus&&!retry)settingsTabs.focus();
     await loadSettings(editor);
-    if(focus&&retry&&editors.get(selected)===editor&&document.activeElement===$('settings-toggle'))settingsTabs.focus();
+    if(focus&&retry&&editors.get(selected)===editor&&[$('project-title'),$('settings-toggle')].includes(document.activeElement))settingsTabs.focus();
   }else{
     const origin=editor.settingsOrigin;editor.settingsOrigin=null;
-    if(focus)(origin?.isConnected&&origin.getClientRects().length?origin:$('settings-toggle')).focus({preventScroll:true});
+    // The settings item lives inside a closed popover. Return to its visible trigger.
+    if(focus)(origin?.isConnected&&origin.getClientRects().length?origin:$('project-title')).focus({preventScroll:true});
   }
 }
 async function loadSettings(editor){
@@ -7919,7 +7920,11 @@ window.addEventListener('message',async event=>{
     if(editor.settingsOpen!==event.data.open)void toggleSettings();
     return;
   }
-  if(event.data.kind==='home-resources'&&editor.ready&&selected===editor.id){if(!editor.resourceOpen)$('resource-toggle').click();return}
+  if(event.data.kind==='home-resources'&&editor.ready&&selected===editor.id){
+    if(!editor.resourceOpen)$('resource-toggle').click();
+    if(event.data.importFile){$('resource-file').scrollIntoView({block:'center'});$('resource-file').focus()}
+    return;
+  }
   if(event.data.kind==='home-mesh-source'&&editor.ready&&selected===editor.id){
     const {ticket,source}=event.data;
     if(typeof ticket!=='string'||editor.resourceOpen)return;
@@ -7937,11 +7942,6 @@ window.addEventListener('message',async event=>{
     resourceNavigate(editor,item.parent);
     await readResource(editor,item);
     if(selected===editor.id&&editor.meshVisit===ticket)$('resource-selected').scrollIntoView({block:'nearest'});
-    return;
-  }
-  if(event.data.kind==='home-sprite-import'&&editor.ready&&selected===editor.id){
-    if(!editor.resourceOpen)$('resource-toggle').click();
-    $('resource-file').scrollIntoView({block:'center'});$('resource-file').focus();
     return;
   }
   if(event.data.kind==='home-resource-drop'&&editor.ready&&selected===editor.id){

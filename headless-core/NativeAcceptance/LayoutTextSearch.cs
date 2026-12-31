@@ -229,7 +229,7 @@ sealed partial class Scenarios
         string Sound(string name)=>C(Line(name)+"[data-layout-field=Sound]");
         foreach(var name in new[]{"Primary","Secondary"}){
             string file=name=="Primary"?"knock":"bell";
-            await p.Fill(Sound(name),(await p.Eval("[..."+Sound(name)+".options].find(x=>x.text.includes('"+file+"')).value")).S());
+            await PickWidgetSource(p,Sound(name),(await p.Eval(E("soundValue(layoutState.waves.find(w=>w.name.includes("+J(file)+")))"))).S());
             await p.Fill(C(Track(name)+"select"),"segments");
             await p.Click(C(Track(name)+"[data-add-cue]"));
             await p.Fill(Cue(name,"end"),"0.08");await p.Fill(Cue(name,"start"),name=="Primary"?"0.02":"0.04");
@@ -291,9 +291,9 @@ sealed partial class Scenarios
         await Back();
         await Search("같은 소리");
         var sound=(await p.Eval(Sound("Secondary")+".value")).S();
-        await p.Fill(Sound("Secondary"),(await p.Eval(Sound("Primary")+".value")).S());
+        await PickWidgetSource(p,Sound("Secondary"),(await p.Eval(Sound("Primary")+".value")).S());
         await p.Click(b);await p.Wait(C(bar)+"?.textContent.includes('다시 검색')");
-        await p.Fill(Sound("Secondary"),sound);await p.Wait(E("!layoutState.scheduled"));
+        await PickWidgetSource(p,Sound("Secondary"),sound);await p.Wait(E("!layoutState.scheduled"));
         await p.Fill(Seek("Secondary"),"0.01");await p.Eval(origin+".focus()");
         await Search("같은 소리");
         await p.Fill(Cue("Secondary","start"),"0.05");await p.Click(b);

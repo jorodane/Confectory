@@ -874,7 +874,7 @@ sealed partial class Scenarios
                     }
                     for(int i=0;i<2;i++){
                         // A single Image save takes the scalar path. Use an actual layout group for layout Undo.
-                        await p.Fill(caption,"계속");await p.Fill(field,blueChoice);
+                        await p.Fill(caption,"계속");await PickWidgetSource(p,field,blueChoice);
                         await p.Wait(In("layoutDirty().length===2&&!$('layout-save').disabled"));
                         await p.Click(Find("#layout-save"));
                         await p.Wait(model+".info.revision==="+(19+2*i)+"&&"+In("!layoutDirty().length&&!$('layout-undo').disabled"));

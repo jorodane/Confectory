@@ -37,6 +37,8 @@ sealed partial class Scenarios
         }
         async Task Definition(Page p,string name)
         {
+            // Visual search opens the crop. Definition references live on the ordinary object document.
+            await p.Click(E("#finder-areas [data-area='']"));
             await Find(p,name);await p.Click(In("windows.get("+J(ns+name)+")?.menu"));
             await p.Click(E("[data-reference-owner='"+ns+name+"']"));
         }
@@ -93,8 +95,8 @@ sealed partial class Scenarios
                 await p.Click(E($"[data-layout-select='{ns+name}']"));
                 await p.Fill(Slot(name,"SourceImage"),before);await p.Wait(Slot(name,"Width")+".value==='32'");
             }
-            foreach(var name in new[]{"Start","Back"})await p.Fill(Slot(name,"Image"),"sprite:"+ns+"SpriteA");
-            foreach(var name in new[]{"Primary","Secondary"})await p.Fill(Slot(name,"Sound"),wave.Ref);
+            foreach(var name in new[]{"Start","Back"})await PickWidgetSource(p,Slot(name,"Image"),"sprite:"+ns+"SpriteA");
+            foreach(var name in new[]{"Primary","Secondary"})await PickWidgetSource(p,Slot(name,"Sound"),wave.Ref);
             await p.Wait("!"+Slot("Secondary","PitchSemitones")+".disabled");
             await p.Fill(Slot("Secondary","PitchSemitones"),"-3.5");
             await p.Fill(Slot("Secondary","PlaybackRate"),"1.25");
@@ -116,7 +118,7 @@ sealed partial class Scenarios
             string a=F("SpriteA","SourceImage"),b=F("SpriteB","SourceImage");
             That((await p.Eval(In("!"+a+".dirty&&!"+b+".dirty&&"+F("SpriteB","Width")+".dirty&&"+F("SpriteB","Width")+".input.value==='29'")))!.GetValue<bool>()&&Frames(store).Count==1,"Partial draft or confirmed edit");
             await p.Click(E(modal+"[data-cancel]"));
-            await p.Click(E("#sprite-open"));await p.Wait(In("layoutState.spritesOnly&&!layoutState.loading&&layoutState.sprites.length===2"));await p.Click(E("[data-layout-select='"+ns+"SpriteB']"));
+            await BrowseSprite(p,E,"SpriteB");
             await p.Fill(Slot("SpriteB","Width"),"32");await p.Wait(In("!"+F("SpriteB","Width")+".dirty"));await p.Click(E("#layout-close"));
             await Asset(p,first);await p.Wait(Choice(second));
             await p.Fill(E(modal+"input[type=search]"),"Variants");await p.Fill(E(modal+"select"),second);

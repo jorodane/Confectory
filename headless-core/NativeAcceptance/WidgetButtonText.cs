@@ -53,7 +53,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config))
         await using(var page=await Open(host,true)){
             await Preview(page,"",false);
-            image=(await page.Eval(Field("Image")+".options[1].value")).S();
+            image=await ManagedPicture(page,Field("Image"));
             That(Parse(image)["id"].S()==asset,"Incorrect image choice");
             foreach(var bad in new[]{"a\nb",new string('x',161)}){
                 var rejected=await page.Eval(Inside("(async()=>{const f=documents.get("+J(id)+").fields.get('Text'),t=target(f,f.saved.version);const r=await call('/api/propose',t);try{await call('/api/submit',{...t,proposal:r.proposal,value:"+J(bad)+"});return false}catch(e){return e.message.includes('위젯')}})()"));
@@ -71,7 +71,7 @@ sealed partial class Scenarios
                     await page.Click(C("[data-source-apply]"));
                     await page.Wait("!"+C(".picture-source-dialog"));
                     Console.WriteLine("PNG_PICKER button text and Action held through preview and apply PASS");
-                }else await page.Fill(Field("Image"),image);
+                }else await PickWidgetSource(page,Field("Image"),image);
                 await Preview(page,"GO",true);
                 That(Frames(store).Count==2*i,"Draft submitted");
                 await page.Click(C("#layout-save"));await page.Wait(model+".info.revision==="+(1+2*i)+"&&!"+C("#layout-undo")+".disabled");
@@ -85,7 +85,7 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config,traceLinux:false))
         await using(var page=await Open(host,false)){
             await Preview(page,"GO",true);
-            await page.Fill(Field("Text"),"i");await page.Fill(Field("Image"),"");await Preview(page,"i",false);
+            await page.Fill(Field("Text"),"i");await PickWidgetSource(page,Field("Image"),"");await Preview(page,"i",false);
             await CheckTextPlay(page,host,3,id,entry=>{
                 var data=entry["typedData"]!;
                 That(data["Text"]!["scalar"].S()=="GO"&&data["Image"]!["scalar"].S()==image&&data["Name"]!["scalar"].S()=="Start"&&

@@ -22,7 +22,7 @@ sealed partial class Scenarios
         string label="",small="",big="";
         Task Ready(Page p)=>p.Wait(Inside("!layoutState.scheduled&&!layoutState.loading&&!tableGroup"));
         async Task Set(Page p,string id,string key,string value){
-            await Ready(p);await p.Fill(Field(id,key),value);await Ready(p);
+            await Ready(p);if(key=="Image")await PickWidgetSource(p,Field(id,key),value);else await p.Fill(Field(id,key),value);await Ready(p);
             await p.Wait(Field(id,key)+".value==="+J(value));
         }
         async Task<Page> Open(HomeHost host,bool create){
@@ -85,8 +85,8 @@ sealed partial class Scenarios
         await using(var host=await StartHome(config))
         await using(var p=await Open(host,true)){
             string image=Field(start,"Image");
-            small=(await p.Eval("[..."+image+".options].find(o=>o.textContent.endsWith('12×8')).value")).S();
-            big=(await p.Eval("[..."+image+".options].find(o=>o.textContent.endsWith('48×32')).value")).S();
+            small=await ManagedPicture(p,image,12,8);
+            big=await ManagedPicture(p,image,48,32);
             for(int r=2;r<=4;r+=2){
                 await Author(p);That(Frames(store).Count==r-1,"Automatic save");
                 await p.Click(C("#layout-save"));await p.Wait(model+".info.revision==="+r+"&&!"+C("#layout-undo")+".disabled");

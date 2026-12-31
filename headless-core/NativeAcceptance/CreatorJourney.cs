@@ -50,14 +50,7 @@ sealed partial class Scenarios
             return id;
         }
         async Task OpenLayout(Page page){
-            foreach(var name in new[]{"Start","Primary"}){
-                await page.Fill(C("#catalog-search"),ns+name);
-                var select=C($"[data-select-id='{ns+name}']");
-                await page.Wait(select+"!=null");
-                if(!(await page.Eval(select+".checked"))!.GetValue<bool>())await page.Click(select);
-            }
-            await page.Fill(C("#catalog-search"),"");
-            await page.Click(C("#layout-open"));
+            await BrowseLayout(page,C,ns,"Start","Primary");
             await page.Wait(Inside("!layoutState.loading&&layoutState.bindings.length===2&&layoutState.sprites.length===3"));
             await page.Click(C($"[data-layout-select='{ns+sprite}']"));
             await page.Wait(F(sprite,"Name")+".value==='등불'&&"+F(sprite,"SourceImage")+".value==="+J(Ref(atlasId,atlas)));
@@ -73,8 +66,7 @@ sealed partial class Scenarios
                 atlasId=await Import(p,"atlas.png",atlas,1);
                 wavId=await Import(p,"bell.wav",wav,2);
                 await p.Click(Q("#resource-close"));
-                await p.Click(C("#sprite-open"));await p.Wait(Inside("layoutState.spritesOnly&&!layoutState.loading"));
-                await p.Click(C("[data-sprite-new]"));await p.Fill(C("[data-sprite-source]"),atlasId);
+                await BrowseSprite(p,C);await p.Fill(C("[data-sprite-source]"),atlasId);
                 await p.Wait(C("[data-sprite-dialog] img")+".naturalWidth===32");
                 await p.Fill(C("[data-sprite-name]"),"등불");await p.Click(C("[data-sprite-confirm]"));
                 await p.Wait(Inside("layoutState.sprites.length===3&&layoutState.selected.size===1"));
@@ -88,14 +80,13 @@ sealed partial class Scenarios
                 long offset=host.Trace is null?0:new FileInfo(host.Trace).Length;
                 foreach(var (key,value) in new[]{("Width","12"),("Height","8"),("X","2"),("Y","2"),("PivotX","0.25"),("PivotY","0.25")})
                     await p.Fill(F(sprite,key),value);
-                await p.Fill(C("[data-query-key='image-Sample.Screens::Start']"),"등불");
-                await p.Fill(F("Start","Image"),"sprite:"+ns+sprite);
+                await PickWidgetSource(p,F("Start","Image"),"sprite:"+ns+sprite,"등불");
                 await p.Click(C($"[data-press-capture='{ns}Primary']"));
                 await p.Wait(Inside("document.hasFocus()&&document.activeElement.matches('[data-press-dialog] [tabindex]')"));
                 await p.KeyPress("A","KeyA",65,10);
                 await p.Wait(C("[data-press-dialog][open] p")+".textContent==="+J(chord));
                 await p.Click(C("[data-press-dialog][open] button"));
-                await p.Fill(F("Primary","Sound"),Ref(wavId,wav));await p.Click(F("Primary","Loop"));
+                await PickWidgetSource(p,F("Primary","Sound"),Ref(wavId,wav));await p.Click(F("Primary","Loop"));
                 await p.Fill(Track("select"),"single");await p.Fill(Track("[data-caption-part=text]"),caption);
                 That(Frames(store).Count==1,"Draft changes committed before Save");
                 await p.Click(C("#layout-save"));
