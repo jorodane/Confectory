@@ -2344,7 +2344,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     canRelink=blueprints.Insertion(slot.Target)!.CanRelink(slot,saved.Value),
                     previousValue=blueprints.Insertion(slot.Target)!.PreviousFeature(slot.Target) is { } priorFeature && (slot.Local!=null||session.Role.Read.Contains(priorFeature))?priorFeature:null,
                     canWrite=MayWrite(session,slot.Target),graph=(object?)null,allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,
-                    slotOutputs=blueprints.Insertion(slot.Target)!.SlotOutputs(slot,journal),
+                    slotOutputs=ScriptOutputs(slot),
                     guards=blueprints.Insertion(slot.Target)!.SlotGuards(slot).Select(item=>item.FieldId).ToArray(),
                     related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
             }
@@ -2399,7 +2399,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         }
         return schema is null ? Results.Json(new {id=input.Id,sharedFlow=SharedFlow(session.Role,input.Id),receiverEditor,methodScope,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,optionalSchemaVersion,optionalSchema=optionalSchemaId,
             callCatalog=blueprints.CallChoices(insertion,id=>CallVisible(input.Id,id)),
-            fieldCatalog=insertion?.FieldChoices(id=>CallVisible(input.Id,id))??[],
+            fieldCatalog=insertion?.FieldChoices(id=>FieldVisible(input.Id,id))??[],
             kindCatalog=insertion?.KindChoices(id=>CallVisible(input.Id,id))??[],
             callInputs=insertion?.CallerInputs()??[],localChoices=insertion?.LocalChoices(journal)??[]}) : Results.Json(new {id=input.Id,eventCursor=session.Cursor,entry=Describe(session.Role,input.Id),navigation,fields,schema,receiverEditor,methodScope,optionalSchemaVersion,optionalSchema=optionalSchemaId});
     }
@@ -4804,7 +4804,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     var view=graphScope.ViewTarget;var viewValue=journal.Get(view);var insertion=graphScope.Insertion;
                     var options=insertion?.Bindings().ToDictionary(binding=>binding.Target.FieldId,binding=>insertion.BindingOptions(binding,journal),StringComparer.Ordinal);
                     var slotOptions=insertion?.Slots(target.ObjectId).Where(slot=>!journal.Contains(slot.Target))
-                        .ToDictionary(slot=>slot.Target.FieldId,slot=>insertion.SlotOutputs(slot,journal),StringComparer.Ordinal);
+                        .ToDictionary(slot=>slot.Target.FieldId,slot=>ScriptOutputs(slot),StringComparer.Ordinal);
                     foreach(var recipient in Viewers(view))
                         Emit(recipient,view,new{kind="graph-updated",id=view.ObjectId,field=view.FieldId,version=viewValue.Version,
                             graph=Graph(view,viewValue.Value),graphRevision=GraphRevision(view),bindingOptions=options,slotOptions,localChoices=insertion?.LocalChoices(journal)});
@@ -4903,8 +4903,8 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {Cancel(p);return Results.StatusCode(403);}
         if(blueprints.Find(target) is not null&&!blueprints.CallSignatureAllowed(target,stored))
         {Cancel(p);return Results.Conflict(new {error="Call contract changed; preserve draft and select current contract",code="stale_call_contract"});}
-        if(BlueprintInsertion.IsFieldRead(stored)&&blueprints.Find(target) is not null&&
-            blueprints.Insertion(target)!.ReadField(stored,id=>author.Role.Read.Contains(id)&&CallVisible(target.ObjectId,id))==null)
+        if(BlueprintInsertion.IsFieldRead(stored)&&blueprints.Find(target) is {} fieldEdge&&
+            blueprints.Insertion(target)!.ReadField(fieldEdge,stored,id=>ActiveEntry(author.Role,id)&&FieldVisible(target.ObjectId,id),journal)==null)
         {Cancel(p);return Results.BadRequest(new{error="입력·스키마·필드 경로 또는 구조 버전이 일치하지 않습니다."});}
         if(blueprints.Find(target) is not null&&BlueprintInsertion.IsKindValue(stored)&&
             (!stored.TryGetProperty("definition",out var kind)||kind.ValueKind!=JsonValueKind.String||
@@ -5703,7 +5703,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     foreach(var slot in blueprints.Slots(target.ObjectId,journal).Where(slot=>!journal.Contains(slot.Target)))
                         addedFields.Add(new {field=slot.Target.FieldId,version=0,value=(object?)null,type=BlueprintInsertion.Type,callKey=slot.Key,
                             allowCompound=slot.AllowsCompound,callInput=slot.Parent.Length==0,
-                            slotOutputs=blueprints.Insertion(slot.Target)!.SlotOutputs(slot,journal),
+                            slotOutputs=ScriptOutputs(slot),
                             guards=blueprints.Insertion(slot.Target)!.SlotGuards(slot).Select(item=>item.FieldId).ToArray(),related=Related(slot.Target).Select(item=>item.FieldId).ToArray()});
                     var insertion=blueprints.Insertion(target)!;
                     var relations=blueprints.VisibleCells(target.ObjectId,journal).ToDictionary(item=>item.Presence.FieldId,
@@ -5741,7 +5741,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 var graph=Graph(view,viewValue.Value);
                 var scopeInsertion=blueprints.Insertion(target)!;
                 var slotOptions=binding is not null?null:scopeInsertion.Slots(target.ObjectId).Where(slot=>!journal.Contains(slot.Target))
-                    .ToDictionary(slot=>slot.Target.FieldId,slot=>scopeInsertion.SlotOutputs(slot,journal),StringComparer.Ordinal);
+                    .ToDictionary(slot=>slot.Target.FieldId,slot=>ScriptOutputs(slot),StringComparer.Ordinal);
                 var options=binding is not null?null:scopeInsertion.Bindings().ToDictionary(entry=>entry.Target.FieldId,
                     entry=>scopeInsertion.BindingOptions(entry,journal),StringComparer.Ordinal);
                 foreach(var recipient in Viewers(p))

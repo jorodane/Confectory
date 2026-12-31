@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Confectory.Core;
@@ -17,7 +18,27 @@ internal static class DeclaredBlueprintFixture
             new(InformationReferences.Type(ns+"::Infob"),"second"),
             new(InformationStructs.Type(ns+"::Rules"),"rules"),
             new(InformationStructs.Type(ns+"::Payload"),"payload")],InformationStructs.Type(ns+"::Mood"));
-        Console.WriteLine(JsonSerializer.Serialize(Files(false,ns,"Relay","RelayBody","relay",signature,"return mood;")));
+        var files=Files(false,ns,"Relay","RelayBody","relay",signature,"return mood;");
+        // Exercise a real bound instance. Its live value differs from the
+        // declaration datum, and the foreign object has an identical field.
+        const string schema=ns+"::Infoa",actor=ns+"::Actor";
+        files["infoa.celem"]=$"schema {schema} {{ field Count single general int; }}";
+        files["actor.celem"]=$"object {actor} {{ use schema {schema}; data Count = 999; }}";
+        string root=Path.Combine(PackPaths.Resolve(Path.GetTempPath()),"live-choices-"+Guid.NewGuid().ToString("N"));
+        var stats=new BuildStatistics();
+        var registry=new Registry(Path.Combine(root,"project.cproj"),new Documents("",stats,path=>Encoding.UTF8.GetBytes(
+            Path.GetFileName(path)=="project.cproj"?"""
+                project Integrated.App version "1" {
+                  standalone true; element Actor object "actor.celem"; element Infoa schema "infoa.celem";
+                }
+                """:files[Path.GetFileName(path)])),stats);
+        var owner=RuntimeObjectContracts.Describe(registry,actor);
+        var reference=RuntimeObjectContracts.DescribeReference(registry,schema);
+        files["spawn.csbody"]=$$"""
+            var actor=calls.Create.Invoke({{JsonSerializer.Serialize(owner.ToJsonString())}},new string[]{"Integrated.App::Infoa/field:Count"},new object[]{37});
+            return {{InformationReferences.Type(schema)}}.Bind(actor,{{JsonSerializer.Serialize(reference.ToJsonString())}});
+            """;
+        Console.WriteLine(JsonSerializer.Serialize(files));
     }
 
     internal static Dictionary<string,string> PlainIo(bool localActions=false)

@@ -7078,9 +7078,28 @@ function setCallBindingOptions(field,arg,binding,value,preserve=null){
   if(selected)binding.value=selected;
   value.hidden=binding.value!=='constant';
 }
+function populateReads(form,catalog){
+  const select=form.fieldRead,previous=select.value;
+  const words=form.readSearch.value.trim().toLowerCase().split(/\s+/);
+  const options=[...(form.callInput?catalog||[]:[]),...form.slotOutputs.flatMap(o=>o.operations||[])];
+  const mode=[...form.mode.options].find(o=>o.value==='schema-field');
+  if(mode)mode.disabled=!options.length&&!previous;
+  select.replaceChildren(new Option('읽을 필드 또는 연산 선택',''));
+  for(const item of options){
+    const name=item.label+(item.command.owner?' · '+(catalogEntries.get(item.command.owner)?.displayName||shortName(item.command.owner)):'');
+    const key=JSON.stringify(item.command);
+    if(key===previous||words.every(word=>name.toLowerCase().includes(word)))select.append(new Option(name,key));
+  }
+  if(previous&&![...select.options].some(o=>o.value===previous)){
+    const unavailable=new Option('이전 연결 사용 불가 · 선언과 실행 순서를 확인하세요',previous);
+    unavailable.disabled=true;select.append(unavailable);
+  }
+  select.value=previous;
+}
 function refreshSlotOutputs(field,outputs){
   const form=field.compoundForm;if(!form)return;
   form.slotOutputs=outputs;
+  populateReads(form,field.row.fieldCatalog);
   syncSetChoices(field);
   for(const {arg,binding,value} of form.bindings)setCallBindingOptions(field,arg,binding,value);
 }
@@ -7266,8 +7285,8 @@ function syncCompoundForm(field){
     if(!form.callPanel.isConnected)form.holder.append(form.callPanel);
     syncCallForm(field);
   }else form.callPanel.remove();
-  if(form.mode.value==='schema-field')form.holder.append(form.fieldRead);
-  else form.fieldRead.remove();
+  if(form.mode.value==='schema-field')form.holder.append(form.readSearch,form.fieldRead);
+  else {form.readSearch.remove();form.fieldRead.remove()}
   if(form.mode.value==='kind-value'){
     if(!form.kindPanel.isConnected)form.holder.append(form.kindPanel);
     syncKindForm(field);
@@ -8937,7 +8956,7 @@ function addField(row,name,saved){
     refresh();label.append(choice);
   }
   let compoundForm=null;
-  if(saved.type==='insert-code'&&(saved.allowCompound||row.callCatalog.length||row.kindCatalog.length||row.fieldCatalog?.length||documentFunctions(row).length)){
+  if(saved.type==='insert-code'&&(saved.allowCompound||row.callCatalog.length||row.kindCatalog.length||row.fieldCatalog?.length||saved.slotOutputs?.some(o=>o.operations?.length)||documentFunctions(row).length)){
     const mode=document.createElement('select');mode.dataset.part='insert-kind';
     mode.append(new Option('코드 셀','code'));
     if(saved.allowCompound)mode.append(new Option('복합 셀 (자식 2개)','compound'),new Option('분기 셀 (조건 + 참/거짓 본문)','branch'));
@@ -8945,11 +8964,11 @@ function addField(row,name,saved){
       const callOption=new Option('함수 호출 셀','call');callOption.disabled=!row.callCatalog.length;mode.append(callOption);
     }
     const fieldRead=document.createElement('select');fieldRead.dataset.part='schema-field';
-    fieldRead.setAttribute('aria-label','함수 입력에서 읽을 스키마 필드');
-    if(saved.callInput&&row.fieldCatalog?.length){
-      mode.append(new Option('스키마 필드 읽기','schema-field'));
-      fieldRead.append(new Option('읽을 필드 선택',''),...row.fieldCatalog.map(r=>new Option(r.label,JSON.stringify(r.command))));
-    }
+    fieldRead.setAttribute('aria-label','필드 및 배열 연산 선택');
+    const readSearch=document.createElement('input');readSearch.type='search';readSearch.dataset.part='field-search';
+    readSearch.placeholder='필드 · 배열 · 대상 객체 검색';readSearch.setAttribute('aria-label',readSearch.placeholder);
+    readSearch.oninput=()=>populateReads(compoundForm,row.fieldCatalog);
+    mode.append(new Option('스키마 필드 · 배열 · 객체 참조','schema-field'));
     if(row.kindCatalog.length)mode.append(new Option('Kind 멤버 값 셀','kind-value'));
     label.insertBefore(mode,input);
     const second=document.createElement('textarea');second.dataset.part='compound-second';second.rows=5;second.style.width='100%';
@@ -8974,8 +8993,9 @@ function addField(row,name,saved){
     const setLocal=document.createElement('select');setLocal.dataset.part='set-local';setLocal.setAttribute('aria-label','저장할 변수');
     const setBinding=document.createElement('select');setBinding.dataset.setBinding='';setBinding.setAttribute('aria-label','저장할 값');
     setLabel.append(heading,setLocal,setBinding,setHint);
-    compoundForm={mode,fieldRead,second,secondLabel,third,thirdLabel,setLabel,setLocal,setBinding,setHint,holder:label,callPanel,callee,returns,args,forward,forwardLabel,callInput:saved.callInput,bindings:[],callChoice:null,
+    compoundForm={mode,fieldRead,readSearch,second,secondLabel,third,thirdLabel,setLabel,setLocal,setBinding,setHint,holder:label,callPanel,callee,returns,args,forward,forwardLabel,callInput:saved.callInput,bindings:[],callChoice:null,
       slotOutputs:saved.slotOutputs||[],kindPanel,kindDefinition,kindMember,loadedKind:null};
+    populateReads(compoundForm,row.fieldCatalog);
   }
   const confirmed=document.createElement('small');confirmed.className='confirmed';
   const state=document.createElement('small');state.className='state';
@@ -15766,7 +15786,7 @@ async function refreshDocument(row){
         if(!choice||(form.boundSignature&&(choice.signature??null)!==form.boundSignature))field.callContractChanged=true;
       }
       field.related=fresh.related||[];field.slotGuards=fresh.guards||[];
-      if(field.compoundForm){field.compoundForm.callInput=fresh.callInput;field.compoundForm.slotOutputs=fresh.slotOutputs||[];syncSetChoices(field)}
+      if(field.compoundForm){field.compoundForm.callInput=fresh.callInput;field.compoundForm.slotOutputs=fresh.slotOutputs||[];populateReads(field.compoundForm,row.fieldCatalog);syncSetChoices(field)}
       field.restored=true;
       if(field.type==='reference')for(const id of fresh.choices||[])if(![...field.input.options].some(o=>o.value===id))field.input.append(new Option(id,id));
       if(matchesInput(field,fresh.value))clean(field);

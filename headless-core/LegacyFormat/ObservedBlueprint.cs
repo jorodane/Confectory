@@ -84,6 +84,9 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsPropertyGraph=>NativePropertyContracts is not null;
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? LiveReader {get;init;}
+
     public JsonObject Contracts(JsonObject graph)
     {
         var contracts=new JsonObject();
@@ -97,6 +100,10 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             foreach(var (id,source) in native.OrderBy(pair=>pair.Key,StringComparer.Ordinal))contracts[id]=source;
             return contracts;
         }
+        if(LiveReader!=null&&!VariantProof&&BlueprintTree.Nodes(graph).Any(entry=>
+            entry.Node["kind"]?.ToString()=="code"&&entry.Node["imports"] is JsonArray {Count:1} imports&&
+            imports[0]?.ToString()==FeatureBlueprint.PropertyReader))
+            contracts[FeatureBlueprint.PropertyReader]=LiveReader;
         foreach(string id in BlueprintTree.Nodes(graph).Where(entry=>entry.Node["kind"]?.ToString()=="call")
             .Select(entry=>entry.Node["feature"]!.GetValue<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {

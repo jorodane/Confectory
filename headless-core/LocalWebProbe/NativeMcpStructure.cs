@@ -36,9 +36,9 @@ internal sealed partial class TargetCollaborationProbe
                 subject=kind is "method-forward" or "method-bind" or "method-slot" or "method-module" or "method-provider"?method[1].Target.ObjectId:target.ObjectId;
                 break;
             case "script-field":{
-                if(blueprints.Find(target) is not {Parent:""} edge||journal.Contains(target)||
+                if(blueprints.Find(target) is not {} edge||journal.Contains(target)||
                     blueprints.FindScope(target.ObjectId) is not {} scope||!PinScope(role,scope)||!MayWrite(author,target)||
-                    scope.Insertion!.ReadField(value,id=>ActiveEntry(role,id)&&CallVisible(scope.Id,id))?.Read is not {} read||
+                    scope.Insertion!.ReadField(edge,value,id=>ActiveEntry(role,id)&&FieldVisible(scope.Id,id),journal)?.Read is not {} read||
                     blueprints.Plan(target,value,journal) is not [var fieldEdit]||fieldEdit.Target!=target)return null;
                 changes=[fieldEdit];targets=[BasisOf(fieldEdit)];basis=Basis(target);affected=Affected(target);
                 if(!affected.All(t=>CanReceive(role,Key(t))))return null;

@@ -1,60 +1,148 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Confectory.Core;
+using Confectory.Headless.Core;
 
-// Project a field of a confirmed by-value argument at execution time. The
-// client chooses a recipe, never a CLR member name or an implementation.
+// Choices carry only declaration identities and port keys. Generate code from
+// trusted metadata after resolving the same choice on submit and journal replay.
 internal sealed partial class BlueprintInsertion
 {
     public sealed record FieldRead(string Schema,string Shape,string Input,string InputType,
-        string Path,string Type,string[] Owners)
+        string Path,string Type,string[] Owners,string Op="field",string? ObjectId=null,string? Member=null,string? Replace=null)
     {
-        public string Label=>Schema+" · "+Input+"."+Path+" → "+Type;
-        public object Command=>new{kind="schema-field",schema=Schema,shape=Shape,input=Input,path=Path};
+        public string Label=>Schema+" · "+Input+"."+Path+(Op switch{
+            "item"=>" · 배열 원소 [index]", "length"=>" · 배열 길이", "valid"=>" · 배열 범위 확인",
+            "copy"=>" · 배열 복사 후 원소 교체", "update"=>" · 필드 변경 복사본",
+            "live"=>" · 실제 객체 "+ObjectId,"matches"=>" · 대상 확인 "+ObjectId,_=>""
+        })+(Indexed?" · index 기본 0":"")+(Replace==null?"":" · replacement 기본 "+JsonSerializer.Serialize(Initial(Replace)))+" → "+Type;
+        public object Command=>Op=="field"&&!Output?new{kind="schema-field",schema=Schema,shape=Shape,input=Input,path=Path}:
+            new{kind="schema-field",schema=Schema,shape=Shape,input=Input,path=Path,operation=Op,owner=ObjectId??""};
+        bool Output=>Input.StartsWith("node:",StringComparison.Ordinal);
+        bool Indexed=>Op is "item" or "valid" or "copy";
+        static object Initial(string type)=>type switch{"int"=>0,"bool"=>false,"string"=>"",_=>throw new InvalidDataException()};
+        internal IEnumerable<(Parameter Parameter,JsonObject Binding)> Ports()
+        {
+            string[] parts=Input.Split(':');
+            var data=Output?new JsonObject{["node"]=parts[1]}:new JsonObject{["input"]=Input};
+            if(Output&&parts.Length==3)data["output"]=parts[2];
+            yield return (new(InputType,"data"),data);
+            if(Indexed)yield return (new("int","index"),new(){["constant"]=0});
+            if(Replace!=null)yield return (new(Replace,"replacement"),new(){["constant"]=JsonSerializer.SerializeToNode(Initial(Replace))});
+        }
+        internal string Body()
+        {
+            string access="data.@"+Path.Replace(".",".@");
+            string bound="data.IsBound && data.Owner == "+JsonSerializer.Serialize(ObjectId);
+            const string check="if(data is null || (uint)index >= (uint)data.Length) throw new System.IndexOutOfRangeException(\"Array index outside the connected array\"); ";
+            return Op switch{
+                "field"=>"return "+access+";",
+                "update"=>access+" = replacement; return data;",
+                "length"=>"return data.Length;",
+                "valid"=>"return data is not null && (uint)index < (uint)data.Length;",
+                "item"=>check+"return data[index];",
+                "copy"=>check+"var copy = ("+InputType+")data.Clone(); copy[index] = replacement; return copy;",
+                "matches"=>"return "+bound+";",
+                "live"=>"if (!("+bound+")) throw new System.InvalidOperationException(\"Unbound or different selected object\"); return ("+Type+")"+
+                    FeatureBlueprint.ImportAlias(FeatureBlueprint.PropertyReader)+".Invoke(data.Target, data.Owner, "+
+                    JsonSerializer.Serialize(Member)+", "+JsonSerializer.Serialize(Shape)+");",
+                _=>throw new InvalidDataException()
+            };
+        }
     }
 
     FieldRead[]? reads;
     internal FieldRead[] FieldChoices(Func<string,bool> permit)
     {
-        if(nominal==null||PrivateStructure||observed.ScopedProviderProof)return [];
-        reads??=Discover().Take(256).ToArray();
+        if(PrivateStructure||observed.ScopedProviderProof)return [];
+        // Preserve the original admitted read order and budget on replay.
+        reads??=CallerInputs().SelectMany(i=>Discover(i.Name,i.Type)).Where(r=>r.Op=="field").Take(256)
+            .Concat(CallerInputs().SelectMany(i=>Discover(i.Name,i.Type)).Where(r=>r.Op!="field").Take(256)).ToArray();
         return reads.Where(read=>read.Owners.All(permit)).ToArray();
+    }
 
-        IEnumerable<FieldRead> Discover()
+    IEnumerable<FieldRead> Discover(string input,string type)
+    {
+        string? owner=TypeOwner(type);
+        if(type.EndsWith("[]",StringComparison.Ordinal)){
+            string element=InformationStructs.BaseType(type);
+            if(!SupportsType(element))yield break;
+            var basis=new FieldRead(owner??type,type,input,type,"Item",element,owner==null?[]:[owner],"item");
+            yield return basis;
+            yield return basis with{Op="valid",Path="HasIndex",Type="bool"};
+            yield return basis with{Op="length",Path="Length",Type="int"};
+            if(Primitive(element))yield return basis with{Op="copy",Path="WithItem",Type=type,Replace=element};
+            yield break;
+        }
+        if(nominal==null||owner==null)yield break;
+        if(InformationReferences.IsType(type)){
+            if(observed.LiveReader==null||observed.VariantProof||observed.IsPropertyGraph||observed.ScopedContextContracts!=null)yield break;
+            foreach(var group in nominal.LiveFields(owner).GroupBy(field=>field.ObjectId)){
+                var first=group.First();
+                yield return new(owner,type,input,type,"IsOwner","bool",first.Dependencies,"matches",first.ObjectId);
+                foreach(var field in group.Where(f=>SupportsType(f.Type)))
+                    yield return new(owner,field.Hash,input,type,field.Name,field.Type,field.Dependencies,"live",field.ObjectId,field.Id);
+            }
+            yield break;
+        }
+        var layout=nominal.ValueLayout(type).ToDictionary(d=>d.ClrType,StringComparer.Ordinal);
+        if(!layout.TryGetValue(type,out var root))yield break;
+        foreach(var item in Walk(root,"",[root.Id],0).Take(256)){
+            yield return item;
+            if(Primitive(item.Type))yield return item with{Op="update",Replace=item.Type,Type=type};
+        }
+
+        IEnumerable<FieldRead> Walk(InformationStructs.Definition current,string prefix,string[] ancestors,int depth)
         {
-            foreach(var input in CallerInputs().Where(input=>input.Mode==null&&input.Owner!=null)){
-                var layout=nominal.ValueLayout(input.Type).ToDictionary(d=>d.ClrType,StringComparer.Ordinal);
-                if(!layout.TryGetValue(input.Type,out var root))continue;
-                foreach(var item in Walk(root,"",[root.Id],0))yield return item;
-
-                IEnumerable<FieldRead> Walk(InformationStructs.Definition current,string prefix,string[] ancestors,int depth)
-                {
-                    foreach(var field in current.Fields){
-                        if(!SupportsType(field.Type)||field.ClrMember!="@"+field.Name||
-                            !System.Text.RegularExpressions.Regex.IsMatch(field.Name,@"\A[A-Za-z_][A-Za-z0-9_]*\z"))continue;
-                        string path=prefix+field.Name;
-                        var owners=ancestors.Append(field.Origin).Concat(TypeOwner(field.Type) is {} type?[type]:Array.Empty<string>())
-                            .Distinct(StringComparer.Ordinal).ToArray();
-                        yield return new(root.Id,root.ShapeHash,input.Name,input.Type,path,field.Type,owners);
-                        if(depth<7&&layout.TryGetValue(field.Type,out var child)&&child.Kind=="schema")
-                            foreach(var nested in Walk(child,path+".",owners,depth+1))yield return nested;
-                    }
-                }
+            foreach(var field in current.Fields){
+                if(!SupportsType(field.Type)||field.ClrMember!="@"+field.Name||
+                    !System.Text.RegularExpressions.Regex.IsMatch(field.Name,@"\A[A-Za-z_][A-Za-z0-9_]*\z"))continue;
+                string path=prefix+field.Name;
+                var owners=ancestors.Append(field.Origin).Concat(TypeOwner(field.Type) is {} typeId?[typeId]:Array.Empty<string>())
+                    .Distinct(StringComparer.Ordinal).ToArray();
+                yield return new(root.Id,root.ShapeHash,input,type,path,field.Type,owners);
+                if(depth<7&&layout.TryGetValue(field.Type,out var child)&&child.Kind=="schema")
+                    foreach(var nested in Walk(child,path+".",owners,depth+1))yield return nested;
             }
         }
+    }
+
+    // A later edge can see many producers with the same type. Resolve the
+    // immutable layout once. Endpoint visibility is still checked per request.
+    readonly Dictionary<string,FieldRead[]> outputLayouts=new(StringComparer.Ordinal);
+    internal IEnumerable<FieldRead> OutputChoices(Slot slot,SlotOutput output,Func<string,bool> permit)
+    {
+        if(PrivateStructure||observed.ScopedProviderProof||Primitive(output.Type))return [];
+        string? source=OutputSource(slot,output.Name);
+        if(source!=null&&!permit(source))return [];
+        if(!outputLayouts.TryGetValue(output.Type,out var candidates))
+            outputLayouts.Add(output.Type,candidates=Discover("",output.Type).Take(256).ToArray());
+        return candidates.Where(read=>read.Owners.All(permit)).Select(read=>read with{Input="node:"+output.Name});
+    }
+
+    internal string? OutputSource(Slot slot,string key)
+    {
+        var producer=SlotProducer(slot,key)?.Inserted;
+        return producer?.Call?["feature"]?.ToString()??producer?.KindConstant?.Read?.ObjectId;
+    }
+
+    internal IEnumerable<FieldRead> ChoicesAt(Slot slot,Func<string,bool> permit,RevisionJournal? journal=null)
+    {
+        if(slot.Parent=="")foreach(var item in FieldChoices(permit))yield return item;
+        foreach(var output in journal==null?PotentialOutputs(slot):SlotOutputs(slot,journal))
+            foreach(var item in OutputChoices(slot,output,permit))yield return item;
     }
 
     internal static bool IsFieldRead(JsonElement value)=>value.ValueKind==JsonValueKind.Object&&
         value.TryGetProperty("kind",out var kind)&&kind.ValueKind==JsonValueKind.String&&kind.GetString()=="schema-field";
 
-    internal KindValue? ReadField(JsonElement value,Func<string,bool>? permit=null)
+    internal KindValue? ReadField(Slot slot,JsonElement value,Func<string,bool>? permit=null,RevisionJournal? journal=null)
     {
-        if(!IsFieldRead(value)||!ExactKeys(value,"kind","schema","shape","input","path")||
+        if(!IsFieldRead(value)||!ExactKeys(value,"kind","schema","shape","input","path")&&
+            !ExactKeys(value,"kind","schema","shape","input","path","operation","owner")||
             value.EnumerateObject().Any(item=>item.Value.ValueKind!=JsonValueKind.String))return null;
-        var choice=FieldChoices(permit??(_=>true)).SingleOrDefault(f=>f.Input==value.GetProperty("input").GetString()&&
-            f.Schema==value.GetProperty("schema").GetString()&&f.Path==value.GetProperty("path").GetString()&&
-            f.Shape==value.GetProperty("shape").GetString());
+        var choice=ChoicesAt(slot,permit??(_=>true),journal).FirstOrDefault(f=>f.Input==value.GetProperty("input").GetString()&&
+            f.Path==value.GetProperty("path").GetString()&&JsonElement.DeepEquals(JsonSerializer.SerializeToElement(f.Command),value));
         if(choice==null)return null;
-        string body="return data.@"+choice.Path.Replace(".",".@")+";";
-        return new(choice.Schema,choice.Path,choice.Type,body,choice);
+        return new(choice.Schema,choice.Path,choice.Type,choice.Body(),choice);
     }
 }

@@ -62,8 +62,16 @@ internal sealed partial class BlueprintScopeIndex
     }
     Func<RevisionTarget,bool>? presentationTarget;
     public void AttachPresentation(Func<RevisionTarget,bool> predicate)=>presentationTarget=predicate;
+    // Restorable cells retain their nominal selection. Preserve the original
+    // identity during schema edits, but leave actual object data writable.
+    readonly HashSet<string> retainedLiveContracts=new(StringComparer.Ordinal);
     public bool PropertyChangeAllowed(RevisionTarget target)
     {
+        if(retainedLiveContracts.Contains(target.ObjectId)&&
+           (target.FieldId is SemanticDeclarationCreation.Presence or SemanticDeclarationCreation.Parent or
+            ContractAuthoring.Fields or SchemaParentCatalog.Field||
+            SemanticDeclarationCreation.IsRelation(target)&&SemanticDeclarationCreation.RelationKind(target)=="use"&&
+            retainedLiveContracts.Contains(SemanticDeclarationCreation.RelationDestination(target))))return false;
         if(presentationTarget?.Invoke(target)==true)return true;
         if(PropertySchema(target) is not null)return IsPropertyMigration(target);
         // A new local pair uses the leaf as a negotiation address only.
@@ -164,7 +172,7 @@ internal sealed partial class BlueprintScopeIndex
         NodeReviews=new(this);
         scopes=baseline.Graphs().Select(row=>
         {
-            var compound=row.Compound.Imported is { } observation?row.Compound with {Imported=observation with {CallContracts=callScopes.View(observation.Implementation,callContracts,nominal)}}:row.Compound;
+            var compound=row.Compound.Imported is { } observation?row.Compound with {Imported=observation with {CallContracts=callScopes.View(observation.Implementation,callContracts,nominal),LiveReader=nominal?.LiveReader(observation.Implementation)}}:row.Compound;
             bool readOnly=compound.Imported?.ScopedNativeProof==true||managed?.Owns(compound.ObjectId)==true&&baseline.Reconstruction?.Selection?.ManagedTopology!=true||compound.Imported?.IsPropertyGraph==true&&
                 baseline.Reconstruction?.CatalogManifests().First().Manifest.Namespace!=PackPaths.Namespace(compound.ObjectId);
             return new Scope(new(compound.ObjectId,compound.TargetCell),compound.Plain?null:compound,compound.Imported,row.Path,
@@ -726,7 +734,9 @@ internal sealed partial class BlueprintScopeIndex
                 foreach(string path in insertion.ObserveApplied(commit))Reserve(path);
         }
         foreach(var change in commit.Changes)
-            if(BlueprintInsertion.IsCallValue(change.Value)&&Find(change.Target)?.IsCall==true)
+            if(BlueprintInsertion.IsFieldRead(change.Value)&&Find(change.Target)?.KindConstant?.Read is {ObjectId:not null} read)
+                retainedLiveContracts.UnionWith(read.Owners);
+            else if(BlueprintInsertion.IsCallValue(change.Value)&&Find(change.Target)?.IsCall==true)
             {
                 string id=change.Value.GetProperty("feature").GetString()!;
                 functions?.MarkCalled(id);

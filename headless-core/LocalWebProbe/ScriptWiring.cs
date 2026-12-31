@@ -43,7 +43,11 @@ internal sealed partial class TargetCollaborationProbe
             if(value.TryGetProperty("local",out var local))related.Add(insertion.LocalLabel(local.GetString()!));
         }
         Trace(saved.Value);
-        if(b.Owner?.KindConstant?.Read is {} read){related.Add(read.Label);related.Add(read.Schema);}
+        if(b.Owner?.KindConstant?.Read is {} read){
+            if(!read.Owners.All(id=>ActiveEntry(role,id)))return null;
+            related.Add(read.Label);related.Add(read.Schema);
+            if(read.ObjectId is {} ownerId&&Describe(role,ownerId).DisplayName is {} label)related.Add(label);
+        }
         if(b.LocalId!=null||kind=="assignment"){
             var destination=b.Owner?.Set?["local"]?.ToString()??b.Name;
             related.Add(destination);
@@ -61,6 +65,18 @@ internal sealed partial class TargetCollaborationProbe
             foreach(var b in scope.Insertion!.Bindings().OrderBy(b=>b.Target.FieldId,StringComparer.Ordinal))
                 if(Pin(role,scope,b) is {} pin)yield return pin;
         }
+    }
+
+    bool FieldVisible(string graph,string id)=>roles.Values.Where(r=>r.Read.Contains(graph)).All(r=>ActiveEntry(r,id));
+    static string SourceLabel(BlueprintInsertion insertion,BlueprintInsertion.Slot slot,BlueprintInsertion.FieldRead read)=>
+        read.Input.StartsWith("node:",StringComparison.Ordinal)&&insertion.OutputSource(slot,read.Input[5..]) is {} id?id+" · ":"";
+
+    object[] ScriptOutputs(BlueprintInsertion.Slot slot)
+    {
+        var insertion=blueprints.Insertion(slot.Target)!;
+        return insertion.SlotOutputs(slot,journal).Select(output=>(object)new{output.Name,output.Type,output.Label,
+            operations=insertion.OutputChoices(slot,output,id=>FieldVisible(slot.Target.ObjectId,id))
+                .Select(r=>new{label=SourceLabel(insertion,slot,r)+r.Label,r.Command}).ToArray()}).ToArray();
     }
 
     IResult HomeScriptPins(Session session)
@@ -88,12 +104,13 @@ internal sealed partial class TargetCollaborationProbe
                             inspect=new{id=pin.Id,pinField=pin.Field,bindingRevision=journal.Revision}};
                 }
                 foreach(var scope in blueprints.Scopes.Where(scope=>PinScope(role,scope)).OrderBy(scope=>scope.Id,StringComparer.Ordinal)){
-                    var reads=scope.Insertion!.FieldChoices(id=>ActiveEntry(role,id)&&CallVisible(scope.Id,id));
-                    foreach(var read in reads.Where(read=>Match(scope.Id+" "+read.Label+" "+string.Join(" ",read.Owners)))){
-                        foreach(var slot in blueprints.Slots(scope.Id,journal).Where(slot=>slot.Parent==""&&!journal.Contains(slot.Target)&&
-                            slot.Target.FieldId.Length<=128&&MayWrite(new Session("",role),slot.Target)&&CanReceive(role,slot.Target))){
+                    foreach(var slot in blueprints.Slots(scope.Id,journal).Where(slot=>!journal.Contains(slot.Target)&&
+                        slot.Target.FieldId.Length<=128&&MayWrite(new Session("",role),slot.Target)&&CanReceive(role,slot.Target))){
+                        foreach(var read in scope.Insertion!.ChoicesAt(slot,id=>FieldVisible(scope.Id,id)&&ActiveEntry(role,id),journal)
+                            .Where(read=>Match(scope.Id+" "+read.Op+" "+SourceLabel(scope.Insertion,slot,read)+read.Label+" "+
+                                (read.ObjectId is {} obj?Describe(role,obj).DisplayName:"")+" "+string.Join(" ",read.Owners)))){
                             yield return new{id=scope.Id,field=slot.Target.FieldId,name=read.Path,read.Type,kind="schema-field",
-                                read.Label,read.Input,read.Schema,slot.From,slot.To,version=0,
+                                label=SourceLabel(scope.Insertion,slot,read)+read.Label,read.Input,read.Schema,read.Op,read.ObjectId,slot.From,slot.To,frame=slot.Parent,version=0,
                                 inspect=new{id=scope.Id,pinField=slot.Target.FieldId,bindingRevision=journal.Revision},pinValue=read.Command};
                         }
                     }
@@ -175,17 +192,18 @@ internal sealed partial class TargetCollaborationProbe
     {
         lock(gate){
             var role=McpRole();var target=new RevisionTarget(id,field);
-            if(revision==journal.Revision&&blueprints.Find(target) is {Parent:""} slot&&!journal.Contains(target)&&
+            if(revision==journal.Revision&&blueprints.Find(target) is {} slot&&!journal.Contains(target)&&
                 blueprints.FindScope(id) is {} scope&&PinScope(role,scope)&&MayWrite(new Session("",role),target)&&CanReceive(role,target)&&
                 blueprints.Available(target,journal)){
-                var reads=scope.Insertion!.FieldChoices(owner=>ActiveEntry(role,owner)&&CallVisible(id,owner));
+                var reads=scope.Insertion!.ChoicesAt(slot,owner=>FieldVisible(id,owner)&&ActiveEntry(role,owner),journal).ToArray();
                 if(reads.Length==0)throw new LocalMcpBridge.McpRefusal("pin_contract");
                 object? insert=null;
                 if(candidate is {} command){
-                    if(readOnly||NativeMcpPlan("script-field",target,command,role)==null)throw new LocalMcpBridge.McpRefusal("pin_contract");
+                    if(readOnly)throw new LocalMcpBridge.McpRefusal("read_only");
+                    if(NativeMcpPlan("script-field",target,command,role)==null)throw new LocalMcpBridge.McpRefusal("pin_contract");
                     insert=new{revision,changes=new[]{new{id,field,version=0,value=command}}};
                 }
-                return new{revision,id,field,slot.From,slot.To,options=reads.Select(r=>new{r.Label,r.Type,pinValue=r.Command}),
+                return new{revision,id,field,slot.From,slot.To,options=reads.Select(r=>new{label=SourceLabel(scope.Insertion,slot,r)+r.Label,r.Type,r.Op,r.ObjectId,pinValue=r.Command}).ToArray(),
                     canPropose=!readOnly,proposal=insert};
             }
             if(revision!=journal.Revision||CurrentPin(role,target) is not {} pin)

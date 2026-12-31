@@ -5,7 +5,7 @@ using Confectory.Headless.Legacy;
 
 // Baseline-only type metadata. Derived once from exact registered captured
 // declarations, never from browser strings or arbitrary CLR reflection.
-internal sealed class NominalTypeCatalog
+internal sealed partial class NominalTypeCatalog
 {
     public sealed record Member(string Id,string Name,int? Value,string? ClrMember);
     public sealed record Kind(string Id,string ClrType,string? ShapeHash,Member[] Members)
@@ -28,6 +28,7 @@ internal sealed class NominalTypeCatalog
         var result=new NominalTypeCatalog();
         var manifests=inputs.CatalogManifests().ToArray();
         if(manifests.Length==0)return result;
+        result.live=inputs.LiveReader();
         string project=manifests[0].Manifest.Namespace;
         result.directPacks.Add(project);
         foreach(var (manifest,path) in manifests.Skip(1))
