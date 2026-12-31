@@ -736,7 +736,7 @@ internal sealed partial class TargetCollaborationProbe
             "view-layout"=>"공동 합성 창 배치 · "+plan.Subject,
             "view-target"=>"공동 창 대상 변경 · "+plan.Subject,
             "project-view"=>"프로젝트 객체 편집창 생성 · "+plan.Subject,
-            "script-field"=>"스키마 필드 읽기 추가 · "+plan.Subject,
+            "script-field"=>"실행선에 연산 추가 · "+plan.Subject,
             "script-batch" or "script-pin"=>"시각 함수 연결 변경 · "+plan.Subject,
             "language"=>"언어 정의 선택 · 원문과 구성 함께 저장",
             "composition-batch"=>"공개 서명 유지 · 본문 선택 · "+plan.Subject,

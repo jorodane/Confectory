@@ -24,12 +24,15 @@ internal static class DeclaredBlueprintFixture
         const string schema=ns+"::Infoa",actor=ns+"::Actor";
         files["infoa.celem"]=$"schema {schema} {{ field Count single general int; }}";
         files["actor.celem"]=$"object {actor} {{ use schema {schema}; data Count = 999; }}";
+        const string hub=ns+"::Hub",party=ns+"::Party";
+        files["hub.celem"]=$"schema {hub} {{ field Leader single reference {schema}; field Members multiple reference {schema}; }}";
+        files["party.celem"]=$"object {party} {{ use schema {hub}; }}";
         string root=Path.Combine(PackPaths.Resolve(Path.GetTempPath()),"live-choices-"+Guid.NewGuid().ToString("N"));
         var stats=new BuildStatistics();
         var registry=new Registry(Path.Combine(root,"project.cproj"),new Documents("",stats,path=>Encoding.UTF8.GetBytes(
             Path.GetFileName(path)=="project.cproj"?"""
                 project Integrated.App version "1" {
-                  standalone true; element Actor object "actor.celem"; element Infoa schema "infoa.celem";
+                  standalone true; element Party object "party.celem"; element Hub schema "hub.celem"; element Actor object "actor.celem"; element Infoa schema "infoa.celem";
                 }
                 """:files[Path.GetFileName(path)])),stats);
         var owner=RuntimeObjectContracts.Describe(registry,actor);
@@ -37,6 +40,11 @@ internal static class DeclaredBlueprintFixture
         files["spawn.csbody"]=$$"""
             var actor=calls.Create.Invoke({{JsonSerializer.Serialize(owner.ToJsonString())}},new string[]{"Integrated.App::Infoa/field:Count"},new object[]{37});
             return {{InformationReferences.Type(schema)}}.Bind(actor,{{JsonSerializer.Serialize(reference.ToJsonString())}});
+            """;
+        files["wrap.csbody"]=$$"""
+            var party=calls.Create.Invoke({{JsonSerializer.Serialize(RuntimeObjectContracts.Describe(registry,party).ToJsonString())}},
+                new string[]{"Integrated.App::Hub/field:Leader","Integrated.App::Hub/field:Members"},new object[]{hero.Target,new object[]{hero.Target} });
+            return {{InformationReferences.Type(hub)}}.Bind(party,{{JsonSerializer.Serialize(RuntimeObjectContracts.DescribeReference(registry,hub).ToJsonString())}});
             """;
         Console.WriteLine(JsonSerializer.Serialize(files));
     }

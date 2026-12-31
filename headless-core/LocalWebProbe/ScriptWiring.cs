@@ -43,6 +43,10 @@ internal sealed partial class TargetCollaborationProbe
             if(value.TryGetProperty("local",out var local))related.Add(insertion.LocalLabel(local.GetString()!));
         }
         Trace(saved.Value);
+        if(b.Owner?.Call?["iteration"]!=null){
+            related.Add("repeat");related.Add("반복");
+            related.Add(b.Owner.Call["intent"]!.ToString());
+        }
         if(b.Owner?.KindConstant?.Read is {} read){
             if(!read.Owners.All(id=>ActiveEntry(role,id)))return null;
             related.Add(read.Label);related.Add(read.Schema);
@@ -67,7 +71,7 @@ internal sealed partial class TargetCollaborationProbe
         }
     }
 
-    bool FieldVisible(string graph,string id)=>roles.Values.Where(r=>r.Read.Contains(graph)).All(r=>ActiveEntry(r,id));
+    bool FieldVisible(string graph,string id)=>!blueprints.CapturedReturns.IsChangedFeature(id)&&roles.Values.Where(r=>r.Read.Contains(graph)).All(r=>ActiveEntry(r,id));
     static string SourceLabel(BlueprintInsertion insertion,BlueprintInsertion.Slot slot,BlueprintInsertion.FieldRead read)=>
         read.Input.StartsWith("node:",StringComparison.Ordinal)&&insertion.OutputSource(slot,read.Input[5..]) is {} id?id+" · ":"";
 
@@ -76,7 +80,7 @@ internal sealed partial class TargetCollaborationProbe
         var insertion=blueprints.Insertion(slot.Target)!;
         return insertion.SlotOutputs(slot,journal).Select(output=>(object)new{output.Name,output.Type,output.Label,
             operations=insertion.OutputChoices(slot,output,id=>FieldVisible(slot.Target.ObjectId,id))
-                .Select(r=>new{label=SourceLabel(insertion,slot,r)+r.Label,r.Command}).ToArray()}).ToArray();
+                .Select(r=>new{label=SourceLabel(insertion,slot,r)+r.Label,r.InputType,r.Command}).ToArray()}).ToArray();
     }
 
     IResult HomeScriptPins(Session session)

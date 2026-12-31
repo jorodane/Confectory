@@ -7078,23 +7078,46 @@ function setCallBindingOptions(field,arg,binding,value,preserve=null){
   if(selected)binding.value=selected;
   value.hidden=binding.value!=='constant';
 }
+function describeOperation(form){
+  const selected=form.fieldRead.selectedOptions[0],value=selected?.value;
+  const command=value?JSON.parse(value):null;
+  let summary='';
+  if(selected?.disabled)summary='선택한 연결이 현재 실행 경로에서 유효하지 않습니다.';
+  else if(command?.operation==='repeat'){
+    const [arg,seed]=command.path.split('/');
+    const count=selected.dataset.originType==='int';
+    summary=(count?'횟수 0–255 · 0부터 시작하는 순번':'배열 최대 128개 · 현재 항목')+' → '+arg+
+      ' (본문 안에서만 사용)\n'+shortName(command.schema)+' 호출마다 '+
+      (seed?'결과를 '+seed+'에 전달합니다. 0회면 시작값을 유지합니다.':'결과를 버립니다.')+
+      '\n반복이 끝나면 다음 셀로 이동합니다. 저장 후 원본과 시작값을 입력 핀에서 연결하세요.';
+  }else if(command?.operation==='write'){
+    summary=shortName(command.owner)+'.'+command.path+' · 실행 인스턴스에만 적용됩니다. 저장 후 replacement에 새 값을 연결하고 enabled를 켜세요. 기본값은 꺼짐입니다.';
+  }else if(command?.operation==='follow'){
+    summary=shortName(command.owner)+'.'+command.path+' · 실행 시 실제 참조의 타입과 대상이 선택과 일치해야 합니다.';
+  }
+  form.readHint.textContent=summary;form.readHint.hidden=!summary;
+}
 function populateReads(form,catalog){
   const select=form.fieldRead,previous=select.value;
   const words=form.readSearch.value.trim().toLowerCase().split(/\s+/);
-  const options=[...(form.callInput?catalog||[]:[]),...form.slotOutputs.flatMap(o=>o.operations||[])];
+  const options=[...(catalog||[]).filter(c=>form.callInput||c.input==="$count"),...form.slotOutputs.flatMap(o=>o.operations||[])];
   const mode=[...form.mode.options].find(o=>o.value==='schema-field');
   if(mode)mode.disabled=!options.length&&!previous;
   select.replaceChildren(new Option('읽을 필드 또는 연산 선택',''));
   for(const item of options){
     const name=item.label+(item.command.owner?' · '+(catalogEntries.get(item.command.owner)?.displayName||shortName(item.command.owner)):'');
     const key=JSON.stringify(item.command);
-    if(key===previous||words.every(word=>name.toLowerCase().includes(word)))select.append(new Option(name,key));
+    if(key===previous||words.every(word=>name.toLowerCase().includes(word))){
+      const option=new Option(name,key);
+      if(item.inputType)option.dataset.originType=item.inputType;
+      select.append(option);
+    }
   }
   if(previous&&![...select.options].some(o=>o.value===previous)){
     const unavailable=new Option('이전 연결 사용 불가 · 선언과 실행 순서를 확인하세요',previous);
     unavailable.disabled=true;select.append(unavailable);
   }
-  select.value=previous;
+  select.value=previous;describeOperation(form);
 }
 function refreshSlotOutputs(field,outputs){
   const form=field.compoundForm;if(!form)return;
@@ -7285,8 +7308,8 @@ function syncCompoundForm(field){
     if(!form.callPanel.isConnected)form.holder.append(form.callPanel);
     syncCallForm(field);
   }else form.callPanel.remove();
-  if(form.mode.value==='schema-field')form.holder.append(form.readSearch,form.fieldRead);
-  else {form.readSearch.remove();form.fieldRead.remove()}
+  if(form.mode.value==='schema-field'){form.holder.append(form.readSearch,form.fieldRead,form.readHint);describeOperation(form)}
+  else {form.readSearch.remove();form.fieldRead.remove();form.readHint.remove()}
   if(form.mode.value==='kind-value'){
     if(!form.kindPanel.isConnected)form.holder.append(form.kindPanel);
     syncKindForm(field);
@@ -8964,11 +8987,14 @@ function addField(row,name,saved){
       const callOption=new Option('함수 호출 셀','call');callOption.disabled=!row.callCatalog.length;mode.append(callOption);
     }
     const fieldRead=document.createElement('select');fieldRead.dataset.part='schema-field';
-    fieldRead.setAttribute('aria-label','필드 및 배열 연산 선택');
+    fieldRead.setAttribute('aria-label','필드·참조·반복 연산 선택');
     const readSearch=document.createElement('input');readSearch.type='search';readSearch.dataset.part='field-search';
-    readSearch.placeholder='필드 · 배열 · 대상 객체 검색';readSearch.setAttribute('aria-label',readSearch.placeholder);
+    readSearch.placeholder='필드 · 대상 객체 · 반복 함수 검색';readSearch.setAttribute('aria-label',readSearch.placeholder);
+    const readHint=document.createElement('small');readHint.dataset.part='operation-help';
+    readHint.setAttribute('role','status');readHint.style.whiteSpace='pre-line';
+    fieldRead.addEventListener('input',()=>describeOperation(compoundForm));
     readSearch.oninput=()=>populateReads(compoundForm,row.fieldCatalog);
-    mode.append(new Option('스키마 필드 · 배열 · 객체 참조','schema-field'));
+    mode.append(new Option('필드 · 배열 · 실행 객체 · 반복 호출','schema-field'));
     if(row.kindCatalog.length)mode.append(new Option('Kind 멤버 값 셀','kind-value'));
     label.insertBefore(mode,input);
     const second=document.createElement('textarea');second.dataset.part='compound-second';second.rows=5;second.style.width='100%';
@@ -8993,7 +9019,7 @@ function addField(row,name,saved){
     const setLocal=document.createElement('select');setLocal.dataset.part='set-local';setLocal.setAttribute('aria-label','저장할 변수');
     const setBinding=document.createElement('select');setBinding.dataset.setBinding='';setBinding.setAttribute('aria-label','저장할 값');
     setLabel.append(heading,setLocal,setBinding,setHint);
-    compoundForm={mode,fieldRead,readSearch,second,secondLabel,third,thirdLabel,setLabel,setLocal,setBinding,setHint,holder:label,callPanel,callee,returns,args,forward,forwardLabel,callInput:saved.callInput,bindings:[],callChoice:null,
+    compoundForm={mode,fieldRead,readSearch,readHint,second,secondLabel,third,thirdLabel,setLabel,setLocal,setBinding,setHint,holder:label,callPanel,callee,returns,args,forward,forwardLabel,callInput:saved.callInput,bindings:[],callChoice:null,
       slotOutputs:saved.slotOutputs||[],kindPanel,kindDefinition,kindMember,loadedKind:null};
     populateReads(compoundForm,row.fieldCatalog);
   }
@@ -10721,14 +10747,23 @@ function renderOutputChecks(row,report,list,visit,selected){
 }
 // Read direct input bindings from the admitted projection only. A local ID
 // belongs to its immediate graph, even if a sibling uses the same ID.
+function blueprintArguments(node){
+  const args=node.signature?.args||[],spec=node.iteration;
+  if(!spec)return args;
+  return [spec.items?{name:'$items',type:spec.itemType+'[]'}:{name:'$count',type:'int'},...args];
+}
+function blueprintArgumentValue(node,name){
+  return node.iteration&&name.startsWith('$')?node.iteration[name.slice(1)]:node.arguments?.[name];
+}
 function directSourcePort(node,arg){
-  const value=node.arguments?.[arg.name];
+  const value=blueprintArgumentValue(node,arg.name);
   if(arg.mode==='out'||typeof value?.node!=='string'||!value.node||value.node.includes('/')||
      Object.keys(value).some(k=>k!=='node'&&k!=='output'))return null;
   const port=Object.hasOwn(value,'output')?value.output:'return';
   return typeof port==='string'&&port?{id:value.node,port}:null;
 }
 function blueprintOutputs(node){
+  if(node.iteration&&!node.iteration.carry)return [];
   const args=node.signature?.args||[],returns=node.signature?.return;
   return [...(returns&&returns!=='void'?[{name:'return',type:returns}]:[]),...args.filter(arg=>arg.mode==='out'),
     ...(node.kind==='set'&&node.outputLocal&&args[0]?[{name:'stored',type:args[0].type}]:[])];
@@ -10745,9 +10780,9 @@ function directInputUses(graph,{sourceCell,sourcePort}){
   if(!producer)throw Error();
   const uses=[];
   for(const node of flow.nodes){
-    for(const arg of node.signature?.args||[]){
+    for(const arg of blueprintArguments(node)){
       if(arg.mode==='out')continue;
-      visitInputs(node.arguments?.[arg.name],leaf=>{
+      visitInputs(blueprintArgumentValue(node,arg.name),leaf=>{
         if(leaf.node===id&&(leaf.output||'return')===sourcePort)uses.push({key:[...path,node.id].join('/'),port:arg.name});
       });
     }
@@ -14552,7 +14587,8 @@ function renderBlueprint(row,force=false){
       }
       const selected=presentation.selected===key;item.box.dataset.selected=String(selected);item.select.setAttribute('aria-pressed',String(selected));
       item.kindLabel.textContent=kind===name?'':kind;
-      const args=node.signature?.args||[],labels=callPinPresentation(node);
+      if(node.iteration)item.kindLabel.textContent=node.iteration.items?'배열 반복':'횟수 반복';
+      const args=blueprintArguments(node),labels=callPinPresentation(node);
       if(!item.inputs){
         item.inputs=document.createElement('span');item.outputs=document.createElement('span');
         item.inputs.className='blueprint-inputs';item.outputs.className='blueprint-outputs';
@@ -14569,6 +14605,12 @@ function renderBlueprint(row,force=false){
           item.inputPins.set(arg.name,pin);
         }
         pin.textContent=(labels?.names.get(arg.name)||arg.name)+' : '+arg.type;
+        if(node.iteration){
+          const source=blueprintArgumentValue(node,arg.name);
+          const label=arg.name==='$items'?'배열':arg.name==='$count'?'횟수':source?.item?'현재 항목 → '+arg.name:
+            source?.index?'순번 i → '+arg.name:node.iteration.carry===arg.name?'시작값 → '+arg.name:arg.name;
+          pin.textContent=label+' · '+arg.type;
+        }
         // Preserve the binding editor on the pin. Offer navigation separately,
         // and only for an exact, visible output in this graph.
         let line=item.inputRows.get(arg.name);
@@ -14599,7 +14641,7 @@ function renderBlueprint(row,force=false){
         }else if(node.kind==='call'&&!interactive){
           // A confirmed imported graph may have no independently writable
           // argument target. Show only the binding already in this projection.
-          const value=node.arguments?.[arg.name];
+          const value=blueprintArgumentValue(node,arg.name);
           if(value&&(Object.hasOwn(value,'constant')||value.input||value.node)){
             const label=document.createElement('small');
             label.dataset.confirmedInput=arg.name;

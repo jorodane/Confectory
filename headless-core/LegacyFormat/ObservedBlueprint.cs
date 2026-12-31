@@ -86,6 +86,8 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string? LiveReader {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? LiveSetter {get;init;}
 
     public JsonObject Contracts(JsonObject graph)
     {
@@ -104,6 +106,10 @@ internal sealed record ObservedBlueprint(string Implementation, string Cell,
             entry.Node["kind"]?.ToString()=="code"&&entry.Node["imports"] is JsonArray {Count:1} imports&&
             imports[0]?.ToString()==FeatureBlueprint.PropertyReader))
             contracts[FeatureBlueprint.PropertyReader]=LiveReader;
+        if(LiveSetter!=null&&!VariantProof&&BlueprintTree.Nodes(graph).Any(entry=>
+            entry.Node["kind"]?.ToString()=="code"&&entry.Node["imports"] is JsonArray {Count:1} imports&&
+            imports[0]?.ToString()==FeatureBlueprint.PropertySetter))
+            contracts[FeatureBlueprint.PropertySetter]=LiveSetter;
         foreach(string id in BlueprintTree.Nodes(graph).Where(entry=>entry.Node["kind"]?.ToString()=="call")
             .Select(entry=>entry.Node["feature"]!.GetValue<string>()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {

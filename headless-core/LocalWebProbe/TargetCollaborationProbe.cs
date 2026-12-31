@@ -2823,7 +2823,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         var saved=insertion.BindingValue(binding,journal);
         return new {field=binding.Target.FieldId,saved.Version,saved.Value,type=BlueprintInsertion.BindingType,canWrite,
             bindingExport=binding.Target.FieldId.StartsWith("$output-binding:",StringComparison.Ordinal)?binding.ValueNode:null,
-            bindingExpression=BlueprintInsertion.SupportsExpression(binding),bindingType=binding.ValueType,bindingName=binding.Name,bindingOwner=binding.Owner?.Key??(binding.ArgumentPort is null?null:binding.ValueNode),caption=binding.ArgumentPort is not null?binding.ValueNode+" · "+binding.Name:binding.LocalId is not null?(binding.Alias?"별칭 원본 · ":"로컬 초기값 · ")+binding.Name:
+            bindingExpression=BlueprintInsertion.SupportsExpression(binding),bindingType=binding.ValueType,bindingName=binding.Name,bindingOwner=binding.Owner?.Key??(binding.ArgumentPort is null?null:binding.ValueNode),caption=binding.Mode=="iteration"?binding.Owner!.Key+(binding.Name=="$items"?" · 반복 배열 (최대 128개)":" · 반복 횟수 (0–255)"):
+                binding.Owner?.Call?["iteration"]?["carry"]?.ToString()==binding.Name?binding.Owner.Key+" · 누적 시작값 "+binding.Name:
+                binding.Owner?.KindConstant?.Read?.Op=="write"?binding.Owner.Key+" · 실행 객체 "+(binding.Name switch{"enabled"=>"변경 허용","replacement"=>"새 값",_=>"참조"}):
+                binding.ArgumentPort is not null?binding.ValueNode+" · "+binding.Name:binding.LocalId is not null?(binding.Alias?"별칭 원본 · ":"로컬 초기값 · ")+binding.Name:
                 binding.Target.FieldId.StartsWith("$set-binding:",StringComparison.Ordinal)?"로컬 설정 · "+binding.Name:binding.Owner is null?"함수 출력 · "+binding.Name:(binding.Owner.Local!=null?"호출 입력":binding.Owner.Key)+" · "+binding.Name,
             options=insertion.BindingOptions(binding,journal),guards=insertion.BindingGuards(binding).Select(item=>item.FieldId).ToArray(),
             related=Related(binding.Target).Select(item=>item.FieldId).ToArray()};

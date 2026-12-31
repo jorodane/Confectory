@@ -172,7 +172,7 @@ internal sealed partial class BlueprintScopeIndex
         NodeReviews=new(this);
         scopes=baseline.Graphs().Select(row=>
         {
-            var compound=row.Compound.Imported is { } observation?row.Compound with {Imported=observation with {CallContracts=callScopes.View(observation.Implementation,callContracts,nominal),LiveReader=nominal?.LiveReader(observation.Implementation)}}:row.Compound;
+            var compound=row.Compound.Imported is { } observation?row.Compound with {Imported=observation with {CallContracts=callScopes.View(observation.Implementation,callContracts,nominal),LiveReader=nominal?.LiveReader(observation.Implementation),LiveSetter=nominal?.LiveSetter(observation.Implementation)}}:row.Compound;
             bool readOnly=compound.Imported?.ScopedNativeProof==true||managed?.Owns(compound.ObjectId)==true&&baseline.Reconstruction?.Selection?.ManagedTopology!=true||compound.Imported?.IsPropertyGraph==true&&
                 baseline.Reconstruction?.CatalogManifests().First().Manifest.Namespace!=PackPaths.Namespace(compound.ObjectId);
             return new Scope(new(compound.ObjectId,compound.TargetCell),compound.Plain?null:compound,compound.Imported,row.Path,
@@ -736,6 +736,8 @@ internal sealed partial class BlueprintScopeIndex
         foreach(var change in commit.Changes)
             if(BlueprintInsertion.IsFieldRead(change.Value)&&Find(change.Target)?.KindConstant?.Read is {ObjectId:not null} read)
                 retainedLiveContracts.UnionWith(read.Owners);
+            else if(BlueprintInsertion.IsFieldRead(change.Value)&&Find(change.Target)?.Call is {} body&&body["iteration"]!=null)
+                functions?.MarkCalled(body["feature"]!.ToString());
             else if(BlueprintInsertion.IsCallValue(change.Value)&&Find(change.Target)?.IsCall==true)
             {
                 string id=change.Value.GetProperty("feature").GetString()!;

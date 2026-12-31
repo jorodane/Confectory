@@ -88,7 +88,12 @@ sealed partial class Scenarios
             var row=result["matches"]!.AsArray().FirstOrDefault(r=>r!["op"]?.ToString()==op&&r["to"].S()=="exit:return"&&r["frame"].S()=="")
                 ??throw new InvalidOperationException("Missing "+op+" "+input+"."+path+" "+result.ToJsonString()[..Math.Min(650,result.ToJsonString().Length)]);
             string pinField=row["field"].S();
-            if(op=="live"){
+            if(op=="follow"){
+                var wrong=row["pinValue"]!.DeepClone();wrong["path"]="Leader → Integrated.App::Foreign";
+                var refused=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField,bindingRevision=revision,pinValue=wrong},true);
+                That(refused["code"].S()=="pin_contract","Forged reference endpoint accepted");
+            }
+            if(op is "live" or "write"){
                 That(row["objectId"].S()=="Integrated.App::Actor"&&!result.ToJsonString().Contains("Integrated.App::Foreign"),"Foreign schema owner offered");
                 var wrong=row["pinValue"]!.DeepClone();wrong["owner"]="Integrated.App::Foreign";
                 var refused=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField,bindingRevision=revision,pinValue=wrong},true);
@@ -171,15 +176,78 @@ sealed partial class Scenarios
         await p.Fill(Part("[data-arg-binding=n]"),"node:"+picked);
         await p.Click(In(Page.State(graph,site)+".save"));await p.Wait(model+".info.revision===17");
         Console.WriteLine("OP branch insertion from Roll result, sibling arm refused");
+        string inspect=(await p.Eval(In(Page.State(graph,site)+".callKey"))).S().Split('/').Last();
+        async Task<string> Repeat(string slot,string search,int revision){
+            site=slot;
+            await p.Fill(Part("[data-part=insert-kind]"),"schema-field");
+            await p.Fill(Part("[data-part=field-search]"),search);
+            var options=Part("[data-part=schema-field]");
+            await p.Wait(options+".options.length===2");
+            await p.Fill(options,(await p.Eval(options+".options[1].value")).S());
+            await p.Capture(Path.Combine(tools.Evidence,"repeat-"+revision+".png"));
+            await FlowPointer(p,In(Page.State(graph,site)+".save"),"owner repeated invocation");
+            await p.Wait(model+".info.revision==="+revision);
+            return (await p.Eval(In(Page.State(graph,site)+".callKey"))).S();
+        }
+        string counter=await Repeat(After(inspect),"Fold $count.part 시작값 total",18);
+        foreach(var invalid in new[]{-1,256}){
+            var refusal=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField="arg:"+counter+":$count",
+                bindingRevision=18,pinValue=new{constant=invalid}},true);
+            That(refusal["code"].S()=="pin_literal","Invalid iteration bound accepted "+refusal);
+        }
+        async Task<JsonNode> Pin(string cell,string name,object pinValue,int revision){
+            var preview=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField="arg:"+cell+":"+name,bindingRevision=revision,pinValue});
+            return preview["proposal"]!["changes"]![0]!;
+        }
+        await Review(18,new[]{await Pin(counter,"$count",new{constant=3},18)});
+        Console.WriteLine("ITER nested count, bounds refused");
+        string fold=await Repeat("insert:"+branch+":exit:return","Fold node:"+copy+".part 시작값 total",20);
+        string team=await Read("Team",20);
+        string leader=await Operation("node:"+team,"Leader","follow",21);
+        string write=await Operation("node:"+leader,"Count","write",22);
+        await Review(23,new[]{await Pin(write,"enabled",new{constant=true},23),await Pin(write,"replacement",new{node=fold},23)});
+        That(Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,"Partial write activation");
+        string actual=await Operation("node:"+reference,"Count","live",24);
+        site="insert:"+actual+":exit:return";
+        await p.Fill(Part("[data-part=insert-kind]"),"call");
+        await p.Fill(Part("[data-part=call-feature]"),"Integrated.App::Inspectroll");
+        await p.Fill(Part("[data-arg-binding=n]"),"node:"+actual);
+        await p.Click(In(Page.State(graph,site)+".save"));await p.Wait(model+".info.revision===26");
+        Console.WriteLine("ITER write through Team.Leader, read back through Ref");
+        string members=await Operation("node:"+team,"Members","follow",26);
+        string member=await Operation("node:"+members,"Item","item",27);
+        string throughArray=await Operation("node:"+member,"Count","live",28);
+        site="insert:"+throughArray+":exit:return";
+        await p.Fill(Part("[data-part=insert-kind]"),"call");
+        await p.Fill(Part("[data-part=call-feature]"),"Integrated.App::Inspectroll");
+        await p.Fill(Part("[data-arg-binding=n]"),"node:"+throughArray);
+        await p.Click(In(Page.State(graph,site)+".save"));await p.Wait(model+".info.revision===30");
+        string presence=Page.State(graph,"cell:presence:"+branch);
+        foreach(bool restore in new[]{false,true}){
+            await p.Fill(In(presence+".input"),restore?"true":"false");
+            await p.Click(In(presence+".save"));
+            await p.Wait(model+".info.revision==="+(restore?32:31));
+            var pin=await client.Tool("workspace_inspect",new{scopeId,projectId,id=graph,pinField="arg:"+counter+":$count",
+                bindingRevision=restore?32:31},!restore);
+            if(!restore)That(pin["code"].S()=="pin_stale","Archived repeat still visible");
+            else That((await p.Eval(In(Page.State(graph,"arg:"+counter+":$count")+".saved.value.constant")))!.GetValue<int>()==3,
+                "Lost repetition source on group Undo");
+        }
+        Console.WriteLine("ITER compound removal hid repeated call; Undo restored count=3");
         await p.Fill(Q("#run-target"),"portable");await p.Click(Q("#run"));
         string pending=model+".jobs.find(j=>j.state==='awaiting-approval')";
         await p.Wait(pending,120);var job=(await p.Eval(pending+".id")).S();var approvalData=await host.Review(job);
-        That(approvalData["revision"].I()==17,"Wrong nominal revision");
+        That(approvalData["revision"].I()==32,"Wrong nominal revision");
         await host.Command("approve "+job+" "+approvalData["approval"].S());
         await p.Wait(model+".jobs.find(j=>j.id==="+J(job)+")?.state==='completed'",180);
         await p.Wait("jobLogs.get("+J(job)+")?.includes('nominal=12:False:True:True')");
         await p.Wait("jobLogs.get("+J(job)+")?.includes('game=37:9:9:11:4')");
         await p.Wait("jobLogs.get("+J(job)+")?.includes('picked=23')&&!jobLogs.get("+J(job)+").includes('roll=70')");
+        foreach(var expected in new[]{"fold=0:0","fold=1:0","fold=2:1","fold=2:0","fold=9:2","picked=11"})
+            await p.Wait("jobLogs.get("+J(job)+")?.includes("+J(expected)+")");
+        await p.Wait("jobLogs.get("+J(job)+")?.split('picked=11').length===3");
+        Console.WriteLine("ITER original and Team.Members[0] both read 11");
+        Console.WriteLine("ITER i=0,1,2; [2,9] → 11; original instance after linked write=11");
         Console.WriteLine("OP live=37, item=9, copy[1]=9, child=11, original[1]=4");
         Console.WriteLine("SCHEMA Home portable Run received approved inputs, nominal=12:False:True:True");
     }
@@ -211,16 +279,21 @@ sealed partial class Scenarios
         Directory.CreateDirectory(Path.Combine(source,"model"));
         foreach(var file in pack.Where(f=>f.Key.StartsWith("model/",StringComparison.Ordinal)))
             HostTools.WriteFixture(Path.Combine(source,file.Key),Convert.FromBase64String(file.Value.S()));
+        string hub=Clr(app+"Hub","Reference");
+        Write("wrap.celem",$"function {app}Wrap ({refA} hero) -> {hub} {{ provide {app}Wrap with {app}WrapBody; }}");
+        Write("wrap-body.celem",$"implementation {app}WrapBody for {app}Wrap ({refA} hero) -> {hub} {{ import Confectory.ObjectModel::Create as Create (string, string[], object[]) -> object; body common \"wrap.csbody\"; }}");
         Write("foreign.celem",$"object {app}Foreign {{ use schema {infoB}; data Count = 888; }}");
         Write("spawn.celem",$"function {app}Spawn () -> {refA} {{ provide {app}Spawn with {app}SpawnBody; }}");
         Write("spawn-body.celem",$"implementation {app}SpawnBody for {app}Spawn () -> {refA} {{ import Confectory.ObjectModel::Create as Create (string, string[], object[]) -> object; body common \"spawn.csbody\"; }}");
         Append("project.cproj","""
             registry Confectory.ObjectModel "model/pack.cpack"; dependency Confectory.ObjectModel version "0.1.0";
+            element Party object "party.celem"; element Hub schema "hub.celem";
+            element Wrap function "wrap.celem"; element WrapBody implementation "wrap-body.celem";
             element Actor object "actor.celem"; element Foreign object "foreign.celem";
             element Spawn function "spawn.celem"; element SpawnBody implementation "spawn-body.celem";
             """);
         Write("infob.celem",$"schema {infoB} {{ field Count single general int; }}");
-        Write("payload.celem",$"schema {app}Payload {{ field Values multiple general int; field Child single compound {infoA}; field Choice single enum {local}; field Ref single reference {infoA}; }}");
+        Write("payload.celem",$"schema {app}Payload {{ field Values multiple general int; field Child single compound {infoA}; field Choice single enum {local}; field Ref single reference {infoA}; field Team single reference {app}Hub; }}");
         Append("project.cproj","element Payload schema \"payload.celem\";");
         Write("rules.celem",$"module {module} {{ require {score} ({kindA}, {kindB}) -> int; }}");
         string scoreSig=$"({kindA} a, {kindB} b) -> int",probeSig=$"({refA} first, {refB} second, {valA} value, {mod} rules) -> bool";
@@ -235,6 +308,7 @@ sealed partial class Scenarios
         foreach(var definition in new[]{
             (Name:"Passref",Signature:$"({refA} first) -> {refA}",Body:"return first;"),
             (Name:"Roll",Signature:"(int n) -> int[]",Body:"Console.WriteLine(\"roll=\"+n); return new int[]{n+3,n+5};"),
+            (Name:"Fold",Signature:"(int part, int total) -> int",Body:"Console.WriteLine(\"fold=\"+part+\":\"+total); return part+total;"),
             (Name:"Inspectroll",Signature:"(int n) -> int",Body:"Console.WriteLine(\"picked=\"+n); return n;"),
             (Name:"Report",Signature:$"(int count, int item, int[] values, {payload} updated) -> int",Body:"Console.WriteLine(\"game=\"+count+\":\"+item+\":\"+values[1]+\":\"+updated.Child.Count+\":\"+updated.Values[1]); return item;"),
             (Name:"Sumitems",Signature:"(int[] items) -> int",Body:"int total=0; foreach(var number in items)total+=number; Console.WriteLine(\"sum=\"+total); return total;"),
@@ -256,7 +330,7 @@ sealed partial class Scenarios
             element Typeprobe function "typeprobe.celem"; element TypeprobeBody implementation "typeprobe-body.celem";
             always Integrated.App::Zstate;
             """);
-        Append("start-body.celem",$"import {app}Spawn as Spawn () -> {refA}; import {score} as Score ({kindA}, {kindB}) -> int; import {typeprobe} as Typeprobe ({refA}, {refB}, {valA}, {mod}) -> bool; import {app}Relay as Relay ({kindA}, {kindTwin}, {refA}, {refB}, {mod}, {payload}) -> {kindA};");
+        Append("start-body.celem",$"import {app}Wrap as Wrap ({refA}) -> {hub}; import {app}Spawn as Spawn () -> {refA}; import {score} as Score ({kindA}, {kindB}) -> int; import {typeprobe} as Typeprobe ({refA}, {refB}, {valA}, {mod}) -> bool; import {app}Relay as Relay ({kindA}, {kindTwin}, {refA}, {refB}, {mod}, {payload}) -> {kindA};");
         Write("start.csbody",$$"""
             string a="", b="";
             var assembly=System.Reflection.Assembly.GetEntryAssembly()!;
@@ -270,7 +344,8 @@ sealed partial class Scenarios
             }
             Console.WriteLine("kind="+a+","+b+":"+calls.Score.Invoke({{kindA}}Ids.FromId(a),{{kindB}}Ids.FromId(b)));
             Console.WriteLine("types="+calls.Typeprobe.Invoke(default({{refA}}),default({{refB}}),default({{valA}}),null!));
-            Console.WriteLine("relay="+(int)calls.Relay.Invoke({{kindA}}Ids.FromId("ready"),{{kindTwin}}Ids.FromId("ready"),default({{refA}}),default({{refB}}),null!,new {{payload}} { Ref=calls.Spawn.Invoke(), Values=new int[]{2,4}, Child=new {{valA}} { Count=7 } }));
+            var hero=calls.Spawn.Invoke();
+            Console.WriteLine("relay="+(int)calls.Relay.Invoke({{kindA}}Ids.FromId("ready"),{{kindTwin}}Ids.FromId("ready"),default({{refA}}),default({{refB}}),null!,new {{payload}} { Ref=hero, Team=calls.Wrap.Invoke(hero), Values=new int[]{2,4}, Child=new {{valA}} { Count=7 } }));
             return 0;
             """);
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
@@ -375,7 +450,7 @@ sealed partial class Scenarios
             var output=receipt["stdout"].S();
             That(output.Contains("sum=6",StringComparison.Ordinal)&&output.Contains("kind=done,done:40",StringComparison.Ordinal)&&output.Contains("types=True",StringComparison.Ordinal)&&output.Contains("nominal=23:False:True:True",StringComparison.Ordinal)&&output.Contains("relay=23",StringComparison.Ordinal),"Native enum/ref/module actual CLR result: "+output);
             Same(offline,original);
-            pass("nominal enum member identity, distinct information structs and module interface, disjoint edits and wrong same-shape binding/member refusals, typed Kind/ref/module chain and return replay, actual CLR Build/Run");
+            pass("scoped iteration, count bounds, live instance write and single/array reference checks, group Undo, nominal enum member identity, distinct information structs and module interface, disjoint edits and wrong same-shape binding/member refusals, typed Kind/ref/module chain and return replay, actual CLR Build/Run");
         }
         finally{DeleteBuild(receipt,tools.BuildTemp);}
     }

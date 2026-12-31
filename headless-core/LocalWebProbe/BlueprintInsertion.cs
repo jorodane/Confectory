@@ -713,7 +713,8 @@ internal sealed partial class BlueprintInsertion
                 var arguments=new JsonObject();
                 foreach(var port in ports)arguments.Add(port.Parameter.Name,port.Binding);
                 node["arguments"]=arguments;
-                if(read.Op=="live")node["imports"]=new JsonArray(FeatureBlueprint.PropertyReader);
+                if(read.Op=="write")node["imports"]=new JsonArray(FeatureBlueprint.PropertySetter);
+                if(read.Op is "live" or "follow")node["imports"]=new JsonArray(FeatureBlueprint.PropertyReader);
             }else{
                 node["intent"]="Kind member "+kind.Id;
                 node["signature"]=FeatureBlueprint.SignatureDocument(new([],kind.ClrType));
@@ -884,7 +885,7 @@ internal sealed partial class BlueprintInsertion
     static string OutputNode(string key)=>key.Split(':')[0];
     static IEnumerable<Parameter> NativeOutputs(JsonObject node)
     {
-        if(node["signature"] is not JsonObject signature)yield break;
+        if(node["signature"] is not JsonObject signature||node["iteration"] is JsonObject spec&&spec["carry"]==null)yield break;
         if(signature["return"]?.ToString() is { } type&&type!="void")yield return new(type,"return");
         foreach(var arg in signature["args"]!.AsArray().OfType<JsonObject>().Where(item=>item["mode"]?.ToString()=="out"))
             yield return new(arg["type"]!.GetValue<string>(),arg["name"]!.GetValue<string>(),"out");
@@ -937,6 +938,7 @@ internal sealed partial class BlueprintInsertion
     {
         if(binding.LocalId is not null&&!binding.Alias)return ConstantValid(binding.ValueType,value);
         if(ConstantValid(binding.ValueType,value))return binding.Mode!="ref"&&!binding.Alias&&
+            (binding.Mode!="iteration"||value.GetProperty("constant").GetInt32() is >=0 and <=255)&&
             (binding.Name!="index"||binding.Owner?.KindConstant?.Read?.Op is not ("item" or "copy")||value.GetProperty("constant").GetInt32()>=0);
         if(binding.LocalId is null&&RootStorage(binding)&&LocalValueValid(binding.ValueType,value))return true;
         if(ExactKeys(value,"input")&&value.GetProperty("input").ValueKind==JsonValueKind.String)
@@ -966,7 +968,10 @@ internal sealed partial class BlueprintInsertion
             }
             else if(binding.ValueNode is { } export)nodes[export]["arguments"]![binding.ArgumentPort??"value"]=value;
             else if(binding.Owner is null)graph["exits"]!["return"]=value;
-            else if(nodes.TryGetValue(binding.Owner.Key,out var owner))owner["arguments"]![binding.Name]=value;
+            else if(nodes.TryGetValue(binding.Owner.Key,out var owner)){
+                if(binding.Mode=="iteration")owner["iteration"]![binding.Name[1..]]=value;
+                else owner["arguments"]![binding.Name]=value;
+            }
         }
         return graph;
     }
@@ -1215,6 +1220,8 @@ internal sealed partial class BlueprintInsertion
     {
         try
         {
+            if(kind.Read?.Repeat is {} repeat)
+                return slot with {Call=repeat.Node(slot.Name,kind.Read)};
             var variant=slot with {KindConstant=kind};
             var candidate=expanded.DeepClone().AsObject();Insert(candidate,variant);
             var definitions=NativeDefinitions(candidate);
@@ -1276,15 +1283,21 @@ internal sealed partial class BlueprintInsertion
                 var change=new RevisionChange(target,journal.Get(target).Version,value);
                 return PrepareRelink(slot,change,Get) is not null?[change]:null;
             }
-            if(ReadKind(slot,value) is { } kind)
-                return ProveKind(slot,kind) is not null?[new(target,0,value)]:null;
-            if((CallNode(slot,value)??SetNode(slot,value)) is { } call)
+            Slot? callVariant=null;
+            if(ReadKind(slot,value) is { } kind){
+                callVariant=ProveKind(slot,kind);
+                if(callVariant==null)return null;
+                if(!callVariant.IsCall)return [new(target,0,value)];
+            }
+            else if((CallNode(slot,value)??SetNode(slot,value)) is { } call)
+                callVariant=call["kind"]?.ToString()=="set"?slot with {Set=call}:slot with {Call=call};
+            if(callVariant!=null)
             {
                 try
                 {
-                    var candidate=expanded.DeepClone().AsObject();var variant=call["kind"]?.ToString()=="set"?slot with {Set=call}:slot with {Call=call};Insert(candidate,variant);
-                    VerifyGraph(candidate,active.Append(variant));
-                    _=Verifier(active.Append(variant)).Lower(ProjectView(candidate,CompoundPresent(Get),Get,active.Append(variant)));
+                    var candidate=expanded.DeepClone().AsObject();Insert(candidate,callVariant);
+                    VerifyGraph(candidate,active.Append(callVariant));
+                    _=Verifier(active.Append(callVariant)).Lower(ProjectView(candidate,CompoundPresent(Get),Get,active.Append(callVariant)));
                     return [new(target,0,value)];
                 }
                 catch(Exception error) when(error is InvalidDataException or ArgumentException or InvalidOperationException or BuildError){return null;}
@@ -1570,11 +1583,13 @@ internal sealed partial class BlueprintInsertion
                     bindings.Add(source,new(source,slot,parameter.Name,parameter.Type,JsonSerializer.SerializeToElement(initial)));
                 }
             }
+            if(slot.Call?["iteration"] is JsonObject spec)InstallIteration(slot,spec);
             if((slot.Call??slot.Set??slot.Local?.Node) is { } call)
                 foreach(var arg in call["signature"]!["args"]!.AsArray())
                 {
                     if(arg?["mode"]?.ToString()=="out")continue;
                     string name=arg!["name"]!.GetValue<string>(),type=arg["type"]!.GetValue<string>();
+                    if(call["iteration"]!=null&&call["arguments"]![name] is JsonObject pin&&(pin.ContainsKey("index")||pin.ContainsKey("item")))continue;
                     var target=new RevisionTarget(slot.Target.ObjectId,"arg:"+slot.Key+":"+name);
                     bindings.Add(target,new(target,slot,name,type,JsonSerializer.SerializeToElement(call["arguments"]![name]),arg["mode"]?.ToString()));
                 }
