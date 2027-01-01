@@ -58,6 +58,7 @@ internal sealed partial class FunctionCreation
         if(moduleContracts!=null&&moduleContracts.Overrides.Values.Any(root=>
             composed.ContainsKey(root)&&(root==id||Dependencies(root,null)?.Contains(id)==true))&&
            after.Chain.Steps.Any(step=>step.Receiver!=null||step.ReceiverScope!=null||!IndependentCall(step.Id)))return null;
+        if(!ValidMethodBodies(new Dictionary<string,JsonElement>{{id,calls}}))return null;
         // Check new authoring requests; replay remains compatible with earlier journals.
         if(visible!=null&&!mapping&&!restoring&&!SamePortContracts(composed[id],calls))return null;
         if(before.Chain.Linear is {} oldSteps){
@@ -114,7 +115,7 @@ internal sealed partial class FunctionCreation
         var overlay=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
         foreach(var c in commands)
             if(!overlay.TryAdd(c.Target.ObjectId,c.Value.GetProperty("calls")))return false;
-        return overlay.Keys.All(id=>Dependencies(id,null,overlay:overlay)!=null);
+        return ValidMethodBodies(overlay)&&overlay.Keys.All(id=>Dependencies(id,null,overlay:overlay)!=null);
     }
     bool ExactPair(RevisionCommit commit,IReadOnlyDictionary<RevisionTarget,RevisionValue> state)=>
         (commit.Author=="owner"&&commit.WorkerOrigin is null or {Helper:"local-mcp",Projection:null,HumanSupport:null,Dependencies:null}||

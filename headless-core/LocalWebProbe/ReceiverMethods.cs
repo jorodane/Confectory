@@ -44,9 +44,15 @@ internal sealed partial class FunctionCreation
             return pack.Frame==null&&!referenceCalls.ContainsKey(method.Function)&&pack.Version==method.PackVersion&&
                 pack.Targets.Count>0&&BindingKey(pack)==method.Binding&&visible?.Invoke(EntryBody)!=false?pack.Signature:null;
         return method.PackVersion==null&&method.Binding==null&&widgetFunctions.TryGetValue(method.Function,out var local)&&
-            !composed.ContainsKey(method.Function)&&!frameFunctions.ContainsKey(method.Function)&&
-            (visible==null||VisibleReferenceFunction(method.Function,visible))?local.Signature:null;
+            Dependencies(method.Function,visible,provider:true)!=null?local.Signature:null;
     }
+
+    // Replacing a helper of an already bound body must not introduce
+    // another receiver, asynchronous completion or a dispatch cycle.
+    bool ValidMethodBodies(IReadOnlyDictionary<string,JsonElement> overlay)=>
+        references.Values.Select(d=>d.Reference?.Port?.Method?.Function).OfType<string>()
+            .Where(composed.ContainsKey).Distinct(StringComparer.Ordinal)
+            .All(id=>Dependencies(id,null,overlay:overlay,provider:true)!=null);
 
     bool MethodAllowed(ReadPort port,MethodBinding method,Func<RevisionTarget,bool>? visible)
     {

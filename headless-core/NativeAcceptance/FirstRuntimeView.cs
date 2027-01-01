@@ -12,7 +12,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false)
     {
-        int finalRevision=lists?21:live?19:objects?8:typed?7:5;
+        int finalRevision=lists?21:live?23:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -25,6 +25,7 @@ sealed partial class Scenarios
         {
             await host.ParticipantReply("owner shared "+secret,true);
             var p=await browser.NewPage(host.Url);
+            if(live&&!lists)await p.Viewport(1440,960);
             await p.Fill(UI("home-token"),host.Token);await p.Click(UI("home-connect"));
             const string card="document.querySelector('[data-project-id=shared]')";
             await p.Wait(card+"!=null");
@@ -202,12 +203,15 @@ sealed partial class Scenarios
                     Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).Order().ToArray();
             }
             if(live){
-                await WireLive(client,scopeId,projectId,widget,Review,lists);
+                await WireLive(p,store,client,scopeId,projectId,widget,Review,lists);
                 var before=await Build();
                 var initial=await client.Tool("workspace_read",new{scopeId,projectId,id=root,field="Initial"});
                 await Review(await client.Tool("workspace_stage",new{scopeId,projectId,revision=finalRevision-1,
                     changes=new[]{new{id=root,field="Initial",version=initial["version"].I(),value=4}}}),finalRevision,false);
-                That(before.Length>0&&before.SequenceEqual(await Build())&&host.ViewBuildTiming().Last()["compiled"].I()==0,"Live initial edit rebuilt code");
+                var after=await Build();var timing=host.ViewBuildTiming().Last();
+                That(before.Length>0&&before.SequenceEqual(after)&&timing["compiled"].I()==0&&timing["calls"]!=null&&
+                    (timing["calls"]!["link"]?.GetValue<int>()??0)==0,"Live initial edit rebuilt code");
+                Console.WriteLine("SCREEN unchanged DLLs "+before.Length+" compiled 0 link 0");
                 Console.WriteLine("SCREEN retained graph, same "+before.Length+" DLLs, compile/link 0");
             }
             else if(objects){
@@ -362,7 +366,7 @@ sealed partial class Scenarios
         pass(lists?"Dynamic reference and primitive lists, validated sources, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
     }
 
-    static async Task WireLive(NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
+    async Task WireLive(Page page,string store,NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
         Func<JsonNode,int,bool,Task> review,bool lists)
     {
         Task<JsonNode> Inspect(string id)=>client.Tool("workspace_inspect",new{scopeId,projectId,id});
@@ -401,16 +405,20 @@ sealed partial class Scenarios
         await Declare(8,"Room",Supplier(world,"Area",new{Team=a}),true);
         await review(await Declare(8,"Room",Supplier(world,"Area",new{Team=new{supplier=ns+"Party"}})),9,true);
         var offset=(await Widget())["functions"]!.AsArray().Single(x=>x!["id"].S()=="Confectory.IntegerOffset::Apply")!;
-        async Task Connect(int revision,string name,string id,string path,bool write){
+        async Task Connect(int revision,string name,string id,string path,bool write,bool save=true){
             var offers=await Offers(id);
             var p=offers["receivers"]!.AsArray().Single(x=>x!["route"].S().Contains(path))!;
             var request=new JsonObject{["operation"]=write?"method":"read",["owner"]=id,["schema"]=offers["schema"].S()};
             foreach(string key in new[]{"field","supplier","fieldHash","version","route"})request[key]=p[key]!.DeepClone();
             if(write){
                 var selection=offers["methods"]!.AsArray().Single(x=>x!["route"].S()==p["route"].S()&&
-                    x["method"]!["function"].S()==offset["id"].S()&&x["method"]!["input"].S()=="amount")!;
+                    x["method"]!["function"].S()==ns+"Adjust"&&x["method"]!["input"].S()=="amount")!;
                 That(selection["writes"]!.AsArray().Any(w=>w.S()=="$return"),"Missing live write");
-                request["method"]=selection["method"]!.DeepClone();request["method"]!["write"]="$return";
+                request["method"]=selection["method"]!.DeepClone();request["method"]!["write"]=save?"$return":"$none";
+                var bad=request.DeepClone();bad["method"]!["write"]="step";
+                await Declare(revision,name,bad,true);
+                bad=request.DeepClone();bad["fieldHash"]="bad";
+                await Declare(revision,name,bad,true);
             }
             var stale=request.DeepClone();stale["route"]=p["route"].S()+"[999]";
             await Declare(revision,name,stale,true);
@@ -435,10 +443,19 @@ sealed partial class Scenarios
             await Operation(13,team,"Record","Scores","append");
             await Operation(14,world,"Recall","Scores","get");
         }else{
-            await Connect(9,"Grow",world,".Roster[2]",true);
-            await Connect(10,"Other",team,".Roster[1]",false);
-            await Connect(11,"Leader",team,".Member",false);
-            await Connect(12,"Raise",team,".Roster[1]",true);
+            // A single ordinary grouped cell body, shared by two instances.
+            JsonNode Add(string cell,object amount,object step)=>Parse(J(new{cell,id=offset["id"].S(),
+                signature=offset["signature"].S(),packVersion=offset["packVersion"].S(),arguments=new{amount,step}}));
+            var body=new JsonArray(Add("step_add",new{input="amount"},new{input="step"}),Add("step_total",new{node="step_add"},new{constant=0}));
+            body[0]!["parameters"]=Parse(J(new[]{new{name="amount",type="int"},new{name="step",type="int"}}));
+            body[0]!["layout"]=Parse(J(new[]{new{group="group_1",children=new[]{"step_add","step_total"}}}));
+            await review(await client.Tool("workspace_stage_function",new{scopeId,projectId,revision=9,site=root,name="Adjust",type="int",calls=body}),10,true);
+            await Connect(10,"Grow",world,".Roster[2]",true);
+            await Connect(11,"Other",team,".Roster[1]",false);
+            await Connect(12,"Leader",team,".Member",false);
+            await Connect(13,"Raise",team,".Roster[1]",true);
+            await Connect(14,"Preview",team,".Roster[1]",true,false);
+            await Connect(15,"Follow",team,".Member",true,false);
         }
         var readers=(await Widget())["readers"]!.AsArray();
         async Task Compose(int revision,string name,string read,string write,bool first){
@@ -483,10 +500,12 @@ sealed partial class Scenarios
                 Call("step_saved","Recall",new{index=Number(2),fallback=Pin("step_replace")}),
                 Sum("step_sum","step_before","step_after"),Sum("step_total","step_sum","step_saved"));
         }else{
-            await Compose(13,"Forward","Other","Grow",true);
-            await Compose(14,"Backward","Leader","Raise",false);
+            await Compose(16,"Forward","Other","Grow",true);
+            await Compose(17,"Backward","Leader","Follow",false);
+            That(!(await Offers(team))["methods"]!.AsArray().Any(x=>x!["method"]!["function"].S()==ns+"Backward"),
+                "Body capturing another instance offered as a provider");
         }
-        int at=lists?17:15;
+        int at=lists?17:18;
         var back=new JsonObject{["$ref"]=root,["navigate"]=true};
         await review(await client.Tool("workspace_stage_screen",new{scopeId,projectId,revision=at,root,id="Detail",title="Detail",initial=12,
             buttons=new[]{new{id="Return",label="Return",key="Enter",binding=back}}}),at+1,true);
@@ -501,6 +520,51 @@ sealed partial class Scenarios
                 changes=new[]{new{id=button["id"].S(),field="Action",version=button["version"].I(),value=action}}}),revision+1,true);
         }
         await Bind(at+1,"Forward",true);await Bind(at+2,"Backward",false);
+        if(!lists){
+            JsonNode Chain(JsonNode data,string name)=>data["compositions"]!.AsArray().Single(x=>x!["id"].S()==ns+name)!;
+            var data=await Widget();var chain=Chain(data,"Backward");
+            var control=data["controls"]!.AsArray().Single(c=>c!["screen"].S()!=root)!;
+            var provider=Chain(data,"Adjust");
+            foreach(var receiver in new[]{"Leader","Raise"}){
+                var altered=provider["calls"]!.DeepClone().AsArray();
+                var fn=readers.Single(r=>r!["id"].S()==ns+receiver)!;
+                altered.Add(new JsonObject{["cell"]="step_extra",["id"]=fn["id"].S(),["signature"]=fn["signature"].S(),
+                    ["arguments"]=receiver=="Leader"?new JsonObject():Parse(J(new{step=new{node="step_total"}}))});
+                altered[0]!["layout"]![0]!["children"]!.AsArray().Add("step_extra");
+                await client.Tool("workspace_stage_function",new{scopeId,projectId,site=root,revision=21,name="Adjust",
+                    function=ns+"Adjust",signature=provider["signature"].S(),type="int",calls=altered},true);
+            }
+            await ReviewPanel(page,false);
+            await page.Fill(LayoutElement("#catalog-search"),"Adjust");
+            var hit=ChainInside("[...document.querySelectorAll('#browse-list [data-finder-call]')].find(b=>b.dataset.finderCall==="+J(control["id"].S())+"&&b.textContent.includes('step_change'))");
+            await FlowPointer(page,hit,"find method");
+            string graph=Page.State(chain["body"].S(),"$graph");
+            await page.Wait(ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_change')?.box.dataset.selected==='true'"));
+            await page.Capture(Path.Combine(tools.Evidence,"property-cell.png"));
+            await FlowPointer(page,ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_change')?.box.querySelector('[data-execution-step]')"),"method cell");
+            const string select="#linear-property-step_change";
+            await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Follow"));
+            await page.Fill(LayoutElement(select),ns+"Preview");
+            async Task Output()=>await FlowPointer(page,LayoutElement("[data-source-grip=step_change]"),"return");
+            await Output();
+            await page.Wait(LayoutElement("[data-store-target$='::Raise']"));
+            await page.Capture(Path.Combine(tools.Evidence,"property-output.png"));
+            await FlowPointer(page,LayoutElement("[data-store-target$='::Raise']"),"write Beta");
+            await Output();
+            await FlowPointer(page,LayoutElement("[data-output-store=none]"),"detach");
+            await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Preview"));
+            await FlowPointer(page,LayoutElement("[data-restore-sequence]"),"restore method");
+            await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Raise"));
+            That(Frames(store).Count==21&&JsonNode.DeepEquals(chain["calls"],Chain(await Widget(),"Backward")["calls"]),"Draft escaped");
+            await FlowPointer(page,LayoutElement("#chain-save"),"save method");
+            await page.Wait("editors.get('shared').info.revision===22&&!"+LayoutElement("#chain-editor"));
+            var expected=chain["calls"]!.DeepClone();expected[1]!["id"]=ns+"Raise";
+            That(JsonNode.DeepEquals(expected,Chain(await Widget(),"Backward")["calls"])&&
+                Frames(store).Last().Commit["WorkerOrigin"]==null&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,
+                "Method swap changed unrelated wiring");
+            await ReviewPanel(page,true);
+            Console.WriteLine("INSTANCE grouped Adjust, selected Beta, return write, detach, Undo, paired Save r22");
+        }
         if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=team,field="Scores"}))["value"]![0].I()==91,
             "Supply changed the declaration array");
         That((await client.Tool("workspace_read",new{scopeId,projectId,id=owner,field="Count"}))["value"].I()==91,

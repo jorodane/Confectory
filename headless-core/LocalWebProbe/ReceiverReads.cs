@@ -104,9 +104,11 @@ internal sealed partial class FunctionCreation
             var d=references[id];
             var method=d.Reference!.Port!.Method;
             string? provider=method==null?null:packCalls.GetValueOrDefault(method.Function)?.Implementation??
-                BodyTarget(method.Function.Split("::").Last()).ObjectId;
+                CallableSource(method.Function.Split("::").Last()).ObjectId;
+            var dependencies=method!=null&&composed.ContainsKey(method.Function)?
+                Dependencies(method.Function,visible,provider:true)!.Append(method.Function).ToArray():null;
             var port=d.Reference.Port;
-            return (object)new{id,provider,sources=port.List?.Action is "append" or "replace"?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
+            return (object)new{id,provider,dependencies,sources=port.List?.Action is "append" or "replace"?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
                 inputs=d.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
                 outputs=d.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),receiver=d.Reference!.Port};
         }).ToArray();

@@ -161,7 +161,7 @@ internal sealed partial class FunctionCreation
     // Only accepted recipes enter composed. Check their current dependencies,
     // not the historical creation marker or a list supplied by a client.
     // Keep the traversal iterative and visit shared subgraphs once per root.
-    string[]? Dependencies(string root,Func<RevisionTarget,bool>? visible,string? replacing=null,IReadOnlyDictionary<string,JsonElement>? overlay=null)
+    string[]? Dependencies(string root,Func<RevisionTarget,bool>? visible,string? replacing=null,IReadOnlyDictionary<string,JsonElement>? overlay=null,bool provider=false)
     {
         var active=new HashSet<string>(StringComparer.Ordinal);
         var done=new HashSet<string>(StringComparer.Ordinal);
@@ -174,7 +174,11 @@ internal sealed partial class FunctionCreation
             if(done.Contains(id))continue;
             if(id==replacing||!active.Add(id))return null;
             work.Push((id,true));
-            if(Readable(id,visible,out var read)){
+            // A method gets its only receiver from the caller. Never follow
+            // a nested receiver back into method validation, even on replay.
+            if(provider&&(references.ContainsKey(id)||frameFunctions.ContainsKey(id)||
+                referenceCalls.ContainsKey(id)||virtualTables.ContainsKey(id)))return null;
+            if(!provider&&Readable(id,visible,out var read)){
                 done.Add(read.Reference!.Port!.Supplier);
                 if(read.Reference.Port.Method is {} method)work.Push((method.Function,false));
                 continue;
@@ -194,10 +198,10 @@ internal sealed partial class FunctionCreation
             {
                 if(StringAt(step,"id") is not {} child)return null;
                 if(packCalls.TryGetValue(child,out var pack)){
-                    if(step.TryGetProperty("receiverScope",out var dispatch)&&ResolveDispatch(dispatch,child,visible)==null)return null;
+                    if(provider&&pack.Frame!=null||step.TryGetProperty("receiverScope",out var dispatch)&&(provider||ResolveDispatch(dispatch,child,visible)==null))return null;
                     if(StringAt(step,"packVersion")!=pack.Version||StringAt(step,"signature")!=pack.Signature.Format()||
                        StringAt(step,"frameContract")!=pack.Frame?.Contract)return null;
-                }else if(Readable(child,visible,out var projection)){
+                }else if(!provider&&Readable(child,visible,out var projection)){
                     if(step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=projection.Signature.Format())return null;
                 }else if(!widgetFunctions.TryGetValue(child,out var callee)||
                     step.TryGetProperty("packVersion",out _)||StringAt(step,"signature")!=callee.Signature.Format())return null;
@@ -363,6 +367,8 @@ internal sealed partial class FunctionCreation
                 }
                 result=lexical;
             }else if(linear&&Readable(id,visible,out var projection)){
+                if(replacing!=null&&projection.Reference!.Port!.Method is {} method&&
+                   Dependencies(method.Function,visible,replacing,provider:true)==null)return null;
                 result=new(id,projection.Signature,FeatureSource(id.Split("::").Last(),projection.Signature),Receiver:projection.Reference!.Port);
             }else if(packCalls.TryGetValue(id,out var pack)){
                 keys.Add("packVersion");

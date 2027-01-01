@@ -13804,6 +13804,26 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
   }
   // Only direct stores in this producer's run of assignments are its
   // output bindings. A later use or expression belongs to its own cell.
+  // These are already approved declarations. Changing one occurrence
+  // keeps the ordinary callee ID as the only saved binding. Never infer
+  // identity from a field label, nor retarget a local function definition.
+  function propertyCalls(cell,output=false){
+    const active=cell&&!cell.localFunctionId&&fn(cell.id),r=active?.receiver,m=r?.method;
+    if(!m)return [];
+    return options.filter(f=>{
+      const p=f.receiver,n=p?.method;
+      if(!n||f.declarationOwner!==active.declarationOwner||p.owner!==r.owner||p.schema!==r.schema||
+         p.version!==r.version||p.type!==r.type||f.signature!==active.signature||
+         n.function!==m.function||n.signature!==m.signature||n.input!==m.input||
+         n.packVersion!==m.packVersion||n.binding!==m.binding)return false;
+      return output?p.supplier===r.supplier&&p.route===r.route&&p.fieldId===r.fieldId&&p.fieldHash===r.fieldHash:
+        n.write===m.write;
+    });
+  }
+  function propertyLabel(f){
+    const p=f.receiver;
+    return (p.route||p.supplier+' · '+p.field)+' · '+p.type+' · '+f.id.split('::').at(-1);
+  }
   function outputMenu(handle,key,{list,index,type},uses){
     const menu=document.createElement('div');
     menu.popover='auto';menu.className='blueprint-cell';menu.style.cssText='margin:0;position:fixed;inset:auto;max-width:min(24rem,90vw);max-height:60vh;overflow:auto;padding:10px';
@@ -13814,11 +13834,26 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
     function close(){menu.hidePopover();handle.focus({preventScroll:true})}
     const writes=[];
     for(let i=index+1;list[i]?.set;i++)if(list[i].value?.node===key)writes.push(list[i]);
+    const [id,pin='$return']=key.split('.'),cell=list[index]===id&&steps.find(c=>c.cell===id);
+    const variants=propertyCalls(cell,true),bound=variants.find(f=>f.id===cell?.id)?.receiver.method.write;
+    const linked=bound===pin,detach=variants.find(f=>f.receiver.method.write==='$none');
+    function chooseProperty(f){
+      if(!handle.isConnected||!menu.matches(':popover-open'))return;
+      close();
+      if(cell.id!==f.id)mutate(()=>{cell.id=f.id});
+      $('linear-property-'+id)?.focus({preventScroll:true});
+    }
     const current=writes.length===1?writes[0]:null;
     const full=!current&&list.length>=rules.maxCalls;
     // Older documents can have multiple explicit writes from the same pin.
     // Keep the selection unambiguous, and never erase a sibling assignment.
-    for(const write of writes.length?writes:[null]){
+    if(linked){
+      const clear=button('저장 안 함'+(writes.length?' · 이 객체의 속성':''),()=>chooseProperty(detach));
+      clear.disabled=!detach;
+      if(!detach)clear.title='이 수신자에 읽기 전용 호출이 선언되지 않았습니다.';
+      clear.dataset.outputStore='none';menu.append(clear);
+    }
+    for(const write of writes.length?writes:linked?[]:[null]){
       const clear=button('저장 안 함'+(writes.length>1?' · '+locals.find(v=>v.id===write.local)?.name:''),()=>{
         if(!handle.isConnected||!menu.matches(':popover-open'))return;
         close();
@@ -13862,6 +13897,13 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       if(writes.some(w=>w.local===variable.id))choose.setAttribute('aria-current','true');
       else choose.disabled=full;
       choose.dataset.storeTarget=variable.id;menu.append(choose);
+    }
+    // Changing the write of another pin would silently detach it.
+    if(linked||bound==='$none')for(const f of variants.filter(f=>f.receiver.method.write===pin)){
+      const choose=button('이 객체의 속성 · '+propertyLabel(f),()=>chooseProperty(f));
+      choose.dataset.storeTarget=f.id;
+      if(f.id===cell.id)choose.setAttribute('aria-current','true');
+      menu.append(choose);
     }
     if(uses.querySelector('button'))menu.append(button('사용 위치로 이동',()=>{close();uses.querySelector('button')?.click()}));
     function place(){
@@ -14554,6 +14596,13 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
       }
       if(active?.receiver){
         const r=active.receiver,info=document.createElement('p');
+        const targets=propertyCalls(c);
+        if(targets.length){
+          const property=picker(group,'linear-property-'+key,r.method.input+' ← 이 객체의 속성');
+          for(const target of targets)property.add(new Option(propertyLabel(target),target.id));
+          property.value=c.id;
+          property.onchange=()=>{pick.value=property.value;if(pick.value)pick.onchange()};
+        }
         info.dataset.receiver=key;
         info.textContent=receiverCaption(r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
           (r.list?' · '+listHint(r.list.action,active.sources):r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
@@ -19245,7 +19294,7 @@ const callFinder=(()=>{
             }
           }
           traceBody(def);
-          for(const r of properties)inside.push(r.list?'목록':r.method?'객체 메서드':'속성 읽기',receiverCaption(r),r.fieldId,r.schema,r.supplier+'_Body',r.method?.signature||'',r.provider||'');
+          for(const r of properties)inside.push(r.list?'목록':r.method?'객체 메서드':'속성 읽기',receiverCaption(r),r.fieldId,r.schema,r.supplier+'_Body',r.method?.signature||'',r.method?.function||'',r.method?.input||'',r.method?.write||'',r.provider||'');
           const dispatch=dispatchTrace(functions.get(cell.function));
           const detail=[graph.body,...dispatch.map(r=>r.caption),...inside,...variables,...(paths.get(cell.id)||[]),cell.id,cell.function,...Object.entries(cell.pins).map(([k,v])=>k+' ← '+callValueCaption(v)),cell.output,event.c.id].join(' · ');
           const hit={...event,title,detail,text:finderFold(title+' '+detail),graph,cell};
