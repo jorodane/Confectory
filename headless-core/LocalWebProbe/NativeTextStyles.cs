@@ -64,7 +64,7 @@ internal sealed partial class NativePresentation
         }catch(Exception e)when(e is JsonException or InvalidOperationException){return false;}
     }
 
-    public bool LanguageTarget(RevisionTarget t)=>CaptionTarget(t)||BoundSurface(t)||language?.LanguageKind(t.ObjectId) is {} kind&&
+    public bool LanguageTarget(RevisionTarget t)=>language?.IOTrack(t)==true||CaptionTarget(t)||BoundSurface(t)||language?.LanguageKind(t.ObjectId) is {} kind&&
         (WidgetLayouts.LanguageFields(kind,true).Contains(t.FieldId)||LanguageMetadata(t));
     string? StyleBlocker(IReadOnlyList<RevisionChange> changes,Func<RevisionTarget,RevisionValue?> get,bool styled)
     {

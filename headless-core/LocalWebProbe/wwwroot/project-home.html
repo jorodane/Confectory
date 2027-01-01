@@ -7582,7 +7582,7 @@ function renderWorkerReview(editor){
     if(selectable)$('worker-after').textContent=review.confirmedRevision==null?'선택한 변경은 한 번에 확정하고 함께 되돌립니다.':
       '확정 '+review.rows.filter(row=>row.applied).length+' / '+review.rows.length+'개 · 미선택 항목 유지';
     const explanation=document.createElement('p');
-    explanation.textContent=review.declaration?'새 공개 함수 '+review.declaration.id+' '+review.declaration.signature+' · '+review.declaration.body+' · 선택한 호출만 함께 옮깁니다. 기존 ID와 다른 사용처는 유지됩니다. 개인 도구는 빌드 후 별도 등록합니다. Undo는 호출 연결만 복원하고 새 선언을 남깁니다.':review.nativeKind==='composition-batch'?'본문별로 선택합니다. 같은 공개 ID와 서명을 유지하며 호출과 지역 정의를 함께 변경합니다.':review.nativeKind==='language'?'명칭·문장별로 선택합니다. 같은 선언의 번역, 활용과 슬롯은 함께 바뀝니다. 선택하지 않은 선언은 유지됩니다.':selectable?'적용할 변경을 선택하세요. 같은 번호로 표시된 입력과 자료 속성은 함께 선택됩니다. 미선택 항목은 그대로 유지됩니다.':'의존 변경은 반드시 함께 승인 · 부분 선택 불가 · 원본 파일 보존';
+    explanation.textContent=review.declaration?'새 공개 함수 '+review.declaration.id+' '+review.declaration.signature+' · '+review.declaration.body+' · 선택한 호출만 함께 옮깁니다. 기존 ID와 다른 사용처는 유지됩니다. 개인 도구는 빌드 후 별도 등록합니다. Undo는 호출 연결만 복원하고 새 선언을 남깁니다.':review.nativeKind==='composition-batch'?'본문별로 선택합니다. 같은 공개 ID와 서명을 유지하며 호출과 지역 정의를 함께 변경합니다.':review.nativeKind==='language'?'소리·명칭·문장별로 선택합니다. 같은 선언의 자막, 번역, 활용과 슬롯은 함께 바뀝니다. 선택하지 않은 선언은 유지됩니다.':selectable?'적용할 변경을 선택하세요. 같은 번호로 표시된 입력과 자료 속성은 함께 선택됩니다. 미선택 항목은 그대로 유지됩니다.':'의존 변경은 반드시 함께 승인 · 부분 선택 불가 · 원본 파일 보존';
     $('worker-group-review').append(explanation);
     const choices=[];
     for(const [index,row] of (review.rows||[]).entries()){

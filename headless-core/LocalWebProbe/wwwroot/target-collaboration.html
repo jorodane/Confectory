@@ -26327,6 +26327,7 @@ async function createIO(kind,live){
       form.name.value=(kind==='InputAction'?'Action':'Sound')+crypto.randomUUID().replaceAll('-','').slice(0,20);
       const data=kind==='Sound'?{Sound:'',Volume:100,TrimStartSample:0,TrimEndSample:0,Loop:false}:
         {KeyCode:JSON.stringify({v:1,trigger:'pressed',bindings:[]})};
+      if(kind==='Sound'&&form.values.has('StandardCaptions'))Object.assign(data,{StandardCaptions:'',ClosedCaptions:''});
       data.Name=name.value.trim();
       for(const [key,value] of Object.entries(data))form.values.get(key).control.value=String(value);
       field.layoutCreation={io:true,serial:layoutState.serial};field.input.oninput();
@@ -30240,7 +30241,7 @@ async function newDefinition(kind){
   }
   form.mode.value='reuse';form.schemaName.value=schema;configureObjectForm(form,field.row);
   if(!form.definition?.fixed||!form.values.has('Name'))return;
-  form.name.value=(kind==='InputAction'?'Action':'Sound')+crypto.randomUUID().replaceAll('-','').slice(0,20);
+  form.name.value=kind+crypto.randomUUID().replaceAll('-','').slice(0,20);
   const taken=new Set(layoutState.language.map(item=>widgetTitle(item.id).toLowerCase()));
   const base='새 '+languageName[kind];let label=base,n=2;
   while(taken.has(label.toLowerCase()))label=base+' '+n++;
@@ -31066,7 +31067,7 @@ function layoutFields(id){
   if(contentKind(id))return (contentKind(id)==='Settings'?['DefaultContentLanguage']:['Name','DefaultLocale',...contentLocales.map(translationKey),...contentLocales.map(c=>stylePrefix+translationKey(c)),...contentLocales.map(c=>partsPrefix+translationKey(c)),nounLink]).map(key=>row.fields.get(key)).filter(Boolean);
   if(!kind)return [];
   if(kind==='sprite')return [...spriteFields,'PixelsPerUnit'].map(name=>row.fields.get(name)).filter(Boolean);
-  if(kind==='io')return ['Name','KeyCode','Sound','Volume','TrimStartSample','TrimEndSample','Loop'].map(k=>row.fields.get(k)).filter(Boolean);
+  if(kind==='io')return ['Name','KeyCode','Sound','Volume','TrimStartSample','TrimEndSample','Loop',...Object.keys(captionFields)].map(k=>row.fields.get(k)).filter(Boolean);
   if(kind==='press')return ['Button','KeyCode','Sound','Volume','TrimStartSample','TrimEndSample','Loop',...Object.keys(captionFields)].map(name=>row.fields.get(name)).filter(Boolean);
   const names=kind==='screen'?['Name','Width','Height']:kind==='panel'?layoutPanelFields:layoutControlFields;
   const extra=widgetKind(id)&&kind!=='screen'?['Name','DocumentTitle','ParentId',...fitKeys,'Sizing','FillWidth','FillHeight','Layout','ScrollContentWidth','ScrollContentHeight','GridColumns','Gap','PaddingLeft','PaddingRight','PaddingTop','PaddingBottom','AnchorX','AnchorMaxX','MarginLeft','MarginRight','AnchorY','AnchorMaxY','MarginTop','MarginBottom','PivotX','PivotY',...(kind==='control'?['Initial','Order','Image','Text','InputAction','KeyCode','SoundCue','SourceUI','SizeToContent','ImageFit','ImageDisplayWidth','ImageDisplayHeight','ImageScale']:[])]:[];

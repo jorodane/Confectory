@@ -5,7 +5,7 @@ internal sealed partial class NativePresentation
 {
     // Both the preview and detached builds use the admitted translation and
     // its noun forms. Slot samples only exist in the local editing window.
-    internal bool LanguageWrite(RevisionTarget t)=>CaptionTarget(t)||BoundSurface(t)||LanguageTarget(t)&&!IsStyle(t)&&
+    internal bool LanguageWrite(RevisionTarget t)=>language?.IOTrack(t)==true||CaptionTarget(t)||BoundSurface(t)||LanguageTarget(t)&&!IsStyle(t)&&
         language?.LanguageKind(t.ObjectId) is "Noun" or "Sentence"&&
         (PartsKey(t)||t.FieldId=="Name"||WidgetLayouts.Translations.Contains(t.FieldId));
     internal bool ReviewedLanguage(RevisionCommit frame)=>frame.Author=="owner"&&
@@ -34,6 +34,28 @@ internal sealed partial class NativePresentation
 
 internal sealed partial class TargetCollaborationProbe
 {
+    static string DescribeTrack(string raw,Func<string,string> name)
+    {
+        if(raw=="")return "끄기";
+        using var doc=JsonDocument.Parse(raw);
+        string Describe(JsonElement cue){
+            var who=cue.GetProperty("speaker");
+            string speaker=who.GetProperty("mode").GetString() switch{
+                "word"=>name(who.GetProperty("wordId").GetString()!),
+                "text"=>who.GetProperty("text").GetString()!,_=>""};
+            string line=cue.GetProperty("source").GetString()=="sentence"?
+                "문장 "+name(cue.GetProperty("sentenceId").GetString()!):cue.GetProperty("text").GetString()!;
+            return (speaker==""?"":speaker+": ")+line;
+        }
+        var track=doc.RootElement;
+        var mode=track.GetProperty("mode").GetString();
+        var lines=new List<string>{mode switch{"single"=>"단일 자막","segments"=>"구간별 자막",_=>"끄기"}};
+        string single=Describe(track.GetProperty("single"));
+        if(single!="")lines.Add((mode=="single"?"":"보관 · ")+single);
+        foreach(var cue in track.GetProperty("cues").EnumerateArray())
+            lines.Add((mode=="segments"?"":"보관 · ")+cue.GetProperty("start")+"–"+cue.GetProperty("end")+"초 · "+Describe(cue));
+        return string.Join(" / ",lines);
+    }
     static string LocaleField(string field)=>field.StartsWith("$language-parts:",StringComparison.Ordinal)?field[16..]:field;
     static int[] LanguageUnits(RevisionChange[] changes)
     {
@@ -150,10 +172,13 @@ internal sealed partial class TargetCollaborationProbe
         var edits=new List<RevisionChange>();
         foreach(var row in rows){
             var t=new RevisionTarget(row.Id,row.Field);
-            if(!(presentation.CaptionTarget(t)?CaptionChoices(author.Role,row.Id,false)!=null:presentation.BoundSurface(t)?DisplayAccess(author.Role,t):LanguageVisible(author.Role,row.Id))||!presentation.LanguageWrite(t)||!CurrentTableTarget(author,t,false)||
+            if(!(Widgets?.IOTrack(t)==true?WidgetOwner(author.Role)&&McpTargetVisible(author.Role,t):presentation.CaptionTarget(t)?CaptionChoices(author.Role,row.Id,false)!=null:presentation.BoundSurface(t)?DisplayAccess(author.Role,t):LanguageVisible(author.Role,row.Id))||!presentation.LanguageWrite(t)||!CurrentTableTarget(author,t,false)||
                Version(t)!=row.Version)return null;
             var value=row.Value;
-            if(presentation.LanguageMetadata(t)){
+            if(Widgets?.IOTrack(t)==true){
+                if(value.ValueKind==JsonValueKind.Object)value=JsonSerializer.SerializeToElement(value.GetRawText());
+                if(value.ValueKind!=JsonValueKind.String||!Widgets.ReadableTrack(value,id=>LanguageVisible(author.Role,id)))return null;
+            }else if(presentation.LanguageMetadata(t)){
                 if(value.ValueKind==JsonValueKind.Object)value=JsonSerializer.SerializeToElement(value.GetRawText());
                 if(value.ValueKind!=JsonValueKind.String||!presentation.CaptionTarget(t)&&!presentation.BoundSurface(t)&&!presentation.AllowedWords(t,value.GetString()!,x=>LanguageVisible(author.Role,x),o=>CanName(author.Role,o,true)))return null;
             }

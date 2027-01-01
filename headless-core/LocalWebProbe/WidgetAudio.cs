@@ -1,4 +1,48 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Confectory.Headless.Core;
+
+internal sealed partial class NativePresentation
+{
+    // Independent clips have no implicit button receiver. Resolve only confirmed
+    // definitions, with the same fallback, noun forms and parts as the preview.
+    internal string CaptionText(string id,string locale,RevisionJournal journal)
+    {
+        string? Read(RevisionTarget t)=>journal.Contains(t)?journal.Get(t).Value.GetString():specs.GetValueOrDefault(t)?.Initial;
+        return PreviewLanguage(id,char.ToUpperInvariant(locale[0])+locale[1..],Read).Text;
+    }
+}
+
+internal sealed partial class WidgetLayouts
+{
+    internal Func<string,string,RevisionJournal,string>? ResolveCaption {get;set;}
+    internal bool IOTrack(RevisionTarget target)=>CaptionView&&IOType(target.ObjectId)==SoundType&&
+        target.FieldId is "StandardCaptions" or "ClosedCaptions";
+    internal string PublishTrack(RevisionTarget t,RevisionJournal journal)
+    {
+        var saved=journal.Get(t).Value;
+        if(!IOTrack(t)||!ValidTrack(saved)||SettingsId==null||ResolveCaption==null)
+            throw new InvalidDataException("Missing approved caption contract");
+        string raw=saved.GetString()!;
+        if(raw=="")return "";
+        string locale=journal.Get(new(SettingsId,"DefaultContentLanguage")).Value.GetString()!;
+        var track=JsonNode.Parse(raw)!;
+        void Resolve(JsonNode cue){
+            if(cue["source"]!.GetValue<string>()=="sentence"){
+                cue["text"]=ResolveCaption(cue["sentenceId"]!.GetValue<string>(),locale,journal);
+                cue["source"]="text";
+            }
+            var who=cue["speaker"]!;
+            if(who["mode"]!.GetValue<string>()=="word"){
+                who["text"]=ResolveCaption(who["wordId"]!.GetValue<string>(),locale,journal);
+                who["mode"]="text";
+            }
+        }
+        if(track["mode"]!.GetValue<string>()=="single")Resolve(track["single"]!);
+        else if(track["mode"]!.GetValue<string>()=="segments")foreach(var cue in track["cues"]!.AsArray())Resolve(cue!);
+        return track.ToJsonString();
+    }
+}
 
 internal sealed partial class FunctionCreation
 {
@@ -10,12 +54,16 @@ internal sealed partial class FunctionCreation
         var sources=buttons.Select(id=>read(id,"SoundCue").GetString()!).ToArray();
         var clips=sources.Where(id=>id.Length>0).Distinct(StringComparer.Ordinal).ToDictionary(id=>id,id=>{
             if(GameWidgets?.IOType(id)!=WidgetLayouts.SoundType)throw new InvalidDataException("Unknown sound declaration");
+            if(CaptionSurface)return (object)new{source=read(id,"Sound"),volume=read(id,"Volume"),start=read(id,"TrimStartSample"),
+                end=read(id,"TrimEndSample"),loop=read(id,"Loop"),standard=read(id,"StandardCaptions"),closed=read(id,"ClosedCaptions")};
             return new{source=read(id,"Sound"),volume=read(id,"Volume"),start=read(id,"TrimStartSample"),
                 end=read(id,"TrimEndSample"),loop=read(id,"Loop")};
         });
         string data=JsonSerializer.Serialize(new{keys=buttons.Select(id=>map.Logical[id]),aliases=map.Physical.Routes,sources,clips});
         spec+=WorkerSourceRecipe.Hash(data);
         string expression=publish?.Invoke("#input-output","layout",JsonSerializer.SerializeToElement(data))??JsonSerializer.Serialize(data);
+        string lines=CaptionSurface?
+            """calls.CaptionLines.Invoke(clip.GetProperty("standard").GetString()!,clip.GetProperty("closed").GetString()!,clip.GetProperty("start").GetInt32(),Convert.FromBase64String(pcm).Length/2)""":"\"[]\"";
         return $$"""
         using var ioDocument=System.Text.Json.JsonDocument.Parse({{expression}});
         var ioData=ioDocument.RootElement;
@@ -23,7 +71,7 @@ internal sealed partial class FunctionCreation
         var enabled=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Distinct(keys));
         string LogicalKey(string physical)=>ioData.GetProperty("aliases").TryGetProperty(physical,out var mapped)?mapped.GetString()!:physical;
         string audioHandle="";
-        var sounds=new System.Collections.Generic.Dictionary<string,(string Pcm,bool Loop)>(StringComparer.Ordinal);
+        var sounds=new System.Collections.Generic.Dictionary<string,(string Pcm,bool Loop{{(CaptionSurface?",string Lines":"")}})>(StringComparer.Ordinal);
         void LoadSounds(){
             System.Text.Json.JsonDocument? files=null;
             try{
@@ -42,15 +90,15 @@ internal sealed partial class FunctionCreation
                         new System.IO.FileInfo(path).Length>524288)throw new InvalidOperationException("Sound attachment changed");
                     string wave=Convert.ToBase64String(System.IO.File.ReadAllBytes(path));
                     string pcm=calls.DecodeRegion.Invoke(wave,hash,clip.GetProperty("volume").GetInt32(),clip.GetProperty("start").GetInt32(),clip.GetProperty("end").GetInt32());
-                    using var transformed=System.Text.Json.JsonDocument.Parse(calls.TransformClip.Invoke(pcm,"[]",raw));
-                    sounds.Add(pair.Name,(transformed.RootElement.GetProperty("pcm").GetString()!,clip.GetProperty("loop").GetBoolean()));
+                    using var transformed=System.Text.Json.JsonDocument.Parse(calls.TransformClip.Invoke(pcm,{{lines}},raw));
+                    sounds.Add(pair.Name,(transformed.RootElement.GetProperty("pcm").GetString()!,clip.GetProperty("loop").GetBoolean(){{(CaptionSurface?",transformed.RootElement.GetProperty(\"lines\").GetRawText()":"")}}));
                 }
             }finally{files?.Dispose();}
         }
         long audioDue=0;
         void SoundFor(int button){
             if(!sounds.TryGetValue(ioData.GetProperty("sources")[button].GetString()!,out var clip))return;
-            calls.PlayClip.Invoke(audioHandle,clip.Pcm,clip.Loop);
+            {{(CaptionSurface?"calls.PlayCaptioned.Invoke(audioHandle,clip.Pcm,clip.Loop,clip.Lines);":"calls.PlayClip.Invoke(audioHandle,clip.Pcm,clip.Loop);")}}
             calls.PrimeClip.Invoke(audioHandle,1200,clip.Loop?6:3);
             audioDue=Environment.TickCount64+75;
         }

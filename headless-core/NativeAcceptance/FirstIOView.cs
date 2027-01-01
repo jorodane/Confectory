@@ -8,7 +8,7 @@ sealed partial class Scenarios
     {
         using var stream=new MemoryStream();
         using var writer=new BinaryWriter(stream);
-        const int samples=3600;
+        const int samples=32800;
         writer.Write("RIFF"u8);writer.Write(36+samples*2);writer.Write("WAVEfmt "u8);writer.Write(16);
         writer.Write((short)1);writer.Write((short)1);writer.Write(16000);writer.Write(32000);
         writer.Write((short)2);writer.Write((short)16);writer.Write("data"u8);writer.Write(samples*2);
@@ -132,6 +132,59 @@ sealed partial class Scenarios
         await page.Fill(input,nav);await page.Fill(cue,sound);
         await page.Wait(In("layoutDirty().length===0"));
         await Click("#layout-close");
+        await DefinitionArea(page,El);
+        await Click("#finder-create");await Click("[data-new-definition=Sentence]");
+        const string form="documents.get(schemaEditBootstrap.get('Confectory.Language/Sentence').owner)?.fields.get('object:new')";
+        await page.Wait(In(form+"?.objectForm?.schemaName.value==='Confectory.Language/Sentence'"));
+        string sentence="Project.Field::"+(await page.Eval(In(form+".objectForm.name.value"))).S();
+        foreach(var (key,value) in new[]{("Name","Greeting"),("DefaultLocale","ko"),("Ko","시작"),("En","Start")})
+            await page.Fill(In(form+".objectForm.values.get('"+key+"').control"),value);
+        await page.Click(In(form+".save"));await page.Wait(model+".info.revision===13");
+        await Click("#layout-close");
+        Console.WriteLine("IO sentence created");
+        await ReviewPanel(page,true);
+        const string field="StandardCaptions";
+        var current=await client.Tool("workspace_read",new{scopeId,projectId,id=sound,field});
+        var speaker=new{mode="none",text=""};
+        object Proposal(string sentenceId,double end){
+            var track=new{mode="segments",single=new{source="text",text="",speaker},
+                cues=new[]{new{source="sentence",text="",sentenceId,speaker,id="line",start=.05,end}}};
+            return new{scopeId,projectId,revision=13,language=true,
+                changes=new[]{new{id=sound,field,version=current["version"].I(),value=track}}};
+        }
+        await client.Tool("workspace_stage",Proposal(nav,1.5),true);
+        await client.Tool("workspace_stage",Proposal(sentence,.05),true);
+        var proposed=await client.Tool("workspace_stage",Proposal(sentence,1.5));
+        That(Frames(store).Count==13,"Caption proposal applied before review");
+        await review(proposed,14,true);
+        await ReviewPanel(page,false);
+        Console.WriteLine("IO reviewed sentence track");
+        if((await page.Eval(El("#finder")+".hidden"))!.GetValue<bool>())await Click("#finder-toggle");
+        await Click("#finder-areas [data-area=io]");
+        await Open(sound,"Signal");
+        await page.Fill(Field(sound,"TrimStartSample"),"0.05");
+        await page.Fill(El("[data-caption-track=ClosedCaptions] select"),"single");
+        await page.Fill(El("[data-caption-track=ClosedCaptions] [data-caption-part=text]"),"Click");
+        await page.Wait(In("layoutDirty().length===2&&!$('layout-save').disabled"));
+        await Click("#layout-save");await page.Wait(model+".info.revision===15&&"+In("!layoutDirty().length"));
+        await page.Fill(El("[data-sound-seek]"),"0.2");
+        await Click("[data-sound-preview-mode=both]");
+        await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · 시작'");
+        await page.Fill(Field(sound,"Volume"),"0");
+        await Click("[data-wave-preview='"+sound+"']");
+        await page.Wait(In("wavePreview?.context.state==='running'&&wavePreview.buffer?.getChannelData(0).every(sample=>sample===0)&&wavePreview.output?.textContent==='(Click) · 시작'"));
+        await Click("[data-wave-preview='"+sound+"']");
+        await page.Wait(In("!wavePreview"));
+        await page.Fill(Field(sound,"Volume"),"50");
+        await page.Wait(In("layoutDirty().length===0"));
+        That(Frames(store).Count==15,"Muted preview changed project data");
+        await Click("[data-definition='Project.Field::ContentLanguage']");
+        await page.Fill(El("[data-translation=DefaultContentLanguage]"),"en");
+        await page.Wait(El("[data-caption-preview]")+".textContent==='(Click) · Start'");
+        await page.Capture(Path.Combine(tools.Evidence,"io-captions.png"));
+        await Click("#layout-save");await page.Wait(model+".info.revision===16&&"+In("!layoutDirty().length"));
+        await Click("#layout-close");
+        Console.WriteLine("IO ko and en preview");
         That(before.Length>0&&before.SequenceEqual(await build()),"IO data changed binary");
         Console.WriteLine("IO grouped rename and volume Undo, remapped two screens, unchanged DLLs "+before.Length);
     }
@@ -155,11 +208,22 @@ sealed partial class Scenarios
         string image=(await game.Eval("runOutput.tapImage.sha256")).S();
         await game.KeyPress("a","KeyA",65);await verify(1,"[Detail] = 12");
         await game.Wait("runOutput.tapImage?.sha256!=="+J(image)+"&&!job.frame.inputPending&&runOutput.tapSend&&document.activeElement===canvas&&pulses.flat().length>=3600");
-        var rect=await game.Eval("canvas.getBoundingClientRect().toJSON()");
-        await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*40/640,rect["y"].D()+rect["height"].D()*104/360);
+        const string output="document.getElementById('run-captions')",mode="document.getElementById('run-caption-mode')";
+        await game.Wait(output+".textContent==='(Click) · Start'");
+        await game.Fill(mode,"standard");await game.Wait(output+".textContent==='Start'");
+        await game.Fill(mode,"both");
+        await game.Wait(output+".textContent==='(Click)'&&runOutput.captionBlocks.length>0");
+        await game.Wait(output+".hidden&&runOutput.captionBlocks.length===0&&pulses.flat().length>=32000");
+        That((await game.Eval("pulses.flat().length===32000&&pulses.flat().every((x,i)=>x===((i+800)%43===0?1200:0))"))!.GetValue<bool>(),"Wrong trimmed PCM");
+        // The caption selector changes the available height. Aim inside the displayed image, excluding letterboxing.
+        var rect=await game.Eval("surfaceFit(canvas)");
+        await game.PointerClickAt(rect!["left"].D()+rect["width"].D()*100/640,rect["top"].D()+rect["height"].D()*112/360);
         await verify(2,"[Station] = 7");
-        await game.Wait("pulses.flat().length>=7200");
-        That((await game.Eval("pulses.flat().length===7200&&pulses.flat().every((x,i)=>x===(i%3600%43===0?1200:0))"))!.GetValue<bool>(),"Wrong click PCM");
-        Console.WriteLine("IO two 3600 sample pulses at half gain");
+        await game.Wait(output+".textContent==='(Click) · Start'&&pulses.flat().length>32000");
+        await game.Fill(mode,"off");await game.Wait(output+".hidden");
+        await game.Fill(mode,"closed");await game.Wait(output+".textContent==='(Click)'");
+        await game.PointerClick("document.getElementById('listen')");
+        await game.Wait("!runOutput.context&&runOutput.captionBlocks.length===0&&"+output+".hidden");
+        Console.WriteLine("IO trimmed 32000 frames at half gain, both tracks, mode, end and stop");
     }
 }

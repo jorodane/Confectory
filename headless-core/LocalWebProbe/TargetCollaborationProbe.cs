@@ -101,6 +101,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(!SpriteSourcePlan(widgets,changes.ToArray(),replacePicture,inverse))return false;
         foreach(var change in changes.Where(c=>widgets.IsResource(c.Target)))
         {
+            if(widgets.IOTrack(change.Target)){
+                if(!WidgetOwner(role)||!widgets.ReadableTrack(change.Value,id=>LanguageVisible(role,id)))return false;
+                continue;
+            }
             if(!human||!WidgetOwner(role))return false;
             if(widgets.IsRegion(change.Target)||widgets.IsSprite(change.Target.ObjectId)||
                 widgets.IsImage(change.Target)&&widgets.SpriteLink(change.Value))continue;
@@ -3226,7 +3230,9 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 .Order(StringComparer.Ordinal).Take(65).ToArray();
             return new{revision=journal.Revision,
                 io=!readOnly&&Widgets?.IOEnabled==true?new{input=WidgetLayouts.InputAction,sound=WidgetLayouts.SoundType,
-                    operation="workspace_stage_object",definitions=Widgets.IOChoices(journal,t=>McpTargetVisible(role,t)),
+                    operation="workspace_stage_object",
+                    captions=Widgets.CaptionView?new{fields=new[]{"StandardCaptions","ClosedCaptions"},edit="workspace_stage language=true, exact field versions from workspace_read. Empty string clears. Object {mode:single|segments|none,single:cue,cues:[cue + id,start,end]}. cue={source:text|sentence,text,sentenceId? (only sentence),speaker:{mode:none|text|word,text,wordId? (only word)}}. Use confirmed Sentence/Noun identities. Up to 4 segments in source seconds, end exclusive, minimum .01 s."}:null,
+                    definitions=Widgets.IOChoices(journal,t=>McpTargetVisible(role,t)),
                     rule="Use schema and a new local name. InputAction values {Name,KeyCode}, Sound values {Name,Sound:'',Volume:100,TrimStartSample:0,TrimEndSample:0,Loop:false}. Set Sound via approved workspace_stage_media. Connect widget control fields InputAction / SoundCue by exact definition id or clear with empty string via workspace_stage."}:null,
                 methodAuthoring=readOnly?null:SlotSites(role),declareFunction=readOnly?null:DeclarationSpec(role),schemaCreation=!readOnly&&McpSchemaAllowed(role)?creation!.McpSchemaSpec():null,widget=functions?.BindingSpec(journal,t=>McpTargetVisible(role,t),!readOnly&&WidgetOwner(role),siteVisible:t=>FlowVisible(role,t),writable:t=>MayWrite(new Session("",role),t)),blankPanel=readOnly?null:BlankPanel(role),gameFunction=readOnly?null:GameSpec(role),rows=ids.Take(64).Select(id=>{
                 var e=Describe(role,id);return new{id,kind=e.Kind,name=e.DisplayName??id.Split("::").Last(),sourcePack=e.Owner,

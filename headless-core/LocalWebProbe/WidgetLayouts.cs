@@ -56,6 +56,9 @@ internal sealed partial class TypedDataCatalog
                     throw new InvalidDataException("Linked sprites require complete direct project data");
                 ids[obj.Id]=WidgetLayouts.Sprite;
             }
+        bool captionView=pictureView&&definitions&&registry.Project.Dependencies.GetValueOrDefault("Confectory.InputOutput")?.Version=="0.2.0"&&
+            registry.Project.Dependencies.GetValueOrDefault("Confectory.RunAudio")?.Version=="0.1.0"&&
+            FunctionCreation.CaptionImports(registry.Get(registry.Get(registry.Project.Entry!).Provides[registry.Project.Entry!].Id).Imports);
         var extended=new HashSet<string>(StringComparer.Ordinal);
         bool flow=false,scroll=false,regions=false,captions=false;
         // Even without a previous button, a direct entry import can prove the
@@ -143,9 +146,14 @@ internal sealed partial class TypedDataCatalog
             if(content.Count>0&&content.Values.Count(kind=>kind=="Settings")!=1)
                 throw new InvalidDataException("One linked content language setting is required for caption references");
         }
+        if(captionView){
+            if(content.Values.Count(v=>v=="Settings")!=1)throw new InvalidDataException("A caption View requires content settings");
+            regions=captions=true;
+        }
         if(ids.Count==0&&!renderTrack&&content.Count==0)return;
         Widgets=new(ids,extended,flow,scroll,regions,captions,content,named&&content.Count>0){
             // Only the validated, linked canvas profile can supply UI documents.
+            IOEnabled=captionView,FirstDecorationId=captionView?1024:1,
             LiveLanguage=named&&registry.Project.Entry is {} run&&registry.Get(run).Provides.TryGetValue(run,out var runImpl)&&
                 registry.Get(runImpl.Id).Imports.Values.Any(i=>i.Id=="Confectory.Language::Format"&&i.Scope==null&&
                    i.Signature.Return=="string"&&i.Signature.Args.Count==3&&i.Signature.Args.All(p=>p.Type=="string"&&p.Mode==null))&&
@@ -396,8 +404,9 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
     internal bool Referenced(string id,RevisionJournal journal)=>CaptionSites(id,journal,_=>true).Any();
     internal IEnumerable<RevisionTarget> CaptionSites(string id,RevisionJournal journal,Func<RevisionTarget,bool> allowed)
     {
-        // Bound to the admitted button bindings. Dormant cues count too.
-        foreach(var binding in Bindings)
+        // Include both button bindings and independent sounds, even dormant cues.
+        if(!captions)yield break;
+        foreach(var binding in SoundSlots)
         foreach(var key in new[]{"StandardCaptions","ClosedCaptions"}){
             var target=new RevisionTarget(binding,key);
             if(!allowed(target))continue;
@@ -418,7 +427,12 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
         (name=="Name"?NameValid(value.GetString()):name is "DefaultLocale" or "DefaultContentLanguage"?Locales.Contains(value.GetString()):value.GetString()!.Length<=128);
 
     // Validate inactive cues too, including the exact role of each reference.
-    bool ValidTrack(JsonElement value)
+    internal bool ReadableTrack(JsonElement value,Func<string,bool> visible)
+    {
+        try{return ValidTrack(value,visible);}
+        catch(Exception e)when(e is ArgumentException or FormatException or KeyNotFoundException or InvalidOperationException or JsonException){return false;}
+    }
+    bool ValidTrack(JsonElement value,Func<string,bool>? visible=null)
     {
         string? raw=value.GetString();
         if(raw=="")return true;
@@ -433,12 +447,12 @@ internal sealed partial class WidgetLayouts(Dictionary<string,string> ids,HashSe
                 "text"=>false,"sentence"=>true,_=>throw new JsonException()};
             if(!Keys(row,["source","text","speaker",..segment?new[]{"id","start","end"}:Array.Empty<string>(),
                 ..linked?new[]{"sentenceId"}:Array.Empty<string>()])||row.GetProperty("text").ValueKind!=JsonValueKind.String)return false;
-            if(linked&&content.GetValueOrDefault(row.GetProperty("sentenceId").GetString()!)!="Sentence")return false;
+            if(linked&&(row.GetProperty("sentenceId").GetString() is not {} sentence||content.GetValueOrDefault(sentence)!="Sentence"||visible?.Invoke(sentence)==false))return false;
             var speaker=row.GetProperty("speaker");
             if(speaker.GetProperty("text").ValueKind!=JsonValueKind.String)return false;
             return speaker.GetProperty("mode").GetString() switch{
                 "none" or "text"=>Keys(speaker,"mode","text"),
-                "word"=>Keys(speaker,"mode","text","wordId")&&content.GetValueOrDefault(speaker.GetProperty("wordId").GetString()!)=="Noun",
+                "word"=>Keys(speaker,"mode","text","wordId")&&speaker.GetProperty("wordId").GetString() is {} noun&&content.GetValueOrDefault(noun)=="Noun"&&visible?.Invoke(noun)!=false,
                 _=>false};
         }
         if(!Keys(track,"mode","single","cues")||track.GetProperty("mode").GetString() is not ("single" or "segments" or "none")||

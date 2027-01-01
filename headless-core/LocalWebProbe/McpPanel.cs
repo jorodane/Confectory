@@ -66,22 +66,30 @@ internal sealed partial class FunctionCreation
     };
     internal static bool IOImports(Dictionary<string,Import> imports)=>imports.Count==IOFramework.Count&&
         IOFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
-    bool IOSurface=>PictureSurface&&entryImports.Count==IOFramework.Count;
+    static readonly Dictionary<string,string> CaptionFramework=new(IOFramework)
+    {
+        ["CaptionLines"]="Confectory.RunAudio::CaptionLines (string, string, int, int) -> string",
+        ["PlayCaptioned"]="Confectory.RunAudio::PlayCaptioned (string, string, bool, string) -> void"
+    };
+    internal static bool CaptionImports(Dictionary<string,Import> imports)=>imports.Count==CaptionFramework.Count&&
+        CaptionFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
+    bool CaptionSurface=>PictureSurface&&entryImports.Count==CaptionFramework.Count;
+    bool IOSurface=>PictureSurface&&(CaptionSurface||entryImports.Count==IOFramework.Count);
     internal static bool PictureEntry(Element entry,Element body)=>entry.Provides.Count==2&&
         entry.Provides.GetValueOrDefault(entry.Id)?.Id==body.Id&&
         entry.Provides.GetValueOrDefault("Confectory.RenderAuthoring::Command")?.Id=="Confectory.RenderAuthoring::CommandBody"&&
-        (PictureImports(body.Imports)||IOImports(body.Imports));
+        (PictureImports(body.Imports)||IOImports(body.Imports)||CaptionImports(body.Imports));
     static bool PictureImports(Dictionary<string,Import> imports)=>imports.Count==PictureFramework.Count&&
         PictureFramework.All(p=>imports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     bool PictureSurface {get;set;}
     bool LayoutSurface=>entryImports.ContainsKey("Arrange")&&entryImports.ContainsKey("Hit")&&WordSurface;
-    internal static string ViewImports(bool layout,bool pictures,bool io)=>string.Concat((io?IOFramework:pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
+    internal static string ViewImports(bool layout,bool pictures,bool io,bool captions)=>string.Concat((captions?CaptionFramework:io?IOFramework:pictures?PictureFramework:layout?LayoutFramework:WordFramework).Select(pair=>{
         int split=pair.Value.IndexOf(' ');
         return $" import {pair.Value[..split]} as {pair.Key}{pair.Value[split..]};";
     }));
     bool WordSurface=>entryImports.TryGetValue("PresentWords",out var words)&&words.Scope is null&&
         words.Id+" "+words.Signature.Format(false)==WordFramework["PresentWords"];
-    Dictionary<string,string> PanelImports=>IOSurface?IOFramework:PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
+    Dictionary<string,string> PanelImports=>CaptionSurface?CaptionFramework:IOSurface?IOFramework:PictureSurface?PictureFramework:LayoutSurface?LayoutFramework:WordSurface?WordFramework:Framework;
     bool ValidPanelImports()=>entryImports.Count==PanelImports.Count&&
         PanelImports.All(p=>entryImports.TryGetValue(p.Key,out var i)&&i.Scope is null&&i.Id+" "+i.Signature.Format(false)==p.Value);
     internal bool EmptyPanel(RevisionValue current)=>current.Value.ValueKind==JsonValueKind.String&&

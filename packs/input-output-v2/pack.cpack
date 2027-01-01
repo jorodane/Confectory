@@ -1,0 +1,5 @@
+pack Confectory.InputOutput version "0.2.0" {
+  standalone false;
+  element InputAction schema "InputAction.celem";
+  element Sound schema "Sound.celem";
+}

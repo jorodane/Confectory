@@ -89,6 +89,9 @@
     <EmbeddedResource Include="../../packs/ui-order/*.cpack;../../packs/ui-order/*.celem;../../packs/ui-order/*.csbody">
       <LogicalName>ProjectPacks.ui-order/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/input-output-v2/*.cpack;../../packs/input-output-v2/*.celem">
+      <LogicalName>ProjectPacks.input-output-v2/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/input-output/*.cpack;../../packs/input-output/*.celem">
       <LogicalName>ProjectPacks.input-output/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

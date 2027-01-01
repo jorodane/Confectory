@@ -14,7 +14,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false,bool pictures=false,bool io=false)
     {
-        int finalRevision=io?12:pictures?7:lists?31:live?24:objects?8:typed?7:5;
+        int finalRevision=io?16:pictures?7:lists?31:live?24:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -48,7 +48,7 @@ sealed partial class Scenarios
             useTemp:true,interactive:true,environment:env)))
         {
             That(Frames(store).Count==0&&File.ReadAllText(Path.Combine(source,"main.csbody")).Trim()=="return 0;"&&
-                Directory.GetFiles(source,"*.celem").Length==2,"Project was not empty");
+                Directory.GetFiles(source,"*.celem").Length==3&&File.Exists(Path.Combine(source,"ContentLanguage.celem")),"Project was not empty");
             await client.Initialize();var engines=await client.Tool("confectory_instances",new{});
             await client.Tool("confectory_connect",new{instanceId=engines["instances"]![0]!["instanceId"].S()});
             await p.Click(UI("mcp-toggle"));await p.Wait(model+".mcpState!==null");
@@ -67,6 +67,10 @@ sealed partial class Scenarios
                 await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(task)+")");
                 await p.Fill(UI("mcp-proposals"),task);
                 await OpenFreshReview(p,"mcp-review-open",task,model+(native?".workerReview.native":".workerReview.mcp"));
+                if((await p.Eval(model+".workerReview.selectableCalls===true"))!.GetValue<bool>()){
+                    await p.Wait(UI("worker-approve")+".disabled");
+                    await p.Click(UI("worker-group-review")+".querySelector('[data-worker-index]')");
+                }
                 That(Frames(store).Count==revision-1,"Proposal wrote before approval");
                 await p.Click(UI("worker-approve"));await p.Wait(model+".info.revision==="+revision);
                 // Home can observe the revision before the iframe sends its

@@ -173,7 +173,10 @@ internal sealed partial class FunctionCreation
     {
         if(installed is not {} p||target!=EntryBody)return null;
         if(PanelKeys(journal)==null)throw new InvalidDataException("Widget entry changed");
-        JsonElement Read(string id,string name)=>journal.Get(new(id,name)).Value;
+        JsonElement Read(string id,string name){
+            RevisionTarget t=new(id,name);
+            return GameWidgets?.IOTrack(t)==true?JsonSerializer.SerializeToElement(GameWidgets.PublishTrack(t,journal)):journal.Get(t).Value;
+        }
         // The approval projection still shows the exact literal. Only after
         // snapshot verification do we emit a typed lookup in the verified data.
         string Published(string id,string type,JsonElement value)

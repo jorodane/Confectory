@@ -310,7 +310,7 @@ internal sealed partial class TargetCollaborationProbe
                     creation.McpReusable(creation.SchemaFor(reuse),journal) is not { } schema||
                     !role.Read.Contains(schema.Id)||semantic!.Retired(schema.Id)||
                     !MayWrite(author,target)||!creation.Available(target,journal)||!reservations.Available(target,journal.Contains)||
-                    creation.Plan(target,value,journal) is not {Length:>=4 and <=9} objectPlan)return null;
+                    creation.Plan(target,value,journal) is not {Length:>=4 and <=11} objectPlan||objectPlan.Length>9&&schema.Id!=WidgetLayouts.SoundType)return null;
                 changes=objectPlan;
                 // The native reuse command's logical basis is the
                 // current schema-state version, not the new marker's
@@ -337,7 +337,7 @@ internal sealed partial class TargetCollaborationProbe
                 subject=target.ObjectId.Split("::").Last();break;
             default:return null;
         }
-        if(changes.Length<1||changes.Length>(adoption!=null||kind=="composition-batch"?64:kind=="method-module"?18:kind=="widget-screen"?RevisionJournal.MaxDeclarationRows:kind=="widget-button"?22:kind=="object"?9:binding!=null?32:panel==null?8:panel.Wiring!=null?RevisionJournal.MaxDeclarationRows:panel.Widget?64:9)||targets.Length+basis.Length+affected.Length>64||
+        if(changes.Length<1||changes.Length>(adoption!=null||kind=="composition-batch"?64:kind=="method-module"?18:kind=="widget-screen"?RevisionJournal.MaxDeclarationRows:kind=="widget-button"?22:kind=="object"?11:binding!=null?32:panel==null?8:panel.Wiring!=null?RevisionJournal.MaxDeclarationRows:panel.Widget?64:9)||targets.Length+basis.Length+affected.Length>64||
             changes.Select(c=>c.Target).Distinct().Count()!=changes.Length||
             !targets.All(t=>CanReceive(role,Key(t)))||!basis.All(t=>CanReceive(role,Key(t))))return null;
         if(creation?.Lifetime?.Valid(changes,creation)==false)return null;
@@ -536,6 +536,13 @@ internal sealed partial class TargetCollaborationProbe
                 creation?.McpReuseTarget(schema,name,journal) is not { } target)
                 throw new InvalidOperationException("Exact supported existing schema and typed initial values required");
             var contract=creation.McpReusable(schema,journal)!;
+            if(schema==WidgetLayouts.SoundType&&Widgets?.CaptionView==true&&
+               !values.TryGetProperty("StandardCaptions",out _)&&!values.TryGetProperty("ClosedCaptions",out _)){
+                var initial=values.EnumerateObject().ToDictionary(row=>row.Name,row=>row.Value,StringComparer.Ordinal);
+                initial.Add("StandardCaptions",JsonSerializer.SerializeToElement(""));
+                initial.Add("ClosedCaptions",JsonSerializer.SerializeToElement(""));
+                values=JsonSerializer.SerializeToElement(initial);
+            }
             if(contract.Fields.Values.Any(type=>creation.McpReference(type)||ValueArrayContract.Supports(type)))
                 values=JsonSerializer.SerializeToElement(values.EnumerateObject().ToDictionary(row=>row.Name,
                     row=>McpInitial(role,contract.Fields.GetValueOrDefault(row.Name)??"",row.Value),StringComparer.Ordinal));
@@ -785,7 +792,12 @@ internal sealed partial class TargetCollaborationProbe
                 label=Widgets!.Title(change.Target.ObjectId)+" ["+change.Target.ObjectId+"] · "+LocaleField(change.Target.FieldId)+
                     (presentation.LanguageMetadata(change.Target)?" 구성":"");
                 prior=plan.Before[index].GetString();after=change.Value.GetString();
-                if(presentation.CaptionTarget(change.Target)){
+                if(Widgets.IOTrack(change.Target)){
+                    label=journal.Get(new(change.Target.ObjectId,"Name")).Value.GetString()+" · "+(change.Target.FieldId=="ClosedCaptions"?"폐쇄":"일반")+" 자막";
+                    prior=DescribeTrack(plan.Before[index].GetString()!,id=>Widgets.Title(id)??Name(id));
+                    after=DescribeTrack(change.Value.GetString()!,id=>Widgets.Title(id)??Name(id));
+                }
+                else if(presentation.CaptionTarget(change.Target)){
                     label=Name(change.Target.ObjectId)+" · 재생 자막 값";
                     string DescribeCue(string raw){
                         if(raw=="")return "기본 자막";
@@ -847,6 +859,7 @@ internal sealed partial class TargetCollaborationProbe
             "script-region"=>"문서 지역 함수 · "+plan.Subject,
             "script-field"=>"실행선에 연산 추가 · "+plan.Subject,
             "script-batch" or "script-pin"=>"시각 함수 연결 변경 · "+plan.Subject,
+            "language" when plan.Changes.Any(c=>Widgets?.IOTrack(c.Target)==true)=>"자막 · 언어 정의 선택",
             "language"=>"언어 정의 선택 · 원문과 구성 함께 저장",
             "composition-batch"=>"공개 서명 유지 · 본문 선택 · "+plan.Subject,
             var kind when MethodReviewLabel(kind) is {} label=>label+" · "+QualifiedName(plan.Subject),
