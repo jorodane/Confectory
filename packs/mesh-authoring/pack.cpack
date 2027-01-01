@@ -8,4 +8,6 @@ element Plan function "Plan.celem";
 element PlanBody implementation "PlanBody.celem";
 element Assemble function "Assemble.celem";
 element AssembleBody implementation "AssembleBody.celem";
+element Draw function "Draw.celem";
+element DrawBody implementation "DrawBody.celem";
 }

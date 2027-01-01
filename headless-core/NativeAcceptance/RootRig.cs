@@ -106,7 +106,7 @@ sealed partial class Scenarios
     public Task RootRig()=>RootRig(false);
     public Task FirstRig()=>RootRig(true);
     public Task LatePart()=>RootRig(true,true);
-    async Task RootRig(bool first,bool late=false,bool glb=false,bool skin=false,bool fbx=false)
+    async Task RootRig(bool first,bool late=false,bool glb=false,bool skin=false,bool fbx=false,bool play=false)
     {
         const string id="Example.RigAsset::Parts",rig="Example.RigAsset::Rig",editor="editors.get('assembly')";
         string source=Path.Combine(tools.Root,glb?"glb-rig":fbx?"fbx-rig":late?"late-part":first?"first-rig":"root-rig"),store=source+"-store",config=source+"-home.json";
@@ -218,6 +218,7 @@ sealed partial class Scenarios
                 !new[]{"Rig","Render","Parts","Anchor"}.Any(x=>File.Exists(Path.Combine(source,x+".celem"))),"Fixture contains a baseline object");
             Console.WriteLine("First Entry and Main with provider module, zero object declarations");
         }
+        if(play)LinkMeshView(source,full);
         var original=Snapshot(source);var(digest,_)=await tools.Inspect(source,store);
         string secret=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         string collaborationOwnerHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(secret))).ToLowerInvariant();
@@ -236,7 +237,7 @@ sealed partial class Scenarios
         // A shared host has no local Include Resources command. Exercise that
         // permission model first, then launch the owner's isolated Run host.
         string local=source+"-local.json";
-        File.WriteAllText(local,J(new{projects=new[]{new{id="assembly",label="Bind",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval=digest}}}));
+        File.WriteAllText(local,J(new{projects=new[]{new{id="assembly",label="Bind",root=source,store,projectFile=Path.Combine(source,"project.cproj"),approval=digest,frameRuntime=play}}}));
         string V(string key)=>F("dialog[data-rig-variant][open] [data-part="+key+"]");
         await using(var host=await StartHome(config,environment:fbx?McpEnvironment():null)){
             await host.ParticipantReply("owner assembly "+secret,true);
@@ -716,8 +717,9 @@ sealed partial class Scenarios
                     await page.Fill(K("track-time"),"0.5");await page.Wait(Inside("!"+view+".busy&&"+view+".value?.pose.time===.5"));
                     Console.WriteLine("Late Motion playback reached End and returned to midpoint");
                 }
-                if(late&&!glb)await page.Fill(Q("#run-target"),OperatingSystem.IsWindows()?"windows":"linux");
-                await page.Click(Q("#include-resources"));await page.Click(Q("#run"));
+                if(play)That((await page.Eval(editor+".playerAvailable"))!.GetValue<bool>(),"Missing linked game input");
+                if(play||late&&!glb)await page.Fill(Q("#run-target"),OperatingSystem.IsWindows()?"windows":"linux");
+                await page.Click(Q("#include-resources"));if(play)await page.PointerClick(Q("#run"));else await page.Click(Q("#run"));
                 await page.Wait(editor+".jobs.some(j=>j.state==='awaiting-approval'||j.state==='failed')",120);
                 if(!(await page.Eval(editor+".jobs.some(j=>j.state==='awaiting-approval')"))!.GetValue<bool>())
                     throw new InvalidOperationException("Preapproval failure "+await page.Eval(editor+".jobs.map(j=>j.message)"));
@@ -725,6 +727,7 @@ sealed partial class Scenarios
                 var approval=await host.Review(job);
                 That(approval["revision"].I()==savedRevision&&approval["resourceRevision"].I()==resources,"Wrong approval scope");
                 await host.Command("approve "+job+" "+approval["approval"].S());
+                if(play)await CheckMeshPlay(host,page,job,parts,full,9);
                 for(int i=0;i<1800&&host.Results==0&&host.FailureReason(job)=="";i++)await Task.Delay(100);
                 That(host.Results==1,"Run failed "+host.FailureReason(job));
                 string artifact=await host.Artifact(job);
@@ -775,13 +778,14 @@ sealed partial class Scenarios
                 if(late&&(!glb||fbx)){
                     int revision=savedRevision+(skin?1:2);
                     await page.Wait(editor+".info.revision==="+revision);
-                    await page.Click(Q("#run"));
+                    if(play)await page.PointerClick(Q("#run"));else await page.Click(Q("#run"));
                     string next=editor+".jobs.find(j=>j.revision==="+revision+")";
                     await page.Wait(next+"?.state==='awaiting-approval'||"+next+"?.state==='failed'",120);
                     string id2=(await page.Eval(next+".id")).S();
                     var authorization=await host.Review(id2);
                     That(authorization["revision"].I()==revision&&authorization["resourceRevision"].I()==resources,"Wrong repeat scope");
                     await host.Command("approve "+id2+" "+authorization["approval"].S());
+                    if(play)await CheckMeshPlay(host,page,id2,parts,full,10);
                     await page.Wait(next+".state==='completed'||"+next+".state==='failed'",180);
                     That((await page.Eval(next+".state")).S()=="completed","Data Run failed "+host.FailureReason(id2));
                     var secondArtifact=await host.Artifact(id2);
@@ -875,6 +879,6 @@ sealed partial class Scenarios
             That(File.ReadAllBytes(fbxFile).SequenceEqual(FbxBytes()),"Source changed");
             Console.WriteLine("FBX original file preserved after restart, paired Undo and independent Run");
         }
-        pass(fbx&&skin?"FBX linear blend skin Save Undo restart independent Run":fbx?"FBX managed skeleton, stdio, Motion, Part and Run":skin?"GLB linear blend skin Save Undo restart independent Run":glb?"GLB skin to Rig, Motion, late Part, rigid OBJ, restart and approved Run":late?"Late Part from two-document registration, Mesh Save Undo restart Play":first?"First Rig Home without an existing asset, approved Run and Undo":"Root Rig Home creation, explicit motion and images, native edit Undo, variant and Part, restart, approved Run");
+        pass(play?"UIOrder Mesh motion in detached Play":fbx&&skin?"FBX linear blend skin Save Undo restart independent Run":fbx?"FBX managed skeleton, stdio, Motion, Part and Run":skin?"GLB linear blend skin Save Undo restart independent Run":glb?"GLB skin to Rig, Motion, late Part, rigid OBJ, restart and approved Run":late?"Late Part from two-document registration, Mesh Save Undo restart Play":first?"First Rig Home without an existing asset, approved Run and Undo":"Root Rig Home creation, explicit motion and images, native edit Undo, variant and Part, restart, approved Run");
     }
 }

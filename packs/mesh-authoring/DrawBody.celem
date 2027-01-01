@@ -1,0 +1,3 @@
+implementation Confectory.MeshAuthoring::DrawBody for Confectory.MeshAuthoring::Draw (string geometry, string plane, double[] center, double pixelsPerUnit, int[] viewport, int[] bounds, int[] regions, int[] rgba) -> int[] {
+body common "Draw.csbody";
+}

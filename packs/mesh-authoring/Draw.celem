@@ -1,0 +1,4 @@
+function Confectory.MeshAuthoring::Draw (string geometry, string plane, double[] center, double pixelsPerUnit, int[] viewport, int[] bounds, int[] regions, int[] rgba) -> int[] {
+description "Draw a posed mesh in a UIOrder slot. Return packed RGBA words for RunSurface, preserving other pixels.";
+provide Confectory.MeshAuthoring::Draw with Confectory.MeshAuthoring::DrawBody;
+}

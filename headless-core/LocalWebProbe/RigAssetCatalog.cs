@@ -163,11 +163,18 @@ internal sealed partial class RigAssetCatalog
         if(folder=="mesh-authoring"&&input.Files.TryGetValue(path,out var manifest))
             legacy=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(manifest)).ToLowerInvariant() is
                 "17e0ea26b32888dbf5d0c5b1a58c285148d1e2ccb45868c24ec39739b3c98bcb" or "27ddeb2bd7150e36ebed4414d7393d0ab671a5fbed8c2fc63b8e41f8614fec80";
+        // The original Part manifest predates the optional software drawing
+        // contract. Never add functions to an already captured project.
+        bool beforeDraw=folder=="mesh-authoring"&&input.Files.TryGetValue(path,out var original)&&
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(original)) is
+                "487464368567e14af0b114cf38c7d115c6693a4218acc82a55be0fedde19187e" or
+                "0e0753bf3a801ba5e8ec23dc37a6a8d1f6daacb7a84b3d37f3e717a4d50b68f4";
         int previousMeshBodies=0,smallMeshBodies=0;
         bool smallAttach=false;
         bool oldSchema=false,oldAssembly=false,oldPlan=false,basicSkin=false;
         foreach (string name in names)
         {
+            if(beforeDraw&&name[prefix.Length..] is "pack.cpack" or "Draw.celem" or "DrawBody.celem" or "Draw.csbody")continue;
             if(folder=="mesh-authoring"&&legacy&&name[prefix.Length..] is not ("Attach.celem" or "AttachBody.celem" or "Attach.csbody"))continue;
             string file = dir.Length == 0 ? name[prefix.Length..] : dir + "/" + name[prefix.Length..];
             if (!input.Files.TryGetValue(file, out var bytes)) return false;

@@ -167,3 +167,47 @@ Set CONFECTORY_RIGGED_SIMPLE to its local path for NativeAcceptance
 simplified shaded previews. The reference binary is not bundled.
 For the separate synthetic two-primitive UV test unset that variable and
 set CONFECTORY_GLB_PRIMITIVES=1. Leave both unset for the original v2 test.
+
+## Draw a posed mesh in a running View
+
+A game can use the existing Motion and Part documents as the source for
+its own software frame. In an implementation that depends on MeshAuthoring,
+import the same target-neutral function for rigid and skinned geometry.
+
+```text
+import Confectory.MeshAuthoring::Draw as Draw (string,string,double[],double,int[],int[],int[],int[]) -> int[];
+```
+
+The caller selects the authorized Rig, Part, action, camera and control.
+Load the Part's exact sources through ProjectResources once. For each changed
+pose, use the control's current UIOrder bounds and visible regions. For example,
+given aliases for Evaluate, Assemble, Draw and PresentWords:
+
+```csharp
+var pose = calls.Evaluate.Invoke(rig, action, seconds, loop);
+var mesh = calls.Assemble.Invoke(part, pose, sources);
+var frame = calls.Draw.Invoke(mesh, plane, center, pixelsPerUnit,
+    viewport, bounds, regions, background);
+long revision = calls.PresentWords.Invoke(surface, viewport[0], viewport[1],
+    frame, layoutHash, 0);
+```
+
+* The first input is the original result of Assemble or Attach. No editor
+  files, private pose drafts, runtime handles or resource permissions are read.
+* Use RigMotion planes front (X/Y), side (Z/Y) or top (X/Z). The projected
+  world XYZ center maps to the center of the **unclipped** control, with Y
+  pointing up in projected space. A fixed camera keeps translation visible.
+* Supply the logical viewport pair, one XYWH control rectangle and its flat
+  array of visible XYWH regions from Arrange. Hidden regions stay untouched.
+  Pass one packed RGBA8 word per pixel, red in the low byte, as for RunSurface
+  PresentWords. Draw returns a new array and leaves the input intact. Compose
+  subsequent controls in UIOrder order. Depth testing is local to one mesh.
+* The CPU path follows Home's two-sided flat shading, opaque linear base
+  colors converted to sRGB, pixel centers and larger-depth-wins rule. It
+  omits textures, perspective, lights from the source model and GPU APIs.
+  Up to 16,384 vertices, 32,768 triangles, 8 Mi characters of geometry,
+  1,024 clip regions and 4 million clipped triangle bounding-box samples
+  per call. The viewport is bounded by RunSurface's custom profile.
+* The owner of the frame still handles input, timing, resizing, publication
+  and shutdown. A preview selection never changes a game's camera or entry.
+  Existing captured projects without Draw keep their original dependencies.

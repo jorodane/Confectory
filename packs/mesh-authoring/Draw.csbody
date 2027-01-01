@@ -1,0 +1,103 @@
+// Project an Assemble or Attach sample into one arranged View slot.
+// Keep the caller's camera fixed across samples, including clipped frames.
+// Match rig-attachment.js: projected world normals, two-sided flat shading,
+// opaque sRGB, pixel centers and larger depth toward the viewer.
+if(viewport is not {Length:2}||viewport[0] is <1 or >8192||viewport[1] is <1 or >8192||
+   viewport[0]*viewport[1]>8847360||rgba==null||rgba.Length!=viewport[0]*viewport[1]||
+   bounds is not {Length:4}||bounds[2] is <1 or >8192||bounds[3] is <1 or >8192||
+   regions==null||regions.Length%4!=0||regions.Length>4096||
+   center is not {Length:3}||!Array.TrueForAll(center,n=>double.IsFinite(n)&&Math.Abs(n)<=1e7)||
+   !double.IsFinite(pixelsPerUnit)||pixelsPerUnit<=0||pixelsPerUnit>1e7||
+   plane is not ("front" or "side" or "top")||geometry is not {Length:>0 and <=8388608})
+    throw new ArgumentException("Invalid View, projection or mesh size");
+int width=viewport[0];
+int Left(int i)=>Math.Clamp(bounds[i],0,viewport[i]);
+int Right(int i)=>(int)Math.Clamp((long)bounds[i]+bounds[i+2],0,viewport[i]);
+int left=Left(0),top=Left(1),right=Right(0),bottom=Right(1);
+int stride=right-left;
+var depth=new double[stride*(bottom-top)];
+// Distinguish hidden pixels from every finite depth, including zero.
+Array.Fill(depth,double.NaN);
+long coverage=0;
+for(int i=0;i<regions.Length;i+=4){
+    int x=regions[i],y=regions[i+1],w=regions[i+2],h=regions[i+3];
+    if(x<left||y<top||w<1||h<1||w>right-x||h>bottom-y||(coverage+=(long)w*h)>rgba.Length)
+        throw new ArgumentException("Invalid visible region");
+    for(int r=y;r<y+h;r++)Array.Fill(depth,double.NegativeInfinity,(r-top)*stride+x-left,w);
+}
+using var parsed=System.Text.Json.JsonDocument.Parse(geometry);
+var mesh=parsed.RootElement;
+var positions=mesh.GetProperty("vertices");
+var faces=mesh.GetProperty("triangles");
+int count=positions.GetArrayLength(),total=faces.GetArrayLength();
+if(count>16384||total>32768)throw new ArgumentException("Mesh budget exceeded");
+int horizontal=plane=="side"?2:0,vertical=plane=="top"?2:1,axis=3-horizontal-vertical;
+double ox=bounds[0]+bounds[2]*.5,oy=bounds[1]+bounds[3]*.5;
+var points=new (double X,double Y,double Z,double U,double V)[count];
+int vertex=0;
+foreach(var v in positions.EnumerateArray()){
+    if(v.GetArrayLength()!=3)throw new ArgumentException("Expected XYZ");
+    double x=v[horizontal].GetDouble(),y=v[vertical].GetDouble(),z=v[axis].GetDouble();
+    if(!(Math.Abs(x)<=1e7&&Math.Abs(y)<=1e7&&Math.Abs(z)<=1e7))throw new ArgumentException("Invalid mesh coordinate");
+    points[vertex++]=(x,y,z,ox+(x-center[horizontal])*pixelsPerUnit,oy-(y-center[vertical])*pixelsPerUnit);
+}
+double Channel(double v){
+    if(!(v>=0&&v<=1))throw new ArgumentException("Invalid base color");
+    return 255*(v<=.0031308?12.92*v:1.055*Math.Pow(v,1/2.4)-.055);
+}
+var colors=new (double R,double G,double B)[total];
+Array.Fill(colors,(184d,221d,255d));
+if(mesh.TryGetProperty("groups",out var groups)){
+    int next=0;
+    foreach(var group in groups.EnumerateArray()){
+        int n=group.GetProperty("faces").GetInt32();
+        if(group.GetProperty("first").GetInt32()!=next||n<=0||n>total-next)
+            throw new ArgumentException("Invalid mesh group");
+        if(group.TryGetProperty("color",out var color)){
+            if(color.GetArrayLength()!=4||!(color[3].GetDouble() is >=0 and <=1))throw new ArgumentException("Opaque color required");
+            Array.Fill(colors,(Channel(color[0].GetDouble()),Channel(color[1].GetDouble()),Channel(color[2].GetDouble())),next,n);
+        }
+        next+=n;
+    }
+    if(next!=total)throw new ArgumentException("Incomplete mesh groups");
+}
+var pixels=(int[])rgba.Clone();
+int face=0;
+long work=4000000;
+int Index(System.Text.Json.JsonElement e){
+    int n=e.GetInt32();
+    return n>=0&&n<count?n:throw new ArgumentException("Invalid triangle index");
+}
+int Byte(double c)=>(int)Math.Clamp(Math.Round(c),0,255);
+foreach(var triangle in faces.EnumerateArray()){
+    if(triangle.GetArrayLength()!=3)throw new ArgumentException("Expected triangle");
+    var a=points[Index(triangle[0])];var b=points[Index(triangle[1])];var c=points[Index(triangle[2])];
+    var rgb=colors[face++];
+    double area=(b.U-a.U)*(c.V-a.V)-(b.V-a.V)*(c.U-a.U);
+    if(Math.Abs(area)<1e-8)continue;
+    int x0=(int)Math.Clamp(Math.Floor(Math.Min(a.U,Math.Min(b.U,c.U))),left,right);
+    int x1=(int)Math.Clamp(Math.Ceiling(Math.Max(a.U,Math.Max(b.U,c.U))),left,right);
+    int y0=(int)Math.Clamp(Math.Floor(Math.Min(a.V,Math.Min(b.V,c.V))),top,bottom);
+    int y1=(int)Math.Clamp(Math.Ceiling(Math.Max(a.V,Math.Max(b.V,c.V))),top,bottom);
+    if(x0==x1||y0==y1)continue;
+    if((work-=(long)(x1-x0)*(y1-y0))<0)throw new ArgumentException("Overlapping triangle budget exceeded");
+    double nx=(b.Y-a.Y)*(c.Z-a.Z)-(b.Z-a.Z)*(c.Y-a.Y);
+    double ny=(b.Z-a.Z)*(c.X-a.X)-(b.X-a.X)*(c.Z-a.Z);
+    double nz=(b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X);
+    double norm=Math.Sqrt(nx*nx+ny*ny+nz*nz);
+    if(norm==0)continue;
+    double shade=.4+.6*Math.Abs((-.32*nx+.44*ny+.83*nz)/norm);
+    int word=unchecked((int)0xff000000)|Byte(rgb.R*shade)|(Byte(rgb.G*shade)<<8)|(Byte(rgb.B*shade)<<16);
+    for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){
+        int offset=(y-top)*stride+x-left;
+        if(double.IsNaN(depth[offset]))continue;
+        double dx=x+.5-a.U,dy=y+.5-a.V;
+        double u=(dx*(c.V-a.V)-dy*(c.U-a.U))/area,v=((b.U-a.U)*dy-(b.V-a.V)*dx)/area;
+        if(u<0||v<0||u+v>1)continue;
+        double z=a.Z+u*(b.Z-a.Z)+v*(c.Z-a.Z);
+        if(z<=depth[offset])continue;
+        depth[offset]=z;
+        pixels[y*width+x]=word;
+    }
+}
+return pixels;
