@@ -225,7 +225,13 @@ internal sealed partial class TargetCollaborationProbe
             case "game-panel":
                 if(functions is null||BlankPanel(role)==null||(panel=value.Deserialize<FunctionCreation.Panel>())==null||
                     functions.PanelPlan(panel,journal.Contains,journal.Get(functions.EntryBody)) is not {} bundle||
-                    panel.Widget&&Widgets!=null||bundle[0].Target!=target||panel.Buttons.Select((_,i)=>bundle[4*i]).Any(c=>!MayWrite(author,c.Target)||
+                    panel.Widget&&Widgets!=null||bundle[0].Target!=target)return null;
+                if(panel.ExistingSignature is {} signature){
+                    var action=panel.Buttons.Single();
+                    if(!functions.FirstActions(t=>McpTargetVisible(role,t)).Contains((action.Function,action.Input,signature)))return null;
+                    changes=bundle;targets=[BasisOf(bundle[0])];basis=[];affected=[];subject=panel.Screen;break;
+                }
+                if(panel.Buttons.Select((_,i)=>bundle[4*i]).Any(c=>!MayWrite(author,c.Target)||
                         !reservations.Available(c.Target,journal.Contains)))return null;
                 changes=bundle;targets=[BasisOf(bundle[0])];basis=Basis(target);
                 affected=panel.Buttons.Length==1?[..Affected(target),BasisOf(bundle[^1])]:[..Affected(target),BasisOf(bundle[4]),..Basis(bundle[4].Target),..Affected(bundle[4].Target),BasisOf(bundle[^1])];
@@ -659,11 +665,16 @@ internal sealed partial class TargetCollaborationProbe
                 label=index switch{1=>"공개 함수",2=>"공통 구현",3=>"진입점 가져오기",_=>"새 버튼 · 상태 연결"};
                 if(index==4)after=new{link.Root,link.Button.Id,link.Button.Label,link.Button.Key,link.Y,link.Type,link.State,link.Source,link.Initial,function=plan.Subject};
             }
-            if(plan.Panel is {} screen){
+            if(plan.Panel is {ExistingSignature:null} screen){
                 int start=screen.Buttons.Length*4;
                 label=index==start&&screen.Widget?"독립 UI 문서 · 상태 · 공개 함수 연결":index==start?"새 화면 · 상태 변수 · 입력 연결":(index%4) switch{1=>"공개 함수",2=>"공통 구현",3=>"진입점 가져오기",_=>"버튼"};
                 if(index==start)after=new{screen.Screen,screen.State,screen.Initial,screen.Type,
                     buttons=screen.Buttons.Select(b=>new{b.Id,b.Label,b.Key,b.Function,b.Input,b.Literals})};
+            }
+            if(plan.Panel is {ExistingSignature:not null} existing){
+                label="입력 → 공개 함수 → 화면 상태";
+                after=new{existing.Screen,existing.State,existing.Initial,existing.ExistingSignature,
+                    buttons=existing.Buttons.Select(b=>new{b.Id,b.Label,b.Key,b.Function,b.Input})};
             }
             if(plan.Site is {} call)
             {
@@ -742,7 +753,7 @@ internal sealed partial class TargetCollaborationProbe
             }
             return new{subject=plan.Kind=="schema-add"?Name(change.Target.ObjectId)+" ["+change.Target.ObjectId+"]":Name(change.Target.ObjectId),label,composition=plan.Kind=="language"&&presentation.LanguageMetadata(change.Target)&&!presentation.CaptionTarget(change.Target)&&!presentation.BoundSurface(change.Target),before=prior,after,unit=graphs?(index-4)/2:plan.Adoption!=null?index-4:batch?index/2:units?[index],
                 applied=receipt?.Changes.Any(c=>c.Target==change.Target)==true,
-                visible=(plan.Kind is not ("project-view" or "view-group")||index==0)&&(plan.Adoption==null||index>=4&&(!graphs||index%2==0))&&(!batch||index%2==0)&&!(plan.Kind=="widget-button"&&index!=0)&&!(plan.Kind=="widget-function"&&index==0)&&!(plan.Binding!=null&&(index==0||index>4))&&!(plan.Panel?.Widget==true&&index>4*plan.Panel.Buttons.Length)&&!(plan.Panel!=null&&index<4*plan.Panel.Buttons.Length&&index%4==0)&&!(plan.Site!=null&&index==0)&&!((plan.Kind is "declaration" or "declaration-group" or "object" or "schema-add")&&
+                visible=plan.Panel?.ExistingSignature!=null?index==0:(plan.Kind is not ("project-view" or "view-group")||index==0)&&(plan.Adoption==null||index>=4&&(!graphs||index%2==0))&&(!batch||index%2==0)&&!(plan.Kind=="widget-button"&&index!=0)&&!(plan.Kind=="widget-function"&&index==0)&&!(plan.Binding!=null&&(index==0||index>4))&&!(plan.Panel?.Widget==true&&index>4*plan.Panel.Buttons.Length)&&!(plan.Panel!=null&&index<4*plan.Panel.Buttons.Length&&index%4==0)&&!(plan.Site!=null&&index==0)&&!((plan.Kind is "declaration" or "declaration-group" or "object" or "schema-add")&&
                     (index==0||change.Target.FieldId is "$declaration" or "$schema-state"||semantic?.Marker(change.Target) is not null))};
         }).Where(row=>row.visible).ToArray();
         string title=plan.Kind switch{

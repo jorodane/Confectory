@@ -7,7 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 
-#if DESKTOP_LESSON
+#if DESKTOP_LESSON || DESKTOP_PROJECT
 var graphical=true;
 #else
 var graphical=false;
@@ -29,8 +29,12 @@ if(OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformat
     Console.Error.WriteLine("Use the x64 .NET 10 SDK on Windows.");return 2;
 }
 var launcherName=Path.GetFileNameWithoutExtension(Environment.ProcessPath!);
+#if DESKTOP_PROJECT
+args=["Project",..args];
+#else
 if(graphical)args=["Lesson",..args];
 else if(!launcherName.Equals("dotnet",StringComparison.OrdinalIgnoreCase))args=[launcherName,..args];
+#endif
 if(args.Length==3 && args[1]=="--workspace"){
     var path=Path.TrimEndingDirectorySeparator(args[2]);
     if(!Path.IsPathFullyQualified(path)||Path.GetFullPath(path)!=path)throw new IOException("Choose a canonical absolute workspace path");
@@ -38,9 +42,13 @@ if(args.Length==3 && args[1]=="--workspace"){
     folder=path;
     args=[args[0]];
 }
+#if DESKTOP_PROJECT
+if(args.Length!=1)return 1;
+#else
 if(args.Length!=1 || args[0] is not ("Lesson" or "Game" or "Practice" or "Lab" or "Sample" or "Tools"))return 1;
+#endif
 var mode=args[0];
-var work=Path.Join(folder,mode switch{"Lab" or "Tools"=>"L","Game"=>"G","Lesson"=>"EditLesson",_=>"PackPractice"});
+var work=Path.Join(folder,mode switch{"Project"=>"Workspace","Lab" or "Tools"=>"L","Game"=>"G","Lesson"=>"EditLesson",_=>"PackPractice"});
 var instances=Path.Join(work,"i");
 if(Directory.Exists(work))Package.CheckDirectory(work);
 if(Directory.Exists(instances))Package.CheckDirectory(instances);
@@ -87,6 +95,7 @@ if(fresh){
 }
 void CheckPath(string file){if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("No links in sample");}
 CheckPath(work);CheckPath(ownerFile);
+if(mode!="Project")
 using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream(lab?"Edit.lab.zip":"Edit.game.zip")!,ZipArchiveMode.Read)){
     foreach(var entry in zip.Entries){
         var path=Path.GetFullPath(Path.Join(source,entry.FullName));
@@ -105,6 +114,11 @@ using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResource
 string secret=File.ReadAllText(ownerFile);
 if(!System.Text.RegularExpressions.Regex.IsMatch(secret,@"\A[a-f0-9]{64}\z"))throw new InvalidDataException();
 string hashOwner=Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(secret)));
+byte[] config;
+if(mode=="Project"){
+    config=JsonSerializer.SerializeToUtf8Bytes(new{mcpInstances=instances,projects=new[]{new{id=projectId,label="Project",root=source,store,
+        templateName="Workspace",collaborationOwnerHash=hashOwner,frameRuntime=true}}});
+}else{
 string approval;
 if(fresh){
     using var inspect=Process.Start(Cmd("--inspect-overlay-reconstruction",source,manifest,store,"--integrated"))!;
@@ -115,7 +129,7 @@ if(fresh){
     CheckPath(catalog);
     approval=JsonNode.Parse(File.ReadAllBytes(catalog))!["projects"]![0]!["approval"]!.GetValue<string>();
 }
-var config=JsonSerializer.SerializeToUtf8Bytes(new{mcpInstances=instances,projects=new[]{new{id=projectId,label=mode=="Lesson"?"버튼 편집 실습":"R13 / "+mode,root=source,store,projectFile=manifest,approval,collaborationOwnerHash=hashOwner,frameRuntime=!lab,localSupervision=lab||mode=="Game"}}});
+config=JsonSerializer.SerializeToUtf8Bytes(new{mcpInstances=instances,projects=new[]{new{id=projectId,label=mode=="Lesson"?"버튼 편집 실습":"R13 / "+mode,root=source,store,projectFile=manifest,approval,collaborationOwnerHash=hashOwner,frameRuntime=!lab,localSupervision=lab||mode=="Game"}}});
 if(mode=="Practice"){
     var sample=JsonNode.Parse(config)!;
     var project=sample["projects"]![0]!;
@@ -123,6 +137,7 @@ if(mode=="Practice"){
     project["allowWidgetPackApproval"]=true;
     project["widgetPackCandidates"]=new JsonArray("Confectory.IntegerOffset","Confectory.IntegerScale");
     config=JsonSerializer.SerializeToUtf8Bytes(sample);
+}
 }
 if(fresh){using var f=Fresh(catalog);f.Write(config);}
 else if(!File.ReadAllBytes(catalog).SequenceEqual(config))throw new IOException("Changed catalog or path. Extract a fresh copy.");
@@ -188,9 +203,10 @@ while(await home.StandardOutput.ReadLineAsync() is {} line){
             !System.Text.RegularExpressions.Regex.IsMatch(exact,"^approve [a-f0-9]{48} [a-f0-9]{64}$"))
             throw new InvalidDataException("Approval command and review disagree.");
         {
-            if(review["target"]!.GetValue<string>()!=(lab?"portable":OperatingSystem.IsWindows()?"windows":"linux")||
+            bool consoleProject=mode=="Project"&&!review["frameRuntime"]!.GetValue<bool>()&&review["target"]!.GetValue<string>()=="portable";
+            if(review["target"]!.GetValue<string>()!=(lab||consoleProject?"portable":OperatingSystem.IsWindows()?"windows":"linux")||
               review["exportPath"]!=null||review["functionBuild"]!.GetValue<bool>()||
-              review["sourcePackage"]!.GetValue<bool>()||review["frameRuntime"]!.GetValue<bool>()!=(!lab&&review["context"]==null&&review["execute"]!.GetValue<bool>())){
+              review["sourcePackage"]!.GetValue<bool>()||review["frameRuntime"]!.GetValue<bool>()!=(!lab&&!consoleProject&&review["context"]==null&&review["execute"]!.GetValue<bool>())){
                 Send("stop "+job);
                 Console.WriteLine("Check target (Lab portable, game windows on Windows), single request, pack DLL mode.");continue;
             }

@@ -1,0 +1,43 @@
+using Confectory.Core;
+using Confectory.Headless.Legacy;
+using System.Text;
+
+// Roots of the interactive View contract. Only editor-shipped declarations
+// participate in creation. Paths, provider bodies and aliases are never
+// supplied by a Home client.
+internal static class ProjectViewPacks
+{
+    static readonly string[] Folders=["runtime-base","base-ui","window-placement","ui-order","frame-control","run-surface"];
+    static readonly Lazy<(Manifest Pack,string Folder,Dictionary<string,byte[]> Files)[]> Packages=new(()=>Folders.Select(folder=>{
+        var assembly=typeof(ProjectViewPacks).Assembly;
+        string prefix=(folder is "runtime-base" or "base-ui"?"NativeElementView.packs/":"ProjectPacks.")+folder+"/";
+        var files=assembly.GetManifestResourceNames().Where(name=>name.StartsWith(prefix,StringComparison.Ordinal))
+            .ToDictionary(name=>name[prefix.Length..],name=>{
+                using var stream=assembly.GetManifestResourceStream(name)!;
+                using var memory=new MemoryStream();stream.CopyTo(memory);return memory.ToArray();
+            },StringComparer.Ordinal);
+        var pack=new Parser(LegacyRead.Decode(files["pack.cpack"]),folder+"/pack.cpack").ParseManifest();
+        if(pack.Kind!="pack"||pack.Registry.Count!=0||pack.Targets.Count!=0)throw new InvalidDataException("Invalid local dependency");
+        return (pack,folder,files);
+    }).ToArray());
+    internal static string[] Contracts=>Packages.Value.Select(p=>p.Pack.Namespace+"@"+p.Pack.Version).ToArray();
+    internal static void Register(Dictionary<string,byte[]> files)
+    {
+        var registry=new StringBuilder();
+        foreach(var (pack,folder,entries) in Packages.Value){
+            string dir="packs/"+folder+"/";
+            foreach(var (name,bytes) in entries)files.Add(dir+name,bytes);
+            registry.Append($"  registry {pack.Namespace} \"{dir}pack.cpack\"; dependency {pack.Namespace} version \"{pack.Version}\";\n");
+        }
+        string project=Encoding.UTF8.GetString(files[ReconstructionInputs.ProjectFile]);
+        files[ReconstructionInputs.ProjectFile]=Encoding.UTF8.GetBytes(project.Insert(project.LastIndexOf('}'),registry.ToString()));
+        string entry=Encoding.UTF8.GetString(files["main_body.celem"]);
+        files["main_body.celem"]=Encoding.UTF8.GetBytes(entry.Insert(entry.IndexOf('{')+1,FunctionCreation.ViewImports()));
+    }
+    internal static string Approval(string name){
+        var files=ReconstructionInputs.InitialProjectFiles("Project."+name);
+        Register(files);
+        return ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
+            path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope).Inputs.Approval!;
+    }
+}

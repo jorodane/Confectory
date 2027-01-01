@@ -68,6 +68,18 @@
     <EmbeddedResource Include="../../packs/element-view/*.cpack;../../packs/element-view/*.celem;../../packs/element-view/*.csbody">
       <LogicalName>NativeElementView.packs/element-view/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/window-placement/*.cpack;../../packs/window-placement/*.celem;../../packs/window-placement/*.csbody">
+      <LogicalName>ProjectPacks.window-placement/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/ui-order/*.cpack;../../packs/ui-order/*.celem;../../packs/ui-order/*.csbody">
+      <LogicalName>ProjectPacks.ui-order/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/frame-control/*.cpack;../../packs/frame-control/*.celem;../../packs/frame-control/*.csbody">
+      <LogicalName>ProjectPacks.frame-control/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../../packs/run-surface/*.cpack;../../packs/run-surface/*.celem;../../packs/run-surface/*.csbody">
+      <LogicalName>ProjectPacks.run-surface/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="../../packs/base-ui/*.cpack;../../packs/base-ui/*.celem;../../packs/base-ui/*.csbody">
       <LogicalName>NativeElementView.packs/base-ui/%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

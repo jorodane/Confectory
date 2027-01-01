@@ -297,7 +297,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         [property: JsonRequired] string Field, [property: JsonRequired] long Version, [property: JsonRequired] JsonElement Value,WorkerSubmission[]? Group=null,WorkerSubmission[]? SaveGroup=null,WorkerSubmission? Document=null,string? ReplacePicture=null,BindVersions? Binding=null,long? VariantRigVersion=null,string? PoseJoint=null,RigAssetCatalog.NewMotion? CreateMotion=null,long? LinearRevision=null);
     internal sealed record WorkerSubmission(string Id,string Field,long Version,JsonElement Value);
 
-    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false)
+    TargetCollaborationProbe(string path, int count, bool create, bool overlay, byte[]? imported,string? expectedHomeApproval=null,string? ownerEnrollment=null,bool restoringResources=false,bool allowCheckpoint=true,string checkpointStatus="absent",bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string? viewApproval=null)
     {
         directory = TargetJournalDirectory.Open(path, create);
         try
@@ -322,10 +322,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                     if(baseline.Reconstruction?.Selection is not { } selection||
                         (closedDataOnly?selection.Authored||selection.ObjectSchema!=ObjectCreationSpec.DataScope:
                             !selection.Authored||!ObjectCreationSpec.Integrated(selection.ObjectSchema))||
-                        baseline.Reconstruction.Approval!=expectedHomeApproval||
+                        (baseline.Reconstruction.Approval!=expectedHomeApproval&&(viewApproval is null||baseline.Reconstruction.Approval!=viewApproval))||
                         (!restoringResources&&(selection.ManagedPacks!=expectedManagedPacks||selection.ManagedAuthoring!=expectedManagedAuthoring)))
                         throw new InvalidDataException("Home requires exact approved integrated baseline");
-                    homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=expectedHomeApproval;
+                    homeBaseline=baselineBytes;homeVerify=verifyBaseline;homeApproval=baseline.Reconstruction.Approval;ViewPacksSelected=viewApproval!=null&&homeApproval==viewApproval;
                     homeProjection=baseline;homeIdentity=scope;
                     if(admission?.Inputs!=null&&ReferenceEquals(admission.Inputs,baseline.Reconstruction))
                         homeAuthored=admission.Authored;
@@ -2324,7 +2324,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             fields.Add("$definition",new {kindDefinition.Version,kindDefinition.Value,type=AuthoredSourceTarget.Type,canWrite=false,graph=(object?)null});
         if(catalog.ViewSettings.Anchor==input.Id&&FullRole(session.Role))
             fields.Add(NativeViewSettings.Form,new {version=0,value=(object?)null,type=NativeViewSettings.CreateType,canWrite=(session.Role.Write&&blueprints.TargetGraphs.ActiveScope(input.Id)),graph=(object?)null,
-                viewTargets=true,templateChoices=catalog.ViewSettings.Templates(session.Role.Read.Contains),
+                firstView=BlankPanel(session.Role),entryVersion=functions==null?0:Version(functions.EntryBody),revision=journal.Revision,viewTargets=true,templateChoices=catalog.ViewSettings.Templates(session.Role.Read.Contains),
                 templateDetails=catalog.ViewSettings.Templates(session.Role.Read.Contains).Select(catalog.ViewSettings.Menu).OfType<NativeViewSettings.MenuTemplate>().ToArray(),
                 compositionModules=catalog.ViewSettings.CompositionModules(session.Role.Read.Contains)});
         if(semantic?.Anchor==input.Id&&FullRole(session.Role))
@@ -4908,6 +4908,12 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(first.Target==target&&prior.Author==author.Role.Name&&prior.WorkerOrigin is null&&
                 functions?.IsRewire(target)==true&&FunctionCreation.PortReceipt(stored,first.Value))
                 stored=first.Value;
+            if(functions?.UsesExistingAction(prior)==true&&prior.WorkerOrigin==null){
+                if(input.LinearRevision!=prior.Revision-1||
+                   !JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(new{screenView=prior.Changes[1].Value})))
+                    return Results.Conflict(new {error="Commit replay differs",code="commit_id_conflict"});
+                stored=first.Value;
+            }
             if(prior.Changes.Length>1&&(prior.WorkerOrigin is not null&&!(prior.WorkerOrigin.Helper=="local-mcp"&&(functions?.IsRewire(target)==true||functions?.IsButtonMarker(target)==true||functions?.IsScreenMarker(target)==true||functions?.IsStateMarker(target)==true||functions?.MarkerName(target) is not null||semantic?.Marker(target) is not null&&semantic.Transfer(target) is null||
                     createdName is not null&&(creation!.IsReuse(createdName)||creation.IsAddField(createdName)||creation.McpPair(createdName,first.Value))))||presentation.LanguageMetadata(target)||IndependentTableTarget(author,target)||typedData?.IsGroup(target)==true&&prior.Changes.Count(change=>typedData.IsGroup(change.Target))>1)||prior.Author!=author.Role.Name||first.Target!=target||expectedVersion!=input.Version||
                 !JsonElement.DeepEquals(first.Value,stored))
@@ -5075,7 +5081,19 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         {Cancel(p);return Results.Conflict(new {error="No net change",code="no_change"});}
         var ownedMarker=typedData?.OwnedTrees?.Marker(target);
         var documentGroup=blueprints.Document(target);
-        var planned=p.WorkerReview?.Proposal.Native is {Adoption:not null} migration?
+        RevisionChange[]? initialView=null;
+        if(functions!=null&&target==functions.EntryBody&&p.WorkerReview==null&&stored.ValueKind==JsonValueKind.Object&&
+           stored.TryGetProperty("screenView",out var screenDefinition)){
+            FunctionCreation.Panel? requested;
+            try{requested=screenDefinition.Deserialize<FunctionCreation.Panel>();}
+            catch(JsonException){requested=null;}
+            if(input.LinearRevision!=journal.Revision||!MenuOwner(author.Role)||requested?.ExistingSignature==null||
+                !JsonElement.DeepEquals(stored,JsonSerializer.SerializeToElement(new{screenView=requested}))||
+                NativeEditPlan("game-panel",target,screenDefinition,author.Role) is not {} plan)
+            {Cancel(p);return Results.Conflict(new{error="확정 리비전이나 함수 계약이 달라졌습니다. 화면 초안을 유지했습니다."});}
+            initialView=plan.Changes;stored=initialView[0].Value;
+        }
+        var planned=initialView??(p.WorkerReview?.Proposal.Native is {Adoption:not null} migration?
             (JsonElement.DeepEquals(stored,migration.Changes[0].Value)&&NativeReviewActive(p.WorkerReview)?migration.Changes:null):
             functions?.IsRewire(target)==true?PlanChain(author,target,stored):functions?.IsMembership(target)==true?
             (functions.GameWidgets==Widgets&&WidgetOwner(author.Role)&&functions.BindingSpec(journal,t=>McpTargetVisible(author.Role,t),true)!=null?
@@ -5099,7 +5117,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             blueprints.CapturedReturns.IsMarker(target)?blueprints.CapturedReturns.Plan(target,stored,journal):ownedMarker is not null?typedData!.OwnedTrees!.Plan(target,stored,key=>journal.Contains(key)?journal.Get(key):null):viewMarker is not null?catalog.ViewSettings.Plan(target,stored,journal.Contains):functions?.IsReorder(target)==true?blueprints.PlanReorder(target,stored,key=>journal.Contains(key)?journal.Get(key):null):functions?.IsContractEdit(target)==true?functions.PlanEdit(target,stored,key=>journal.Contains(key)?journal.Get(key):null):contractMarker is not null||contracts?.IsEdit(target)==true||contracts?.IsAttachment(target)==true?
             contracts!.Plan(target,stored,key=>journal.Contains(key)?journal.Get(key):null):kindMarker is not null?kinds!.Plan(target,stored,journal.Contains):semanticMarker is not null?semantic!.Plan(target,stored,key=>journal.Contains(key)?journal.Get(key):null):providerName is not null?functions!.PlanProvider(target,stored,key=>journal.Contains(key)?journal.Get(key):null):functionName is not null?(p.WorkerReview?.Proposal.Native?.Site is {} callSite?functions!.GamePlan(target,stored,journal.Contains,journal.Get(functions.EntryBody),callSite):functions!.Plan(target,stored,journal.Contains)):blueprints.TargetGraphs.Marker(target)||blueprints.TargetGraphs.Lifecycle(target)?blueprints.Plan(target,stored,journal):insertedSlot is not null||lifecycleCell is not null||binding is not null||grouped||localCreation||localPresence||routeEdit||enumEdit||relocation?blueprints.Plan(target,stored,journal):createdName is null?(typedData?.IsGrouped(target)==true?typedData.Plan(target,stored,journal.Get):
                 Valid(target,stored)?new RevisionChange[]{new(target,input.Version,stored)}:null):
-            creation!.Plan(target,stored,journal);
+            creation!.Plan(target,stored,journal));
         if(documentGroup is not null&&planned is not null&&!planned.Skip(1)
             .Select(change=>new TargetBasis(change.Target.ObjectId,change.Target.FieldId,change.BaseVersion)).SequenceEqual(p.Basis))planned=null;
         if(lifecycleCell?.Inserted?.Local!=null&&planned is [_,var restoredPin]&&
@@ -5173,6 +5191,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(!ValidWidgetSave(author.Role,planned,p.WorkerReview is null,input.ReplacePicture))
             {Cancel(p);return Results.Conflict(new{error=WidgetSaveError(planned)});}
             var commit=journal.Commit(id,author.Role.Name,planned,p.WorkerReview?.Origin);
+            if(functions?.UsesExistingAction(commit)==true)PublishGameWidgets();
             PublishLanguageNames(commit);
             if(ownedMarker is not null)PublishOwned(target.ObjectId,true);
 
@@ -6132,15 +6151,16 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         internal IReadOnlyDictionary<string,string>? InputRoutes=>Inputs?.Routes;
         internal string[]? InputKeys=>InputRoutes?.Keys.Order(StringComparer.Ordinal).ToArray();
     }
-    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false)
+    internal bool ViewPacksSelected {get;}
+    internal static TargetCollaborationProbe OpenHome(string store,bool create,byte[]? imported,string approval,string? ownerEnrollment=null,bool restoringResources=false,bool closedDataOnly=false,string? expectedManagedPacks=null,bool expectedManagedAuthoring=false,string? viewApproval=null)
     {
-        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources,closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring);}
+        try{return new(store,0,create,true,imported,approval,ownerEnrollment,restoringResources,closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,viewApproval:viewApproval);}
         catch(RevisionCheckpointRestoreException) when(!create)
         {
             // A partially applied semantic index is never reused. Fresh
             // admission acquires the original writer lease and validates
             // every authoritative frame with the original replay path.
-            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback",closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring);
+            return new(store,0,false,true,imported,approval,ownerEnrollment,restoringResources,allowCheckpoint:false,checkpointStatus:"fallback",closedDataOnly:closedDataOnly,expectedManagedPacks:expectedManagedPacks,expectedManagedAuthoring:expectedManagedAuthoring,viewApproval:viewApproval);
         }
     }
     string[] CurrentHomeTargets()=>projectConfig?.Targets(journal)??homeTargets;

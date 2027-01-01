@@ -30,7 +30,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
     sealed record ExperimentReuse(ContextInvocation Basis,long Revision,string Target,string? SourceApproval,string Approval,
         ContextExperimentCase.Cache Cache);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    internal sealed record OpenRequest([property:JsonRequired]string Id);
+    internal sealed record OpenRequest([property:JsonRequired]string Id,string[]? Packs=null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record LaunchRequest([property:JsonRequired]string Ticket);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -70,6 +70,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         readonly object gate=new();
         volatile TargetCollaborationProbe? state;
         public Project Project=>project;
+        public bool OffersViewPacks=>project is {TemplateName:not null,FrameRuntime:true,LocalSupervision:false,LanEnabled:false,Experiment:null};
+        public bool Frames=>project.FrameRuntime&&(!OffersViewPacks||state?.ViewPacksSelected==true);
         public TargetCollaborationProbe? State=>state;
         public PackPending? PendingPack{get;set;}
         public PackPending? PendingReusable{get;set;}
@@ -148,38 +150,47 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
                     project.TemplateName!=null||project.LocalSupervision||project.AllowWidgetPackApproval||
                     project.ClosedDataOnly))
                     throw new InvalidOperationException("Isolated widget project required");
+                // An unused template has no enrollment to reopen. Defer creation
+                // until the owner confirms the pack set in the project browser.
+                if(widget==null&&OffersViewPacks&&!Exists(project.Store)&&state==null){
+                    OwnerImage??=new OwnerBuildImage(secret,project.Id,project.Store);
+                    unlocked=true;return;
+                }
                 var opened=OpenCore(widget==null?null:initialize);
                 if(widget!=null)opened.OwnerWidget(widget,initialize);
                 OwnerImage??=new OwnerBuildImage(secret,project.Id,project.Store);
                 unlocked=true;
             }
         }
-        public TargetCollaborationProbe Open(bool requireNew=false)
+        public TargetCollaborationProbe Open(bool requireNew=false,string[]? packs=null)
         {
             lock(gate)
             {
                 if(!unlocked)throw new InvalidOperationException("Creator proof required");
                 if(requireNew&&(project.TemplateName is null||state is not null||Exists(project.Store)))
                     throw new InvalidOperationException("New template required");
-                return OpenCore();
+                if(packs!=null&&(!OffersViewPacks||!requireNew||!packs.SequenceEqual(ProjectViewPacks.Contracts)))
+                    throw new InvalidOperationException("Exact embedded pack selection required");
+                return OpenCore(viewPacks:packs!=null);
             }
         }
-        TargetCollaborationProbe OpenCore(bool? expectedNew=null)
+        TargetCollaborationProbe OpenCore(bool? expectedNew=null,bool viewPacks=false)
         {
                 if(state is not null)return state;
                 bool create=!Exists(project.Store);
                 if(expectedNew.HasValue&&expectedNew.Value!=create)
                     throw new InvalidOperationException("Wrong template store mode");
+                var alternate=OffersViewPacks&&(viewPacks||!create)?ProjectViewPacks.Approval(project.TemplateName!):null;
                 byte[]? baseline=null;
                 if(create)
                 {
-                    if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name);
+                    if(project.TemplateName is { } name)LocalProjectInitialization.Create(project.Root,name,viewPacks:viewPacks);
                     string file=project.ProjectFile??Path.Combine(project.Root,ReconstructionInputs.ProjectFile);
-                    baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:approval,authored:!project.ClosedDataOnly,
+                    baseline=TargetProjectBaseline.Import(project.Root,file,project.Store,approved:true,approval:alternate??approval,authored:!project.ClosedDataOnly,
                         objectSchema:project.ClosedDataOnly?ObjectCreationSpec.DataScope:ObjectCreationSpec.MultiScope,managedPacks:project.ManagedPacks,managedAuthoring:project.ManagedAuthoring);
                     if(project.CollaborationOwnerHash is { } creator)baseline=TargetProjectBaseline.EnrollCreator(baseline,creator,project.ClosedDataOnly);
                 }
-                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring);
+                state=TargetCollaborationProbe.OpenHome(project.Store,create,baseline,approval,project.CollaborationOwnerHash,closedDataOnly:project.ClosedDataOnly,expectedManagedPacks:project.ManagedPacks,expectedManagedAuthoring:project.ManagedAuthoring,viewApproval:alternate);
                 state.SetPackPolicy(project.AllowWidgetPackApproval?(project.WidgetPackCandidates??[project.ConfigurationPack!]):[],project.LocalPacks?.Length>0?project.ConfigurationPack:null);
                 if(project.ProjectionMaintenance)state.EnableLocalProjectionMaintenance();
                 return state;
@@ -290,7 +301,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
     {
         if(slots.Count!=1 || !slots.TryGetValue(id,out var slot) ||
             lanSettings is not null && (!slot.Project.LanEnabled||participantTransport==null) ||
-            !slot.Unlocked || slot.Project.CollaborationOwnerHash is null || slot.State is null ||
+            !slot.Unlocked || slot.Project.CollaborationOwnerHash is null || slot.State is null && (!slot.OffersViewPacks||Exists(slot.Project.Store)) ||
             (ticket is not null&&!Regex.IsMatch(ticket,@"\A[a-f0-9]{48}\z")))
         { Console.WriteLine("HOME_PAIR_REFUSED");return; }
         lock(launchGate)
@@ -760,9 +771,9 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
     {
         if(request.Id is null||!slots.TryGetValue(request.Id,out var slot))return Results.NotFound();
         if(!slot.Unlocked)return Results.StatusCode(403);
-        var state=slot.Open(requireNew);
-        state.ConfigurePlatform(new(slot.Project.Id,slot.Project.RuntimeExportRoot!=null,slot.Project.FrameRuntime,slot.Project.DevelopmentFunctionBuild,ownerWindow!=null));
-        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage,participantsAvailable=state.LanAvailable,shareEndpoint=ownerWindow!=null?ShareEndpoint(slot):null,localSupervision=slot.Project.LocalSupervision,mcpAvailable=mcp is not null&&state.McpAvailable,includeResourcesAvailable=slot.Project.CollaborationOwnerHash is null,runtimeExportAvailable=slot.Project.RuntimeExportRoot is not null,sourceExportAvailable=slot.Project.SourceExportRoot is not null,sceneExperimentAvailable=slot.Project.Experiment is not null,developmentFunctionBuild=slot.Project.DevelopmentFunctionBuild&&!slot.Project.FrameRuntime,playerAvailable=slot.Project.FrameRuntime&&state.PlayerAvailable,frameRuntime=slot.Project.FrameRuntime,frameTarget=OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":null});
+        var state=slot.Open(requireNew,request.Packs);
+        state.ConfigurePlatform(new(slot.Project.Id,slot.Project.RuntimeExportRoot!=null,slot.Frames,slot.Project.DevelopmentFunctionBuild,ownerWindow!=null));
+        return Results.Json(new{id=slot.Project.Id,token=state.Tokens["writerA"],info=state.HomeInfo(),interactiveStage=slot.Project.InteractiveStage,participantsAvailable=state.LanAvailable,shareEndpoint=ownerWindow!=null?ShareEndpoint(slot):null,localSupervision=slot.Project.LocalSupervision,mcpAvailable=mcp is not null&&state.McpAvailable,includeResourcesAvailable=slot.Project.CollaborationOwnerHash is null,runtimeExportAvailable=slot.Project.RuntimeExportRoot is not null,sourceExportAvailable=slot.Project.SourceExportRoot is not null,sceneExperimentAvailable=slot.Project.Experiment is not null,developmentFunctionBuild=slot.Project.DevelopmentFunctionBuild&&!slot.Frames,playerAvailable=slot.Frames&&state.PlayerAvailable,frameRuntime=slot.Frames,frameTarget=OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":null});
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record McpGrantRequest([property:JsonRequired]string Id,[property:JsonRequired]bool ReadOnly,bool ShareStatus=false,bool AllowActions=false,int Minutes=15,TargetCollaborationProbe.ContextChoice? Context=null,TargetCollaborationProbe.ContextChoice[]? Additional=null);
@@ -983,7 +994,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             return Results.BadRequest(new{error="Exact ordinary local-owner Build/Run resource revision required"});
         if(!request.SourcePackage&&!request.IncludeResources&&request.ResourceRevision is not null&&(request.ResourceRevision<0||request.Execute||request.Context is not null||request.InteractiveStage||slot.Project.RuntimeExportRoot is null))
             return Results.BadRequest(new{error="Explicit host-configured confirmed runtime export required"});
-        if(request.FunctionBuild&&(!slot.Project.DevelopmentFunctionBuild||slot.Project.FrameRuntime||request.InteractiveStage||request.Context is not null||request.ResourceRevision is not null))
+        if(request.FunctionBuild&&(!slot.Project.DevelopmentFunctionBuild||slot.Frames||request.InteractiveStage||request.Context is not null||request.ResourceRevision is not null))
             return Results.BadRequest(new{error="Host-enabled ordinary development function DLL Build required"});
         ContextInvocation? context=null;
         if(request.Context is not null)
@@ -1005,7 +1016,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         if(request.Scene is { } scenePlan)
         {
             if(slot.Project.Experiment is not { } settings||context is not null||compareWith is not null||request.FunctionBuild||
-                request.InteractiveStage||request.IncludeResources||!slot.Project.FrameRuntime||
+                request.InteractiveStage||request.IncludeResources||!slot.Frames||
                 (!request.Execute&&request.ResourceRevision is null)||request.Target!=(OperatingSystem.IsLinux()?"linux":"windows"))
                 return Results.BadRequest(new{error="Explicit host-selected local native scene Run or export required"});
             scene=state.ValidateHomeScene(settings,scenePlan,request.Revision);
@@ -1020,7 +1031,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             if(jobs.Count>=24)return Results.Conflict(new{error="Wait for owned job finalization"});
             if(jobs.Values.Any(job=>job.Slot==slot&&!job.Terminal))return Results.Conflict(new{error="A project job is already active"});
             if(jobs.Values.Count(job=>!job.Terminal)>=4)return Results.Conflict(new{error="Too many active jobs"});
-            bool frame=slot.Project.FrameRuntime&&request.Execute&&!request.InteractiveStage&&context is null;
+            bool frame=slot.Frames&&request.Execute&&!request.InteractiveStage&&context is null;
             if(request.PlayerWindow&&(!frame||scene is not null||!state.PlayerAvailable))
                 return Results.BadRequest(new{error="An approved native widget Run is required"});
             if(frame&&request.Target!=(OperatingSystem.IsLinux()?"linux":OperatingSystem.IsWindows()?"windows":""))
@@ -2149,7 +2160,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         app.MapGet("/run-output.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","run-output.js"),"text/javascript"));
         app.MapGet("/press-input.js",()=>Results.File(Path.Combine(AppContext.BaseDirectory,"wwwroot","press-input.js"),"text/javascript"));
         app.MapGet("/home/catalog",(HttpContext c)=>home.Access(c,()=>Results.Json(new{key=home.catalogKey,agentConnectionsAvailable=home.agentConnections is not null,globalHelpersAvailable=home.globalHelperRoot is not null,homeCardsAvailable=home.homeCardsRoot is not null,projects=home.slots.Values.Select(slot=>new{id=slot.Project.Id,label=slot.Project.Label,
-            template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
+            viewPacks=slot.OffersViewPacks&&slot.Unlocked&&!Exists(slot.Project.Store)?ProjectViewPacks.Contracts:null,template=slot.Project.TemplateName is not null,available=Exists(slot.Project.Store),opened=slot.State is not null,creatorLocked=!slot.Unlocked,localSupervision=slot.Project.LocalSupervision})})));
         app.MapGet("/home/cards",(HttpContext c)=>home.Access(c,home.ReadCards));
         app.MapPost("/home/cards/move",(HttpContext c,HomeCardLedger.MoveRequest request)=>home.Access(c,()=>home.MoveFavorite(request)));
         app.MapPost("/home/reveal-folder",(HttpContext c,OpenRequest request)=>home.Access(c,()=>home.RevealFolder(request)));

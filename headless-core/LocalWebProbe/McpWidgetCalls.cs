@@ -27,10 +27,11 @@ internal sealed partial class FunctionCreation
         return "value blueprintAsync = "+JsonSerializer.Serialize(contract)+"; ";
     }
 
+    readonly HashSet<string> importedCells=new(StringComparer.Ordinal);
     void ObserveImports(RevisionCommit commit)
     {
         foreach(var c in commit.Changes)
-            if(MarkerName(c.Target) is {} name&&(c.Target==Marker(name)||BlueprintMarker(c.Target)&&Shape(c.Value,"calls","type"))&&
+            if(MarkerName(c.Target) is {} name&&(c.Target==Marker(name)||BlueprintMarker(c.Target)&&(Shape(c.Value,"calls","type")||ValidPanelImports()))&&
                 commit.Changes.Any(row=>row.Target==ImportTarget(name))&&
                 Read(Qualified(name),c.Value,BlueprintMarker(c.Target)) is {Signature:var sig}&&Primitive(sig.Return)&&
                 sig.Args.All(a=>(a.Mode==null||(BlueprintMarker(c.Target)||commit.WorkerOrigin?.Helper=="local-mcp")&&a.IsOut)&&(Primitive(a.Type)||ValueArrayContract.Supports(a.Type)||!BlueprintMarker(c.Target)&&ExpressionPin(a))))
@@ -39,7 +40,8 @@ internal sealed partial class FunctionCreation
                     arrayFunctions[Qualified(name)]=(name,sig);continue;
                 }
                 widgetFunctions[Qualified(name)]=(name,sig);
-                if(BlueprintMarker(c.Target)){
+                if(BlueprintMarker(c.Target)&&!Shape(c.Value,"calls","type"))importedCells.Add(Qualified(name));
+                else if(BlueprintMarker(c.Target)){
                     var calls=c.Value.GetProperty("calls");
                     if(Compose(c.Value)?.Chain is {Mode:{} mode} chain){
                         var source=FeatureSource(name,sig,chain:chain);

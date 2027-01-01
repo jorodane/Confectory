@@ -8,7 +8,7 @@ internal sealed partial class FunctionCreation
     // empty default is a schema value at version zero, on replay and live.
     internal RevisionChange? DisplayDefault(RevisionCommit c)
     {
-        if(installed is null||(!InitialTemplate(c)&&c.WorkerOrigin?.Helper!="local-mcp")||
+        if(installed is null||(!UsesExistingAction(c)&&!InitialTemplate(c)&&c.WorkerOrigin?.Helper!="local-mcp")||
            !IsScreenMarker(c.Changes[0].Target)&&!c.Changes.Any(r=>r.Target.FieldId==WidgetMarker))return null;
         var root=c.Changes.FirstOrDefault(r=>r.Target.FieldId=="DocumentTitle"&&r.BaseVersion==0)?.Target.ObjectId;
         return root!=null&&IsGameRoot(root)?new(new(root,DisplayField),0,JsonSerializer.SerializeToElement("[]")):null;

@@ -10,9 +10,16 @@
   <OutputType>WinExe</OutputType>
   <DefineConstants>$(DefineConstants);DESKTOP_LESSON</DefineConstants>
  </PropertyGroup>
- <ItemGroup><EmbeddedResource Include="game.zip;owner.html;lesson.json" />
+ <PropertyGroup Condition="'$(DesktopProject)' == 'true'">
+  <EntryFile>Confectory.exe</EntryFile>
+  <Gui>true</Gui>
+  <OutputType>WinExe</OutputType>
+  <DefineConstants>$(DefineConstants);DESKTOP_PROJECT</DefineConstants>
+ </PropertyGroup>
+ <ItemGroup><EmbeddedResource Include="owner.html" />
+ <EmbeddedResource Include="game.zip;lesson.json" Condition="'$(DesktopProject)' != 'true'" />
  <EmbeddedResource Include="lab.zip" Condition="'$(Gui)' != 'true'" /><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
- <Target Name="MakeEntry" AfterTargets="Build">
+ <Target Name="MakeEntry" AfterTargets="Build" Condition="'$(ManagedOnly)' != 'true'">
   <CreateAppHost AppHostSourcePath="$(MSBuildProjectDirectory)/../hostpack/apphost.exe" AppHostDestinationPath="$(MSBuildProjectDirectory)/../Editor/$(EntryFile)" AppBinaryName="tools\Edit.dll" IntermediateAssembly="$(TargetPath)" WindowsGraphicalUserInterface="$(Gui)" Retries="1" RetryDelayMilliseconds="100" />
  </Target>
 </Project>

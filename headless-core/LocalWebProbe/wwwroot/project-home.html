@@ -1036,6 +1036,18 @@ function card(project){
   const edit=button(homeCatalog.homeCardsAvailable?'공유 카드 설정':'개인 카드 설정',()=>showCardSettings(project));edit.dataset.cardSettings=project.id;edit.disabled=project.creatorLocked||homeCatalog.homeCardsAvailable&&!hostCards?.has(project.id);
   const favorite=button(pref.favorite?'★ 즐겨찾기':'☆ 즐겨찾기',()=>{showCardSettings(project);if(cardSettings?.id===project.id&&!cardSettings.sending){cardSettings.favorite=!pref.favorite;$('home-card-favorite').checked=cardSettings.favorite}});appUI.label(favorite,'즐겨찾기',pref.favorite?'★ ':'☆ ');favorite.disabled=edit.disabled;favorite.dataset.cardFavorite=project.id;
   card.append(head,description,hint,ai,open,edit,favorite);
+  if(project.viewPacks?.length&&!project.available){
+    const packs=document.createElement('details'),summary=document.createElement('summary');
+    const toggle=document.createElement('input'),choice=document.createElement('label'),list=document.createElement('small');
+    toggle.type='checkbox';toggle.dataset.projectPacks=project.id;
+    toggle.checked=!!project.includePacks;toggle.disabled=opening.has(project.id);
+    const show=()=>summary.textContent='프로젝트에 사용할 팩 · '+(toggle.checked?'포함됨':'로컬');
+    toggle.onchange=()=>{project.includePacks=toggle.checked;show()};show();
+    choice.append(toggle,' UIOrder + RunSurface · 입력과 화면');
+    list.textContent=project.viewPacks.map(id=>id.replace('Confectory.','')).join(' · ');
+    list.style.cssText='display:block;overflow-wrap:anywhere';
+    packs.append(summary,choice,list);card.insertBefore(packs,open);
+  }
   if(project.template&&!project.available&&!project.creatorLocked&&!editors.has(project.id)){
     const create=button('참고 그림과 만들기…',()=>projectPictures.create(project));
     create.dataset.referenceCreate=project.id;create.disabled=opening.has(project.id);card.append(create);
@@ -1891,7 +1903,8 @@ async function openProject(id,fromPacks=false){
   const project=homeCatalog.projects.find(p=>p.id===id);if(!project)return;
   opening.add(id);renderCatalog();status('프로젝트 확인 중…');
   try{
-    const result=await request('/home/open',{id});
+    const creating=project.template&&!project.available&&project.viewPacks?.length;
+    const result=await request(creating?'/home/open-new':'/home/open',{id,...(creating&&project.includePacks?{packs:project.viewPacks}:{})});
     const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
     const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,size:165,restore:165,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
     frame.onload=()=>{frame.removeAttribute('data-flow-dialog');frame.contentWindow.postMessage({kind:'home-connect',id,token:result.token},location.origin)};
@@ -2322,7 +2335,8 @@ const projectPictures=(()=>{
     let created=false;
     try{
       if(mode==='create'){
-        await request('/home/open-new',{id});created=true;
+        const project=homeCatalog.projects.find(item=>item.id===id);
+        await request('/home/open-new',{id,...(project?.includePacks?{packs:project.viewPacks}:{})});project.available=true;created=true;
       }
       const command=resourceId();
       if(item)await request(path+'/import',{id,revision,command,item});
@@ -7744,7 +7758,7 @@ async function requestRun(execute,{context=null,interactiveStage=false,runtimeEx
 }
 async function connectHome(credential,project=null){
   $('home-connect').disabled=true;homeToken=credential;
-  try{homeCatalog=await request('/home/catalog');await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project)await openProject(project)}
+  try{homeCatalog=await request('/home/catalog');await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.viewPacks?.length)await openProject(project)}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
 }
 $('home-connect').onclick=()=>connectHome($('home-token').value);

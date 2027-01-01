@@ -8288,7 +8288,12 @@ function refreshCompositionPicker(field){
   const active=composing(field),readonly=!!field.input.disabled;
   picker.root.hidden=!active;
   if(field.type==='view-create'){
-    for(const control of [form.target,form.template,form.menu,form.main])control.closest('label').hidden=active;
+    const screen=form.mode.value==='screen';
+    for(const control of [form.target,form.template,form.menu,form.main])control.closest('label').hidden=active||screen;
+    if(form.action){
+      for(const control of [form.action,form.state,form.initial,form.control,form.key])control.closest('label').hidden=!screen;
+      form.name.placeholder=screen?'버튼에 표시할 글자':'비우면 상속';
+    }
     for(const control of [form.layout,form.children,form.module,form.compositionMain])control.closest('label').hidden=!active;
   }
   if(!active)return;
@@ -9068,7 +9073,7 @@ function matchesInput(field,value){
   if(field.type==='reference'&&field.name==='Action'&&(field.gameCall||value?.signature||value?.navigate))
     return sameWidgetCall(draftCandidate(field),value);
   if(field.type==='document-functions')return field.input.value===JSON.stringify(value);
-  if(field.type==='view-create')return !field.viewForm.identifier.value&&!field.viewForm.name.value&&field.viewForm.mode?.value!=='composition';
+  if(field.type==='view-create')return !field.viewForm.identifier.value&&!field.viewForm.name.value&&!['composition','screen'].includes(field.viewForm.mode?.value);
   if(field.type==='view-composition'){try{return viewSettingsDraft(field)===JSON.stringify(JSON.parse(value));}catch{return false}}
   if(field.viewForm){const draft=viewSettingsDraft(field);return draft.name===value?.name&&draft.menu===value?.menu&&draft.main===value?.main}
   if(field.typedForm){const draft=typedDraft(field);return draft.local===value.local&&sameTypedText(draft.text,value.text)}
@@ -9147,6 +9152,7 @@ function clean(field){
     const value=field.saved.value,encode=value=>value===null?'@inherit':value===''?'@none':value;
     if(field.type==='view-composition'){fillComposition(field.viewForm,JSON.parse(value));}
     else if(field.type==='view-create'){field.viewForm.identifier.value='';field.viewForm.name.value='';field.viewForm.template.value='';field.viewForm.menu.value='element-view-card';field.viewForm.main.value='@inherit';
+      if(field.viewForm.action){for(const key of ['state','control','action'])field.viewForm[key].value='';field.viewForm.initial.value='0';field.viewForm.key.selectedIndex=0}
       if(field.viewForm.mode){field.viewForm.mode.value='leaf';field.viewForm.layout.value='base-ui-stack';field.viewForm.children.value='';field.viewForm.module.value='';field.viewForm.compositionMain.value=''}}
     else{field.viewForm.name.value=value.name??'';field.viewForm.menu.value=encode(value.menu);field.viewForm.main.value=encode(value.main)}
   }else if(field.typedForm){
@@ -9530,6 +9536,37 @@ function addField(row,name,saved){
       const controls=document.createElement('div'),compositionMain=compositionOpeningChoice();
       for(const [caption,control] of [['선언 ID',identifier],['View 유형',mode],['연결 객체',target],['팩 템플릿',template],['합성 메뉴 배치',layout],['다음 프로젝트 시작 화면',compositionMain],['선택 Module',module],['자식 View ID · 순서대로',children]]){const row=document.createElement('label');row.textContent=caption;row.append(control);controls.append(row)}
       input.prepend(controls);Object.assign(viewForm,{identifier,target,template,mode,layout,module,children,compositionMain});
+      if(saved.firstView?.editableDocument){
+        const state=document.createElement('input'),initial=document.createElement('input'),control=document.createElement('input'),
+          key=document.createElement('select'),action=document.createElement('select');
+        mode.append(new Option('실행 화면 · UIOrder','screen'));
+        initial.type='number';initial.value='0';initial.step='1';initial.min='-2147483648';initial.max='2147483647';
+        state.placeholder=control.placeholder='영문 대문자로 시작';
+        key.append(...saved.firstView.keys.map(code=>new Option(code,code)));
+        Object.assign(viewForm,{state,initial,control,key,action});
+        for(const [caption,part] of [['상태 변수 · int','state'],['초깃값','initial'],['입력 이름','control'],['입력','key'],['상태 → 기능 → 상태','action']]){
+          const wrap=document.createElement('label');wrap.textContent=caption;
+          const el=viewForm[part];el.dataset.part='view-'+part;wrap.append(el);controls.append(wrap);
+        }
+        let epoch=0;
+        const update=data=>{
+          const selected=action.value,options=data?.firstView?.actions||[];
+          action.replaceChildren(new Option(options.length?'기능 선택':'진입점으로 가져온 int → int 기능 필요',''),
+            ...options.map(a=>new Option(a.function+' ('+a.input+' · int) → int',a.function)));
+          if(options.some(a=>a.function===selected))action.value=selected;
+          field.screenSpec=data;
+        };
+        mode.addEventListener('input',async()=>{
+          const serial=++epoch,owner=session;
+          if(mode.value!=='screen')return;
+          update(null);
+          try{
+            const snapshot=await readSnapshot(row.id);
+            if(owner===session&&serial===epoch&&documents.get(row.id)===row)update(snapshot.fields[nameKey]);
+          }catch{field.state.textContent='기능을 다시 확인하세요.'}
+        });
+        const nameKey='view:new';
+      }
     }
   }
   if(saved.type==='document-functions'){
@@ -17508,7 +17545,7 @@ async function submitWorkerGroup(group){
         saved.changes.some((c,i)=>c.target.objectId!==deltas[i].target||c.target.fieldId!==deltas[i].field||
           c.baseVersion!==deltas[i].version||JSON.stringify(c.value)!==JSON.stringify(deltas[i].after))))throw Error('확정 구조 결과 확인 필요');
       if(saved.createdId)addCatalogObject(saved.createdId);
-      const placed=workerGroup===group&&group.chainStatus?.closest('dialog')?.open&&group.placed;
+      const placed=workerGroup===group&&(group.review.nativeKind==='game-panel'||group.chainStatus?.closest('dialog')?.open)&&group.placed;
       endWorkerGroup(group,'구조 확정 r'+saved.revision);
       if(placed)void placed(saved);
       return;
@@ -17649,6 +17686,26 @@ async function propose(field,negotiation=null,afterSave=null,replacePicture=unde
     field.state.textContent='이 선언의 초안을 먼저 저장하거나 취소하세요.';return;
   }
   if(!connected||checkpointStarting||restoringDrafts||field.row.reloading||field.pending||field.incoming||field.workerGroupLock||!field.dirty||!available(field)||checkpointStale(field))return;
+  if(field.type==='view-create'&&field.viewForm.mode.value==='screen'){
+    const form=field.viewForm,spec=field.screenSpec,definition=spec?.firstView;
+    const action=definition?.actions?.find(a=>a.function===form.action.value);
+    if(!action||workerGroup||tableGroup){field.state.textContent='확정된 기능과 편집 상태를 확인하세요.';return}
+    const Screen=form.identifier.value,State=form.state.value,Id=form.control.value,Label=form.name.value,Key=form.key.value;
+    const names=[Screen,State,Id,action.function];
+    if(!names.every(validCreationName)||new Set(names).size!==names.length||!Label.trim()||Label.length>32||
+        !form.initial.value||!form.initial.checkValidity()){
+      field.state.textContent='화면·변수·입력·기능 이름은 서로 달라야 합니다. 표시 글자와 정수 초깃값을 확인하세요.';return;
+    }
+    const command={screenView:{Entry:definition.entry,Screen,State,Initial:Number(form.initial.value),Type:'int',Widget:true,
+      Buttons:[{Id,Label,Key,Function:action.function,Input:action.input,Expression:''}],ExistingSignature:action.signature}};
+    const stamp=()=>Object.values(form).map(c=>c.value).join('\0'),before=stamp();
+    const current=()=>field.screenSpec===spec&&before===stamp()&&documents.get(field.row.id)===field.row;
+    return saveOwnerFunction('game-panel',{id:definition.entry,field:'body:common',version:spec.entryVersion},command,spec.revision,field.state,current,()=>{
+      if(!current())return;
+      clean(field);form.mode.querySelector('option[value=screen]')?.remove();renderAffected(field);
+      field.state.textContent='실행 화면을 저장했습니다.';
+    });
+  }
   const binding=field.type==='part-document'&&field.rigEditor?.parts?await field.rigEditor.parts.verifyTargets():undefined;
   if(binding===false)return;
   if(field.type==='variant-document'&&field.rigEditor?.staleSource?.()){

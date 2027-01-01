@@ -22,3 +22,9 @@ Stage the same launcher and WindowsOwnedFile.cs with game.zip built from example
 The direct path applies only to the graphical build. A trusted Home click sends its intended project, revision, target, operation, window and plan via a private channel from the paired frame. The desk checks the one-use receipt against the pipe's current job and challenge. Home checks the paired window and current snapshot again. A browser cannot select the operator command. Helper requests still require review. The editor exit control stops Home. Dropping the browser connection for two minutes also stops it. Neither path saves uncommitted drafts.
 
 For a local smoke check, start with the embedded exercise, create and bind a two-call sequence, extract both calls, then build and play from Home. Verify the score after two presses and after closing and reopening. Also verify that a synthetic Build click reaches manual review and can be cancelled without a build. Test native Windows launch separately from a managed cross-build.
+
+## Empty desktop project
+
+Build Edit with `-p:DesktopProject=true` for the x64 GUI entry. This mode uses the existing owner desk, stores the local slot and enrollment under Workspace, and ships without the game archive or lesson manifest. Use a fresh writable directory. The first Home card offers the editor's local View dependencies before the creator opens the slot. The selection belongs to that project's approved baseline. Reopening uses the stored selection and confirmed journal.
+
+The default build expects the existing hostpack. When packaging the managed files with a matching prebuilt x64 GUI apphost targeting `tools\Edit.dll`, use `-p:ManagedOnly=true` to skip apphost generation. Never include a populated Workspace in the distribution.

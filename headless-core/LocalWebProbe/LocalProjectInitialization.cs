@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 // never replaced. Ordinary Save still belongs to the confirmed overlay.
 internal static class LocalProjectInitialization
 {
-    public static void Create(string directory,string name,bool example=false,bool emit=true,string? emptyPack=null)
+    public static void Create(string directory,string name,bool example=false,bool emit=true,string? emptyPack=null,bool viewPacks=false)
     {
         if(!Regex.IsMatch(name,@"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z",RegexOptions.CultureInvariant))
             throw new ArgumentException("Project name must be a bounded identifier");
@@ -22,13 +22,14 @@ internal static class LocalProjectInitialization
             throw new IOException("Project directory name must be portable");
         string ns="Project."+name;
         var files=example?ReconstructionInputs.EditorExampleFiles(ns):ReconstructionInputs.InitialProjectFiles(ns);
+        if(viewPacks)ProjectViewPacks.Register(files);
         if(emptyPack is not null)EmptyManagedPack.Add(files,ReconstructionInputs.ProjectFile,emptyPack);
         // Validate the fixed native declarations through the same approved
         // admission before creating anything. Never compile to initialize.
         _=ReconstructionInputs.AdmitApproved(ReconstructionInputs.ProjectFile,null,null,
             path=>files[path.Replace(Path.DirectorySeparatorChar,'/')],null,authored:true,objectSchema:ObjectCreationSpec.MultiScope,managedPacks:emptyPack,managedAuthoring:emptyPack is not null);
         string stage=Path.Combine(parent,".confectory-creating-"+Guid.NewGuid().ToString("N"));
-        if(emptyPack is not null)LocalEditorPackage.Publish(root,files);
+        if(emptyPack is not null||viewPacks)LocalEditorPackage.Publish(root,files);
         else if(OperatingSystem.IsLinux())CreateLinux(parent,root,stage,files);
         else if(OperatingSystem.IsWindows())CreateWindows(root,stage,files);
         else throw new PlatformNotSupportedException("Project initialization requires Linux or Windows");

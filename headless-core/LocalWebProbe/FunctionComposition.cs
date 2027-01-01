@@ -156,7 +156,7 @@ internal sealed partial class FunctionCreation
 
     readonly Dictionary<string,string> packDeclarations=new(StringComparer.Ordinal);
     readonly Dictionary<string,JsonElement> composed=new(StringComparer.Ordinal);
-    RevisionTarget CallableSource(string name)=>SourceTarget(name,composed.ContainsKey(Qualified(name)));
+    RevisionTarget CallableSource(string name)=>SourceTarget(name,composed.ContainsKey(Qualified(name))||importedCells.Contains(Qualified(name)));
 
     // Only accepted recipes enter composed. Check their current dependencies,
     // not the historical creation marker or a list supplied by a client.
