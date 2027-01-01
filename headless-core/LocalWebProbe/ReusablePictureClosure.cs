@@ -55,6 +55,8 @@ internal static class ReusablePictureClosure
                 throw new InvalidDataException("Exact directly authored native Rig/Render document required");
             if(!required.TryGetValue(native,out var provider))required[native]=provider=requireNative(native);
             string document=value.Value.GetString()!;
+            if(parent==RigDocument&&provider.Files.Any(f=>f.Path=="Command.csbody"&&NativePackRequirements.SmallRig(f.Hash))&&
+                !RigAssetCatalog.FitsJoints(document,32))throw new InvalidDataException("Rig provider supports up to 32 joints");
             if(parent==RigDocument&&provider.Files.Any(f=>f.Path=="Command.csbody"&&NativePackRequirements.BeforePlayback(f.Hash))&&
                 RigAssetCatalog.HasPlayback(document))throw new InvalidDataException("Rig provider cannot read playback settings");
             if(parent==RigDocument&&provider.Files.Any(f=>f.Path=="Command.csbody"&&NativePackRequirements.BeforeTracks(f.Hash))&&

@@ -6,8 +6,14 @@ using System.Text.Json;
 // filenames or inflate geometry, textures, animation curves or array payloads.
 internal sealed class FbxSkeleton
 {
+    internal const int LocalBytes=64*1024*1024;
+    internal const int McpBytes=4*1024*1024;
+    internal const int McpChars=((McpBytes+2)/3)*4;
+    // Node payloads (including compressed arrays) are skipped by offset.
+    // Bound the work done on structural records separately from the file size.
+    int remaining=131072;
     const string Invalid="FBX 이진 레코드의 크기와 형식을 확인하세요.";
-    const string Hierarchy="관절 1~32개와 하나의 루트가 필요합니다. 부모 누락·중복과 순환을 확인하세요.";
+    const string Hierarchy="관절 1~256개와 하나의 루트가 필요합니다. 부모 누락·중복과 순환을 확인하세요.";
     const string Transform="지원하지 않는 FBX 회전 순서, 피벗 또는 변환입니다.";
     static readonly UTF8Encoding Utf8=new(false,true);
     readonly BinaryReader reader;
@@ -55,6 +61,7 @@ internal sealed class FbxSkeleton
                 yield break;
             }
             Require(n>0&&next<=end&&next-Position>=n&&length<=next-Position-n&&count<=length);
+            Require(--remaining>=0);
             var key=Text(n,next);
             yield return new(key,count,Position+length,next);
             reader.BaseStream.Position=next;
@@ -112,19 +119,21 @@ internal sealed class FbxSkeleton
         }
         return q;
     }
-    static object Bind(Model m,bool hasChild)
+    static object Bind(Model m,bool scaledAncestor)
     {
         double[] V(string name)=>m.Values.GetValueOrDefault(name)??[0,0,0];
         double order=V("RotationOrder")[0];
         var scale=m.Values.GetValueOrDefault("Lcl Scaling")??[1,1,1];
-        // A scaled parent requires FBX-specific scale compensation under
-        // RrSs/Rrs. Do not silently reinterpret it as an ordinary TRS chain.
-        Require((V("InheritType")[0] is 0 or 1 or 2)&&(!hasChild||scale.All(x=>x==1)),Transform);
+        // Inheritance belongs to the child. RSrs (1) composes parent * local,
+        // including small non-unit scales exported by Blender. Below any
+        // scaled joint, reject modes requiring FBX-specific compensation.
+        double inherit=V("InheritType")[0];
+        Require(inherit is 0 or 1 or 2&&(!scaledAncestor||inherit==1),Transform);
         var q=Quaternion.Normalize(Euler(V("PreRotation"),order)*Euler(V("Lcl Rotation"),order)*
             Quaternion.Conjugate(Euler(V("PostRotation"),order)));
         return new{translation=V("Lcl Translation"),rotation=new[]{q.X,q.Y,q.Z,q.W},scale};
     }
-    object Read()
+    object Read(int jointLimit)
     {
         Node? objects=null,connections=null;
         foreach(var n in Children()){
@@ -137,7 +146,7 @@ internal sealed class FbxSkeleton
             // NodeAttribute, Geometry and Deformer IDs can legitimately
             // appear alongside Models in OO links. Never alias a Model ID.
             long id=Id(n);
-            Require(id!=0&&Position<=n.Body&&ids.Add(id),Hierarchy);
+            Require(ids.Count<65536&&id!=0&&Position<=n.Body&&ids.Add(id),Hierarchy);
             if(n.Key=="Model")ReadModel(n,id);
         }
         foreach(var c in Children(connections)){
@@ -151,7 +160,8 @@ internal sealed class FbxSkeleton
             Require(parents.TryAdd(child,parent),Hierarchy);
             if(models[child].Bone)order.Add(child);
         }
-        Require(order.Count is >=1 and <=32&&parents.Count==models.Count,Hierarchy);
+        Require(order.Count<=jointLimit,$"이 프로젝트의 뼈대·메시 팩은 관절 {jointLimit}개까지 지원합니다.");
+        Require(order.Count>=1&&parents.Count==models.Count,Hierarchy);
         var visited=new HashSet<long>();
         foreach(var id in models.Keys){
             var path=new HashSet<long>();
@@ -170,30 +180,32 @@ internal sealed class FbxSkeleton
         }
         var joints=new List<object>();
         var transforms=new Dictionary<string,object>();
-        void Append(long source,string? parent){
+        void Append(long source,string? parent,bool scaledAncestor){
             var model=models[source];
             var children=order.Where(id=>parents[id]==source).ToArray();
             string id=parent==null?"Root":"Joint"+joints.Count;
-            var bind=Bind(model,children.Length!=0);
+            var bind=Bind(model,scaledAncestor);
             joints.Add(new{id,name=model.Name,parent,bind});
             transforms.Add(id,bind);
-            foreach(long child in children)Append(child,id);
+            bool scaled=scaledAncestor||model.Values.TryGetValue("Lcl Scaling",out var scale)&&scale.Any(x=>x!=1);
+            foreach(long child in children)Append(child,id,scaled);
         }
-        Append(roots[0],null);
+        Append(roots[0],null,false);
         Require(joints.Count==order.Count,Hierarchy);
         // Exercise the admitted pack's actual name, local and composed matrix
         // bounds on the rest pose. No Action or document is published here.
         var poses=new[]{"Start","End"}.Select(id=>new{id,transforms});
         var action=new{id="Bind",meaning="Bind",keyPoses=poses,deltas=new[]{new{from="Start",to="End",duration=1,easing=new[]{0,0,1,1}}}};
         var rig=JsonSerializer.Serialize(new{schemaVersion=1,id="Rig",joints,actions=new[]{action}});
+        Require(rig.Length<=RigAssetCatalog.MaxRigDocument,"두 자세를 포함한 뼈대 문서가 팩 크기 한도를 넘습니다.");
         NativeRigAssetPolicy.Rig("evaluate",rig,"""{"action":"Bind","time":0,"loop":false}""");
         return new{version,joints};
     }
-    internal static object Extract(byte[] bytes)
+    internal static object Extract(byte[] bytes,int jointLimit)
     {
-        Require(bytes.Length<=ManagedResourceLedger.FileLimit);
+        Require(bytes.Length<=LocalBytes&&jointLimit is >0 and <=RigAssetCatalog.MaxJoints);
         using var reader=new BinaryReader(new MemoryStream(bytes,false));
-        try{return new FbxSkeleton(reader).Read();}
+        try{return new FbxSkeleton(reader).Read(jointLimit);}
         catch(Exception e)when(e is EndOfStreamException or OverflowException or DecoderFallbackException){
             throw new InvalidDataException(Invalid,e);
         }

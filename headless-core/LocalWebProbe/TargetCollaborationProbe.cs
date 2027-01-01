@@ -1211,7 +1211,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
                 languageBrowser=WidgetOwner(role)&&Widgets!.Named,
                 // Navigation only. No document bodies, resource handles or extra grants.
                 visualDocuments=homeApproval is not null&&FullRole(role)&&(CanReadRig(role)||MayStartRig(session))?new {
-                    startRig=MayStartRig(session),pairs=rigAssets!.Pairs.Where(pair=>CanReadRig(role,pair)).Select(pair=>new{
+                    startRig=MayStartRig(session),jointLimit=rigAssets!.JointLimit,pairs=rigAssets.Pairs.Where(pair=>CanReadRig(role,pair)).Select(pair=>new{
                         rig=pair.Rig?.ObjectId,description=pair.Description,render=PictureOwner(role,pair)?pair.Render.ObjectId:null,
                         parts=pair.Parts is {} part&&CanReceive(role,part)?part.ObjectId:null,addPart=MayAddPart(session,pair),attach=MeshOwner(role,pair),
                         variantOwner=CanDeclareVariant(session,pair)?pair.Owner:null,
@@ -4991,7 +4991,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         if(descriptors.GetValueOrDefault(target)?.ReferenceSchema is not null&&
             references?.Valid(target,stored,Widgets)==true&&!author.Role.Read.Contains(stored.GetProperty("$ref").GetString()!))
         {Cancel(p);return Results.StatusCode(403);}
-        if(p.JointKeys is {} keyScope&&(stored.ValueKind!=JsonValueKind.String||stored.GetString()!.Length>65536||
+        if(p.JointKeys is {} keyScope&&(stored.ValueKind!=JsonValueKind.String||stored.GetString()!.Length>RigAssetCatalog.MaxRigDocument||
             !JointScope(journal.Get(target).Value.GetString()!,keyScope,stored.GetString())))
         {Cancel(p);return Results.Conflict(new{error="관절 키 변경 범위 불일치",code="joint_scope"});}
         var nativePair=rigAssets?.Pair(target.ObjectId);
@@ -6819,6 +6819,7 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
         group.MapPost("/api/rig/part-register",(string id,HttpContext c,PartPlan plan)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.RegisterPart(s,plan,false))):Results.StatusCode(403));
         group.MapPost("/api/rig/part-cancel",(string id,HttpContext c,PartPlan plan)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.RegisterPart(s,plan,true))):Results.StatusCode(403));
         group.MapPost("/api/rig/root-plan",(string id,HttpContext c)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,state.PlanRig)):Results.StatusCode(403));
+        group.MapPost("/api/rig/model-bones",(string id,HttpContext c,Guid token)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.LocalModel(c,s,token))):Results.StatusCode(403));
         group.MapGet("/api/rig/model-bones",(string id,HttpContext c,Guid token,string? resource,string? hash)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.ModelBones(s,token,resource,hash))):Results.StatusCode(403));
         group.MapPost("/api/rig/root-save",(string id,HttpContext c,RootSave request)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.SaveRig(s,request))):Results.StatusCode(403));
         group.MapPost("/api/rig/variant-plan",(string id,HttpContext c,string? source)=>IPAddress.IsLoopback(c.Connection.RemoteIpAddress!)?Route(id,state=>state.WithSession(c,s=>state.PrepareVariant(s,source))):Results.StatusCode(403));

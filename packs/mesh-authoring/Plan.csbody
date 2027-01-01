@@ -37,7 +37,7 @@ if(skinned){
     var skin=root.GetProperty("skin");Shape(skin,"id","hash","node","joints");
     string fileId=Hex(skin.GetProperty("id"),32),digest=Hex(skin.GetProperty("hash"),64);
     var map=skin.GetProperty("joints");
-    if(skin.GetProperty("node").GetInt32()<0||map.GetArrayLength() is <1 or >32||
+    if(skin.GetProperty("node").GetInt32()<0||map.GetArrayLength() is <1 or >256||
         skeleton.Length!=0&&map.GetArrayLength()!=joints.Count)throw new ArgumentException("Missing skin mapping");
     var keys=new System.Collections.Generic.Dictionary<string,string?>(StringComparer.Ordinal);
     var indices=new System.Collections.Generic.HashSet<int>();

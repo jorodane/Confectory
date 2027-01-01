@@ -258,6 +258,23 @@ sealed partial class Scenarios
             That((await deniedPage.Eval(Inside("call('/api/rig/root-plan',{}).then(()=>0,e=>e.status)")))!.GetValue<int>()==403,"Non-native pack admitted");
             Console.WriteLine("First modified RigMotion pack rejected before creation");
         }
+        if(fbx&&Environment.GetEnvironmentVariable("CONFECTORY_LEGACY_RIG") is {} oldFolder){
+            string old=source+"-legacy",oldStore=old+"-store",oldConfig=old+"-home.json";
+            WriteEmptyVisual(old);Write(old,"MainBody.csbody","return 0;");
+            foreach(string body in new[]{"rig-motion/Command","mesh-authoring/Assemble","mesh-authoring/Attach","mesh-authoring/Plan"}){
+                var path="packs/"+body+".csbody";
+                File.Copy(Path.Combine(oldFolder,path),Path.Combine(old,path),true);
+            }
+            var(oldDigest,_)=await tools.Inspect(old,oldStore);
+            File.WriteAllText(oldConfig,J(new{projects=new[]{new{id="assembly",label="Legacy",root=old,store=oldStore,projectFile=Path.Combine(old,"project.cproj"),approval=oldDigest}}}));
+            await using var legacy=await StartHome(oldConfig);
+            await using var p=await browser.NewPage(legacy.Url);
+            await p.Fill(Q("#home-token"),legacy.Token);await p.Click(Q("#home-connect"));
+            await p.Wait("!"+Q("#catalog")+".hidden");await p.Click(Q("[data-open-project=assembly]"));
+            await p.Wait(editor+"?.ready");
+            That((await p.Eval(Inside("call('/api/rig/root-plan',{}).then(p=>p.jointLimit)"))).I()==32,"Legacy pack capacity");
+            Console.WriteLine("FBX prior provider retained 32 joint limit");
+        }
         int savedRevision=late?9:5;
         string second="",draft="";
         var broken=new List<string>();
@@ -390,7 +407,7 @@ sealed partial class Scenarios
                 saved=await Value(root);
                 if(glb&&!skin)CheckGlb(saved);
                 if(fbx){
-                    CheckFbxJoints(Parse(saved)["joints"]!);
+                    CheckFbxJoints(Parse(saved)["joints"]!,112);
                     string asset=editor+".resources.items.find(x=>x.id==="+J(model)+")";
                     That((await page.Eval("fetchResourceCopy("+editor+","+asset+").then(r=>r.item.hash)")).S()==
                         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(fbxFile))),"Archived FBX bytes changed");

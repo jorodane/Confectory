@@ -105,12 +105,12 @@ function validateBindReference(data,skin){
   requireValue(natural(offset)&&offset%4===0&&(offset+(view.byteOffset??0))%4===0&&
     view.byteStride===undefined&&view.target===undefined&&a.normalized!==true&&offset+64*a.count<=view.byteLength,invalid);
 }
-function skeleton(data){
+function skeleton(data,limit){
   const {nodes,skins,scenes}=data;
   requireValue(Array.isArray(skins)&&skins.length===1&&object(skins[0]),'skin이 하나인 GLB를 선택하세요.');
   const skin=skins[0],list=skin.joints;
-  requireValue(Array.isArray(nodes)&&nodes.length<=4096&&Array.isArray(list)&&list.length>0&&list.length<=32,
-    '노드 4,096개 이하, 관절 1~32개인 GLB만 지원합니다.');
+  requireValue(Array.isArray(nodes)&&nodes.length<=4096&&Array.isArray(list)&&list.length>0&&list.length<=limit,
+    '노드 4,096개 이하, 관절 1~'+limit+'개인 GLB만 지원합니다.');
   validateBindReference(data,skin);
   const included=new Set(list),parent=new Map();
   requireValue(included.size===list.length&&list.every(n=>index(n,nodes)),hierarchy);
@@ -297,9 +297,10 @@ function staticTriangles(data,bin,parent){
   }
   return triangles.length?{vertices,triangles,ranges}:null;
 }
-export async function readGlbPreview(file){
+export async function readGlbPreview(file,limit=256){
+  requireValue(Number.isInteger(limit)&&limit>=1&&limit<=256,hierarchy);
   const {data,offset,size}=await readContainer(file);
-  const {joints,parent,rotated}=skeleton(data);
+  const {joints,parent,rotated}=skeleton(data,limit);
   let mesh=null,warning='';
   try{
     const bin=new DataView(await file.slice(offset,offset+size).arrayBuffer());

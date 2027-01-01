@@ -6,7 +6,7 @@ using var doc=System.Text.Json.JsonDocument.Parse(pose);
 var root=doc.RootElement;
 if(root.GetProperty("schemaVersion").GetInt32()!=1)throw new ArgumentException("RigMotion v1 required");
 var joints=root.GetProperty("joints");
-if(joints.GetArrayLength() is <1 or >32)throw new ArgumentException("Invalid pose");
+if(joints.GetArrayLength() is <1 or >256)throw new ArgumentException("Invalid pose");
 double[]? transform=null;
 foreach(var bone in joints.EnumerateArray())
 {

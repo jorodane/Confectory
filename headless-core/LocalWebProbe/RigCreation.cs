@@ -78,7 +78,7 @@ internal sealed partial class RigAssetCatalog
     public RevisionChange[] RootChanges(Guid token,string name,string text,PictureRef first,PictureRef last,bool part)
     {
         if(!CanStart||part&&!CanStartPart||name is not {Length:>0 and <=80}||name.Trim()!=name||name.Any(char.IsControl)||
-           text is not {Length:>0 and <=MaxDocument}||!Valid(RigType,JsonSerializer.SerializeToElement(text)))
+           text is not {Length:>0 and <=MaxRigDocument}||!FitsJoints(text,JointLimit)||!Valid(RigType,JsonSerializer.SerializeToElement(text)))
             throw new ArgumentException("Invalid root");
         var rig=JsonNode.Parse(text)!;
         var native=rig["id"]!.GetValue<string>();
@@ -119,7 +119,7 @@ internal sealed partial class RigAssetCatalog
         var bone=c.Changes[1];var art=c.Changes[3];
         string rig=bone.Value.GetString()!,render=art.Value.GetString()!;
         siblings.Add(new(bone.Target.ObjectId,art.Target.ObjectId,rig,render,true){
-            registered=true,NativeId=OwnerKey(rig,"id"),Description=JsonNode.Parse(render)!["object"]!["expression"]!.ToString(),
+            registered=true,JointLimit=JointLimit,NativeId=OwnerKey(rig,"id"),Description=JsonNode.Parse(render)!["object"]!["expression"]!.ToString(),
             SpriteFrames=true,TracksEnabled=TracksEnabled,JointNamesEnabled=true,PlaybackEndEnabled=PlaybackEndEnabled,NamedVariants=NamedVariants,
             MeshEnabled=MeshEnabled,SkinEnabled=SkinEnabled,BasicSkinOnly=BasicSkinOnly,partProvider=partProvider,LayerTransforms=LayerTransforms,bindingProvider=bindingProvider,
             Parts=c.Changes.Length==6?c.Changes[5].Target:null,partValue=c.Changes.Length==6?c.Changes[5].Value.GetString():null});
@@ -165,7 +165,7 @@ internal sealed partial class TargetCollaborationProbe
             Emit(v,part,Entry(v));
         return Results.Json(Entry(s));
     }
-    sealed record RootPlan(Guid Token,long Revision,string Owner,string? Source,string Rig,string Render,string? Parts);
+    sealed record RootPlan(Guid Token,long Revision,string Owner,string? Source,string Rig,string Render,string? Parts,int JointLimit);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     sealed record RootSave(RootPlan Plan,string Name,string Document,RigAssetCatalog.PictureRef First,RigAssetCatalog.PictureRef Last,bool Part);
     bool MayStartRig(Session s)=>integrated&&s.Local&&FullRole(s.Role)&&LocalPictureOwner(s.Role)&&
@@ -184,7 +184,7 @@ internal sealed partial class TargetCollaborationProbe
         var token=Guid.NewGuid();
         var ids=rigAssets!.RootIds(token,rigAssets.CanStartPart);
         if(!ids.All(AvailableRigId))return Results.Conflict(new{error="프로젝트 선언 위치를 확인하세요."});
-        s.RootRequest=new(token,journal.Revision,rigAssets.RootOwner,rigAssets.Primary?.Rig?.ObjectId,ids[0],ids[1],ids.ElementAtOrDefault(2));
+        s.RootRequest=new(token,journal.Revision,rigAssets.RootOwner,rigAssets.Primary?.Rig?.ObjectId,ids[0],ids[1],ids.ElementAtOrDefault(2),rigAssets.JointLimit);
         return Results.Json(s.RootRequest);
     }
     IResult ModelBones(Session s,Guid token,string? id,string? hash)
@@ -195,10 +195,40 @@ internal sealed partial class TargetCollaborationProbe
         try{
             var ledger=Resources(false);
             if(id==null&&hash==null)return Results.Json(ledger?.Models(".fbx")??[]);
-            if(id!=null&&hash!=null&&ledger!=null)return Results.Json(ledger.FbxJoints(id,hash));
+            if(id!=null&&hash!=null&&ledger!=null)return Results.Json(ledger.FbxJoints(id,hash,plan.JointLimit));
         }catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
         catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){}
         return Results.Conflict(new{error="현재 모델 자료와 읽기 권한을 확인하세요."});
+    }
+    // Only an authorized local draft can inspect a file without archiving it.
+    // Read outside the journal lock. Recheck session, plan and revision after IO.
+    static readonly SemaphoreSlim localModelRead=new(1,1);
+    IResult LocalModel(HttpContext c,Session s,Guid token)
+    {
+        if(!MayStartRig(s))return Results.StatusCode(403);
+        if(s.RootRequest is not {} plan||plan.Token!=token||plan.Revision!=journal.Revision)
+            return Results.Conflict(new{error="뼈대 생성 위치가 변경되었습니다."});
+        if(c.Request.ContentType!="application/octet-stream"||c.Request.Headers.ContainsKey("Content-Encoding"))
+            return Results.StatusCode(415);
+        if(c.Request.ContentLength is not long size||size is <27 or >FbxSkeleton.LocalBytes)
+            return Results.Conflict(new{error="64 MiB 이하의 FBX Binary 파일을 선택하세요."});
+        return new PeerReply(async()=>{
+            if(!localModelRead.Wait(0))return Results.Conflict(new{error="다른 모델을 읽고 있습니다."});
+            try{
+                var limit=c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+                if(limit is {IsReadOnly:false})limit.MaxRequestBodySize=size;
+                using var timeout=CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted);
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                var data=GC.AllocateUninitializedArray<byte>((int)size);
+                await c.Request.Body.ReadExactlyAsync(data,timeout.Token);
+                var result=FbxSkeleton.Extract(data,plan.JointLimit);
+                return WithSession(c,now=>now==s&&s.RootRequest==plan&&plan.Revision==journal.Revision&&MayStartRig(now)?
+                    Results.Json(result):Results.StatusCode(403));
+            }catch(InvalidDataException e){return Results.Conflict(new{error=e.Message});}
+            catch(Exception e)when(e is IOException or OperationCanceledException){
+                return Results.Conflict(new{error="파일을 끝까지 읽지 못했습니다."});
+            }finally{localModelRead.Release();}
+        });
     }
     // Assistants may inspect bytes they supply. An MCP grant alone never
     // gives access to the owner's file catalog, root plans or private poses.
@@ -206,7 +236,9 @@ internal sealed partial class TargetCollaborationProbe
     {
         lock(gate){
             if(!FullRole(McpRole())||rigAssets is not {CanStart:true})throw new InvalidOperationException();
-            return FbxSkeleton.Extract(Convert.FromBase64String(encoded));
+            byte[] bytes=Convert.FromBase64String(encoded);
+            if(bytes.Length>FbxSkeleton.McpBytes)throw new InvalidDataException();
+            return FbxSkeleton.Extract(bytes,rigAssets.JointLimit);
         }
     }
     IResult SaveRig(Session s,RootSave request)

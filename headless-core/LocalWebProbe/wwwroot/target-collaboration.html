@@ -1548,7 +1548,8 @@ const dirtySchemaUses=new Map(),dirtySemanticRefs=new Map();
 async function call(path,body,signal){
   const headers={Authorization:'Bearer '+token,'X-Target-Session':session};
   const options={headers,cache:'no-store',signal};
-  if(body!==undefined){options.method='POST';headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
+  if(body instanceof File){options.method='POST';headers['Content-Type']='application/octet-stream';options.body=body}
+  else if(body!==undefined){options.method='POST';headers['Content-Type']='application/json';options.body=JSON.stringify(body)}
   const response=await fetch(apiBase+path,options);
   const result=await response.json().catch(()=>({}));
   if(!response.ok){
@@ -2387,7 +2388,7 @@ function jointNameEditor(field,state,joints,joint,mutate){
       return invalid('이 뼈대에 같은 표시 이름이 있습니다.');
     const before=joint.name;
     if(value===joint.id)delete joint.name;else joint.name=value;
-    if(JSON.stringify({...JSON.parse(text),joints}).length>65536){
+    if(JSON.stringify({...JSON.parse(text),joints}).length>131072){
       if(before===undefined)delete joint.name;else joint.name=before;
       return invalid('뼈대 문서 크기 제한을 초과했습니다.');
     }
@@ -2536,7 +2537,7 @@ function mountMotionImport(field,state){
     }
     current.actions[index]=action;
     const text=JSON.stringify(current);
-    if(text.length>65536){note.textContent='문서 크기 제한을 초과했습니다.';return}
+    if(text.length>131072){note.textContent='문서 크기 제한을 초과했습니다.';return}
     reset();state.inserted=null;state.selection.mode='key';state.selection.action=action.id;state.selection.pose=state.selection.delta=null;
     state.text=null;field.input.value=text;field.input.oninput();
     note.textContent=action.id+' · 초안에 적용했습니다. 저장 시 Rig와 연결된 그림을 검증합니다.';
@@ -3342,7 +3343,7 @@ function editPictureKeyPose(host,field,insert,initialJoint,live,changed){
     if(!valid())throw Error('관절 입력을 확인하세요.');
     if(insert.pose)return {transforms:pose.transforms,joint:edited()?joint:undefined};
     const draft=JSON.stringify(model);
-    if(draft.length>65536)throw Error('Rig 문서 크기 한도를 초과합니다.');
+    if(draft.length>131072)throw Error('Rig 문서 크기 한도를 초과합니다.');
     return {draft,joint:edited()?joint:undefined};
   }};
 }
@@ -3428,11 +3429,11 @@ async function createRootRig(launch){
   candidate.className='glb-preview';
   importer.append(node('legend','모델에서 뼈대 생성 · 선택 사항'),
     node('small','스킨을 끈 정지 형상과 기본 자세를 비교합니다. 웨이트를 쓰려면 관절을 가져오기 전에 GLB 사본을 보관하고 뼈대 저장 후 빈 Part에서 스킨을 연결하세요.'));
-  const file=control(importer,'로컬 GLB · 단일 skin, 관절 최대 32개','glb');
-  file.type='file';file.accept='.glb';info.setAttribute('role','status');info.dataset.part='root-glb-info';
+  const file=control(importer,'로컬 GLB · FBX 선택 (64 MiB 이하) · 관절 최대 '+plan.jointLimit+'개','glb');
+  file.type='file';file.accept='.glb,.fbx';info.setAttribute('role','status');info.dataset.part='root-glb-info';
   const modelSource=button('자료에서 FBX 선택',pickModel);
   modelSource.dataset.part='root-model';modelSource.setAttribute('aria-haspopup','dialog');
-  importer.append(modelSource,node('small','FBX Binary 7.4 · 7.5 / 관절 최대 32개 · 모델 안의 관절 로컬 자세만 복사합니다.'),info,candidate);
+  importer.append(modelSource,node('small','GLB 단일 skin · FBX Binary 7.4 / 7.5 · FBX는 관절의 로컬 자세만 가져옵니다. 로컬 원본은 자동 보관되지 않습니다.'),info,candidate);
   form.append(importer);
   const structure=node('fieldset');form.append(structure);structure.append(node('legend','관절과 기준 자세'));
   const joints=[{id:'Root',name:'Root',parent:null}],poses=new Map();
@@ -3443,7 +3444,7 @@ async function createRootRig(launch){
   form.insertBefore(joint.parentElement,structure);
   const parent=control(structure,'부모','parent','select');label.maxLength=64;
   const add=button('선택 관절에 자식 추가',()=>{
-    if(!current()||!validInputs()||joints.length>=32)return;
+    if(!current()||!validInputs()||joints.length>=plan.jointLimit)return;
     lockImport();
     let next=joints.length;
     while(binds.has('Joint'+next))next++;
@@ -3501,7 +3502,7 @@ async function createRootRig(launch){
     joint.replaceChildren(...joints.map(j=>new Option(rigJointLabel(j),j.id)));joint.value=id;
     const i=joints.findIndex(j=>j.id===id),j=joints[i];label.value=j.name;
     parent.replaceChildren(...joints.slice(0,i).map(p=>new Option(rigJointLabel(p),p.id)));
-    parent.disabled=!i;parent.value=j.parent??'';add.disabled=joints.length>=32;render();
+    parent.disabled=!i;parent.value=j.parent??'';add.disabled=joints.length>=plan.jointLimit;render();
   }
   // Retain the source quaternion (including sign) through capture, selection
   // and translations. Only editing the degree fields recomputes a rotation.
@@ -3583,9 +3584,11 @@ async function createRootRig(launch){
     const live=()=>ticket===importTicket&&current()&&!file.disabled&&poses.size===1;
     info.textContent='관절을 확인하는 중…';
     try{
-      const {readGlbPreview}=await import('./rig-glb.js');
-      if(!live())return;
-      const {joints:list,mesh,warning,rotated,clips,materials}=await readGlbPreview(source);
+      const fbx=/\.fbx$/i.test(source.name);
+      if(source.size>64*1024*1024)throw Error('64 MiB 이하의 모델을 선택하세요.');
+      const {joints:list,mesh,warning,rotated,clips,materials}=fbx?
+        await call('/api/rig/model-bones?token='+encodeURIComponent(plan.token),source):
+        await (await import('./rig-glb.js')).readGlbPreview(source,plan.jointLimit);
       const renderer=mesh?await import('./rig-attachment.js'):null;
       if(!live())return;
       const geometry=mesh?{mesh,drawMotionLayer:renderer.drawMotionLayer}:null;
@@ -3601,7 +3604,7 @@ async function createRootRig(launch){
         window.parent.postMessage({kind:'home-resource-drop',id:project,files:[file]},location.origin);
         message.textContent='자료 창에서 선택 내용을 확인하고 사본 보관 또는 취소를 누르세요. 뼈대와 별도로 저장됩니다.';
       }
-      const archive=button('GLB 원본 사본 보관 준비',()=>stage(source));
+      const archive=button((fbx?'FBX':'GLB')+' 원본 사본 보관 준비',()=>stage(source));
       archive.dataset.part='root-glb-source';archive.disabled=source.size>512*1024;
       tools.append(archive);
       if(archive.disabled)tools.append(node('small','원본은 자료 보관 한도 512 KiB를 넘습니다. 로컬 파일을 따로 보존하세요.'));
@@ -3651,7 +3654,7 @@ async function createRootRig(launch){
         importTicket++;candidate.replaceChildren();info.textContent='';file.focus();
       });
       apply.dataset.part='root-glb-apply';discard.dataset.part='root-glb-cancel';
-      candidate.append(summary,node('small',warning?warning+' 관절만 표시합니다.':
+      candidate.append(summary,node('small',fbx?'FBX 관절의 기준 자세입니다. 메시·웨이트·애니메이션은 원본에 남습니다.':warning?warning+' 관절만 표시합니다.':
         '정지 형상 · 스킨을 끄고 노드 변환을 적용한 모습입니다. 웨이트와 역바인드 행렬은 적용하지 않습니다.'),
         node('small','정면 '),views[0],node('small','측면 '),views[1],tools,apply,discard);
       info.textContent=description+' · 미리보기';
@@ -3700,9 +3703,11 @@ async function createRootRig(launch){
     const keyPoses=['Start','End'].map(id=>({id,transforms:Object.fromEntries(bones(id).map(j=>[j.id,j.bind]))}));
     const model={schemaVersion:1,id:plan.rig.split('::')[1],joints:bones('bind'),actions:[
       {id:action.value,meaning:meaning.value.trim(),keyPoses,deltas:[{from:'Start',to:'End',duration:seconds.valueAsNumber,easing:[0,0,1,1]}]}]};
+    const documentText=JSON.stringify(model);
+    if(documentText.length>131072){note.textContent='두 자세를 포함한 뼈대 문서 크기 한도를 초과합니다.';return}
     busy=true;form.disabled=cancel.disabled=save.disabled=true;
     try{
-      const receipt=await call('/api/rig/root-save',{plan,name:name.value.trim(),document:JSON.stringify(model),
+      const receipt=await call('/api/rig/root-save',{plan,name:name.value.trim(),document:documentText,
         first:pictures.Start,last:pictures.End,part:!!parts?.checked});
       if(owner!==session||project!==homeProjectId)return;
       visualFinder.registered(receipt);busy=false;close();
@@ -3782,7 +3787,7 @@ function newMotionForm(editor,field,state,plan,pick,live,update){
     (art.object.actions??=[]).push({id:action,meaning,motion:action});
     (art.object.pictureTracks??=[]).push({action,mode:'poses',frames:slots.map(s=>({id:s.frame,picture:s.picture,keyPose:s.key}))});
     const values=[JSON.stringify(rig),JSON.stringify(art)];
-    if(values.some(text=>text.length>65536))throw Error('동작 또는 그림 문서 크기 한도를 초과합니다.');
+    if(values[0].length>131072||values[1].length>65536)throw Error('동작 또는 그림 문서 크기 한도를 초과합니다.');
     return {values,proof,action};
   }};
 }
@@ -3966,7 +3971,7 @@ function rigAuthoringControls(field,state){
       action.keyPoses.splice(i+1,0,{id:key,transforms});
       action.deltas.splice(i,1,...pair);
       const draft=JSON.stringify(model);
-      if(draft.length>65536)throw Error('Rig 문서 크기 한도를 초과합니다.');
+      if(draft.length>131072)throw Error('Rig 문서 크기 한도를 초과합니다.');
       if(result.poseTrackBound){
         if(!field.saved.pictureAssets)throw Error('연결된 그림 트랙을 편집할 권한이 없습니다.');
         message.textContent='그림 트랙별 새 키 그림을 확인하세요.';
@@ -5145,7 +5150,7 @@ function drawRigProjection(canvas,result,sharedFit=null,highlight=null,labels=nu
     for(const id of layer.bones){const joint=byId.get(id);if(!joint)continue;const [x,y]=pos(joint),parent=byId.get(joint.parent);
       if(parent){const [px,py]=pos(parent);ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(x,y);ctx.stroke()}
       if(id===highlight)mark=[x,y];
-      ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fill();ctx.fillText(rigLabel(labels,id),x+6,y-5);
+      ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fill();if(joints.length<=32)ctx.fillText(rigLabel(labels,id),x+6,y-5);
     }
   }
   // A new joint has no render layer. Mark it only in the editor's
@@ -5187,7 +5192,7 @@ function rigMatrices(joints,pose,selected,value){
     return matrix;
   }
 
-  if(joints.length>32||byId.size!==joints.length||joints.filter(j=>!j.parent).length!==1)invalid();
+  if(joints.length>256||byId.size!==joints.length||joints.filter(j=>!j.parent).length!==1)invalid();
   for(const id of byId.keys())world(id);
   return {world,byId};
 }
@@ -5777,7 +5782,7 @@ function rigChildEditor(field,state,model,parent){
       error.textContent='영문자로 시작하고 영문, 숫자, _, ., - 만 사용하세요.';return;
     }
     if(ids.has(id)||model.joints.some(j=>j.name===id)){error.textContent='같은 이름의 관절이 있습니다.';return}
-    if(ids.size>=32||ids.size!==model.joints.length||!ids.has(parent)||!poses.length||
+    if(ids.size>=visualFinder.jointLimit||ids.size!==model.joints.length||!ids.has(parent)||!poses.length||
        poses.some(p=>!p?.transforms||Object.keys(p.transforms).length!==ids.size||
          !Object.keys(p.transforms).every(key=>ids.has(key)))){
       error.textContent='관절 수와 모든 키의 연결을 확인하세요.';return;
@@ -5787,7 +5792,7 @@ function rigChildEditor(field,state,model,parent){
     next.joints.push({id,parent,bind:initial()});
     for(const action of next.actions)for(const pose of action.keyPoses)pose.transforms[id]=initial();
     const draft=JSON.stringify(next);
-    if(draft.length>65536){error.textContent='Rig 문서 크기 한도를 초과합니다.';return}
+    if(draft.length>131072){error.textContent='Rig 문서 크기 한도를 초과합니다.';return}
     state.selection.joint=id;
     field.input.value=draft;field.input.oninput();
     const start=state.controls.querySelector('[data-part=rig-bind-translation-0]');
@@ -5795,7 +5800,7 @@ function rigChildEditor(field,state,model,parent){
   }
   const accept=button('초안에 추가',add),close=button('취소',cancel);
   open.dataset.part='rig-child';accept.dataset.part='rig-child-add';close.dataset.part='rig-child-cancel';
-  if(ids.size>=32){open.dataset.fixed='true';open.textContent='자식 관절 추가 · 최대 32개'}
+  if(ids.size>=visualFinder.jointLimit){open.dataset.fixed='true';open.textContent='자식 관절 추가 · 최대 '+visualFinder.jointLimit+'개'}
   for(const control of [open,name,accept]){
     control.dataset.childWrite='true';
     control.disabled=control.dataset.fixed==='true'||field.input.disabled||field.base!==version||!!field.pending||!!field.incoming;
@@ -9842,7 +9847,7 @@ function addField(row,name,saved){
   else if(modPolicy){input.type='checkbox';input.title='객체 공개 여부와 별도로 빌드에 기록합니다. 외부 모드를 실행하지 않습니다.'}
   else if(saved.type==='bool')input.append(new Option('true','true'),new Option('false','false'));
   else if(['source','local-create','insert-code','target-body','target-graph','provider-create','typed-data','kind-members','information-fields','module-requirements','module-includes','function-contract-edit','function-contract-reorder','execution-enum-edit','node-contract-edit','async-node-edit','information-return-contract','captured-wrapper-edit','root-async-edit','root-branches-edit','private-owner-structure'].includes(saved.type)||(saved.type.startsWith('fixed:')||saved.type.startsWith('native:'))){input.rows=8;input.style.width='100%';input.style.fontFamily='monospace'}
-  else if(rigDocumentType(saved.type)){input.rows=5;input.maxLength=65536;input.style.width='100%';input.style.fontFamily='monospace'}
+  else if(rigDocumentType(saved.type)){input.rows=5;input.maxLength=saved.type==='rig-document'?131072:65536;input.style.width='100%';input.style.fontFamily='monospace'}
   else if(!group&&!bindingForm)input.type=saved.type==='int'?'number':'text';
   if(['long','float','double'].includes(saved.type)){label.textContent=name+' · '+saved.type+' (정확한 숫자 텍스트)';input.inputMode='decimal';input.maxLength=64}
   if(saved.folderChoices||saved.viewTargets&&name==='$view-target'){
@@ -19245,6 +19250,7 @@ const visualFinder=(()=>{
       $('finder-create-menu').replaceChildren();$('finder-create-menu').hidden=true;
     },
     get spriteOwner(){return spriteOwner},
+    get jointLimit(){return sources.jointLimit??32},
     creation(menu){
       if(!active())return;
       const add=(caption,run)=>{

@@ -14,7 +14,11 @@ internal sealed partial class RigAssetCatalog
 {
     public const string RigType = "rig-document", RenderType = "render-document", Field = "document";
     const string RigPack = "Confectory.RigMotion", RenderPack = "Confectory.RenderAuthoring";
-    const int MaxDocument = 65536; // bounded journal/UI transport subset of native 131072 chars
+    const int MaxDocument=65536;
+    internal const int MaxRigDocument=131072,MaxJoints=256;
+    internal int JointLimit {get;private init;}=32;
+    internal static bool FitsJoints(string document,int limit)=>
+        JsonNode.Parse(document)!["joints"]!.AsArray().Count<=limit;
     // This catalog also indexes sibling pairs from the same approved project.
     // A multi-pair request never falls back to whichever declaration came first.
     readonly List<RigAssetCatalog> siblings=new();
@@ -90,8 +94,8 @@ internal sealed partial class RigAssetCatalog
         .Any(a=>a!.AsObject().ContainsKey("loop")||a.AsObject().ContainsKey("frameRate"));
     internal bool AcceptsMotion(JsonElement value)
     {
-        if(value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=65536} text)return false;
-        try{return (TracksEnabled||!HasTracks(text))&&(ActionPlayback||!HasPlayback(text));}
+        if(value.ValueKind!=JsonValueKind.String||value.GetString() is not {Length:<=MaxRigDocument} text)return false;
+        try{return FitsJoints(text,JointLimit)&&(TracksEnabled||!HasTracks(text))&&(ActionPlayback||!HasPlayback(text));}
         catch(Exception e)when(ExpectedError(e)){return false;}
     }
     internal static bool HasTracks(string rig)=>JsonNode.Parse(rig)!["actions"]!.AsArray().Any(a=>a!.AsObject().ContainsKey("jointTracksV1"));
@@ -121,7 +125,7 @@ internal sealed partial class RigAssetCatalog
     public static bool Valid(string type, JsonElement value)
     {
         if(type==VariantType)return value.ValueKind==JsonValueKind.String&&value.GetString()!.Length<=MaxDocument;
-        if (!IsType(type) || value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 and <= MaxDocument } text) return false;
+        if (!IsType(type) || value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: > 0 and <= MaxRigDocument } text||type!=RigType&&text.Length>MaxDocument) return false;
         try { _ = type == PartType ? NativeRigAssetPolicy.Plan(text,"") : type == RigType ? NativeRigAssetPolicy.Rig("validate", text, "{}") : NativeRigAssetPolicy.Render("validate", text, "{}"); return true; }
         catch (Exception e) when (ExpectedError(e)) { return false; }
     }
@@ -155,7 +159,8 @@ internal sealed partial class RigAssetCatalog
         if(folder=="mesh-authoring"&&input.Files.TryGetValue(path,out var manifest))
             legacy=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(manifest)).ToLowerInvariant() is
                 "17e0ea26b32888dbf5d0c5b1a58c285148d1e2ccb45868c24ec39739b3c98bcb" or "27ddeb2bd7150e36ebed4414d7393d0ab671a5fbed8c2fc63b8e41f8614fec80";
-        int previousMeshBodies=0;
+        int previousMeshBodies=0,smallMeshBodies=0;
+        bool smallAttach=false;
         bool oldSchema=false,oldAssembly=false,oldPlan=false,basicSkin=false;
         foreach (string name in names)
         {
@@ -168,6 +173,11 @@ internal sealed partial class RigAssetCatalog
                 // Exact previous 0.1 Command implementation (LF / CRLF),
                 // retained for opening pre-picture captured project stores.
                 string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+                if(folder=="mesh-authoring"&&NativePackRequirements.SmallMesh(name[prefix.Length..],hash)){
+                    if(name[prefix.Length..]=="Attach.csbody")smallAttach=true;
+                    else smallMeshBodies++;
+                    continue;
+                }
                 if(folder=="mesh-authoring"&&name[prefix.Length..]=="Assemble.csbody"&&BasicSkin(hash))
                 {basicSkin=true;continue;}
                 // Earlier single-document projects retain the exact four-field contract.
@@ -197,7 +207,7 @@ internal sealed partial class RigAssetCatalog
                 {previousMeshBodies++;exact=false;continue;}
                 if(folder=="rig-motion"&&name[prefix.Length..]=="Command.csbody"&&NativePackRequirements.BeforeJointNames(hash))
                 { latest=false;exact=!NativePackRequirements.LegacyRigCommand(hash);continue; }
-                if(folder=="rig-motion"&&name[prefix.Length..]=="Command.csbody"&&NativePackRequirements.BeforePlayback(hash))continue;
+                if(folder=="rig-motion"&&name[prefix.Length..]=="Command.csbody"&&NativePackRequirements.SmallRig(hash))continue;
                 // Exact pre-density schema and raster (LF / CRLF) still support Sprite frame links.
                 if(folder=="render-authoring"&&name[prefix.Length..]=="Sprite.celem"&&hash is
                     "e5d55ab7b18a8b461fc3423417f91cc9f38bc6b61e5131753efb629f408852a1" or
@@ -216,6 +226,12 @@ internal sealed partial class RigAssetCatalog
                     return false;
                 legacy=true;
             }
+        }
+        // Preserve complete prior pack generations. Never combine old and
+        // wide pose consumers just because each file is individually known.
+        if(folder=="mesh-authoring"&&!legacy){
+            if(smallAttach!=(smallMeshBodies>0||oldAssembly||oldPlan||previousMeshBodies>0||basicSkin))return false;
+            if(smallMeshBodies>0&&smallMeshBodies!=(basicSkin?1:2))return false;
         }
         return oldSchema ? !basicSkin&&(oldAssembly&&oldPlan||previousMeshBodies==2) :
             !oldAssembly&&!oldPlan&&previousMeshBodies==0;
@@ -237,6 +253,14 @@ internal sealed partial class RigAssetCatalog
         bool jointNames=playbackEnd&&supportsNames;
         string rigHash=!jointNames?"":Convert.ToHexStringLower(
             System.Security.Cryptography.SHA256.HashData(input.Files[(Path.GetDirectoryName(rp.Path)?.Replace('\\','/') is {Length:>0} directory?directory+"/":"")+"Command.csbody"]));
+        int jointLimit=NativePackRequirements.SmallRig(rigHash)||!jointNames?32:MaxJoints;
+        var meshManifest=manifests.SingleOrDefault(row=>row.Manifest.Namespace==MeshPack);
+        if(meshManifest.Manifest!=null&&local.Manifest.Dependencies.ContainsKey(MeshPack)){
+            var folder=Path.GetDirectoryName(meshManifest.Path)?.Replace('\\','/')??"";
+            var path=(folder.Length==0?"":folder+"/")+"Attach.csbody";
+            if(!input.Files.TryGetValue(path,out var body)||NativePackRequirements.SmallMesh("Attach.csbody",Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body))))
+                jointLimit=32;
+        }
         bool tracks=jointNames&&!NativePackRequirements.BeforeTracks(rigHash);
         bool playback=tracks&&!NativePackRequirements.BeforePlayback(rigHash);
         var all = manifests.SelectMany(row => row.Manifest.Elements.Values.Select(locator => input.CatalogDeclaration(row.Path, locator))).ToArray();
@@ -315,7 +339,7 @@ internal sealed partial class RigAssetCatalog
                 own.Any(e=>e.Parent==MeshPack+"::PartDocument"||e.Parent==VariantPack+"::VariantDocument"))return null;
             bool named=SupportsVariants(out var latest)&&latest;
             bool mesh=SupportsMesh(out var parts,out var transforms,out var targets)&&parts;
-            return new(local.Manifest.Namespace){rootEligible=true,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=true,SpriteFrames=true,
+            return new(local.Manifest.Namespace){JointLimit=jointLimit,rootEligible=true,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=true,SpriteFrames=true,
                 PlaybackEndEnabled=true,NamedVariants=named,MeshEnabled=mesh,partProvider=mesh,BasicSkinOnly=PreviousSkin(),SkinEnabled=mesh&&SupportsSkin(),LayerTransforms=mesh&&transforms,
                 bindingProvider=mesh&&transforms&&targets&&named&&SupportsBinding()};
         }
@@ -367,7 +391,7 @@ internal sealed partial class RigAssetCatalog
             if(rig is not null)
             {
                 var value=rig.Values[Field].Value;
-                if(!Valid(RigType,value))return null;r=value.GetString()!;
+                if(!Valid(RigType,value)||!FitsJoints(value.GetString()!,jointLimit))return null;r=value.GetString()!;
                 if(!playback&&HasPlayback(r)||!tracks&&HasTracks(r)||!playbackEnd&&HasPlaybackEnd(r)||!jointNames&&HasJointNames(r))return null;
             }
             if(!Valid(RenderType,d)||!Compatible(r,d.GetString()!))return null;
@@ -399,7 +423,7 @@ internal sealed partial class RigAssetCatalog
                 // Managed IDs only exist after capture. Bind geometry through confirmed changes.
                 if(!Valid(PartType,doc)||NativeRigAssetPolicy.Plan(doc.GetString()!,r!)!="[]")
                     throw new InvalidDataException("Expected empty native parts for the selected Rig");
-                return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){rootEligible=eligible,NativeId=nativeId,Description=rig?.Description,variants=slots,NamedVariants=named,PlaybackEndEnabled=playbackEnd,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=true,partProvider=true,BasicSkinOnly=PreviousSkin(),SkinEnabled=SupportsSkin(),LayerTransforms=transforms,bindingProvider=bind,Parts=new(parts.Id,Field),partValue=doc.GetString()};
+                return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){JointLimit=jointLimit,rootEligible=eligible,NativeId=nativeId,Description=rig?.Description,variants=slots,NamedVariants=named,PlaybackEndEnabled=playbackEnd,TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=true,partProvider=true,BasicSkinOnly=PreviousSkin(),SkinEnabled=SupportsSkin(),LayerTransforms=transforms,bindingProvider=bind,Parts=new(parts.Id,Field),partValue=doc.GetString()};
             }
             // A filtered-out or ambiguous declaration is not a free slot.
             bool emptyParts=attach&&partSupport&&eligible&&
@@ -407,7 +431,7 @@ internal sealed partial class RigAssetCatalog
                     !e.Values.TryGetValue(Field,out var f)||f.Value.ValueKind!=JsonValueKind.String||
                     OwnerKey(f.Value.GetString()!,"rig") is not {} owner||owner==nativeId))&&
                 !all.SelectMany(e=>e.Defaults).Any(pair=>PackPaths.Namespace(pair.Key) is MeshPack or BindingPack&&pair.Value.Id!=pair.Key+"Body");
-            return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){rootEligible=eligible,NativeId=nativeId,
+            return new(rig?.Id,render.Id,r,d.GetString()!,!legacy){JointLimit=jointLimit,rootEligible=eligible,NativeId=nativeId,
                 Description=rig?.Description,variants=slots,NamedVariants=named,PlaybackEndEnabled=playbackEnd,
                 TracksEnabled=tracks,ActionPlayback=playback,JointNamesEnabled=jointNames,SpriteFrames=frames,MeshEnabled=attach,partProvider=emptyParts,BasicSkinOnly=PreviousSkin(),SkinEnabled=emptyParts&&SupportsSkin(),
                 LayerTransforms=emptyParts&&transforms,bindingProvider=emptyParts&&transforms&&targetPlan&&(named||slots.Count>0)&&SupportsBinding()};
@@ -742,6 +766,7 @@ internal sealed partial class RigAssetCatalog
             try
             {
                 string candidate=Text(source);
+                if(!FitsJoints(candidate,JointLimit))return false;
                 if((NativeId!=null||Multiple||latePart)&&OwnerKey(candidate,"id")!=(NativeId??OwnerKey(rigValue!,"id")))return false;
                 if(!ActionPlayback&&HasPlayback(candidate)||!TracksEnabled&&HasTracks(candidate)||!PlaybackEndEnabled&&HasPlaybackEnd(candidate)||!JointNamesEnabled&&HasJointNames(candidate))return false;
                 if(JointNamesEnabled&&!CompatibleNames(state[source].Value.GetString()!,candidate))return false;

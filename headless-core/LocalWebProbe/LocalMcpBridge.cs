@@ -149,16 +149,36 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
         try{while(await timer.WaitForNextTickAsync(stop.Token)){lock(gate)Expire();}}
         catch(OperationCanceledException){}
     }
+    // Only a single model string may cross the normal 1 MiB IPC limit.
+    // Scan tokens before allocating a JSON DOM. Keep the adapter's 8 MiB
+    // ceiling, including escaped base64, and the normal reply budget.
+    static bool ModelFrame(ReadOnlySpan<byte> bytes,bool final)
+    {
+        var r=new Utf8JsonReader(bytes,final,default);
+        while(r.Read()){
+            if(r.TokenType!=JsonTokenType.PropertyName||r.CurrentDepth!=3||!r.ValueTextEquals("fbxBase64"))continue;
+            if(!r.Read())return !final;
+            return r.TokenType==JsonTokenType.String&&bytes.Length-r.ValueSpan.Length<MaxFrame;
+        }
+        return false;
+    }
     static async Task<string> Frame(Stream stream,CancellationToken token)
     {
         using var output=new MemoryStream();byte[] buf=new byte[4096];
-        while(output.Length<MaxFrame)
+        int limit=MaxFrame;
+        while(output.Length<limit)
         {
-            int n=await stream.ReadAsync(buf.AsMemory(0,Math.Min(buf.Length,MaxFrame-(int)output.Length)),token);
+            int n=await stream.ReadAsync(buf.AsMemory(0,Math.Min(buf.Length,limit-(int)output.Length)),token);
             if(n==0)throw new IOException("Truncated MCP request");
             int end=Array.IndexOf(buf,(byte)'\n',0,n);
-            if(end>=0){if(end!=n-1)throw new InvalidDataException("Single MCP request required");output.Write(buf,0,end);return new UTF8Encoding(false,true).GetString(output.ToArray());}
+            if(end>=0){
+                if(end!=n-1)throw new InvalidDataException("Single MCP request required");
+                output.Write(buf,0,end);
+                if(limit!=MaxFrame&&!ModelFrame(output.GetBuffer().AsSpan(0,(int)output.Length),true))throw new InvalidDataException();
+                return new UTF8Encoding(false,true).GetString(output.GetBuffer(),0,(int)output.Length);
+            }
             output.Write(buf,0,n);
+            if(output.Length==MaxFrame&&ModelFrame(output.GetBuffer().AsSpan(0,MaxFrame),false))limit=8*MaxFrame;
         }
         throw new InvalidDataException("MCP request exceeds budget");
     }
@@ -176,6 +196,8 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
             var request=JsonNode.Parse(raw) as JsonObject??throw new InvalidDataException();
             Shape(request,"instance","operation","payload");
             if(Text(request,"instance",32)!=instance||request["payload"] is not JsonObject payload)throw new InvalidDataException();
+            if(raw.Length>=MaxFrame&&(Text(request,"operation",32)!="tools/call"||Text(payload,"name",64)!="workspace_list"||
+                payload["arguments"] is not JsonObject arguments||!arguments.ContainsKey("fbxBase64")))throw new InvalidDataException();
             object result;
             lock(gate){Expire();result=Dispatch(Text(request,"operation",32),payload);}
             if(result is ChannelWait or DocumentVisit)
@@ -354,7 +376,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
     {
         if(scope is null)return Array.Empty<object>();
         var list=new List<JsonObject>{
-            Descriptor("workspace_list","For a confirmed linear composition preview wiring=extract-flow FUNCTION FIRST LAST [LOCAL_ID] with bindingRevision. Use returned calls with workspace_stage_function to extract, or replace the range with an existing local definition. Search wiring=region plus function/cell words to extract a confirmed run or invoke a document-local definition. Use wiring=region replace plus name and cell to remap one cell. Match ports.inputs to sources and ports.outputs to distinct results by type and order. Set inputs/outputs key arrays in the proposal value JSON string. Pass its proposal to workspace_stage for approval. Search wiring=<words> for current script calls, arguments, variables, outputs and button inputs/outputs (including return). Follow matches[].inspect. For schema-field select frame and edge, preview exact pinValue, stage separately and search again for output. Search item, valid, length, copy, update, live, follow, write or repeat plus a source function or object name. follow checks the selected destination. write changes only a bound runtime instance; connect replacement and enabled together. repeat uses $count (0..255) or $items (up to 128), with a scoped item and optional accumulator seed. Rewire index (starts at 0) and replacement pins before running. For another page send wiringOffset=next plus bindingRevision=revision. Use motion=true and optional motionId (rig id) for confirmed actions and playback defaults. For a read-only joint preview send motion=true with fbxBase64 (your own binary 7400/7500 file up to 512 KiB) instead of motionId. No project files read or written. Use platforms=true for confirmed build proof, requirements, layouts and unsupported targets. Check targets[].blocked and readiness (selected pack bodies, receiver links, entry ports, axis and pixel bounds) before a request. For Confectory.Language 0.2.0 pass language=true, locale (en,ko,etc), optional query, missing, after or exact languageId for confirmed uses and editable fields or an object/function ID for linked names and display.sources. Sentence details include the Format program. Use packs=true and exact pack with usage=true for active callers, shared dependencies and recovery blockers. Use packs=true with optional query, pack (exact namespace), target and after for registry, project use, dependencies and callable contracts. With proposal scope use media=true (optional query by exact asset or Function ID or asset name fragment) for pairing code and granted media or scalar input/output links for a button (query by visible label or ID), then workspace_stage_media. With media=true and forLink=pin link ID, find same-type state owners by query and page by after. For objects pass only objectName (name fragment) to find direct objects by label, then workspace_inspect and workspace_read for each selected field. List confirmed declarations and widget states, typed actions, owner IDs and available button positions in the granted project. For a change request first pass goal containing the visible button label (any language), optional screenId. Returns up to 3 confirmed calls and grants instead of the full catalog. For initial or managed calls use media=true, forCaller=button ID and bindingRevision=revision for public resource contracts, missing permissions and scoped offers. Optional query filters Function ID. For named pins use media=true and query=button ID. For others select by id and inspect with bindingRevision=revision.",new(){["motion"]=new JsonObject{["type"]="boolean"},["motionId"]=String(512),["fbxBase64"]=String(699052),["language"]=new JsonObject{["type"]="boolean"},["locale"]=String(12),["languageId"]=String(512),["missing"]=new JsonObject{["type"]="boolean"},["platforms"]=new JsonObject{["type"]="boolean"},["usage"]=new JsonObject{["type"]="boolean"},["packs"]=new JsonObject{["type"]="boolean"},["pack"]=String(512),["target"]=String(80),["media"]=new JsonObject{["type"]="boolean"},["query"]=String(128),["forCaller"]=String(512),["bindingRevision"]=new JsonObject{["type"]="integer",["minimum"]=0},["forLink"]=String(32),["wiring"]=String(128),["wiringOffset"]=new JsonObject{["type"]="integer",["minimum"]=0},["objectName"]=String(128),["after"]=String(512),["goal"]=String(256),["screenId"]=String(512)}),
+            Descriptor("workspace_list","For a confirmed linear composition preview wiring=extract-flow FUNCTION FIRST LAST [LOCAL_ID] with bindingRevision. Use returned calls with workspace_stage_function to extract, or replace the range with an existing local definition. Search wiring=region plus function/cell words to extract a confirmed run or invoke a document-local definition. Use wiring=region replace plus name and cell to remap one cell. Match ports.inputs to sources and ports.outputs to distinct results by type and order. Set inputs/outputs key arrays in the proposal value JSON string. Pass its proposal to workspace_stage for approval. Search wiring=<words> for current script calls, arguments, variables, outputs and button inputs/outputs (including return). Follow matches[].inspect. For schema-field select frame and edge, preview exact pinValue, stage separately and search again for output. Search item, valid, length, copy, update, live, follow, write or repeat plus a source function or object name. follow checks the selected destination. write changes only a bound runtime instance; connect replacement and enabled together. repeat uses $count (0..255) or $items (up to 128), with a scoped item and optional accumulator seed. Rewire index (starts at 0) and replacement pins before running. For another page send wiringOffset=next plus bindingRevision=revision. Use motion=true and optional motionId (rig id) for confirmed actions and playback defaults. For a read-only joint preview send motion=true with fbxBase64 (your own binary 7400/7500 file up to 4 MiB) instead of motionId. No project files read or written. Use platforms=true for confirmed build proof, requirements, layouts and unsupported targets. Check targets[].blocked and readiness (selected pack bodies, receiver links, entry ports, axis and pixel bounds) before a request. For Confectory.Language 0.2.0 pass language=true, locale (en,ko,etc), optional query, missing, after or exact languageId for confirmed uses and editable fields or an object/function ID for linked names and display.sources. Sentence details include the Format program. Use packs=true and exact pack with usage=true for active callers, shared dependencies and recovery blockers. Use packs=true with optional query, pack (exact namespace), target and after for registry, project use, dependencies and callable contracts. With proposal scope use media=true (optional query by exact asset or Function ID or asset name fragment) for pairing code and granted media or scalar input/output links for a button (query by visible label or ID), then workspace_stage_media. With media=true and forLink=pin link ID, find same-type state owners by query and page by after. For objects pass only objectName (name fragment) to find direct objects by label, then workspace_inspect and workspace_read for each selected field. List confirmed declarations and widget states, typed actions, owner IDs and available button positions in the granted project. For a change request first pass goal containing the visible button label (any language), optional screenId. Returns up to 3 confirmed calls and grants instead of the full catalog. For initial or managed calls use media=true, forCaller=button ID and bindingRevision=revision for public resource contracts, missing permissions and scoped offers. Optional query filters Function ID. For named pins use media=true and query=button ID. For others select by id and inspect with bindingRevision=revision.",new(){["motion"]=new JsonObject{["type"]="boolean"},["motionId"]=String(512),["fbxBase64"]=String(FbxSkeleton.McpChars),["language"]=new JsonObject{["type"]="boolean"},["locale"]=String(12),["languageId"]=String(512),["missing"]=new JsonObject{["type"]="boolean"},["platforms"]=new JsonObject{["type"]="boolean"},["usage"]=new JsonObject{["type"]="boolean"},["packs"]=new JsonObject{["type"]="boolean"},["pack"]=String(512),["target"]=String(80),["media"]=new JsonObject{["type"]="boolean"},["query"]=String(128),["forCaller"]=String(512),["bindingRevision"]=new JsonObject{["type"]="integer",["minimum"]=0},["forLink"]=String(32),["wiring"]=String(128),["wiringOffset"]=new JsonObject{["type"]="integer",["minimum"]=0},["objectName"]=String(128),["after"]=String(512),["goal"]=String(256),["screenId"]=String(512)}),
             InspectTool(scope.ReadOnly),
             Descriptor("workspace_read","Read one confirmed authorized field; never reads local drafts or files",new(){["id"]=String(512),["field"]=String(128)},"id","field"),
             Descriptor("workspace_changes","Read scoped proposals and current Review. Multi-control Widget tasks are private to their submitting client and the Home reviewer. Optional task filter. approvedResult is the latest ordinary approved build/run status for that exact revision if owner enabled it. No logs.",new(){["task"]=String(64)})
@@ -585,7 +607,7 @@ internal sealed partial class LocalMcpBridge : IAsyncDisposable
                 if(args.ContainsKey("fbxBase64")){
                     Shape(args,"scopeId","projectId","motion","fbxBase64");
                     if(args["motion"]?.GetValue<bool>()!=true)throw new InvalidDataException();
-                    return current.State.InspectFbx(Text(args,"fbxBase64",699052));
+                    return current.State.InspectFbx(Text(args,"fbxBase64",FbxSkeleton.McpChars));
                 }
                 Shape(args,"scopeId","projectId","motion","motionId");
                 if(args["motion"]?.GetValue<bool>()!=true)throw new InvalidDataException();

@@ -698,7 +698,7 @@ function mergeJointDraft(field,next){
     }
     if(result.actions.some(a=>new Set(Object.values(a.jointTracksV1??{}).map(t=>t.frameRate)).size>1))return null;
     const text=JSON.stringify(result);
-    return text.length<=65536?text:null;
+    return text.length<=131072?text:null;
   }catch{return null}
 }
 
@@ -878,7 +878,7 @@ function jointTimeline(field,state,model,action,bone,mutate){
         for(const [joint,old] of Object.entries(tracks))tracks[joint]={...old,frameRate:rate};
       }else if(next)tracks[bone.id]=next;else delete tracks[bone.id];
       if(Object.keys(tracks).length)action.jointTracksV1=tracks;else delete action.jointTracksV1;
-      if(JSON.stringify(model).length>65536){
+      if(JSON.stringify(model).length>131072){
         for(const key of Object.keys(options))delete action[key];
         Object.assign(action,prior);
         if(!before)delete action.jointTracksV1;

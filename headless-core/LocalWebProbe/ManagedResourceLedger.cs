@@ -613,11 +613,11 @@ internal sealed class ManagedResourceLedger : IDisposable
         Verify();
         return items.Values.Where(row=>BinaryModel(row,extension)).Select(row=>(object)new{row.Item.Id,row.Item.Hash,row.Item.Size,name=nodes[row.Item.Id].Name,folder=FolderOf(row.Item.Id)}).ToArray();
     }
-    internal object FbxJoints(string id,string hash){
+    internal object FbxJoints(string id,string hash,int jointLimit){
         Verify();
         if(!Id(id)||!Hash(hash)||!items.TryGetValue(id,out var row)||!BinaryModel(row,".fbx")||row.Item.Hash!=hash||Bytes(row.Item) is not {} bytes)
             throw new InvalidOperationException();
-        return FbxSkeleton.Extract(bytes);
+        return FbxSkeleton.Extract(bytes,jointLimit);
     }
     internal string ReadGlb(string id,string hash){
         Verify();

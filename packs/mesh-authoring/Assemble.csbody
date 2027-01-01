@@ -20,7 +20,7 @@ var encoding=new System.Text.UTF8Encoding(false,true);
 using var sample=System.Text.Json.JsonDocument.Parse(pose);
 string LayerPose(string joint,System.Text.Json.JsonElement transform){
     var bones=sample.RootElement.GetProperty("joints");
-    if(bones.GetArrayLength() is <1 or >32)throw new ArgumentException("Invalid pose");
+    if(bones.GetArrayLength() is <1 or >256)throw new ArgumentException("Invalid pose");
     var matrix=System.Linq.Enumerable.Single(bones.EnumerateArray(),j=>j.GetProperty("id").GetString()==joint).GetProperty("worldMatrix");
     if(matrix.GetArrayLength()!=16)throw new ArgumentException("Invalid world matrix");
     var world=new double[16];
@@ -112,7 +112,7 @@ static string SkinGlb(string encoded,string hash,string poseJson,System.Text.Jso
     Check(nodes.GetArrayLength() is >0 and <=4096&&skins.GetArrayLength()==1&&meshes.GetArrayLength()==1&&
         meshes[0].GetProperty("primitives").GetArrayLength() is >=1 and <=32&&!Has(meshes[0],"weights"),"메시 한 개와 삼각형 프리미티브 1~32개가 필요합니다.");
     var palette=skins[0].GetProperty("joints");
-    int bones=palette.GetArrayLength();Check(bones is >=1 and <=32);
+    int bones=palette.GetArrayLength();Check(bones is >=1 and <=256);
     var parents=new int[nodes.GetArrayLength()];Array.Fill(parents,-1);
     var jointSet=new System.Collections.Generic.HashSet<int>();
     foreach(var index in palette.EnumerateArray()){

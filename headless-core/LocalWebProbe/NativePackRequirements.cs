@@ -33,6 +33,19 @@ internal static class NativePackRequirements
     internal static bool BeforePlayback(string hash)=>BeforeTracks(hash)||hash is
         "f35bd7af8fa6ddda187631eadc0049694e0a069980c6ef2beb58e6fd4193d1f8" or
         "8c0e741099adedc012807b9f665ff8ef621a9f070e7d394eb8bdca7341c1b148";
+    // Exact 32-joint providers preceding the wider v1 implementation.
+    internal static bool SmallRig(string hash)=>BeforePlayback(hash)||hash is
+        "8debcd0342ec5d50bcdef78d3f7adfbe7dd420f0bec9e26845c5c5d167ae1fcf" or
+        "c80cca04472c83bb64c2ef59b0ad3206aaeb53eac243e8e5896d17cb59e1fc20";
+    internal static bool SmallMesh(string file,string hash)=>file switch{
+        "Attach.csbody"=>hash is "dbd37019c32b0df818ede6cdf6c808a2ff12bc73976a0c2e04f90c9324e2b069" or
+        "297308585f862c02e6c16a5ed7a8a2f5692ff1e9cc24864fcffdfe8668bf4e80",
+        "Plan.csbody"=>hash is "e51d791365f1ef4953f03865137f0ef47f4f805368ddb0ec25cc1abc5f8dc23b" or
+        "4f251e626000545094d895a4ddc440676f62bb089e7c2117958252964c7c3be3",
+        "Assemble.csbody"=>hash is "ac24292a2fc942c7f26e217377d1076dd3d7abbfbf72fd032d63ef0a2787ed7f" or
+        "86ff864cdf0c58269c1a2136f3462b123039ed66cdc205c06cabb09c499cbf6a",
+        _=>false
+    };
     internal static bool Supported(string owner)=>Prefix(owner) is not null;
     internal static Requirement ObjectModel(Manifest manifest,string manifestName,Func<string,byte[]> read)=>
         manifest.Namespace=="Confectory.ObjectModel"?Admit(manifest,manifestName,read):throw new InvalidDataException("Native ObjectModel required");
@@ -50,7 +63,7 @@ internal static class NativePackRequirements
             byte[] expected=memory.ToArray(),actual=read(path);
             string hash=Convert.ToHexString(SHA256.HashData(actual)).ToLowerInvariant();
             if(!actual.AsSpan().SequenceEqual(expected)&&
-                !(manifest.Namespace=="Confectory.RigMotion"&&path=="Command.csbody"&&BeforePlayback(hash)))
+                !(manifest.Namespace=="Confectory.RigMotion"&&path=="Command.csbody"&&SmallRig(hash)))
                 throw new InvalidDataException("Native dependency bytes differ");
             return new FileEntry(path,actual.Length,hash);
         }).ToArray();
