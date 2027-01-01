@@ -49,7 +49,7 @@ internal sealed partial class FunctionCreation
             internal Callee? Resolve(JsonElement row,List<string> keys)=>lookup(row,keys.ToArray());
         }
         sealed record Body(List<(string Cell,Callee Function)> Sites,Dictionary<string,JsonElement> Pins,
-            CallLayout Plan,Dictionary<string,string> Formals);
+            CallLayout Plan,Dictionary<string,string> Formals,JsonElement? Exports);
         readonly HashSet<string> loopStores=new(StringComparer.Ordinal);
         readonly Dictionary<string,Body> nested=new(StringComparer.Ordinal);
         internal IEnumerable<Callee> Imports=>nested.Values.SelectMany(b=>b.Sites.Select(s=>s.Function).Concat(b.Plan.Imports));
@@ -80,14 +80,26 @@ internal sealed partial class FunctionCreation
             // Keep the final call as the actual call site, including all named
             // outputs. An arbitrary last arm is not a guaranteed output provider.
             var last=inner[^1];
-            if(!independent&&(last.Function.Id!=anchor.Id||calls[inner.Count-1].TryGetProperty("localFunctionId",out _)||
-               structured&&(layout.ValueKind!=JsonValueKind.Array||layout.GetArrayLength()==0||
-                  layout[layout.GetArrayLength()-1].ValueKind!=JsonValueKind.String||
-                  layout[layout.GetArrayLength()-1].GetString()!=last.Cell)))return false;
+            if(!independent){
+                if(last.Function.Id!=anchor.Id||calls[inner.Count-1].TryGetProperty("localFunctionId",out _))return false;
+                if(structured){
+                    if(layout.ValueKind!=JsonValueKind.Array)return false;
+                    var producer=layout.EnumerateArray().LastOrDefault(t=>t.ValueKind!=JsonValueKind.Object||!t.TryGetProperty("set",out _));
+                    if(producer.ValueKind!=JsonValueKind.String||producer.GetString()!=last.Cell)return false;
+                }
+            }
             var parameters=anchor.Signature.Args.Where(p=>!p.IsOut).ToList();
             var signature=new FunctionSignature(parameters,anchor.Signature.Return);
             var body=Read(calls,layout,inner,pins,signature,exports,declared?variables:null,lib);
             if(body==null||!independent&&body.result!=last.Cell)return false;
+            // An anchored call normally doubles as its caller's continuation.
+            // With trailing writes its control (possibly a branch) must wait for
+            // those writes. Project the same ABI through the usual scoped exit.
+            if(!independent&&structured&&layout.EnumerateArray().Last().ValueKind==JsonValueKind.Object){
+                exports=JsonSerializer.SerializeToElement(anchor.Signature.Args.Where(p=>p.IsOut)
+                    .Select(p=>new{name=p.Name,type=p.Type,node=Alias(last.Cell,p.Name)}));
+                independent=true;
+            }
             if(independent){
                 // One store for each output, including the ordinary return. The
                 // terminal set retains the occurrence id and continuation.
@@ -99,7 +111,7 @@ internal sealed partial class FunctionCreation
                 int extra=1+(exports?.GetArrayLength()??0);
                 if((lib.Stores+=extra)>MaxNodes||(lib.Slots+=extra)>MaxLocals)return false;
             }
-            nested.Add(key,new(inner,pins,body,new(StringComparer.Ordinal)));
+            nested.Add(key,new(inner,pins,body,new(StringComparer.Ordinal),exports));
             return true;
         }
         bool ResolveLocals(JsonElement steps,List<(string Cell,Callee Function)> sites,Library lib,bool root)
@@ -292,10 +304,10 @@ internal sealed partial class FunctionCreation
                     remaining--;
                     if(frame&&item.ValueKind==JsonValueKind.Object&&(item.TryGetProperty("guard",out _)||item.TryGetProperty("repeat",out _)))return null;
                     // An authored assignment is an execution node, never a call or
-                    // a published value. Only a declared variable is writable. The
-                    // continuation still owns the result of this sequence.
+                    // a published value. Advance the execution tail only. An
+                    // enclosing return, join or carry reads the last producer.
                     if(Block(item,["set","local","value"])){
-                        if(remaining==0||StringAt(item,"set") is not {} writer||
+                        if(StringAt(item,"set") is not {} writer||
                            !System.Text.RegularExpressions.Regex.IsMatch(writer,@"\Awrite_[a-z0-9_]{1,24}\z")||
                            !names.Add(writer)||StringAt(item,"local") is not {} slot||
                            !plan.declared.ContainsKey(slot)||
@@ -341,7 +353,7 @@ internal sealed partial class FunctionCreation
                         tail=loop;
                         if(carry!=null){
                             type=call.Signature.Return;value=loop;scope.Add(loop,type);
-                        }else used.Add(loop);
+                        }else {used.Add(loop);value=type="";}
                         continue;
                     }
                     if(Block(item,["repeat","count"])&&StringAt(item,"repeat") is {} bodyId){
@@ -359,7 +371,7 @@ internal sealed partial class FunctionCreation
                                 if(arg.Type!="int"||StringAt(pin,"index")!=bodyId)return null;
                             }else if(!Source(pin,arg.Type,scope))return null;
                         }
-                        plan.repeats.Add(bodyId,count);used.Add(bodyId);
+                        plan.repeats.Add(bodyId,count);used.Add(bodyId);value=type="";
                         for(int i=0;i<count;i++){
                             string id=Iteration(bodyId,i);
                             if(start=="")start=id;else Link(tail,id);
@@ -452,7 +464,7 @@ internal sealed partial class FunctionCreation
                     scope.Add(value,type);tail=last;
                     if(plan.locals.Count>MaxLocals)return null;
                 }
-                return (start,tail,value,type);
+                return value==""?null:(start,tail,value,type);
             }
             void Link(string tail,string to){
                 if(tail.StartsWith("join_",StringComparison.Ordinal)){
@@ -460,7 +472,7 @@ internal sealed partial class FunctionCreation
                 }else plan.edges.Add((tail,"next",to));
             }
             var root=new Dictionary<string,string>(StringComparer.Ordinal);
-            if(Walk(layout,root,0) is not {} seq||cursor!=sites.Count||plan.LocalCalls.Count!=plan.bodies.Count||scoped&&blocks==0&&plan.stores.Count==0&&plan.repeats.Count==0&&plan.iterations.Count==0||seq.Type!=declaration.Return)return null;
+            if(Walk(layout,root,0) is not {} seq||cursor!=sites.Count||plan.LocalCalls.Count!=plan.bodies.Count||seq.Type!=declaration.Return)return null;
             if(exports is {} outputs)foreach(var pin in outputs.EnumerateArray()){
                 var key=StringAt(pin,"node")!;
                 if(root.GetValueOrDefault(key)!=StringAt(pin,"type"))return null;
@@ -468,8 +480,11 @@ internal sealed partial class FunctionCreation
             }
             plan.returnType=seq.Type;plan.entry=seq.Start;plan.result=seq.Value;used.Add(seq.Value);Link(seq.Tail,CreatedBlueprint.Node);
             var consumed=used.Select(k=>k.Split('.')[0]).ToHashSet(StringComparer.Ordinal);
-            if(sites.Any(s=>!plan.guards.Contains(s.Cell)&&!consumed.Contains(s.Cell))||
-               plan.locals.Keys.Where(k=>!plan.declared.ContainsKey(k)).Any(k=>k.StartsWith("in_",StringComparison.Ordinal)?!used.Contains(k):!consumed.Contains(k.Split('.')[0]))||
+            // An explicit execution layout can keep a side-effecting call
+            // after its last store is disconnected. Inferred dataflow still
+            // requires connected results. Block inputs always need a reader.
+            if(!scoped&&sites.Any(s=>!consumed.Contains(s.Cell))||
+               plan.locals.Keys.Any(k=>k.StartsWith("in_",StringComparison.Ordinal)&&!used.Contains(k))||
                expanded+plan.stores.Count+1+(exports?.GetArrayLength()??0)>MaxNodes)return null;
             // Count each expansion, including initialisation on loop re-entry.
             if((lib.Slots+=plan.locals.Count)>MaxLocals||
@@ -519,7 +534,7 @@ internal sealed partial class FunctionCreation
             bool independent=returned.ContainsKey(key);
             var projections=new List<(string Node,string Slot,string Type)>();
             if(independent){
-                if(LocalCalls[key].TryGetProperty("exports",out var pins))
+                if(body.Exports is {} pins)
                     foreach(var pin in pins.EnumerateArray()){
                         var name=StringAt(pin,"name")!;
                         var id="project_"+name;

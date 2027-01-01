@@ -19,6 +19,8 @@ sealed partial class Scenarios
         calls[0]!["layout"]=Parse(J(new[]{new{group="group_1",children=new[]{"step_1","step_2"},
             inputs=new[]{new{name="seed",type="int",value=new{input="start"}}},
             loop=new{count=new{constant=2},carry="seed",intervalMilliseconds=new{input="gap"}}}}));
+        calls[0]!["locals"]=Parse(J(new[]{new{id="var_last",name="Last",type="int",initial=new{constant=0}}}));
+        calls[0]!["layout"]!.AsArray().Add(Parse(J(new{set="write_last",local="var_last",value=new{node="group_1"}})));
         Task<JsonNode> Stage(JsonNode steps,bool fail)=>client.Tool("workspace_stage_function",
             new{scopeId,projectId,site=literalRoot,revision=1,name="Paced",type="int",calls=steps},fail);
         var bad=calls.DeepClone();bad[0]!["layout"]![0]!["loop"]!["intervalMilliseconds"]=new JsonObject{["constant"]=-1};

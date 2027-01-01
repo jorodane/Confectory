@@ -3206,7 +3206,7 @@ sealed partial class Scenarios
                 var tests=stdout.Split('\n').Select(x=>x.Trim()).Where(x=>x.StartsWith("Test ")).ToArray();
                 That(tests.SequenceEqual(new[]{"Test 3","Test -1",extractFlow?"Test 8":"Test 7"}),"Wrong branching "+stdout);
                 var named=stdout.Split('\n').Select(x=>x.Trim()).Where(x=>x.StartsWith("Split ")||x.StartsWith("Finish ")).ToArray();
-                That(named.SequenceEqual(extractFlow?new[]{"Split 4","Finish 5 False","Split 9","Finish 10 False"}:new[]{"Split 3","Finish 4 True","Split 7","Finish 8 False"}),"Named output mismatch "+stdout);
+                That(named.SequenceEqual(extractFlow?new[]{"Split 4","Finish 5 False","Finish 37 True","Split 9","Finish 10 False"}:new[]{"Split 3","Finish 4 True","Split 7","Finish 8 False"}),"Named output mismatch "+stdout);
                 Console.WriteLine("PORTS separate player "+string.Join(", ",named));
                 Console.WriteLine("BLOCKS standalone outer true, nested false, outer false "+string.Join(", ",tests));
             }

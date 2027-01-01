@@ -85,8 +85,28 @@ sealed partial class Scenarios
          {"cell":"step_b","id":"Blank.Panel::Boost","arguments":{"amount":{"node":"step_a"},"step":{"constant":0}}}]
         """)!;
         body[0]!["signature"]=pub["signature"].S();body[1]!["signature"]=boost["signature"].S();
+        // A local ending in a write must forward the same scalar and
+        // both named pins. The first call runs for effects without a store.
+        var localId=Guid.NewGuid().ToString("N");
+        var inner=JsonNode.Parse("""
+        [{"cell":"step_ignore","layout":["step_ignore","step_score",{"set":"write_last","local":"var_last","value":{"node":"step_score.active"}}],
+          "locals":[{"id":"var_last","name":"Ready","type":"bool","initial":{"constant":false}}],
+          "arguments":{"n":{"constant":37},"ready":{"constant":true}}},
+         {"cell":"step_score","arguments":{"amount":{"input":"amount"},"step":{"input":"step"}}}]
+        """)!;
+        var effect=spec["functions"]!.AsArray().Single(f=>f!["id"].S()=="Test.Numeric::Finish")!;
+        inner[0]!["id"]=effect["id"].S();inner[0]!["signature"]=effect["signature"].S();inner[0]!["packVersion"]=effect["packVersion"].S();
+        inner[1]!["id"]=published;inner[1]!["signature"]=pub["signature"].S();
+        body[0]!["localFunctions"]=new JsonArray(new JsonObject{["id"]=localId,["name"]="Forward score",
+            ["feature"]=published,["signature"]=pub["signature"].S(),["calls"]=inner});
+        body[0]!["localFunctionId"]=localId;
         var offer=await client.Tool("workspace_stage_function",new{scopeId,projectId,site=literalRoot,name="Forward",type="int",revision=17,calls=body});
         await Approve(offer["task"].S(),18);
+        var forward=(await Catalog())["compositions"]!.AsArray().Single(x=>x!["id"].S()==other)!;
+        var projected=forward["cells"]!.AsArray().Single(x=>x!["id"].S()=="step_a")!;
+        That(projected["output"].S()=="int"&&projected["named"]!.AsArray().Count==2&&
+            projected["function"].S()==published,"Local exit hid the anchored call ABI");
+        Console.WriteLine("EXTRACT local terminal bool store retained int return and two named outputs");
         await Open();
         await p.Fill(El("linear-fn-step_call2"),other);
         await p.Wait(El("linear-value-step_call2-step")+".value==='1'&&"+El("linear-source-step_call2-amount")+".value==='node:group_1'");

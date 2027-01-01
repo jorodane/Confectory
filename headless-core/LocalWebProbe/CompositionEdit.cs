@@ -182,7 +182,10 @@ internal sealed partial class FunctionCreation
                 function=id,cell=n!["id"]!.ToString(),callee=n["feature"]!.ToString(),
                 consumers=reads[n["id"]!.ToString()].ToArray()});
         }).ToLookup(x=>x.callee,StringComparer.Ordinal);
-        return composed.Where(c=>readable.ContainsKey(c.Key)&&Replacement(c.Key,c.Value,visible)!=null).Select(c=>{
+        return composed.Where(c=>readable.ContainsKey(c.Key))
+            .Select(c=>(Recipe:c,Chain:Replacement(c.Key,c.Value,visible)?.Chain))
+            .Where(item=>item.Chain!=null).Select(item=>{
+            var c=item.Recipe;
             var fn=widgetFunctions[c.Key];
             RevisionTarget t=new(c.Key,Rewire);
             var graph=GraphTarget(fn.Name);
@@ -203,18 +206,13 @@ internal sealed partial class FunctionCreation
             var doc=readable[c.Key];
             var nodes=doc["nodes"]!.AsArray();
             bool linear=LinearCalls(c.Value);
-            // Independent private returns lower to stores. Project their source
-            // occurrence and validated ABI, not a fictitious imported function.
-            var lexical=new Dictionary<string,Callee>(StringComparer.Ordinal);
-            if(linear&&c.Value[0].TryGetProperty("localFunctions",out var defs)){
-                foreach(var d in defs.EnumerateArray())
-                    if(d.TryGetProperty("parameters",out _)&&SequenceSignature(d,StringAt(d,"type"),false) is {} sig){
-                        var id="$local:"+StringAt(d,"id");
-                        lexical.Add(id,new(id,sig.Signature,""));
-                    }
-            }
-            var privateSites=c.Value.EnumerateArray().Where(row=>lexical.ContainsKey(StringAt(row,"id")!))
-                .ToDictionary(row=>StringAt(row,"cell")!,row=>lexical[StringAt(row,"id")!],StringComparer.Ordinal);
+            // A local exit can be a return store, including an anchored
+            // call with trailing writes. Use its checked occurrence ABI
+            // for discovery instead of the internal store signature.
+            var actuals=c.Value.EnumerateArray().Where(row=>row.TryGetProperty("localFunctionId",out _))
+                .ToDictionary(row=>StringAt(row,"cell")!,row=>System.Text.Json.Nodes.JsonNode.Parse(row.GetProperty("arguments").GetRawText()),StringComparer.Ordinal);
+            var privateSites=item.Chain!.Sites.Where(site=>actuals.ContainsKey(site.Cell))
+                .ToDictionary(site=>site.Cell,site=>site.Function,StringComparer.Ordinal);
             var projected=nodes.Where(n=>n!["kind"]!.ToString()=="call"||privateSites.ContainsKey(n["id"]!.ToString())).Select(n=>{
                 if(!privateSites.TryGetValue(n!["id"]!.ToString(),out var local))return n;
                 var copy=n.DeepClone();
@@ -222,8 +220,6 @@ internal sealed partial class FunctionCreation
                 copy["feature"]=local.Id;
                 return copy;
             });
-            var actuals=c.Value.EnumerateArray().Where(row=>row.TryGetProperty("localFunctionId",out _))
-                .ToDictionary(row=>StringAt(row,"cell")!,row=>System.Text.Json.Nodes.JsonNode.Parse(row.GetProperty("arguments").GetRawText()),StringComparer.Ordinal);
             return (object)new{linear,id=c.Key,body=graph.ObjectId,signature=fn.Signature.Format(),field=t.FieldId,
                 execution=new{version=journal.Get(graph).Version,entry=doc["entry"],edges=doc["edges"]},
                 version=journal.Contains(t)?journal.Get(t).Version:0,revision=journal.Revision,cellOrder=linear?c.Value.EnumerateArray().Select(step=>StringAt(step,"cell")!).ToArray():CompositionCells(c.Value.GetArrayLength()),calls=c.Value,adoptable=SelectableCells(c.Value),localContracts=LocalPortIndex(c.Value),callers=callers[c.Key].ToArray(),
@@ -243,7 +239,7 @@ internal sealed partial class FunctionCreation
                     }).ToArray(),
                     stores=nodes.Where(n=>n!["kind"]!.ToString()=="set").Select(n=>new{id=n!["id"],source=n["arguments"]!["value"],local=n["local"],repeatBlock=n["repeatBlock"]}),
                     guaranteed=doc["locals"]!.AsArray().Select(l=>new{local=l!["id"],type=l["type"],at="join"})}:null,
-                cells=projected.Select(n=>new{id=n!["id"],function=n["feature"],pins=actuals.GetValueOrDefault(n["id"]!.ToString(),n["arguments"]),iteration=n["iteration"],output=n["signature"]!["return"],
+                cells=projected.Select(n=>new{id=n!["id"],function=n["feature"],exitStore=n["kind"]!.ToString()=="set",pins=actuals.GetValueOrDefault(n["id"]!.ToString(),n["arguments"]),iteration=n["iteration"],output=n["signature"]!["return"],
                     named=n["signature"]!["args"]!.AsArray().Where(a=>a!["mode"]?.ToString()=="out")
                         .Select(a=>new{name=a!["name"],type=a["type"],source=n["id"]+"."+a["name"]}).ToArray()}).ToArray(),uses};
         }).ToArray();

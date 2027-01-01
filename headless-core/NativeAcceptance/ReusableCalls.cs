@@ -401,6 +401,25 @@ sealed partial class Scenarios
                     await p.Fill(In(F(argument)+".bindingForm.choice"),"local:"+local);await Save(p,argument,24);
                     await p.Wait(In(F(argument)+".saved.value.local==="+J(local)));
                     Console.WriteLine("LOCAL return storage created r20, rename r21, remove and Undo r23, earlier read refused, Measure connected r24");
+                    await FlowPointer(p,pin,"saved output");
+                    await p.Capture(Path.Combine(tools.Evidence,"output-detach.png"));
+                    await FlowPointer(p,E("#window-popup [data-output-store=none]"),"detach named storage");
+                    await p.Wait(In(F(sourcePin)+".dirty&&"+F(argument)+".saved.value.local==="+J(local)));
+                    That(Frames(store).Count==24,"Detach published a draft");
+                    await Save(p,sourcePin,25);
+                    await p.Wait(In(root+".locals.some(v=>v.id==="+J(local)+"&&v.initial?.constant===0&&!v.source)"));
+                    await BuildAndRun(host,p,25,"app=39","lib=4",execute:true);
+                    var rebind=await client.Tool("workspace_inspect",new{scopeId,projectId,id,pinField=sourcePin,bindingRevision=25,pinValue=new{node=key}});
+                    var reconnectTask=(await client.Tool("workspace_stage",new{scopeId,projectId,revision=25,changes=rebind["proposal"]!["changes"]}))["task"].S();
+                    await ReviewPanel(p,true);
+                    await p.Wait("!"+model+".mcpSending");await p.Click(Q("#mcp-refresh"));
+                    await p.Wait("!"+model+".mcpSending&&"+model+".mcpState.proposals.some(q=>q.task==="+J(reconnectTask)+")");
+                    await p.Fill(Q("#mcp-proposals"),reconnectTask);
+                    await OpenFreshReview(p,"mcp-review-open",reconnectTask,model+".workerReview.native");
+                    That(Frames(store).Count==25,"Rebind before approval");
+                    await p.PointerClick(Q("#worker-approve"));await p.Wait(model+".info.revision===26");
+                    await p.Wait(In(F(sourcePin)+".saved.value.node==="+J(key)+"&&"+F(argument)+".saved.value.local==="+J(local)));
+                    Console.WriteLine("WIRING detached direct r25, retained local and call, MCP reconnect after review r26");
                     Console.WriteLine("WIRING nested output to sibling, rejected outer producer, executed pair, whole Undo and inactive subtree refused");
                     Console.WriteLine("WIRING two reviewed MCP inputs, stale and duplicate rejected, local conflict retained, Undo as one");
                     Console.WriteLine("WIRING Finder to typed input, owner Save 11, stale and invalid sources rejected, reviewed previous return, saved one pin");
@@ -409,9 +428,9 @@ sealed partial class Scenarios
             }
             await using(var host=await StartHome(config,traceLinux:false,environment:McpEnvironment()))
             await using(var p=await Open(host)){
-                await p.Wait(model+".info.revision===24");
-                await p.Wait(In(root+".locals.some(v=>v.name==='SavedTotal')"));
-                await BuildAndRun(host,p,24,"app=39","lib=43",execute:true);
+                await p.Wait(model+".info.revision===26");
+                await p.Wait(In(root+".locals.some(v=>v.name==='SavedTotal'&&v.source&&!v.initial)"));
+                await BuildAndRun(host,p,26,"app=39","lib=43",execute:true);
             }
             pass("Home public creation from execution edge, separate declaration and call, explicit Run, restart and call Undo");
             return;

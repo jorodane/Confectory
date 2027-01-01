@@ -888,7 +888,7 @@ internal sealed partial class BlueprintInsertion
     }
     public sealed record LocalChoice(string Id,string Type,bool Alias);
     public LocalChoice[] LocalChoices(RevisionJournal? journal=null)=>bindings.Values.Where(binding=>binding.LocalId is not null&&(journal is null||LocalPresent(binding,target=>journal.Contains(target)?journal.Get(target):null)))
-        .Select(binding=>new LocalChoice(binding.LocalId!,binding.ValueType,binding.Alias)).ToArray();
+        .Select(binding=>new LocalChoice(binding.LocalId!,binding.ValueType,binding.Alias&&(journal is null||!BindingValue(binding,journal).Value.TryGetProperty("constant",out _)))).ToArray();
     bool RootStorage(Binding binding)=>binding.Owner is null||binding.Owner.Parent.Length==0;
     IEnumerable<RevisionTarget> LocalGuards(Binding binding)=>binding.LocalId is null&&RootStorage(binding)?
         bindings.Values.Where(local=>local.LocalId is not null&&local.ValueType==binding.ValueType).SelectMany(local=>new[]{local.Target,LocalPresence(local.LocalId!)}):[];
@@ -912,7 +912,7 @@ internal sealed partial class BlueprintInsertion
     {
         RevisionValue? Get(RevisionTarget target)=>journal.Contains(target)?journal.Get(target):null;
         if(binding.LocalId is not null&&!binding.Alias)return [new("constant","호출별 초기값")];
-        return (Primitive(binding.ValueType)&&binding.Mode!="ref"&&!binding.Alias?new[]{new BindingOption("constant","상수")}:Array.Empty<BindingOption>())
+        return (Primitive(binding.ValueType)&&binding.Mode!="ref"&&(!binding.Alias||OutputLocal(binding))?new[]{new BindingOption("constant",binding.Alias?"저장 안 함 · 호출별 초기값":"상수")}:Array.Empty<BindingOption>())
             .Concat(binding.LocalId is null&&RootStorage(binding)?LocalChoices(journal).Where(local=>local.Type==binding.ValueType&&InScope(local,binding,journal))
                 .Select(local=>new BindingOption("local:"+local.Id,"지역변수 · "+LocalLabel(local.Id))):[])
             .Concat(binding.Owner is null||binding.Owner.Parent.Length==0?
@@ -978,9 +978,11 @@ internal sealed partial class BlueprintInsertion
         ExactKeys(value,"binary")?SupportsExpression(binding)&&
             FunctionCreation.CallLayout.EvaluateShape(value,binding.ValueType,p=>BindingLeaf(binding,p),0,out _)
             :BindingLeaf(binding,value);
+    static bool OutputLocal(Binding binding)=>binding.Alias&&binding.LocalId!=null&&ReadOutputKey(binding.Initial)!=null;
     bool BindingLeaf(Binding binding,JsonElement value)
     {
         if(binding.LocalId is not null&&!binding.Alias)return ConstantValid(binding.ValueType,value);
+        if(OutputLocal(binding)&&ConstantValid(binding.ValueType,value))return true;
         if(ConstantValid(binding.ValueType,value))return binding.Mode!="ref"&&!binding.Alias&&
             (binding.Mode!="iteration"||value.GetProperty("constant").GetInt32() is >=0 and <=255)&&
             (binding.Name!="index"||binding.Owner?.KindConstant?.Read?.Op is not ("item" or "copy")||value.GetProperty("constant").GetInt32()>=0);
@@ -1009,7 +1011,11 @@ internal sealed partial class BlueprintInsertion
                 }
                 if(LocalPresent(binding,get)){
                     if(get(LocalTitle(local)) is {} title)row!["name"]=title.Value.GetString();
-                    row![binding.Alias?"source":"initial"]=value;
+                    // Keep the declaration, ID, readers and journal target.
+                    // Native locals have exactly one of source or initial.
+                    bool alias=binding.Alias&&value?["constant"]==null;
+                    row!.AsObject().Remove(alias?"initial":"source");
+                    row[alias?"source":"initial"]=value;
                 }
                 else graph["locals"]!.AsArray().Remove(row);
             }

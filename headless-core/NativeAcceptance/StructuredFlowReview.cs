@@ -178,6 +178,18 @@ sealed partial class Scenarios
         calls[9]!["arguments"]!["step"]!["constant"]=0;
         calls.Add(Call("Test.Numeric::Finish","step_11",new(){["n"]=Prior("step_2"),["ready"]=new JsonObject{["local"]="var_1"}}));
         tree.Add("step_11");
+        // Both branch exits keep their int scalar and named ports after a bool write.
+        foreach(var (arm,cell) in new[]{("yes","step_9"),("no","step_10")})
+            block[arm]!.AsArray().Add(new JsonObject{["set"]="write_"+arm,["local"]="var_1",["value"]=Prior(cell+".active")});
+        foreach(var key in new[]{"step_10.active","step_9.bonus","merge_step_3.ready"}){
+            var invalid=calls.DeepClone().AsArray();
+            invalid[0]!["layout"]![1]!["yes"]!.AsArray().Last()!["value"]=Prior(key);
+            await Stage(invalid);
+        }
+        var noResult=calls.DeepClone().AsArray();
+        noResult[0]!["layout"]![1]!["no"]=new JsonArray(new JsonObject{["set"]="write_only",["local"]="var_1",["value"]=new JsonObject{["constant"]=false}});
+        await Stage(noResult);
+        Console.WriteLine("PORTS arm tail stores, rejected sibling, wrong type, forward join and absent return");
         foreach(string bad in new[]{"step_9.active","step_10.bonus","step_9.missing","step_2"}){
             var invalid=calls.DeepClone().AsArray();invalid[0]!["layout"]![1]!["outputs"]![0]!["yes"]=Prior(bad);await Stage(invalid);
         }

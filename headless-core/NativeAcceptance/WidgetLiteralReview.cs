@@ -103,6 +103,28 @@ sealed partial class Scenarios
         }else await p.Fill(Item("linear-source-step_2-amount"),"node:step_1");
         await p.Fill(Item("linear-source-step_2-step"),"constant");
         await p.Fill(Item("linear-value-step_2-step"),"1");
+        if(storeResult){
+            string Edit(string selector)=>LayoutElement("#chain-editor "+selector);
+            async Task Menu(int step)=>await FlowPointer(p,Edit("[data-source-grip=step_"+step+"]"),"output "+step);
+            await Menu(1);
+            await FlowPointer(p,Edit("[data-output-store=none]"),"disconnect only store");
+            await p.Wait("!"+Item("linear-write-target-write_1")+"&&"+Item("linear-source-step_2-amount")+
+                ".value==='local:var_1'&&"+Item("linear-fn-step_1")+"&&!"+Item("chain-save")+".disabled");
+            await FlowPointer(p,Edit("[data-restore-sequence]"),"undo disconnect");
+            await Menu(2);
+            await FlowPointer(p,Edit("[data-store-target=var_1]"),"store terminal return");
+            await p.Wait(Item("linear-source-write_2-value")+"?.value==='node:step_2'&&!"+Item("chain-save")+".disabled");
+            await Menu(2);
+            await p.Capture(Path.Combine(tools.Evidence,"output-terminal.png"));
+            await FlowPointer(p,Edit("[data-output-store=none]"),"clear terminal store");
+            await p.Wait("!"+Item("linear-write-target-write_2")+"&&"+Item("linear-write-target-write_1")+".value==='var_1'");
+            await FlowPointer(p,Edit("[data-restore-sequence]"),"undo terminal detach");
+            await FlowPointer(p,Edit("[data-redo-sequence]"),"redo terminal detach");
+            await p.Wait("!"+Item("linear-write-target-write_2"));
+            await FlowPointer(p,Edit("[data-restore-sequence]"),"restore terminal store");
+            await p.Wait(Item("linear-source-write_2-value")+"?.value==='node:step_2'&&!"+Item("chain-save")+".disabled");
+            That(Frames(store).Count==6,"Premature output write");
+        }
         await p.Click(Item("chain-save"));
         await p.Wait(model+".info.revision===7&&!"+Item("chain-editor"));
         var ready=await Current();
@@ -112,7 +134,7 @@ sealed partial class Scenarios
         if(storeResult){
             var sequence=plan["calls"]![0]!;
             That(sequence["locals"]![0]!["name"].S()=="Intermediate"&&sequence["layout"]![1]!["value"]!["node"].S()=="step_1"&&
-                sequence["layout"]![1]!["local"].S()=="var_1","MCP did not see the exact local write");
+                sequence["layout"]![1]!["local"].S()=="var_1"&&sequence["layout"]![3]!["value"]!["node"].S()=="step_2","MCP did not see the exact local write");
             Console.WriteLine("LOCAL step_1 -> int Intermediate -> step_2, one draft Undo/Redo, confirmed MCP read");
         }
         var pick=ChainInside(Field()+".input");
