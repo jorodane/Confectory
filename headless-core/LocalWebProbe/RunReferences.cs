@@ -154,6 +154,9 @@ internal sealed partial class FunctionCreation
                 if(slot.Dynamic)
                 {
                     if(lists)foreach(var offer in ListProjections(id,currentId,current,slot,label,target,rootField??slot.Field))yield return offer;
+                    else if(slot.Sources.Length==0&&ValueArrayContract.Supports(slot.Type+"[]")&&
+                        referenceTypes?.ReadablePort(id,current with{Field=slot.Field},slot) is {} array)
+                        yield return new(array with{Route=label},target,rootField??slot.Field);
                     continue;
                 }
                 if(!slot.Many&&slot.Sources.Length==0)

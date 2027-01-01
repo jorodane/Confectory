@@ -12,7 +12,7 @@ sealed partial class Scenarios
     public Task ListObjectView()=>FirstRuntimeView(false,true,true,true);
     async Task FirstRuntimeView(bool typed,bool objects=false,bool live=false,bool lists=false)
     {
-        int finalRevision=lists?21:live?23:objects?8:typed?7:5;
+        int finalRevision=lists?25:live?23:objects?8:typed?7:5;
         var source=Path.Combine(tools.Root,"new world");
         var store=source+"-store";var instances=source+"-connections";var config=source+".json";
         const string projectId="shared",model="editors.get('shared')";
@@ -25,7 +25,7 @@ sealed partial class Scenarios
         {
             await host.ParticipantReply("owner shared "+secret,true);
             var p=await browser.NewPage(host.Url);
-            if(live&&!lists)await p.Viewport(1440,960);
+            if(live)await p.Viewport(lists?1440:780,lists?960:493);
             await p.Fill(UI("home-token"),host.Token);await p.Click(UI("home-connect"));
             const string card="document.querySelector('[data-project-id=shared]')";
             await p.Wait(card+"!=null");
@@ -284,8 +284,16 @@ sealed partial class Scenarios
             var review=await host.Review(job);
             await host.Command("approve "+job+" "+review["approval"].S());
             await p.Wait(model+".jobs.some(j=>j.state==='running')",120);
-            var targets=(await browser.Send("Target.getTargets"))["targetInfos"]!.AsArray();
-            string player=targets.Single(r=>r!["type"].S()=="page"&&r["title"].S()=="Confectory · Play")!["targetId"].S();
+            // The job starts before Chromium necessarily publishes the
+            // detached player. Observe that page without resending Run.
+            string? player=null;
+            for(int i=0;i<100&&player is null;i++){
+                var targets=(await browser.Send("Target.getTargets"))["targetInfos"]!.AsArray();
+                player=targets.SingleOrDefault(row=>row!["type"].S()=="page"&&row["title"].S()=="Confectory · Play"&&
+                    row["url"].S().StartsWith("http://127.0.0.1:",StringComparison.Ordinal)&&!row["url"].S().Contains('#'))?["targetId"].S();
+                if(player is null)await Task.Delay(100);
+            }
+            That(player!=null,"Missing detached player after Run");
             var session=(await browser.Send("Target.attachToTarget",new{targetId=player,flatten=true}))["sessionId"].S();
             await using var game=new Page(browser,session,null);
             await browser.Send("Page.bringToFront",session:session);
@@ -336,9 +344,9 @@ sealed partial class Scenarios
                     var rect=await game.Eval("canvas.getBoundingClientRect().toJSON()");
                     await game.PointerClickAt(rect!["x"].D()+rect["width"].D()*40/640,rect["y"].D()+rect["height"].D()*104/360);
                 }
-                await Return();await Verify(2,lists?"[Station] = 23":"[Station] = 57");await Painted();
+                await Return();await Verify(2,lists?"[Station] = 35":"[Station] = 57");await Painted();
                 await game.KeyPress("Enter","Enter",13);await game.Wait("job.frame.inputAck===3");
-                await Return();await Verify(4,lists?"[Station] = 45":"[Station] = 259");await Painted();
+                await Return();await Verify(4,lists?"[Station] = 89":"[Station] = 259");await Painted();
             }
             else if(typed){
                 var r=await game.Eval("canvas.getBoundingClientRect().toJSON()");
@@ -363,7 +371,7 @@ sealed partial class Scenarios
             Console.WriteLine("SCREEN unchanged confirmed journal through restart and Play");
             await host.GracefulQuit();
         }
-        pass(lists?"Dynamic reference and primitive lists, validated sources, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
+        pass(lists?"Indexed member writes, array snapshot fold, live identity, bounds, cross-screen mutation and restart":live?"Nested shared receivers and independent instances across two screens":objects?"Confirmed object supplier, typed field reader, composition, restart Play":typed?"Pack calls, array input, typed state, named output, layout and value publication and restart Play":"New project, local pack selection, MCP function, first runtime View, data-only build and restart Play");
     }
 
     async Task WireLive(Page page,string store,NativeMcpClient client,string scopeId,string projectId,JsonNode widget,
@@ -425,10 +433,13 @@ sealed partial class Scenarios
             await review(await Declare(revision,name,request),revision+1,true);
         }
         if(lists){
-            async Task Operation(int revision,string owner,string name,string field,string action){
+            async Task Operation(int revision,string owner,string name,string field,string action,string member=""){
                 var spec=await Offers(owner);
-                That(spec["receivers"]!.AsArray().Count==0,"Mutable list exposed a fixed target");
-                var call=spec["collections"]!.AsArray().Single(x=>x!["reference"]!["field"].S()==field&&x["reference"]!["action"].S()==action)!;
+                That(spec["receivers"]!.AsArray().All(x=>x!["type"].S()=="int[]"&&x["field"].S()=="Scores"),
+                    "Mutable reference list exposed a fixed target");
+                var call=spec["collections"]!.AsArray().Single(x=>x!["reference"]!["field"].S()==field&&x["reference"]!["action"].S()==action&&
+                    (x["member"]?.GetValue<string>()??"")==member)!;
+                if(member!=""&&action=="replace")That(call["sources"]!.AsArray().Count==0,"Member setter offered slot replacement");
                 var request=call["reference"]!;
                 var stale=request.DeepClone();stale["fieldHash"]="stale";
                 await Declare(revision,name,stale,true);
@@ -439,9 +450,31 @@ sealed partial class Scenarios
             await Operation(9,world,"Push","Roster","append");
             await Operation(10,team,"Drop","Roster","remove");
             await Operation(11,team,"Swap","Roster","replace");
-            await Operation(12,world,"Points","Roster","get");
+            await Operation(12,world,"Points","Roster","get","Count");
             await Operation(13,team,"Record","Scores","append");
             await Operation(14,world,"Recall","Scores","get");
+            await Operation(15,world,"Update","Roster","replace","Count");
+            // Reuse the normal typed repeat, at a snapshot taken at each call.
+            var fold=new JsonArray();
+            foreach(string cell in new[]{"step_add","step_end"}){
+                fold.Add(Parse(J(new{cell,id=offset["id"].S(),signature=offset["signature"].S(),packVersion=offset["packVersion"].S()})));
+            }
+            fold[0]!["parameters"]=Parse("""[{"name":"scores","type":"int[]"},{"name":"seed","type":"int"}]""");
+            fold[0]!["arguments"]=Parse("""{"amount":{"input":"seed"},"step":{"item":"step_add"}}""");
+            fold[1]!["arguments"]=Parse("""{"amount":{"node":"step_add"},"step":{"constant":0}}""");
+            fold[0]!["layout"]=Parse("""[{"repeat":"step_add","items":{"input":"scores"},"itemType":"int","carry":"amount"},"step_end"]""");
+            await review(await client.Tool("workspace_stage_function",new{scopeId,projectId,revision=16,site=root,name="Fold",type="int",calls=fold}),17,true);
+            var offers=await Offers(world);
+            var port=offers["receivers"]!.AsArray().Single()!;
+            var option=offers["methods"]!.AsArray().Single(x=>x!["method"]!["function"].S()==ns+"Fold")!;
+            That(option["writes"]!.AsArray().Count==0&&option["method"]!["input"].S()=="scores","Mutable or untyped array offer");
+            var request=new JsonObject{["operation"]="read",["owner"]=world,["schema"]=offers["schema"].S()};
+            foreach(string key in new[]{"field","supplier","fieldHash","version","route"})request[key]=port[key]!.DeepClone();
+            await Declare(17,"Total",request,true);
+            request["operation"]="method";request["method"]=option["method"]!.DeepClone();
+            var bad=request.DeepClone();bad["method"]!["write"]="$return";await Declare(17,"Total",bad,true);
+            bad=request.DeepClone();bad["method"]!["input"]="seed";await Declare(17,"Total",bad,true);
+            await review(await Declare(17,"Total",request),18,true);
         }else{
             // A single ordinary grouped cell body, shared by two instances.
             JsonNode Add(string cell,object amount,object step)=>Parse(J(new{cell,id=offset["id"].S(),
@@ -487,25 +520,31 @@ sealed partial class Scenarios
             // Record returns 2 then 3. Both remove indices are outside the one-item
             // roster. -1 selects the fallback source (Alpha), not a saved data ID.
             var input=new{input="current"};
-            await Chain(15,"Forward",Call("step_record","Record",new{value=input}),
+            await Chain(18,"Forward",Call("step_record","Record",new{value=input}),
                 Call("step_invalid","Drop",new{index=Pin("step_record")}),
                 Call("step_choose","Points",new{index=Pin("step_invalid"),fallback=Number(1)}),
                 Call("step_push","Push",new{source=Pin("step_choose")}));
-            // Read Alpha, shift left, replace it with Beta. Scores[2] is absent
-            // on the first return and holds the previous result on the second.
-            await Chain(16,"Backward",Call("step_before","Points",new{index=Number(1),fallback=input}),
+            // The owner changes the index to 1 (Alpha). Drop then Swap
+            // restores Beta at slot zero. Pushing Alpha on the second visit
+            // must still give the previous value (2) and Beta must still be 5.
+            await Chain(19,"Backward",Call("step_before","Points",new{index=Number(1),fallback=input}),
+                Call("step_change","Update",new{index=Number(0),value=input}),
+                Call("step_bad","Update",new{index=Pin("step_change"),value=Number(999)}),
+                Call("step_check","Points",new{index=Number(1),fallback=Pin("step_bad")}),
                 Call("step_remove","Drop",new{index=Number(0)}),
                 Call("step_replace","Swap",new{index=Number(0),source=Number(0)}),
                 Call("step_after","Points",new{index=Number(0),fallback=Pin("step_remove")}),
                 Call("step_saved","Recall",new{index=Number(2),fallback=Pin("step_replace")}),
-                Sum("step_sum","step_before","step_after"),Sum("step_total","step_sum","step_saved"));
+                Call("step_fold","Total",new{seed=Pin("step_saved")}),
+                Sum("step_sum","step_before","step_after"),Sum("step_both","step_sum","step_check"),
+                Sum("step_total","step_both","step_fold"));
         }else{
             await Compose(16,"Forward","Other","Grow",true);
             await Compose(17,"Backward","Leader","Follow",false);
             That(!(await Offers(team))["methods"]!.AsArray().Any(x=>x!["method"]!["function"].S()==ns+"Backward"),
                 "Body capturing another instance offered as a provider");
         }
-        int at=lists?17:18;
+        int at=lists?20:18;
         var back=new JsonObject{["$ref"]=root,["navigate"]=true};
         await review(await client.Tool("workspace_stage_screen",new{scopeId,projectId,revision=at,root,id="Detail",title="Detail",initial=12,
             buttons=new[]{new{id="Return",label="Return",key="Enter",binding=back}}}),at+1,true);
@@ -520,12 +559,12 @@ sealed partial class Scenarios
                 changes=new[]{new{id=button["id"].S(),field="Action",version=button["version"].I(),value=action}}}),revision+1,true);
         }
         await Bind(at+1,"Forward",true);await Bind(at+2,"Backward",false);
-        if(!lists){
+        {
             JsonNode Chain(JsonNode data,string name)=>data["compositions"]!.AsArray().Single(x=>x!["id"].S()==ns+name)!;
             var data=await Widget();var chain=Chain(data,"Backward");
             var control=data["controls"]!.AsArray().Single(c=>c!["screen"].S()!=root)!;
-            var provider=Chain(data,"Adjust");
-            foreach(var receiver in new[]{"Leader","Raise"}){
+            if(!lists)foreach(var receiver in new[]{"Leader","Raise"}){
+                var provider=Chain(data,"Adjust");
                 var altered=provider["calls"]!.DeepClone().AsArray();
                 var fn=readers.Single(r=>r!["id"].S()==ns+receiver)!;
                 altered.Add(new JsonObject{["cell"]="step_extra",["id"]=fn["id"].S(),["signature"]=fn["signature"].S(),
@@ -535,35 +574,47 @@ sealed partial class Scenarios
                     function=ns+"Adjust",signature=provider["signature"].S(),type="int",calls=altered},true);
             }
             await ReviewPanel(page,false);
-            await page.Fill(LayoutElement("#catalog-search"),"Adjust");
+            await page.Fill(LayoutElement("#catalog-search"),lists?"Update":"Adjust");
             var hit=ChainInside("[...document.querySelectorAll('#browse-list [data-finder-call]')].find(b=>b.dataset.finderCall==="+J(control["id"].S())+"&&b.textContent.includes('step_change'))");
             await FlowPointer(page,hit,"find method");
             string graph=Page.State(chain["body"].S(),"$graph");
             await page.Wait(ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_change')?.box.dataset.selected==='true'"));
             await page.Capture(Path.Combine(tools.Evidence,"property-cell.png"));
             await FlowPointer(page,ChainInside(graph+"?.row.blueprintUI?.containers.get('node:step_change')?.box.querySelector('[data-execution-step]')"),"method cell");
-            const string select="#linear-property-step_change";
-            await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Follow"));
-            await page.Fill(LayoutElement(select),ns+"Preview");
-            async Task Output()=>await FlowPointer(page,LayoutElement("[data-source-grip=step_change]"),"return");
-            await Output();
-            await page.Wait(LayoutElement("[data-store-target$='::Raise']"));
-            await page.Capture(Path.Combine(tools.Evidence,"property-output.png"));
-            await FlowPointer(page,LayoutElement("[data-store-target$='::Raise']"),"write Beta");
-            await Output();
-            await FlowPointer(page,LayoutElement("[data-output-store=none]"),"detach");
-            await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Preview"));
-            await FlowPointer(page,LayoutElement("[data-restore-sequence]"),"restore method");
-            await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Raise"));
-            That(Frames(store).Count==21&&JsonNode.DeepEquals(chain["calls"],Chain(await Widget(),"Backward")["calls"]),"Draft escaped");
+            var expected=chain["calls"]!.DeepClone();
+            if(lists){
+                var index=LayoutElement("#linear-value-step_change-index");
+                await page.Wait(index+"?.value==='0'");
+                await FlowPointer(page,index,"live member index");
+                await page.Fill(index,"1");
+                await page.Wait(LayoutElement("#chain-save")+".disabled===false");
+                await page.Capture(Path.Combine(tools.Evidence,"property-index.png"));
+                expected[1]!["arguments"]!["index"]!["constant"]=1;
+            }else{
+                const string select="#linear-property-step_change";
+                await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Follow"));
+                await page.Fill(LayoutElement(select),ns+"Preview");
+                async Task Output()=>await FlowPointer(page,LayoutElement("[data-source-grip=step_change]"),"return");
+                await Output();
+                await page.Wait(LayoutElement("[data-store-target$='::Raise']"));
+                await page.Capture(Path.Combine(tools.Evidence,"property-output.png"));
+                await FlowPointer(page,LayoutElement("[data-store-target$='::Raise']"),"write Beta");
+                await Output();
+                await FlowPointer(page,LayoutElement("[data-output-store=none]"),"detach");
+                await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Preview"));
+                await FlowPointer(page,LayoutElement("[data-restore-sequence]"),"restore method");
+                await page.Wait(LayoutElement(select)+"?.value==="+J(ns+"Raise"));
+                expected[1]!["id"]=ns+"Raise";
+            }
+            int beforeSave=at+3;
+            That(Frames(store).Count==beforeSave&&JsonNode.DeepEquals(chain["calls"],Chain(await Widget(),"Backward")["calls"]),"Draft escaped");
             await FlowPointer(page,LayoutElement("#chain-save"),"save method");
-            await page.Wait("editors.get('shared').info.revision===22&&!"+LayoutElement("#chain-editor"));
-            var expected=chain["calls"]!.DeepClone();expected[1]!["id"]=ns+"Raise";
+            await page.Wait("editors.get('shared').info.revision==="+(beforeSave+1)+"&&!"+LayoutElement("#chain-editor"));
             That(JsonNode.DeepEquals(expected,Chain(await Widget(),"Backward")["calls"])&&
                 Frames(store).Last().Commit["WorkerOrigin"]==null&&Frames(store).Last().Commit["Changes"]!.AsArray().Count==2,
                 "Method swap changed unrelated wiring");
             await ReviewPanel(page,true);
-            Console.WriteLine("INSTANCE grouped Adjust, selected Beta, return write, detach, Undo, paired Save r22");
+            Console.WriteLine(lists?"INSTANCE dynamic index 1, same receiver, paired Save r24":"INSTANCE grouped Adjust, selected Beta, return write, detach, Undo, paired Save r22");
         }
         if(lists)That((await client.Tool("workspace_read",new{scopeId,projectId,id=team,field="Scores"}))["value"]![0].I()==91,
             "Supply changed the declaration array");

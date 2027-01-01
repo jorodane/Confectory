@@ -58,7 +58,12 @@ internal sealed partial class FunctionCreation
     {
         if(DispatchSignature(method,visible) is not {} signature||signature.Format()!=method.Signature)return false;
         var args=signature.Args;
-        if(!Primitive(signature.Return)||args.Any(a=>!Primitive(a.Type)||a.IsRef||a.Name.StartsWith("__cf",StringComparison.Ordinal))||
+        // Only the selected input may be a flat value array. The checked
+        // composition already proves a matching iteration consumer.
+        bool array=ValueArrayContract.Supports(port.Type);
+        if(array&&(method.Write!="$none"||!composed.ContainsKey(method.Function)))return false;
+        if(!Primitive(signature.Return)||args.Any(a=>a.IsRef||a.Name.StartsWith("__cf",StringComparison.Ordinal)||
+           !Primitive(a.Type)&&!(array&&!a.IsOut&&a.Name==method.Input&&a.Type==port.Type))||
            !args.Any(a=>!a.IsOut&&a.Type==port.Type&&a.Name==method.Input))return false;
         return method.Write=="$none"||referenceTypes?.HasPropertySetter==true&&
             (method.Write=="$return"?signature.Return==port.Type:
@@ -95,6 +100,7 @@ internal sealed partial class FunctionCreation
         string Q(string value)=>JsonSerializer.Serialize(value);
         string target=$"__cfTarget,{Q(port.Owner)},{Q(port.FieldId)},{Q(port.FieldHash)}";
         string read=$"({port.Type})calls.Read.Invoke({target})";
+        if(ValueArrayContract.Supports(port.Type))read=$"({port.Type})({read}).Clone()";
         string args=string.Join(",",fn.Args.Select(a=>a.Name==input?read:a.IsOut?"out @"+a.Name:"@"+a.Name));
         string body=$"var __cfTarget={receiver};\nvar __cfResult=calls.Dispatch.Invoke({args});\n";
         if(write!="$none")

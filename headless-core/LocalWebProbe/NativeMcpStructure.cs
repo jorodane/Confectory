@@ -171,7 +171,7 @@ internal sealed partial class TargetCollaborationProbe
                     ReferenceAuthoring(role,link.Owner,false)==null||!ActiveEntry(role,link.Schema)||
                     link.Operation=="supply"&&!functions.VisibleSupply(link,t=>McpTargetVisible(role,t))||
                     link.Operation is "read" or "method" or "list"&&(link.Port==null||!functions.CanReadPort(link.Port,t=>McpTargetVisible(role,t)))||
-                    link.Port is {List.Action:"append" or "replace" or "remove"} change&&!MayWrite(author,new(change.Owner,change.Field))||
+                    link.Port is {} change&&!FunctionCreation.ListWritable(change,t=>MayWrite(author,t))||
                     link.Port is {Method.Write:not "$none"} port&&!MayWrite(author,new(port.Owner,port.Field))||
                     link.Operation is not ("supply" or "read" or "method" or "list")&&!VisibleList(role,new(link.Owner,link.Field))||
                     functions.Plan(target,value,journal.Contains) is not {Length:3} provider||

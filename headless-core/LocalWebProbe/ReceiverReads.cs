@@ -54,7 +54,8 @@ internal sealed partial class FunctionCreation
         return Qualified(name)==id&&visible(ContractTarget(name))&&visible(BodyTarget(name));
     }
     internal bool CanReadPort(ReadPort port,Func<RevisionTarget,bool> visible)=>
-        visible(new(port.Owner,port.Field))&&VisibleReferenceFunction(port.Supplier,visible)&&
+        visible(new(port.Owner,port.Field))&&
+        (port.List?.Member is not {} member||visible(new(member.Owner,member.Field)))&&VisibleReferenceFunction(port.Supplier,visible)&&
         Reference(port.Supplier)?.Reference is {} source&&VisibleSupply(source,visible)&&
         (port.Method==null||MethodAllowed(port,port.Method,visible));
 
@@ -77,6 +78,9 @@ internal sealed partial class FunctionCreation
            StringAt(request,"fieldHash")!=p.FieldHash||StringAt(request,"version")!=p.Version)return null;
         source=source with{Slots=null,Field=rootField};
         if(method)return ProjectMethod(request.GetProperty("method"),source,p,target);
+        // An array must terminate in a typed array consumer. A scalar
+        // projection must never leak the mutable array via its return ABI.
+        if(!Primitive(p.Type))return null;
         // Same explicit owner, stable field ID and contract hash as a native
         // property node. Project the typed reference's actual live Target once.
         string Q(string s)=>JsonSerializer.Serialize(s);
@@ -108,7 +112,7 @@ internal sealed partial class FunctionCreation
             var dependencies=method!=null&&composed.ContainsKey(method.Function)?
                 Dependencies(method.Function,visible,provider:true)!.Append(method.Function).ToArray():null;
             var port=d.Reference.Port;
-            return (object)new{id,provider,dependencies,sources=port.List?.Action is "append" or "replace"?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
+            return (object)new{id,provider,dependencies,sources=port.List?.SelectsSource==true?Pool(port):null,declarationOwner=d.Reference.Owner,origin="property",signature=d.Signature.Format(),result=d.Signature.Return,
                 inputs=d.Signature.Args.Where(a=>!a.IsOut).Select(a=>new{a.Name,a.Type}),
                 outputs=d.Signature.Args.Where(a=>a.IsOut).Select(a=>new{a.Name,a.Type}),receiver=d.Reference!.Port};
         }).ToArray();

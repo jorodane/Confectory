@@ -10,6 +10,7 @@ internal sealed partial class FunctionCreation
     public sealed record ListBinding(string Action,string Holder,string ItemType,ReadPort? Member=null)
     {
         internal bool Writes=>Action is "append" or "replace" or "remove";
+        internal bool SelectsSource=>ItemType=="object"&&Action is "append" or "replace";
         internal FunctionSignature Signature()=>Action switch{
             "count"=>new([],"int"),
             "get"=>new([new("int","index"),new(ItemType,"fallback"),new("bool","valid","out")],ItemType),
@@ -41,9 +42,18 @@ internal sealed partial class FunctionCreation
         foreach(var field in first.Slots!.Where(s=>!s.Many&&s.Sources.Length==0))
             if(sources.All(s=>s.Owner==first.Owner&&s.Slots!.Any(x=>x.Id==field.Id&&x.Hash==field.Hash))&&
                 referenceTypes.ReadablePort(root,first with{Field=field.Field}) is {} member)
+            {
                 yield return Offer("get",member);
+                if(referenceTypes.HasPropertySetter)yield return Offer("replace",member);
+            }
     }
     string[] Pool(ReadPort p)=>Reference(p.List!.Holder)!.Reference!.Slots!.Single(s=>s.Id==p.FieldId).Sources;
+
+    // A writable container never grants write access to a referenced object.
+    // Picker and approval use the same nominal bounds, including the leaf.
+    internal static bool ListWritable(ReadPort p,Func<RevisionTarget,bool> writable)=>
+        p.List is not {Writes:true} list||writable(new(p.Owner,p.Field))&&
+            (list.Member is not {} member||writable(new(member.Owner,member.Field)));
 
     internal IEnumerable<object> ListOffers(string owner,Func<RevisionTarget,bool> visible,Func<RevisionTarget,bool> writable)
     {
@@ -54,10 +64,10 @@ internal sealed partial class FunctionCreation
             foreach(var (p,_,_) in Projections(id,link,true))
             {
                 var list=p.List!;
-                if(list.Writes&&!writable(new(p.Owner,p.Field)))continue;
+                if(!ListWritable(p,writable))continue;
                 yield return new{reference=new{operation="list",owner,schema=link.Schema,supplier=id,p.Field,p.FieldHash,p.Version,p.Route,
                     action=list.Action,member=list.Member?.FieldId??""},signature=list.Signature().Format(),
-                    member=list.Member?.Field,sources=list.Action is "append" or "replace"?Pool(p):Array.Empty<string>()};
+                    member=list.Member?.Field,sources=list.SelectsSource?Pool(p):Array.Empty<string>()};
             }
         }
     }
@@ -66,7 +76,7 @@ internal sealed partial class FunctionCreation
     {
         if(p.List is not {Writes:true} list)return "";
         string setter=$"import {FeatureBlueprint.PropertySetter} as CommitValue (object, string, string, string, object) -> void; ";
-        return list.Action=="remove"?setter:setter+string.Concat(Pool(p).Select((id,i)=>
+        return !list.SelectsSource?setter:setter+string.Concat(Pool(p).Select((id,i)=>
             $"import {id} as Source{i} {Reference(id)!.Signature.Format(false)}; "));
     }
 
@@ -90,6 +100,14 @@ internal sealed partial class FunctionCreation
             body+="valid=index>=0&&index<items.Length;\nif(!valid)return fallback;\n";
             body+=list.Member is {} field?
                 $"return ({field.Type})calls.Read.Invoke(items[index],{Contract(field)});":"return items[index];";
+        }
+        else if(list.Member is {} member)
+        {
+            // Only the current element of a closed supplier pool. No new
+            // source, no rebinding the slot, no stale positional alias.
+            body+="if(index<0||index>=items.Length)return -1;\n";
+            if(member.Type=="string")body+=$"if(value==null||value.Length>{ValueArrayContract.StringLimit})return -1;\n";
+            body+=$"calls.CommitValue.Invoke(items[index],{Contract(member)},value);\nreturn items.Length;";
         }
         else
         {

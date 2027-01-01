@@ -724,7 +724,9 @@ body.workbench{--surface:#242424;--edge:#464646;--accent:#ffda99;display:flex;fl
 @media(max-width:900px){#canvas-tools{order:1;flex:1 0 100%;white-space:nowrap}}
 /* A short frame with Logs open still needs a reachable window menu.
    Preserve the toolbar order and the active panel's saved geometry. */
-@media(max-height:360px){
+/* The embedded editor gets the remaining height below Home. A second
+   toolbar row here would cover the selected cell below the document tabs. */
+@media(max-height:460px){
   .workbench #workbench-head{display:flex;overflow:auto;scrollbar-width:thin}
   .workbench #workbench-toolbar,.workbench #workbench-tools{padding:2px 5px;overflow:visible}
   .workbench #workbench-toolbar{min-width:0;flex:auto;overflow-x:auto;flex-shrink:0}
@@ -13234,7 +13236,10 @@ async function openReceiverEditor(row,slot){
     const detail=line('p','');
     const set=(select,rows)=>select.replaceChildren(...rows.map(([id,text])=>new Option(text,id)));
     set(lifetime,[...(d.fields.length?[['call','호출할 때마다 새로 만들기']]:[]),...(slots.length?[['run','이번 실행 동안 공유']]:[])]);
-    set(op,[['supply','수신자 제공'],...(d.receivers.length?[['read','속성 읽기']]:[]),...(d.methods.length?[['method','메서드 호출']]:[]),...(d.collections.length?[['list','목록']]:[])]);
+    const reads=d.receivers.filter(p=>!p.type.endsWith('[]'));
+    const routes=new Set(d.methods.map(c=>c.route||c.supplier));
+    const methods=d.receivers.filter(p=>routes.has(p.route||p.supplier));
+    set(op,[['supply','수신자 제공'],...(reads.length?[['read','속성 읽기']]:[]),...(d.methods.length?[['method','메서드 호출']]:[]),...(d.collections.length?[['list','목록']]:[])]);
     if(slot){
       op.options[0].remove();
       line('p','기능은 즉시 저장되고 현재 셀은 초안으로 배치됩니다. 본문은 별도로 저장하세요.');
@@ -13242,23 +13247,26 @@ async function openReceiverEditor(row,slot){
     set(field,d.fields.map(f=>[f.field,f.field+' · '+f.type]));
     const listRoutes=[...new Set(d.collections.map(c=>c.reference.route))];
     const listChoice=()=>d.collections[provider.value];
-    const receiver=()=>d.receivers[supplier.selectedIndex];
+    const available=()=>op.value==='method'?methods:reads;
+    const receiver=()=>available()[supplier.selectedIndex];
     const selected=()=>d.methods[provider.value];
     function method(){
       if(op.value==='list'){
         const c=listChoice();
-        if(c)detail.textContent=listHint(c.reference.action,c.sources);
+        if(c)detail.textContent=listHint(c.reference.action,c.sources,c.member);
         return;
       }
       const c=selected();
       set(write,[['$none','읽기 전용'],...(c?.writes||[]).map(w=>[w,w+' → '+receiver().field])]);
-      detail.textContent=!c?'':c.method.packVersion?'팩 v'+c.method.packVersion+' · '+c.implementation+' · '+Object.keys(c.targets).join(', '):'프로젝트 · 공통 구현';
+      detail.textContent=!c?'':receiver().type.endsWith('[]')?'호출 시점의 배열 사본을 순회합니다. 원본은 목록에서 변경합니다.':c.method.packVersion?'팩 v'+c.method.packVersion+' · '+c.implementation+' · '+Object.keys(c.targets).join(', '):'프로젝트 · 공통 구현';
     }
     function draw(){
       const supply=op.value==='supply',dispatch=op.value==='method',list=op.value==='list';
-      if(supplier.dataset.kind!==(list?'list':'field')){
-        supplier.dataset.kind=list?'list':'field';
-        set(supplier,list?listRoutes.map(route=>[route,route]):d.receivers.map(p=>[p.route||p.supplier,receiverCaption(p)]));
+      if(supplier.dataset.kind!==op.value){
+        const previous=supplier.value;
+        supplier.dataset.kind=op.value;
+        set(supplier,list?listRoutes.map(route=>[route,route]):available().map(p=>[p.route||p.supplier,receiverCaption(p)]));
+        if([...supplier.options].some(o=>o.value===previous))supplier.value=previous;
       }
       const shared=lifetime.value==='run';
       lifetime.parentElement.hidden=!supply||lifetime.options.length<2;
@@ -13318,9 +13326,11 @@ async function openReceiverEditor(row,slot){
   }catch(e){if(current())out.textContent=e.message}
 }
 function listCaption(action,member){
+  if(action==='replace'&&member)return '항목 속성 쓰기 · '+member;
   return ({count:'개수',get:'항목 읽기',append:'끝에 추가',remove:'삭제',replace:'교체'})[action]+(member?' · '+member:'');
 }
-function listHint(action,sources){
+function listHint(action,sources,member){
+  if(action==='replace'&&member)return 'index는 0부터 시작합니다. 현재 항목의 '+member+' 속성만 실행 중 변경하고 목록 개수를 반환합니다. 범위 밖이면 변경 없이 -1을 반환합니다.';
   if(action==='count')return '현재 항목 수를 반환합니다.';
   if(action==='get')return 'index는 0부터 시작합니다. 범위 밖이면 fallback과 valid=false를 반환합니다.';
   return (sources?.length?'source · '+sources.map((id,i)=>i+' = '+id).join(', ')+' · ':'')+
@@ -14605,7 +14615,7 @@ function editLinear(dialog,data,chain,apply,seed,scope=null){
         }
         info.dataset.receiver=key;
         info.textContent=receiverCaption(r)+' · 직접 선언 '+r.fieldId+' · ObjectModel '+r.version+
-          (r.list?' · '+listHint(r.list.action,active.sources):r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
+          (r.list?' · '+listHint(r.list.action,active.sources,r.list.member?.field):r.method?' · '+r.method.signature+(r.route?' · ':' · 매 호출마다 새 수신자를 사용합니다. ')+
             (r.method.write==='$none'?'읽기 전용입니다.':'쓴 값은 같은 인스턴스에서 다시 읽어 반환합니다.')+
             ' 프로젝트나 초안에는 쓰지 않습니다.':' · 수신자의 초기화된 속성을 읽습니다. 프로젝트 값은 변경하지 않습니다.');
         group.append(info);
