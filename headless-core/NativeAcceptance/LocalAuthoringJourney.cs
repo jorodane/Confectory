@@ -106,7 +106,10 @@ sealed partial class Scenarios
             await Save(p,"project",obj,"Count","9",9);
             await p.Wait(Inside("project","catalogEntries.has("+J(schema)+")"));
 
+            await p.Click(Inside("project","document.querySelector('#finder-areas [data-area=feature]')"));
             anchor=await CreateForm(p,"function:new");
+            await p.Wait(Inside("project",Page.State(anchor,"function:new")+".functionForm.mode.value==='unbound'"));
+            await p.Click(Inside("project","document.querySelector(\"#finder-areas [data-area='']\")"));
             async Task CreateFunction(string name,string id,bool graph,string body)
             {
                 await FillForm(p,anchor,"function:new","[data-part='function-kind']",graph?"blueprint":"csharp");

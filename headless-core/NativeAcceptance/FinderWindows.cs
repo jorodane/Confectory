@@ -68,7 +68,9 @@ sealed partial class Scenarios
         string Q(string css)=>"document.querySelector("+J(css)+")";
         string In(string js)=>Q("iframe[data-project="+project+"]")+".contentWindow.eval("+J(js)+")";
         string E(string css)=>In(Q(css));
-        string Panel(int i)=>"document.querySelectorAll('[data-finder-window]')["+i+"]";
+        // Floating windows and the canvas have separate DOM parents. Use
+        // the editor's persisted order when visiting the same three browsers.
+        string Panel(int i)=>"orderedPanels().filter(w=>w.finder)["+i+"]?.card";
         string Part(int i,string css)=>In(Panel(i)+"?.querySelector("+J(css)+")");
         string Node(int i,string id)=>Part(i,"[data-finder-node='"+id+"']");
         string Back(string id)=>E("[data-id='"+id+"'] [data-finder-back]");

@@ -6964,8 +6964,8 @@ function callBrowsePath(choice){
 // insert field owns the call. Never synthesize an entry import or a call ID.
 function projectFunctionAnchor(){
   if(!embeddedWorkspace||!homeActive||!connected||!canWrite)return;
-  const owners=[...catalogEntries.values()].filter(e=>e.ownership==='local'&&e.canWrite&&e.operations?.includes('create-function'));
-  if(owners.length===1)return owners[0].id;
+  const id=declarationAnchor('function:new');
+  if(id&&catalogEntries.get(id)?.ownership==='local')return id;
 }
 async function createForCall(row,site,id){
   const slot=site?.field,owner=session,project=homeProjectId,ui=row.blueprintUI,graph=ui.graph;
@@ -6975,20 +6975,16 @@ async function createForCall(row,site,id){
     windows.get(row.id)===row&&!row.deleted&&!row.reconnectBlocked&&!row.reloading&&row.blueprintUI===ui&&
     (site?site.ready()&&JSON.stringify(currentBasis(slot))===basis:
       ui.graph===graph&&graphField(row)?.saved.graph===graph&&!ui.place.disabled&&!ui.place.hidden);
+  const field=await declarationField(id,'function:new',valid),form=field?.functionForm;
   if(!valid())return;
-  await openObject(id,true);
-  if(!valid())return;
-  const home=documents.get(id),field=home?.fields.get('function:new'),form=field?.functionForm;
-  if(!form?.mode||!field.canWrite||field.input.disabled||!available(field)){
+  if(!form?.mode){
     status.textContent='이 프로젝트에서는 미연결 공용 함수를 만들 수 없습니다.';return;
   }
   if(field.dirty||field.pending||field.incoming||field.publicCall){
     status.textContent='기존 함수 생성 작업을 먼저 마치세요. 입력한 초안은 유지했습니다.';return;
   }
   field.section.querySelector('[data-call-creation]')?.remove();
-  if(!windows.has(id))showRow(home);
-  if(home.pages)selectFunctionSection(home,'flow');
-  focusPanel(home,true);
+  showDeclaration(field);
   const strip=document.createElement('div'),note=document.createElement('small');
   strip.dataset.callCreation=slot?.name??'choose';note.setAttribute('role','status');
   const scope=namespaceOf(id)+'::';
@@ -7037,7 +7033,7 @@ async function createForCall(row,site,id){
       release();
       const {parameters,returns}=pending.value;
       const action=button(site?'원래 실행선에 호출 초안 배치':'호환 실행선 선택',()=>{
-        if(!strip.isConnected||windows.get(id)!==home||!field.canWrite||field.dirty||field.pending||field.incoming||!valid()){
+        if(!strip.isConnected||windows.get(id)!==field.row||!field.canWrite||field.dirty||field.pending||field.incoming||!valid()){
           note.textContent='원래 실행선 또는 초안이 바뀌었습니다. 새 위치를 선택하세요.';return;
         }
         const choice=row.callCatalog.find(c=>!c.local&&c.id===created);
@@ -9083,7 +9079,7 @@ function addField(row,name,saved){
     const name=document.createElement('input');name.dataset.part='function-name';add('함수 이름',name);
     let mode=null;
     if(saved.allowBlueprint){
-      mode=document.createElement('select');mode.dataset.part='function-kind';mode.append(new Option('C# 공통 구현','csharp'),new Option('미연결 C# 함수 (계약 수정 가능)','unbound'),new Option('Blueprint 초기 코드 셀','blueprint'));
+      mode=document.createElement('select');mode.dataset.part='function-kind';mode.append(new Option('C# 공통 구현 · 진입 함수에 가져오기','csharp'),new Option('미연결 C# 함수 (계약 수정 가능)','unbound'),new Option('Blueprint 초기 코드 셀','blueprint'));
       if(saved.allowModuleProvider){const provider=new Option('Module 범위 함수 및 공통 제공자','module-provider');provider.disabled=true;mode.append(provider)}
       add('구현 형식',mode);
     }
@@ -12158,17 +12154,16 @@ function methodScopePanel(row,initial){
         if(template){
           const note=document.createElement('small');note.setAttribute('role','status');
           const create=button('수신자를 받는 함수 작성',async()=>{
-            await openObject(template.anchor);
-            if(active!==session||!connected)return;
-            const home=documents.get(template.anchor),field=home?.fields.get('function:new'),form=field?.functionForm;
-            if(!form||!field.canWrite||field.dirty||field.pending||field.incoming||field.publicCall||!available(field)){
+            const field=await declarationField(template.anchor,'function:new',()=>active===session&&create.isConnected);
+            const form=field?.functionForm;
+            if(!form||field.dirty||field.pending||field.incoming||field.publicCall){
               note.textContent='새 함수 편집을 확인하세요. 기존 초안을 유지했습니다.';return;
             }
             const call=template.call;
             if(!functionTypeChoices.some(t=>t.type===call.parameters[0].type&&t.id===row.id)){
               note.textContent='확정된 모듈 타입을 다시 확인하세요.';return;
             }
-            if(home.pages)selectFunctionSection(home,'flow');
+            showDeclaration(field);
             form.pack.value='';form.pack.dispatchEvent(new Event('input',{bubbles:true}));
             if(form.mode)form.mode.value='csharp';
             refreshFunctionTypes(field);form.returns.value=call.returns;
@@ -12176,7 +12171,6 @@ function methodScopePanel(row,initial){
               pin.name.value=call.parameters[i]?.name||'';pin.type.value=call.parameters[i]?.type||'int';pin.mode.value='value';
             });
             form.source.value=call.source;form.source.dispatchEvent(new Event('input',{bubbles:true}));
-            for(let el=field.section.parentElement;el&&el!==home.body;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
             field.state.textContent='함수 이름을 지정하세요. 저장하면 이 모듈의 공개 서명이 고정됩니다.';
             form.name.scrollIntoView({block:'center'});form.name.focus();
           });
@@ -16416,7 +16410,7 @@ function hideRow(row,closingTabs=false){
     }
   }
   if(row.finder&&connected&&spaces.has(row.space)){
-    closedFinders.set(spaces.get(row.space),{...finderLayout(row),scroll:localScroll(row),geometry:row.geometry});
+    closedFinders.set(spaces.get(row.space),{...finderLayout(row),scroll:localScroll(row),geometry:row.geometry,detached:row.detached});
     updateFinderReopen();
   }
   if(row.pages)row.pages.offsets[row.pages.current]=localScroll(row);
@@ -18191,6 +18185,11 @@ const callFinder=(()=>{
   return {read,invalidate,hits,append,visit,confirmed,body,target};
 })();
 function applyCatalogFilter(){
+  const menu=$('finder-create-menu');
+  if(menu.dataset.area!==$('catalog-group').value){
+    menu.dataset.area=$('catalog-group').value;
+    menu.hidden=true;menu.replaceChildren();
+  }
   visualFinder.sync();
   if(embeddedWorkspace)paintBrowserGroups($('finder-areas'),$('catalog-group').value);
   const query=$('catalog-search').value.trim();
@@ -18416,6 +18415,21 @@ function renderFinderTree(row){
     if(!id||kind==='category'){
       open.dataset.finderFolder=id;open.title=label;
       if(id)bindFolderMenu(row,open,id);
+      else if(!f.root&&declarationAreas[f.area]&&canWrite){
+        const area=f.area;
+        open.setAttribute('aria-haspopup','menu');
+        open.oncontextmenu=event=>{
+          const valid=()=>windows.get(row.id)===row&&f.area===area&&!f.root;
+          if(!live()||!valid()||!livePanel(row))return;
+          event.preventDefault();event.stopPropagation();
+          clearTimeout(f.click);closeWindowPopup();focusPanel(row);
+          const menu=$('window-popup');
+          declarationMenu(menu,area,valid,()=>closeWindowPopup());
+          if(!menu.childElementCount)return;
+          popupOwner=row;popupAnchor=open;
+          positionWindowPopup(open);
+        };
+      }
     }
     else{
       const language=kind==='Noun'?'단어':kind==='Sentence'?'문장':'';
@@ -18763,9 +18777,16 @@ function createCategoryFinder(stored){
   const sync=()=>{f.list.dataset.density=f.mode.value};
   f.density=browserDensity(f.list,row.body,f.mode,sync);f.density.restore(pref?.previewStep);sync();
   if(!restoring&&$('workspace-surface').hidden)showPanels();
-  if(!restoring&&documentTab)changeLocation(currentSpace,null);
-  if(!restoring&&stored?.geometry)row.geometry=validGeometry(stored.geometry,row);
-  showRow(row,true);
+  // An explicitly placed browser belongs to the canvas. A newly opened
+  // browser must be reachable above documents on the floating layer.
+  if(!restoring&&!stored?.geometry&&(documentTab||[...windows.values()].some(w=>w.detached&&livePanel(w)))){
+    presentCatalogItem(row,candidate=>candidate===row);
+  }else{
+    if(!restoring&&documentTab)changeLocation(currentSpace,null);
+    if(!restoring&&stored?.geometry)row.geometry=validGeometry(stored.geometry,row);
+    showRow(row,true,false,!restoring&&!!stored?.detached);
+    if(row.detached&&stored?.geometry){row.geometry=validGeometry(stored.geometry,row);applyGeometry(row);rememberLayout()}
+  }
   if(!restoring){row.body.scrollTop=stored?.scroll||0;(f.search.disabled?f.top:f.search).focus({preventScroll:true})}
   return row;
 }
@@ -19108,11 +19129,14 @@ async function visitCatalogItem(id,{accept=()=>true,valid=()=>true}={}){
   }
   const source=documents.get(id);
   if(!source||source.deleted||source.reconnectBlocked)return;
+  return presentCatalogItem(source,accept);
+}
+function presentCatalogItem(source,accept){
   const row=latestLocation(source,accept);
   if(!row){
-    if(windows.has(id)||!accept(source))return;
+    if(windows.has(source.id)||!accept(source))return;
     if($('workspace-surface').hidden)showPanels();
-    showRow(source,true,!!tab||compactWorkspace.matches,workspaceMode==='floating');
+    showRow(source,true,!!documentTab||compactWorkspace.matches,workspaceMode==='floating');
     pruneCache();
     return source;
   }
@@ -20527,27 +20551,108 @@ function renderFunctionDocument(row){
     box.append(button('공개 알고리즘 · '+variant.target,()=>readPublicProjection(row,{id:doc.function,implementation:doc.implementation||doc.provider,variant:variant.target})));
   box.append(projection);
 }
-$('finder-create').onclick=()=>{
-  const menu=$('finder-create-menu');menu.replaceChildren();menu.hidden=!menu.hidden;if(menu.hidden)return;
-  visualFinder.creation(menu);
-  if($('catalog-group').value==='info'&&languageBrowser&&canWrite){
+const declarationTypes={
+  'object:new':['create-schema-object','객체 / 스키마'],
+  'semantic:new':['create-semantic-declaration','개념 / 분류'],
+  'kind:new':['create-kind','종류'],
+  'contract:new':['create-contract','정보 / 모듈'],
+  'function:new':['create-function','함수 / Blueprint'],
+  'view:new':['create-view','View']
+};
+// v923 browserCreationEntries. Both hosts use the same declaration target.
+// An area's type selects the existing form, never a second submit path.
+const declarationAreas={
+  concept:[['semantic:new','개념 생성','concept']],
+  info:[['kind:new','종류 생성']],
+  module:[['contract:new','부품 생성','schema'],['contract:new','규격 생성','module']],
+  feature:[['function:new','기능 생성']]
+};
+function declarationAnchor(name){
+  if(!connected||!canWrite||embeddedWorkspace&&!homeActive)return;
+  const [operation]=declarationTypes[name];
+  const owners=[...catalogEntries.values()].filter(e=>e.canWrite&&e.operations?.includes(operation));
+  if(owners.length===1)return owners[0].id;
+  const local=owners.filter(e=>e.ownership==='local');
+  if(local.length===1)return local[0].id;
+}
+async function declarationField(id,name,valid){
+  const owner=session,space=currentSpace;
+  const current=()=>connected&&canWrite&&(!embeddedWorkspace||homeActive)&&owner===session&&currentSpace===space&&
+    valid()&&catalogEntries.get(id)?.canWrite&&catalogEntries.get(id).operations?.includes(declarationTypes[name][0]);
+  if(!current())return;
+  await openObject(id,true);
+  if(!current())return;
+  const field=documents.get(id)?.fields.get(name);
+  if(field?.canWrite&&!field.row.deleted&&!field.row.reloading&&!field.input.disabled&&available(field))return field;
+}
+function showDeclaration(field){
+  const row=field.row;
+  // Declaration controls live on the source document, never on a View mirror.
+  if(embeddedWorkspace)presentCatalogItem(row,candidate=>candidate===row);
+  else if(!windows.has(row.id))showRow(row);
+  else focusPanel(row,true);
+  if(row.pages)selectFunctionSection(row,'flow');
+  for(let el=field.section.parentElement;el&&el!==row.body;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+}
+function declarationMenu(menu,area,valid,close){
+  const scoped=declarationAreas[area],owner=session;
+  const live=()=>connected&&session===owner&&canWrite&&valid();
+  if(!live())return;
+  function add(label,run){
+    const item=button('',async()=>{
+      if(!item.isConnected||menu.hidden||!menu.contains(item)||!live())return;
+      close();await run();
+    });
+    if(menu===$('window-popup'))item.setAttribute('role','menuitem');
+    menu.append(appUI.label(item,label));
+    return item;
+  }
+  const entries=scoped?[['semantic:new','카테고리 생성','category'],...scoped]:
+    Object.entries(declarationTypes).map(([name,[,label]])=>[name,label]);
+  for(const [name,label,kind] of entries){
+    if(area==='visual'&&name!=='semantic:new')continue;
+    const id=declarationAnchor(name);if(!id)continue;
+    const item=add(label,async()=>{
+      const field=await declarationField(id,name,()=>live()&&declarationAnchor(name)===id);
+      if(!field)return;
+      showDeclaration(field);
+      // A new Feature has no caller. Keep explicit imports available in
+      // the declaration form, but never change a draft or a call in progress.
+      if(area==='feature'&&field.functionForm?.mode&&!field.publicCall&&!field.dirty&&!field.pending&&!field.incoming){
+        field.functionForm.mode.value='unbound';
+        refreshFunctionTypes(field);
+      }
+      const form=field.semanticForm||field.contractForm;
+      if(kind&&form&&!field.dirty&&!field.pending&&!field.incoming){
+        form.kind.value=kind;
+        if(field.semanticForm){
+          form.group.value=area;
+          form.group.parentElement.hidden=kind!=='category';
+        }else renderContractRows(field);
+      }
+      const focus=form?.name||field.functionForm?.name||field.kindCreateForm?.name||
+        field.section.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])');
+      field.section.scrollIntoView({block:'start',inline:'nearest'});
+      focus?.focus({preventScroll:true});
+    });
+    item.dataset.createField=name;
+    if(kind)item.dataset.declarationKind=kind;
+  }
+  if(area==='info'&&languageBrowser){
     for(const kind of ['Noun','Sentence']){
       if(!schemaEditBootstrap.has('Confectory.Language/'+kind))continue;
-      const item=button('',async()=>{
-        if(menu.hidden||!menu.contains(item)||$('catalog-group').value!=='info'||!canWrite)return;
-        menu.hidden=true;
-        if(await beginDefinitions())await newDefinition(kind);
+      const item=add(languageName[kind]+' 생성',async()=>{
+        if(await beginDefinitions()&&live())await newDefinition(kind);
       });
-      item.dataset.newDefinition=kind;menu.append(appUI.label(item,languageName[kind]+' 생성'));
+      item.dataset.newDefinition=kind;
     }
   }
-  for(const [operation,field,label] of [['create-schema-object','object:new','객체 / 스키마'],['create-semantic-declaration','semantic:new','개념 / 분류'],['create-kind','kind:new','종류'],['create-contract','contract:new','정보 / 모듈'],['create-function','function:new','함수 / Blueprint'],['create-view','view:new','View']]){
-    if(embeddedWorkspace&&$('catalog-group').value==='visual'&&field!=='semantic:new')continue;
-    if(embeddedWorkspace&&$('catalog-group').value==='info'&&!['kind:new','semantic:new'].includes(field))continue;
-    const entry=[...catalogEntries.values()].find(e=>e.canWrite&&e.operations?.includes(operation));if(!entry)continue;
-    const item=button(label,async()=>{menu.hidden=true;await openObject(entry.id);const row=documents.get(entry.id),target=row?.fields.get(field);if(!target)return;focusPanel(row,true);target.section.scrollIntoView({block:'nearest'});target.section.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus()});
-    item.dataset.createField=field;menu.append(item);
-  }
+}
+$('finder-create').onclick=()=>{
+  const menu=$('finder-create-menu'),area=embeddedWorkspace?$('catalog-group').value:'';
+  menu.replaceChildren();menu.hidden=!menu.hidden;if(menu.hidden)return;
+  visualFinder.creation(menu);
+  declarationMenu(menu,area,()=>!embeddedWorkspace||$('catalog-group').value===area,()=>menu.hidden=true);
   if(!menu.childElementCount)menu.textContent='생성 가능한 선언 없음';
 };
 async function openContextMenu(selected,event,selectionSet=finderSelection){

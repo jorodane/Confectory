@@ -5,7 +5,7 @@ sealed partial class Scenarios
 {
     // A DOM click can succeed through a floating Review panel. Hit-test both
     // documents before sending real Chromium pointer events to the editor.
-    static async Task FlowPointer(Page p,string selector,string label)
+    static async Task FlowPointer(Page p,string selector,string label,bool context=false)
     {
         await p.Wait("!!("+selector+")");
         var pos=await p.Eval("((el)=>{"+"""
@@ -18,7 +18,8 @@ sealed partial class Scenarios
             """+"})("+selector+")");
         Console.WriteLine("POINTER "+label+" "+pos!.ToJsonString());
         That(pos["inner"]!.GetValue<bool>()&&pos["outer"]!.GetValue<bool>(),"Control obscured: "+label);
-        await p.PointerClickAt(pos["x"].D(),pos["y"].D());
+        if(context)await p.PointerContextAt(pos["x"].D(),pos["y"].D());
+        else await p.PointerClickAt(pos["x"].D(),pos["y"].D());
     }
 
     static async Task ReviewPanel(Page p,bool open)

@@ -223,6 +223,24 @@ sealed partial class Scenarios
                 (()=>{
                     const surface=document.getElementById('run-surface');
                     const events=window.outputEvents=[];
+                    // Observe only receipt state. Never retain credentials, job IDs or payloads.
+                    const receipts=window.inputReceipts=[],send=window.fetch;
+                    window.fetch=(path,...args)=>{
+                        const result=send(path,...args);
+                        if(path==='/home/scene-input'){
+                            const start=performance.now(),owner=runOutput;
+                            result.then(response=>{
+                                const elapsed=Math.round(performance.now()-start);
+                                return response.clone().json().then(r=>receipts.push({
+                                    at:Math.round(start),elapsed,status:response.status,
+                                    sameOwner:owner===runOutput&&owner?.epoch===r.epoch,
+                                    connected:r.connected,reason:r.reason,mode:r.mode,
+                                    sequence:r.inputSequence,ack:r.inputAck,pending:r.inputPending,outcome:r.inputOutcome
+                                }));
+                            }).catch(()=>receipts.push({at:Math.round(start),unreadable:true}));
+                        }
+                        return result;
+                    };
                     const record=event=>{
                         if(events.length===100)events.shift();
                         events.push([Math.round(performance.now()),event,document.activeElement.id,surface.checkVisibility(),
@@ -366,6 +384,7 @@ sealed partial class Scenarios
                 await p.Wait("!document.querySelector('#project-menu:popover-open')");
                 That((await p.Eval(job+".frame.inputSequence===56&&!runOutput.inputs.length&&document.activeElement!=="+canvas))!.GetValue<bool>(),"Project menu sent a game key or stole the return focus");
             }finally{
+                File.WriteAllText(Path.Combine(tools.Evidence,"input-receipts.json"),J(await p.Eval("window.inputReceipts")));
                 File.WriteAllText(Path.Combine(tools.Evidence,"home-focus.json"),J(await p.Eval("window.outputEvents")));
             }
             pass("16 alternating keys, consecutive mouse/touch and another 26 keys without refocusing commit exactly once");
