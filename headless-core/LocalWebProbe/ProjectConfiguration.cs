@@ -96,7 +96,7 @@ internal sealed partial class ProjectConfiguration
         if(!same){
             var preview=SemanticProjectCatalog.Admit(baseline,null,true);
             preview.PublishReusablePack(admission,1);
-            if(admission.Parts.Length==1&&admission.Ids.Length==2&&admission.Ids.Contains(admission.Selected+"::Editor")&&
+            if((admission.Binary!=null||admission.Parts.Length==1&&admission.Ids.Length==2)&&admission.Ids.Contains(admission.Selected+"::Editor")&&
                admission.Inputs.CatalogManifests().Single(row=>row.Manifest.Namespace==admission.Selected).Manifest.Elements["Editor"].Kind=="view")
                 inspectedTemplate=admission;
         }

@@ -220,7 +220,7 @@ internal static class OverlayBuild
     // and ABI exact. Only scalar/value-array contents may vary. A sealed
     // public ABI can outlive a client. No caller chooses a cache locator,
     // and neither a digest nor an entry grants permission to run.
-    static string ActionBasis(ContextInvocation call,long revision,string? approval,string? sourceApproval,string target,string snapshot)
+    internal static string ActionBasis(ContextInvocation call,long revision,string? approval,string? sourceApproval,string target,string snapshot)
     {
         static bool Value(JsonElement x)=>x.ValueKind is JsonValueKind.Number or JsonValueKind.String
             or JsonValueKind.True or JsonValueKind.False;

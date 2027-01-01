@@ -98,6 +98,10 @@ internal sealed partial class TargetCollaborationProbe
                 if(CurrentHomeTargets().Any(t=>ContextTarget(game,t)))yield return game;
             }
         }
+        foreach(var row in InstalledProviders()){
+            var a=row.Binary!.Action();
+            if(only==null||only==new ContextChoice(a.Owner,a.Function,a.Provider,a.Signature,journal.Revision))yield return a;
+        }
         if(only!=null&&only.Owner==only.Function)yield break;
         foreach(var a in ContextFunctions(role,null))
         {
@@ -119,6 +123,8 @@ internal sealed partial class TargetCollaborationProbe
     bool ContextTarget(NativeContextAction a,string target)
     {
         if(a.Inputs.Any(i=>ValueArrayContract.Supports(i.Type))&&!ValueArrayContract.Target(target))return false;
+        if(InstalledProviders().FirstOrDefault(p=>p.Binary!.Function==a.Function)?.Binary is {} binary)
+            return binary.Target==target;
         if(!ContextGraph(a))return a.FrameMode==null;
         return OperatingSystem.IsLinux()&&target is ("linux" or "portable")&&
             (a.FrameMode==null||target=="linux"&&a.Outputs.Length>0);
@@ -234,7 +240,8 @@ internal sealed partial class LocalMcpBridge
         internal string? ShelfKey=>identity;
         // Stable lookup coordinates only. Authorizing the invocation and
         // matching its current compilation inputs are separate requirements.
-        internal string? PublicKey=>tool.Owner==tool.Function&&tool.References==null&&tool.SentenceProgram==null&&
+        internal string? PublicKey=>PublicIdentity(tool);
+        internal static string? PublicIdentity(HelperAction tool)=>tool.Owner==tool.Function&&tool.References==null&&tool.SentenceProgram==null&&
             !tool.Declaration.HasReferences&&tool.PackVersion==null&&
             (tool.Blueprint||tool.ExistingContext&&tool.Declaration.Outputs.Length!=0)
             ?Confectory.Core.JsonData.Digest(new{tool.Function,tool.Provider,tool.Signature,tool.Target,tool.Declaration.FrameMode}):null;

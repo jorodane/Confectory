@@ -36,7 +36,7 @@ internal static partial class ReusablePackExport
 {
     // Emit exactly one inert native template and the ordinary native pack receipt.
     // Never collect the originating project's sources, ledger, objects or journals.
-    internal static Registration TemplateRegistration(PortableEditorPack pack)
+    internal static Registration TemplateRegistration(PortableEditorPack pack,CompiledProvider? binary=null,ActionUnits.Unit[]? units=null)
     {
         string root="packs/"+pack.Id+"/",manifest=root+"pack.cpack";
         var files=new Dictionary<string,byte[]>{
@@ -44,9 +44,29 @@ internal static partial class ReusablePackExport
             [root+"editor.celem"]=Encoding.UTF8.GetBytes($"view {pack.Template} {{ value editorName = {JsonSerializer.Serialize(pack.Title)}; "+
                 $"value editorWindow = {JsonSerializer.Serialize(pack.Layout)}; value {PortableEditorPack.Key} = {JsonSerializer.Serialize(JsonSerializer.Serialize(pack))}; }}\n")
         };
-        var entries=files.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new FileEntry(x.Key,x.Value.Length,Hash(x.Value))).ToArray();
+        var parts=new List<Part>();
+        Part PartFor(string owner,string version,string[] dependencies){
+            string folder="packs/"+owner+"/";
+            var entries=files.Where(x=>x.Key.StartsWith(folder,StringComparison.Ordinal)).OrderBy(x=>x.Key,StringComparer.Ordinal)
+                .Select(x=>new FileEntry(x.Key,x.Value.Length,Hash(x.Value))).ToArray();
+            return new(owner,version,folder+"pack.cpack",entries,dependencies);
+        }
+        if(binary!=null){
+            binary.Check();
+            if(binary.Name!=pack.Contract.Function||binary.Implementation!=pack.Contract.Provider||
+               binary.Signature.Format()!=pack.Contract.Signature||binary.Contract!=pack.Contract.Proof||
+               binary.Target!=pack.Contract.Target||units==null)throw new InvalidDataException("View calls a different function");
+            string owner=binary.Namespace,folder="packs/"+owner+"/";
+            files[manifest]=Encoding.UTF8.GetBytes($"pack {pack.Id} version {JsonSerializer.Serialize(pack.Version)} {{ dependency {owner} version {JsonSerializer.Serialize(binary.Version)}; element Editor view \"editor.celem\"; }}\n");
+            files[folder+"pack.cpack"]=Encoding.UTF8.GetBytes($"pack {owner} version {JsonSerializer.Serialize(binary.Version)} {{ element {binary.Name} function \"function.celem\"; }}\n");
+            files[folder+"function.celem"]=Encoding.UTF8.GetBytes($"function {binary.Function} {binary.Signature.Format()} {{ }}\n");
+            parts.Add(PartFor(owner,binary.Version,[]));
+            foreach(var b in binary.Closure.Binaries)files.Add(binary.PathFor(b),units.Single(u=>u.Key==b.Id&&u.Hash==b.Hash).Image);
+            _=binary.Units(files);
+        }
+        parts.Add(PartFor(pack.Id,pack.Version,binary==null?[]:[binary.Namespace]));
         var receipt=JsonSerializer.SerializeToUtf8Bytes(new Receipt(Format,pack.Id,0,Hash(files[root+"editor.celem"]),null,
-            [new(pack.Id,pack.Version,manifest,entries,[])]),Web);
+            parts.OrderBy(p=>p.Namespace,StringComparer.Ordinal).ToArray(),Binary:binary),Web);
         return new(Hash(receipt),receipt,files);
     }
     internal static byte[] Archive(Registration snapshot)
@@ -60,22 +80,28 @@ internal static partial class ReusablePackExport
         }
         return stream.ToArray();
     }
-    internal static (PortableEditorPack Pack,Registration Registration) ReadTemplate(byte[] bytes)
+    internal static (PortableEditorPack Pack,Registration Registration) ReadTemplate(byte[] bytes,LocalMcpBridge? profile)
     {
-        if(bytes is not {Length:>0 and <=32768})throw new InvalidDataException("Bounded native template required");
+        if(bytes is not {Length:>0 and <=524288})throw new InvalidDataException("Bounded native template required");
         using var zip=new ZipArchive(new MemoryStream(bytes),ZipArchiveMode.Read);
-        if(zip.Entries.Count!=3)throw new InvalidDataException("Expected a single View pack");
+        if(zip.Entries.Count is not (3 or 8))throw new InvalidDataException("Expected a single View pack");
         // No extraction, disk paths, arbitrary source imports or unbounded inflation.
         byte[] Read(string path){
             var item=zip.GetEntry(path)??throw new InvalidDataException("Missing template member");
-            if(item.Length is <=0 or >24576)throw new InvalidDataException("Invalid template member");
+            if(item.Length is <=0 or >131072)throw new InvalidDataException("Invalid template member");
             using var input=item.Open();byte[] data=new byte[item.Length];input.ReadExactly(data);
             if(input.ReadByte()!=-1)throw new InvalidDataException("Incorrect member size");
             return data;
         }
         var receipt=Read("reusable-pack.json");
         var parsed=ExactReceipt(receipt,Hash(receipt));
-        if(parsed.Packs is not [{Version:not null} part])throw new InvalidDataException("Single pack required");
+        var binary=parsed.Binary;
+        if(binary!=null){
+            if(profile==null||zip.Entries.Count!=8)throw new InvalidDataException("Missing local publication");
+            profile.CheckPublication(Hash(receipt));
+            binary.Check();
+        }else if(zip.Entries.Count!=3||parsed.Packs.Length!=1)throw new InvalidDataException("Single pack required");
+        var part=parsed.Packs.Single(p=>p.Namespace==parsed.Selected);
         var text=Encoding.UTF8.GetString(Read("packs/"+parsed.Selected+"/editor.celem"));
         // Only parse the JSON string in the final value. Never parse supplied
         // source syntax. Reconstruct the entire approved shape before admission.
@@ -86,7 +112,8 @@ internal static partial class ReusablePackExport
         if(raw==null||JsonSerializer.Deserialize<PortableEditorPack>(raw) is not {} pack||
             pack.Id!=parsed.Selected||pack.Contract==null||pack.Id!=PortableEditorPack.Namespace(pack.Contract,pack.Layout,pack.Title))
             throw new InvalidDataException("Unrecognized View identity");
-        var expected=TemplateRegistration(pack);
+        var units=binary?.Closure.Binaries.Select(b=>new ActionUnits.Unit(b.Id,b.Hash,Read(binary.PathFor(b)))).ToArray();
+        var expected=TemplateRegistration(pack,binary,units);
         if(!receipt.AsSpan().SequenceEqual(expected.Receipt)||expected.Files.Any(row=>!Read(row.Key).AsSpan().SequenceEqual(row.Value)))
             throw new InvalidDataException("Native template differs from receipt");
         var view=new Parser(text,"editor.celem").ParseElement();
@@ -149,13 +176,15 @@ internal sealed partial class TargetCollaborationProbe
         if(homeSettings==null||layout!=pack.Layout||!ViewDestination(McpRole(),destination))return null;
         var relative=pack.Contract;
         var ns=homeSettings.Namespace+"::";
-        var choice=new ContextChoice(ns+relative.Owner,ns+relative.Function,ns+relative.Provider,relative.Signature,journal.Revision);
+        var dependency=projectConfig?.Reusable.SingleOrDefault(r=>r.Value.Selected==pack.Id).Value?.Binary;
+        var owner=dependency==null?ns:dependency.Namespace+"::";
+        var choice=new ContextChoice(owner+relative.Owner,owner+relative.Function,owner+relative.Provider,relative.Signature,journal.Revision);
         try{
             if(LoanedContext(choice,relative.Target)==null)return null;
             var (proof,tool)=WiringProof(choice,relative.Target);
             var v=relative with{Owner=choice.Owner,Function=choice.Function,Provider=choice.Provider,Schema=ns+relative.Schema,
                 Proof=EditorStamp(proof,tool)};
-            if(RelativeContract(v,proof,tool).Proof!=relative.Proof)return null;
+            if(dependency!=null?dependency.Contract!=relative.Proof:RelativeContract(v,proof,tool).Proof!=relative.Proof)return null;
             var text=JsonSerializer.Serialize(v);
             return ResolveEditor(text,destination,title,layout)!=null?text:null;
         }catch(Exception e)when(e is InvalidOperationException or ArgumentException or InvalidDataException or KeyNotFoundException or BuildError){return null;}
@@ -206,26 +235,45 @@ internal sealed partial class TargetCollaborationProbe
         }
     }
     internal ExportableView[] EditorExports(){lock(gate)return ExportableViews().Select(row=>row.Entry).ToArray();}
-    internal object ExportEditorPack(long expected,string view)
+    internal object ExportEditorPack(long expected,string view,OwnerBuildImage? images,LocalMcpBridge? profile)
     {
         lock(gate){
             if(journal.Revision!=expected)throw new InvalidOperationException("Stale revision");
             var pack=ExportableViews().Single(row=>row.Entry.View==view).Pack;
-            var snapshot=ReusablePackExport.TemplateRegistration(pack);
-            return new{name=pack.Id+"-"+pack.Version+".zip",bytes=ReusablePackExport.Archive(snapshot)};
+            var spec=pack.Contract;
+            string prefix=homeSettings!.Namespace+"::";
+            var (proof,tool)=WiringProof(new(prefix+spec.Owner,prefix+spec.Function,prefix+spec.Provider,spec.Signature,expected),spec.Target);
+            var key=LocalMcpBridge.Invocation.PublicIdentity(tool with{ExistingContext=true});
+            var version="1."+journal.LastWriteRevision(new(tool.Provider,"body:common"));
+            var code=key==null||profile==null?null:images?.PublicLookup(key,tool,out _);
+            var binary=CompiledProvider.From(tool,proof,spec.Proof,projectConfig!.TemplateSource(PackPaths.Namespace(proof.TargetId)),version,code);
+            var snapshot=ReusablePackExport.TemplateRegistration(pack,binary,code?.Units);
+            var bytes=ReusablePackExport.Archive(snapshot);
+            if(bytes.Length>524288)throw new InvalidOperationException("Compiled package exceeds the registration budget");
+            if(binary!=null)profile!.CheckPublication(snapshot.Digest,true);
+            return new{name=pack.Id+"-"+pack.Version+".zip",bytes,provider=binary?.Function};
         }
     }
 
-    internal object InstallEditorPack(long expected,byte[] archive,string? digest)
+    internal object InstallEditorPack(long expected,byte[] archive,string? digest,LocalMcpBridge? profile)
     {
-        var (pack,snapshot)=ReusablePackExport.ReadTemplate(archive);
+        var (pack,snapshot)=ReusablePackExport.ReadTemplate(archive,profile);
         lock(gate){
-            if(!McpAvailable||journal.IsUncertain||journal.Revision!=expected||projectConfig==null||RoomOpen||
-               !catalog.ViewSettings.Choices(id=>VisibleReference(McpRole(),id)).Any(id=>BindTemplate(pack,id,pack.Title,pack.Layout)!=null))
-                throw new InvalidOperationException("Current compatible local function and schema required");
+            if(!McpAvailable||journal.IsUncertain||journal.Revision!=expected||projectConfig==null||RoomOpen)
+                throw new InvalidOperationException("Current local owner required");
             var admission=projectConfig.InspectReusable(snapshot);
+            bool Compatible(string id){
+                if(admission.Binary is not {} binary)return BindTemplate(pack,id,pack.Title,pack.Layout)!=null;
+                if(!TargetMatches(binary)||!ViewDestination(McpRole(),id)||homeSettings==null)return false;
+                var v=pack.Contract with{Schema=homeSettings.Namespace+"::"+pack.Contract.Schema};
+                var tool=new HelperAction(binary.Function,binary.Function,binary.Provider,v.Signature,expected,binary.Target,binary.Action());
+                return CheckedForm(v,id,pack.Title,pack.Layout,tool)!=null;
+            }
+            if(!catalog.ViewSettings.Choices(id=>VisibleReference(McpRole(),id)).Any(Compatible))
+                throw new InvalidOperationException("Current compatible function, target and schema required");
             RequireReusableAssets(admission);
-            if(digest==null)return new{pack.Id,pack.Title,pack.Version,pack.Layout,snapshot.Digest,contract=pack.Contract.Summary(),pack.Contract.Schema};
+            if(digest==null)return new{pack.Id,pack.Title,pack.Version,pack.Layout,snapshot.Digest,contract=pack.Contract.Summary(),pack.Contract.Schema,
+                provider=admission.Binary is {} provider?new{provider.Function,provider.Version,provider.Target,provider.Closure.Id}:null};
             if(digest!=snapshot.Digest)throw new InvalidOperationException("Different package");
             return CommitReusable(snapshot,admission);
         }

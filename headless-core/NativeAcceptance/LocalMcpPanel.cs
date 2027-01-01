@@ -31,12 +31,14 @@ sealed partial class Scenarios
     public Task LocalMcpBatchChanged()=>PanelScenario(true,instancesOnly:true,batch:true,changeSource:true);
     public Task LocalMcpBatch()=>PanelScenario(true,instancesOnly:true,batch:true);
     public Task LocalMcpInstances()=>PanelScenario(true,instancesOnly:true);
-    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false)
+    async Task PanelScenario(bool widgets,bool channel=false,bool onboarding=false,bool instancesOnly=false,bool screensOnly=false,bool packLinks=false,bool gates=false,bool fork=false,bool buttons=false,bool lifetime=false,bool restoreState=false,bool compose=false,bool rewire=false,bool joinCalls=false,bool branchJoin=false,bool pinMaps=false,bool nested=false,bool repeat=false,bool linear=false,bool outputs=false,bool multi=false,bool editableInput=false,bool extraPacks=false,bool batch=false,bool changeSource=false,bool firstSchema=false,bool firstTool=false,bool named=false,bool workshop=false,bool linkedResults=false,bool arrays=false,bool arrayTypes=false,bool suppliers=false,bool eventFlow=false,bool blocks=false,bool extractFlow=false,bool paced=false,bool viewReuse=false,bool roomControls=false,bool projectSlot=false,string? hostTarget=null,string? validOffer=null,string? spentOffer=null,bool consumer=false,bool binary=false)
     {
         const string project="shared",model="editors.get('shared')",field="body:common";
         string ns=consumer?"Local.Other::":"Blank.Panel::",entry=ns+"Entry",
             function=ns+"Boost",provider=function+"_Body";
+        string? binaryId=null;
         string source=Path.Combine(tools.Root,consumer?"other-project":hostTarget is null?"mcp-panel":"mcp-panel-guest"),store=source+"-store",config=source+"-home.json",instances=source+"-instances";
+        if(binary)instances=Path.Combine(tools.Root,"pack-profile");
         var blank=Path.Combine(tools.Repo,"examples","blank-panel");
         void Copy(string from,string dest)
         {
@@ -197,6 +199,11 @@ sealed partial class Scenarios
                         That(ctx["function"].S()==ns+"Adjust"&&ctx["args"]![1].I()==(useSecond?7:9)&&ctx["args"]![2]!.GetValue<bool>()==useSecond,"Wrong invocation bound");
                     }
                 }else That(review["authored"]!["functionDeclarations"]!.AsArray().Count==2&&!review["authored"]!.ToJsonString().Contains("987654"),"Wrong build or private draft");
+            }
+            else if(binary&&consumer){
+                if(kind=="context")That(review["context"]!["function"].S()==binaryId,"Wrong binary context");
+                else That(!review["authored"]!.ToJsonString().Contains("987654")&&
+                    !review["authored"]!.ToJsonString().Contains(ns+"Measure_Body"),"Unexpected local source");
             }
             else if(named&&(revisionExpected==3||viewReuse||workshop)){
                 if(kind=="context")That(review["context"]!["function"].S()==ns+"Measure"&&review["context"]!["args"]!.AsArray().Count==2,"Wrong context");
@@ -1260,6 +1267,59 @@ sealed partial class Scenarios
                 var record=await client.Tool("workspace_stage_object",new{scopeId,projectId=project,revision=0,schema="Record",name="First",
                     fieldTypes=new{Count="int",Enabled="bool"},values=new{Count=consumer?13:2,Enabled=false}});
                 await Confirm(record["task"].S(),1);
+                async Task Receive(int registration){
+                    if(binary){
+                        var file=Directory.GetFiles(Path.Combine(tools.Root,"transfer"),"*.zip").Single();
+                        using var zip=System.IO.Compression.ZipFile.OpenRead(file);
+                        using var reader=new StreamReader(zip.GetEntry("reusable-pack.json")!.Open());
+                        var meta=Parse(reader.ReadToEnd())["binary"]!;
+                        binaryId=meta["namespace"].S()+"::Measure";
+                        That(meta["closure"]!["target"].S()==target,"Target not pinned");
+                        await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=identifier},true);
+                        await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=binaryId},true);
+                        await RejectDamagedPack(p,file,registration-1);
+                        That(Frames(store).Count==registration-1,"Rejected pack committed");
+                    }
+                    await p.Click(UI("mcp-toggle"));
+                    var installed=await InstallLocalEditor(p,registration);
+                    That(Frames(store).Count==registration,"Unexpected registration history");
+                    await p.Click(UI("mcp-toggle"));
+                    var template=(await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=installed}))["viewTemplate"]!;
+                    var place=new{scopeId,projectId=project,revision=registration,name="Receiver",title="다른 객체",@object=example,schema=ns+"Record",
+                        renderer=template["renderer"].S(),template=installed,templateVersion=template["version"].S()};
+                    foreach(var bad in new[]{place with{templateVersion="0"},place with{template="Other.Pack::Editor"},place with{revision=registration-1},
+                        place with{schema="Blank.Panel::Record"},place with{@object="Blank.Panel::First"},place with{renderer="element-view-card"}})
+                        await client.Tool("workspace_stage_view",bad,true);
+                    var taskId=(await client.Tool("workspace_stage_view",place))["task"].S();
+                    await Confirm(taskId,registration+1);revisionExpected=registration+1;
+                    await host.GracefulQuit();
+                    await using var second=await StartHome(config,environment:env);
+                    await using var ui2=await Owner(second);
+                    await ReopenWorkshop(second,ui2,Job,instances,ns+"Receiver",binaryId??identifier,example,target,"expired",registration+1,13);
+                    if(binary){
+                        var timing=second.ActionTiming().Last();
+                        That(timing["Compiled"].I()==0&&timing["Reused"].I()==3&&timing["UnitSource"].S()=="registered-pack","Provider was recompiled "+timing);
+                        Console.WriteLine("TRANSFER typed call from pack, 3 reused, 0 compiled, no local function source");
+                    }
+                    await ui2.Click(UI("mcp-toggle"));
+                    await ui2.Click(Inside(UI("finder-create")));
+                    await ui2.Click(Inside("document.querySelector('[data-create-field=\"view:new\"]')"));
+                    await ui2.Wait(Inside("activePanel!==null&&documents.get(activePanel)?.fields.has('view:new')"));
+                    var formOwner=(await ui2.Eval(Inside("activePanel"))).S();
+                    string Part(string key)=>Inside(Page.Field(formOwner,"view:new")+".querySelector('[data-part=view-"+key+"]')");
+                    await ui2.Fill(Part("id"),"Localview");
+                    await ui2.Fill(Part("target"),example);
+                    await ui2.Fill(Part("template"),installed);
+                    await ui2.Wait(Part("menu")+".value==='@inherit'");
+                    await ui2.Click(Inside(Page.State(formOwner,"view:new")+".save"));
+                    await ui2.Wait(Inside("availableProjectViews().some(v=>v.id==="+J(ns+"Localview")+"&&v.template==="+J(installed)+"&&v.renderer==='base-ui-grid')"));
+                    That(Frames(store).Count==registration+2,"Owner save needs one confirmed edit");
+                    Console.WriteLine("TRANSFER owner Finder, inherited layout, direct Save r"+(registration+2));
+                    Same(source,original);
+                    pass("Local View pack installed and bound with independently approved function and new project data");
+                    return;
+                }
+                if(binary&&consumer){await Receive(2);return;}
                 var sample=(await client.Tool("workspace_list",new{scopeId,projectId=project}))["declareFunction"]!;
                 That(sample["outputs"]!=null&&sample["site"].S()==anchor,"Missing output contract");
                 string Expr(string value)=>arrays?value.Replace("delta",linkedResults?"(n == 0 ? delta[0] : delta.Length > 1 ? delta[1] : 0)":"(delta.Length > 1 ? delta[1] : 0)"):value;
@@ -1312,41 +1372,7 @@ sealed partial class Scenarios
                     (await client.Tool("workspace_read",new{scopeId,projectId=project,id=body,field}))["value"].S()==updated&&
                     (await Summary(change))[0]!["actionOptions"]!.AsArray().Count==0&&!(await Summary(conflict))[0]!["review"]!["current"]!.GetValue<bool>()&&
                     (await p.Eval(Inside(text+".dirty&&"+text+".input.value==='return 987654;'")))!.GetValue<bool>(),"Wrong body revision, grant, draft or conflict");
-                if(consumer){
-                    await p.Click(UI("mcp-toggle"));
-                    var installed=await InstallLocalEditor(p);
-                    That(Frames(store).Count==4,"Unexpected registration history");
-                    await p.Click(UI("mcp-toggle"));
-                    var template=(await client.Tool("workspace_inspect",new{scopeId,projectId=project,id=installed}))["viewTemplate"]!;
-                    var place=new{scopeId,projectId=project,revision=4,name="Receiver",title="다른 객체",@object=example,schema=ns+"Record",
-                        renderer=template["renderer"].S(),template=installed,templateVersion=template["version"].S()};
-                    foreach(var bad in new[]{place with{templateVersion="0"},place with{template="Other.Pack::Editor"},place with{revision=3},
-                        place with{schema="Blank.Panel::Record"},place with{@object="Blank.Panel::First"},place with{renderer="element-view-card"}})
-                        await client.Tool("workspace_stage_view",bad,true);
-                    var taskId=(await client.Tool("workspace_stage_view",place))["task"].S();
-                    await Confirm(taskId,5);revisionExpected=5;
-                    await host.GracefulQuit();
-                    await using var second=await StartHome(config,environment:env);
-                    await using var ui2=await Owner(second);
-                    await ReopenWorkshop(second,ui2,Job,instances,ns+"Receiver",identifier,example,target,"expired",5,13);
-                    await ui2.Click(UI("mcp-toggle"));
-                    await ui2.Click(Inside(UI("finder-create")));
-                    await ui2.Click(Inside("document.querySelector('[data-create-field=\"view:new\"]')"));
-                    await ui2.Wait(Inside("activePanel!==null&&documents.get(activePanel)?.fields.has('view:new')"));
-                    var formOwner=(await ui2.Eval(Inside("activePanel"))).S();
-                    string Part(string key)=>Inside(Page.Field(formOwner,"view:new")+".querySelector('[data-part=view-"+key+"]')");
-                    await ui2.Fill(Part("id"),"Localview");
-                    await ui2.Fill(Part("target"),example);
-                    await ui2.Fill(Part("template"),installed);
-                    await ui2.Wait(Part("menu")+".value==='@inherit'");
-                    await ui2.Click(Inside(Page.State(formOwner,"view:new")+".save"));
-                    await ui2.Wait(Inside("availableProjectViews().some(v=>v.id==="+J(ns+"Localview")+"&&v.template==="+J(installed)+"&&v.renderer==='base-ui-grid')"));
-                    That(Frames(store).Count==6,"Owner save needs one confirmed edit");
-                    Console.WriteLine("TRANSFER owner Finder, inherited layout, direct Save r6");
-                    Same(source,original);
-                    pass("Local View pack installed and bound with independently approved function and new project data");
-                    return;
-                }
+                if(consumer){await Receive(4);return;}
                 if(linkedResults){
                     async Task TestBindings(){
                     await p.Viewport(1440,1020);
@@ -1772,9 +1798,17 @@ sealed partial class Scenarios
                     Console.WriteLine("WORKSHOP r4 inert project View reviewed, exact bindings, no private state");
                     await using var nextHost=await StartHome(config,environment:env);
                     await using var ui=await Owner(nextHost);
+                    string[] sensitive=[secret,scopeId,tool,editor,call,"987654","Blank.Panel","First","기본값"];
+                    if(!binary){
+                        await ExportLocalEditor(ui,sensitive);
+                        await ui.Click(UI("resolution-close"));
+                    }
                     await ReopenWorkshop(nextHost,ui,Job,instances,ns+"Dashboard",identifier,example,target,tool);
-                    await ui.Click(UI("mcp-toggle"));
-                    await ExportLocalEditor(ui,[secret,scopeId,tool,editor,call,"987654","Blank.Panel","First","기본값"]);
+                    if(binary){
+                        Console.WriteLine("TRANSFER published "+nextHost.ActionTiming().Last()["publication"]);
+                        await ui.Click(UI("mcp-toggle"));
+                        await ExportLocalEditor(ui,sensitive,true);
+                    }
                     Same(source,original);
                     pass("Shared workshop commands, private adoption, chat review, Finder and revocation");
                     return;

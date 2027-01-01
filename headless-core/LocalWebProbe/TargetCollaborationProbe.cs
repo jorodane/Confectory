@@ -6519,6 +6519,10 @@ internal sealed partial class TargetCollaborationProbe : IDisposable
             if(homeApproval is null||journal.IsUncertain||revision!=journal.Revision||!CatalogContains(request.Selected))
                 throw new InvalidOperationException("Current selected confirmed project object required");
             var role=roles[Tokens["writerA"]];
+            if(helper is {ExistingContext:true}&&request.Selection is [var selectedFunction]&&selectedFunction==helper.Function&&
+               helper.Revision==revision&&InstalledProvider(helper.Function,helper.Target)?.Binary is {} binary&&
+               helper.Provider==binary.Provider&&helper.Owner==binary.Function)
+                return binary.Action().Normalize(request);
             if(helper?.PackVersion!=null)
             {
                 if(request.Selection is [var button]&&button==helper.Owner&&journal.LatestWorker(button) is {} confirmed&&

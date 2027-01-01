@@ -72,6 +72,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         readonly object gate=new();
         volatile TargetCollaborationProbe? state;
         public Project Project=>project;
+        internal LocalMcpBridge? Profile{get;set;}
         public bool OffersViewPacks=>project is {TemplateName:not null,FrameRuntime:true,LocalSupervision:false,LanEnabled:false,Experiment:null};
         public bool Frames=>project.FrameRuntime&&(!OffersViewPacks||state?.ViewPacksSelected==true);
         public TargetCollaborationProbe? State=>state;
@@ -88,6 +89,10 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
         public string ReadUnits(Job job,LocalMcpBridge.Invocation invocation,out bool verify,out string source)
         {
             lock(units){
+                if(job.Snapshot is {} snapshot&&State?.ProviderUnits(invocation.Tool,invocation.Context,snapshot,
+                    job.SourceApproval,Profile) is {} imported){
+                    verify=true;source="registered-pack";return JsonSerializer.Serialize(imported);
+                }
                 var packet=units.GetValueOrDefault(invocation.UnitScope);
                 source=packet==null?"none":"memory";
                 if(packet==null&&invocation.ShelfKey is {} identity&&OwnerImage!=null&&
@@ -533,6 +538,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             }
             var exclusions=other.Append(root).Append(Path.GetFullPath(config)).ToArray();
             mcp=new LocalMcpBridge(root,clients,path=>!exclusions.Any(existing=>Within(existing,path)||Within(path,existing)));
+            foreach(var slot in slots.Values.Where(s=>s.Project.LocalSupervision&&!s.Project.LanEnabled))slot.Profile=mcp;
         }
         catalogKey=JsonData.Digest(slots.Values.OrderBy(slot=>slot.Project.Id,StringComparer.Ordinal).Select(slot=>new{slot.Project.Id,slot.Project.Store}).ToArray());
     }
@@ -2128,7 +2134,7 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             if(context.Request.Path.StartsWithSegments("/home/cards")||context.Request.Path.StartsWithSegments("/home/view-packs"))
             {
                 if(!home.Authorized(context)){context.Response.StatusCode=401;return;}
-                const long limit=128*1024;
+                long limit=context.Request.Path.StartsWithSegments("/home/view-packs")?768*1024:128*1024;
                 if(context.Request.ContentLength>limit){context.Response.StatusCode=413;return;}
                 var feature=context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
                 if(feature is {IsReadOnly:false})feature.MaxRequestBodySize=limit;
@@ -2256,8 +2262,8 @@ internal sealed partial class LocalProjectHome : IAsyncDisposable
             if(r.Id==null||!home.slots.TryGetValue(r.Id,out var slot)||!slot.Unlocked||!slot.Project.LocalSupervision||
                slot.Project.LanEnabled||slot.State is not {McpAvailable:true} state)return Results.NotFound();
             try{
-                if(r.View!=null&&r.Bytes==null&&r.Digest==null)return Results.Json(state.ExportEditorPack(r.Revision,r.View));
-                if(r.View==null&&r.Bytes!=null)return Results.Json(state.InstallEditorPack(r.Revision,r.Bytes,r.Digest));
+                if(r.View!=null&&r.Bytes==null&&r.Digest==null)return Results.Json(state.ExportEditorPack(r.Revision,r.View,slot.OwnerImage,slot.Profile));
+                if(r.View==null&&r.Bytes!=null)return Results.Json(state.InstallEditorPack(r.Revision,r.Bytes,r.Digest,slot.Profile));
                 return Results.BadRequest();
             }catch(Exception error)when(error is JsonException or FormatException or NotSupportedException or OverflowException){
                 return Results.BadRequest(new{error="팩 형식을 확인하세요."});

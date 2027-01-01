@@ -1654,8 +1654,11 @@ const homePacks=(()=>{
       const revision=editor.info.revision;
       file.disabled=true;
       try{
-        if(item.size>32768)throw Error();
-        const bytes=btoa(String.fromCharCode(...new Uint8Array(await item.arrayBuffer())));
+        if(item.size>524288)throw Error();
+        const raw=new Uint8Array(await item.arrayBuffer());
+        let content='';
+        for(let i=0;i<raw.length;i+=8192)content+=String.fromCharCode(...raw.subarray(i,i+8192));
+        const bytes=btoa(content);
         const data={id:editor.id,bytes,revision};
         const pack=await request('/home/view-packs',data);
         if(!current())return;
@@ -1675,9 +1678,11 @@ const homePacks=(()=>{
         });
         install.dataset.packDraftToggle='';
         review.style.overflowWrap='anywhere';
+        const supplier=pack.provider;
+        if(supplier)review.append('실행 DLL 포함 · '+supplier.function+' @'+supplier.version+' · '+supplier.target+' · 실행 권한 별도 ');
         review.append(' '+pack.title+' · '+pack.id+' @'+pack.version+' · '+pack.schema+' · '+pack.contract+' ',install);
       }catch{
-        if(current()){review.textContent='팩 파일과 이 프로젝트의 검토된 기능, 타깃 및 스키마를 확인하세요.';file.value=''}
+        if(current()){review.textContent='로컬 저장 기록과 팩의 기능, 타깃, 연결할 객체의 스키마를 확인하세요.';file.value=''}
       }finally{file.disabled=false}
     };
   }
@@ -1696,12 +1701,14 @@ const homePacks=(()=>{
           if(ticket!==epoch||!save.isConnected)return;
           const link=document.createElement('a');
           link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(data.bytes),c=>c.charCodeAt(0))],{type:'application/zip'}));
-          link.download=data.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+          link.download=data.name;link.click();
+          notice.textContent=data.provider?'실행 DLL과 공개 계약 포함 · '+data.provider:'배치와 연결 계약만 저장했습니다. 대상 프로젝트에 일치하는 기능이 필요합니다.';
+          setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         }catch{if(ticket===epoch)notice.textContent='현재 View와 기능을 다시 확인하세요.'}
         finally{save.disabled=false}
       });
       save.dataset.packSave='';
-      detail.append('화면 배치와 연결 계약만 저장합니다. 대상 프로젝트에 일치하는 기능과 객체가 필요합니다. ',save);
+      detail.append('현 버전에서 승인·실행한 독립 함수의 공개 계약과 DLL을 함께 저장합니다. 실행본이 없으면 배치와 연결 계약만 저장합니다. ',save);
       return;
     }
     const meta=row.meta;

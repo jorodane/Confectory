@@ -59,6 +59,13 @@ internal sealed partial class TargetCollaborationProbe
                v.Readouts.Append(v.ResultSource??"$return").Distinct().Count()!=v.Readouts.Length+1)return null;
             var (proof,tool)=WiringProof(choice,v.Target);
             if(!v.Matches(tool)||EditorStamp(proof,tool)!=v.Proof)return null;
+            return CheckedForm(v,destination,title,layout,tool);
+        }catch(Exception e) when(e is InvalidOperationException or InvalidDataException or KeyNotFoundException or ArgumentException or JsonException){return null;}
+    }
+    (ProjectToolView Spec,HelperEditor View)? CheckedForm(ProjectToolView v,string destination,string title,string layout,HelperAction tool)
+    {
+        try{
+            var d=tool.Declaration;
             var controls=v.Inputs.Select(p=>{
                 var input=d.Inputs.Single(i=>i.Name==p.Name);
                 if(p.Field==null)_=d.DefaultControl(p.Name);

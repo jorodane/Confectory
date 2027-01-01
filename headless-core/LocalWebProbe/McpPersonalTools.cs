@@ -14,6 +14,14 @@ internal sealed partial class TargetCollaborationProbe
     internal (ToolProof Proof,HelperAction Tool) WiringProof(ContextChoice choice,string target)
     {
         lock(gate){
+            if(journal.Revision==choice.Revision&&InstalledProvider(choice.Function,target) is {Binary:{} binary} registration&&
+               choice.Owner==binary.Function&&choice.Provider==binary.Provider&&choice.Signature==binary.Signature.Format()){
+                var approved=new ToolProof("",choice.Owner,choice.Provider,choice.Function,choice.Signature,target,
+                    binary.Closure.ReturnType,binary.Contract,registration.Snapshot.Digest,binary.Closure.Id,homeApproval!,
+                    binary.Namespace+"@"+binary.Version,binary.TargetId);
+                return (approved,new(choice.Owner,choice.Function,choice.Provider,choice.Signature,choice.Revision,
+                    target,binary.Action()){ExistingContext=true});
+            }
             if(journal.Revision!=choice.Revision||journal.LatestWorker(choice.Provider) is not {} receipt)
                 throw new InvalidOperationException("Reviewed provider required");
             var (proof,tool)=ResolveTool(receipt.Origin.Worker,choice.Owner,choice.Provider,choice.Function,target);

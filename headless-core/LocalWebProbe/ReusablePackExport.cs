@@ -17,7 +17,8 @@ internal static partial class ReusablePackExport
     sealed record Receipt(string Format,string Selected,long Revision,string Approval,string? SourceApproval,Part[] Packs,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] NativePackRequirements.Requirement[]? RequiredNative=null,
         [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] long? ResourceRevision=null,
-        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Asset[]? Assets=null);
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Asset[]? Assets=null,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CompiledProvider? Binary=null);
     sealed record Projection(Dictionary<string,byte[]> Files,Part[] Parts,NativePackRequirements.Requirement[] Native,RigAssetCatalog.PictureRef[] Pictures);
     static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     static Projection Collect(Registry registry,IReadOnlyDictionary<string,byte[]> captured,string selected)
@@ -91,7 +92,7 @@ internal static partial class ReusablePackExport
                     element.Kind is not ("view" or "category" or "concept" or "schema" or "object" or "enum" or "module" or "function" or "implementation"))
                     throw new InvalidDataException("Unsupported reusable declaration kind or identity");
                 if(element.Kind=="view"){
-                    if(owner!=selected||pack.Elements.Count!=1||pack.Dependencies.Count!=0||pack.Always.Count!=0)
+                    if(owner!=selected||pack.Elements.Count!=1||pack.Dependencies.Count>1||pack.Always.Count!=0)
                         throw new InvalidDataException("Expected a single inert template");
                     _=PortableEditorPack.Read(element,pack.Version);
                 }
@@ -255,7 +256,7 @@ internal static partial class ReusablePackExport
     }
     internal sealed record RegisteredPart(string Namespace,string Version,string Digest);
     internal sealed record Admission(Registration Snapshot,ReconstructionInputs Inputs,string Selected,RegisteredPart[] Parts,
-        ManagedResourceLedger.Item[] Assets,string[] Ids);
+        ManagedResourceLedger.Item[] Assets,string[] Ids,CompiledProvider? Binary=null);
     static Receipt ExactReceipt(byte[] bytes,string digest)
     {
         if(digest is not {Length:64}||digest.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f'))||
@@ -315,6 +316,18 @@ internal static partial class ReusablePackExport
             }
         }
         else if(receipt.ResourceRevision is not null)throw new InvalidDataException("Unexpected resource revision");
+        if(receipt.Binary is {} binary){
+            binary.Check();
+            if(!namespaces.Contains(binary.Namespace)||receipt.Packs.Single(p=>p.Namespace==binary.Namespace).Version!=binary.Version)
+                throw new InvalidDataException("Provider identity differs");
+            foreach(var b in binary.Closure.Binaries){
+                string path=binary.PathFor(b);
+                if(!ValidPackagePath(path,"artifacts/"+binary.Namespace+"/"))throw new InvalidDataException("Invalid binary path");
+                var bytes=read(path);
+                Add(path,bytes.Length,b.Hash);
+            }
+            _=binary.Units(files);
+        }
         return files;
     }
     internal static (Registration Snapshot,string Authority) CaptureNew(ReconstructionInputs baseline,string store,string root,string digest)
@@ -322,7 +335,9 @@ internal static partial class ReusablePackExport
         var (snapshot,authority)=LocalPackSnapshot.Observe(root,Path.Combine(root,"reusable-pack.json"),store,(_,read)=>
         {
             byte[] receipt=read("reusable-pack.json");
-            return new Registration(digest,receipt,ReadRegistrationFiles(ExactReceipt(receipt,digest),read));
+            var exact=ExactReceipt(receipt,digest);
+            if(exact.Binary!=null)throw new InvalidDataException("Executable packages require owner Home admission");
+            return new Registration(digest,receipt,ReadRegistrationFiles(exact,read));
         },".json");
         _=AdmitNew(baseline,snapshot);
         return(snapshot,authority);
@@ -401,7 +416,14 @@ internal static partial class ReusablePackExport
         string[] ids=merged.CatalogManifests().Where(row=>parts.Any(part=>part.Namespace==row.Manifest.Namespace))
             .SelectMany(row=>new[]{"pack:"+row.Manifest.Namespace}.Concat(row.Manifest.Elements.Keys.Select(name=>row.Manifest.Namespace+"::"+name)))
             .Concat(GraphVariants(merged,parts).Where(graph=>graph.Id!=graph.Owner).Select(graph=>graph.Id)).ToArray();
-        return new(snapshot,merged,receipt.Selected,parts,assets,ids);
+        if(receipt.Binary is {} binary){
+            var fn=registry.Get(binary.Function,"function");
+            if(fn.Signature?.Format()!=binary.Signature.Format()||fn.Provides.Count!=0||
+                !registry.Packs[receipt.Selected].Dependencies.TryGetValue(binary.Namespace,out var dependency)||
+                dependency.Version!=binary.Version)
+                throw new InvalidDataException("Compiled contract differs from native dependency");
+        }
+        return new(snapshot,merged,receipt.Selected,parts,assets,ids,receipt.Binary);
     }
     internal static void MaterializeNew(string path,Dictionary<string,byte[]> files,Registration snapshot)
     {
