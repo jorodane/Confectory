@@ -283,13 +283,18 @@ sealed partial class Scenarios
         await p.Capture(Path.Combine(tools.Evidence,"revealed.png"));
         await p.PointerClick(UI("logs-toggle"));
         if((await p.Eval("$('logs').hidden"))!.GetValue<bool>())await FlowPointer(p,Inside("$('tab-logs')"),"direct Logs");
-        await p.Wait("!$('logs').hidden&&$('job-list').childElementCount>0");
+        await p.Wait(Inside("$('chat-preview').textContent.includes('completed')&&$('chat-preview').offsetHeight>0"));
         string area="(()=>{const frame=$('editor-frames'),bar=editors.get(selected).frame.contentDocument.getElementById('conversation-bar');"+
-            "return {room:frame.clientHeight,panel:bar.offsetHeight+$('logs').offsetHeight,overflow:document.documentElement.scrollHeight-innerHeight}})()";
+            "return {room:frame.clientHeight,panel:bar.offsetHeight,overflow:document.documentElement.scrollHeight-innerHeight}})()";
         var metrics=(await p.Eval(area))!;
         Console.WriteLine("SHORT "+metrics.ToJsonString());
         That(metrics["panel"].I()<=Math.Max(72,metrics["room"].I()-280)+1&&metrics["overflow"].I()<=1,"Short display displaced the workspace");
         await p.Capture(Path.Combine(tools.Evidence,"short-logs.png"));
+        await FlowPointer(p,Inside("$('chat-window')"),"expand short Logs");
+        await p.Wait("!$('logs').hidden&&$('job-list').childElementCount>0&&$('logs').offsetWidth===460");
+        await p.Capture(Path.Combine(tools.Evidence,"short-expanded.png"));
+        await FlowPointer(p,Inside("$('chat-dock')"),"redock short Logs");
+        await p.Wait("$('logs').hidden&&"+Inside("$('chat-preview').textContent.includes('completed')"));
         var menu=Inside("windows.get("+J(player)+").menu");
         await FlowPointer(p,menu,"short window");
         await p.Wait(Inside("$('window-popup').matches(':popover-open')"));

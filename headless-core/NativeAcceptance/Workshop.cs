@@ -147,12 +147,12 @@ sealed partial class Scenarios
         string delta=Frame(obj+".querySelector('[data-helper-input=delta]')");
         await p.PointerClick(Q("#logs-toggle"));
         if((await p.Eval("$('logs').hidden"))!.GetValue<bool>())await FlowPointer(p,Frame(Q("#tab-logs")),"workshop Logs");
-        await p.Wait("!$('logs').hidden");
-        await FlowPointer(p,delta,"bound input with Logs open");
+        await p.Wait("$('logs').hidden&&"+Frame("$('tab-logs').getAttribute('aria-pressed')==='true'&&$('chat-preview').offsetHeight>0&&$('chat-preview').textContent.length>0"));
+        await FlowPointer(p,delta,"bound input next to folded Logs");
         await p.Fill(delta,"-5");
         await p.Capture(Path.Combine(tools.Evidence,"workshop-short.png"));
         await p.Viewport(1380,940);
-        await p.Wait(Frame(obj+".clientHeight>120"));
+        await p.Wait("!$('logs').hidden&&$('job-list').childElementCount>0&&"+Frame("$('chat-preview').hidden&&"+obj+".clientHeight>120"));
         await p.Eval(Frame(obj+".scrollTop=0"));
         await p.Capture(Path.Combine(tools.Evidence,"workshop-grid.png"));
         await FlowPointer(p,Frame(obj+".querySelector('[data-helper-run]')"),"invoke workshop function");await job(host,p,"context");

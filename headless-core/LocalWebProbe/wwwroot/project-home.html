@@ -232,8 +232,10 @@ body:has(#editor-frames iframe[data-flow-dialog]:not([hidden])) #mcp-panel{visib
 #editor-frames iframe{flex:1;min-width:0;min-height:0;height:100%;border:none;border-radius:0}
 /* The frame owns project chat. Home keeps the original diagnostic nodes.
    Both consume the same measured space including the in-frame tab strip. */
-#logs{order:2;flex:none;margin:0;max-height:none;overscroll-behavior:contain;background:var(--panel)}
-#logs[data-sheet]{position:absolute;bottom:0;left:0;right:0;z-index:1}
+#logs{position:absolute;z-index:1;margin:0;max-height:none;overscroll-behavior:contain;background:var(--panel);overflow-wrap:anywhere}
+#editor-frames:has(iframe:not([hidden]):is([data-flow-dialog],[data-cover-log])) #logs{visibility:hidden}
+#conversation-layout{display:flex;flex-wrap:wrap;gap:.5rem;border:0;padding:0;margin:0 0 1rem}
+#conversation-layout label{flex:1;min-width:9em}
 #logs[data-short]{padding:0 .6rem}
 #logs[data-short] .log-top{float:right}
 #logs[data-short] .log-top strong{display:none}
@@ -1034,7 +1036,7 @@ async function saveHomeCard(reset=false){
 $('home-card-save').onclick=()=>saveHomeCard();
 $('home-card-reset').onclick=()=>saveHomeCard(true);
 $('home-card-sort').onchange=()=>{if(!homeCatalog)return;try{localStorage.setItem(cardSortKey(),$('home-card-sort').value)}catch{status('개인 정렬 저장 실패')}renderCatalog()};
-$('home-card-refresh').onclick=async()=>{try{const fresh=await request('/home/catalog');if(fresh.key!==homeCatalog.key)closeCardSettings();homeCatalog=fresh;await loadHostCards();renderCatalog()}catch(error){status(error.message)}};
+$('home-card-refresh').onclick=async()=>{try{const fresh=await request('/home/catalog');if(fresh.key!==homeCatalog.key)closeCardSettings();homeCatalog=fresh;loadChatLayout();await loadHostCards();renderCatalog()}catch(error){status(error.message)}};
 function card(project){
   const card=document.createElement('article');card.className='card';card.dataset.projectId=project.id;card.dataset.cardKind=project.template&&!project.available?'new':'existing';
   const pref=cardPreference(project.id);card.dataset.favorite=String(!!pref.favorite);const title=document.createElement('strong');title.textContent=pref.name||project.label;title.title='호스트 승인 이름: '+project.label;
@@ -1903,17 +1905,58 @@ window.addEventListener('resize',placeProjectMenu);
 $('project-head').addEventListener('scroll',placeProjectMenu);
 // A panel is a view of an existing editor. No project lookup, connection
 // or transfer of chat text/files is needed to select or resize a view.
-function selectConversation(source,tab,size){
+// Only the owner's display preferences are shared across projects. Selection,
+// notices, the active document and the live composer remain per editor.
+const conversationLayout=document.createElement('fieldset');
+conversationLayout.id='conversation-layout';conversationLayout.hidden=true;
+conversationLayout.innerHTML='<legend>레이아웃</legend><label><input type="radio" name="chat-layout" value="bottom">기본<small>채팅 아래</small></label><label><input type="radio" name="chat-layout" value="split">채팅 분할<small>채팅 오른쪽</small></label>';
+$('language-preferences').prepend(conversationLayout);
+let chatLayout;
+function loadChatLayout(){
+  if(!homeCatalog)return;
+  const key='confectory-home-chat-layout-v1:'+homeCatalog.key;
+  if(chatLayout?.key===key)return;
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem(key))}catch{}
+  chatLayout={key,split:saved?.split===true,floating:saved?.floating===true,
+    width:Number.isFinite(saved?.width)?Math.max(220,Math.min(640,saved.width)):320,
+    height:Number.isFinite(saved?.height)?Math.max(72,Math.min(10000,saved.height)):180};
+  conversationLayout.querySelector(chatLayout.split?'[value=split]':'[value=bottom]').checked=true;
+}
+function saveChatLayout(){
+  const {key,split,floating,width,height}=chatLayout;
+  try{localStorage.setItem(key,JSON.stringify({split,floating,width,height}))}catch{status('개인 배치를 보관할 수 없습니다.')}
+}
+conversationLayout.onchange=event=>{
+  chatLayout.split=event.target.value==='split';saveChatLayout();
+  const editor=editors.get(selected);if(editor?.ready)paintConversation(editor);
+};
+function repositionConversation(source){
+  const editor=editors.get(selected);
+  if(editor?.ready&&!editor.frame.hidden&&editor.frame.contentWindow===source&&editor.conversation.open)paintConversation(editor);
+}
+function arrangeConversation(source,change){
+  const editor=editors.get(selected);
+  if(!editor?.ready||editor.frame.hidden||editor.frame.contentWindow!==source||!editor.conversation.open||compactConversation.matches)return;
+  if(typeof change.floating==='boolean')chatLayout.floating=change.floating;
+  else if(!chatLayout.floating&&Number.isFinite(change.size)){
+    if(chatLayout.split)chatLayout.width=Math.max(220,Math.min(640,change.size));
+    else{
+      if(chatLayout.height>76)chatLayout.restore=chatLayout.height;
+      chatLayout.height=Math.max(72,Math.min(10000,change.size));
+    }
+  }
+  if(!change.moving)saveChatLayout();
+  paintConversation(editor);
+}
+function selectConversation(source,tab){
   const editor=editors.get(selected);
   if(!editor?.ready||editor.frame.contentWindow!==source||editor.frame.hidden)return;
   const panel=editor.conversation;
-  if(tab!==null){
-    if(tab!=='logs'&&(tab!=='chat'||!panel.chat))return;
-    panel.tab=tab;
-  }
+  if(tab!=='logs'&&(tab!=='chat'||!panel.chat))return;
+  panel.tab=tab;
+  if(compactConversation.matches&&!panel.open){$('logs-toggle').click();return}
   panel.open=true;
-  panel.size=Number.isFinite(size)?Math.max(0,Math.round(size)):panel.restore;
-  if(panel.size)panel.restore=panel.size;
   paintConversation(editor);
 }
 function dismissConversation(source){
@@ -1925,7 +1968,8 @@ function dismissConversation(source){
 }
 function showJobLog(editor){
   const panel=editor.conversation;
-  panel.tab='logs';panel.size=panel.restore;panel.open=true;
+  panel.tab='logs';panel.open=true;
+  if(chatLayout.height<=76&&!chatLayout.split&&!chatLayout.floating&&!compactConversation.matches){chatLayout.height=chatLayout.restore||180;saveChatLayout()}
 }
 function recordJobs(editor,jobs){
   const panel=editor.conversation;
@@ -1960,28 +2004,30 @@ function clearReviewView(){
 const compactConversation=matchMedia('(max-width:760px), (max-width:1100px) and (any-pointer:coarse)');
 function paintConversation(editor){
   if(editors.get(selected)!==editor)return;
-  const panel=editor.conversation,tab=panel.open?panel.tab:null;
-  const area=$('editor-frames').clientHeight,mobile=compactConversation.matches;
-  const max=mobile?Math.min(area,Math.round(innerHeight*.72)):Math.max(72,Math.floor(Math.min(area*.7,area-280)));
-  const height=panel.size?Math.min(mobile?max:panel.size,max):0;
-  const logs=tab==='logs'&&height>0,body=$('logs');
-  body.hidden=!logs;
-  if(logs&&!document.hidden&&body.checkVisibility())panel.unread.clear();
+  const panel=editor.conversation;
+  const mobile=compactConversation.matches,body=$('logs');
+  const mode=mobile?(panel.open?'sheet':'summary'):
+    !panel.open?'off':chatLayout.floating?'window':chatLayout.split?'split':'bottom';
+  const recent=panel.tab==='logs'?editor.jobs.slice(-2).map(jobTitle):[];
+  const {width,height,restore}=chatLayout;
+  const slot=editor.ready&&editor.frame.contentWindow.presentConversation?.(editor.id,panel.tab,mode,{width,height,restore},panel.unread.size,recent);
+  body.hidden=!slot;
+  if(slot){
+    body.toggleAttribute('data-sheet',mobile);
+    body.toggleAttribute('data-short',slot.height<130);
+    Object.assign(body.style,{top:slot.top+'px',left:slot.left+'px',width:slot.width+'px',height:slot.height+'px'});
+    renderJobLog(editor);
+    if(!document.hidden&&body.checkVisibility({visibilityProperty:true}))panel.unread.clear();
+  }
   const unread=panel.unread.size+(editor.chatUnread||0);
   const launcher=$('logs-toggle');
   launcher.disabled=!editor.ready;
   launcher.textContent='채팅 · 로그'+(unread?' · '+unread:'');
   launcher.setAttribute('aria-expanded',String(panel.open));
-  const header=editor.ready&&editor.frame.contentWindow.presentConversation?.(editor.id,tab,height,panel.unread.size,max,mobile);
-  if(!logs)return;
-  body.toggleAttribute('data-sheet',mobile);
-  body.toggleAttribute('data-short',height<130);
-  body.style.height=Math.max(0,height-(header||0))+'px';
-  renderJobLog(editor);
 }
 new ResizeObserver(()=>{
   const editor=editors.get(selected);
-  if(editor?.ready&&editor.conversation.open)paintConversation(editor);
+  if(editor?.ready&&(editor.conversation.open||compactConversation.matches))paintConversation(editor);
 }).observe($('editor-frames'));
 compactConversation.addEventListener('change',()=>{
   const editor=editors.get(selected);
@@ -2027,7 +2073,7 @@ async function openProject(id,fromPacks=false){
     const creating=project.template&&!project.available&&project.viewPacks?.length;
     const result=await request(creating?'/home/open-new':'/home/open',{id,...(creating&&project.includePacks?{packs:project.includeFunctions?project.viewPacks.concat(project.functionPacks):project.viewPacks}:{})});
     const frame=document.createElement('iframe');frame.title=project.label+' 편집기';frame.dataset.project=id;
-    const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,size:180,restore:180,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
+    const editor={id,label:project.label,frame,info:result.info,jobs:[],conversation:{tab:'logs',open:false,unread:new Set()},settingsOpen:false,settings:null,developmentFunctionBuild:result.developmentFunctionBuild===true,buildProfile:"pack",stageEnabled:result.interactiveStage===true,playerAvailable:result.playerAvailable===true,frameEnabled:result.frameRuntime===true,frameTarget:result.frameTarget,runtimeExportAvailable:result.runtimeExportAvailable===true,sourceExportAvailable:result.sourceExportAvailable===true,sceneExperimentAvailable:result.sceneExperimentAvailable===true,includeResourcesAvailable:result.includeResourcesAvailable===true,includeResources:false,stageDrafts:new Map(),shareEndpoint:result.shareEndpoint,participantsAvailable:result.participantsAvailable===true,localSupervision:result.localSupervision===true,mcpAvailable:result.mcpAvailable===true,mcpOpen:false,mcpState:null,mcpReadOnly:true,mcpEpoch:0,participantsOpen:false,helperOpen:false,helperState:null,helperDrafts:Object.create(null),helperChatDrafts:new Map(),helperContexts:new Map(),helperUnread:new Set(),helperSelected:'chief',helperReplySequence:-1,chatUnread:0,target:readTarget(id),jobEpoch:0,requesting:false,ready:false};
     frame.onload=()=>{
       frame.removeAttribute('data-flow-dialog');
       frame.contentDocument?.addEventListener('pointerdown',()=>dismissHelperCard(editor),true);
@@ -2160,13 +2206,14 @@ function renderProject(editor){
   $('project-close').disabled=$('project-checkpoint-close').disabled=!!active||editor.requesting||!!editor.resourceSending||!editor.ready;
   paintConversation(editor);
 }
+function jobTitle(job){return (job.sceneExperiment?(job.kind==='export'?'Experiment Export':'Experiment scene'):job.kind==='source-export'?'소스 패키지':job.kind==='export'?(job.fixedApplication?'Export · 고정형':['browser','android'].includes(job.target)?'Export':'Export · 모듈형'):job.kind==='experiment'?'Experiment A/B':job.kind==='context'?'Call':job.execute?'Run':'Build')+' · r'+job.revision+' · '+job.target+(job.modsEnabled?' · 모드 허용':job.kind==='build'&&!job.functionBuild?' · 모드 비허용':'')+(job.functionBuild?' · 개발 함수별 DLL':'')+' · '+job.state}
 function renderJobLog(editor){
   const list=$('job-list');
   const key=JSON.stringify([editor.id,editor.jobs,editor.jobs.map(job=>jobLogs.get(job.id))]);if(key===renderedLogKey)return;renderedLogKey=key;
   showDiagnostics(editor);
   list.replaceChildren(...editor.jobs.slice().reverse().map(job=>{
     const row=document.createElement('article');row.className='log';row.dataset.job=job.id;row.dataset.state=job.state;
-    const title=document.createElement('strong');title.textContent=(job.sceneExperiment?(job.kind==='export'?'Experiment Export':'Experiment scene'):job.kind==='source-export'?'소스 패키지':job.kind==='export'?(job.fixedApplication?'Export · 고정형':['browser','android'].includes(job.target)?'Export':'Export · 모듈형'):job.kind==='experiment'?'Experiment A/B':job.kind==='context'?'Call':job.execute?'Run':'Build')+' · r'+job.revision+' · '+job.target+(job.modsEnabled?' · 모드 허용':job.kind==='build'&&!job.functionBuild?' · 모드 비허용':'')+(job.functionBuild?' · 개발 함수별 DLL':'')+' · '+job.state;
+    const title=document.createElement('strong');title.textContent=jobTitle(job);
     const detail=document.createElement('small');detail.textContent=job.message+(job.plan?' · '+job.plan.mode:'')+(job.packageName?' · '+job.packageName:'');row.append(title,detail);
     if(job.diagnostics?.cost&&job.diagnostics.readyAtMs){
       const lines=diagnosticLines(job),block=document.createElement('small');
@@ -2225,7 +2272,7 @@ async function refreshStatus(id,epoch){
       if(editor.mcpOpen&&!editor.mcpSending&&editor.mcpEpoch===mcpEpoch)editor.mcpState=mcp;
     }
     const active=activeJob(editor);
-    if(editor.conversation.open&&editor.conversation.tab==='logs'&&editor.conversation.size&&active?.kind==='frame'&&jobLogVersions.get(active.id)!==active.logVersion){
+    if(editor.conversation.open&&editor.conversation.tab==='logs'&&!$('logs').hidden&&selected===editor.id&&active?.kind==='frame'&&jobLogVersions.get(active.id)!==active.logVersion){
       const log=await request('/home/log?job='+encodeURIComponent(active.id));jobLogs.set(active.id,log.output||'');jobLogVersions.set(active.id,log.logVersion);
     }
     const finished=editor.jobs.filter(job=>['completed','failed','cancelled'].includes(job.state)&&!finalJobLogs.has(job.id));
@@ -7900,7 +7947,7 @@ async function requestRun(execute,{context=null,interactiveStage=false,runtimeEx
 }
 async function connectHome(credential,project=null){
   $('home-connect').disabled=true;homeToken=credential;
-  try{homeCatalog=await request('/home/catalog');await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.viewPacks?.length)await openProject(project)}
+  try{homeCatalog=await request('/home/catalog');loadChatLayout();conversationLayout.hidden=false;await loadHostCards();$('home-token').value='';$('login').hidden=true;$('home-button').hidden=false;$('agent-toggle').hidden=homeCatalog.agentConnectionsAvailable!==true;$('global-helper-toggle').hidden=homeCatalog.globalHelpersAvailable!==true;showHome();status('호스트 프로젝트 목록 연결 완료');if(project&&!homeCatalog.projects.find(item=>item.id===project)?.viewPacks?.length)await openProject(project)}
   catch(error){homeToken='';status(error.message);$('home-connect').disabled=false}
 }
 $('home-connect').onclick=()=>connectHome($('home-token').value);
@@ -7955,7 +8002,6 @@ $('logs-toggle').onclick=()=>{
       renderLocalPanels(editor);
     }
   }
-  if(panel.open&&!panel.size)panel.size=panel.restore;
   paintConversation(editor);
 };
 document.addEventListener('visibilitychange',()=>{const editor=editors.get(selected);if(editor)paintConversation(editor)});

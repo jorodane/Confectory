@@ -175,6 +175,44 @@ sealed partial class Scenarios
         await p.Fill(chat,"private unsent chat");
         await p.Eval(Inside("window.composer=$('chat-input');const files=new DataTransfer();files.items.add(new File(['private'], 'personal.txt'));$('chat-file').files=files.files;void 0"));
         await p.Capture(Path.Combine(tools.Evidence,"project-chat.png"));
+        async Task Layout(string value)
+        {
+            await p.PointerClick(E("app-language"));
+            await p.PointerClick("document.querySelector('#conversation-layout input[value="+value+"]')");
+            await p.PointerClick("document.querySelector('#language-preferences button')");
+        }
+        async Task DragChat(string selector,int dx,int dy)
+        {
+            var point=await p.Eval(Inside("(()=>{const el=$('"+selector+"');"+"""
+                const r=el.getBoundingClientRect(),f=frameElement.getBoundingClientRect();
+                const x=r.x+r.width/2,y=r.y+r.height/2;
+                if(!el.contains(document.elementFromPoint(x,y))||parent.document.elementFromPoint(f.x+x,f.y+y)!==frameElement)
+                  throw Error('Covered drag handle '+el.id);
+                return {x:f.x+x,y:f.y+y};
+                """+"})()"));
+            var x=point!["x"].D();var y=point["y"].D();
+            await p.MouseContact(x,y,true);
+            await p.MoveHeld(x+dx/2,y+dy/2);await p.MoveHeld(x+dx,y+dy);await p.MouseContact(x+dx,y+dy,false);
+        }
+        const string bar="$('conversation-bar')";
+        const string intact="composer===$('chat-input')&&composer.value==='private unsent chat'&&$('chat-file').files[0].name==='personal.txt'";
+        await Layout("split");
+        await p.Wait(Inside(bar+".offsetWidth===320&&$('chat-grip').getAttribute('aria-orientation')==='vertical'"));
+        await DragChat("chat-grip",-86,0);
+        await p.Wait(Inside(bar+".offsetWidth===406&&$('workspace').getBoundingClientRect().right<="+bar+".getBoundingClientRect().left+1&&"+intact));
+        await p.Wait(Inside("$('finder').getBoundingClientRect().right<=$('workspace-surface').getBoundingClientRect().left+1"));
+        await FlowPointer(p,Inside(secondField+".input"),"edit next to split chat");
+        await p.Wait(Inside("document.activeElement==="+secondField+".input&&"+intact));
+        await p.Capture(Path.Combine(tools.Evidence,"project-split.png"));
+        await FlowPointer(p,Local("#chat-window"),"detach chat");
+        await p.Wait(Inside("document.activeElement===composer&&"+intact+"&&"+bar+".offsetWidth===460"));
+        await DragChat("chat-window-head",-230,60);await DragChat("chat-resize",44,32);
+        await p.Wait(Inside(bar+".offsetLeft===innerWidth-714&&"+bar+".offsetWidth===504&&"+bar+".offsetHeight===472&&"+intact));
+        await p.Capture(Path.Combine(tools.Evidence,"project-floating.png"));
+        await FlowPointer(p,chat,"floating composer");await p.Escape();
+        await p.Wait("document.activeElement===$('logs-toggle')&&"+Inside(bar+".hidden"));
+        await p.PointerClick(E("logs-toggle"));
+        await p.Wait(Inside(bar+".dataset.place==='window'&&"+bar+".offsetWidth===504&&"+intact));
         await FlowPointer(p,Local("#tab-logs"),"project log");
         await p.Wait("!$('logs').hidden&&!$('job-list').childElementCount&&"+Inside("$('shared-chat').hidden&&!$('chat-input').getClientRects().length"));
         await peer.Fill(E("chat-input"),"message during logs");await peer.Eval(E("chat-input")+".focus()");await peer.Enter();
@@ -185,15 +223,26 @@ sealed partial class Scenarios
         That((await p.Eval("editors.get('other').frame.contentWindow.eval(\"!$('chat-input').value&&!$('chat-file').files.length&&!$('chat-messages').textContent\")"))!.GetValue<bool>(),"Project exposed another composer or attachment");
         await p.PointerClick("document.querySelector('[data-editor=shared]')");
         await p.Wait("selected==='shared'&&!$('logs').hidden&&editors.get('shared').chatUnread===1");
+        await p.Wait(Inside(bar+".dataset.place==='window'&&"+intact));
+        await FlowPointer(p,Local("#chat-dock"),"dock with unread chat");
+        await p.Wait("editors.get('shared').chatUnread===1&&!$('logs').hidden&&$('logs').offsetWidth===399&&"+
+            Inside(bar+".offsetWidth===406&&document.activeElement===$('chat-window')"));
+        await Layout("bottom");
+        await p.Wait("editors.get('shared').chatUnread===1&&"+Inside(bar+".dataset.place==='bottom'&&"+intact));
         await FlowPointer(p,Local("#tab-chat"),"restore project chat");
         await p.Wait("$('logs').hidden&&editors.size===2&&editors.get('shared').chatUnread===0&&"+Inside("$('shared-chat').open&&composer===$('chat-input')&&composer.value==='private unsent chat'&&$('chat-file').files[0].name==='personal.txt'"));
         await FlowPointer(p,Local("#chat-grip"),"minimize");
         await p.Wait(Inside("$('shared-chat').hidden&&!$('conversation-bar').hidden"));
+        await peer.Fill(E("chat-input"),"new while folded");await peer.Eval(E("chat-input")+".focus()");await peer.Enter();
+        await p.Wait("editors.get('shared').chatUnread===1&&"+Inside("$('chat-preview').textContent.includes('new while folded')&&"+bar+".offsetHeight===72"));
+        That((await p.Eval(Inside("!/unsent|personal.txt|keyboard submit|message during logs/.test($('chat-preview').textContent)")))!.GetValue<bool>(),"Private or older text in collapsed preview");
+        await p.Capture(Path.Combine(tools.Evidence,"project-minimized.png"));
         await FlowPointer(p,Local("#chat-grip"),"restore");
         await p.Wait(Inside("!$('shared-chat').hidden&&composer.value==='private unsent chat'"));
         await p.Viewport(390,780);
-        await p.Wait(Inside("$('conversation-bar').hidden"));
-        await p.PointerClick(E("logs-toggle"));
+        await p.Wait("editors.get('shared').chatUnread===0&&"+Inside(bar+".dataset.place==='summary'&&$('chat-preview').children.length===2&&$('chat-preview').textContent.includes('message during logs')&&$('chat-preview').textContent.includes('new while folded')"));
+        await p.Capture(Path.Combine(tools.Evidence,"mobile-preview.png"));
+        await FlowPointer(p,Local("#chat-preview"),"mobile preview");
         await p.Wait(Inside("$('conversation-bar').hasAttribute('data-sheet')&&$('shared-chat').open&&$('shared-chat').scrollWidth<=$('shared-chat').clientWidth+1&&document.documentElement.scrollWidth<=innerWidth"));
         await FlowPointer(p,chat,"mobile draft");
         await p.Wait(Inside("document.activeElement===composer&&composer.value==='private unsent chat'"));
@@ -204,7 +253,7 @@ sealed partial class Scenarios
         await p.Wait("!$('logs').hidden&&$('logs').hasAttribute('data-sheet')&&Math.abs($('logs').getBoundingClientRect().bottom-innerHeight)<2");
         await p.Capture(Path.Combine(tools.Evidence,"mobile-logs.png"));
         await FlowPointer(p,Local("#chat-grip"),"mobile dismiss");
-        await p.Wait("$('logs').hidden&&document.activeElement===$('logs-toggle')&&"+Inside("$('conversation-bar').hidden"));
+        await p.Wait("$('logs').hidden&&document.activeElement===$('logs-toggle')&&"+Inside(bar+".dataset.place==='summary'"));
         await p.PointerClick(Tile("chief"));
         await p.Wait("document.activeElement===$('helper-chat-input')&&$('helper-chat-input').value==='chief unsent'");
         await p.PointerClick(E("logs-toggle"));
@@ -213,7 +262,7 @@ sealed partial class Scenarios
         await p.Wait(Inside("composer===$('chat-input')&&composer.value==='private unsent chat'&&$('chat-file').files[0].name==='personal.txt'"));
         await FlowPointer(p,chat,"mobile chat escape");
         await p.Escape();
-        await p.Wait("document.activeElement===$('logs-toggle')&&"+Inside("$('conversation-bar').hidden"));
+        await p.Wait("document.activeElement===$('logs-toggle')&&"+Inside(bar+".dataset.place==='summary'"));
         await p.PointerClick(Tile("chief"));await p.Wait("document.activeElement===$('helper-chat-input')");
         await p.Escape();await p.Wait("$('helper-panel').hidden&&document.activeElement==="+Tile("chief")+"&&$('helper-profile-hover').hidden");
         await p.Viewport(1280,900);
@@ -221,6 +270,7 @@ sealed partial class Scenarios
         await FlowPointer(p,Local("#issue-toggle"),"return to editor from unpinned helper");
         await p.Wait("$('helper-panel').hidden&&"+Inside("$('issue-inbox').open"));
         await p.Escape();
+        Console.WriteLine("DOCK 320 to 406, detached 460x440 moved and resized 504x472, closed, reopened, restored split, unread while folded, one and two line previews");
         Console.WriteLine("MOBILE sheet, grip, Escape, helper card focus return, same composer, attachment and separate helper draft");
         Console.WriteLine("CHAT two projects, same composer and file, real unread while viewing logs, collapse, narrow and private helper isolation");
         await p.Click(E("helper-toggle"));await p.Wait(E("helper-chat-input")+".value==='chief unsent'");await p.Click(Tile("layout"));await p.Wait(E("helper-chat-input")+".value==='other helper unsent'");
